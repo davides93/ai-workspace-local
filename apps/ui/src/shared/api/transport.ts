@@ -134,6 +134,8 @@ export interface Transport {
   getSession(id: string): Promise<Session>;
   createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }): Promise<Session>;
   renameSession(id: string, title: string): Promise<Session>;
+  /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
+  setSessionProfile(id: string, profile: string | null): Promise<Session>;
   deleteSession(id: string): Promise<void>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;

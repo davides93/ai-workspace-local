@@ -32,6 +32,7 @@ fn populate(dirs: &DataDirs, marker: &str) {
         last_status: None,
         worktree: None,
         channel: None,
+        profile: None,
     })
     .unwrap();
     drop(s);

@@ -205,6 +205,7 @@ fn session(i: usize) -> Session {
         last_status: Some("succeeded".into()),
         worktree: None,
         channel: None,
+        profile: None,
     }
 }
 

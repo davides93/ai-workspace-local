@@ -1025,6 +1025,9 @@ pub struct Session {
     /// shared context (one conversation that goes on across channels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
+    /// Inference profile chosen for this conversation only (the model switched from the chat). Absent: the agent's own profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the

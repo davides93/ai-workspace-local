@@ -37,6 +37,19 @@ export function useRenameSession() {
   });
 }
 
+/** Switches the model of an open conversation (`null`: back to the agent's own); the next runs use it. */
+export function useSetSessionProfile() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, profile: s.profile } : x)));
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
 export function useDeleteSession() {
   const api = useApi();
   const qc = useQueryClient();

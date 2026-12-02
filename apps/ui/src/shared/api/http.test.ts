@@ -127,6 +127,8 @@ describe("HttpTransport", () => {
     await t.deleteTeam("t 1");
     await t.renameSession("s", "Titolo");
     await t.getSession("s");
+    await t.setSessionProfile("s", "p 1");
+    await t.setSessionProfile("s", null);
     await t.deleteWorkflow("w");
     await t.policy();
     await t.setPolicy([{ tool: "shell", action: "ask" }]);
@@ -180,6 +182,7 @@ describe("HttpTransport", () => {
       "DELETE /teams/t%201",
       "PATCH /sessions/s",
       "GET /sessions/s",
+      "PATCH /sessions/s", "PATCH /sessions/s",
       "DELETE /workflows/w",
       "GET /policy",
       "PUT /policy",
@@ -218,13 +221,13 @@ describe("HttpTransport", () => {
     expect(JSON.parse(calls[5].body!)).toEqual({ id: "some-id" });
     expect(JSON.parse(calls[14].body!)).toMatchObject({ id: "t 1", strategy: "pipeline" });
     expect(JSON.parse(calls[16].body!)).toEqual({ title: "Titolo" });
-    expect(JSON.parse(calls[20].body!)).toEqual({ rules: [{ tool: "shell", action: "ask" }] });
-    expect(JSON.parse(calls[24].body!)).toEqual({ rating: -1, note: "troppo lunga" });
-    expect(JSON.parse(calls[25].body!)).toEqual({ rating: 1 });
-    expect(JSON.parse(calls[28].body!)).toMatchObject({ id: "s/1", name: "S" });
-    expect(JSON.parse(calls[30].body!)).toEqual({ profile: "veloce", repeat: 3 });
-    expect(JSON.parse(calls[41].body!)).toEqual({ method: "sft", sources: ["feedback"] });
-    expect(JSON.parse(calls[44].body!)).toEqual({ method: "sft", base_model: "m", dataset_id: "ds_1" });
+    expect(JSON.parse(calls[22].body!)).toEqual({ rules: [{ tool: "shell", action: "ask" }] });
+    expect(JSON.parse(calls[26].body!)).toEqual({ rating: -1, note: "troppo lunga" });
+    expect(JSON.parse(calls[27].body!)).toEqual({ rating: 1 });
+    expect(JSON.parse(calls[30].body!)).toMatchObject({ id: "s/1", name: "S" });
+    expect(JSON.parse(calls[32].body!)).toEqual({ profile: "veloce", repeat: 3 });
+    expect(JSON.parse(calls[43].body!)).toEqual({ method: "sft", sources: ["feedback"] });
+    expect(JSON.parse(calls[46].body!)).toEqual({ method: "sft", base_model: "m", dataset_id: "ds_1" });
   });
 });
 

@@ -10,13 +10,18 @@ import { t } from "../../../shared/i18n";
  * so the chat itself carries one control, not a row of chips: the model, the approval mode, the reasoning (when the
  * model can reason) and the voice conversation (when the device can do it).
  */
-export function ConversationOptions({ profile, role, agent, thinking, voice, onClose }: {
+export function ConversationOptions({ profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, onClose }: {
   profile: InferenceProfile | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
   agent: AgentProfile | null;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
   voice?: VoiceController;
+  /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
+  models?: InferenceProfile[];
+  /** Profile chosen for this conversation (absent: the agent's own) and what to do when another is picked (`null`: back to the agent's). */
+  chosenProfile?: string;
+  onChooseProfile?: (id: string | null) => void;
   onClose: () => void;
 }) {
   const mode = modeInfo(agent?.mode);
@@ -32,6 +37,16 @@ export function ConversationOptions({ profile, role, agent, thinking, voice, onC
               <b>{role ?? profile.name}</b>
               {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
             </div>
+            {models && models.length > 1 && onChooseProfile && (
+              <>
+                <label className="eyebrow" htmlFor="ws-opt-model">{t("chat.opz_modello_cambia")}</label>
+                <Select id="ws-opt-model" value={chosenProfile ?? ""} onChange={(e) => onChooseProfile(e.target.value || null)}>
+                  <option value="">{t("chat.opz_modello_default")}</option>
+                  {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </Select>
+                <span className="muted text-sm">{t("chat.opz_modello_cambia_hint")}</span>
+              </>
+            )}
             <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
           </div>
         )}

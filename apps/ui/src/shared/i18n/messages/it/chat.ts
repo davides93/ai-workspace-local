@@ -343,4 +343,7 @@ export const chatIt = {
   "chat.opz_voce_hint": "Parli, l'assistente risponde a voce.",
   "chat.opz_voce_avvia": "Avvia",
   "chat.opz_voce_ferma": "Termina",
+  "chat.opz_modello_default": "Come impostato per l'assistente",
+  "chat.opz_modello_cambia": "Cambia modello",
+  "chat.opz_modello_cambia_hint": "Vale da questa conversazione in poi; il modello deve essere già disponibile.",
 } as const;
