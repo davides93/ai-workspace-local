@@ -345,4 +345,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.opz_voce_hint": "You speak, the assistant answers aloud.",
   "chat.opz_voce_avvia": "Start",
   "chat.opz_voce_ferma": "End",
+  "chat.opz_modello_default": "As set for the assistant",
+  "chat.opz_modello_cambia": "Change model",
+  "chat.opz_modello_cambia_hint": "It applies from this conversation on; the model has to be available already.",
 };

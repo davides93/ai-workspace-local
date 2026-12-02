@@ -804,6 +804,8 @@ export interface Session {
   worktree?: WorktreeInfo;
   /** Present when the conversation comes from a channel: `telegram` | `slack` | `email`, or `shared` (a shared context). */
   channel?: ChannelKind | "shared";
+  /** Inference profile chosen for this conversation only (the model switched from the chat); absent: the agent's own. */
+  profile?: string;
 }
 
 export interface WorktreeInfo {

@@ -30,7 +30,7 @@ import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
-import { useCreateSession, useSessions } from "./api";
+import { useCreateSession, useSessions, useSetSessionProfile } from "./api";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
@@ -75,6 +75,7 @@ export function ChatView() {
   const profiles = useProfiles();
   const config = useConfig();
   const createSession = useCreateSession();
+  const setSessionProfile = useSetSessionProfile();
   // Mobile and Mac App Store: bring back the agent's native browser after the user closes it.
   const api = useApi();
   const system = useSystem();
@@ -96,8 +97,10 @@ export function ChatView() {
     : agents.data?.find((a) => a.id === active?.agent_id) ?? null;
   // An `auto:*` profile is not stored: show what the adviser resolves it to.
   const recommend = useRecommend();
-  const profile = profiles.data?.find((p) => p.id === agent?.inference_profile)
-    ?? (agent ? autoProfileFromAdvice(agent.inference_profile, recommend.data) : null);
+  // The model chosen for this conversation (from its options) wins over the agent's own.
+  const profileId = active?.profile ?? agent?.inference_profile;
+  const profile = profiles.data?.find((p) => p.id === profileId)
+    ?? (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null);
   const [uiMode, setUiMode] = useUiMode();
   const simple = uiMode === "simple";
   const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
@@ -391,7 +394,7 @@ export function ChatView() {
         </ModalShell>
       )}
       {simple && showOptions && (
-        <ConversationOptions profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} onClose={() => setShowOptions(false)} />
+        <ConversationOptions profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data} chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })} onClose={() => setShowOptions(false)} />
       )}
       {simple && showLessons && (
         <Drawer title={tr("learning.lezioni_da_rivedere")} onClose={() => setShowLessons(false)}>

@@ -1359,6 +1359,7 @@ impl Engine {
         for s in &mut list {
             s.worktree = self.worktree_info(&s.id);
             s.channel = channels.get(&s.id).cloned();
+            s.profile = self.session_profile(&s.id);
         }
         Ok(list)
     }
@@ -1366,7 +1367,30 @@ impl Engine {
         let mut s = self.0.store.session(id)?;
         s.worktree = self.worktree_info(id);
         s.channel = self.channel_session_kinds().remove(id);
+        s.profile = self.session_profile(id);
         Ok(s)
+    }
+    /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
+    fn session_profile(&self, session_id: &str) -> Option<String> {
+        self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
+    }
+    /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
+    /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
+    pub fn set_session_profile(&self, id: &str, profile_id: Option<&str>) -> Result<Session> {
+        let s = self.0.store.session(id)?;
+        match profile_id {
+            Some(p) => {
+                if s.agent_id.starts_with(TEAM_PREFIX) {
+                    return Err(Error::Invalid("un team usa i profili dei suoi membri: il modello non si cambia da qui".into()));
+                }
+                self.profile(p).map_err(|_| Error::Invalid(format!("il profilo di inferenza `{p}` non esiste")))?;
+                self.0.store.put_doc("session_profile", id, &p.to_string())?;
+            }
+            None => {
+                self.0.store.delete_doc("session_profile", id)?;
+            }
+        }
+        self.session(id)
     }
     pub fn create_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
         self.create_session_with(agent_id, title, None)
@@ -1392,6 +1416,7 @@ impl Engine {
             last_status: None,
             worktree: None,
             channel: None,
+            profile: None,
         };
         match isolation.unwrap_or("none") {
             "none" | "" => {}
@@ -1434,6 +1459,7 @@ impl Engine {
             }
             self.0.store.delete_doc("worktree", id)?;
         }
+        let _ = self.0.store.delete_doc("session_profile", id);
         self.tasks_forget_session(id);
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
@@ -2031,9 +2057,12 @@ impl Engine {
         let routed = if team.is_none() { self.route_profile(&agent) } else { None };
         // A profile whose runtime is `auto` is resolved now, by the runtime router; `route_plan` keeps the
         // alternatives for the fallback.
-        let (profile, route_plan) = match &routed {
-            Some((p, _)) => self.profile_routed(&p.id).map_err(|e| gone("il profilo", e))?,
-            None => self.profile_routed(&agent.inference_profile).map_err(|e| gone("il profilo", e))?,
+        // A model chosen for this conversation from the chat wins over the agent's profile and the router.
+        let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
+        let (profile, route_plan) = match (&chosen, &routed) {
+            (Some(id), _) => self.profile_routed(id).map_err(|e| gone("il profilo", e))?,
+            (None, Some((p, _))) => self.profile_routed(&p.id).map_err(|e| gone("il profilo", e))?,
+            (None, None) => self.profile_routed(&agent.inference_profile).map_err(|e| gone("il profilo", e))?,
         };
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -3184,6 +3213,8 @@ mod tests_router;
 mod tests_routing;
 #[cfg(test)]
 mod tests_search;
+#[cfg(test)]
+mod tests_session_model;
 #[cfg(test)]
 mod tests_tasks;
 #[cfg(test)]

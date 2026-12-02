@@ -48,6 +48,15 @@ describe("chat, simple interface", () => {
     expect(options).toHaveTextContent("Approvazione");
     expect(options).toHaveTextContent("Chiedi");
     await user.keyboard("{Escape}");
+    // The model of this conversation can be switched from the same options.
+    await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
+    const again = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+    const picker = within(again).getByRole("combobox", { name: "Cambia modello" });
+    expect(picker).toHaveValue("");
+    const other = within(picker).getAllByRole("option").find((o) => (o as HTMLOptionElement).value !== "") as HTMLOptionElement;
+    await user.selectOptions(picker, other.value);
+    await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Opzioni della conversazione" })).getByRole("combobox", { name: "Cambia modello" })).toHaveValue(other.value));
+    await user.keyboard("{Escape}");
     // It starts from tasks of everyday life: a card puts its sentence in the message box without sending it.
     const ideas = screen.getByRole("list", { name: "Idee per iniziare" });
     expect(within(ideas).getAllByRole("button")).toHaveLength(6);

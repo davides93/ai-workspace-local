@@ -280,6 +280,13 @@ describe("other v0.4 methods", () => {
     await expect(api.renameSession("ses_pdf", "  ")).rejects.toThrow();
     await expect(api.getSession("nope")).rejects.toThrow();
 
+    // The model of one conversation: another profile, back to the agent's own, an unknown one refused.
+    const other = (await api.profiles()).find((p) => p.id !== "default") ?? (await api.profiles())[0];
+    expect((await api.setSessionProfile("ses_pdf", other.id)).profile).toBe(other.id);
+    expect((await api.getSession("ses_pdf")).profile).toBe(other.id);
+    expect((await api.setSessionProfile("ses_pdf", null)).profile).toBeUndefined();
+    await expect(api.setSessionProfile("ses_pdf", "non-esiste")).rejects.toThrow();
+
     await api.saveProfile({ id: "p-tmp", name: "Temporaneo", runtime_id: "llama-server", model: "gemma-4-e4b-q4_k_m", params: {} });
     await api.saveAgent({ id: "a-tmp", name: "Tmp", description: "", inference_profile: "p-tmp", system_prompt: "", tools: [], mode: "ask", sandbox: "read-only", max_turns: 5 });
     await expect(api.deleteProfile("p-tmp")).rejects.toThrow(/Tmp/);

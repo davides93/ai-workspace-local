@@ -884,10 +884,22 @@ async fn get_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiRe
 }
 #[derive(Deserialize)]
 struct SessionPatch {
-    title: String,
+    title: Option<String>,
+    /// Model of this conversation: a profile id, or an empty string to go back to the agent's own.
+    profile: Option<String>,
 }
 async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
-    ok(s.engine.rename_session(&id, &b.title)?)
+    if b.title.is_none() && b.profile.is_none() {
+        return Err(Error::Invalid("niente da cambiare: indica `title` o `profile`".into()).into());
+    }
+    let mut out = None;
+    if let Some(t) = &b.title {
+        out = Some(s.engine.rename_session(&id, t)?);
+    }
+    if let Some(p) = &b.profile {
+        out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
+    }
+    ok(out.expect("one of the two changes ran"))
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
     ok(s.engine.worktree_status(&id)?)

@@ -490,6 +490,7 @@ impl Store {
                     last_status: r.get(5)?,
                     worktree: None,
                     channel: None,
+                    profile: None,
                 })
             })
             .optional()
@@ -512,6 +513,7 @@ impl Store {
                     last_status: r.get(5)?,
                     worktree: None,
                     channel: None,
+                    profile: None,
                 })
             })
             .map_err(db)?;
@@ -533,6 +535,7 @@ impl Store {
                     last_status: r.get(5)?,
                     worktree: None,
                     channel: None,
+                    profile: None,
                 })
             })
             .map_err(db)?;
@@ -900,6 +903,7 @@ mod tests {
             last_status: None,
             worktree: None,
             channel: None,
+            profile: None,
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {
