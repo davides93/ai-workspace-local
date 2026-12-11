@@ -17,10 +17,12 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onStop, running, disabled, placeholder, modelLabel, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
+export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, disabled, placeholder, modelLabel, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
+  /** Sends the current draft in a new linked child branch without stopping an active run. */
+  onBranchSend?: () => void;
   onStop: () => void;
   running: boolean;
   /** No session to write to. */
@@ -70,7 +72,9 @@ export function Composer({ value, onChange, onSend, onStop, running, disabled, p
 
   const converse = !!voice && voice.convo !== "off";
   const hasFiles = (attachments?.items.length ?? 0) > 0;
-  const canSend = !disabled && !running && (value.trim() !== "" || hasFiles);
+  const hasPayload = value.trim() !== "" || hasFiles;
+  const canSend = !disabled && !running && hasPayload;
+  const canBranchSend = !disabled && !!onBranchSend && hasPayload;
 
   const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const onDragOver = (e: DragEvent) => {
@@ -135,6 +139,7 @@ export function Composer({ value, onChange, onSend, onStop, running, disabled, p
             if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
               e.preventDefault();
               if (canSend) onSend();
+              else if (running && canBranchSend) onBranchSend?.();
             } else if (e.key === "Escape" && running && !converse) {
               e.preventDefault();
               onStop();
@@ -175,6 +180,18 @@ export function Composer({ value, onChange, onSend, onStop, running, disabled, p
               onClick={voice.toggleConvo}
             />}
           </>
+        )}
+        {onBranchSend && (
+          <Button
+            variant="default"
+            icon="branch"
+            className="ws-branch-send"
+            onClick={onBranchSend}
+            disabled={!canBranchSend}
+            title={t("chat.chiedi_in_nuovo_branch")}
+          >
+            <span className="ws-branch-send-label">{t("chat.chiedi_in_nuovo_branch")}</span>
+          </Button>
         )}
         {running ? (
           <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">{t("chat.ferma")}</Button>

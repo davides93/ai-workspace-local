@@ -115,8 +115,8 @@ test.describe("nothing leads to a hidden section", () => {
     await expect(page.getByRole("heading", { name: "Per iniziare" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Prepara tutto" })).toBeVisible();
     expect(linksOutsideChat(await appLinks(page))).toEqual([]);
-    // Without a session the message box is off, and the sessions list says so without sending anyone to an agent chooser.
-    await expect(messageBox(page)).toBeDisabled();
+    // Even without an open session, the message box stays enabled so the first message lazily creates a thread.
+    await expect(messageBox(page)).toBeEnabled();
   });
 });
 

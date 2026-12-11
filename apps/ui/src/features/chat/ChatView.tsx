@@ -8,12 +8,13 @@ import { openMenu } from "../../app/shell/openMenu";
 import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
 import { newSessionAgentId } from "../../shared/lib/agents";
 import { forgetSessionRuns } from "../../shared/lib/runIndex";
+import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
 import type { Session } from "../../shared/api/types";
-import { Button, Drawer, Icon, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
+import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
 import { useModels, useRecommend } from "../models/api";
@@ -30,7 +31,11 @@ import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
-import { useCreateSession, useSessions, useSetSessionProfile } from "./api";
+import {
+  useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
+  usePinSession, useSessions, useSetSessionProfile,
+} from "./api";
+import { toUploads } from "./model/pending";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
@@ -69,13 +74,34 @@ const BrowserPanel = lazy(() => import("../browser/BrowserPanel").then((m) => ({
  * the details of the setup are fewer, the first-run panel and the downloads live here, and nothing leads to a hidden section.
  */
 export function ChatView() {
-  const sessions = useSessions();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [lazySending, setLazySending] = useState(false);
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedQuery(trimmed), 180);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+  const sessionsQuery = useMemo(
+    () => (debouncedQuery || showArchived ? { ...(debouncedQuery ? { q: debouncedQuery } : {}), ...(showArchived ? { include_archived: true } : {}) } : undefined),
+    [debouncedQuery, showArchived],
+  );
+  const sessions = useSessions(sessionsQuery);
   const agents = useAgents();
   const teams = useTeams();
   const profiles = useProfiles();
   const config = useConfig();
   const createSession = useCreateSession();
   const setSessionProfile = useSetSessionProfile();
+  const pinSession = usePinSession();
+  const archiveSession = useArchiveSession();
+  const branchSession = useBranchSession();
+  const dismissTopicSuggestion = useDismissTopicSuggestion();
   // Mobile and Mac App Store: bring back the agent's native browser after the user closes it.
   const api = useApi();
   const system = useSystem();
@@ -87,7 +113,11 @@ export function ChatView() {
   // The open session lives in the URL (#/chat/:sessionId): back/forward, links and view switches keep it.
   const urlId = useParams().sessionId ?? null;
   const list = sessions.data;
-  const active = list?.find((s) => s.id === urlId) ?? null;
+  const activeFromList = list?.find((s) => s.id === urlId) ?? null;
+  const lastActiveRef = useRef<Session | null>(null);
+  if (activeFromList) lastActiveRef.current = activeFromList;
+  else if (!urlId) lastActiveRef.current = null;
+  const active = activeFromList ?? (urlId && lastActiveRef.current?.id === urlId ? lastActiveRef.current : null);
   const openId = active?.id ?? null;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
@@ -108,10 +138,11 @@ export function ChatView() {
   // No session in the URL (or a stale one): open the last used one, else the most recent.
   useEffect(() => {
     if (!list || list.length === 0) return;
+    if (debouncedQuery || searchQuery.trim()) return;
     if (urlId && list.some((s) => s.id === urlId)) return;
     const target = list.find((s) => s.id === lastChatSession()) ?? list[0];
     navigate(chatPath(target.id), { replace: true });
-  }, [list, urlId]);
+  }, [list, urlId, debouncedQuery, searchQuery]);
   useEffect(() => {
     if (openId) rememberChatSession(openId);
   }, [openId]);
@@ -144,7 +175,7 @@ export function ChatView() {
   // A memory lesson is a small card in the conversation; a skill lesson still points to the Panoramica.
   const memoryToConfirm = memoryPendingFor(pendingLessons, openId);
   const lessonToReview = memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
-  const [input, setInput] = useDraft(openId);
+  const [input, setInput] = useDraft(openId ?? "__new__");
   // «Prompt MCP»: developer mode, and only when a connected server has prompts.
   const developer = uiMode === "developer";
   const mcpPrompts = useMcpPrompts(developer);
@@ -241,7 +272,31 @@ export function ChatView() {
   const send = () => {
     const text = input.trim();
     const files = attachments.files;
-    if ((!text && files.length === 0) || !openId || conv.running) return;
+    if (!text && files.length === 0) return;
+    if (!openId) {
+      if (!defaultAgent || lazySending) return;
+      setLazySending(true);
+      setInput("");
+      attachments.clear();
+      void (async () => {
+        try {
+          const uploads = files.length > 0 ? await toUploads(files) : [];
+          const s = await api.createSession({ agent_id: defaultAgent, isolation: "none" });
+          await api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined);
+          qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
+          void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+          navigate(chatPath(s.id));
+        } catch (e) {
+          setInput(text);
+          attachments.restore(files);
+          toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+        } finally {
+          setLazySending(false);
+        }
+      })();
+      return;
+    }
+    if (conv.running || lazySending) return;
     setInput("");
     attachments.clear();
     log.current?.scrollToBottom();
@@ -250,6 +305,44 @@ export function ChatView() {
       setInput(text);
       attachments.restore(files);
     }, files);
+  };
+
+  const sendInNewBranch = () => {
+    const text = input.trim();
+    const files = attachments.files;
+    if ((!text && files.length === 0) || !openId || lazySending) return;
+    setLazySending(true);
+    setInput("");
+    attachments.clear();
+    void (async () => {
+      try {
+        const uploads = files.length > 0 ? await toUploads(files) : [];
+        const child = await api.branchSession(openId, { title: text.slice(0, 60) || undefined });
+        await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined);
+        qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
+        void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        navigate(chatPath(child.id));
+      } catch (e) {
+        setInput(text);
+        attachments.restore(files);
+        toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+      } finally {
+        setLazySending(false);
+      }
+    })();
+  };
+
+  const branchFrom = (sessionId: string, forkMessageId?: string, title?: string) => {
+    branchSession.mutate(
+      { id: sessionId, fork_message_id: forkMessageId, title },
+      {
+        onSuccess: (child) => {
+          navigate(chatPath(child.id));
+          setShowSessions(false);
+          setFocusTick((n) => n + 1);
+        },
+      },
+    );
   };
 
   const create = (input: NewSessionInput) =>
@@ -272,7 +365,26 @@ export function ChatView() {
   const sessionList = (onClose?: () => void) => (
     <SessionList
       sessions={sessions} agents={agents.data ?? []} teams={teams.data ?? []} defaultAgent={defaultAgent} simple={simple} activeId={openId}
-      creating={createSession.isPending} onCreate={create} onDeleted={onDeleted} onClose={onClose}
+      creating={createSession.isPending}
+      query={searchQuery} onQueryChange={setSearchQuery}
+      showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)}
+      onCreate={create} onDeleted={onDeleted} onClose={onClose}
+      onPin={(s) => pinSession.mutate({ id: s.id, pinned: !s.pinned_at })}
+      onArchive={(s) => {
+        const nextArchived = !s.archived_at;
+        archiveSession.mutate(
+          { id: s.id, archived: nextArchived },
+          {
+            onSuccess: () => {
+              if (nextArchived && s.id === openId && !showArchived) {
+                rememberChatSession(null);
+                navigate("/chat", { replace: true });
+              }
+            },
+          },
+        );
+      }}
+      onBranch={(s) => branchFrom(s.id)}
       onSelect={(id) => {
         navigate(chatPath(id));
         setShowSessions(false);
@@ -280,7 +392,7 @@ export function ChatView() {
     />
   );
 
-  const noSessions = !!list && list.length === 0;
+  const noSessions = !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
   const logState = listFailed
@@ -334,6 +446,7 @@ export function ChatView() {
           <ConversationLog
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
+            onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
             empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
           />
@@ -363,13 +476,35 @@ export function ChatView() {
             onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
           />
         )}
+        {openId && active?.topic_suggestion && (
+          <div className="ws-topic-bar" role="status">
+            <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
+            <span className="ws-topic-bar-text">
+              {tr("chat.cambio_argomento_rilevato")}
+              {active.topic_suggestion.topic ? ` · ${active.topic_suggestion.topic}` : ""}
+            </span>
+            <Button
+              size="sm" variant="ghost" className="ws-topic-bar-btn"
+              disabled={branchSession.isPending}
+              onClick={() => branchFrom(openId, active.topic_suggestion?.message_id, active.topic_suggestion?.topic)}
+            >
+              {tr("chat.separa_thread")}
+            </Button>
+            <IconButton
+              icon="close" size={14}
+              aria-label={tr("chat.ignora_suggerimento")} title={tr("chat.ignora_suggerimento")}
+              onClick={() => dismissTopicSuggestion.mutate(openId)}
+            />
+          </div>
+        )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
-          value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running} disabled={!openId || logState.status !== "ready"}
+          value={input} onChange={setInput} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop} running={conv.running}
+          disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
-          focusKey={`${openId}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          focusKey={`${openId ?? "__new__"}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
-          placeholder={!openId ? tr("chat.crea_una_sessione_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
+          placeholder={!openId ? tr("chat.scrivi_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
         />
         {promptPicker && mcpPrompts.data && (
           <McpPromptPicker

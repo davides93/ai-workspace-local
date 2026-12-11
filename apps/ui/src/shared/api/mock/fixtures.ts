@@ -244,11 +244,11 @@ export const teams: TeamDef[] = [
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 export const sessions: Session[] = [
-  { id: "ses_pdf", title: "Riordino PDF in Downloads", agent_id: "operator", created_at: ago(95), updated_at: ago(4), last_status: "succeeded" },
-  { id: "ses_cv", title: "Confronto offerte fornitori", agent_id: "browser", created_at: ago(300), updated_at: ago(75), last_status: "succeeded" },
-  { id: "ses_ui", title: "Prenotazione sala riunioni", agent_id: "operator", created_at: ago(1500), updated_at: ago(190), last_status: "succeeded" },
+  { id: "ses_pdf", title: "Riordino PDF in Downloads", agent_id: "operator", created_at: ago(95), updated_at: ago(4), last_status: "succeeded", kind: "user", topic: "Files & PDFs" },
+  { id: "ses_cv", title: "Confronto offerte fornitori", agent_id: "browser", created_at: ago(300), updated_at: ago(75), last_status: "succeeded", kind: "user", topic: "Quotes & Vendors" },
+  { id: "ses_ui", title: "Prenotazione sala riunioni", agent_id: "operator", created_at: ago(1500), updated_at: ago(190), last_status: "succeeded", kind: "user", topic: "Email & Calendar" },
   {
-    id: "ses_bug", title: "Fix test parser GGUF", agent_id: "coder", created_at: ago(3000), updated_at: ago(1450), last_status: "failed",
+    id: "ses_bug", title: "Fix test parser GGUF", agent_id: "coder", created_at: ago(3000), updated_at: ago(1450), last_status: "failed", kind: "user", topic: "Code & Tests",
     worktree: { path: "~/.aiw/worktrees/ai-workspace-local-7c1e9a20", root: "~/.aiw/worktrees/ai-workspace-local-7c1e9a20", branch: "aiw/7c1e9a20", base: "9c39159", repo: "~/code/ai-workspace-local" },
   },
 ];

@@ -17,14 +17,15 @@ interface Props {
   pending?: boolean;
   onRate: (messageId: string, rating: 1 | -1, note?: string) => void;
   onClear: (messageId: string) => void;
+  onBranch?: (messageId: string) => void;
 }
 
 /**
- * What can be done with a reply: copy it, read it aloud and, when it is the final answer of a turn, rate it. The row floats under
+ * What can be done with a reply: copy it, read it aloud, branch from it and, when it is the final answer of a turn, rate it. The row floats under
  * the reply and shows on hover or focus, except when the reply is rated (the choice stays visible). A thumb pressed
  * again takes the rating back; a thumbs down offers an optional note on what went wrong.
  */
-export function MessageActions({ messageId, text, rateable, rating, pending, onRate, onClear }: Props) {
+export function MessageActions({ messageId, text, rateable, rating, pending, onRate, onClear, onBranch }: Props) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const noteId = useId();
@@ -56,6 +57,13 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
       <div className={cx("ws-msg-tools", rating && "is-rated", showNote && "is-open")}>
         <CopyMessage text={text} />
         <ReadAloud text={text} />
+        {onBranch && (
+          <IconButton
+            icon="branch" size={15}
+            aria-label={t("chat.branch_da_qui")} title={t("chat.branch_da_qui")}
+            onClick={() => onBranch(messageId)}
+          />
+        )}
         {rateable && (
           <>
             <IconButton
