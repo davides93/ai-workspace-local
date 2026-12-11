@@ -978,10 +978,11 @@ impl Engine {
             let p = self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?;
             return self.resolve_runtime(p);
         };
+        let allow_remote = self.routing_mode().allows_remote();
         let device = self.device();
         let local = self.live_local_models();
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
-        let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail);
+        let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
         for p in candidates {
             match self.resolve_runtime(p) {
@@ -1001,12 +1002,43 @@ impl Engine {
                 }
             }
         }
+        if allow_remote {
+            if let Some(p) = self.cloud_escalation_profile(task) {
+                match self.resolve_runtime(p) {
+                    Ok(routed) => return Ok(routed),
+                    Err(e) if last_err.is_none() => last_err = Some(e),
+                    Err(_) => {}
+                }
+            }
+        }
         Err(last_err.unwrap_or_else(|| {
             Error::Conflict(match task {
                 aiw_core::api::AdviserTask::Vision => "Nessun modello installato sa leggere le immagini: scaricane uno da Modelli (cerca «vision») o scegli un altro profilo in Agenti.".into(),
                 _ => "Non c'è ancora un modello adatto a questo dispositivo: scaricane uno da Modelli e riprova.".into(),
             })
         }))
+    }
+    fn cloud_escalation_profile(&self, task: aiw_core::api::AdviserTask) -> Option<InferenceProfile> {
+        use aiw_core::api::AdviserTask;
+        let empty_spec = router::ModelSpec::default();
+        let cloud_model = self
+            .0
+            .runtimes
+            .list()
+            .iter()
+            .find(|r| r.id == "remote-openai" && matches!(r.status.as_str(), "running" | "available" | "starting"))
+            .and_then(|r| router::resolve_remote_openai_model(r, Some(task), &empty_spec))?;
+        let label = match task {
+            AdviserTask::Chat => "chat",
+            AdviserTask::Agent => "agente",
+            AdviserTask::Reasoning => "ragionamento",
+            AdviserTask::Vision => "immagini",
+            AdviserTask::Embeddings => "ricerca",
+        };
+        let mut p = defaults::profile(format!("{cloud_model} (escalation cloud per {label})"), "auto", &cloud_model, 32768, true);
+        p.id = adviser::auto_profile_id(task);
+        p.name = format!("Automatico: {label}");
+        Some(p)
     }
     /// The model adviser's answer for this device, from the models found on disk right now.
     pub fn recommend(&self) -> aiw_core::api::Recommendations {
@@ -1037,12 +1069,19 @@ impl Engine {
     /// conflict the person can fix, like a profile without a model.
     pub fn resolve_auto_profile(&self, task: aiw_core::api::AdviserTask) -> Result<InferenceProfile> {
         use aiw_core::api::AdviserTask;
+        let mode = self.routing_mode();
+        let allow_remote = mode.allows_remote();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec) {
+        if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
             return Ok(p);
         }
         if task != AdviserTask::Vision {
             if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
+                return Ok(p);
+            }
+        }
+        if allow_remote {
+            if let Some(p) = self.cloud_escalation_profile(task) {
                 return Ok(p);
             }
         }

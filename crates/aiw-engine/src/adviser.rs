@@ -538,7 +538,7 @@ pub fn parse_auto_profile(id: &str) -> Option<AdviserTask> {
     id.strip_prefix("auto:").and_then(AdviserTask::parse).filter(|t| *t != AdviserTask::Embeddings)
 }
 
-fn auto_profile_from_choice(task: AdviserTask, c: &ModelChoice) -> aiw_core::api::InferenceProfile {
+fn auto_profile_from_choice(task: AdviserTask, c: &ModelChoice, allow_remote: bool) -> aiw_core::api::InferenceProfile {
     let label = match task {
         AdviserTask::Chat => "chat",
         AdviserTask::Agent => "agente",
@@ -547,7 +547,7 @@ fn auto_profile_from_choice(task: AdviserTask, c: &ModelChoice) -> aiw_core::api
         AdviserTask::Embeddings => "ricerca",
     };
     // The runtime is left to the router, which decides it (and the fallbacks) when the run starts.
-    let mut p = crate::defaults::profile(format!("{} ({})", c.name, c.reason), "auto", &c.model, c.context);
+    let mut p = crate::defaults::profile(format!("{} ({})", c.name, c.reason), "auto", &c.model, c.context, allow_remote);
     p.id = auto_profile_id(task);
     p.name = format!("Automatico: {label}");
     p.params.thinking = c.thinking;
@@ -555,9 +555,9 @@ fn auto_profile_from_choice(task: AdviserTask, c: &ModelChoice) -> aiw_core::api
 }
 
 /// The profile an `auto:<task>` id stands for right now, from the adviser's installed choice.
-pub fn auto_profile(task: AdviserTask, rec: &Recommendations) -> Option<aiw_core::api::InferenceProfile> {
+pub fn auto_profile(task: AdviserTask, rec: &Recommendations, allow_remote: bool) -> Option<aiw_core::api::InferenceProfile> {
     let c = rec.for_task(task).installed.as_ref()?;
-    Some(auto_profile_from_choice(task, c))
+    Some(auto_profile_from_choice(task, c, allow_remote))
 }
 
 fn ranked_for_task(task: AdviserTask, cands: &[Candidate]) -> Vec<&Candidate> {
@@ -578,6 +578,7 @@ pub fn ranked_installed_profiles(
     local: &[LocalModel],
     catalog: &[CatalogModel],
     avail: &Availability,
+    allow_remote: bool,
 ) -> Vec<aiw_core::api::InferenceProfile> {
     let mut installed: Vec<Candidate> = local.iter().filter_map(|m| local_candidate(m, device, avail, catalog)).collect();
     installed.extend(avail.ollama_models.iter().map(|n| ollama_candidate(n, avail.ollama_model_sizes.get(n).copied(), device)));
@@ -605,7 +606,7 @@ pub fn ranked_installed_profiles(
     for (c, fb) in ordered {
         if !seen.contains(&(c.id.as_str(), c.runtime.as_str())) {
             seen.push((c.id.as_str(), c.runtime.as_str()));
-            out.push(auto_profile_from_choice(task, &choice(task, c, fb)));
+            out.push(auto_profile_from_choice(task, &choice(task, c, fb), allow_remote));
         }
     }
     out
@@ -1056,11 +1057,14 @@ mod tests {
         assert_eq!(parse_auto_profile("default"), None);
         let d = device("linux", 16, None);
         let rec = advise(&d, &[installed("qwen3-8b")], &catalog(), &avail());
-        let p = auto_profile(AdviserTask::Reasoning, &rec).unwrap();
+        let p = auto_profile(AdviserTask::Reasoning, &rec, false).unwrap();
         assert_eq!((p.id.as_str(), p.runtime_id.as_str(), p.model.as_str()), ("auto:reasoning", "auto", "qwen3-8b-q4_k_m"));
         assert_eq!(p.params.thinking, Some(ThinkingMode::Deep));
+        assert!(!p.params.allow_remote);
         assert!(p.params.context.unwrap() >= 2048);
-        assert!(auto_profile(AdviserTask::Vision, &rec).is_none());
+        assert!(auto_profile(AdviserTask::Vision, &rec, false).is_none());
+        let p_hybrid = auto_profile(AdviserTask::Reasoning, &rec, true).unwrap();
+        assert!(p_hybrid.params.allow_remote);
     }
 
     #[test]
@@ -1179,7 +1183,7 @@ mod tests {
         d.available_memory_mb = 6600;
         let local = vec![installed("qwen3-8b"), installed("qwen3-4b")];
         let rec = advise(&d, &local, &catalog(), &avail());
-        let profile = auto_profile(AdviserTask::Agent, &rec).expect("smaller model should fit");
+        let profile = auto_profile(AdviserTask::Agent, &rec, false).expect("smaller model should fit");
         assert_eq!(profile.model, installed("qwen3-4b").id);
     }
 
