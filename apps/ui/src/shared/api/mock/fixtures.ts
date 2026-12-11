@@ -494,6 +494,7 @@ export const configSchema: SettingsSchema = {
     "agents.budget.max_seconds": { type: "integer", title: "Tempo massimo per run, in secondi (0 = nessun limite)", default: 0, minimum: 0 },
     "context.compact_at": { type: "number", title: "Compatta il contesto al", default: 0.8, minimum: 0.3, maximum: 0.95, step: 0.05 },
     "network.allow_domains": { type: "array", title: "Domini consentiti a web/browser (vuoto = tutti i pubblici)", items: { type: "string" }, default: [] },
+    "privacy.allow_cloud_models": { type: "boolean", title: "Consenti modelli remoti o cloud", description: "Spento (o con «Solo locale» attivo), impedisce l'invio delle conversazioni a runtime remoti come server OpenAI-compatibili o dispositivi accoppiati", default: true },
     "server.lan": { type: "boolean", title: "Accesso dalla LAN (richiede pairing)", default: false },
     "server.port": { type: "integer", title: "Porta API", default: 7777, minimum: 1024, maximum: 65535 },
     "models.dir": { type: "string", title: "Cartella modelli", default: "~/.aiw/models" },

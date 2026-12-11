@@ -698,3 +698,74 @@ async fn a_run_on_auto_announces_the_choice_and_falls_back_with_a_note() {
             || again.candidates[0].runtime_id == "llama-embedded" && again.candidates[0].context < 8192
     );
 }
+
+#[tokio::test]
+async fn cloud_egress_gate_blocks_remote_runtimes_in_router_and_host_backend() {
+    use aiw_agent::RunHost;
+    use aiw_core::config::Layer;
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("aiw-peer", Arc::new(ScriptedBackend::new(vec![])));
+
+    let remote_openai = InferenceProfile {
+        id: "cloud-openai".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: InferenceParams::default(),
+    };
+    let remote_peer = InferenceProfile {
+        id: "cloud-peer".into(),
+        name: "Peer".into(),
+        description: None,
+        runtime_id: "aiw-peer".into(),
+        model: "qwen".into(),
+        params: InferenceParams::default(),
+    };
+    let mut auto_remote = auto_profile("gpt-4.1-mini");
+    auto_remote.params.allow_remote = true;
+
+    // Default (`privacy.allow_cloud_models = true`): remote runtimes are allowed.
+    assert!(e.allow_cloud_models());
+    assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
+    assert!(e.resolve_runtime(remote_peer.clone()).is_ok());
+    assert!(e.route("gpt-4.1-mini", Some(8192), true).candidates.iter().any(|c| c.runtime_id == "remote-openai"));
+
+    // Turn Local only on (`privacy.allow_cloud_models = false`): every remote path is rejected.
+    e.0.config.set(Layer::Global, "privacy.allow_cloud_models", serde_json::json!(false)).unwrap();
+    assert!(!e.allow_cloud_models());
+
+    // 1. route_spec excludes remote runtimes even when profile asks for allow_remote = true.
+    let decision = e.route("gpt-4.1-mini", Some(8192), true);
+    assert!(decision.candidates.iter().all(|c| c.runtime_id != "remote-openai" && c.runtime_id != "aiw-peer"));
+    assert!(decision.excluded.iter().any(|x| x.runtime_id == "remote-openai"));
+
+    // 2. resolve_runtime blocks explicit remote profiles and auto profiles with actionable localized error.
+    let err_openai = e.resolve_runtime(remote_openai.clone()).unwrap_err();
+    assert!(matches!(err_openai, Error::Denied(_)), "{err_openai}");
+    assert!(err_openai.to_string().contains("modello locale") && err_openai.to_string().contains("remote-openai"), "{err_openai}");
+
+    let err_peer = e.resolve_runtime(remote_peer.clone()).unwrap_err();
+    assert!(matches!(err_peer, Error::Denied(_)), "{err_peer}");
+    assert!(err_peer.to_string().contains("aiw-peer"), "{err_peer}");
+
+    let err_auto = e.resolve_runtime(auto_remote.clone()).unwrap_err();
+    assert!(matches!(err_auto, Error::Denied(_)), "{err_auto}");
+
+    // 3. EngineHost::backend also blocks direct calls to remote runtimes.
+    let host = crate::host::EngineHost::new(e.clone(), None, None);
+    let err_backend = host.backend(&remote_openai).await.err().expect("remote backend must be rejected");
+    assert!(matches!(err_backend, Error::Denied(_)), "{err_backend}");
+
+    // 4. English localization when ui.language = "en".
+    e.0.config.set(Layer::Global, "ui.language", serde_json::json!("en")).unwrap();
+    let err_en = e.resolve_runtime(remote_openai.clone()).unwrap_err();
+    assert!(err_en.to_string().contains("Switch to a local model") && err_en.to_string().contains("allow cloud models"), "{err_en}");
+
+    // 5. Restoring `privacy.allow_cloud_models = true` re-enables remote runtimes.
+    e.0.config.set(Layer::Global, "privacy.allow_cloud_models", serde_json::json!(true)).unwrap();
+    assert!(e.resolve_runtime(remote_openai).is_ok());
+    assert!(e.resolve_runtime(auto_remote).is_ok());
+}

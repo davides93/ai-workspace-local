@@ -101,6 +101,7 @@ pub fn app_schema() -> SettingsSchema {
             "server.tls.cert_file": {"type": "string", "title": "Certificato TLS (file PEM)", "description": "Solo con server.tls = files: percorso del certificato (e dell'eventuale catena) in formato PEM", "default": ""},
             "server.tls.key_file": {"type": "string", "title": "Chiave privata TLS (file PEM)", "description": "Solo con server.tls = files: percorso della chiave privata in formato PEM", "default": ""},
             "security.secrets_at_rest": {"type": "string", "title": "Segreti cifrati sul disco", "description": "auto = i segreti (token, chiavi, password) si cifrano con una chiave custodita nel portachiavi del sistema, dove c'è; off = restano in chiaro, e quelli già cifrati tornano in chiaro alla partenza successiva. Ha effetto al riavvio. Non protegge da un programma che gira con il tuo stesso utente", "enum": ["auto", "off"], "default": "auto"},
+            "privacy.allow_cloud_models": {"type": "boolean", "title": "Consenti modelli remoti o cloud", "description": "Spento (o con «Solo locale» attivo), impedisce l'invio delle conversazioni a runtime remoti come server OpenAI-compatibili o dispositivi accoppiati", "default": true},
             "models.dir": {"type": "string", "title": "Cartella modelli", "default": ""},
             "workspace.root": {"type": "string", "title": "Cartella di lavoro degli agenti", "default": ""},
             "telemetry.otlp": {"type": "string", "title": "Endpoint OTLP (vuoto = disattivato)", "default": ""},
@@ -165,6 +166,8 @@ const WORKSPACE_FORBIDDEN: &[&str] = &[
     "server.tls.key_file",
     // Whether the secrets are encrypted on disk is the person's choice: a repository cannot switch it off.
     "security.secrets_at_rest",
+    // Whether conversations may leave the device for remote cloud models is the person's choice: a repository cannot enable cloud egress.
+    "privacy.allow_cloud_models",
     "models.dir",
     "workspace.root",
     "telemetry.otlp",
@@ -236,6 +239,8 @@ const MANAGEMENT_NEVER: &[&str] = &[
     "server.tls.cert_file",
     "server.tls.key_file",
     "security.secrets_at_rest",
+    // Whether conversations may leave the device for remote cloud models: an agent cannot enable cloud egress.
+    "privacy.allow_cloud_models",
     "telemetry.otlp",
     // Whose logged-in browser the agent drives: an agent does not widen its own reach.
     "browser.attach_url",
@@ -987,6 +992,7 @@ mod tests {
             "server.tls.cert_file",
             "server.tls.key_file",
             "security.secrets_at_rest",
+            "privacy.allow_cloud_models",
             "telemetry.otlp",
             "browser.attach_url",
         ];
