@@ -274,6 +274,10 @@ fn pick_local<'a>(models: &'a [LocalModel], device: &DeviceProfile) -> Option<(&
 }
 
 pub(crate) fn profile(description: String, runtime_id: &str, model: &str, ctx: u32) -> InferenceProfile {
+    profile_with_remote(description, runtime_id, model, ctx, matches!(runtime_id, "remote-openai" | "aiw-peer"))
+}
+
+pub(crate) fn profile_with_remote(description: String, runtime_id: &str, model: &str, ctx: u32, allow_remote: bool) -> InferenceProfile {
     InferenceProfile {
         id: "default".into(),
         name: "Predefinito".into(),
@@ -289,7 +293,7 @@ pub(crate) fn profile(description: String, runtime_id: &str, model: &str, ctx: u
             thinking: None,
             thinking_budget: None,
             adapters: vec![],
-            allow_remote: false,
+            allow_remote,
         },
     }
 }

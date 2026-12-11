@@ -398,6 +398,11 @@ impl RuntimeRegistry {
                 ..Default::default()
             });
         let settings = self.settings(id).unwrap_or_default();
+        let max_context = settings.get("max_context").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok()).or(m.max_context);
+        let privacy =
+            settings.get("privacy").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from).or_else(|| m.privacy.clone());
+        let cost_tier =
+            settings.get("cost_tier").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from).or_else(|| m.cost_tier.clone());
         Ok(RuntimeInfo {
             id: m.id.clone(),
             name: m.name.clone(),
@@ -420,6 +425,9 @@ impl RuntimeRegistry {
             homepage: m.homepage.clone(),
             adapter_format: m.adapters.as_ref().map(|a| a.format.clone()),
             route_priority: m.route_priority,
+            max_context,
+            privacy,
+            cost_tier,
         })
     }
 

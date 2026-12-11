@@ -698,3 +698,191 @@ async fn a_run_on_auto_announces_the_choice_and_falls_back_with_a_note() {
             || again.candidates[0].runtime_id == "llama-embedded" && again.candidates[0].context < 8192
     );
 }
+
+#[tokio::test]
+async fn remote_openai_maps_cloud_model_reserves_slot_and_falls_back_on_capability_errors() {
+    // 1. Unmapped remote-openai is skipped in RoutePlan::from_decision (never receives raw local GGUF id).
+    let unmapped = aiw_core::api::RouteDecision {
+        model: "qwen3-4b-q4_k_m".into(),
+        wanted_context: 8192,
+        candidates: vec![
+            aiw_core::api::RouteCandidate {
+                rank: 1,
+                runtime_id: "llama-embedded".into(),
+                runtime_name: "llama-embedded".into(),
+                model: String::new(),
+                accelerator: "cpu".into(),
+                offload: "none".into(),
+                gpu_layers: None,
+                context: 8192,
+                need_mb: 2000,
+                kv_mb: 100,
+                kv_estimated: false,
+                remote: false,
+                ready: true,
+                reason: "locale".into(),
+            },
+            aiw_core::api::RouteCandidate {
+                rank: 2,
+                runtime_id: "remote-openai".into(),
+                runtime_name: "Endpoint remoto".into(),
+                model: String::new(), // unmapped!
+                accelerator: "remote".into(),
+                offload: "none".into(),
+                gpu_layers: None,
+                context: 8192,
+                need_mb: 0,
+                kv_mb: 0,
+                kv_estimated: false,
+                remote: true,
+                ready: true,
+                reason: "cloud".into(),
+            },
+        ],
+        excluded: vec![],
+        notes: vec![],
+    };
+    let rp = RoutePlan::from_decision(unmapped, "qwen3-4b-q4_k_m", vec![]).unwrap();
+    assert_eq!(rp.steps.len(), 1);
+    assert_eq!(rp.steps[0].runtime_id, "llama-embedded");
+
+    // 2. Mapped remote-openai gets a reserved fallback slot even with 3 local candidates ahead of it.
+    let mut candidates: Vec<aiw_core::api::RouteCandidate> = ["a", "b", "c"]
+        .iter()
+        .enumerate()
+        .map(|(i, r)| aiw_core::api::RouteCandidate {
+            rank: i as u32 + 1,
+            runtime_id: (*r).into(),
+            runtime_name: (*r).into(),
+            model: "local-gguf".into(),
+            accelerator: "cpu".into(),
+            offload: "none".into(),
+            gpu_layers: None,
+            context: 8192,
+            need_mb: 1000,
+            kv_mb: 100,
+            kv_estimated: false,
+            remote: false,
+            ready: true,
+            reason: "locale".into(),
+        })
+        .collect();
+    candidates.push(aiw_core::api::RouteCandidate {
+        rank: 4,
+        runtime_id: "remote-openai".into(),
+        runtime_name: "Endpoint remoto".into(),
+        model: "gpt-4o".into(),
+        accelerator: "remote".into(),
+        offload: "none".into(),
+        gpu_layers: None,
+        context: 128_000,
+        need_mb: 0,
+        kv_mb: 0,
+        kv_estimated: false,
+        remote: true,
+        ready: true,
+        reason: "cloud".into(),
+    });
+    let rp = RoutePlan::from_decision(
+        aiw_core::api::RouteDecision { model: "local-gguf".into(), wanted_context: 8192, candidates, excluded: vec![], notes: vec![] },
+        "local-gguf",
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(rp.steps.len(), 1 + MAX_FALLBACKS);
+    assert_eq!(rp.steps.last().unwrap().runtime_id, "remote-openai");
+    assert_eq!(rp.steps.last().unwrap().model, "gpt-4o");
+
+    // 3. build_routed falls back to a remote step on vision/context-length capability errors.
+    let cap_plan = RoutePlan::from_decision(
+        aiw_core::api::RouteDecision {
+            model: "local-gguf".into(),
+            wanted_context: 8192,
+            candidates: vec![
+                aiw_core::api::RouteCandidate {
+                    rank: 1,
+                    runtime_id: "a".into(),
+                    runtime_name: "a".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 2,
+                    runtime_id: "remote-openai".into(),
+                    runtime_name: "Endpoint remoto".into(),
+                    model: "gpt-4o".into(),
+                    accelerator: "remote".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 128_000,
+                    need_mb: 0,
+                    kv_mb: 0,
+                    kv_estimated: false,
+                    remote: true,
+                    ready: true,
+                    reason: "cloud".into(),
+                },
+            ],
+            excluded: vec![],
+            notes: vec![],
+        },
+        "local-gguf",
+        vec![],
+    )
+    .unwrap();
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: maximum context length exceeded")),
+        ("remote-openai", Behaviour::Serves("risposta cloud")),
+    ]);
+    let b = build_routed(&cap_plan, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "risposta cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
+}
+
+#[tokio::test]
+async fn local_only_excludes_remote_and_hybrid_auto_resolves_cloud_vision() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+    // Configure remote-openai with api_key and vision/default models.
+    e.update_runtime_settings(
+        "remote-openai",
+        json!({
+            "base_url": "https://api.example.com/v1",
+            "api_key": "sk-test",
+            "default_model": "gpt-4o-mini",
+            "vision_model": "gpt-4o",
+            "max_context": 128000
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    )
+    .unwrap();
+
+    // Default routing.mode is local_only: even with allow_remote=true, zero remote candidates.
+    let d_local = e.route("qwen", Some(8192), true);
+    assert!(d_local.candidates.iter().all(|c| !c.remote), "{:?}", d_local.candidates);
+    // And auto:vision fails with Conflict when no local vision model is installed.
+    assert!(matches!(e.profile("auto:vision"), Err(Error::Conflict(_))));
+
+    // Enable hybrid_auto: route includes mapped remote-openai, and auto:vision resolves to gpt-4o.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let d_hybrid = e.route("qwen", Some(8192), true);
+    let remote = d_hybrid.candidates.iter().find(|c| c.runtime_id == "remote-openai").expect("remote-openai candidate");
+    assert_eq!(remote.model, "gpt-4o-mini");
+    assert!(remote.remote);
+
+    let vis = e.profile("auto:vision").unwrap();
+    assert_eq!((vis.runtime_id.as_str(), vis.model.as_str()), ("remote-openai", "gpt-4o"));
+}

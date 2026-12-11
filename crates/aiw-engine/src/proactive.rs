@@ -973,6 +973,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
                 &defaults::Availability::from_runtimes(&self.0.runtimes.list()),
                 &MainModel { runtime_id: main.runtime_id.clone(), model: main.model.clone() },
                 None,
+                None,
             );
             picks.summarize.map(|p| {
                 let mut prof = defaults::profile(p.name.clone(), &p.runtime_id, &p.model, p.context.min(8192));

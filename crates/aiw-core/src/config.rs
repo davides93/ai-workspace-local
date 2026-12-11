@@ -94,6 +94,9 @@ pub fn app_schema() -> SettingsSchema {
             "mcp.sampling.max_calls": {"type": "integer", "title": "Richieste di campionamento MCP per run", "description": "Quante volte, in un run, un server MCP con il campionamento attivo può chiedere una risposta al modello", "default": 5, "minimum": 1, "maximum": 50},
             "mcp.sampling.max_tokens": {"type": "integer", "title": "Token di campionamento MCP per run", "description": "Token (stimati) che le richieste di campionamento dei server MCP possono usare in un run; contano nel budget del run", "default": 8000, "minimum": 100},
             "routing.bandit": {"type": "boolean", "title": "Router a bandit tra i profili candidati degli agenti", "description": "Per gli agenti con profili candidati sceglie a ogni run il profilo con UCB1, usando i pollici e i task di valutazione superati come reward", "default": false},
+            "routing.mode": {"type": "string", "title": "Modalità di routing ibrido", "description": "local_only = solo modelli locali (nessun dato lascia il dispositivo); hybrid_ask = chiede conferma prima di inviare un turno al cloud; hybrid_auto = assegna automaticamente i ruoli consentiti al provider cloud configurato. Un repository può solo restringerla, mai allargarla", "enum": ["local_only", "hybrid_ask", "hybrid_auto"], "default": "local_only"},
+            "routing.cloud_roles": {"type": "array", "title": "Ruoli consentiti sul cloud", "description": "Quali ruoli o escalation possono usare il provider cloud configurato (plan, vision, long_context). Un repository può solo ridurre l'elenco, mai aggiungere ruoli", "items": {"type": "string", "enum": ["plan", "vision", "long_context"]}, "default": ["plan", "vision", "long_context"]},
+            "routing.cloud_budget_tokens": {"type": "integer", "title": "Budget di token cloud per run (0 = nessun limite)", "description": "Limite massimo di token (prompt + risposta) inviati al cloud in un singolo run; esaurito il budget i turni successivi restano locali. Un repository può solo abbassarlo, mai alzarlo", "default": 0, "minimum": 0},
             "network.allow_domains": {"type": "array", "title": "Domini consentiti a web/browser (vuoto = tutti i pubblici)", "items": {"type": "string"}, "default": []},
             "server.lan": {"type": "boolean", "title": "Accesso dalla LAN (richiede pairing)", "default": false},
             "server.port": {"type": "integer", "title": "Porta API", "default": 7777, "minimum": 1024, "maximum": 65535},
@@ -150,7 +153,13 @@ const WORKSPACE_TIGHTEN_ONLY: &[(&str, &[&str])] = &[
     ("sandbox.mode", &["read-only", "workspace-write", "off"]),
     // A repository may close the network of the shell, never open it.
     ("sandbox.shell_network", &["off", "on"]),
+    // A repository may restrict cloud routing (e.g. force local_only), never enable or widen it.
+    ("routing.mode", &["local_only", "hybrid_ask", "hybrid_auto"]),
 ];
+
+/// Non-enum keys that the workspace layer may only tighten (narrow role list or lower token cap),
+/// never loosen; also forbidden to the management tools.
+const WORKSPACE_TIGHTEN_ONLY_CUSTOM: &[&str] = &["routing.cloud_roles", "routing.cloud_budget_tokens"];
 
 /// Machine-level keys the workspace layer cannot set: network reach, the listener, where models
 /// and the working folder live, and where telemetry goes.
@@ -249,7 +258,12 @@ pub fn management_protected_keys() -> &'static [&'static str] {
 /// The keys the management tools of the Assistant never change: the security keys a repository may
 /// only tighten ([`WORKSPACE_TIGHTEN_ONLY`]) and the other protections of the app.
 pub fn management_forbidden_keys() -> Vec<&'static str> {
-    WORKSPACE_TIGHTEN_ONLY.iter().map(|(key, _)| *key).chain(MANAGEMENT_NEVER.iter().copied()).collect()
+    WORKSPACE_TIGHTEN_ONLY
+        .iter()
+        .map(|(key, _)| *key)
+        .chain(WORKSPACE_TIGHTEN_ONLY_CUSTOM.iter().copied())
+        .chain(MANAGEMENT_NEVER.iter().copied())
+        .collect()
 }
 
 /// Is `key` one the management tools change only with `aiw_setting_set_protected`?
@@ -259,7 +273,7 @@ pub fn is_management_protected_key(key: &str) -> bool {
 
 /// Is `key` one the management tools never change?
 pub fn is_management_forbidden_key(key: &str) -> bool {
-    MANAGEMENT_NEVER.contains(&key) || WORKSPACE_TIGHTEN_ONLY.iter().any(|(k, _)| *k == key)
+    MANAGEMENT_NEVER.contains(&key) || WORKSPACE_TIGHTEN_ONLY.iter().any(|(k, _)| *k == key) || WORKSPACE_TIGHTEN_ONLY_CUSTOM.contains(&key)
 }
 
 /// Is this the DevTools endpoint of a browser on this computer: `http://` or `ws://`, a loopback host (`127.x.y.z`, `[::1]`,
@@ -312,6 +326,22 @@ fn check_searxng_url(v: &Value) -> Result<()> {
             "`search.searxng_url` deve essere un indirizzo che inizia con http:// o https:// (per esempio http://localhost:8080)".into(),
         ))
     }
+}
+
+/// Allowed values in `routing.cloud_roles`.
+pub const VALID_CLOUD_ROLES: &[&str] = &["plan", "vision", "long_context"];
+
+fn check_cloud_roles(v: &Value) -> Result<()> {
+    let Some(arr) = v.as_array() else { return Ok(()) };
+    for item in arr {
+        let Some(role) = item.as_str() else {
+            return Err(Error::Invalid("`routing.cloud_roles` deve contenere solo stringhe (plan, vision, long_context)".into()));
+        };
+        if !VALID_CLOUD_ROLES.contains(&role) {
+            return Err(Error::Invalid(format!("`routing.cloud_roles`: ruolo non valido `{role}` (usa plan, vision o long_context)")));
+        }
+    }
+    Ok(())
 }
 
 /// An optional http(s) address (the speech server): empty or `http://…` / `https://…`.
@@ -640,6 +670,31 @@ impl LayeredConfig {
                 _ => None,
             };
         }
+        // `routing.cloud_roles`: a repository may only narrow the allowed cloud roles (subset of machine), never add roles.
+        if key == "routing.cloud_roles" {
+            let ws_roles: Vec<&str> = v.as_array()?.iter().map(|x| x.as_str()).collect::<Option<Vec<_>>>()?;
+            if ws_roles.iter().any(|r| !VALID_CLOUD_ROLES.contains(r)) {
+                return None;
+            }
+            let base = self.machine_value(key);
+            let base_roles: Vec<&str> = base
+                .as_ref()
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_else(|| VALID_CLOUD_ROLES.to_vec());
+            return ws_roles.iter().all(|r| base_roles.contains(r)).then(|| v.clone());
+        }
+        // `routing.cloud_budget_tokens`: a repository may only lower the token cap (or add a positive cap over 0 = unlimited).
+        if key == "routing.cloud_budget_tokens" {
+            let ws_cap = v.as_u64()?;
+            let base_cap = self.machine_value(key).and_then(|b| b.as_u64()).unwrap_or(0);
+            let tighter = match (base_cap, ws_cap) {
+                (0, _) => true,
+                (b, w) if w > 0 && w <= b => true,
+                _ => false,
+            };
+            return tighter.then(|| v.clone());
+        }
         Some(v.clone())
     }
 
@@ -691,6 +746,9 @@ impl LayeredConfig {
         }
         if key == "browser.attach_url" {
             check_attach_url(&value)?;
+        }
+        if key == "routing.cloud_roles" {
+            check_cloud_roles(&value)?;
         }
         let (lock, path) = match layer {
             Layer::Global => (&self.global, Some(self.global_path.clone())),
@@ -989,6 +1047,9 @@ mod tests {
             "security.secrets_at_rest",
             "telemetry.otlp",
             "browser.attach_url",
+            "routing.mode",
+            "routing.cloud_roles",
+            "routing.cloud_budget_tokens",
         ];
         expected.sort_unstable();
         assert_eq!(sorted, expected);
@@ -1034,5 +1095,62 @@ mod tests {
         std::fs::write(ws.join(".aiw/config.json"), r#"{"sandbox.shell_network":"off"}"#).unwrap();
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get_str("sandbox.shell_network").as_deref(), Some("off"));
+    }
+
+    #[test]
+    fn hybrid_routing_settings_default_to_local_only_and_tighten_in_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+        let c = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), Some(ws.join(".aiw/config.json")));
+
+        // Safe local-first defaults.
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+        assert_eq!(c.get("routing.cloud_roles"), Some(json!(["plan", "vision", "long_context"])));
+        assert_eq!(c.get("routing.cloud_budget_tokens").and_then(|v| v.as_u64()), Some(0));
+
+        // Unknown cloud roles are rejected.
+        assert!(c.set(Layer::Global, "routing.cloud_roles", json!(["act"])).is_err());
+
+        // Workspace cannot widen routing.mode from local_only to hybrid_auto.
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"hybrid_auto"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+
+        // Machine enables hybrid_auto with ["plan", "vision"] and budget 10_000.
+        c.set(Layer::Global, "routing.mode", json!("hybrid_auto")).unwrap();
+        c.set(Layer::Global, "routing.cloud_roles", json!(["plan", "vision"])).unwrap();
+        c.set(Layer::Global, "routing.cloud_budget_tokens", json!(10_000)).unwrap();
+
+        // Workspace can tighten mode, narrow roles, and lower budget.
+        std::fs::write(
+            ws.join(".aiw/config.json"),
+            r#"{"routing.mode":"hybrid_ask","routing.cloud_roles":["plan"],"routing.cloud_budget_tokens":2000}"#,
+        )
+        .unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
+        assert_eq!(c.get("routing.cloud_roles"), Some(json!(["plan"])));
+        assert_eq!(c.get("routing.cloud_budget_tokens").and_then(|v| v.as_u64()), Some(2000));
+
+        // Workspace cannot widen roles or raise/remove budget.
+        std::fs::write(
+            ws.join(".aiw/config.json"),
+            r#"{"routing.cloud_roles":["plan","vision","long_context"],"routing.cloud_budget_tokens":0}"#,
+        )
+        .unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get("routing.cloud_roles"), Some(json!(["plan", "vision"])));
+        assert_eq!(c.get("routing.cloud_budget_tokens").and_then(|v| v.as_u64()), Some(10_000));
+
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.cloud_budget_tokens":20000}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get("routing.cloud_budget_tokens").and_then(|v| v.as_u64()), Some(10_000));
+
+        // Workspace CAN impose a cap when machine is unlimited (0).
+        c.set(Layer::Global, "routing.cloud_budget_tokens", json!(0)).unwrap();
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.cloud_budget_tokens":5000}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get("routing.cloud_budget_tokens").and_then(|v| v.as_u64()), Some(5000));
     }
 }

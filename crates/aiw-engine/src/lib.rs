@@ -959,9 +959,29 @@ impl Engine {
     /// conflict the person can fix, like a profile without a model.
     pub fn resolve_auto_profile(&self, task: aiw_core::api::AdviserTask) -> Result<InferenceProfile> {
         use aiw_core::api::AdviserTask;
+        let allow_remote = self.routing_allows_remote();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec) {
+        if let Some(p) = adviser::auto_profile_with_remote(task, &rec, allow_remote) {
             return Ok(p);
+        }
+        if allow_remote {
+            let task_hint = match task {
+                AdviserTask::Vision => "vision",
+                AdviserTask::Reasoning => "plan",
+                AdviserTask::Chat => "chat",
+                AdviserTask::Agent => "agent",
+                AdviserTask::Embeddings => "embeddings",
+            };
+            let role_ok = match task {
+                AdviserTask::Vision => self.routing_cloud_roles().iter().any(|r| r == "vision"),
+                AdviserTask::Reasoning => self.routing_cloud_roles().iter().any(|r| r == "plan"),
+                _ => true,
+            };
+            if role_ok {
+                if let Some(cloud) = self.cloud_model_profile(task_hint) {
+                    return Ok(cloud);
+                }
+            }
         }
         if task != AdviserTask::Vision {
             if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
@@ -1852,6 +1872,7 @@ impl Engine {
         }
         // Models by role: only for the run the person started, never for a sub-agent.
         let roles = if depth == 0 { self.resolve_roles(&agent, &profile) } else { None };
+        let hybrid = if depth == 0 { self.hybrid_config(&profile) } else { None };
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
@@ -1880,6 +1901,7 @@ impl Engine {
             root_run: run_id.into(),
             thinking,
             roles,
+            hybrid,
         }
     }
 
@@ -1900,6 +1922,7 @@ impl Engine {
             own.max_turns.or_else(|| setting("agents.budget.max_turns").map(|n| n.min(u32::MAX as u64) as u32)),
             own.max_seconds.or_else(|| setting("agents.budget.max_seconds")).map(|s| cap_seconds.map_or(s, |c| s.min(c))).or(cap_seconds),
         )
+        .with_cloud_budget(setting("routing.cloud_budget_tokens"))
     }
 
     /// The skills of the user (`<data>/skills`, read as they are) and those the workspace brings (`<workspace>/.aiw/skills`, which

@@ -499,6 +499,11 @@ pub fn parse_auto_profile(id: &str) -> Option<AdviserTask> {
 
 /// The profile an `auto:<task>` id stands for right now, from the adviser's installed choice.
 pub fn auto_profile(task: AdviserTask, rec: &Recommendations) -> Option<aiw_core::api::InferenceProfile> {
+    auto_profile_with_remote(task, rec, false)
+}
+
+/// Like [`auto_profile`], propagating whether hybrid policy permits remote fallback.
+pub fn auto_profile_with_remote(task: AdviserTask, rec: &Recommendations, allow_remote: bool) -> Option<aiw_core::api::InferenceProfile> {
     let c = rec.for_task(task).installed.as_ref()?;
     let label = match task {
         AdviserTask::Chat => "chat",
@@ -508,7 +513,7 @@ pub fn auto_profile(task: AdviserTask, rec: &Recommendations) -> Option<aiw_core
         AdviserTask::Embeddings => "ricerca",
     };
     // The runtime is left to the router, which decides it (and the fallbacks) when the run starts.
-    let mut p = crate::defaults::profile(format!("{} ({})", c.name, c.reason), "auto", &c.model, c.context);
+    let mut p = crate::defaults::profile_with_remote(format!("{} ({})", c.name, c.reason), "auto", &c.model, c.context, allow_remote);
     p.id = auto_profile_id(task);
     p.name = format!("Automatico: {label}");
     p.params.thinking = c.thinking;
@@ -534,6 +539,16 @@ pub struct PeerPlanner {
     pub model: String,
 }
 
+/// A configured cloud provider that may take the `plan` role when local hardware is below tier `l`
+/// and hybrid routing policy allows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloudPlanner {
+    pub runtime_id: String,
+    pub name: String,
+    pub model: String,
+    pub context: u32,
+}
+
 /// What `roles: "auto"` assigns to a role instead of the agent's own model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RolePick {
@@ -543,6 +558,8 @@ pub struct RolePick {
     pub context: u32,
     /// The model is on a paired device, not here.
     pub peer: bool,
+    /// The model is on a configured cloud provider (`remote-openai`).
+    pub cloud: bool,
 }
 
 /// The decision of `roles: "auto"` for a device class. A role left `None` runs on the agent's own
@@ -594,6 +611,7 @@ fn role_pick(c: &Candidate, task: AdviserTask) -> RolePick {
             _ => context_for(c.context, c.fit),
         },
         peer: false,
+        cloud: false,
     }
 }
 
@@ -616,6 +634,7 @@ pub fn plan_auto_roles(
     avail: &Availability,
     main: &MainModel,
     peer: Option<&PeerPlanner>,
+    cloud: Option<&CloudPlanner>,
 ) -> AutoRolePicks {
     let rec = advise(device, local, catalog, avail);
     let tier = rec.tier.clone();
@@ -628,9 +647,25 @@ pub fn plan_auto_roles(
         .or_else(|| installed.iter().find(|c| c.id == main.model));
 
     if let Some(p) = peer.filter(|p| tier_rank(&p.tier) > tier_rank(&tier) && tier_rank(&p.tier) >= tier_rank("l")) {
-        out.plan =
-            Some(RolePick { runtime_id: "aiw-peer".into(), model: p.model.clone(), name: p.name.clone(), context: 8192, peer: true });
+        out.plan = Some(RolePick {
+            runtime_id: "aiw-peer".into(),
+            model: p.model.clone(),
+            name: p.name.clone(),
+            context: 8192,
+            peer: true,
+            cloud: false,
+        });
         out.notes.push(format!("Il piano lo fa «{}», il dispositivo collegato più potente.", p.name));
+    } else if let Some(c) = cloud.filter(|_| tier_rank(&tier) < tier_rank("l")) {
+        out.plan = Some(RolePick {
+            runtime_id: c.runtime_id.clone(),
+            model: c.model.clone(),
+            name: c.name.clone(),
+            context: c.context,
+            peer: false,
+            cloud: true,
+        });
+        out.notes.push(format!("Il piano lo fa il modello cloud «{}» ({}).", c.model, c.name));
     }
     let mut resident: Vec<&Candidate> = main_c.into_iter().collect();
 
@@ -678,9 +713,13 @@ pub fn plan_auto_roles(
         }
         "l" | "xl" => {}
         "m" => {}
-        _ => out
-            .notes
-            .push("Questo dispositivo regge un solo modello alla volta: i ruoli cambiano solo il ragionamento e il compito.".into()),
+        _ => {
+            if out.plan.is_none() {
+                out.notes.push(
+                    "Questo dispositivo regge un solo modello alla volta: i ruoli cambiano solo il ragionamento e il compito.".into(),
+                );
+            }
+        }
     }
 
     if matches!(tier.as_str(), "m" | "l" | "xl") {
@@ -983,7 +1022,7 @@ mod tests {
     /// `main` is a catalog id; the model id it gets once installed is used for the agent's own model.
     fn picks(d: &DeviceProfile, local: &[&str], main: &str, peer: Option<&PeerPlanner>) -> AutoRolePicks {
         let local: Vec<LocalModel> = local.iter().map(|c| installed(c)).collect();
-        plan_auto_roles(d, &local, &catalog(), &avail(), &main_model(&installed(main).id), peer)
+        plan_auto_roles(d, &local, &catalog(), &avail(), &main_model(&installed(main).id), peer, None)
     }
 
     fn id_of(p: &Option<RolePick>) -> Option<&str> {
@@ -1069,5 +1108,37 @@ mod tests {
         // Nor one that is only as strong as "m".
         let mid = PeerPlanner { name: "Portatile".into(), tier: "m".into(), model: "x".into() };
         assert!(picks(&device("android", 4, None), &[], "qwen3-8b", Some(&mid)).plan.is_none());
+    }
+
+    #[test]
+    fn cloud_planner_takes_plan_below_tier_l_while_act_and_summarize_stay_local() {
+        let cloud =
+            CloudPlanner { runtime_id: "remote-openai".into(), name: "Endpoint remoto".into(), model: "gpt-4o".into(), context: 128_000 };
+        for (tier, d) in classes() {
+            let local = vec![installed("qwen3-8b"), installed("qwen3-0.6b"), installed("llama-3.2-3b")];
+            let main = main_model(&installed("llama-3.2-3b").id);
+            let p = plan_auto_roles(&d, &local, &catalog(), &avail(), &main, None, Some(&cloud));
+            if matches!(tier, "xs" | "s" | "m") {
+                let plan = p.plan.as_ref().unwrap_or_else(|| panic!("{tier}: expected cloud plan"));
+                assert!(plan.cloud && !plan.peer, "{tier}: {plan:?}");
+                assert_eq!((plan.runtime_id.as_str(), plan.model.as_str()), ("remote-openai", "gpt-4o"));
+                assert!(p.act.is_none(), "{tier}: act must stay local");
+                if tier == "m" {
+                    // Smaller chat model can still be picked locally for summarize.
+                    assert!(p.summarize.as_ref().is_none_or(|s| !s.cloud));
+                }
+            } else {
+                // l and xl keep planning local.
+                assert!(p.plan.as_ref().is_none_or(|pl| !pl.cloud), "{tier}: {:?}", p.plan);
+            }
+        }
+        // A stronger paired LAN peer takes precedence over cloud on small devices.
+        let peer = PeerPlanner { name: "Studio".into(), tier: "xl".into(), model: "gpt-oss-120b".into() };
+        let s = device("linux", 8, None);
+        let local = vec![installed("llama-3.2-3b")];
+        let main = main_model(&installed("llama-3.2-3b").id);
+        let p = plan_auto_roles(&s, &local, &catalog(), &avail(), &main, Some(&peer), Some(&cloud));
+        let plan = p.plan.unwrap();
+        assert!(plan.peer && !plan.cloud);
     }
 }

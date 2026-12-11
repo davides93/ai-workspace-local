@@ -64,6 +64,15 @@ pub struct RuntimeManifest {
     /// (lower = preferred; see `aiw_engine::router`).
     #[serde(default = "default_route_priority")]
     pub route_priority: u32,
+    /// Maximum context window declared by a remote/cloud provider manifest (tokens).
+    #[serde(default)]
+    pub max_context: Option<u32>,
+    /// Privacy classification of a remote provider (`private_lan` | `cloud_zero_retention` | `cloud_standard`).
+    #[serde(default)]
+    pub privacy: Option<String>,
+    /// Relative cost tier of a remote provider (`free` | `low` | `medium` | `high`).
+    #[serde(default)]
+    pub cost_tier: Option<String>,
 }
 
 /// Priority of a runtime whose manifest does not say.
@@ -349,5 +358,23 @@ mod tests {
         let vars: BTreeMap<String, String> =
             [("bind".to_string(), "0.0.0.0".to_string()), ("port".to_string(), "50052".to_string())].into();
         assert_eq!(expand_args(launch, &settings, &vars), vec!["-H", "0.0.0.0", "-p", "50052", "-c"]);
+    }
+
+    #[test]
+    fn remote_openai_manifest_declares_hybrid_cloud_metadata() {
+        let all = builtin();
+        let remote = all.iter().find(|m| m.id == "remote-openai").unwrap();
+        assert!(remote.capabilities.iter().any(|c| c == "reasoning"));
+        assert!(remote.capabilities.iter().any(|c| c == "vision"));
+        assert!(remote.capabilities.iter().any(|c| c == "tools"));
+        assert_eq!(remote.max_context, Some(128_000));
+        assert_eq!(remote.privacy.as_deref(), Some("cloud_standard"));
+        assert_eq!(remote.cost_tier.as_deref(), Some("medium"));
+        for key in ["default_model", "plan_model", "vision_model", "long_context_model", "max_context", "privacy", "cost_tier"] {
+            assert!(remote.settings.properties.contains_key(key), "missing remote-openai setting {key}");
+        }
+        let peer = all.iter().find(|m| m.id == "aiw-peer").unwrap();
+        assert_eq!(peer.privacy.as_deref(), Some("private_lan"));
+        assert_eq!(peer.cost_tier.as_deref(), Some("free"));
     }
 }

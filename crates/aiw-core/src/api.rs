@@ -257,6 +257,15 @@ pub struct RuntimeInfo {
     /// Tie-break of the runtime router between equally good runtimes (lower = preferred).
     #[serde(default = "default_route_priority")]
     pub route_priority: u32,
+    /// Maximum context window declared by a remote/cloud provider manifest (tokens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_context: Option<u32>,
+    /// Privacy classification of a remote provider (`private_lan` | `cloud_zero_retention` | `cloud_standard`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy: Option<String>,
+    /// Relative cost tier of a remote provider (`free` | `low` | `medium` | `high`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_tier: Option<String>,
 }
 
 fn default_route_priority() -> u32 {

@@ -137,6 +137,31 @@ pub struct UserExtra {
     pub images: Vec<String>,
 }
 
+/// Configuration for per-turn cloud escalation and cloud token budgeting in a run.
+#[derive(Debug, Clone, Default)]
+pub struct HybridConfig {
+    /// `local_only` | `hybrid_ask` | `hybrid_auto`
+    pub mode: String,
+    /// Allowed cloud roles/triggers: `plan`, `vision`, `long_context`.
+    pub cloud_roles: Vec<String>,
+    /// Does the active local base model support vision?
+    pub local_supports_vision: bool,
+    /// Mapped cloud profile for `vision` escalation (if configured and allowed).
+    pub vision_profile: Option<InferenceProfile>,
+    /// Mapped cloud profile for `long_context` escalation (if configured and allowed).
+    pub long_context_profile: Option<InferenceProfile>,
+}
+
+impl HybridConfig {
+    pub fn allows_cloud(&self) -> bool {
+        matches!(self.mode.as_str(), "hybrid_auto" | "hybrid_ask")
+    }
+
+    pub fn allows_role(&self, role: &str) -> bool {
+        self.allows_cloud() && self.cloud_roles.iter().any(|r| r == role)
+    }
+}
+
 pub struct RunInput {
     pub run_id: String,
     pub thread_id: String,
@@ -175,6 +200,8 @@ pub struct RunInput {
     /// Models by role (plan, act, check, summarize), decided by the engine when the agent asks for
     /// them. `None`: every call uses `profile`, as always. Sub-agents never get one.
     pub roles: Option<RolePlan>,
+    /// Hybrid cloud escalation policy and mapped cloud profiles for this run (`None` = local only).
+    pub hybrid: Option<HybridConfig>,
 }
 
 #[derive(Debug, Default)]
@@ -373,12 +400,16 @@ fn is_acting_tool(registry: &ToolRegistry, name: &str) -> bool {
     name == crate::code::TOOL || registry.get(name).is_some_and(|t| matches!(t.risk(), Risk::Write | Risk::Exec | Risk::Computer))
 }
 
-/// Name of the AG-UI CUSTOM event that says which model handled a call (only in runs with roles).
+/// Name of the AG-UI CUSTOM event that says which model handled a call (only in runs with roles or cloud escalation).
 pub const MODEL_EVENT: &str = "aiw.model";
 /// Name of the AG-UI CUSTOM event emitted once at the start of a run with roles: who does what.
 pub const ROLES_EVENT: &str = "aiw.roles";
 /// Name of the AG-UI CUSTOM event with the verdict of the `check` pass.
 pub const CHECK_EVENT: &str = "aiw.check";
+/// Name of the AG-UI CUSTOM event emitted when the cloud token budget is exhausted and a turn stays local.
+pub const CLOUD_BUDGET_EVENT: &str = "aiw.cloud_budget";
+/// Name of the AG-UI CUSTOM event emitted when a turn escalates to a cloud model (vision or long_context).
+pub const ESCALATION_EVENT: &str = "aiw.escalation";
 
 /// Name of the AG-UI CUSTOM event emitted after a memory tool ran (the UI refreshes what it shows).
 pub const MEMORY_EVENT: &str = "aiw.memory";
@@ -708,7 +739,121 @@ impl AgentRunner {
             }
             let site = CallSite { first_call: !made_call, after_failure };
             let role = roles::role_for_call(site);
-            let picked = routing.pick(role, &host).await;
+            let mut picked = routing.pick(role, &host).await;
+            let mut escalation_reason: Option<&'static str> = None;
+
+            // Pre-turn hybrid escalation & cloud budget enforcement.
+            let is_cloud = |p: &roles::Picked| p.profile.runtime_id == "remote-openai";
+            let local_ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
+            let est_prompt_tokens = estimate_tokens(&messages);
+
+            if is_cloud(&picked) {
+                let allowed = input.hybrid.as_ref().is_none_or(|h| h.allows_cloud());
+                if !allowed {
+                    picked = routing.base().clone();
+                } else if input.budget.cloud_budget_exceeded() {
+                    let used = input.budget.used_cloud_tokens();
+                    let limit = input.budget.cloud_budget_limit().unwrap_or(0);
+                    ev.emit(AgEvent::Custom {
+                        name: CLOUD_BUDGET_EVENT.into(),
+                        value: json!({
+                            "used": used,
+                            "limit": limit,
+                            "role": role.as_str(),
+                            "fallback": "local",
+                            "message": format!("Budget cloud esaurito ({used}/{limit} token): il turno resta sul modello locale."),
+                        }),
+                    });
+                    picked = routing.base().clone();
+                } else if input.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask") {
+                    let req = ApprovalRequest {
+                        id: new_id("apr"),
+                        run_id: input.run_id.clone(),
+                        tool: "cloud_escalation".into(),
+                        args: json!({"role": role.as_str(), "model": picked.profile.model, "runtime": picked.profile.runtime_id}),
+                        risk: "medium".into(),
+                        reason: format!("Invia il turno {} al modello cloud `{}`?", role.as_str(), picked.profile.model),
+                    };
+                    if !host.approve(req).await {
+                        picked = routing.base().clone();
+                    }
+                }
+            } else if let Some(hybrid) = &input.hybrid {
+                if hybrid.allows_cloud() {
+                    let want_vision = !strip_images
+                        && needs_vision(&messages)
+                        && !hybrid.local_supports_vision
+                        && hybrid.allows_role("vision")
+                        && hybrid.vision_profile.is_some();
+                    let want_long_ctx = est_prompt_tokens > local_ctx_max as u64
+                        && hybrid.allows_role("long_context")
+                        && hybrid.long_context_profile.is_some();
+                    let target = if want_vision {
+                        hybrid.vision_profile.as_ref().map(|p| (p, "vision"))
+                    } else if want_long_ctx {
+                        hybrid.long_context_profile.as_ref().map(|p| (p, "long_context"))
+                    } else {
+                        None
+                    };
+                    if let Some((cloud_prof, reason)) = target {
+                        if input.budget.cloud_budget_exceeded() {
+                            let used = input.budget.used_cloud_tokens();
+                            let limit = input.budget.cloud_budget_limit().unwrap_or(0);
+                            ev.emit(AgEvent::Custom {
+                                name: CLOUD_BUDGET_EVENT.into(),
+                                value: json!({
+                                    "used": used,
+                                    "limit": limit,
+                                    "role": reason,
+                                    "fallback": "local",
+                                    "message": format!("Budget cloud esaurito ({used}/{limit} token): il turno {reason} resta sul modello locale."),
+                                }),
+                            });
+                        } else {
+                            let approved = if hybrid.mode == "hybrid_ask" {
+                                let req = ApprovalRequest {
+                                    id: new_id("apr"),
+                                    run_id: input.run_id.clone(),
+                                    tool: "cloud_escalation".into(),
+                                    args: json!({"reason": reason, "model": cloud_prof.model, "runtime": cloud_prof.runtime_id, "estimated_tokens": est_prompt_tokens}),
+                                    risk: "medium".into(),
+                                    reason: format!("Escalation al modello cloud `{}` per `{reason}`?", cloud_prof.model),
+                                };
+                                host.approve(req).await
+                            } else {
+                                true
+                            };
+                            if approved {
+                                match host.backend(cloud_prof).await {
+                                    Ok(cloud_backend) => {
+                                        picked = roles::Picked {
+                                            profile: cloud_prof.clone(),
+                                            backend: cloud_backend,
+                                            can_reason: false,
+                                            role: Some(role),
+                                        };
+                                        escalation_reason = Some(reason);
+                                        ev.emit(AgEvent::Custom {
+                                            name: ESCALATION_EVENT.into(),
+                                            value: json!({
+                                                "reason": reason,
+                                                "model": cloud_prof.model,
+                                                "runtime": cloud_prof.runtime_id,
+                                                "estimated_tokens": est_prompt_tokens,
+                                                "local_context": local_ctx_max,
+                                            }),
+                                        });
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!("cloud escalation ({reason}) unavailable, staying local: {e}");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             let ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
             // Context compaction (P10).
             if estimate_tokens(&messages) as f64 > input.compact_at * ctx_max as f64 && messages.len() > 6 {
@@ -724,14 +869,19 @@ impl AgentRunner {
                 } else {
                     let summ = routing.pick(ModelRole::Summarize, &host).await;
                     if routing.active() {
-                        Self::announce(&ev, &summ, None);
+                        Self::announce(&ev, &summ, None, None);
                     }
                     if let Some(n) = compact(&mut messages, summ.backend.as_ref(), &summ.profile.model, input).await {
                         ev.emit(AgEvent::Custom { name: "aiw.compacted".into(), value: json!({"removed_messages": n}) });
                     }
                 }
             }
-            let req_messages = if strip_images { without_images(&messages) } else { messages.clone() };
+            let strip_for_turn = strip_images
+                || (!is_cloud(&picked)
+                    && input.hybrid.as_ref().is_some_and(|h| !h.local_supports_vision)
+                    && has_images(&messages)
+                    && !needs_vision(&messages));
+            let req_messages = if strip_for_turn { without_images(&messages) } else { messages.clone() };
             let req = ChatRequest {
                 model: picked.profile.model.clone(),
                 messages: req_messages,
@@ -746,6 +896,7 @@ impl AgentRunner {
                     thinking::resolve(input.thinking, input.profile.params.thinking_budget, site)
                 },
             };
+            let turn_is_cloud = is_cloud(&picked);
             let stream = match picked.backend.chat(req, input.tool_ctx.cancel.clone()).await {
                 Ok(s) => s,
                 Err(e) if !strip_images && has_images(&messages) && looks_like_vision_error(&e.to_string()) => {
@@ -766,8 +917,8 @@ impl AgentRunner {
             made_call = true;
             // The stored message keeps the id its live events carry, so that clients can refer to it (feedback).
             let msg_id = new_id("msg");
-            if routing.active() {
-                Self::announce(&ev, &picked, Some(&msg_id));
+            if routing.active() || escalation_reason.is_some() {
+                Self::announce(&ev, &picked, Some(&msg_id), escalation_reason);
             }
             let (text, reasoning, mut calls, usage, stream_error) = Self::consume(stream, &ev, turn, &msg_id).await;
             if let Some(e) = stream_error {
@@ -794,16 +945,24 @@ impl AgentRunner {
                 return Err(e);
             }
             if let Some(u) = usage {
-                input.budget.record_tokens(u.prompt_tokens + u.completion_tokens);
+                let total_turn = u.prompt_tokens + u.completion_tokens;
+                input.budget.record_tokens(total_turn);
+                if turn_is_cloud {
+                    input.budget.record_cloud_tokens(total_turn);
+                }
                 let mut acc = outcome.usage.clone();
                 acc.prompt_tokens = u.prompt_tokens.max(acc.prompt_tokens);
                 acc.completion_tokens += u.completion_tokens;
                 acc.tokens_per_s = u.tokens_per_s.or(acc.tokens_per_s);
-                acc.context_used = Some(u.prompt_tokens + u.completion_tokens);
+                acc.context_used = Some(total_turn);
                 acc.context_max = Some(ctx_max);
                 outcome.usage = acc;
                 state.usage = Some(outcome.usage.clone());
                 ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
+            } else if turn_is_cloud {
+                // Fallback accounting when a remote provider omits usage in its stream.
+                let est = est_prompt_tokens + (text.len() as u64 / 3);
+                input.budget.record_cloud_tokens(est);
             }
             // Fallback: tool calls written as text.
             let mut text = text;
@@ -1097,16 +1256,19 @@ impl AgentRunner {
     }
 
     /// The small label of the inspector: which model handles this call, and in which role.
-    fn announce(ev: &Emitter<'_>, picked: &roles::Picked, message_id: Option<&str>) {
-        ev.emit(AgEvent::Custom {
-            name: MODEL_EVENT.into(),
-            value: json!({
-                "role": picked.role.map(|r| r.as_str()),
-                "model": picked.profile.model,
-                "runtime": picked.profile.runtime_id,
-                "messageId": message_id,
-            }),
+    fn announce(ev: &Emitter<'_>, picked: &roles::Picked, message_id: Option<&str>, escalation: Option<&str>) {
+        let remote = matches!(picked.profile.runtime_id.as_str(), "remote-openai" | "aiw-peer");
+        let mut val = json!({
+            "role": picked.role.map(|r| r.as_str()),
+            "model": picked.profile.model,
+            "runtime": picked.profile.runtime_id,
+            "messageId": message_id,
+            "remote": remote,
         });
+        if let Some(reason) = escalation {
+            val["escalation"] = json!(reason);
+        }
+        ev.emit(AgEvent::Custom { name: MODEL_EVENT.into(), value: val });
     }
 
     /// Runs the `check` pass when it applies: roles with a check, a tool that acted, at most
@@ -1162,8 +1324,12 @@ impl AgentRunner {
         actions: &[(String, String)],
         answer: &str,
     ) -> Option<String> {
-        let picked = routing.pick(ModelRole::Check, host).await;
-        Self::announce(ev, &picked, None);
+        let mut picked = routing.pick(ModelRole::Check, host).await;
+        if picked.profile.runtime_id == "remote-openai" && input.budget.cloud_budget_exceeded() {
+            picked = routing.base().clone();
+        }
+        let check_is_cloud = picked.profile.runtime_id == "remote-openai";
+        Self::announce(ev, &picked, None, None);
         let req = ChatRequest {
             model: picked.profile.model.clone(),
             messages: roles::check_messages(&input.user_input, actions, answer),
@@ -1192,7 +1358,13 @@ impl AgentRunner {
         while let Some(d) = stream.next().await {
             match d {
                 Ok(ChatDelta::Text(t)) => collect(splitter.push(&t), &mut text),
-                Ok(ChatDelta::Usage(u)) => input.budget.record_tokens(u.prompt_tokens + u.completion_tokens),
+                Ok(ChatDelta::Usage(u)) => {
+                    let total = u.prompt_tokens + u.completion_tokens;
+                    input.budget.record_tokens(total);
+                    if check_is_cloud {
+                        input.budget.record_cloud_tokens(total);
+                    }
+                }
                 Ok(_) => {}
                 Err(e) => {
                     tracing::info!("check pass interrupted: {e}");
@@ -1716,6 +1888,14 @@ fn reason_text(tool: &str, reason: &str, risk: Risk) -> String {
 
 fn has_images(msgs: &[Msg]) -> bool {
     msgs.iter().any(|m| matches!(&m.content, Some(MsgContent::Parts(p)) if p.iter().any(|x| matches!(x, ContentPart::ImageUrl { .. }))))
+}
+
+/// True when an image appears after the last assistant message (i.e. this turn has an unprocessed
+/// image that needs vision; once an assistant turn has handled it, follow-up text/tool turns can
+/// resume locally).
+fn needs_vision(msgs: &[Msg]) -> bool {
+    let start = msgs.iter().rposition(|m| m.role == "assistant").map(|i| i + 1).unwrap_or(0);
+    has_images(&msgs[start..])
 }
 
 fn without_images(msgs: &[Msg]) -> Vec<Msg> {

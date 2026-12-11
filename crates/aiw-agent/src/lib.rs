@@ -22,7 +22,10 @@ pub use hooks::HookConfig;
 pub use internal::{internal_tools, InternalTool};
 pub use narrow::{narrow_sandbox, narrow_tools, narrow_tools_delegating};
 pub use policy::{Decision, Policy, PolicyRule};
-pub use runner::{to_msgs, user_msg, AgentRunner, Checkpoint, RunEnd, RunHost, RunInput, RunOutcome, UserExtra, INSTRUCTION_NAME};
+pub use runner::{
+    to_msgs, user_msg, AgentRunner, Checkpoint, HybridConfig, RunEnd, RunHost, RunInput, RunOutcome, UserExtra, CLOUD_BUDGET_EVENT,
+    ESCALATION_EVENT, INSTRUCTION_NAME,
+};
 pub use skills::Skill;
 
 #[cfg(test)]
@@ -189,6 +192,7 @@ mod tests {
             root_run: "run_1".into(),
             thinking: None,
             roles: None,
+            hybrid: None,
         }
     }
 

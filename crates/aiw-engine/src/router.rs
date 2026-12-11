@@ -601,12 +601,59 @@ fn candidate(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: 
     }
 }
 
+/// Whether a request error indicates the local model lacks a required capability (vision) or
+/// exceeded its context window — a reason to fall back to a remote/cloud step if one is in the plan.
+pub fn is_capability_or_context_error(error: &str) -> bool {
+    let e = error.to_lowercase();
+    [
+        "vision",
+        "image input",
+        "does not support image",
+        "images are not supported",
+        "multimodal",
+        "mmproj",
+        "context length",
+        "context window",
+        "context size",
+        "maximum context",
+        "too many tokens",
+        "prompt troppo lungo",
+        "prompt is too long",
+    ]
+    .iter()
+    .any(|n| e.contains(n))
+}
+
+/// Resolves the configured cloud model id for a remote OpenAI-compatible runtime from its settings
+/// (`plan_model`, `vision_model`, `long_context_model`, `default_model`) or advertised `loaded_models`.
+/// Never returns a local GGUF model id.
+pub fn cloud_model_for(r: &RuntimeInfo, task_hint: Option<&str>) -> Option<String> {
+    let setting = |key: &str| r.settings.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let task_key = match task_hint {
+        Some("plan" | "reasoning") => Some("plan_model"),
+        Some("vision") => Some("vision_model"),
+        Some("long_context") => Some("long_context_model"),
+        _ => None,
+    };
+    task_key
+        .and_then(setting)
+        .or_else(|| setting("default_model"))
+        .or_else(|| r.loaded_models.iter().find(|m| !m.trim().is_empty() && !crate::defaults::looks_like_embedding_model(m)).cloned())
+}
+
+/// Maximum context window declared for a remote runtime (from settings or manifest metadata).
+pub fn remote_max_context(r: &RuntimeInfo) -> Option<u32> {
+    r.settings.get("max_context").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).or(r.max_context)
+}
+
 fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
     let spec = input.model;
     let want = input.want_context;
     let (need, kv, est) = need_mb(spec, want);
     let reason;
     let mut checked = false;
+    let mut mapped_model = String::new();
+    let mut ctx = want;
     if r.id == "aiw-peer" {
         let peers: Vec<&RemotePeer> =
             input.peers.iter().filter(|p| p.models.is_empty() || p.models.iter().any(|m| m == &spec.id)).collect();
@@ -631,17 +678,27 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
             ));
         }
     } else {
-        reason = "server remoto; nessun dato sulla sua memoria: stima non fatta".into();
+        if let Some(m) = cloud_model_for(r, None) {
+            mapped_model = m;
+        }
+        if let Some(max_ctx) = remote_max_context(r) {
+            ctx = want.min(max_ctx);
+        }
+        reason = if mapped_model.is_empty() {
+            "server remoto; nessun dato sulla sua memoria: stima non fatta".into()
+        } else {
+            format!("server remoto (modello «{mapped_model}»); nessun dato sulla sua memoria: stima non fatta")
+        };
     }
     let c = RouteCandidate {
         rank: 0,
         runtime_id: r.id.clone(),
         runtime_name: r.name.clone(),
-        model: String::new(),
+        model: mapped_model,
         accelerator: "remoto".into(),
         offload: "all".into(),
         gpu_layers: None,
-        context: want,
+        context: ctx,
         need_mb: need,
         kv_mb: kv,
         kv_estimated: est,
@@ -717,19 +774,43 @@ pub struct RouteStep {
 
 impl RoutePlan {
     pub fn from_decision(decision: RouteDecision, model: &str, extra: Vec<RouteStep>) -> Option<Self> {
-        let mut steps: Vec<RouteStep> = decision
+        let mut all_steps: Vec<RouteStep> = decision
             .candidates
             .iter()
-            .map(|c| RouteStep {
-                runtime_id: c.runtime_id.clone(),
-                runtime_name: c.runtime_name.clone(),
-                model: if c.model.is_empty() { model.to_string() } else { c.model.clone() },
-                context: c.context,
-                remote: c.remote,
+            .filter_map(|c| {
+                // Never substitute a raw local model id into a `remote-openai` endpoint when no
+                // cloud model was mapped for it.
+                if c.runtime_id == "remote-openai" && c.model.is_empty() {
+                    return None;
+                }
+                Some(RouteStep {
+                    runtime_id: c.runtime_id.clone(),
+                    runtime_name: c.runtime_name.clone(),
+                    model: if c.model.is_empty() { model.to_string() } else { c.model.clone() },
+                    context: c.context,
+                    remote: c.remote,
+                })
             })
             .collect();
-        steps.extend(extra);
-        steps.truncate(1 + MAX_FALLBACKS);
+        all_steps.extend(extra);
+        let limit = 1 + MAX_FALLBACKS;
+        let steps = if all_steps.len() <= limit {
+            all_steps
+        } else {
+            let (mut local, remote): (Vec<RouteStep>, Vec<RouteStep>) = all_steps.into_iter().partition(|s| !s.remote);
+            if remote.is_empty() {
+                local.truncate(limit);
+                local
+            } else {
+                // Reserve at least one slot for the highest-ranked remote fallback so >2 local
+                // runtimes never silently drop remote escalation.
+                let max_local = limit.saturating_sub(1);
+                local.truncate(max_local);
+                let remaining = limit.saturating_sub(local.len());
+                local.extend(remote.into_iter().take(remaining));
+                local
+            }
+        };
         (!steps.is_empty()).then_some(Self { decision, steps })
     }
 }
@@ -780,7 +861,7 @@ impl crate::Engine {
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
-        rank(&RouteInput {
+        let mut decision = rank(&RouteInput {
             model: spec,
             want_context: want,
             device: &self.device(),
@@ -789,7 +870,26 @@ impl crate::Engine {
             allow_remote,
             skips: &skips,
             embedded_accelerators: &compiled,
-        })
+        });
+        if allow_remote && !self.routing_allows_remote() {
+            let mut kept = Vec::with_capacity(decision.candidates.len());
+            for c in decision.candidates.drain(..) {
+                if c.remote {
+                    decision.excluded.push(RouteExclusion {
+                        runtime_id: c.runtime_id,
+                        runtime_name: c.runtime_name,
+                        reason: "routing.mode è local_only: i runtime remoti sono disattivati".into(),
+                    });
+                } else {
+                    kept.push(c);
+                }
+            }
+            for (i, c) in kept.iter_mut().enumerate() {
+                c.rank = i as u32 + 1;
+            }
+            decision.candidates = kept;
+        }
+        decision
     }
 
     /// Resolves a profile whose runtime is `auto`. Other profiles come back as they are, with no plan.
@@ -938,13 +1038,20 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
             let (plan, env, cursor) = (plan.clone(), env.clone(), cursor.clone());
             Box::pin(async move {
                 let kind = FailureKind::classify(&attempt.error);
-                if !kind.is_load_error() {
-                    return None;
-                }
                 let current = cursor.load(Ordering::SeqCst);
                 let step = plan.steps.get(current)?;
-                env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), &attempt.error);
-                let (i, backend) = start_chain(&plan, current + 1, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
+                let next_from = if kind.is_load_error() {
+                    env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), &attempt.error);
+                    current + 1
+                } else if !step.remote && is_capability_or_context_error(&attempt.error) {
+                    // Capability or context-length error on a local runtime: jump straight to the
+                    // next remote/cloud fallback step (another local runtime with the same model
+                    // has the same limitation).
+                    plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote).map(|(idx, _)| idx)?
+                } else {
+                    return None;
+                };
+                let (i, backend) = start_chain(&plan, next_from, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
                 cursor.store(i, Ordering::SeqCst);
                 Some(aiw_runtimes::Fallback { backend, model: plan.steps[i].model.clone(), prefix: None })
             })
