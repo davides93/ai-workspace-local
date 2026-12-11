@@ -157,6 +157,7 @@ export class HttpTransport implements Transport {
   createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
+  updateSessionFlags = (id: string, patch: { pinned?: boolean; archived?: boolean }) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, patch);
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
   mesh = () => this.req<MeshState>("GET", "/mesh");
   pairPeer = (address: string, code: string, fingerprint?: string) => this.req<PeerDevice>("POST", "/mesh/pair", { address, code, fingerprint });

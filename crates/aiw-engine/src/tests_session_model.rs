@@ -54,3 +54,57 @@ async fn a_team_session_refuses_a_model_of_its_own() {
         assert!(e.set_session_profile(&s.id, Some("grande")).is_err());
     }
 }
+
+#[tokio::test]
+async fn pinned_and_archived_flags_roundtrip_and_clean_up_on_delete() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let s = e.create_session("operator", Some("Importante".into())).unwrap();
+    assert_eq!(s.pinned, None);
+    assert_eq!(s.archived, None);
+
+    // Pinning and archiving persist via the documents table and appear in both session() and sessions().
+    let s = e.set_session_pinned(&s.id, true).unwrap();
+    assert_eq!(s.pinned, Some(true));
+    assert_eq!(s.archived, None);
+    let listed = e.sessions().unwrap();
+    assert_eq!(listed.iter().find(|x| x.id == s.id).unwrap().pinned, Some(true));
+
+    let s = e.set_session_archived(&s.id, true).unwrap();
+    assert_eq!(s.pinned, Some(true));
+    assert_eq!(s.archived, Some(true));
+    let listed = e.sessions().unwrap();
+    assert_eq!(listed.iter().find(|x| x.id == s.id).unwrap().archived, Some(true));
+
+    // Clearing removes the optional flags cleanly.
+    let s = e.set_session_pinned(&s.id, false).unwrap();
+    assert_eq!(s.pinned, None);
+    assert_eq!(s.archived, Some(true));
+    let s = e.set_session_archived(&s.id, false).unwrap();
+    assert_eq!(s.archived, None);
+
+    // Setting flags on an unknown session returns NotFound.
+    assert!(matches!(e.set_session_pinned("ses_missing", true), Err(Error::NotFound(_))));
+    assert!(matches!(e.set_session_archived("ses_missing", true), Err(Error::NotFound(_))));
+
+    // Deleting the session cleans up its stored flag documents.
+    e.set_session_pinned(&s.id, true).unwrap();
+    e.set_session_archived(&s.id, true).unwrap();
+    e.delete_session(&s.id).unwrap();
+    assert_eq!(e.0.store.get_doc::<bool>("session_pinned", &s.id).unwrap(), None);
+    assert_eq!(e.0.store.get_doc::<bool>("session_archived", &s.id).unwrap(), None);
+}
+
+#[tokio::test]
+async fn engine_sessions_hides_proactive_sessions_by_default() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let normal = e.create_session("operator", Some("Normale".into())).unwrap();
+    let proactive = e.create_session(&format!("{}operator", proactive::PROACTIVE_PREFIX), Some("Proposta".into())).unwrap();
+
+    let visible = e.sessions().unwrap();
+    assert!(visible.iter().any(|x| x.id == normal.id));
+    assert!(!visible.iter().any(|x| x.id == proactive.id));
+
+    let exported = e.0.store.all_sessions().unwrap();
+    assert!(exported.iter().any(|x| x.id == normal.id));
+    assert!(exported.iter().any(|x| x.id == proactive.id));
+}

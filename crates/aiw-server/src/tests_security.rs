@@ -543,6 +543,18 @@ async fn delete_and_rename_routes() {
     assert_eq!(got["title"], "Bilancio 2026");
     let (st, _) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{sid}"), Some(json!({"title": "   "}))).await;
     assert_eq!(st, 400);
+    let (st, pinned) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{sid}"), Some(json!({"pinned": true}))).await;
+    assert_eq!(st, 200, "{pinned}");
+    assert_eq!(pinned["pinned"], true);
+    let (st, archived) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{sid}"), Some(json!({"archived": true}))).await;
+    assert_eq!(st, 200, "{archived}");
+    assert_eq!(archived["pinned"], true);
+    assert_eq!(archived["archived"], true);
+    let (st, cleared) =
+        dispatch(app.clone(), "PATCH", &format!("/api/sessions/{sid}"), Some(json!({"pinned": false, "archived": false}))).await;
+    assert_eq!(st, 200, "{cleared}");
+    assert!(cleared.get("pinned").is_none());
+    assert!(cleared.get("archived").is_none());
     let (st, _) = dispatch(app.clone(), "PATCH", "/api/sessions/ses_assente", Some(json!({"title": "x"}))).await;
     assert_eq!(st, 404);
 

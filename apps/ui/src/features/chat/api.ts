@@ -50,6 +50,19 @@ export function useSetSessionProfile() {
   });
 }
 
+/** Pins/unpins or archives/unarchives a session; updates the sidebar list immediately. */
+export function useUpdateSessionFlags() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; pinned?: boolean; archived?: boolean }) => api.updateSessionFlags(v.id, { pinned: v.pinned, archived: v.archived }),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, pinned: s.pinned, archived: s.archived } : x)));
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
 export function useDeleteSession() {
   const api = useApi();
   const qc = useQueryClient();

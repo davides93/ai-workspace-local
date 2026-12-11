@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { cx } from "../../../shared/lib/cx";
 import { Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
 import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
 import { useReflect } from "../../learning/api";
 import { teamAgentId } from "../../teams/model/teams";
+import { useUpdateSessionFlags } from "../api";
 import { filterSessions, groupSessions } from "../model/sessions";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { SessionItem } from "./SessionItem";
@@ -15,11 +17,11 @@ export interface NewSessionInput {
 }
 
 /**
- * The sessions column: new session (agent, optional git worktree), search, and the sessions grouped
- * by day with rename and delete. The search box filters by title and agent name.
+ * The sessions column: new session (agent, optional git worktree), search, archived toggle, and the
+ * sessions grouped by Pinned + day with pin, archive, rename, reflect and delete.
  * In the simple interface «Nuova» starts a session with `defaultAgent` (the Assistente): no agent to choose, no worktree.
  */
-export function SessionList({ sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating, onCreate, onSelect, onDeleted, onClose }: {
+export function SessionList({ sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating, onCreate, onSelect, onArchived, onDeleted, onClose }: {
   sessions: UseQueryResult<Session[]>;
   agents: AgentProfile[];
   /** Teams are chosen like agents; their session agent id is `team:<id>`. */
@@ -31,6 +33,7 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
   creating: boolean;
   onCreate: (input: NewSessionInput) => void;
   onSelect: (id: string) => void;
+  onArchived?: (id: string) => void;
   onDeleted: (id: string) => void;
   /** Present when the list is shown off-canvas. */
   onClose?: () => void;
@@ -38,9 +41,11 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
   const [agent, setAgent] = useState(defaultAgent);
   const [isolated, setIsolated] = useState(false);
   const [query, setQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
   const reflect = useReflect();
+  const updateFlags = useUpdateSessionFlags();
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
@@ -53,14 +58,30 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
   );
   const agentName = nameOf;
   const list = sessions.data;
-  const shown = useMemo(() => (list ? filterSessions(list, query, nameOf) : []), [list, query, nameOf]);
+  const visibleCount = useMemo(
+    () => (list ? (showArchived ? list.length : list.filter((s) => !s.archived).length) : 0),
+    [list, showArchived],
+  );
+  const shown = useMemo(() => (list ? filterSessions(list, query, nameOf, showArchived) : []), [list, query, nameOf, showArchived]);
   const groups = useMemo(() => groupSessions(shown), [shown]);
 
   return (
     <div className="ws-sessions-in">
       <div className="ws-sessions-head">
         <h2 className="grow">{tr("chat.sessioni")}</h2>
-        {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
+        {list && list.length > 0 && (
+          <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: visibleCount })}>{visibleCount}</span>
+        )}
+        <button
+          type="button"
+          className={cx("ws-archived-toggle", showArchived && "is-on")}
+          aria-pressed={showArchived}
+          title={showArchived ? tr("chat.nascondi_archiviate") : tr("chat.mostra_archiviate")}
+          onClick={() => setShowArchived((v) => !v)}
+        >
+          <Icon name="archive" size={13} />
+          <span>{tr("chat.archiviate")}</span>
+        </button>
         {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
       </div>
 
@@ -113,13 +134,23 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
         >
           {() =>
             groups.length === 0 ? (
-              <EmptyState
-                className="ws-sessions-empty"
-                icon="search"
-                title={tr("chat.nessun_risultato")}
-                description={<>{t("chat.nessuna_sessione_contiene", { query })}</>}
-                action={<Button size="sm" onClick={() => setQuery("")}>{tr("chat.azzera_la_ricerca")}</Button>}
-              />
+              query.trim() ? (
+                <EmptyState
+                  className="ws-sessions-empty"
+                  icon="search"
+                  title={tr("chat.nessun_risultato")}
+                  description={<>{t("chat.nessuna_sessione_contiene", { query })}</>}
+                  action={<Button size="sm" onClick={() => setQuery("")}>{tr("chat.azzera_la_ricerca")}</Button>}
+                />
+              ) : (
+                <EmptyState
+                  className="ws-sessions-empty"
+                  icon="archive"
+                  title={tr("chat.tutte_le_sessioni_archiviate")}
+                  description={tr("chat.tutte_le_sessioni_archiviate_hint")}
+                  action={<Button size="sm" onClick={() => setShowArchived(true)}>{tr("chat.mostra_archiviate")}</Button>}
+                />
+              )
             ) : (
               <nav aria-label={tr("chat.elenco_delle_sessioni")}>
                 {groups.map((g) => (
@@ -135,6 +166,18 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
                           renaming={renamingId === s.id}
                           reflecting={reflect.isPending && reflect.variables === s.id}
                           onSelect={() => onSelect(s.id)}
+                          onTogglePin={() => updateFlags.mutate({ id: s.id, pinned: !s.pinned })}
+                          onToggleArchive={() => {
+                            const nextArchived = !s.archived;
+                            updateFlags.mutate(
+                              { id: s.id, archived: nextArchived },
+                              {
+                                onSuccess: () => {
+                                  if (nextArchived && !showArchived) onArchived?.(s.id);
+                                },
+                              },
+                            );
+                          }}
                           onRename={() => setRenamingId(s.id)}
                           onRenamed={() => setRenamingId(null)}
                           onReflect={() => reflect.mutate(s.id)}

@@ -104,14 +104,16 @@ export function ChatView() {
   const [uiMode, setUiMode] = useUiMode();
   const simple = uiMode === "simple";
   const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
+  const defaultAgentName = agents.data?.find((a) => a.id === defaultAgent)?.name;
+  const unarchived = useMemo(() => list?.filter((s) => !s.archived), [list]);
 
-  // No session in the URL (or a stale one): open the last used one, else the most recent.
+  // No session in the URL (or a stale one): open the last used unarchived one, else the most recent unarchived one.
   useEffect(() => {
-    if (!list || list.length === 0) return;
-    if (urlId && list.some((s) => s.id === urlId)) return;
-    const target = list.find((s) => s.id === lastChatSession()) ?? list[0];
+    if (!unarchived || unarchived.length === 0) return;
+    if (urlId && list?.some((s) => s.id === urlId)) return;
+    const target = unarchived.find((s) => s.id === lastChatSession()) ?? unarchived[0];
     navigate(chatPath(target.id), { replace: true });
-  }, [list, urlId]);
+  }, [list, unarchived, urlId]);
   useEffect(() => {
     if (openId) rememberChatSession(openId);
   }, [openId]);
@@ -209,8 +211,25 @@ export function ChatView() {
 
   const attachments = useAttachments();
   // Files belong to the conversation they were chosen in.
-  const { clear: clearAttachments } = attachments;
+  const { clear: clearAttachments, restore: restoreAttachments } = attachments;
   useEffect(() => clearAttachments(), [openId, clearAttachments]);
+
+  // A message queued for a session that was just lazily created (empty workspace or "Send in new chat").
+  const pendingSendRef = useRef<{ sessionId: string; text: string; files: typeof attachments.files } | null>(null);
+  useEffect(() => {
+    const pending = pendingSendRef.current;
+    if (!pending || pending.sessionId !== openId || conv.readySessionId !== openId || conv.running) return;
+    pendingSendRef.current = null;
+    log.current?.scrollToBottom();
+    void conv.send(
+      pending.text,
+      () => {
+        setInput(pending.text);
+        restoreAttachments(pending.files);
+      },
+      pending.files,
+    );
+  }, [openId, conv, setInput, restoreAttachments]);
 
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
@@ -238,10 +257,28 @@ export function ChatView() {
     [openId, setInput, setUiMode],
   );
 
+  const startInNewSession = async (targetAgent: string, text: string, files: typeof attachments.files) => {
+    if (!targetAgent || createSession.isPending) return;
+    setInput("");
+    attachments.clear();
+    try {
+      const created = await createSession.mutateAsync({ agent_id: targetAgent, isolation: "none" });
+      pendingSendRef.current = { sessionId: created.id, text, files };
+      navigate(chatPath(created.id));
+    } catch {
+      setInput(text);
+      attachments.restore(files);
+    }
+  };
+
   const send = () => {
     const text = input.trim();
     const files = attachments.files;
-    if ((!text && files.length === 0) || !openId || conv.running) return;
+    if ((!text && files.length === 0) || conv.running) return;
+    if (!openId) {
+      void startInNewSession(defaultAgent, text, files);
+      return;
+    }
     setInput("");
     attachments.clear();
     log.current?.scrollToBottom();
@@ -252,6 +289,17 @@ export function ChatView() {
     }, files);
   };
 
+  const sendInNewChat = () => {
+    const text = input.trim();
+    const files = attachments.files;
+    if ((!text && files.length === 0) || !conv.running) return;
+    const validActiveAgent = !simple && active && (
+      agents.data?.some((a) => a.id === active.agent_id) ||
+      teams.data?.some((t) => teamIdOf(active.agent_id) === t.id)
+    ) ? active.agent_id : defaultAgent;
+    void startInNewSession(validActiveAgent, text, files);
+  };
+
   const create = (input: NewSessionInput) =>
     createSession.mutate(input, {
       onSuccess: (s) => {
@@ -259,6 +307,12 @@ export function ChatView() {
         setShowSessions(false);
       },
     });
+  const onArchived = (id: string) => {
+    if (id === openId) {
+      rememberChatSession(null);
+      navigate("/chat", { replace: true });
+    }
+  };
   const onDeleted = (id: string) => {
     forgetSessionImages(id);
     forgetSessionRuns(id);
@@ -272,7 +326,7 @@ export function ChatView() {
   const sessionList = (onClose?: () => void) => (
     <SessionList
       sessions={sessions} agents={agents.data ?? []} teams={teams.data ?? []} defaultAgent={defaultAgent} simple={simple} activeId={openId}
-      creating={createSession.isPending} onCreate={create} onDeleted={onDeleted} onClose={onClose}
+      creating={createSession.isPending} onCreate={create} onArchived={onArchived} onDeleted={onDeleted} onClose={onClose}
       onSelect={(id) => {
         navigate(chatPath(id));
         setShowSessions(false);
@@ -280,12 +334,12 @@ export function ChatView() {
     />
   );
 
-  const noSessions = !!list && list.length === 0;
+  const noSessions = !!list && (!unarchived || unarchived.length === 0) && !openId;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
   const logState = listFailed
     ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
-    : sessions.isPending || (!!list?.length && !openId) ? { status: "loading" as const } : conv.history;
+    : sessions.isPending || (!!unarchived?.length && !openId) ? { status: "loading" as const } : conv.history;
   const voice = useVoice({
     sessionId: openId, ready: !!openId && logState.status === "ready", running: conv.running, items: conv.items, pending: conv.pending,
     send: (text, onRejected) => {
@@ -365,11 +419,18 @@ export function ChatView() {
         )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
-          value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running} disabled={!openId || logState.status !== "ready"}
+          value={input} onChange={setInput} onSend={send} onSendInNewChat={defaultAgent ? sendInNewChat : undefined} sendingInNewChat={createSession.isPending}
+          onStop={conv.stop} running={conv.running} disabled={(!openId && (!defaultAgent || createSession.isPending)) || logState.status !== "ready"}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
-          placeholder={!openId ? tr("chat.crea_una_sessione_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
+          placeholder={
+            logState.status === "loading"
+              ? tr("chat.carico_la_conversazione")
+              : !openId
+                ? (defaultAgent ? tr("chat.scrivi_a", { p: defaultAgentName ?? "l'agente" }) : tr("chat.crea_una_sessione_per_iniziare"))
+                : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })
+          }
         />
         {promptPicker && mcpPrompts.data && (
           <McpPromptPicker

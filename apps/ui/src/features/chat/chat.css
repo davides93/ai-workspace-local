@@ -15,6 +15,15 @@
 .ws-sessions-in { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ws-sessions-head { display: flex; align-items: center; gap: var(--space-2); padding: 14px 12px 10px; }
 .ws-sessions-head h2 { font-size: var(--fs-lg); }
+.ws-archived-toggle {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface-2);
+  color: var(--fg-muted); font: inherit; font-size: var(--fs-xs); font-weight: 500; cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.ws-archived-toggle:hover { color: var(--fg); border-color: var(--line-strong); background: var(--bg); }
+.ws-archived-toggle.is-on { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent); }
+.ws-archived-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ws-new { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 12px 10px; }
 .ws-new-row { display: flex; gap: 6px; }
 .ws-new-row select { flex: 1; min-width: 0; }
@@ -34,19 +43,29 @@
 .ws-session { display: flex; align-items: stretch; border-radius: var(--r-sm); position: relative; }
 .ws-session:hover { background: var(--surface-2); }
 .ws-session.is-active { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.ws-session.is-archived { opacity: 0.72; }
+.ws-session.is-archived:hover, .ws-session.is-archived.is-active { opacity: 1; }
 .ws-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 9px 10px; border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; cursor: pointer; color: inherit; }
-.ws-session-title { font-size: var(--fs-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-session-title { display: flex; align-items: center; gap: 5px; font-size: var(--fs-sm); font-weight: 600; min-width: 0; }
+.ws-session-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ws-session-pin { flex: none; color: var(--accent); }
 .ws-session-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--fg-faint); }
 .ws-session-agent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.ws-session-actions { display: flex; align-items: center; padding-right: 4px; opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
+.ws-session-actions {
+  position: absolute; right: 4px; top: 5px; z-index: 1;
+  display: flex; align-items: center; gap: 1px; padding: 1px 2px;
+  border-radius: var(--r-sm); background: var(--surface-2);
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease);
+}
 .ws-session:hover .ws-session-actions, .ws-session:focus-within .ws-session-actions { opacity: 1; }
-.ws-session-actions .icon-btn { width: 28px; height: 28px; }
+.ws-session-actions .icon-btn { width: 24px; height: 24px; }
+.ws-session-actions .icon-btn.is-on { color: var(--accent-ink); background: var(--accent-soft); }
 .ws-rename { flex: 1; min-width: 0; padding: 6px 6px 6px 8px; display: flex; flex-direction: column; gap: 4px; }
 .ws-rename-row { display: flex; align-items: center; gap: 2px; }
 .ws-rename-row .input { flex: 1; min-width: 0; padding-block: 5px; }
 @media (pointer: coarse) {
-  .ws-session-actions { opacity: 1; }
-  .ws-session-actions .icon-btn { width: 36px; height: 36px; }
+  .ws-session-actions { position: static; background: transparent; padding-right: 4px; opacity: 1; }
+  .ws-session-actions .icon-btn { width: 32px; height: 32px; }
   .ws-session-main { padding-block: 11px; }
 }
 /* Sessions as an off-canvas drawer on the left */
@@ -226,6 +245,7 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-composer-box:has(textarea:disabled) { background: var(--surface-2); }
 .ws-composer-box textarea { flex: 1; min-width: 0; min-height: 24px; max-height: 200px; padding: 4px 0; border: 0; outline: none; background: transparent; resize: none; overflow-y: auto; font-family: var(--font-body); font-size: var(--fs-md); line-height: 1.5; }
 .ws-composer-box textarea:disabled { cursor: not-allowed; }
+.ws-composer-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .ws-composer.is-dragging .ws-composer-box { border-color: var(--accent); border-style: dashed; background: var(--accent-soft); }
 .ws-attach { align-self: flex-end; flex: none; }
 /* Attachments: chips above the box while writing, under the bubble once sent. */

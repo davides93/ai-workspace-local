@@ -491,6 +491,8 @@ impl Store {
                     worktree: None,
                     channel: None,
                     profile: None,
+                    pinned: None,
+                    archived: None,
                 })
             })
             .optional()
@@ -500,7 +502,9 @@ impl Store {
     pub fn sessions(&self) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
         let mut st = c
-            .prepare("SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions ORDER BY updated_at DESC LIMIT 500")
+            .prepare(
+                "SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions WHERE agent_id NOT GLOB 'proactive:*' ORDER BY updated_at DESC LIMIT 500",
+            )
             .map_err(db)?;
         let rows = st
             .query_map([], |r| {
@@ -514,6 +518,8 @@ impl Store {
                     worktree: None,
                     channel: None,
                     profile: None,
+                    pinned: None,
+                    archived: None,
                 })
             })
             .map_err(db)?;
@@ -536,6 +542,8 @@ impl Store {
                     worktree: None,
                     channel: None,
                     profile: None,
+                    pinned: None,
+                    archived: None,
                 })
             })
             .map_err(db)?;
@@ -904,6 +912,8 @@ mod tests {
             worktree: None,
             channel: None,
             profile: None,
+            pinned: None,
+            archived: None,
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {
@@ -924,5 +934,30 @@ mod tests {
         assert_eq!(s.events("r").unwrap().len(), 1);
         s.delete_session("ses").unwrap();
         assert!(s.messages("ses").unwrap().is_empty());
+    }
+
+    #[test]
+    fn sessions_filters_proactive_while_all_sessions_keeps_them() {
+        let s = Store::in_memory().unwrap();
+        let make = |id: &str, agent_id: &str| Session {
+            id: id.into(),
+            title: id.into(),
+            agent_id: agent_id.into(),
+            created_at: "1".into(),
+            updated_at: "1".into(),
+            last_status: None,
+            worktree: None,
+            channel: None,
+            profile: None,
+            pinned: None,
+            archived: None,
+        };
+        s.upsert_session(&make("ses_user", "operator")).unwrap();
+        s.upsert_session(&make("ses_proactive", "proactive:operator")).unwrap();
+        let visible = s.sessions().unwrap();
+        assert_eq!(visible.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["ses_user"]);
+        let all = s.all_sessions().unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().any(|x| x.id == "ses_proactive"));
     }
 }

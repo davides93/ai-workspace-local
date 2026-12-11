@@ -136,6 +136,8 @@ export interface Transport {
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
+  /** Updates pinned and/or archived flags of a session. */
+  updateSessionFlags(id: string, patch: { pinned?: boolean; archived?: boolean }): Promise<Session>;
   deleteSession(id: string): Promise<void>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;
