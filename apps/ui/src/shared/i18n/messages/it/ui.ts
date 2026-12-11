@@ -67,4 +67,5 @@ export const uiIt = {
   "ui.status_unreachable": "Non raggiungibile",
   "ui.status_approval_required": "Da approvare",
   "ui.status_queued": "In coda",
+  "ui.status_paused": "In pausa",
 } as const;

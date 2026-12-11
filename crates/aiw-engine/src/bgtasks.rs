@@ -28,7 +28,8 @@
 //! again. A task is claimed under a lock before a segment starts, so a double click, a retry or the periodic pass
 //! never start two segments.
 
-use crate::proactive::{in_quiet_hours, parse_quiet_hours, short};
+use crate::automation_gate::GateBlock as Gate;
+use crate::proactive::short;
 use crate::Engine;
 use aiw_agent::{Checkpoint, RunBudget, RunEnd, RunInput};
 use aiw_core::api::{
@@ -121,17 +122,6 @@ impl Seed {
             budget,
         }
     }
-}
-
-/// A rule that stops a task now.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Gate {
-    pub reason: &'static str,
-    pub text: String,
-    /// It goes on by itself when the rule stops applying.
-    pub auto: bool,
-    /// The person's «anyway» does not lift it.
-    pub hard: bool,
 }
 
 /// How the run of a segment ended.
@@ -301,57 +291,7 @@ impl Engine {
     // ------------------------------------------------------------------ the rules
     /// What stops `t` right now, if anything.
     pub(crate) fn task_gate(&self, t: &BackgroundTask, now: DateTime<Local>) -> Option<Gate> {
-        if self.0.proactive.killed.load(Ordering::SeqCst) {
-            return Some(Gate {
-                reason: "kill_switch",
-                text: "Fermato dal pulsante di emergenza: riparte solo quando scegli di nuovo il livello nelle impostazioni.".into(),
-                auto: false,
-                hard: true,
-            });
-        }
-        if t.forced {
-            return None;
-        }
-        let quiet = self.cfg_str("proactive.quiet_hours", "");
-        if in_quiet_hours(&quiet, now.time()) {
-            let end = parse_quiet_hours(&quiet).map(|(_, b)| b.format("%H:%M").to_string()).unwrap_or_default();
-            return Some(Gate {
-                reason: "quiet_hours",
-                text: format!("Orario di silenzio ({}): riprende da solo alle {end}.", quiet.trim()),
-                auto: true,
-                hard: false,
-            });
-        }
-        let only_on_power = self.0.config.get("proactive.only_on_power").and_then(|v| v.as_bool()).unwrap_or(true);
-        if only_on_power && *self.0.proactive.on_power.lock().unwrap() == Some(false) {
-            return Some(Gate {
-                reason: "battery",
-                text: "Il computer è a batteria: riprende da solo quando è collegato.".into(),
-                auto: true,
-                hard: false,
-            });
-        }
-        let budget_min = self.cfg_u64("proactive.daily_budget_minutes", 15);
-        if budget_min == 0 {
-            // No time at all is not a day that ends: waiting for tomorrow would never end it.
-            return Some(Gate {
-                reason: "daily_budget",
-                text:
-                    "Il tempo al giorno dell'assistente proattivo è 0 minuti: aumentalo nelle impostazioni, o scegli «Riprendi comunque»."
-                        .into(),
-                auto: false,
-                hard: false,
-            });
-        }
-        if self.proactive_spent_s(now) + self.tasks_seconds_today(now) >= (budget_min * 60) as f64 {
-            return Some(Gate {
-                reason: "daily_budget",
-                text: format!("Il tempo di oggi è finito ({budget_min} minuti): riprende da solo domani."),
-                auto: true,
-                hard: false,
-            });
-        }
-        None
+        self.automation_gate().evaluate(now, t.forced)
     }
 
     // ------------------------------------------------------------------ creating

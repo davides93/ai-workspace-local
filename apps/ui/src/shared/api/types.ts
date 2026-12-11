@@ -1356,14 +1356,20 @@ export interface WorkflowDef {
   steps: WorkflowStep[];
 }
 
+export type WorkflowRunStatus = RunStatus | "paused";
+
 export interface WorkflowRun {
   id: string;
   workflow_id: string;
-  status: RunStatus;
+  status: WorkflowRunStatus;
   started_at: string;
   finished_at?: string;
   /** The run of the workflow that started this one as a sub-workflow. */
   parent_run_id?: string;
+  /** Why the run was paused or stopped (e.g. `restart`, `kill_switch`). */
+  pause_reason?: string;
+  /** Human-readable explanation of why the run is paused or stopped. */
+  pause_text?: string;
   steps: { id: string; status: "pending" | "running" | "done" | "failed" | "skipped" | "waiting"; output?: string; error?: string; attempts?: number }[];
 }
 
@@ -1915,6 +1921,10 @@ export interface ProactiveStatus {
   open_proposals: number;
   stopped_by_kill_switch: boolean;
   on_power?: boolean;
+  quiet_hours?: string;
+  in_quiet_hours?: boolean;
+  only_on_power?: boolean;
+  workflow_skipped_reason?: string;
 }
 
 // ---- background tasks (what the assistant does while the person is elsewhere: a chain of runs in one chat session)

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import type { WorkflowDef, WorkflowRun } from "../../shared/api/types";
@@ -90,5 +91,37 @@ export function useRunWorkflow() {
       qc.setQueryData<WorkflowRun[]>(qk.workflows.runs(), (list) => [run, ...(list ?? []).filter((r) => r.id !== run.id)]);
       void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
     },
+  });
+}
+
+/** Resumes a paused workflow run (e.g. one paused after an app restart). */
+export function useResumeWorkflowRun() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; force?: boolean }) => api.resumeWorkflowRun(v.id, v.force ? { force: true } : undefined),
+    meta: { handled: true },
+    onSuccess: (run) => {
+      toast(t("inbox.routines_resumed"));
+      qc.setQueryData<WorkflowRun[]>(qk.workflows.runs(), (list) => list?.map((r) => (r.id === run.id ? run : r)) ?? [run]);
+      void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
+    },
+    onError: (e) => toast(t("inbox.routines_err_resume", { error: errorMessage(e) }), "crit"),
+  });
+}
+
+/** Cancels a paused or running workflow run explicitly. */
+export function useCancelWorkflowRun() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.cancelWorkflowRun(id),
+    meta: { handled: true },
+    onSuccess: (run) => {
+      toast(t("inbox.routines_cancelled"));
+      qc.setQueryData<WorkflowRun[]>(qk.workflows.runs(), (list) => list?.map((r) => (r.id === run.id ? run : r)) ?? [run]);
+      void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
+    },
+    onError: (e) => toast(t("inbox.routines_err_cancel", { error: errorMessage(e) }), "crit"),
   });
 }

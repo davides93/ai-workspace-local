@@ -1958,6 +1958,12 @@ pub struct WorkflowRun {
     /// The run of the workflow that started this one as a sub-workflow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_run_id: Option<String>,
+    /// Why the run was paused or stopped (e.g. `restart`, `kill_switch`, `quiet_hours`, `battery`, `daily_budget`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<String>,
+    /// Human-readable explanation of why the run is paused or stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_text: Option<String>,
     pub steps: Vec<WorkflowStepRun>,
 }
 
@@ -2680,6 +2686,18 @@ pub struct ProactiveStatus {
     /// Power state when the platform reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_power: Option<bool>,
+    /// Configured quiet hours range (e.g. `22:00-07:00`), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<String>,
+    /// Whether the current local time falls within `quiet_hours`.
+    #[serde(default)]
+    pub in_quiet_hours: bool,
+    /// Whether background automation is restricted to AC power (`proactive.only_on_power`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_on_power: Option<bool>,
+    /// Why the last scheduled workflow trigger was skipped by the shared safety gate, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_skipped_reason: Option<String>,
 }
 
 // ---------------------------------------------------------------- background tasks

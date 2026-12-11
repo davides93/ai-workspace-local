@@ -70,12 +70,14 @@ export function TaskNotes({ task }: { task: BackgroundTask }) {
  * A task that is not finished: its state, why it is paused, how far it got, the confirmation it waits for, the commands
  * that make sense now and the box to tell it something. It never acts alone: whatever it wants to write asks as always.
  */
-export function TaskCard({ task, busy, answering, actions }: {
+export function TaskCard({ task, busy, answering, actions, onNavigate }: {
   task: BackgroundTask;
   busy: boolean;
   /** The id of the confirmation whose answer is on its way. */
   answering?: string;
   actions: TaskActions;
+  /** Optional callback fired when navigating to the task chat (e.g. to close a hosting modal). */
+  onNavigate?: () => void;
 }) {
   const id = useId();
   const [refusal, setRefusal] = useState<string>();
@@ -127,7 +129,7 @@ export function TaskCard({ task, busy, answering, actions }: {
         {can.addTime && <Button size="sm" variant="primary" icon="plus" disabled={busy} onClick={() => resume({ extend: { ...ADD_TIME } })}>{t("inbox.task_add_time")}</Button>}
         {can.addTimeAnyway && <Button size="sm" icon="bolt" disabled={busy} onClick={() => resume({ force: true, extend: { ...ADD_TIME } })}>{t("inbox.task_add_time_anyway")}</Button>}
         {can.cancel && <Button size="sm" variant="danger" icon="close" disabled={busy} onClick={() => setAsking(true)}>{t("inbox.task_cancel")}</Button>}
-        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm tk-chat">{t("inbox.apri_la_chat")}</Link>
+        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm tk-chat" onClick={onNavigate}>{t("inbox.apri_la_chat")}</Link>
       </div>
       {can.instruct && (
         <TaskInstructionBox busy={busy} onSend={(text, source, sent) => actions.send({ id: task.id, text, source }, { onSuccess: sent })} />
@@ -147,7 +149,7 @@ export function TaskCard({ task, busy, answering, actions }: {
 }
 
 /** A finished task: how it ended, and on request what was said to it and its history (it takes no more instructions). */
-export function TaskDoneRow({ task }: { task: BackgroundTask }) {
+export function TaskDoneRow({ task, onNavigate }: { task: BackgroundTask; onNavigate?: () => void }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const status = statusInfo(task);
@@ -157,7 +159,7 @@ export function TaskDoneRow({ task }: { task: BackgroundTask }) {
       <div className="tk-done-head">
         <Pill tone={status.tone}>{status.label}</Pill>
         <span id={`${id}-t`} className="tk-done-title">{task.title}</span>
-        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm">{t("inbox.apri_la_chat")}</Link>
+        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm" onClick={onNavigate}>{t("inbox.apri_la_chat")}</Link>
         <time className="faint text-xs" dateTime={task.finished_at ?? task.updated_at}>{relTime(task.finished_at ?? task.updated_at)}</time>
       </div>
       {ended && <p className="text-sm muted tk-done-text"><span className="faint">{task.error ? t("inbox.task_error") : t("inbox.task_result")}{" "}</span>{ended}</p>}

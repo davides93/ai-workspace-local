@@ -53,8 +53,17 @@ async fn every_step_is_saved_and_a_waiting_approval_survives_a_restart() {
     assert_eq!(saved[0].next, 1, "the approval is the step to run again");
     assert_eq!(e1.0.store.workflow_run(&first.id).unwrap().unwrap().status, "waiting_approval", "the run is saved at every change");
 
-    // "Restart": a second engine on the same data folder resumes the run and asks again.
+    // "Restart": a second engine on the same data folder pauses the interrupted run instead of auto-replaying it.
     let e2 = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    assert!(e2.approvals().is_empty(), "restart must not replay steps or re-ask approvals automatically");
+    let paused = e2.workflow_runs().into_iter().find(|r| r.id == first.id).unwrap();
+    assert_eq!(paused.status, "paused", "{paused:?}");
+    assert_eq!(paused.pause_reason.as_deref(), Some("restart"));
+    assert!(paused.pause_text.as_deref().unwrap_or_default().contains("riavvio"));
+    assert!(e2.audit().iter().any(|a| a.action == "workflow.paused" && a.run_id.as_deref() == Some(first.id.as_str())));
+
+    // Explicit user resume continues from the interrupted step and asks for approval again.
+    e2.resume_workflow_run(&first.id, false).await.unwrap();
     wait_until("approval asked again", || !e2.approvals().is_empty()).await;
     assert!(e2.audit().iter().any(|a| a.action == "workflow.resume" && a.run_id.as_deref() == Some(first.id.as_str())));
     let req = e2.approvals().remove(0);
@@ -342,11 +351,19 @@ async fn a_restart_runs_the_parent_again_from_the_subworkflow_step_and_closes_th
     let old_child = e1.workflow_runs().into_iter().find(|r| r.workflow_id == "figlio").unwrap();
 
     let e2 = Engine::new(options(data.path(), ws.path())).await.unwrap();
-    // The parent asks again, through a new child.
-    wait_until("new child waiting", || !e2.approvals().is_empty()).await;
+    // The old child is closed and the parent stays paused until explicitly resumed.
+    assert!(e2.approvals().is_empty(), "parent must stay paused after restart");
     let runs = e2.workflow_runs();
     let old = runs.iter().find(|r| r.id == old_child.id).unwrap();
     assert_eq!(old.status, "cancelled");
+    let parent = runs.iter().find(|r| r.id == first.id).unwrap();
+    assert_eq!(parent.status, "paused");
+    assert_eq!(parent.pause_reason.as_deref(), Some("restart"));
+
+    // Explicit resume restarts the parent from the sub-workflow step through a new child.
+    e2.resume_workflow_run(&first.id, false).await.unwrap();
+    wait_until("new child waiting", || !e2.approvals().is_empty()).await;
+    let runs = e2.workflow_runs();
     let new_child = runs.iter().find(|r| r.workflow_id == "figlio" && r.id != old_child.id).expect("a new child");
     assert_eq!(new_child.parent_run_id.as_deref(), Some(first.id.as_str()));
     let req = e2.approvals().remove(0);
@@ -393,4 +410,131 @@ async fn rewind_restores_originals_deletes_created_files_and_refuses_a_running_r
     assert!(engine.audit().iter().any(|a| a.action == "checkpoint.rewind" && a.run_id.as_deref() == Some("run_rw")));
     // Nothing left to rewind.
     assert!(matches!(engine.rewind("run_rw"), Err(Error::NotFound(_))));
+}
+
+fn scheduled_workflow(id: &str) -> WorkflowDef {
+    serde_json::from_value(json!({
+        "id": id,
+        "name": format!("Routine {id}"),
+        "enabled": true,
+        "trigger": {"kind": "interval", "seconds": 1},
+        "inputs": {},
+        "steps": [
+            {"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "."}}
+        ]
+    }))
+    .unwrap()
+}
+
+fn at_time(h: u32, m: u32) -> aiw_core::datetime::DateTime<aiw_core::datetime::Local> {
+    use aiw_core::datetime::{Local, NaiveTime};
+    let d = Local::now().date_naive();
+    Local.from_local_datetime(&d.and_time(NaiveTime::from_hms_opt(h, m, 0).unwrap())).earliest().unwrap()
+}
+
+#[tokio::test]
+async fn kill_switch_cancels_active_workflows_and_blocks_scheduled_triggers_until_reenabled() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    e.save_workflow(approval_workflow()).unwrap();
+    e.save_workflow(scheduled_workflow("sched_kill")).unwrap();
+
+    // Start a workflow that blocks on approval.
+    let active = e.run_workflow("durable", Map::new(), "user").await.unwrap();
+    wait_until("approval requested", || !e.approvals().is_empty()).await;
+
+    // Trigger kill switch.
+    let res = e.kill().await;
+    assert_eq!(res["workflows"], json!(1), "{res}");
+    assert!(e.approvals().is_empty());
+    let stopped = e.workflow_runs().into_iter().find(|r| r.id == active.id).unwrap();
+    assert_eq!(stopped.status, "cancelled");
+    assert_eq!(stopped.pause_reason.as_deref(), Some("kill_switch"));
+    assert!(stopped.pause_text.as_deref().unwrap_or_default().contains("emergenza"));
+    assert!(e.0.store.workflow_states().unwrap().is_empty());
+
+    // Prime scheduler baseline, then advance past interval (>= 30s) while kill switch is active.
+    let t0 = at_time(10, 0);
+    let _ = e.scheduled_workflows_pass(t0).await;
+    let t1 = t0 + aiw_core::datetime::Duration::seconds(60);
+    assert_eq!(e.scheduled_workflows_pass(t1).await, 0);
+    assert!(e.workflow_runs().iter().all(|r| r.workflow_id != "sched_kill"));
+    assert!(e.proactive_status_at(t1).workflow_skipped_reason.as_deref().unwrap_or_default().contains("emergenza"));
+    assert!(e.audit().iter().any(|a| a.action == "workflow.skipped" && a.decision.as_deref() == Some("kill_switch")));
+
+    // Manual run is refused without explicit confirmation, allowed with confirmation.
+    assert!(matches!(e.run_workflow("durable", Map::new(), "user").await, Err(Error::Conflict(_))));
+    let manual = e.run_workflow_with_confirm("sched_kill", Map::new(), "user", true).await.unwrap();
+    wait_until("manual succeeded", || e.workflow_runs().iter().any(|r| r.id == manual.id && r.status == "succeeded")).await;
+
+    // Re-enabling proactive automation lifts the kill switch for scheduled triggers.
+    e.set_config("global", "proactive.level", json!("propose")).unwrap();
+    let t2 = t1 + aiw_core::datetime::Duration::seconds(60);
+    assert_eq!(e.scheduled_workflows_pass(t2).await, 1);
+}
+
+#[tokio::test]
+async fn scheduled_workflows_respect_quiet_hours_battery_and_shared_daily_budget() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    e.save_workflow(scheduled_workflow("sched_gate")).unwrap();
+
+    // 1. Quiet hours block scheduled trigger and record reason.
+    e.set_config("global", "proactive.quiet_hours", json!("22:00-07:00")).unwrap();
+    let night0 = at_time(22, 58);
+    let _ = e.scheduled_workflows_pass(night0).await;
+    let night = night0 + aiw_core::datetime::Duration::seconds(60);
+    assert_eq!(e.scheduled_workflows_pass(night).await, 0);
+    assert!(e.proactive_status_at(night).in_quiet_hours);
+    assert_eq!(e.proactive_status_at(night).quiet_hours.as_deref(), Some("22:00-07:00"));
+    assert!(e.proactive_status_at(night).workflow_skipped_reason.as_deref().unwrap_or_default().contains("silenzio"));
+
+    // 2. Battery blocks scheduled trigger when only_on_power is true.
+    e.set_config("global", "proactive.quiet_hours", json!("")).unwrap();
+    e.set_config("global", "proactive.only_on_power", json!(true)).unwrap();
+    e.set_on_power(Some(false));
+    let day = night + aiw_core::datetime::Duration::seconds(60);
+    assert_eq!(e.scheduled_workflows_pass(day).await, 0);
+    assert!(e.proactive_status_at(day).workflow_skipped_reason.as_deref().unwrap_or_default().contains("batteria"));
+
+    // 3. Exhausted shared daily budget blocks scheduled trigger.
+    e.set_on_power(Some(true));
+    e.set_config("global", "proactive.daily_budget_minutes", json!(1)).unwrap();
+    let day2 = day + aiw_core::datetime::Duration::seconds(60);
+    e.spend_add(day2, 65.0);
+    assert_eq!(e.scheduled_workflows_pass(day2).await, 0);
+    assert!(e.proactive_status_at(day2).workflow_skipped_reason.as_deref().unwrap_or_default().contains("finito"));
+
+    // 4. With budget available, scheduled trigger runs and charges the shared counter.
+    e.set_config("global", "proactive.daily_budget_minutes", json!(15)).unwrap();
+    let day3 = day2 + aiw_core::datetime::Duration::seconds(60);
+    let before = e.tasks_seconds_today(aiw_core::datetime::Local::now());
+    assert_eq!(e.scheduled_workflows_pass(day3).await, 1);
+    wait_until("scheduled workflow finished", || {
+        e.workflow_runs().iter().any(|r| r.workflow_id == "sched_gate" && r.status == "succeeded")
+    })
+    .await;
+    wait_until("shared budget charged", || e.tasks_seconds_today(aiw_core::datetime::Local::now()) > before).await;
+}
+
+#[tokio::test]
+async fn paused_workflow_run_can_be_cancelled_explicitly() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e1 = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    e1.save_workflow(approval_workflow()).unwrap();
+    let first = e1.run_workflow("durable", Map::new(), "user").await.unwrap();
+    wait_until("approval requested", || !e1.approvals().is_empty()).await;
+
+    let e2 = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    let paused = e2.workflow_runs().into_iter().find(|r| r.id == first.id).unwrap();
+    assert_eq!(paused.status, "paused");
+
+    let cancelled = e2.cancel_workflow_run(&first.id).unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert!(cancelled.finished_at.is_some());
+    assert!(e2.0.store.workflow_states().unwrap().is_empty());
+    assert!(e2.audit().iter().any(|a| a.action == "workflow.cancel" && a.run_id.as_deref() == Some(first.id.as_str())));
 }

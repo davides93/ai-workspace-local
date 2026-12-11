@@ -11,8 +11,9 @@ use aiw_workflow::WorkflowState;
 use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -42,6 +43,10 @@ pub struct EngineHost {
     route: Option<crate::router::RoutePlan>,
     /// The background task this run is a segment of (see `bgtasks`).
     task: Option<crate::bgtasks::RunCtx>,
+    /// Cancels a workflow run (kill switch or explicit user cancel).
+    cancel: CancellationToken,
+    /// Milliseconds spent waiting for human approval in a workflow (excluded from daily budget).
+    approval_waited_ms: AtomicU64,
 }
 
 impl EngineHost {
@@ -58,6 +63,8 @@ impl EngineHost {
             run_id: None,
             route: None,
             task: None,
+            cancel: CancellationToken::new(),
+            approval_waited_ms: AtomicU64::new(0),
         }
     }
     /// `first` receives the first state of the run (a resumed run has no one waiting for it).
@@ -74,7 +81,16 @@ impl EngineHost {
             run_id: None,
             route: None,
             task: None,
+            cancel: CancellationToken::new(),
+            approval_waited_ms: AtomicU64::new(0),
         }
+    }
+    pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
+        self.cancel = cancel;
+        self
+    }
+    pub fn approval_waited(&self) -> Duration {
+        Duration::from_millis(self.approval_waited_ms.load(Ordering::Relaxed))
     }
     /// The run this host serves and, when its profile runs on `auto`, the router's plan: the
     /// next candidates are tried when the chosen runtime does not start or cannot load the model.
@@ -444,7 +460,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             detail: format!("{} (sotto-workflow di {parent_run_id})", wf.name),
         });
         let mut guard = Abandon(&self.engine, state.run.id.clone(), true);
-        let host = EngineHost::for_workflow(self.engine.clone(), wf.clone(), None);
+        let host = EngineHost::for_workflow(self.engine.clone(), wf.clone(), None).with_cancel(self.cancel.clone());
         let done = aiw_workflow::run_state(state, &host).await;
         guard.2 = false;
         match done.run.status.as_str() {
@@ -477,30 +493,51 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             reason: message.into(),
             risk: "medium".into(),
         };
-        self.engine.wait_approval_outcome(req, None, timeout_s.map(Duration::from_secs)).await
+        let started = Instant::now();
+        let outcome = self.engine.wait_approval_outcome(req, None, timeout_s.map(Duration::from_secs)).await;
+        self.approval_waited_ms.fetch_add(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        outcome
     }
 
     fn update(&self, run: &WorkflowRun) {
+        let mut to_save = run.clone();
         {
             let mut runs = self.engine.0.workflow_runs.lock().unwrap();
-            match runs.iter_mut().find(|r| r.id == run.id) {
-                Some(r) => *r = run.clone(),
-                None => runs.insert(0, run.clone()),
+            if let Some(existing) = runs.iter_mut().find(|r| r.id == run.id) {
+                if self.cancel.is_cancelled() && existing.status == "cancelled" {
+                    // Preserve kill-switch / user-cancel metadata already written by the engine.
+                    to_save = existing.clone();
+                } else {
+                    *existing = run.clone();
+                }
+            } else {
+                runs.insert(0, run.clone());
             }
             runs.truncate(100);
         }
-        let _ = self.engine.0.store.save_workflow_run(run);
+        let _ = self.engine.0.store.save_workflow_run(&to_save);
         if let Some(tx) = self.first_update.lock().unwrap().take() {
-            let _ = tx.send(run.clone());
+            let _ = tx.send(to_save);
         }
     }
 
     fn save_state(&self, state: &WorkflowState) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
         let _ = self.engine.0.store.save_workflow_state(state);
     }
 
     fn clear_state(&self, run_id: &str) {
         let _ = self.engine.0.store.clear_workflow_state(run_id);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    async fn cancelled(&self) {
+        self.cancel.cancelled().await
     }
 }
 

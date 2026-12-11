@@ -1,8 +1,10 @@
 import { Button, EmptyState, Page, PageHeader, Panel, QueryState } from "../../shared/ui";
 import { useApproveProposal, useDismissProposal, useProactiveStatus, useProactiveTick, useProposals } from "./api";
+import { AutomationSafetyBar } from "./components/AutomationSafetyBar";
 import { DoneRow, ProposalCard } from "./components/ProposalCard";
+import { ScheduledRoutinesPanel } from "./components/ScheduledRoutinesPanel";
 import { TasksPanel } from "./components/TasksPanel";
-import { decided, latestBriefing, statusLine, waiting } from "./model/proposals";
+import { decided, latestBriefing, waiting } from "./model/proposals";
 import "./inbox.css";
 
 import { t } from "../../shared/i18n";
@@ -22,8 +24,9 @@ export function InboxView() {
         subtitle={t("inbox.cose_che_l_assistente_ha")}
         actions={!off && <Button size="sm" icon="refresh" disabled={tick.isPending} onClick={() => tick.mutate()}>{t("inbox.controlla_adesso")}</Button>}
       />
-      {status.data && <p className="muted text-sm ib-status" role="status">{statusLine(status.data)}</p>}
+      <AutomationSafetyBar showNextWake />
       <TasksPanel />
+      <ScheduledRoutinesPanel />
       <QueryState query={proposals}>
         {(list) => {
           const open = waiting(list);
