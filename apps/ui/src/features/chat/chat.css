@@ -56,13 +56,13 @@
 .ws-session-meta time { flex: none; white-space: nowrap; }
 .ws-session-agent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ws-session-actions {
-  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  position: absolute; right: 4px; top: 4px;
   display: flex; align-items: center; padding: 2px; border-radius: var(--r-sm);
   background: var(--surface-2); box-shadow: -8px 0 10px var(--surface-2);
-  opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease);
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease);
 }
-.ws-session:hover .ws-session-actions, .ws-session:focus-within .ws-session-actions { opacity: 1; pointer-events: auto; }
-.ws-session-actions .icon-btn { width: 26px; height: 26px; }
+.ws-session:hover .ws-session-actions, .ws-session:focus-within .ws-session-actions { opacity: 1; }
+.ws-session-actions .icon-btn { width: 22px; height: 22px; }
 .ws-session-actions .icon-btn.is-on { color: var(--accent-ink); }
 .ws-rename { flex: 1; min-width: 0; padding: 6px 6px 6px 8px; display: flex; flex-direction: column; gap: 4px; }
 .ws-rename-row { display: flex; align-items: center; gap: 2px; }
@@ -98,7 +98,6 @@
 .ws-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px max(18px, env(safe-area-inset-right, 0px)) 22px max(18px, env(safe-area-inset-left, 0px)); }
 .ws-log:focus-visible { outline-offset: -3px; }
 .ws-log-inner { width: 100%; max-width: 820px; margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-4); }
-.ws-log-entry { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .ws-route-banner { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-1) 0; }
 .ws-route-line { flex: 1; height: 1px; background: var(--line); }
 .ws-route-pill {

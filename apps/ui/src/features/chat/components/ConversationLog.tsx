@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, type ReactNode } from "react";
+import { forwardRef, Fragment, useImperativeHandle, useRef, type ReactNode } from "react";
 import { ErrorState, Icon, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
 import type { ApprovalRequest } from "../../../shared/api/types";
@@ -104,7 +104,7 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
           {state.status === "error" && <ErrorState title={state.title ?? t("chat.impossibile_caricare_la_conversazione")} error={state.error} onRetry={onRetry} />}
           {state.status === "ready" && items.length === 0 && empty}
           {state.status === "ready" && items.map((it, i) => (
-            <div key={itemKey(it, i)} className="ws-log-entry">
+            <Fragment key={itemKey(it, i)}>
               {routingBanner && i === bannerIndex && <RoutingDivider banner={routingBanner} />}
               <ItemView
                 it={it} cold={i < cold} sessionId={sessionKey ?? undefined} onRespond={onRespond} onAction={onAction} busy={busy} respondingId={respondingId}
@@ -115,7 +115,7 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
                     }
                   : {})}
               />
-            </div>
+            </Fragment>
           ))}
           {state.status === "ready" && routingBanner && bannerIndex === items.length && <RoutingDivider banner={routingBanner} />}
           {state.status === "ready" && notice && <RunNote info={notice} />}

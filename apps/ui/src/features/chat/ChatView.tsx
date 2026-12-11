@@ -470,7 +470,7 @@ export function ChatView() {
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
           value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running}
           allowSendWhileRunning={simple}
-          disabled={simple ? routeMessage.isPending : (!openId || logState.status !== "ready")}
+          disabled={simple ? (routeMessage.isPending || (noSessions && !(models.data && models.data.length > 0))) : (!openId || logState.status !== "ready")}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}

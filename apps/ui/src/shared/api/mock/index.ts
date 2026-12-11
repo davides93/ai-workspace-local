@@ -664,18 +664,35 @@ export class MockTransport implements Transport {
     if (!input && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const inferred = this.inferMockTopic(input);
     const candidates = sessions.filter((s) => s.kind !== "internal" && !s.archived_at);
+    const currentEmptyIdle = req.current_session_id
+      ? candidates.find((s) => {
+          if (s.id !== req.current_session_id) return false;
+          const busy = this.activeRuns.has(s.id) || this.assistantRuns.has(s.id) || s.last_status === "running";
+          return !busy && (sessionMessages[s.id]?.length ?? 0) === 0;
+        })
+      : undefined;
     let best: { s: Session; score: number } | null = null;
-    for (const s of candidates) {
-      let score = this.mockScore(input, s);
-      if (inferred.id !== "general" && s.topic_id === inferred.id) score = Math.min(1, score + 0.25);
-      if (!best || score > best.score) best = { s, score };
+    if (!currentEmptyIdle) {
+      for (const s of candidates) {
+        let score = this.mockScore(input, s);
+        if (inferred.id !== "general" && s.topic_id === inferred.id) score = Math.min(1, score + 0.25);
+        if (!best || score > best.score) best = { s, score };
+      }
     }
     const agentId = req.agent_id || (agents.some((a) => a.id === "assistant") ? "assistant" : agents[0]?.id ?? "operator");
     let target: Session;
     let created = false;
     let reason = "new_topic";
     let score = best?.score ?? 0;
-    if (best && best.score >= 0.16) {
+    if (currentEmptyIdle) {
+      target = currentEmptyIdle;
+      if (!target.topic_id) {
+        target.topic_id = inferred.id;
+        target.topic_label = inferred.label;
+      }
+      reason = "current_empty";
+      score = 0;
+    } else if (best && best.score >= 0.16) {
       const busy = this.activeRuns.has(best.s.id) || this.assistantRuns.has(best.s.id) || best.s.last_status === "running";
       if (busy) {
         target = {

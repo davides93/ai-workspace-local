@@ -166,6 +166,13 @@ impl Engine {
             let s =
                 self.create_routed_thread(&default_agent, &req.input, Some(topic_id), Some(topic_label), current_id.map(String::from))?;
             (s, true, "forced_new".to_string(), 0.0)
+        } else if let Some(mut cur) = current_empty_idle {
+            if cur.topic_id.is_none() {
+                let _ = self.0.store.update_session_meta(&cur.id, Some(Some(&topic_id)), Some(Some(&topic_label)), None, None, None);
+                cur.topic_id = Some(topic_id);
+                cur.topic_label = Some(topic_label);
+            }
+            (cur, false, "current_empty".to_string(), 0.0)
         } else if let Some((matched, sc)) = best_match {
             if self.active_run(&matched.id).is_some() {
                 // Matched thread already has an active run: fan out immediately to a parallel thread!
@@ -176,13 +183,6 @@ impl Engine {
             } else {
                 (matched, false, "matched_topic".to_string(), sc)
             }
-        } else if let Some(mut cur) = current_empty_idle {
-            if cur.topic_id.is_none() {
-                let _ = self.0.store.update_session_meta(&cur.id, Some(Some(&topic_id)), Some(Some(&topic_label)), None, None, None);
-                cur.topic_id = Some(topic_id);
-                cur.topic_label = Some(topic_label);
-            }
-            (cur, false, "current_empty".to_string(), 0.0)
         } else if candidates.is_empty() {
             let s = self.create_routed_thread(&default_agent, &req.input, Some(topic_id), Some(topic_label), None)?;
             (s, true, "first_thread".to_string(), 0.0)
