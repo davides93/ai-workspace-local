@@ -51,10 +51,42 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
     .map((id) => ({ id, label: DAY_GROUP_LABEL[id], sessions: groups.get(id)! }));
 }
 
-/** Sessions whose title or agent name contains every word of the query. */
+export interface TopicSessionGroup {
+  id: string;
+  label: string;
+  pinned?: boolean;
+  sessions: Session[];
+}
+
+/** Sessions grouped with Pinned first, then by topic cluster ordered by most recent activity. */
+export function groupSessionsByTopic(sessions: Session[]): TopicSessionGroup[] {
+  const pinned: Session[] = [];
+  const byTopic = new Map<string, { id: string; label: string; sessions: Session[] }>();
+  for (const s of [...sessions].sort(byRecent)) {
+    if (s.pinned_at) {
+      pinned.push(s);
+      continue;
+    }
+    const id = s.topic_id || "general";
+    const label = s.topic_label || tr("chat.generale");
+    const existing = byTopic.get(id);
+    if (existing) existing.sessions.push(s);
+    else byTopic.set(id, { id, label, sessions: [s] });
+  }
+  pinned.sort((a, b) => (b.pinned_at ?? "").localeCompare(a.pinned_at ?? "") || byRecent(a, b));
+  const topicGroups = [...byTopic.values()].sort((a, b) => byRecent(a.sessions[0], b.sessions[0]));
+  return [
+    ...(pinned.length > 0 ? [{ id: "pinned", label: tr("chat.fissate"), pinned: true, sessions: pinned }] : []),
+    ...topicGroups,
+  ];
+}
+
+/** Sessions whose title, topic, summary, or agent name contains every word of the query. */
 export function filterSessions(sessions: Session[], query: string, agentName: (agentId: string) => string | undefined): Session[] {
   if (!query.trim()) return sessions;
-  return sessions.filter((s) => matchesQuery(`${s.title} ${agentName(s.agent_id) ?? s.agent_id}`, query));
+  return sessions.filter((s) =>
+    matchesQuery(`${s.title} ${s.summary ?? ""} ${s.topic_label ?? ""} ${agentName(s.agent_id) ?? s.agent_id}`, query),
+  );
 }
 
 /** A new title: spaces collapsed, not empty, not longer than the backend allows. */

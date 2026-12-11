@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "../../../shared/api/types";
-import { dayGroup, filterSessions, groupSessions, validateTitle } from "./sessions";
+import { dayGroup, filterSessions, groupSessions, groupSessionsByTopic, validateTitle } from "./sessions";
 
 // Wednesday 4 November 2026, 15:00 local time.
 const now = new Date(2026, 10, 4, 15, 0, 0);
@@ -66,5 +66,21 @@ describe("validateTitle", () => {
     expect(validateTitle("   ")).toMatchObject({ ok: false });
     expect(validateTitle("x".repeat(200))).toMatchObject({ ok: true });
     expect(validateTitle("x".repeat(201))).toMatchObject({ ok: false });
+  });
+});
+
+describe("groupSessionsByTopic", () => {
+  it("puts pinned sessions first and groups the rest by topic cluster ordered by recency", () => {
+    const list: Session[] = [
+      { ...session("a", "Fix parser", at(-2)), topic_id: "development", topic_label: "Sviluppo" },
+      { ...session("b", "Preventivi Rossi", at(-1)), topic_id: "suppliers", topic_label: "Fornitori & Preventivi", pinned_at: at(0, 12) },
+      { ...session("c", "Riordino PDF", at(0, 11)), topic_id: "documents", topic_label: "Documenti & File" },
+      { ...session("d", "Note libere", at(-5)) },
+    ];
+    const groups = groupSessionsByTopic(list);
+    expect(groups.map((g) => g.id)).toEqual(["pinned", "documents", "development", "general"]);
+    expect(groups[0].pinned).toBe(true);
+    expect(groups[0].sessions.map((s) => s.id)).toEqual(["b"]);
+    expect(groups[1].label).toBe("Documenti & File");
   });
 });

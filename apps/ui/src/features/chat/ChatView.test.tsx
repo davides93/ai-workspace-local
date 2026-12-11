@@ -92,6 +92,28 @@ describe("chat, simple interface", () => {
     expect(await within(log()).findByText(/Ok, non sposto nulla/, {}, { timeout: SLOW })).toBeInTheDocument();
     expect(within(screen.getAllByRole("article", { name: "shell" }).at(-1)!).getByText("Negato")).toBeInTheDocument();
   }, 60_000);
+
+  it("clusters threads by pinned and topic, routes cross-topic prompts with an inline banner, and supports archive toggle", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_ui", mode: "simple" });
+    const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
+    // Pinned section and topic clusters render in the sidebar.
+    expect(within(nav).getByRole("heading", { name: "Fissate" })).toBeInTheDocument();
+    expect(within(nav).getByRole("heading", { name: "Documenti & File" })).toBeInTheDocument();
+    expect(within(nav).getByRole("heading", { name: "Sviluppo" })).toBeInTheDocument();
+
+    // Sending a supplier-quotes prompt while viewing ses_ui routes automatically to ses_cv and shows the inline routing banner.
+    await user.type(box(), "Confronta i preventivi dei fornitori Rossi e Nordtech{Enter}");
+    await waitFor(() => expect(location.hash).toBe("#/chat/ses_cv"), { timeout: SLOW });
+    expect(await screen.findByRole("button", { name: "Sposta in un nuovo thread" }, { timeout: SLOW })).toBeInTheDocument();
+
+    // Compact Archived pill toggles the archived threads view.
+    const archivedBtn = screen.getByRole("button", { name: "Archiviate" });
+    expect(archivedBtn).toHaveAttribute("aria-pressed", "false");
+    await user.click(archivedBtn);
+    expect(archivedBtn).toHaveAttribute("aria-pressed", "true");
+    await user.click(archivedBtn);
+    expect(archivedBtn).toHaveAttribute("aria-pressed", "false");
+  }, 60_000);
 });
 
 describe("chat, Developer interface", () => {

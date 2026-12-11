@@ -40,7 +40,10 @@ export const qk = {
 
   sessions: {
     all: () => ["sessions"] as const,
-    list: () => ["sessions", "list"] as const,
+    list: (query?: { archived?: "true" | "all"; q?: string }) =>
+      query && (query.archived || query.q?.trim())
+        ? (["sessions", "list", query.archived ?? "", query.q?.trim() ?? ""] as const)
+        : (["sessions", "list"] as const),
     detail: (id: string) => ["sessions", "detail", id] as const,
     messages: (id: string) => ["sessions", "messages", id] as const,
     attachment: (id: string, attachmentId: string) => ["sessions", "attachment", id, attachmentId] as const,

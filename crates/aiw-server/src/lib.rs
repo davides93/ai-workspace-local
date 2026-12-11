@@ -306,7 +306,9 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/policy/analyze", post(analyze_policy_command))
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
+        .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
+        .route("/api/sessions/{id}/split", post(split_session))
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
         .route("/api/sessions/{id}/worktree/apply", post(worktree_apply))
         .route("/api/sessions/{id}/messages", get(messages))
@@ -866,8 +868,23 @@ async fn put_hooks(State(s): State<AppState>, Json(v): Json<aiw_engine::HooksDoc
     s.engine.set_hooks(v.hooks)?;
     get_hooks(State(s)).await
 }
-async fn sessions(State(s): State<AppState>) -> ApiResult<Vec<Session>> {
-    ok(s.engine.sessions()?)
+#[derive(Deserialize, Default)]
+struct SessionsQuery {
+    /// `true` = only archived threads; `all` = both active and archived; absent/`false` = active only.
+    #[serde(default)]
+    archived: Option<String>,
+    /// Full-text search across message history, titles, summaries, and topic labels.
+    #[serde(default)]
+    q: Option<String>,
+    /// Include internal (e.g. proactive) runs when explicitly requested.
+    #[serde(default)]
+    include_internal: Option<bool>,
+}
+async fn sessions(State(s): State<AppState>, Query(q): Query<SessionsQuery>) -> ApiResult<Vec<Session>> {
+    let only_archived = matches!(q.archived.as_deref(), Some("true" | "1" | "only"));
+    let include_archived = only_archived || matches!(q.archived.as_deref(), Some("all"));
+    let include_internal = q.include_internal.unwrap_or(false);
+    ok(s.engine.sessions_filtered(include_archived, only_archived, include_internal, q.q.as_deref())?)
 }
 #[derive(Deserialize)]
 struct NewSession {
@@ -887,10 +904,19 @@ struct SessionPatch {
     title: Option<String>,
     /// Model of this conversation: a profile id, or an empty string to go back to the agent's own.
     profile: Option<String>,
+    pinned: Option<bool>,
+    archived: Option<bool>,
+    topic_id: Option<String>,
+    topic_label: Option<String>,
+    summary: Option<String>,
 }
 async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
-    if b.title.is_none() && b.profile.is_none() {
-        return Err(Error::Invalid("niente da cambiare: indica `title` o `profile`".into()).into());
+    let has_meta = b.pinned.is_some() || b.archived.is_some() || b.topic_id.is_some() || b.topic_label.is_some() || b.summary.is_some();
+    if b.title.is_none() && b.profile.is_none() && !has_meta {
+        return Err(Error::Invalid(
+            "niente da cambiare: indica `title`, `profile`, `pinned`, `archived`, `topic_id`, `topic_label` o `summary`".into(),
+        )
+        .into());
     }
     let mut out = None;
     if let Some(t) = &b.title {
@@ -899,7 +925,34 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     if let Some(p) = &b.profile {
         out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
     }
-    ok(out.expect("one of the two changes ran"))
+    if has_meta {
+        out = Some(s.engine.patch_session_meta(
+            &id,
+            b.pinned,
+            b.archived,
+            b.topic_id.as_deref(),
+            b.topic_label.as_deref(),
+            b.summary.as_deref(),
+        )?);
+    }
+    ok(out.expect("at least one change ran"))
+}
+async fn route_message(
+    State(s): State<AppState>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<aiw_core::api::RouteMessageRequest>,
+) -> ApiResult<aiw_core::api::RouteMessageResult> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine.route_message(b, Some(origin)).await?)
+}
+async fn split_session(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<aiw_core::api::SplitSessionRequest>>,
+) -> ApiResult<aiw_core::api::SplitSessionResult> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine.split_session(&id, body.map(|b| b.0).unwrap_or_default(), Some(origin)).await?)
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
     ok(s.engine.worktree_status(&id)?)

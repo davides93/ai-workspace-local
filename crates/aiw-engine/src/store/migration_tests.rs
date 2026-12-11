@@ -146,7 +146,21 @@ CREATE INDEX api_tokens_prefix ON api_tokens(prefix);
 CREATE INDEX api_tokens_device ON api_tokens(device_id);
 ";
 
-const STAGES: [&str; 6] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6];
+const STAGE_7: &str = "
+ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE sessions ADD COLUMN topic_id TEXT;
+ALTER TABLE sessions ADD COLUMN topic_label TEXT;
+ALTER TABLE sessions ADD COLUMN summary TEXT;
+ALTER TABLE sessions ADD COLUMN parent_session_id TEXT;
+ALTER TABLE sessions ADD COLUMN pinned_at TEXT;
+ALTER TABLE sessions ADD COLUMN archived_at TEXT;
+ALTER TABLE sessions ADD COLUMN embedding BLOB;
+ALTER TABLE sessions ADD COLUMN embedding_model TEXT;
+CREATE INDEX sessions_kind_archived ON sessions(kind, archived_at, updated_at);
+CREATE VIRTUAL TABLE messages_fts USING fts5(session_id UNINDEXED, message_id UNINDEXED, content, tokenize='unicode61 remove_diacritics 2');
+";
+
+const STAGES: [&str; 7] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -154,7 +168,7 @@ fn data_for(stage: usize) -> &'static str {
         1 => {
             "INSERT INTO documents VALUES ('agent', 'operator', '{\"id\":\"operator\",\"name\":\"Operatore\"}', '2026-11-02T10:00:00Z');
              INSERT INTO documents VALUES ('policy', 'default', '{\"rules\":[]}', '2026-11-02T10:00:01Z');
-             INSERT INTO sessions VALUES ('ses_1', 'Riassunto del contratto', 'operator', '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z', 'completed');
+             INSERT INTO sessions(id, title, agent_id, created_at, updated_at, last_status) VALUES ('ses_1', 'Riassunto del contratto', 'operator', '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z', 'completed');
              INSERT INTO runs VALUES ('run_1', 'ses_1', 'completed', '2026-11-02T10:00:10Z', '2026-11-02T10:00:40Z');
              INSERT INTO audit VALUES ('aud_1', '2026-11-02T10:00:11Z', '{\"id\":\"aud_1\",\"ts\":\"2026-11-02T10:00:11Z\",\"run_id\":\"run_1\",\"actor\":\"agent\",\"action\":\"fs.read\",\"detail\":\"README.md\"}');
              INSERT INTO workflow_runs VALUES ('wfr_1', 'wf_daily', '2026-11-02T11:00:00Z', '{\"id\":\"wfr_1\"}');"
@@ -222,6 +236,12 @@ fn build(path: &Path, stage: usize, stamp: i64) {
         params![message("msg_2", "assistant", "Il canone è di 800 euro")],
     )
     .unwrap();
+    if stage >= 7 {
+        conn.execute("INSERT INTO messages_fts(session_id, message_id, content) VALUES ('ses_1', 'msg_1', 'Riassumi l''affitto')", [])
+            .unwrap();
+        conn.execute("INSERT INTO messages_fts(session_id, message_id, content) VALUES ('ses_1', 'msg_2', 'Il canone è di 800 euro')", [])
+            .unwrap();
+    }
     conn.execute_batch(&format!("PRAGMA user_version = {stamp}")).unwrap();
 }
 
@@ -303,6 +323,8 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             if stage >= 6 {
                 assert_eq!(s.token_list().unwrap()[0].name, "Telefono", "{ctx}");
             }
+            // v7 FTS5 index searches migrated messages from every earlier stage.
+            assert_eq!(s.sessions_query(false, false, false, Some("canone")).unwrap().len(), 1, "{ctx}: messages_fts works");
 
             // The tables the stage did not have exist now and work.
             s.put_doc("agent", "nuovo", &serde_json::json!({"x": 1})).unwrap();

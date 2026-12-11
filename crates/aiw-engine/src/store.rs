@@ -67,13 +67,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 6] = [
+const MIGRATIONS: [(i64, &str, Step); 7] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -83,6 +83,7 @@ const MIGRATIONS: [(i64, &str, Step); 6] = [
     }),
     (5, "basi di conoscenza (con indice FTS5)", |c| kb::migrate(c).map(|_| ())),
     (6, "token di accesso", tokens::migrate),
+    (7, "metadati thread, topic e indice FTS5 messaggi", migrate_v7),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -117,6 +118,73 @@ fn migrate_v3(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS profile_rewards (agent_id TEXT NOT NULL, key TEXT NOT NULL, profile_id TEXT NOT NULL, reward REAL NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(agent_id, key));",
     )
     .map_err(db)
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut st = conn.prepare(&format!("PRAGMA table_info({table})")).map_err(db)?;
+    let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+    for col in rows {
+        if col.map_err(db)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn migrate_v7(conn: &Connection) -> Result<()> {
+    let cols = [
+        ("kind", "TEXT NOT NULL DEFAULT 'user'"),
+        ("topic_id", "TEXT"),
+        ("topic_label", "TEXT"),
+        ("summary", "TEXT"),
+        ("parent_session_id", "TEXT"),
+        ("pinned_at", "TEXT"),
+        ("archived_at", "TEXT"),
+        ("embedding", "BLOB"),
+        ("embedding_model", "TEXT"),
+    ];
+    for (name, ty) in cols {
+        if !has_column(conn, "sessions", name)? {
+            conn.execute_batch(&format!("ALTER TABLE sessions ADD COLUMN {name} {ty};")).map_err(db)?;
+        }
+    }
+    conn.execute_batch(
+        "UPDATE sessions SET kind = 'internal' WHERE agent_id LIKE 'proactive:%' AND kind = 'user';
+         CREATE INDEX IF NOT EXISTS sessions_kind_archived ON sessions(kind, archived_at, updated_at);",
+    )
+    .map_err(db)?;
+
+    let fts_existed: bool =
+        conn.query_row("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'", [], |_| Ok(true)).optional().map_err(db)?.is_some();
+    if !fts_existed {
+        // Best effort: bundled SQLite has FTS5, matching memories_fts and kb_chunks_fts.
+        if conn
+            .execute_batch(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(session_id UNINDEXED, message_id UNINDEXED, content, tokenize='unicode61 remove_diacritics 2');",
+            )
+            .is_ok()
+        {
+            // Backfill existing messages into the FTS5 index.
+            let mut st = conn.prepare("SELECT session_id, id, json FROM messages").map_err(db)?;
+            let rows = st
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+                .map_err(db)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(db)?;
+            drop(st);
+            for (sid, mid, raw) in rows {
+                if let Ok(m) = serde_json::from_str::<ChatMessage>(&raw) {
+                    if !m.content.trim().is_empty() {
+                        let _ = conn.execute(
+                            "INSERT INTO messages_fts(session_id, message_id, content) VALUES(?1, ?2, ?3)",
+                            params![sid, mid, m.content],
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn user_version(conn: &Connection) -> Result<i64> {
@@ -457,13 +525,40 @@ impl Store {
 
     // ---------------- sessions & messages
     pub fn upsert_session(&self, s: &Session) -> Result<()> {
+        let kind = s.kind.as_deref().unwrap_or("user");
         self.conn
             .lock()
             .unwrap()
             .execute(
-                "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status) VALUES(?1,?2,?3,?4,?5,?6)
-                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent_id=excluded.agent_id, updated_at=excluded.updated_at, last_status=excluded.last_status",
-                params![s.id, s.title, s.agent_id, s.created_at, s.updated_at, s.last_status],
+                "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,topic_id,topic_label,summary,parent_session_id,pinned_at,archived_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                 ON CONFLICT(id) DO UPDATE SET
+                   title=excluded.title,
+                   agent_id=excluded.agent_id,
+                   updated_at=excluded.updated_at,
+                   last_status=excluded.last_status,
+                   kind=excluded.kind,
+                   topic_id=excluded.topic_id,
+                   topic_label=excluded.topic_label,
+                   summary=excluded.summary,
+                   parent_session_id=excluded.parent_session_id,
+                   pinned_at=excluded.pinned_at,
+                   archived_at=excluded.archived_at",
+                params![
+                    s.id,
+                    s.title,
+                    s.agent_id,
+                    s.created_at,
+                    s.updated_at,
+                    s.last_status,
+                    kind,
+                    s.topic_id,
+                    s.topic_label,
+                    s.summary,
+                    s.parent_session_id,
+                    s.pinned_at,
+                    s.archived_at
+                ],
             )
             .map_err(db)?;
         Ok(())
@@ -476,73 +571,153 @@ impl Store {
         }
         Ok(())
     }
+    /// Updates thread metadata without touching `updated_at` (pinning, archiving, topic, or rolling summary).
+    pub fn update_session_meta(
+        &self,
+        id: &str,
+        topic_id: Option<Option<&str>>,
+        topic_label: Option<Option<&str>>,
+        summary: Option<Option<&str>>,
+        pinned_at: Option<Option<&str>>,
+        archived_at: Option<Option<&str>>,
+    ) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        let exists: bool = c.query_row("SELECT 1 FROM sessions WHERE id=?1", params![id], |_| Ok(true)).optional().map_err(db)?.is_some();
+        if !exists {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        if let Some(v) = topic_id {
+            c.execute("UPDATE sessions SET topic_id=?2 WHERE id=?1", params![id, v]).map_err(db)?;
+        }
+        if let Some(v) = topic_label {
+            c.execute("UPDATE sessions SET topic_label=?2 WHERE id=?1", params![id, v]).map_err(db)?;
+        }
+        if let Some(v) = summary {
+            c.execute("UPDATE sessions SET summary=?2 WHERE id=?1", params![id, v]).map_err(db)?;
+        }
+        if let Some(v) = pinned_at {
+            c.execute("UPDATE sessions SET pinned_at=?2 WHERE id=?1", params![id, v]).map_err(db)?;
+        }
+        if let Some(v) = archived_at {
+            c.execute("UPDATE sessions SET archived_at=?2 WHERE id=?1", params![id, v]).map_err(db)?;
+        }
+        Ok(())
+    }
+    pub fn set_session_embedding(&self, id: &str, model: &str, vec: &[f32]) -> Result<()> {
+        let blob = memory::f32_to_blob(vec);
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE sessions SET embedding=?2, embedding_model=?3 WHERE id=?1", params![id, blob, model])
+            .map_err(db)?;
+        Ok(())
+    }
+    pub fn session_embeddings(&self, model: &str) -> Result<Vec<(String, Vec<f32>)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, embedding FROM sessions WHERE kind != 'internal' AND archived_at IS NULL AND embedding IS NOT NULL AND embedding_model = ?1",
+            )
+            .map_err(db)?;
+        let rows =
+            st.query_map(params![model], |r| Ok((r.get::<_, String>(0)?, memory::blob_to_f32(&r.get::<_, Vec<u8>>(1)?)))).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
         self.conn
             .lock()
             .unwrap()
-            .query_row("SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions WHERE id=?1", params![id], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    agent_id: r.get(2)?,
-                    created_at: r.get(3)?,
-                    updated_at: r.get(4)?,
-                    last_status: r.get(5)?,
-                    worktree: None,
-                    channel: None,
-                    profile: None,
-                })
-            })
+            .query_row(
+                "SELECT id,title,agent_id,created_at,updated_at,last_status,kind,topic_id,topic_label,summary,parent_session_id,pinned_at,archived_at FROM sessions WHERE id=?1",
+                params![id],
+                session_row,
+            )
             .optional()
             .map_err(db)?
             .ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))
     }
+    /// Default sidebar listing: active user threads (excludes `internal` and archived sessions), pinned first then most recent.
     pub fn sessions(&self) -> Result<Vec<Session>> {
+        self.sessions_query(false, false, false, None)
+    }
+    /// Filtered session query supporting archive views, internal inclusion, and FTS5 message + metadata search.
+    pub fn sessions_query(
+        &self,
+        include_archived: bool,
+        only_archived: bool,
+        include_internal: bool,
+        query: Option<&str>,
+    ) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
-        let mut st = c
-            .prepare("SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions ORDER BY updated_at DESC LIMIT 500")
-            .map_err(db)?;
-        let rows = st
-            .query_map([], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    agent_id: r.get(2)?,
-                    created_at: r.get(3)?,
-                    updated_at: r.get(4)?,
-                    last_status: r.get(5)?,
-                    worktree: None,
-                    channel: None,
-                    profile: None,
-                })
+        let mut conds = Vec::new();
+        if !include_internal {
+            conds.push("s.kind != 'internal'".to_string());
+        }
+        if only_archived {
+            conds.push("s.archived_at IS NOT NULL".to_string());
+        } else if !include_archived {
+            conds.push("s.archived_at IS NULL".to_string());
+        }
+        let q = query.map(str::trim).filter(|s| !s.is_empty());
+        let mut fts_ids: Option<std::collections::HashSet<String>> = None;
+        if let Some(q_text) = q {
+            let mut matched = std::collections::HashSet::new();
+            if let Some(expr) = crate::memory::fts_expr(q_text) {
+                if let Ok(mut st) = c.prepare("SELECT DISTINCT session_id FROM messages_fts WHERE messages_fts MATCH ?1 LIMIT 500") {
+                    if let Ok(rows) = st.query_map(params![expr], |r| r.get::<_, String>(0)) {
+                        for sid in rows.flatten() {
+                            matched.insert(sid);
+                        }
+                    }
+                }
+            }
+            fts_ids = Some(matched);
+        }
+        let where_sql = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
+        let sql = format!(
+            "SELECT s.id,s.title,s.agent_id,s.created_at,s.updated_at,s.last_status,s.kind,s.topic_id,s.topic_label,s.summary,s.parent_session_id,s.pinned_at,s.archived_at
+             FROM sessions s {where_sql}
+             ORDER BY (s.pinned_at IS NULL) ASC, s.pinned_at DESC, s.updated_at DESC
+             LIMIT 500"
+        );
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows = st.query_map([], session_row).map_err(db)?;
+        let all = rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?;
+        let Some(q_text) = q else {
+            return Ok(all);
+        };
+        let q_words = crate::memory::tokenize(q_text);
+        let q_lower = q_text.to_lowercase();
+        let fts_set = fts_ids.unwrap_or_default();
+        Ok(all
+            .into_iter()
+            .filter(|s| {
+                if fts_set.contains(&s.id) {
+                    return true;
+                }
+                let hay =
+                    format!("{} {} {} {}", s.title, s.summary.as_deref().unwrap_or(""), s.topic_label.as_deref().unwrap_or(""), s.agent_id);
+                if hay.to_lowercase().contains(&q_lower) {
+                    return true;
+                }
+                !q_words.is_empty() && crate::memory::keyword_hits(&q_words, &hay) >= q_words.len()
             })
-            .map_err(db)?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+            .collect())
     }
     /// Every session, most recently active first (no cap, unlike [`Store::sessions`]): for exports.
     pub fn all_sessions(&self) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
-        let mut st =
-            c.prepare("SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions ORDER BY updated_at DESC").map_err(db)?;
-        let rows = st
-            .query_map([], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    agent_id: r.get(2)?,
-                    created_at: r.get(3)?,
-                    updated_at: r.get(4)?,
-                    last_status: r.get(5)?,
-                    worktree: None,
-                    channel: None,
-                    profile: None,
-                })
-            })
+        let mut st = c
+            .prepare(
+                "SELECT id,title,agent_id,created_at,updated_at,last_status,kind,topic_id,topic_label,summary,parent_session_id,pinned_at,archived_at FROM sessions ORDER BY updated_at DESC",
+            )
             .map_err(db)?;
+        let rows = st.query_map([], session_row).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
+        let _ = c.execute("DELETE FROM messages_fts WHERE session_id=?1", params![id]);
         c.execute("DELETE FROM messages WHERE session_id=?1", params![id]).map_err(db)?;
         c.execute("DELETE FROM sessions WHERE id=?1", params![id]).map_err(db)?;
         Ok(())
@@ -559,6 +734,13 @@ impl Store {
                 params![m.id, session_id, base + 1 + i as i64, serde_json::to_string(m)?],
             )
             .map_err(db)?;
+            let _ = tx.execute("DELETE FROM messages_fts WHERE session_id=?1 AND message_id=?2", params![session_id, m.id]);
+            if !m.content.trim().is_empty() {
+                let _ = tx.execute(
+                    "INSERT INTO messages_fts(session_id, message_id, content) VALUES(?1, ?2, ?3)",
+                    params![session_id, m.id, m.content],
+                );
+            }
         }
         tx.commit().map_err(db)
     }
@@ -567,7 +749,41 @@ impl Store {
         let c = self.conn.lock().unwrap();
         c.execute("UPDATE messages SET json=?3 WHERE id=?1 AND session_id=?2", params![m.id, session_id, serde_json::to_string(m)?])
             .map_err(db)?;
+        let _ = c.execute("DELETE FROM messages_fts WHERE session_id=?1 AND message_id=?2", params![session_id, m.id]);
+        if !m.content.trim().is_empty() {
+            let _ = c.execute(
+                "INSERT INTO messages_fts(session_id, message_id, content) VALUES(?1, ?2, ?3)",
+                params![session_id, m.id, m.content],
+            );
+        }
         Ok(())
+    }
+    /// Removes a message and all subsequent messages in a session (used when splitting a routed turn into a new thread).
+    pub fn remove_messages_from(&self, session_id: &str, message_id: &str) -> Result<Vec<ChatMessage>> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        let seq: Option<i64> = tx
+            .query_row("SELECT seq FROM messages WHERE session_id=?1 AND id=?2", params![session_id, message_id], |r| r.get(0))
+            .optional()
+            .map_err(db)?;
+        let Some(seq) = seq else {
+            return Ok(Vec::new());
+        };
+        let mut st = tx.prepare("SELECT id, json FROM messages WHERE session_id=?1 AND seq >= ?2 ORDER BY seq").map_err(db)?;
+        let rows = st
+            .query_map(params![session_id, seq], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(db)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db)?;
+        drop(st);
+        let mut removed = Vec::with_capacity(rows.len());
+        for (mid, raw) in rows {
+            let _ = tx.execute("DELETE FROM messages_fts WHERE session_id=?1 AND message_id=?2", params![session_id, mid]);
+            removed.push(serde_json::from_str(&raw)?);
+        }
+        tx.execute("DELETE FROM messages WHERE session_id=?1 AND seq >= ?2", params![session_id, seq]).map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(removed)
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         let c = self.conn.lock().unwrap();
@@ -883,6 +1099,27 @@ impl Store {
     }
 }
 
+fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        agent_id: r.get(2)?,
+        created_at: r.get(3)?,
+        updated_at: r.get(4)?,
+        last_status: r.get(5)?,
+        worktree: None,
+        channel: None,
+        profile: None,
+        kind: r.get(6)?,
+        topic_id: r.get(7)?,
+        topic_label: r.get(8)?,
+        summary: r.get(9)?,
+        parent_session_id: r.get(10)?,
+        pinned_at: r.get(11)?,
+        archived_at: r.get(12)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -904,6 +1141,7 @@ mod tests {
             worktree: None,
             channel: None,
             profile: None,
+            ..Default::default()
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {

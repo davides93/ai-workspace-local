@@ -1009,7 +1009,7 @@ pub struct TeamMember {
 
 // ---------------------------------------------------------------- sessions & messages
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Session {
     pub id: String,
     pub title: String,
@@ -1028,6 +1028,76 @@ pub struct Session {
     /// Inference profile chosen for this conversation only (the model switched from the chat). Absent: the agent's own profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Thread kind: `"user"` (default) or `"internal"` (e.g. proactive background runs excluded from sidebar and routing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Topic cluster slug/ID assigned by the inbox router or user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_id: Option<String>,
+    /// Human-readable topic cluster label displayed as a sidebar section header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_label: Option<String>,
+    /// Short rolling summary of the thread, updated asynchronously after turn completion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Parent session ID when this thread was forked, split, or fanned out in parallel from another thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    /// RFC 3339 timestamp when the thread was pinned to the top of the sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
+    /// RFC 3339 timestamp when the thread was archived out of the active sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
+}
+
+/// Request to route a user message from the single-stream inbox (`POST /api/sessions/route`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RouteMessageRequest {
+    pub input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingMode>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentUpload>,
+    #[serde(default)]
+    pub force_new: bool,
+}
+
+/// Result of routing a message to an existing or newly created thread (`POST /api/sessions/route`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteMessageResult {
+    pub session: Session,
+    pub run_id: String,
+    pub created: bool,
+    pub switched: bool,
+    /// `matched_topic` | `new_topic` | `parallel_busy` | `first_thread` | `current_empty` | `forced_new`
+    pub reason: String,
+    pub score: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_id: Option<String>,
+}
+
+/// Request to split a routed turn out into its own new thread (`POST /api/sessions/{id}/split`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SplitSessionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+}
+
+/// Result of splitting a turn into a new thread (`POST /api/sessions/{id}/split`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SplitSessionResult {
+    pub session: Session,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
 }
 
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the

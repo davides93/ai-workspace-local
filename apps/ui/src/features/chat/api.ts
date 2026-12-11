@@ -3,13 +3,55 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, Feedback, Session, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, Feedback, RouteMessageRequest, Session, SessionListQuery, SessionPatch, SplitSessionRequest, ThinkingMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
-export function useSessions() {
+export function useSessions(query?: SessionListQuery) {
   const api = useApi();
-  return useQuery({ queryKey: qk.sessions.list(), queryFn: () => api.sessions() });
+  return useQuery({ queryKey: qk.sessions.list(query), queryFn: () => api.sessions(query) });
+}
+
+export function usePatchSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; patch: SessionPatch }) => api.patchSession(v.id, v.patch),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => {
+        if (!list) return list;
+        if (s.archived_at) return list.filter((x) => x.id !== s.id);
+        return list.map((x) => (x.id === s.id ? { ...x, ...s } : x));
+      });
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useRouteMessage() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: RouteMessageRequest) => api.routeMessage(req),
+    onSuccess: (res) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [res.session, ...(list ?? []).filter((x) => x.id !== res.session.id)]);
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+    meta: { handled: true },
+  });
+}
+
+export function useSplitSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; body?: SplitSessionRequest }) => api.splitSession(v.id, v.body),
+    onSuccess: (res) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [res.session, ...(list ?? []).filter((x) => x.id !== res.session.id)]);
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+      toast(t("chat.thread_spostato"));
+    },
+  });
 }
 
 export function useCreateSession() {

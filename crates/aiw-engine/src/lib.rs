@@ -20,6 +20,7 @@ pub mod defaults;
 pub mod diagnostics;
 pub mod eval;
 mod host;
+pub mod inbox_router;
 mod isolation;
 pub mod kb;
 mod learning;
@@ -1354,7 +1355,17 @@ impl Engine {
 
     // ------------------------------------------------------------------ sessions & runs
     pub fn sessions(&self) -> Result<Vec<Session>> {
-        let mut list = self.0.store.sessions()?;
+        self.sessions_filtered(false, false, false, None)
+    }
+    /// Filtered session listing supporting archive views, internal runs, and FTS5 message + metadata search.
+    pub fn sessions_filtered(
+        &self,
+        include_archived: bool,
+        only_archived: bool,
+        include_internal: bool,
+        query: Option<&str>,
+    ) -> Result<Vec<Session>> {
+        let mut list = self.0.store.sessions_query(include_archived, only_archived, include_internal, query)?;
         let channels = self.channel_session_kinds();
         for s in &mut list {
             s.worktree = self.worktree_info(&s.id);
@@ -1362,6 +1373,25 @@ impl Engine {
             s.profile = self.session_profile(&s.id);
         }
         Ok(list)
+    }
+    /// Updates pin/archive/topic/summary metadata for a session.
+    pub fn patch_session_meta(
+        &self,
+        id: &str,
+        pinned: Option<bool>,
+        archived: Option<bool>,
+        topic_id: Option<&str>,
+        topic_label: Option<&str>,
+        summary: Option<&str>,
+    ) -> Result<Session> {
+        let now = now_rfc3339();
+        let pinned_at = pinned.map(|p| if p { Some(now.as_str()) } else { None });
+        let archived_at = archived.map(|a| if a { Some(now.as_str()) } else { None });
+        let tid = topic_id.map(|v| (!v.trim().is_empty()).then_some(v.trim()));
+        let tlabel = topic_label.map(|v| (!v.trim().is_empty()).then_some(v.trim()));
+        let sum = summary.map(|v| (!v.trim().is_empty()).then_some(v.trim()));
+        self.0.store.update_session_meta(id, tid, tlabel, sum, pinned_at, archived_at)?;
+        self.session(id)
     }
     pub fn session(&self, id: &str) -> Result<Session> {
         let mut s = self.0.store.session(id)?;
@@ -1407,6 +1437,7 @@ impl Engine {
             }
         }
         let now = now_rfc3339();
+        let kind = if agent_id.starts_with(proactive::PROACTIVE_PREFIX) { Some("internal".into()) } else { Some("user".into()) };
         let mut s = Session {
             id: new_id("ses"),
             title: title.unwrap_or_else(|| "Nuova sessione".into()),
@@ -1417,6 +1448,8 @@ impl Engine {
             worktree: None,
             channel: None,
             profile: None,
+            kind,
+            ..Default::default()
         };
         match isolation.unwrap_or("none") {
             "none" | "" => {}
@@ -2237,6 +2270,8 @@ impl Engine {
                 s.updated_at = now_rfc3339();
                 let _ = engine.0.store.upsert_session(&s);
             }
+            // Update rolling summary and cached thread embedding asynchronously without blocking streaming.
+            engine.schedule_session_summary(session.id.clone());
             let out_of_budget = engine
                 .run_events(&rid)
                 .iter()

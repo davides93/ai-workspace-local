@@ -13,6 +13,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
   PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  SessionListQuery, SessionPatch, RouteMessageRequest, RouteMessageResult, SplitSessionRequest, SplitSessionResult,
 } from "./types";
 
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
@@ -130,10 +131,16 @@ export interface Transport {
   /** A team can always be deleted; the sessions that use it can no longer continue. */
   deleteTeam(id: string): Promise<void>;
 
-  sessions(): Promise<Session[]>;
+  sessions(query?: SessionListQuery): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
   createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }): Promise<Session>;
   renameSession(id: string, title: string): Promise<Session>;
+  /** Updates session metadata (pin, archive, topic, summary, title, profile). */
+  patchSession(id: string, patch: SessionPatch): Promise<Session>;
+  /** Routes an inbox message to the best matching idle thread or spawns a new parallel thread. */
+  routeMessage(req: RouteMessageRequest): Promise<RouteMessageResult>;
+  /** Splits a routed turn out into a fresh sibling thread. */
+  splitSession(id: string, body?: SplitSessionRequest): Promise<SplitSessionResult>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
   deleteSession(id: string): Promise<void>;

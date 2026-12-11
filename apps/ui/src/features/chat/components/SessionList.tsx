@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { cx } from "../../../shared/lib/cx";
 import { Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
 import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
 import { useReflect } from "../../learning/api";
 import { teamAgentId } from "../../teams/model/teams";
-import { filterSessions, groupSessions } from "../model/sessions";
+import { filterSessions, groupSessionsByTopic } from "../model/sessions";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { SessionItem } from "./SessionItem";
 
@@ -15,11 +16,29 @@ export interface NewSessionInput {
 }
 
 /**
- * The sessions column: new session (agent, optional git worktree), search, and the sessions grouped
- * by day with rename and delete. The search box filters by title and agent name.
- * In the simple interface «Nuova» starts a session with `defaultAgent` (the Assistente): no agent to choose, no worktree.
+ * The sessions column: new session (agent, optional git worktree), full-text search, compact
+ * Archived toggle, and threads grouped by Pinned + topic clusters with pin, archive, rename,
+ * reflect, and delete.
  */
-export function SessionList({ sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating, onCreate, onSelect, onDeleted, onClose }: {
+export function SessionList({
+  sessions,
+  agents,
+  teams = [],
+  defaultAgent,
+  simple = false,
+  activeId,
+  creating,
+  archived = false,
+  onToggleArchived,
+  searchQuery,
+  onSearchChange,
+  onPin,
+  onArchive,
+  onCreate,
+  onSelect,
+  onDeleted,
+  onClose,
+}: {
   sessions: UseQueryResult<Session[]>;
   agents: AgentProfile[];
   /** Teams are chosen like agents; their session agent id is `team:<id>`. */
@@ -29,6 +48,12 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
   simple?: boolean;
   activeId: string | null;
   creating: boolean;
+  archived?: boolean;
+  onToggleArchived?: () => void;
+  searchQuery?: string;
+  onSearchChange?: (q: string) => void;
+  onPin?: (session: Session) => void;
+  onArchive?: (session: Session) => void;
   onCreate: (input: NewSessionInput) => void;
   onSelect: (id: string) => void;
   onDeleted: (id: string) => void;
@@ -37,10 +62,13 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
 }) {
   const [agent, setAgent] = useState(defaultAgent);
   const [isolated, setIsolated] = useState(false);
-  const [query, setQuery] = useState("");
+  const [localQuery, setLocalQuery] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
   const reflect = useReflect();
+
+  const query = searchQuery !== undefined ? searchQuery : localQuery;
+  const setQuery = onSearchChange ?? setLocalQuery;
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
@@ -53,14 +81,32 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
   );
   const agentName = nameOf;
   const list = sessions.data;
-  const shown = useMemo(() => (list ? filterSessions(list, query, nameOf) : []), [list, query, nameOf]);
-  const groups = useMemo(() => groupSessions(shown), [shown]);
+  // When search is server-backed (onSearchChange provided), trust backend FTS5 results so message-body matches aren't filtered out client-side.
+  const shown = useMemo(
+    () => (list ? (onSearchChange ? list : filterSessions(list, query, nameOf)) : []),
+    [list, query, nameOf, onSearchChange],
+  );
+  const groups = useMemo(() => groupSessionsByTopic(shown), [shown]);
 
   return (
     <div className="ws-sessions-in">
       <div className="ws-sessions-head">
-        <h2 className="grow">{tr("chat.sessioni")}</h2>
-        {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
+        <div className="ws-sessions-title grow">
+          <h2>{tr("chat.sessioni")}</h2>
+          {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
+        </div>
+        {onToggleArchived && (
+          <button
+            type="button"
+            className={cx("ws-archived-pill", archived && "is-on")}
+            aria-pressed={archived}
+            title={archived ? tr("chat.mostra_attive") : tr("chat.mostra_archiviate")}
+            onClick={onToggleArchived}
+          >
+            <Icon name="archive" size={13} />
+            <span>{tr("chat.archiviate")}</span>
+          </button>
+        )}
         {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
       </div>
 
@@ -93,7 +139,7 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
           type="search"
           className="ws-search-input"
           aria-label={tr("chat.cerca_nelle_sessioni")}
-          placeholder={tr("chat.cerca_per_titolo_o_agente")}
+          placeholder={tr("chat.cerca_argomenti_e_messaggi")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -108,8 +154,15 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
       <div className="ws-sessions-scroll">
         <QueryState
           query={sessions}
-          isEmpty={(l) => l.length === 0}
-          empty={<EmptyState className="ws-sessions-empty" icon="chat" title={tr("chat.nessuna_sessione")} description={simple ? tr("chat.crea_la_prima_sessione_per") : tr("chat.scegli_un_agente_qui_sopra")} />}
+          isEmpty={(l) => l.length === 0 && !query.trim()}
+          empty={
+            <EmptyState
+              className="ws-sessions-empty"
+              icon={archived ? "archive" : "chat"}
+              title={archived ? tr("chat.nessuna_sessione_archiviata") : tr("chat.nessuna_sessione")}
+              description={archived ? undefined : simple ? tr("chat.crea_la_prima_sessione_per") : tr("chat.scegli_un_agente_qui_sopra")}
+            />
+          }
         >
           {() =>
             groups.length === 0 ? (
@@ -124,7 +177,10 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
               <nav aria-label={tr("chat.elenco_delle_sessioni")}>
                 {groups.map((g) => (
                   <section key={g.id} aria-labelledby={`ws-group-${g.id}`}>
-                    <h3 id={`ws-group-${g.id}`} className="ws-group">{g.label}</h3>
+                    <h3 id={`ws-group-${g.id}`} className={cx("ws-group", g.pinned && "is-pinned")}>
+                      {g.pinned && <Icon name="pin" size={12} />}
+                      <span>{g.label}</span>
+                    </h3>
                     <ul className="ws-sessionlist">
                       {g.sessions.map((s) => (
                         <SessionItem
@@ -135,6 +191,8 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
                           renaming={renamingId === s.id}
                           reflecting={reflect.isPending && reflect.variables === s.id}
                           onSelect={() => onSelect(s.id)}
+                          onPin={onPin ? () => onPin(s) : undefined}
+                          onArchive={onArchive ? () => onArchive(s) : undefined}
                           onRename={() => setRenamingId(s.id)}
                           onRenamed={() => setRenamingId(null)}
                           onReflect={() => reflect.mutate(s.id)}

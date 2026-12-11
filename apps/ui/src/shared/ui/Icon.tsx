@@ -58,6 +58,9 @@ const paths = {
   thumbdown: "M4 11h3V3H4zM7 11l3 6c1.4 0 2-1 2-2v-3h4a1 1 0 0 0 1-1.2l-1-6A1.5 1.5 0 0 0 14.5 3H7",
   cloud:"M6 15a4 4 0 0 1-.5-8 5 5 0 0 1 9.5 1A3.5 3.5 0 0 1 14.5 15z",
   clock: "M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM10 6.5V10l2.5 1.5",
+  pin: "M12.5 3.5l4 4-3 3v3l-2 2-3.5-3.5-4.5 4.5M8 12l-3.5-3.5 2-2h3l3-3",
+  archive: "M3 4h14v3H3zM4 7v9h12V7M8 11h4",
+  route: "M4 5h4a3 3 0 0 1 3 3v4a3 3 0 0 0 3 3h2M13.5 12.5L16 15l-2.5 2.5",
 } as const;
 
 export type IconName = keyof typeof paths;
