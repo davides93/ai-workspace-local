@@ -25,16 +25,28 @@ pub fn native_root(openai_base: &str) -> String {
     b.strip_suffix("/v1").unwrap_or(b).to_string()
 }
 
-/// Model names from the body of `GET /api/tags`:
+/// An installed Ollama model from `GET /api/tags`, with its byte size when reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OllamaTag {
+    pub name: String,
+    pub size_bytes: Option<u64>,
+}
+
+/// Models from the body of `GET /api/tags`:
 /// `{"models":[{"name":"qwen3:4b","model":"qwen3:4b","size":…,"details":{…}}]}`.
-pub fn parse_tags(v: &Value) -> Vec<String> {
+pub fn parse_tags(v: &Value) -> Vec<OllamaTag> {
     v["models"]
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|m| m["name"].as_str().or_else(|| m["model"].as_str()))
-                .filter(|s| !s.is_empty())
-                .map(String::from)
+                .filter_map(|m| {
+                    let name = m["name"].as_str().or_else(|| m["model"].as_str())?;
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let size_bytes = m["size"].as_u64().filter(|&s| s > 0);
+                    Some(OllamaTag { name: name.to_string(), size_bytes })
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -42,7 +54,7 @@ pub fn parse_tags(v: &Value) -> Vec<String> {
 
 /// Installed models of the Ollama server behind `openai_base`; `None` when `/api/tags` does not
 /// answer with a success status.
-pub async fn list_installed(http: &reqwest::Client, openai_base: &str, api_key: Option<&str>, timeout: Duration) -> Option<Vec<String>> {
+pub async fn list_installed(http: &reqwest::Client, openai_base: &str, api_key: Option<&str>, timeout: Duration) -> Option<Vec<OllamaTag>> {
     let mut rb = http.get(format!("{}/api/tags", native_root(openai_base))).timeout(timeout);
     if let Some(k) = api_key.filter(|k| !k.is_empty()) {
         rb = rb.bearer_auth(k);
@@ -85,7 +97,7 @@ impl OllamaBackend {
 impl ChatBackend for OllamaBackend {
     async fn list_models(&self) -> Result<Vec<String>> {
         match list_installed(&self.http, self.inner.base(), self.api_key.as_deref(), Duration::from_secs(5)).await {
-            Some(models) => Ok(models),
+            Some(models) => Ok(models.into_iter().map(|t| t.name).collect()),
             None => self.inner.list_models().await.map_err(|e| match e {
                 Error::Runtime(m) => Error::Runtime(format!("Ollama: {m}")),
                 other => other,
@@ -144,7 +156,10 @@ mod tests {
 
     #[test]
     fn parses_tags_with_name_or_model() {
-        assert_eq!(parse_tags(&json!({"models": [{"name": "a:1"}, {"model": "b:2"}, {"size": 3}]})), vec!["a:1", "b:2"]);
+        assert_eq!(
+            parse_tags(&json!({"models": [{"name": "a:1", "size": 1234}, {"model": "b:2"}, {"size": 3}]})),
+            vec![OllamaTag { name: "a:1".into(), size_bytes: Some(1234) }, OllamaTag { name: "b:2".into(), size_bytes: None }]
+        );
         assert!(parse_tags(&json!({})).is_empty());
         assert!(parse_tags(&json!({"models": []})).is_empty());
     }
@@ -153,8 +168,15 @@ mod tests {
     async fn lists_installed_models_from_api_tags() {
         let base = fake_ollama(true).await;
         let http = reqwest::Client::new();
-        let names = list_installed(&http, &base, None, Duration::from_secs(2)).await.unwrap();
-        assert_eq!(names, vec!["qwen3:4b", "llama3.2:3b", "nomic-embed-text:latest"]);
+        let tags = list_installed(&http, &base, None, Duration::from_secs(2)).await.unwrap();
+        assert_eq!(
+            tags,
+            vec![
+                OllamaTag { name: "qwen3:4b".into(), size_bytes: Some(2497293931) },
+                OllamaTag { name: "llama3.2:3b".into(), size_bytes: Some(2019393189) },
+                OllamaTag { name: "nomic-embed-text:latest".into(), size_bytes: Some(274302450) },
+            ]
+        );
         // The backend reports the same installed list, not the single model of /v1/models.
         let backend = OllamaBackend::new(base, None, Duration::from_secs(5));
         assert_eq!(backend.list_models().await.unwrap().len(), 3);

@@ -322,20 +322,8 @@ pub struct RouteInput<'a> {
     pub embedded_accelerators: &'a [&'a str],
 }
 
-/// Rough KV cache per token of context when the header does not say: about 26 KB per GB of weights
-/// (a 4.9 GB Llama 3 8B needs 128 KB per token).
-const KV_BYTES_PER_GB: u64 = 26_000;
-
-fn kv_mb(spec: &ModelSpec, ctx: u32) -> (u64, bool) {
-    match spec.kv_bytes_per_token {
-        Some(b) => ((b * ctx as u64) >> 20, false),
-        None => (((spec.size_bytes / (1 << 30)).max(1) * KV_BYTES_PER_GB * ctx as u64) >> 20, true),
-    }
-}
-
 fn need_mb(spec: &ModelSpec, ctx: u32) -> (u64, u64, bool) {
-    let (kv, est) = kv_mb(spec, ctx);
-    (aiw_models::min_memory_mb(spec.size_bytes, kv), kv, est)
+    aiw_models::memory_need_mb(spec.size_bytes, spec.kv_bytes_per_token, ctx)
 }
 
 fn gb(mb: u64) -> String {
@@ -877,17 +865,16 @@ impl crate::Engine {
         match local.iter().find(|m| m.id == id) {
             Some(m) => {
                 let kv = if m.format == "gguf" {
-                    m.path
-                        .as_deref()
-                        .and_then(|p| aiw_models::gguf_info_cached(std::path::Path::new(p)))
-                        .and_then(|i| i.kv_cache_bytes(1024))
-                        .map(|b| b / 1024)
+                    m.path.as_deref().and_then(|p| aiw_models::gguf_kv_bytes_per_token(std::path::Path::new(p)))
                 } else {
                     None
                 };
                 ModelSpec::from_local(m, kv)
             }
-            None => ModelSpec { id: id.into(), ..Default::default() },
+            None => {
+                let size_bytes = self.0.runtimes.info("ollama").ok().and_then(|r| r.loaded_model_sizes.get(id).copied()).unwrap_or(0);
+                ModelSpec { id: id.into(), size_bytes, ..Default::default() }
+            }
         }
     }
 

@@ -11,7 +11,7 @@ use aiw_core::Result;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::StreamExt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tokio_util::sync::CancellationToken;
 
 /// Why a fallback is asked for.
@@ -38,21 +38,32 @@ pub struct Fallback {
 /// the attempts and the original error is returned.
 pub type FallbackResolver = Arc<dyn Fn(FallbackAttempt) -> BoxFuture<'static, Option<Fallback>> + Send + Sync>;
 
+struct ActiveBackend {
+    backend: Arc<dyn ChatBackend>,
+    /// Model override chosen by a successful fallback switch (`None` while still on primary).
+    model: Option<String>,
+}
+
 pub struct FallbackBackend {
-    primary: Arc<dyn ChatBackend>,
+    active: RwLock<ActiveBackend>,
     resolver: FallbackResolver,
     max_fallbacks: usize,
 }
 
 impl FallbackBackend {
     pub fn new(primary: Arc<dyn ChatBackend>, resolver: FallbackResolver) -> Self {
-        Self { primary, resolver, max_fallbacks: 1 }
+        Self { active: RwLock::new(ActiveBackend { backend: primary, model: None }), resolver, max_fallbacks: 1 }
     }
 
     /// Most fallbacks for one request (default 1).
     pub fn with_max_fallbacks(mut self, n: usize) -> Self {
         self.max_fallbacks = n;
         self
+    }
+
+    fn current_backend(&self) -> (Arc<dyn ChatBackend>, Option<String>) {
+        let guard = self.active.read().unwrap();
+        (guard.backend.clone(), guard.model.clone())
     }
 }
 
@@ -74,27 +85,40 @@ async fn first_event(
 #[async_trait]
 impl ChatBackend for FallbackBackend {
     async fn list_models(&self) -> Result<Vec<String>> {
-        self.primary.list_models().await
+        let (backend, _) = self.current_backend();
+        backend.list_models().await
     }
 
     async fn embed(&self, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        self.primary.embed(model, texts).await
+        let (backend, _) = self.current_backend();
+        backend.embed(model, texts).await
     }
 
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
-        let mut backend = self.primary.clone();
+        let (mut backend, override_model) = self.current_backend();
         let mut current = req;
+        if let Some(model) = override_model {
+            current.model = model;
+        }
         let mut prefix: Option<String> = None;
         let mut first_error: Option<aiw_core::Error> = None;
         for attempt in 0..=self.max_fallbacks {
             let error = match first_event(&backend, current.clone(), cancel.clone()).await {
                 Ok(Some(stream)) => {
+                    if attempt > 0 {
+                        *self.active.write().unwrap() = ActiveBackend { backend: backend.clone(), model: Some(current.model.clone()) };
+                    }
                     return Ok(match prefix {
                         Some(note) => futures::stream::once(async move { Ok(ChatDelta::Text(note)) }).chain(stream).boxed(),
                         None => stream,
                     });
                 }
-                Ok(None) => return Ok(futures::stream::empty().boxed()),
+                Ok(None) => {
+                    if attempt > 0 {
+                        *self.active.write().unwrap() = ActiveBackend { backend: backend.clone(), model: Some(current.model.clone()) };
+                    }
+                    return Ok(futures::stream::empty().boxed());
+                }
                 Err(e) => e,
             };
             if cancel.is_cancelled() {
@@ -116,11 +140,13 @@ impl ChatBackend for FallbackBackend {
     }
 
     fn availability(&self) -> std::result::Result<(), String> {
-        self.primary.availability()
+        let (backend, _) = self.current_backend();
+        backend.availability()
     }
 
     fn served_context(&self) -> Option<u32> {
-        self.primary.served_context()
+        let (backend, _) = self.current_backend();
+        backend.served_context()
     }
 }
 
@@ -183,5 +209,57 @@ mod tests {
         let r: FallbackResolver = Arc::new(|_| Box::pin(async { None }));
         let b = FallbackBackend::new(Arc::new(Failing), r);
         assert!(collect(&b).await.is_err());
+    }
+
+    struct CtxBackend {
+        ctx: Option<u32>,
+        avail: std::result::Result<(), String>,
+        inner: Option<ScriptedBackend>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for CtxBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
+            match &self.inner {
+                Some(s) => s.chat(req, cancel).await,
+                None => Err(aiw_core::Error::Runtime("out of memory".into())),
+            }
+        }
+        fn availability(&self) -> std::result::Result<(), String> {
+            self.avail.clone()
+        }
+        fn served_context(&self) -> Option<u32> {
+            self.ctx
+        }
+    }
+
+    #[tokio::test]
+    async fn fallback_updates_active_served_context_and_availability() {
+        let primary = Arc::new(CtxBackend { ctx: Some(16384), avail: Err("primary unavailable".into()), inner: None });
+        let backup = Arc::new(CtxBackend {
+            ctx: Some(4096),
+            avail: Ok(()),
+            inner: Some(ScriptedBackend::new(vec![ScriptedBackend::text_turn("primo turno"), ScriptedBackend::text_turn("secondo turno")])),
+        });
+        let backup_clone = backup.clone();
+        let resolver: FallbackResolver = Arc::new(move |_| {
+            let b = backup_clone.clone();
+            Box::pin(async move { Some(Fallback { backend: b, model: "small".into(), prefix: None }) })
+        });
+        let fb = FallbackBackend::new(primary, resolver);
+        assert_eq!(fb.served_context(), Some(16384));
+        assert!(fb.availability().is_err());
+
+        // First turn triggers fallback and updates active backend immediately.
+        assert_eq!(collect(&fb).await.unwrap(), "primo turno");
+        assert_eq!(fb.served_context(), Some(4096));
+        assert!(fb.availability().is_ok());
+
+        // Second turn runs directly on the active fallback backend without re-hitting primary.
+        assert_eq!(collect(&fb).await.unwrap(), "secondo turno");
+        assert_eq!(fb.served_context(), Some(4096));
     }
 }

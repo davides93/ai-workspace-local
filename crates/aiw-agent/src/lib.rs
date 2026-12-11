@@ -58,7 +58,7 @@ mod tests {
         approve: bool,
         audits: Mutex<Vec<AuditEntry>>,
         /// Tests that need a backend which can fail put it here instead of the scripted one.
-        replacement: Mutex<Option<Arc<dyn ChatBackend>>>,
+        pub(crate) replacement: Mutex<Option<Arc<dyn ChatBackend>>>,
         /// Backends by model name (roles tests): a profile whose model is listed gets its own.
         pub(crate) by_model: Mutex<std::collections::HashMap<String, ScriptedBackend>>,
         /// Models whose backend cannot be started.
@@ -960,6 +960,79 @@ mod hook_event_tests {
         let out = AgentRunner::run(inp, host.clone()).await.unwrap();
         assert_eq!(out.final_text, "ok");
         assert!(!has(&host));
+    }
+
+    #[tokio::test]
+    async fn compaction_uses_fallback_backend_served_context_on_next_turn() {
+        use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream, Fallback, FallbackBackend, FallbackResolver};
+        use tokio_util::sync::CancellationToken;
+
+        struct CtxBackend {
+            ctx: u32,
+            inner: Option<ScriptedBackend>,
+        }
+        #[async_trait::async_trait]
+        impl ChatBackend for CtxBackend {
+            async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+                Ok(vec![])
+            }
+            async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> aiw_core::Result<DeltaStream> {
+                match &self.inner {
+                    Some(s) => s.chat(req, cancel).await,
+                    None => Err(aiw_core::Error::Runtime("out of memory".into())),
+                }
+            }
+            fn served_context(&self) -> Option<u32> {
+                Some(self.ctx)
+            }
+        }
+
+        // Turn 1: primary (16384 ctx) fails with OOM, FallbackBackend switches to backup (100 ctx)
+        // which calls a tool so the runner proceeds to turn 2.
+        // Turn 2: runner checks `picked.backend.served_context()` -> gets 100 (not 16384), triggers
+        // compaction (extra summary turn), then produces final reply.
+        let primary = Arc::new(CtxBackend { ctx: 16384, inner: None });
+        let backup = Arc::new(CtxBackend {
+            ctx: 100,
+            inner: Some(ScriptedBackend::new(vec![
+                vec![
+                    ChatDelta::ToolCall { index: 0, id: Some("c1".into()), name: Some("list_dir".into()), arguments: "{}".into() },
+                    ChatDelta::Done { finish_reason: Some("tool_calls".into()) },
+                ],
+                ScriptedBackend::text_turn("riassunto"),
+                ScriptedBackend::text_turn("fatto"),
+            ])),
+        });
+        let backup_clone = backup.clone();
+        let resolver: FallbackResolver = Arc::new(move |_| {
+            let b = backup_clone.clone();
+            Box::pin(async move { Some(Fallback { backend: b, model: "backup".into(), prefix: None }) })
+        });
+        let fb: Arc<dyn ChatBackend> = Arc::new(FallbackBackend::new(primary, resolver));
+
+        let (host, dir) = tests_support::setup(vec![], true);
+        *host.replacement.lock().unwrap() = Some(fb.clone());
+        let mut inp = tests_support::input(dir.path(), "auto");
+        inp.profile.params.context = Some(16384);
+        // ~150+ estimated tokens: below 0.8 * 16384 (so turn 1 does NOT compact),
+        // but above 0.8 * 100 (so turn 2 MUST compact once FallbackBackend switches to ctx 100).
+        inp.history = (0..8)
+            .map(|i| {
+                let text = format!("messaggio {i} {}", "parola ".repeat(15));
+                if i % 2 == 0 {
+                    Msg::user(text)
+                } else {
+                    Msg::assistant(text)
+                }
+            })
+            .collect();
+        inp.compact_at = 0.8;
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "fatto");
+        assert_eq!(fb.served_context(), Some(100));
+        let compacted = host.events.lock().unwrap().iter().any(|e| matches!(e, AgEvent::Custom { name, .. } if name == "aiw.compacted"));
+        assert!(compacted, "turn 2 must compact using the fallback backend's smaller served_context");
     }
 }
 

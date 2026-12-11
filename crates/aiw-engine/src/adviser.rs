@@ -74,12 +74,44 @@ impl Fit {
     }
 }
 
-/// Fit of a model file already on disk: its real size through the shared formula.
+/// Fit of a model of `size_bytes` with optional per-token KV cache bytes and native context
+/// against live available memory (`aiw_models::fit_need_live`).
+///
+/// Evaluates each fit band from best (`Great`) to worst (`Tight`) with the context window that band
+/// selects (`context_for`), so the adviser and the runtime router agree on both fit and context.
+pub(crate) fn fit_with_kv(
+    size_bytes: u64,
+    kv_bytes_per_token: Option<u64>,
+    model_context: Option<u64>,
+    format: &str,
+    device: &DeviceProfile,
+) -> Fit {
+    for candidate_fit in [Fit::Great, Fit::Ok, Fit::Tight] {
+        let ctx = context_for(model_context, candidate_fit);
+        let (need, _, _) = aiw_models::memory_need_mb(size_bytes, kv_bytes_per_token, ctx);
+        let actual = Fit::from_label(&aiw_models::fit_need_live(need, format, device).0);
+        if actual >= candidate_fit {
+            return candidate_fit;
+        }
+    }
+    Fit::No
+}
+
+fn local_kv_bytes_per_token(m: &LocalModel) -> Option<u64> {
+    if m.format == "gguf" {
+        m.path.as_deref().and_then(|p| aiw_models::gguf_kv_bytes_per_token(std::path::Path::new(p)))
+    } else {
+        None
+    }
+}
+
+/// Fit of a model file already on disk: its real size plus KV cache through the shared formula
+/// against live available memory.
 pub(crate) fn local_fit(m: &LocalModel, device: &DeviceProfile) -> Fit {
     if m.format == "system" {
         return Fit::Great;
     }
-    Fit::from_label(&aiw_models::fit_need(aiw_models::min_memory_mb(m.size_bytes, 0), &m.format, device).0)
+    fit_with_kv(m.size_bytes, local_kv_bytes_per_token(m), m.context_length, &m.format, device)
 }
 
 /// Context window for a profile: what the model supports, capped by how comfortably it fits
@@ -183,6 +215,7 @@ struct Candidate {
     system: bool,
     params_b: f64,
     size_bytes: u64,
+    kv_bytes_per_token: Option<u64>,
     context: Option<u64>,
     fit: Fit,
     tools_cap: bool,
@@ -236,6 +269,9 @@ fn local_candidate(m: &LocalModel, device: &DeviceProfile, avail: &Availability,
         .filter(|p| *p > 0.0)
         .unwrap_or_else(|| estimate_params_b(m.size_bytes, m.quant.as_deref()));
     let scores = from_catalog.map(catalog_scores).unwrap_or_else(|| derive_scores(&m.capabilities, params_b, &[]));
+    let kv_bytes_per_token = local_kv_bytes_per_token(m);
+    let fit =
+        if m.format == "system" { Fit::Great } else { fit_with_kv(m.size_bytes, kv_bytes_per_token, m.context_length, &m.format, device) };
     Some(Candidate {
         id: m.id.clone(),
         name: m.name.clone(),
@@ -244,8 +280,9 @@ fn local_candidate(m: &LocalModel, device: &DeviceProfile, avail: &Availability,
         system: m.format == "system",
         params_b,
         size_bytes: m.size_bytes,
+        kv_bytes_per_token,
         context: m.context_length,
-        fit: local_fit(m, device),
+        fit,
         tools_cap: has(&m.capabilities, "tools"),
         reasoning_cap: has(&m.capabilities, "reasoning"),
         scores,
@@ -254,8 +291,9 @@ fn local_candidate(m: &LocalModel, device: &DeviceProfile, avail: &Availability,
     })
 }
 
-/// A model served by a running Ollama: only its name is known, so capabilities are guessed from it.
-fn ollama_candidate(name: &str) -> Candidate {
+/// A model served by a running Ollama: uses the byte size reported by `GET /api/tags` when
+/// available, or a parameter-based Q4 estimate (`~0.6 GB / B`) when the size is missing.
+fn ollama_candidate(name: &str, reported_size_bytes: Option<u64>, device: &DeviceProfile) -> Candidate {
     let l = name.to_lowercase();
     let embedding = crate::defaults::looks_like_embedding_model(name);
     let mut caps: Vec<String> = if embedding { vec!["embeddings".into()] } else { vec!["chat".into(), "tools".into()] };
@@ -265,7 +303,9 @@ fn ollama_candidate(name: &str) -> Candidate {
     if !embedding && ["llava", "-vl", "vision", "gemma3"].iter().any(|k| l.contains(k)) {
         caps.push("vision".into());
     }
-    let params_b = params_from_name(name).unwrap_or(4.0);
+    let params_b = params_from_name(name).unwrap_or(if embedding { 0.5 } else { 4.0 });
+    let size_bytes = reported_size_bytes.filter(|&s| s > 0).unwrap_or((params_b * 0.6 * 1e9) as u64);
+    let fit = fit_with_kv(size_bytes, None, None, "gguf", device);
     Candidate {
         id: name.into(),
         name: name.into(),
@@ -273,10 +313,10 @@ fn ollama_candidate(name: &str) -> Candidate {
         runtime_ready: true,
         system: false,
         params_b,
-        size_bytes: 0,
+        size_bytes,
+        kv_bytes_per_token: None,
         context: None,
-        // The size is unknown: assume it was installed for this machine.
-        fit: Fit::Ok,
+        fit,
         tools_cap: has(&caps, "tools"),
         reasoning_cap: has(&caps, "reasoning"),
         scores: derive_scores(&caps, params_b, &[]),
@@ -313,6 +353,7 @@ fn download_candidate(c: &CatalogModel, device: &DeviceProfile, avail: &Availabi
         system: false,
         params_b: c.params_b,
         size_bytes: c.size_bytes,
+        kv_bytes_per_token: None,
         context: (c.context_length > 0).then_some(c.context_length),
         fit,
         tools_cap: has(&c.capabilities, "tools"),
@@ -467,7 +508,7 @@ fn advise_task(task: AdviserTask, installed: &[Candidate], downloadable: &[Candi
 /// of its entries are used when present; fit is always recomputed for `device`).
 pub fn advise(device: &DeviceProfile, local: &[LocalModel], catalog: &[CatalogModel], avail: &Availability) -> Recommendations {
     let mut installed: Vec<Candidate> = local.iter().filter_map(|m| local_candidate(m, device, avail, catalog)).collect();
-    installed.extend(avail.ollama_models.iter().map(|n| ollama_candidate(n)));
+    installed.extend(avail.ollama_models.iter().map(|n| ollama_candidate(n, avail.ollama_model_sizes.get(n).copied(), device)));
     let is_installed = |c: &CatalogModel| {
         c.installed || catalog_file(c).is_some_and(|f| local.iter().any(|m| file_name(m).is_some_and(|n| n.eq_ignore_ascii_case(f))))
     };
@@ -497,9 +538,7 @@ pub fn parse_auto_profile(id: &str) -> Option<AdviserTask> {
     id.strip_prefix("auto:").and_then(AdviserTask::parse).filter(|t| *t != AdviserTask::Embeddings)
 }
 
-/// The profile an `auto:<task>` id stands for right now, from the adviser's installed choice.
-pub fn auto_profile(task: AdviserTask, rec: &Recommendations, allow_remote: bool) -> Option<aiw_core::api::InferenceProfile> {
-    let c = rec.for_task(task).installed.as_ref()?;
+fn auto_profile_from_choice(task: AdviserTask, c: &ModelChoice, allow_remote: bool) -> aiw_core::api::InferenceProfile {
     let label = match task {
         AdviserTask::Chat => "chat",
         AdviserTask::Agent => "agente",
@@ -512,7 +551,65 @@ pub fn auto_profile(task: AdviserTask, rec: &Recommendations, allow_remote: bool
     p.id = auto_profile_id(task);
     p.name = format!("Automatico: {label}");
     p.params.thinking = c.thinking;
-    Some(p)
+    p
+}
+
+/// The profile an `auto:<task>` id stands for right now, from the adviser's installed choice.
+pub fn auto_profile(task: AdviserTask, rec: &Recommendations, allow_remote: bool) -> Option<aiw_core::api::InferenceProfile> {
+    let c = rec.for_task(task).installed.as_ref()?;
+    Some(auto_profile_from_choice(task, c, allow_remote))
+}
+
+fn ranked_for_task(task: AdviserTask, cands: &[Candidate]) -> Vec<&Candidate> {
+    let mut comfortable: Vec<&Candidate> = cands.iter().filter(|c| score(&c.scores, task) > 0 && c.fit >= Fit::Ok).collect();
+    comfortable.sort_by(|a, b| compare(task, b, a));
+    let mut tight: Vec<&Candidate> = cands.iter().filter(|c| score(&c.scores, task) > 0 && c.fit == Fit::Tight).collect();
+    tight.sort_by(|a, b| a.size_bytes.cmp(&b.size_bytes).then_with(|| a.id.cmp(&b.id)));
+    comfortable.extend(tight);
+    comfortable
+}
+
+/// All fitting installed profiles for `task`, ordered best-first (matching [`advise`] / [`auto_profile`],
+/// including `Reasoning` → `Agent` fallback candidates). Used by `Engine::profile_routed` to step down
+/// when the top candidate cannot be routed.
+pub fn ranked_installed_profiles(
+    task: AdviserTask,
+    device: &DeviceProfile,
+    local: &[LocalModel],
+    catalog: &[CatalogModel],
+    avail: &Availability,
+    allow_remote: bool,
+) -> Vec<aiw_core::api::InferenceProfile> {
+    let mut installed: Vec<Candidate> = local.iter().filter_map(|m| local_candidate(m, device, avail, catalog)).collect();
+    installed.extend(avail.ollama_models.iter().map(|n| ollama_candidate(n, avail.ollama_model_sizes.get(n).copied(), device)));
+    let mut ordered: Vec<(&Candidate, bool)> = Vec::new();
+    if task == AdviserTask::Reasoning {
+        let reasoning = ranked_for_task(AdviserTask::Reasoning, &installed);
+        let agent = ranked_for_task(AdviserTask::Agent, &installed);
+        let prefer_agent = match (reasoning.first(), agent.first()) {
+            (Some(r), Some(a)) => score(&r.scores, AdviserTask::Reasoning) < score(&a.scores, AdviserTask::Agent),
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        if prefer_agent {
+            ordered.extend(agent.into_iter().map(|c| (c, true)));
+            ordered.extend(reasoning.into_iter().map(|c| (c, false)));
+        } else {
+            ordered.extend(reasoning.into_iter().map(|c| (c, false)));
+            ordered.extend(agent.into_iter().map(|c| (c, true)));
+        }
+    } else {
+        ordered.extend(ranked_for_task(task, &installed).into_iter().map(|c| (c, false)));
+    }
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut out = Vec::new();
+    for (c, fb) in ordered {
+        if !seen.contains(&(c.id.as_str(), c.runtime.as_str())) {
+            seen.push((c.id.as_str(), c.runtime.as_str()));
+            out.push(auto_profile_from_choice(task, &choice(task, c, fb), allow_remote));
+        }
+    }
+    out
 }
 
 // ------------------------------------------------------------------------- model roles ("auto")
@@ -561,17 +658,19 @@ fn tier_rank(t: &str) -> usize {
     ["xs", "s", "m", "l", "xl"].iter().position(|x| *x == t).unwrap_or(0)
 }
 
-/// Memory a candidate takes while loaded (system models and unknown sizes take none of ours).
+/// Memory a candidate takes while loaded, including KV cache for its selected context window
+/// (system models and unknown sizes take none of ours).
 fn need_mb(c: &Candidate) -> u64 {
     if c.system || c.size_bytes == 0 {
         0
     } else {
-        aiw_models::min_memory_mb(c.size_bytes, 0)
+        let ctx = context_for(c.context, c.fit);
+        aiw_models::memory_need_mb(c.size_bytes, c.kv_bytes_per_token, ctx).0
     }
 }
 
-/// Do these models fit in memory together, by the same formula as one model (`fit_need`: the
-/// summed need against the device budget, `ok` or better)?
+/// Do these models fit in memory together, by the same live-memory KV-aware formula as one model
+/// (`fit_need_live`: the summed need against the live device budget, `ok` or better)?
 fn fit_together(device: &DeviceProfile, models: &[&Candidate]) -> bool {
     let mut seen: Vec<&str> = vec![];
     let mut total = 0u64;
@@ -581,7 +680,7 @@ fn fit_together(device: &DeviceProfile, models: &[&Candidate]) -> bool {
             total += need_mb(c);
         }
     }
-    total == 0 || matches!(Fit::from_label(&aiw_models::fit_need(total, "gguf", device).0), Fit::Great | Fit::Ok)
+    total == 0 || matches!(Fit::from_label(&aiw_models::fit_need_live(total, "gguf", device).0), Fit::Great | Fit::Ok)
 }
 
 fn role_pick(c: &Candidate, task: AdviserTask) -> RolePick {
@@ -620,7 +719,7 @@ pub fn plan_auto_roles(
     let rec = advise(device, local, catalog, avail);
     let tier = rec.tier.clone();
     let mut installed: Vec<Candidate> = local.iter().filter_map(|m| local_candidate(m, device, avail, catalog)).collect();
-    installed.extend(avail.ollama_models.iter().map(|n| ollama_candidate(n)));
+    installed.extend(avail.ollama_models.iter().map(|n| ollama_candidate(n, avail.ollama_model_sizes.get(n).copied(), device)));
     let mut out = AutoRolePicks { tier: tier.clone(), ..Default::default() };
     let main_c = installed
         .iter()
@@ -748,7 +847,7 @@ mod tests {
     }
 
     fn avail() -> Availability {
-        Availability { llama_server: true, llama_embedded: false, ollama_models: vec![] }
+        Availability { llama_server: true, llama_embedded: false, ollama_models: vec![], ollama_model_sizes: Default::default() }
     }
 
     /// An installed model, named after its catalog entry so the scores come from the catalog.
@@ -1072,5 +1171,65 @@ mod tests {
         // Nor one that is only as strong as "m".
         let mid = PeerPlanner { name: "Portatile".into(), tier: "m".into(), model: "x".into() };
         assert!(picks(&device("android", 4, None), &[], "qwen3-8b", Some(&mid)).plan.is_none());
+    }
+
+    #[test]
+    fn borderline_gguf_exceeding_free_ram_with_kv_is_not_chosen_over_smaller_fitting_model() {
+        // 16 GB laptop (8 GB static budget) with 6.6 GB live free RAM.
+        // qwen3-8b (~5.0 GB): weights-only need is ~6330 MB (fits 6.6 GB!),
+        // but weights + KV cache at 4096/8192/16384 exceeds 6.6 GB free RAM.
+        // qwen3-4b (~2.5 GB): weights + KV cache comfortably fit in 6.6 GB.
+        let mut d = device("linux", 16, None);
+        d.available_memory_mb = 6600;
+        let local = vec![installed("qwen3-8b"), installed("qwen3-4b")];
+        let rec = advise(&d, &local, &catalog(), &avail());
+        let profile = auto_profile(AdviserTask::Agent, &rec, false).expect("smaller model should fit");
+        assert_eq!(profile.model, installed("qwen3-4b").id);
+    }
+
+    #[test]
+    fn plan_auto_roles_accounts_for_ollama_byte_sizes_and_rejects_oversized_combinations() {
+        // 16 GB laptop (tier "m", 8 GB budget) with two Ollama models whose real `/api/tags`
+        // byte sizes (~5.0 GB + ~2.6 GB) exceed the 8 GB budget together with KV cache.
+        let d = device("linux", 16, None);
+        let mut sizes = std::collections::BTreeMap::new();
+        sizes.insert("qwen3:8b".into(), 5 * GB);
+        sizes.insert("qwen3:4b".into(), (2.6 * GB as f64) as u64);
+        let ollama_avail = Availability {
+            llama_server: false,
+            llama_embedded: false,
+            ollama_models: vec!["qwen3:8b".into(), "qwen3:4b".into()],
+            ollama_model_sizes: sizes,
+        };
+        let main = MainModel { runtime_id: "ollama".into(), model: "qwen3:8b".into() };
+        let roles = plan_auto_roles(&d, &[], &catalog(), &ollama_avail, &main, None);
+        assert!(roles.summarize.is_none(), "oversized Ollama pair must not be packed together: {roles:?}");
+        assert!(roles.notes.iter().any(|n| n.contains("non sta in memoria")), "{:?}", roles.notes);
+
+        // With a tiny 0.6B summarize model (~500 MB) and enough room (24 GB laptop), both fit.
+        let d_big = device("linux", 24, None);
+        let mut sizes_ok = std::collections::BTreeMap::new();
+        sizes_ok.insert("qwen3:8b".into(), 5 * GB);
+        sizes_ok.insert("qwen3:0.6b".into(), 500 * 1024 * 1024);
+        let ollama_ok = Availability {
+            llama_server: false,
+            llama_embedded: false,
+            ollama_models: vec!["qwen3:8b".into(), "qwen3:0.6b".into()],
+            ollama_model_sizes: sizes_ok,
+        };
+        let roles_ok = plan_auto_roles(&d_big, &[], &catalog(), &ollama_ok, &main, None);
+        assert_eq!(id_of(&roles_ok.summarize), Some("qwen3:0.6b"));
+
+        // Parameter-based fallback when `/api/tags` size is missing: a 70B tag must not fit a 16 GB laptop.
+        let ollama_missing_size = Availability {
+            llama_server: false,
+            llama_embedded: false,
+            ollama_models: vec!["llama3.3:70b".into(), "qwen3:4b".into()],
+            ollama_model_sizes: Default::default(),
+        };
+        let rec = advise(&d, &[], &catalog(), &ollama_missing_size);
+        let picked = rec.agent.installed.expect("4b should fit while 70b is rejected");
+        assert_eq!(picked.model, "qwen3:4b");
+        assert!(picked.size_bytes > 0);
     }
 }
