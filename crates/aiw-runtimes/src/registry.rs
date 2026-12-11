@@ -2,6 +2,7 @@ use crate::install::{self, InstallJob, InstallPlan, InstallState};
 use crate::manifest::{builtin, Launch, RuntimeManifest};
 use crate::ollama::{self, OllamaBackend};
 use crate::openai::OpenAiBackend;
+use crate::privacy::{is_loopback_endpoint, PrivacyConfig, PrivacyMaskingBackend, PrivacyMode, SecretsProvider};
 use crate::supervisor::{find_binary, LaunchSpec, Supervisor};
 use crate::trainer::{self, TrainerManifest};
 use crate::types::ChatBackend;
@@ -42,6 +43,8 @@ pub struct RuntimeRegistry {
     bin_dirs: Vec<PathBuf>,
     models_dir: PathBuf,
     resolver: RwLock<Option<ModelResolver>>,
+    /// Exact known secrets loaded from the host engine for cloud privacy masking.
+    secrets_provider: RwLock<Option<SecretsProvider>>,
     /// Single-flight lock per runtime id: check / stop / start of a sidecar never interleave.
     start_locks: StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Chat requests in flight per sidecar runtime (see [`Tracked`]).
@@ -81,6 +84,7 @@ impl RuntimeRegistry {
             bin_dirs,
             models_dir,
             resolver: RwLock::new(None),
+            secrets_provider: RwLock::new(None),
             start_locks: StdMutex::new(HashMap::new()),
             inflight: StdMutex::new(HashMap::new()),
             pyenv: RwLock::new(pyenv),
@@ -170,6 +174,34 @@ impl RuntimeRegistry {
 
     pub fn set_model_resolver(&self, r: ModelResolver) {
         *self.resolver.write().unwrap() = Some(r);
+    }
+
+    /// Registers a callback supplying exact stored secrets (e.g. `Engine::known_secrets`) for
+    /// irreversible redaction on remote cloud backends.
+    pub fn set_secrets_provider(&self, provider: SecretsProvider) {
+        *self.secrets_provider.write().unwrap() = Some(provider);
+    }
+
+    /// Wraps non-loopback `kind == "remote"` backends in [`PrivacyMaskingBackend`] when the
+    /// runtime's privacy mode is enabled (`mask` or `strict`). Local sidecars, loopback URLs, and
+    /// runtimes with `privacy_mode = "off"` (such as trusted `aiw-peer` LAN peers by default)
+    /// receive the bare backend unchanged.
+    fn wrap_remote_backend(
+        &self,
+        m: &RuntimeManifest,
+        endpoint: &str,
+        settings: &Map<String, Value>,
+        inner: Arc<dyn ChatBackend>,
+    ) -> Arc<dyn ChatBackend> {
+        if m.kind != "remote" || is_loopback_endpoint(endpoint) {
+            return inner;
+        }
+        let cfg = PrivacyConfig::from_settings(&m.id, settings);
+        if cfg.mode == PrivacyMode::Off {
+            return inner;
+        }
+        let secrets_provider = self.secrets_provider.read().unwrap().clone();
+        Arc::new(PrivacyMaskingBackend::new(inner, cfg, secrets_provider))
     }
 
     pub fn manifest(&self, id: &str) -> Result<RuntimeManifest> {
@@ -775,7 +807,8 @@ impl RuntimeRegistry {
             "remote" => {
                 let ep =
                     self.external_endpoint(&m, &settings).ok_or_else(|| Error::Invalid(format!("configura l'endpoint di {}", m.name)))?;
-                Ok(make_backend(&m, ep, api_key, timeout, None))
+                let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
+                Ok(self.wrap_remote_backend(&m, &ep, &settings, inner))
             }
             "sidecar" => {
                 if let Some(ep) = self.external_endpoint(&m, &settings) {
@@ -820,7 +853,8 @@ impl RuntimeRegistry {
         }
         let ep = self.external_endpoint(&m, &settings)?;
         self.probe_models(&ep, api_key.as_deref()).await?;
-        Some(make_backend(&m, ep, api_key, timeout, None))
+        let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
+        Some(self.wrap_remote_backend(&m, &ep, &settings, inner))
     }
 
     /// The backend for a sidecar AIW started: it sends the model name the server really serves
@@ -1243,5 +1277,72 @@ mod tests {
         }
         // A model-less runtime has none.
         assert_eq!(all.iter().find(|m| m.id == "lmstudio").unwrap().ctx_setting(), None);
+        // Remote manifests expose privacy_mode, image_policy, and embed_policy with safe defaults.
+        let remote = all.iter().find(|m| m.id == "remote-openai").unwrap();
+        assert_eq!(remote.settings.defaults().get("privacy_mode").and_then(Value::as_str), Some("mask"));
+        assert_eq!(remote.settings.defaults().get("image_policy").and_then(Value::as_str), Some("strip"));
+        assert_eq!(remote.settings.defaults().get("embed_policy").and_then(Value::as_str), Some("mask"));
+        let peer = all.iter().find(|m| m.id == "aiw-peer").unwrap();
+        assert_eq!(peer.settings.defaults().get("privacy_mode").and_then(Value::as_str), Some("off"));
+    }
+
+    #[tokio::test]
+    async fn remote_backend_wrapping_respects_loopback_peer_and_privacy_mode() {
+        use crate::types::{ContentPart, ImageUrl, Msg, MsgContent};
+        let (reg, _dir) = registry("linux");
+        let img_req = ChatRequest {
+            model: "m".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![ContentPart::ImageUrl {
+                    image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() },
+                }])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+
+        // 1. Non-loopback remote-openai with strict mode is wrapped and blocks images & embeddings before any HTTP call.
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let b = reg.backend_for("remote-openai", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(b.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
+        assert!(matches!(b.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
+
+        // 2. Non-loopback remote-openai with privacy_mode = "off" is NOT wrapped.
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": "off"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let off = reg.backend_for("remote-openai", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(off.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        // 3. Loopback remote-openai is NOT wrapped even when privacy_mode = "strict".
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "http://127.0.0.1:1/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let loopback = reg.backend_for("remote-openai", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(loopback.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        // 4. Paired LAN peer (`aiw-peer`) defaults to privacy_mode = "off", but can be enabled via settings.
+        reg.update_settings("aiw-peer", json!({"base_url": "http://192.0.2.10:7777/v1"}).as_object().unwrap().clone()).unwrap();
+        let peer_default = reg.backend_for("aiw-peer", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(peer_default.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        reg.update_settings(
+            "aiw-peer",
+            json!({"base_url": "http://192.0.2.10:7777/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let peer_strict = reg.backend_for("aiw-peer", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(peer_strict.chat(img_req, cancelled).await, Err(Error::Denied(_))));
     }
 }

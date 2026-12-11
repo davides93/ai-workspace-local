@@ -1,0 +1,1172 @@
+//! Reversible privacy decorator for remote [`ChatBackend`] instances.
+//!
+//! Wraps non-loopback `kind == "remote"` backends so raw vault secrets, pasted credentials,
+//! structured PII, images, and remote embeddings are masked or blocked before leaving the device.
+//! Placeholders (e.g. `«PII:EMAIL_1»`) are backed by an ephemeral in-memory vault scoped strictly
+//! to one request and restored via a bounded-lookahead streaming unmasker on `ChatDelta::Text`,
+//! `ChatDelta::Reasoning`, and `ChatDelta::ToolCall` arguments.
+
+use crate::types::{ChatBackend, ChatDelta, ChatRequest, ContentPart, DeltaStream, Msg, MsgContent};
+use aiw_core::{Error, Result};
+use async_trait::async_trait;
+use futures::StreamExt;
+use regex::Regex;
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::net::IpAddr;
+use std::sync::{Arc, OnceLock};
+use tokio_util::sync::CancellationToken;
+
+/// Irreversible replacement for known vault secrets (and detected credentials in `strict` mode).
+pub const REDACTED_SECRET: &str = "[REDACTED:SECRET]";
+
+/// Replacement text inserted when `ImagePolicy::Strip` removes a `ContentPart::ImageUrl`.
+pub const IMAGE_STRIPPED_NOTICE: &str = "[Image stripped by cloud privacy policy]";
+
+/// Callback that dynamically supplies exact known secret values (e.g. `Engine::known_secrets`).
+pub type SecretsProvider = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// Privacy enforcement mode for a remote runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivacyMode {
+    /// Reversible placeholders for PII & detected credentials; irreversible redaction for known
+    /// vault secrets; configurable image/embed policies (strip images, mask embeddings by default).
+    Mask,
+    /// Irreversible redaction for known vault secrets AND detected credentials; reversible
+    /// placeholders for structured PII; blocks images and remote embeddings unless explicitly allowed.
+    Strict,
+    /// Decorator disabled (e.g. trusted paired LAN peer).
+    Off,
+}
+
+/// Policy for `ContentPart::ImageUrl` payloads sent to a remote backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImagePolicy {
+    /// Replace each `ImageUrl` part with a text notice.
+    Strip,
+    /// Reject the chat request with `Error::Denied`.
+    Block,
+    /// Pass `ImageUrl` parts through unchanged.
+    Allow,
+}
+
+/// Policy for `ChatBackend::embed` calls sent to a remote backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedPolicy {
+    /// Mask secrets and PII in every input text before posting.
+    Mask,
+    /// Reject remote embedding calls with `Error::Denied`.
+    Block,
+    /// Pass embedding texts through unchanged.
+    Allow,
+}
+
+/// Resolved privacy configuration for a remote runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivacyConfig {
+    pub mode: PrivacyMode,
+    pub image_policy: ImagePolicy,
+    pub embed_policy: EmbedPolicy,
+}
+
+impl Default for PrivacyConfig {
+    fn default() -> Self {
+        Self { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Strip, embed_policy: EmbedPolicy::Mask }
+    }
+}
+
+impl PrivacyConfig {
+    pub fn strict() -> Self {
+        Self { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block }
+    }
+
+    pub fn off() -> Self {
+        Self { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Allow }
+    }
+
+    /// Resolves privacy settings from a runtime manifest's effective settings map.
+    ///
+    /// Paired LAN peers (`aiw-peer`) default to `PrivacyMode::Off` unless configured otherwise;
+    /// all other remote runtimes default to `PrivacyMode::Mask`.
+    pub fn from_settings(manifest_id: &str, settings: &Map<String, Value>) -> Self {
+        let mode = match settings.get("privacy_mode").and_then(Value::as_str) {
+            Some("strict") => PrivacyMode::Strict,
+            Some("mask") => PrivacyMode::Mask,
+            Some("off") => PrivacyMode::Off,
+            _ => {
+                if manifest_id == "aiw-peer" {
+                    PrivacyMode::Off
+                } else {
+                    PrivacyMode::Mask
+                }
+            }
+        };
+        if mode == PrivacyMode::Off {
+            return Self::off();
+        }
+        let image_policy = match settings.get("image_policy").and_then(Value::as_str) {
+            Some("block") => ImagePolicy::Block,
+            Some("allow") => ImagePolicy::Allow,
+            _ if mode == PrivacyMode::Strict => ImagePolicy::Block,
+            _ => ImagePolicy::Strip,
+        };
+        let embed_policy = match settings.get("embed_policy").and_then(Value::as_str) {
+            Some("block") => EmbedPolicy::Block,
+            Some("allow") => EmbedPolicy::Allow,
+            _ if mode == PrivacyMode::Strict => EmbedPolicy::Block,
+            _ => EmbedPolicy::Mask,
+        };
+        Self { mode, image_policy, embed_policy }
+    }
+}
+
+/// Returns `true` when `endpoint` targets a loopback host (`localhost`, `*.localhost`,
+/// `127.0.0.0/8`, `::1`). Unparseable URLs return `false` (fail-closed).
+pub fn is_loopback_endpoint(endpoint: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(endpoint.trim()) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.eq_ignore_ascii_case("localhost") || bare.to_ascii_lowercase().ends_with(".localhost") {
+        return true;
+    }
+    bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+// ---------------------------------------------------------------------------
+// Detector & ephemeral in-memory vault
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SpanKind {
+    KnownSecret = 0,
+    Credential = 1,
+    Email = 2,
+    Iban = 3,
+    CreditCard = 4,
+    TaxId = 5,
+    Ip = 6,
+    Path = 7,
+    Phone = 8,
+}
+
+impl SpanKind {
+    fn tag(self) -> &'static str {
+        match self {
+            SpanKind::KnownSecret => "SECRET",
+            SpanKind::Credential => "SECRET",
+            SpanKind::Email => "EMAIL",
+            SpanKind::Iban => "IBAN",
+            SpanKind::CreditCard => "CARD",
+            SpanKind::TaxId => "TAX_ID",
+            SpanKind::Ip => "IP",
+            SpanKind::Path => "PATH",
+            SpanKind::Phone => "PHONE",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    start: usize,
+    end: usize,
+    kind: SpanKind,
+}
+
+struct CompiledPatterns {
+    pem_key: Regex,
+    credentials: Vec<Regex>,
+    bearer: Regex,
+    url_creds: Regex,
+    email: Regex,
+    card: Regex,
+    iban: Regex,
+    ssn: Regex,
+    codice_fiscale: Regex,
+    eu_vat: Regex,
+    ipv4: Regex,
+    ipv6_candidate: Regex,
+    unix_home: Regex,
+    windows_home: Regex,
+    phone: Regex,
+}
+
+fn patterns() -> &'static CompiledPatterns {
+    static PATTERNS: OnceLock<CompiledPatterns> = OnceLock::new();
+    PATTERNS.get_or_init(|| CompiledPatterns {
+        pem_key: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)").expect("pem regex"),
+        credentials: [
+            r"sk-[A-Za-z0-9_\-]{16,}",
+            r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
+            r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
+            r"\bAKIA[0-9A-Z]{16}\b",
+            r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b",
+            r"\bAIza[0-9A-Za-z\-_]{35}\b",
+            r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b",
+        ]
+        .into_iter()
+        .map(|re| Regex::new(re).expect("credential regex"))
+        .collect(),
+        bearer: Regex::new(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=\-]{8,})").expect("bearer regex"),
+        url_creds: Regex::new(r"(?i)\b[a-z][a-z0-9+.\-]*://([^/\s:@]+:[^/\s@]+)@").expect("url creds regex"),
+        email: Regex::new(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b").expect("email regex"),
+        card: Regex::new(r"\b\d(?:[ \-]?\d){12,18}\b").expect("card regex"),
+        iban: Regex::new(r"\b[A-Z]{2}\d{2}(?:[ \-]?[A-Z0-9]{4}){2,7}(?:[ \-]?[A-Z0-9]{1,4})?\b").expect("iban regex"),
+        ssn: Regex::new(r"\b\d{3}-\d{2}-\d{4}\b").expect("ssn regex"),
+        codice_fiscale: Regex::new(r"\b[A-Z]{6}\d{2}[ABCDEHLMPRST]\d{2}[A-Z]\d{3}[A-Z]\b").expect("cf regex"),
+        eu_vat: Regex::new(r"\b(?:IT\d{11}|DE\d{9}|ES[A-Z0-9]\d{7}[A-Z0-9]|FR[A-Z0-9]{2}\d{9}|NL\d{9}B\d{2})\b").expect("eu vat regex"),
+        ipv4: Regex::new(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b").expect("ipv4 regex"),
+        ipv6_candidate: Regex::new(r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}").expect("ipv6 regex"),
+        unix_home: Regex::new(r"(?:/Users/|/home/)[A-Za-z0-9._\-]+").expect("unix home regex"),
+        windows_home: Regex::new(r"[A-Za-z]:\\Users\\[A-Za-z0-9._\-]+").expect("windows home regex"),
+        phone: Regex::new(r"(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{2,4}\)[\s.\-]?|\b\d{2,4}[\s.\-])\d{3,4}[\s.\-]\d{3,4}\b").expect("phone regex"),
+    })
+}
+
+fn luhn_valid(candidate: &str) -> bool {
+    let digits: Vec<u32> = candidate.chars().filter_map(|c| c.to_digit(10)).collect();
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let mut sum = 0u32;
+    let mut double = false;
+    for &d in digits.iter().rev() {
+        let mut v = d;
+        if double {
+            v *= 2;
+            if v > 9 {
+                v -= 9;
+            }
+        }
+        sum += v;
+        double = !double;
+    }
+    sum % 10 == 0
+}
+
+fn iban_valid(candidate: &str) -> bool {
+    let clean: String = candidate.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    if !(15..=34).contains(&clean.len()) {
+        return false;
+    }
+    let bytes = clean.as_bytes();
+    if !bytes[0].is_ascii_uppercase() || !bytes[1].is_ascii_uppercase() || !bytes[2].is_ascii_digit() || !bytes[3].is_ascii_digit() {
+        return false;
+    }
+    let mut rem = 0u32;
+    for b in bytes[4..].iter().chain(&bytes[..4]) {
+        if b.is_ascii_digit() {
+            rem = (rem * 10 + (b - b'0') as u32) % 97;
+        } else if b.is_ascii_uppercase() {
+            let val = (b - b'A') as u32 + 10;
+            rem = (rem * 10 + val / 10) % 97;
+            rem = (rem * 10 + val % 10) % 97;
+        } else {
+            return false;
+        }
+    }
+    rem == 1
+}
+
+fn ssn_valid(candidate: &str) -> bool {
+    let parts: Vec<&str> = candidate.split('-').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let Ok(area) = parts[0].parse::<u16>() else { return false };
+    let Ok(group) = parts[1].parse::<u16>() else { return false };
+    let Ok(serial) = parts[2].parse::<u16>() else { return false };
+    area != 0 && area != 666 && area < 900 && group != 0 && serial != 0
+}
+
+fn looks_like_iso_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let Ok(year) = s[0..4].parse::<u16>() else { return false };
+    let Ok(month) = s[5..7].parse::<u8>() else { return false };
+    let Ok(day) = s[8..10].parse::<u8>() else { return false };
+    (1900..=2199).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day)
+}
+
+fn phone_valid(text: &str, start: usize, end: usize) -> bool {
+    let s = &text[start..end];
+    if looks_like_iso_date(s) {
+        return false;
+    }
+    let digits = s.bytes().filter(|b| b.is_ascii_digit()).count();
+    if !(8..=15).contains(&digits) {
+        return false;
+    }
+    // Avoid matching inside words, version numbers, or longer hyphenated digit sequences.
+    if start > 0 {
+        let prev = text[..start].chars().next_back().unwrap_or(' ');
+        if prev.is_ascii_alphanumeric() || prev == '.' || prev == '_' || prev == '-' {
+            return false;
+        }
+    }
+    if end < text.len() {
+        let next = text[end..].chars().next().unwrap_or(' ');
+        if next.is_ascii_alphanumeric() || next == '.' || next == '_' || next == '-' {
+            return false;
+        }
+    }
+    // Require either international `+`, parentheses, or at least 9 digits to avoid short numeric codes.
+    s.starts_with('+') || s.contains('(') || digits >= 9
+}
+
+/// Ephemeral in-memory mapping between original sensitive strings and typed placeholders.
+///
+/// Never persisted to disk, SQLite, traces, or logs; dropped as soon as the response stream ends.
+#[derive(Default)]
+pub struct PrivacyVault {
+    forward: HashMap<String, String>,
+    reverse: HashMap<String, String>,
+    counters: HashMap<&'static str, usize>,
+    max_placeholder_len: usize,
+}
+
+impl PrivacyVault {
+    pub fn is_empty(&self) -> bool {
+        self.reverse.is_empty()
+    }
+
+    pub fn max_placeholder_len(&self) -> usize {
+        self.max_placeholder_len
+    }
+
+    fn placeholder_for(&mut self, tag: &'static str, original: &str) -> String {
+        if let Some(existing) = self.forward.get(original) {
+            return existing.clone();
+        }
+        let n = self.counters.entry(tag).or_insert(0);
+        *n += 1;
+        let token = format!("«PII:{tag}_{}»", *n);
+        self.max_placeholder_len = self.max_placeholder_len.max(token.len());
+        self.forward.insert(original.to_string(), token.clone());
+        self.reverse.insert(token.clone(), original.to_string());
+        token
+    }
+
+    pub fn resolve(&self, placeholder: &str) -> Option<&str> {
+        self.reverse.get(placeholder).map(String::as_str)
+    }
+
+    fn has_placeholder_with_prefix(&self, prefix: &str) -> bool {
+        self.reverse.keys().any(|k| k.starts_with(prefix))
+    }
+}
+
+/// Deterministic detector and masker backed by an ephemeral [`PrivacyVault`].
+pub struct PrivacyMasker {
+    known_secrets: Vec<String>,
+    home_dir: Option<String>,
+    strict: bool,
+    vault: PrivacyVault,
+}
+
+impl PrivacyMasker {
+    pub fn new(known_secrets: Vec<String>, strict: bool) -> Self {
+        let home_dir = dirs::home_dir().map(|p| p.display().to_string()).filter(|h| h.len() > 3);
+        Self::with_home_dir(known_secrets, home_dir, strict)
+    }
+
+    pub fn with_home_dir(known_secrets: Vec<String>, home_dir: Option<String>, strict: bool) -> Self {
+        let mut known: Vec<String> = known_secrets.into_iter().filter(|v| v.chars().count() >= 6).collect();
+        known.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        known.dedup();
+        Self { known_secrets: known, home_dir: home_dir.filter(|h| h.len() > 3), strict, vault: PrivacyVault::default() }
+    }
+
+    pub fn into_vault(self) -> PrivacyVault {
+        self.vault
+    }
+
+    /// Masks all known secrets, credentials, and structured PII in `text`.
+    pub fn mask_text(&mut self, text: &str) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        let spans = self.detect_spans(text);
+        if spans.is_empty() {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut cursor = 0usize;
+        for span in spans {
+            if span.start < cursor {
+                continue;
+            }
+            out.push_str(&text[cursor..span.start]);
+            let original = &text[span.start..span.end];
+            if span.kind == SpanKind::KnownSecret || (self.strict && span.kind == SpanKind::Credential) {
+                out.push_str(REDACTED_SECRET);
+            } else {
+                let placeholder = self.vault.placeholder_for(span.kind.tag(), original);
+                out.push_str(&placeholder);
+            }
+            cursor = span.end;
+        }
+        out.push_str(&text[cursor..]);
+        out
+    }
+
+    /// Masks `OaiToolCall.arguments`, preserving valid JSON escaping when `args` is JSON.
+    pub fn mask_tool_arguments(&mut self, args: &str) -> String {
+        if let Ok(mut v) = serde_json::from_str::<Value>(args) {
+            self.mask_json_value(&mut v);
+            if let Ok(s) = serde_json::to_string(&v) {
+                return s;
+            }
+        }
+        self.mask_text(args)
+    }
+
+    fn mask_json_value(&mut self, v: &mut Value) {
+        match v {
+            Value::String(s) => *s = self.mask_text(s),
+            Value::Array(arr) => {
+                for item in arr {
+                    self.mask_json_value(item);
+                }
+            }
+            Value::Object(map) => {
+                for val in map.values_mut() {
+                    self.mask_json_value(val);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn detect_spans(&self, text: &str) -> Vec<Span> {
+        let p = patterns();
+        let mut candidates = Vec::new();
+
+        // 0. Exact known vault secrets.
+        for secret in &self.known_secrets {
+            for (idx, _) in text.match_indices(secret.as_str()) {
+                candidates.push(Span { start: idx, end: idx + secret.len(), kind: SpanKind::KnownSecret });
+            }
+        }
+
+        // 1. Credentials (extending `Redactor`).
+        for m in p.pem_key.find_iter(text) {
+            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+        }
+        for re in &p.credentials {
+            for m in re.find_iter(text) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+            }
+        }
+        for cap in p.bearer.captures_iter(text) {
+            if let Some(m) = cap.get(1) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+            }
+        }
+        for cap in p.url_creds.captures_iter(text) {
+            if let Some(m) = cap.get(1) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+            }
+        }
+
+        // 2. Emails.
+        for m in p.email.find_iter(text) {
+            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Email });
+        }
+
+        // 3. IBANs (mod-97 validated).
+        for m in p.iban.find_iter(text) {
+            if iban_valid(m.as_str()) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Iban });
+            }
+        }
+
+        // 4. Credit cards (Luhn validated).
+        for m in p.card.find_iter(text) {
+            if luhn_valid(m.as_str()) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::CreditCard });
+            }
+        }
+
+        // 5. Tax IDs (US SSN, Italian Codice Fiscale, prefixed EU VAT).
+        for m in p.ssn.find_iter(text) {
+            if ssn_valid(m.as_str()) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
+            }
+        }
+        for m in p.codice_fiscale.find_iter(text) {
+            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
+        }
+        for m in p.eu_vat.find_iter(text) {
+            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
+        }
+
+        // 6. IPv4 and IPv6 addresses.
+        for m in p.ipv4.find_iter(text) {
+            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Ip });
+        }
+        for m in p.ipv6_candidate.find_iter(text) {
+            let s = m.as_str();
+            if s.len() >= 3 && s.chars().any(|c| c.is_ascii_hexdigit()) && s.parse::<std::net::Ipv6Addr>().is_ok() {
+                // Ensure not embedded inside a larger hex token.
+                let before_ok = m.start() == 0 || !text[..m.start()].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric());
+                let after_ok = m.end() == text.len() || !text[m.end()..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+                if before_ok && after_ok {
+                    candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Ip });
+                }
+            }
+        }
+
+        // 7. Local home paths.
+        if let Some(home) = &self.home_dir {
+            for (idx, _) in text.match_indices(home.as_str()) {
+                candidates.push(Span { start: idx, end: idx + home.len(), kind: SpanKind::Path });
+            }
+        }
+        for m in p.unix_home.find_iter(text) {
+            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Path });
+        }
+        for m in p.windows_home.find_iter(text) {
+            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Path });
+        }
+
+        // 8. Phone numbers.
+        for m in p.phone.find_iter(text) {
+            if phone_valid(text, m.start(), m.end()) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Phone });
+            }
+        }
+
+        // Resolve overlaps: earliest start, highest priority (lowest SpanKind), longest span.
+        candidates.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.kind.cmp(&b.kind)).then_with(|| b.end.cmp(&a.end)));
+
+        let mut selected: Vec<Span> = Vec::with_capacity(candidates.len());
+        for cand in candidates {
+            if let Some(last) = selected.last_mut() {
+                if cand.start < last.end {
+                    // Overlap: keep the higher-priority span if the new one has strictly higher priority.
+                    if cand.kind < last.kind {
+                        *last = cand;
+                    }
+                    continue;
+                }
+            }
+            selected.push(cand);
+        }
+        selected
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bounded-lookahead streaming unmasker
+// ---------------------------------------------------------------------------
+
+fn json_escape_inner(s: &str) -> String {
+    let quoted = serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
+    quoted[1..quoted.len() - 1].to_string()
+}
+
+/// Bounded-lookahead streaming unmasker for `«PII:...»` placeholders.
+///
+/// Its internal lookahead buffer never exceeds `vault.max_placeholder_len()` bytes.
+/// Normal text without `'«'` is emitted immediately with zero buffering, and altered or
+/// unknown placeholders pass through verbatim without stalling.
+pub struct StreamUnmasker {
+    vault: Arc<PrivacyVault>,
+    buf: String,
+    json_escape: bool,
+}
+
+impl StreamUnmasker {
+    pub fn new(vault: Arc<PrivacyVault>, json_escape: bool) -> Self {
+        Self { vault, buf: String::new(), json_escape }
+    }
+
+    pub fn push(&mut self, chunk: &str) -> String {
+        if chunk.is_empty() {
+            return String::new();
+        }
+        if self.vault.is_empty() {
+            return chunk.to_string();
+        }
+        self.buf.push_str(chunk);
+        let max_len = self.vault.max_placeholder_len();
+        let mut out = String::with_capacity(self.buf.len());
+
+        loop {
+            let Some(open_pos) = self.buf.find('«') else {
+                out.push_str(&self.buf);
+                self.buf.clear();
+                break;
+            };
+            if open_pos > 0 {
+                out.push_str(&self.buf[..open_pos]);
+                self.buf.drain(..open_pos);
+            }
+            // `self.buf` now starts with `'«'`.
+            let open_len = '«'.len_utf8();
+            let search_end = floor_char_boundary(&self.buf, self.buf.len().min(max_len));
+            let window = &self.buf[open_len..search_end];
+
+            // If another `'«'` appears before any `'»'`, the first `'«'` cannot be a placeholder.
+            let next_open = window.find('«').map(|i| open_len + i);
+            let close_pos = window.find('»').map(|i| open_len + i);
+
+            match (next_open, close_pos) {
+                (Some(no), Some(cp)) if no < cp => {
+                    out.push_str(&self.buf[..no]);
+                    self.buf.drain(..no);
+                }
+                (_, Some(cp)) => {
+                    let close_end = cp + '»'.len_utf8();
+                    let token = &self.buf[..close_end];
+                    if let Some(original) = self.vault.resolve(token) {
+                        if self.json_escape {
+                            out.push_str(&json_escape_inner(original));
+                        } else {
+                            out.push_str(original);
+                        }
+                    } else {
+                        out.push_str(token);
+                    }
+                    self.buf.drain(..close_end);
+                }
+                (Some(no), None) => {
+                    out.push_str(&self.buf[..no]);
+                    self.buf.drain(..no);
+                }
+                (None, None) => {
+                    if self.buf.len() < max_len && self.vault.has_placeholder_with_prefix(&self.buf) {
+                        // Valid prefix of a known placeholder: wait for more chunks.
+                        break;
+                    }
+                    // Cannot match any known placeholder: emit `'«'` and continue scanning.
+                    out.push('«');
+                    self.buf.drain(..open_len);
+                }
+            }
+        }
+        out
+    }
+
+    /// Flushes any remaining buffered bytes at stream termination.
+    pub fn finish(&mut self) -> String {
+        std::mem::take(&mut self.buf)
+    }
+
+    #[cfg(test)]
+    fn buffered_len(&self) -> usize {
+        self.buf.len()
+    }
+}
+
+fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    if idx >= s.len() {
+        return s.len();
+    }
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+// ---------------------------------------------------------------------------
+// ChatBackend decorator
+// ---------------------------------------------------------------------------
+
+/// `ChatBackend` decorator that masks outbound requests and unmasks streamed deltas.
+pub struct PrivacyMaskingBackend {
+    inner: Arc<dyn ChatBackend>,
+    config: PrivacyConfig,
+    secrets_provider: Option<SecretsProvider>,
+}
+
+impl PrivacyMaskingBackend {
+    pub fn new(inner: Arc<dyn ChatBackend>, config: PrivacyConfig, secrets_provider: Option<SecretsProvider>) -> Self {
+        Self { inner, config, secrets_provider }
+    }
+
+    pub fn with_known_secrets(inner: Arc<dyn ChatBackend>, config: PrivacyConfig, known_secrets: Vec<String>) -> Self {
+        let provider: SecretsProvider = Arc::new(move || known_secrets.clone());
+        Self::new(inner, config, Some(provider))
+    }
+
+    fn load_secrets(&self) -> Vec<String> {
+        self.secrets_provider.as_ref().map(|f| f()).unwrap_or_default()
+    }
+
+    fn mask_request(&self, mut req: ChatRequest) -> Result<(ChatRequest, PrivacyVault)> {
+        let strict = self.config.mode == PrivacyMode::Strict;
+        let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
+        for msg in &mut req.messages {
+            self.mask_message(msg, &mut masker)?;
+        }
+        Ok((req, masker.into_vault()))
+    }
+
+    fn mask_message(&self, msg: &mut Msg, masker: &mut PrivacyMasker) -> Result<()> {
+        if let Some(content) = &mut msg.content {
+            match content {
+                MsgContent::Text(t) => *t = masker.mask_text(t),
+                MsgContent::Parts(parts) => {
+                    for part in parts.iter_mut() {
+                        match part {
+                            ContentPart::Text { text } => *text = masker.mask_text(text),
+                            ContentPart::ImageUrl { .. } => match self.config.image_policy {
+                                ImagePolicy::Strip => {
+                                    *part = ContentPart::Text { text: IMAGE_STRIPPED_NOTICE.to_string() };
+                                }
+                                ImagePolicy::Block => {
+                                    return Err(Error::Denied(
+                                        "le immagini verso endpoint remoti sono bloccate dalla policy privacy".into(),
+                                    ));
+                                }
+                                ImagePolicy::Allow => {}
+                            },
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(calls) = &mut msg.tool_calls {
+            for call in calls {
+                call.function.arguments = masker.mask_tool_arguments(&call.function.arguments);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct UnmaskStreamState {
+    inner: DeltaStream,
+    vault: Arc<PrivacyVault>,
+    text: StreamUnmasker,
+    reasoning: StreamUnmasker,
+    tools: BTreeMap<usize, StreamUnmasker>,
+    pending: VecDeque<Result<ChatDelta>>,
+    done: bool,
+}
+
+impl UnmaskStreamState {
+    fn new(inner: DeltaStream, vault: PrivacyVault) -> Self {
+        let vault = Arc::new(vault);
+        Self {
+            inner,
+            text: StreamUnmasker::new(vault.clone(), false),
+            reasoning: StreamUnmasker::new(vault.clone(), false),
+            tools: BTreeMap::new(),
+            vault,
+            pending: VecDeque::new(),
+            done: false,
+        }
+    }
+
+    fn flush_all(&mut self) {
+        let r = self.reasoning.finish();
+        if !r.is_empty() {
+            self.pending.push_back(Ok(ChatDelta::Reasoning(r)));
+        }
+        let t = self.text.finish();
+        if !t.is_empty() {
+            self.pending.push_back(Ok(ChatDelta::Text(t)));
+        }
+        for (&index, unmasker) in &mut self.tools {
+            let args = unmasker.finish();
+            if !args.is_empty() {
+                self.pending.push_back(Ok(ChatDelta::ToolCall { index, id: None, name: None, arguments: args }));
+            }
+        }
+    }
+}
+
+fn wrap_delta_stream(inner: DeltaStream, vault: PrivacyVault) -> DeltaStream {
+    if vault.is_empty() {
+        return inner;
+    }
+    let state = UnmaskStreamState::new(inner, vault);
+    futures::stream::unfold(state, |mut st| async move {
+        loop {
+            if let Some(item) = st.pending.pop_front() {
+                return Some((item, st));
+            }
+            if st.done {
+                return None;
+            }
+            match st.inner.next().await {
+                None => {
+                    st.flush_all();
+                    st.done = true;
+                }
+                Some(Err(e)) => {
+                    st.flush_all();
+                    st.pending.push_back(Err(e));
+                    st.done = true;
+                }
+                Some(Ok(delta)) => match delta {
+                    ChatDelta::Text(t) => {
+                        let out = st.text.push(&t);
+                        if !out.is_empty() {
+                            st.pending.push_back(Ok(ChatDelta::Text(out)));
+                        }
+                    }
+                    ChatDelta::Reasoning(r) => {
+                        let out = st.reasoning.push(&r);
+                        if !out.is_empty() {
+                            st.pending.push_back(Ok(ChatDelta::Reasoning(out)));
+                        }
+                    }
+                    ChatDelta::ToolCall { index, id, name, arguments } => {
+                        let vault = st.vault.clone();
+                        let out = st.tools.entry(index).or_insert_with(|| StreamUnmasker::new(vault, true)).push(&arguments);
+                        if id.is_some() || name.is_some() || !out.is_empty() {
+                            st.pending.push_back(Ok(ChatDelta::ToolCall { index, id, name, arguments: out }));
+                        }
+                    }
+                    ChatDelta::Usage(u) => {
+                        st.pending.push_back(Ok(ChatDelta::Usage(u)));
+                    }
+                    ChatDelta::Done { finish_reason } => {
+                        st.flush_all();
+                        st.pending.push_back(Ok(ChatDelta::Done { finish_reason }));
+                    }
+                },
+            }
+        }
+    })
+    .boxed()
+}
+
+#[async_trait]
+impl ChatBackend for PrivacyMaskingBackend {
+    async fn list_models(&self) -> Result<Vec<String>> {
+        self.inner.list_models().await
+    }
+
+    async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
+        if self.config.mode == PrivacyMode::Off {
+            return self.inner.chat(req, cancel).await;
+        }
+        let (masked_req, vault) = self.mask_request(req)?;
+        let stream = self.inner.chat(masked_req, cancel).await?;
+        Ok(wrap_delta_stream(stream, vault))
+    }
+
+    async fn embed(&self, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        if self.config.mode == PrivacyMode::Off {
+            return self.inner.embed(model, texts).await;
+        }
+        match self.config.embed_policy {
+            EmbedPolicy::Block => Err(Error::Denied("gli embedding verso endpoint remoti sono bloccati dalla policy privacy".into())),
+            EmbedPolicy::Allow => self.inner.embed(model, texts).await,
+            EmbedPolicy::Mask => {
+                let strict = self.config.mode == PrivacyMode::Strict;
+                let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
+                let masked: Vec<String> = texts.iter().map(|t| masker.mask_text(t)).collect();
+                self.inner.embed(model, &masked).await
+            }
+        }
+    }
+
+    fn availability(&self) -> std::result::Result<(), String> {
+        self.inner.availability()
+    }
+
+    fn served_context(&self) -> Option<u32> {
+        self.inner.served_context()
+    }
+
+    fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
+        self.inner.with_context(ctx).map(|b| Arc::new(Self::new(b, self.config, self.secrets_provider.clone())) as Arc<dyn ChatBackend>)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::openai::OpenAiBackend;
+    use crate::types::{ImageUrl, OaiFunctionCall, OaiToolCall};
+    use axum::body::Body;
+    use axum::extract::State;
+    use axum::http::header;
+    use axum::response::Response;
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use serde_json::json;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    #[test]
+    fn loopback_endpoint_classification() {
+        assert!(is_loopback_endpoint("http://127.0.0.1:8080/v1"));
+        assert!(is_loopback_endpoint("http://127.0.1.1:8000/v1"));
+        assert!(is_loopback_endpoint("http://localhost:11434/v1"));
+        assert!(is_loopback_endpoint("http://sub.localhost:8000/v1"));
+        assert!(is_loopback_endpoint("http://[::1]:8080/v1"));
+        assert!(!is_loopback_endpoint("https://api.openai.com/v1"));
+        assert!(!is_loopback_endpoint("http://192.168.1.20:7777/v1"));
+        assert!(!is_loopback_endpoint("http://10.0.0.5:8000/v1"));
+        assert!(!is_loopback_endpoint("not-a-valid-url"));
+    }
+
+    #[test]
+    fn privacy_config_from_settings_defaults_and_modes() {
+        let empty = Map::new();
+        let remote = PrivacyConfig::from_settings("remote-openai", &empty);
+        assert_eq!(remote, PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Strip, embed_policy: EmbedPolicy::Mask });
+
+        let peer = PrivacyConfig::from_settings("aiw-peer", &empty);
+        assert_eq!(peer.mode, PrivacyMode::Off);
+
+        let peer_mask = PrivacyConfig::from_settings(
+            "aiw-peer",
+            json!({"privacy_mode": "mask", "image_policy": "block", "embed_policy": "block"}).as_object().unwrap(),
+        );
+        assert_eq!(
+            peer_mask,
+            PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block }
+        );
+
+        let strict = PrivacyConfig::from_settings("remote-openai", json!({"privacy_mode": "strict"}).as_object().unwrap());
+        assert_eq!(strict, PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block });
+    }
+
+    #[test]
+    fn masks_vault_secrets_irreversibly_and_credentials_and_pii_reversibly() {
+        let vault_secret = "my-super-secret-vault-value-99";
+        let mut masker = PrivacyMasker::with_home_dir(vec![vault_secret.into()], Some("/Users/alice".into()), false);
+        let input = concat!(
+            "Vault: my-super-secret-vault-value-99\n",
+            "OpenAI: sk-proj-1234567890abcdef123456\n",
+            "GitHub: ghp_1234567890abcdefghij1234\n",
+            "AWS: AKIAIOSFODNN7EXAMPLE\n",
+            "Bearer: Bearer tok_abcdefgh123456\n",
+            "Email: alice@example.com and alice@example.com again\n",
+            "Phone: +39 02 1234 5678\n",
+            "IPv4: 192.168.10.42 and IPv6: 2001:db8::1\n",
+            "Card: 4532-0151-1283-0366\n",
+            "FakeCard: 4532-0151-1283-0367\n",
+            "IBAN: DE89 3704 0044 0532 0130 00\n",
+            "SSN: 123-45-6789\n",
+            "CF: RSSMRA85M01H501Z\n",
+            "Home: /Users/alice/projects/secret.txt\n",
+            "Date: 2026-12-11\n",
+        );
+        let masked = masker.mask_text(input);
+        let vault = masker.into_vault();
+
+        // Vault secret is irreversibly redacted and never stored in the vault.
+        assert!(masked.contains("Vault: [REDACTED:SECRET]"), "{masked}");
+        assert!(!masked.contains(vault_secret));
+        assert!(vault.resolve(REDACTED_SECRET).is_none());
+
+        // Credentials & structured PII are replaced with typed placeholders.
+        assert!(!masked.contains("sk-proj-1234567890abcdef123456"));
+        assert!(!masked.contains("ghp_1234567890abcdefghij1234"));
+        assert!(!masked.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!masked.contains("tok_abcdefgh123456"));
+        assert!(masked.contains("Bearer «PII:SECRET_"), "{masked}");
+        assert!(!masked.contains("alice@example.com"));
+        assert!(masked.contains("Email: «PII:EMAIL_1» and «PII:EMAIL_1» again"), "{masked}");
+        assert!(!masked.contains("+39 02 1234 5678"));
+        assert!(!masked.contains("192.168.10.42"));
+        assert!(!masked.contains("2001:db8::1"));
+        assert!(!masked.contains("4532-0151-1283-0366"));
+        // Invalid Luhn card must NOT be masked as a credit card.
+        assert!(masked.contains("FakeCard: 4532-0151-1283-0367"), "{masked}");
+        assert!(!masked.contains("DE89 3704 0044 0532 0130 00"));
+        assert!(!masked.contains("123-45-6789"));
+        assert!(!masked.contains("RSSMRA85M01H501Z"));
+        assert!(!masked.contains("/Users/alice"));
+        assert!(masked.contains("«PII:PATH_1»/projects/secret.txt"), "{masked}");
+        // ISO date must NOT be misclassified as a phone number.
+        assert!(masked.contains("Date: 2026-12-11"), "{masked}");
+
+        // Round-trip unmasking restores everything except the irreversible vault secret.
+        let mut unmasker = StreamUnmasker::new(Arc::new(vault), false);
+        let mut restored = unmasker.push(&masked);
+        restored.push_str(&unmasker.finish());
+        assert_eq!(restored, input.replace(vault_secret, REDACTED_SECRET));
+    }
+
+    #[test]
+    fn strict_mode_redacts_detected_credentials_irreversibly() {
+        let mut masker = PrivacyMasker::with_home_dir(vec![], None, true);
+        let masked = masker.mask_text("key sk-proj-1234567890abcdef123456 and alice@example.com");
+        assert!(masked.contains("[REDACTED:SECRET]"), "{masked}");
+        assert!(masked.contains("«PII:EMAIL_1»"), "{masked}");
+        assert!(!masked.contains("sk-proj-1234567890abcdef123456"));
+    }
+
+    #[test]
+    fn stream_unmasker_handles_arbitrary_char_splits_and_bounded_buffer() {
+        let mut masker = PrivacyMasker::with_home_dir(vec![], None, false);
+        let masked = masker.mask_text("Contact alice@example.com or bob@example.org («ciao» and «PII:EMAIL_99»)");
+        let vault = Arc::new(masker.into_vault());
+        let max_len = vault.max_placeholder_len();
+
+        let mut unmasker = StreamUnmasker::new(vault, false);
+        let mut out = String::new();
+        // Feed 1 char at a time to stress-test every possible split boundary.
+        for ch in masked.chars() {
+            let mut s = [0u8; 4];
+            let piece = ch.encode_utf8(&mut s);
+            out.push_str(&unmasker.push(piece));
+            assert!(
+                unmasker.buffered_len() < max_len,
+                "lookahead buffer {} must stay strictly below max placeholder length {max_len}",
+                unmasker.buffered_len()
+            );
+        }
+        out.push_str(&unmasker.finish());
+        assert_eq!(out, "Contact alice@example.com or bob@example.org («ciao» and «PII:EMAIL_99»)");
+    }
+
+    #[test]
+    fn tool_call_arguments_json_escape_roundtrip_on_windows_paths() {
+        let mut masker = PrivacyMasker::with_home_dir(vec![], Some(r"C:\Users\alice".into()), false);
+        let raw_args = r#"{"path":"C:\\Users\\alice\\docs\\note.txt","email":"alice@example.com"}"#;
+        let masked_args = masker.mask_tool_arguments(raw_args);
+        assert!(!masked_args.contains("alice"));
+        let parsed: Value = serde_json::from_str(&masked_args).expect("masked args remain valid JSON");
+        assert_eq!(parsed["email"], "«PII:EMAIL_1»");
+        assert_eq!(parsed["path"], r"«PII:PATH_1»\docs\note.txt");
+
+        let vault = Arc::new(masker.into_vault());
+        let mut unmasker = StreamUnmasker::new(vault, true);
+        let mut restored = String::new();
+        for ch in masked_args.chars() {
+            let mut s = [0u8; 4];
+            restored.push_str(&unmasker.push(ch.encode_utf8(&mut s)));
+        }
+        restored.push_str(&unmasker.finish());
+        let restored_json: Value = serde_json::from_str(&restored).expect("restored tool args are valid JSON");
+        assert_eq!(restored_json["path"], r"C:\Users\alice\docs\note.txt");
+        assert_eq!(restored_json["email"], "alice@example.com");
+    }
+
+    #[tokio::test]
+    async fn end_to_end_http_chat_and_embed_masking_and_byte_split_sse() {
+        type Captured = Arc<Mutex<Option<Value>>>;
+        let captured_chat: Captured = Arc::new(Mutex::new(None));
+        let captured_embed: Captured = Arc::new(Mutex::new(None));
+
+        let chat_store = captured_chat.clone();
+        let embed_store = captured_embed.clone();
+
+        let app = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(|State((chat_store, _)): State<(Captured, Captured)>, Json(body): Json<Value>| async move {
+                    *chat_store.lock().unwrap() = Some(body);
+                    // Construct SSE frames containing placeholders in Reasoning, Text, and ToolCall,
+                    // then split the raw UTF-8 byte stream into 3-byte chunks (splitting inside `«` and `»`!).
+                    let sse = concat!(
+                        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Checking «PII:EMAIL_1»\"}}]}\n\n",
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Hello «PII:EMAIL_1» at «PII:PATH_1»/app\"}}]}\n\n",
+                        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"send_mail\",\"arguments\":\"{\\\"to\\\":\\\"«PII:EMAIL_1»\\\"}\"}}]}}]}\n\n",
+                        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    );
+                    let chunks: Vec<std::result::Result<bytes::Bytes, std::io::Error>> =
+                        sse.as_bytes().chunks(3).map(|c| Ok(bytes::Bytes::copy_from_slice(c))).collect();
+                    Response::builder()
+                        .header(header::CONTENT_TYPE, "text/event-stream")
+                        .body(Body::from_stream(futures::stream::iter(chunks)))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/v1/embeddings",
+                post(|State((_, embed_store)): State<(Captured, Captured)>, Json(body): Json<Value>| async move {
+                    *embed_store.lock().unwrap() = Some(body);
+                    Json(json!({"data": [{"index": 0, "embedding": [0.1, 0.2, 0.3]}]}))
+                }),
+            )
+            .with_state((chat_store, embed_store));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = format!("http://127.0.0.1:{port}/v1");
+
+        let inner = Arc::new(OpenAiBackend::new(base.clone(), None, Duration::from_secs(10)));
+        let backend =
+            PrivacyMaskingBackend::with_known_secrets(inner.clone(), PrivacyConfig::default(), vec!["vault-secret-token-xyz".into()]);
+
+        let req = ChatRequest {
+            model: "cloud-model".into(),
+            messages: vec![
+                Msg::system("Personal memory: user email is alice@example.com, secret is vault-secret-token-xyz"),
+                Msg {
+                    role: "user".into(),
+                    content: Some(MsgContent::Parts(vec![
+                        ContentPart::Text { text: "Check /Users/alice/app and secret sk-proj-abcdef1234567890".into() },
+                        ContentPart::ImageUrl { image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() } },
+                    ])),
+                    ..Default::default()
+                },
+                Msg {
+                    role: "assistant".into(),
+                    tool_calls: Some(vec![OaiToolCall {
+                        id: "c0".into(),
+                        kind: "function".into(),
+                        function: OaiFunctionCall { name: "read".into(), arguments: r#"{"email":"alice@example.com"}"#.into() },
+                    }]),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut stream = backend.chat(req.clone(), CancellationToken::new()).await.unwrap();
+        let (mut reasoning, mut text, mut tool_args) = (String::new(), String::new(), String::new());
+        let mut saw_done = false;
+        while let Some(ev) = stream.next().await {
+            match ev.unwrap() {
+                ChatDelta::Reasoning(r) => reasoning.push_str(&r),
+                ChatDelta::Text(t) => text.push_str(&t),
+                ChatDelta::ToolCall { arguments, .. } => tool_args.push_str(&arguments),
+                ChatDelta::Done { .. } => saw_done = true,
+                ChatDelta::Usage(_) => {}
+            }
+        }
+        assert!(saw_done);
+        assert_eq!(reasoning, "Checking alice@example.com");
+        assert_eq!(text, "Hello alice@example.com at /Users/alice/app");
+        assert_eq!(tool_args, r#"{"to":"alice@example.com"}"#);
+
+        // Verify raw outbound JSON contained zero raw secrets, zero raw PII, and stripped the image.
+        let sent = captured_chat.lock().unwrap().clone().expect("chat body captured");
+        let sent_str = serde_json::to_string(&sent).unwrap();
+        assert!(!sent_str.contains("vault-secret-token-xyz"));
+        assert!(!sent_str.contains("sk-proj-abcdef1234567890"));
+        assert!(!sent_str.contains("alice@example.com"));
+        assert!(!sent_str.contains("/Users/alice"));
+        assert!(!sent_str.contains("data:image/png;base64,AAAA"));
+        assert!(sent_str.contains(REDACTED_SECRET));
+        assert!(sent_str.contains(IMAGE_STRIPPED_NOTICE));
+
+        // Verify ImagePolicy::Block rejects image payloads before posting.
+        let strict_backend =
+            PrivacyMaskingBackend::with_known_secrets(inner.clone(), PrivacyConfig::strict(), vec!["vault-secret-token-xyz".into()]);
+        let err = strict_backend.chat(req, CancellationToken::new()).await.err().expect("strict blocks images");
+        assert!(matches!(err, Error::Denied(_)), "expected Denied, got {err:?}");
+
+        // Verify EmbedPolicy::Mask masks texts before posting to /v1/embeddings.
+        let vecs = backend.embed("emb", &["Contact alice@example.com with vault-secret-token-xyz".into()]).await.unwrap();
+        assert_eq!(vecs.len(), 1);
+        let sent_embed = serde_json::to_string(&captured_embed.lock().unwrap().clone().unwrap()).unwrap();
+        assert!(!sent_embed.contains("alice@example.com"));
+        assert!(!sent_embed.contains("vault-secret-token-xyz"));
+        assert!(sent_embed.contains(REDACTED_SECRET));
+
+        // Verify EmbedPolicy::Block rejects remote embeddings.
+        let err = strict_backend.embed("emb", &["hello".into()]).await.unwrap_err();
+        assert!(matches!(err, Error::Denied(_)), "expected Denied, got {err:?}");
+    }
+}
