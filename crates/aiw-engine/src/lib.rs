@@ -2900,7 +2900,10 @@ impl Engine {
     /// Resolves a gateway model name to a backend and the model to send to it.
     pub async fn gateway_backend(&self, model: &str) -> Result<(Arc<dyn ChatBackend>, String)> {
         if let Ok(p) = self.profile(model) {
-            return Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters).await?, p.model));
+            return Ok((
+                self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
+                p.model,
+            ));
         }
         if let Some(local) = self.available_system_models().into_iter().find(|m| m.id == model) {
             let runtime = &local.runtimes[0];
@@ -2918,7 +2921,7 @@ impl Engine {
             }
         }
         let p = self.fallback_profile()?;
-        Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters).await?, p.model))
+        Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the

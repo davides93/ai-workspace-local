@@ -204,6 +204,7 @@ impl RunHost for EngineHost {
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
                 profile.params.context,
                 &profile.params.adapters,
+                None,
             )
             .await
     }
@@ -403,7 +404,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             .engine
             .0
             .runtimes
-            .backend_for(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters)
+            .backend_for(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),

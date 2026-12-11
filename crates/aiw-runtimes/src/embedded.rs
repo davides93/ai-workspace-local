@@ -58,17 +58,24 @@ pub struct EmbeddedLlama {
     /// Context window of the inference profile this view was made for (see
     /// [`ChatBackend::with_context`]); it wins over `EmbeddedSettings::ctx_size`.
     ctx_override: Option<u32>,
+    /// GPU layer count of the routed request this view was made for (see
+    /// [`ChatBackend::with_gpu_layers`]); it wins over `EmbeddedSettings::gpu_layers`.
+    gpu_layers_override: Option<u32>,
 }
 
 struct Inner {
     resolver: ModelResolver,
     settings: Mutex<EmbeddedSettings>,
-    models: Mutex<HashMap<PathBuf, Arc<LlamaModel>>>,
+    models: Mutex<HashMap<(PathBuf, u32), Arc<LlamaModel>>>,
 }
 
 impl EmbeddedLlama {
     pub fn new(resolver: ModelResolver, settings: EmbeddedSettings) -> Self {
-        Self { inner: Arc::new(Inner { resolver, settings: Mutex::new(settings), models: Mutex::new(HashMap::new()) }), ctx_override: None }
+        Self {
+            inner: Arc::new(Inner { resolver, settings: Mutex::new(settings), models: Mutex::new(HashMap::new()) }),
+            ctx_override: None,
+            gpu_layers_override: None,
+        }
     }
 
     pub fn set_settings(&self, s: EmbeddedSettings) {
@@ -76,32 +83,61 @@ impl EmbeddedLlama {
     }
 }
 
-/// Settings of one generation: the runtime settings with the profile context applied over
-/// `ctx_size` (never below the 512 tokens `generate` needs).
-fn effective_settings(base: &EmbeddedSettings, ctx_override: Option<u32>) -> EmbeddedSettings {
+/// Maps a routed GPU layer count (`-1` = full offload) into the embedded engine's `0..=999` range.
+fn normalize_gpu_layers(gpu_layers: i32) -> u32 {
+    if gpu_layers < 0 {
+        999
+    } else {
+        (gpu_layers as u32).min(999)
+    }
+}
+
+/// Settings of one generation: the runtime settings with the profile context and routed GPU
+/// layers applied over `ctx_size` (never below the 512 tokens `generate` needs) and `gpu_layers`.
+fn effective_settings(base: &EmbeddedSettings, ctx_override: Option<u32>, gpu_layers_override: Option<u32>) -> EmbeddedSettings {
     let mut s = base.clone();
     if let Some(c) = ctx_override {
         s.ctx_size = c.max(512);
     }
+    if let Some(g) = gpu_layers_override {
+        s.gpu_layers = g.min(999);
+    }
     s
 }
 
-impl Inner {
-    fn load(&self, model_id: &str) -> Result<Arc<LlamaModel>> {
-        let path =
-            (self.resolver)(model_id).ok_or_else(|| Error::NotFound(format!("modello `{model_id}` non trovato: scaricalo da Modelli")))?;
-        if let Some(m) = self.models.lock().unwrap().get(&path) {
+/// Resident single-slot model cache keyed by `(path, gpu_layers)`: hits when both match,
+/// otherwise clears the previous resident entry before loading so VRAM is freed on OOM backoff.
+fn cached_or_load<T: Clone>(
+    cache: &Mutex<HashMap<(PathBuf, u32), T>>,
+    path: PathBuf,
+    gpu_layers: u32,
+    load: impl FnOnce(&PathBuf, u32) -> Result<T>,
+) -> Result<T> {
+    let key = (path.clone(), gpu_layers);
+    {
+        let mut guard = cache.lock().unwrap();
+        if let Some(m) = guard.get(&key) {
             return Ok(m.clone());
         }
-        let gpu_layers = self.settings.lock().unwrap().gpu_layers;
-        let params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
-        let model = LlamaModel::load_from_file(backend()?, &path, &params)
-            .map_err(|e| Error::Runtime(format!("caricamento di {}: {e}", path.display())))?;
-        let model = Arc::new(model);
-        let mut cache = self.models.lock().unwrap();
-        cache.clear(); // keep one model resident: mobile memory is precious
-        cache.insert(path, model.clone());
-        Ok(model)
+        guard.clear(); // keep one model resident: mobile memory and VRAM are precious
+    }
+    let model = load(&path, gpu_layers)?;
+    let mut guard = cache.lock().unwrap();
+    guard.clear();
+    guard.insert(key, model.clone());
+    Ok(model)
+}
+
+impl Inner {
+    fn load(&self, model_id: &str, gpu_layers: u32) -> Result<Arc<LlamaModel>> {
+        let path =
+            (self.resolver)(model_id).ok_or_else(|| Error::NotFound(format!("modello `{model_id}` non trovato: scaricalo da Modelli")))?;
+        cached_or_load(&self.models, path, gpu_layers, |path, gpu_layers| {
+            let params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
+            let model = LlamaModel::load_from_file(backend()?, path, &params)
+                .map_err(|e| Error::Runtime(format!("caricamento di {}: {e}", path.display())))?;
+            Ok(Arc::new(model))
+        })
     }
 }
 
@@ -249,19 +285,30 @@ impl ChatBackend for EmbeddedLlama {
     /// Same engine and resident model, with the profile's context window instead of the
     /// `ctx_size` setting.
     fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
-        Some(Arc::new(EmbeddedLlama { inner: self.inner.clone(), ctx_override: Some(ctx) }))
+        Some(Arc::new(EmbeddedLlama { inner: self.inner.clone(), ctx_override: Some(ctx), gpu_layers_override: self.gpu_layers_override }))
+    }
+
+    /// Same engine, loading the model with the routed `gpu_layers` count instead of the runtime
+    /// setting.
+    fn with_gpu_layers(&self, gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
+        Some(Arc::new(EmbeddedLlama {
+            inner: self.inner.clone(),
+            ctx_override: self.ctx_override,
+            gpu_layers_override: Some(normalize_gpu_layers(gpu_layers)),
+        }))
     }
 
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
         let inner = self.inner.clone();
-        let settings = effective_settings(&inner.settings.lock().unwrap(), self.ctx_override);
+        let settings = effective_settings(&inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let tx2 = tx.clone();
         // Model loading and generation run on a dedicated thread (blocking FFI).
         std::thread::Builder::new()
             .name("aiw-llama".into())
             .spawn(move || {
-                let result = inner.load(&req.model).and_then(|model| generate(model, settings, req, tx2.clone(), cancel));
+                let result =
+                    inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx2.clone(), cancel));
                 if let Err(e) = result {
                     let _ = tx2.send(Err(e));
                 }
@@ -278,16 +325,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn profile_context_overrides_the_runtime_setting() {
+    fn profile_context_and_gpu_layers_override_the_runtime_settings() {
         let base = EmbeddedSettings { ctx_size: 8192, gpu_layers: 20, threads: Some(4) };
-        let s = effective_settings(&base, Some(16384));
+        let s = effective_settings(&base, Some(16384), None);
         assert_eq!((s.ctx_size, s.gpu_layers, s.threads), (16384, 20, Some(4)));
-        assert_eq!(effective_settings(&base, None).ctx_size, 8192);
-        assert_eq!(effective_settings(&base, Some(100)).ctx_size, 512);
-        // The view shares the engine (and its resident model) with the original.
+        assert_eq!(effective_settings(&base, None, None).ctx_size, 8192);
+        assert_eq!(effective_settings(&base, Some(100), None).ctx_size, 512);
+        // Per-run gpu_layers override wins over base settings and clamps to 0..=999.
+        assert_eq!(effective_settings(&base, None, Some(0)).gpu_layers, 0);
+        assert_eq!(effective_settings(&base, Some(4096), Some(12)).gpu_layers, 12);
+        assert_eq!(effective_settings(&base, None, Some(2000)).gpu_layers, 999);
+        assert_eq!(normalize_gpu_layers(-1), 999);
+        assert_eq!(normalize_gpu_layers(0), 0);
+        assert_eq!(normalize_gpu_layers(16), 16);
+        assert_eq!(normalize_gpu_layers(2000), 999);
+        // Views share the engine and preserve both overrides when chained.
         let engine = EmbeddedLlama::new(Arc::new(|_| None), base);
         let view = engine.with_context(4096).expect("embedded engine supports per-profile context");
+        let view = view.with_gpu_layers(8).expect("embedded engine supports per-run gpu_layers");
         assert!(view.availability().is_ok());
+    }
+
+    #[test]
+    fn resident_cache_reloads_when_gpu_layers_changes_for_same_model() {
+        let cache: Mutex<HashMap<(PathBuf, u32), String>> = Mutex::new(HashMap::new());
+        let path = PathBuf::from("/models/qwen.gguf");
+        let mut loads = Vec::new();
+        let m1 = cached_or_load(&cache, path.clone(), 999, |_, g| {
+            loads.push(g);
+            Ok(format!("loaded:{g}"))
+        })
+        .unwrap();
+        assert_eq!(m1, "loaded:999");
+        // Same path and gpu_layers hits the cache without reloading.
+        let m2 = cached_or_load(&cache, path.clone(), 999, |_, g| {
+            loads.push(g);
+            Ok(format!("loaded:{g}"))
+        })
+        .unwrap();
+        assert_eq!(m2, "loaded:999");
+        assert_eq!(loads, vec![999]);
+        // Changing gpu_layers for the same model path evicts the previous entry and reloads.
+        let m3 = cached_or_load(&cache, path.clone(), 16, |_, g| {
+            loads.push(g);
+            Ok(format!("loaded:{g}"))
+        })
+        .unwrap();
+        assert_eq!(m3, "loaded:16");
+        assert_eq!(loads, vec![999, 16]);
+        assert_eq!(cache.lock().unwrap().len(), 1);
+        assert!(cache.lock().unwrap().contains_key(&(path, 16)));
     }
 
     #[test]

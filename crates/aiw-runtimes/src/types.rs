@@ -192,4 +192,10 @@ pub trait ChatBackend: Send + Sync {
     fn with_context(&self, _ctx: u32) -> Option<std::sync::Arc<dyn ChatBackend>> {
         None
     }
+    /// A view of this backend that loads models with the routed GPU layer count (`-1` = all
+    /// layers on GPU, `0` = CPU only). Meant for in-process engines; sidecars receive the
+    /// offload count at launch instead, so the default is `None` (no change).
+    fn with_gpu_layers(&self, _gpu_layers: i32) -> Option<std::sync::Arc<dyn ChatBackend>> {
+        None
+    }
 }

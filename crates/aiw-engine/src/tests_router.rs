@@ -238,8 +238,16 @@ fn memory_decides_the_context_the_offload_and_the_exclusion() {
     assert!(r.candidates.is_empty());
     assert!(why(&r, "llama-server").starts_with("memoria insufficiente: servono ~"), "{}", why(&r, "llama-server"));
     // GPU too small for the whole model: split between GPU and RAM.
+    // Without block_count, split placement falls back to safe 0 layers instead of unbounded 999.
     let r = route(&gguf(10.0), &nvidia("linux", 8), &rts, 4096);
-    assert_eq!((r.candidates[0].offload.as_str(), r.candidates[0].gpu_layers), ("partial", None));
+    assert_eq!((r.candidates[0].offload.as_str(), r.candidates[0].gpu_layers), ("partial", Some(0)));
+    // With block_count present, split placement computes a positive bounded layer count (< block_count).
+    let mut with_blocks = gguf(10.0);
+    with_blocks.block_count = Some(32);
+    let r = route(&with_blocks, &nvidia("linux", 8), &rts, 4096);
+    let split_layers = r.candidates[0].gpu_layers.expect("split placement computes concrete gpu_layers");
+    assert_eq!(r.candidates[0].offload, "partial");
+    assert!(split_layers > 0 && split_layers < 32, "expected 0 < gpu_layers < 32, got {split_layers}");
     // A GPU that holds it all is better than a context at full size on the CPU.
     let r = route(&gguf(4.0), &nvidia("linux", 8), &rts, 8192);
     assert_eq!(r.candidates[0].offload, "all");
@@ -324,9 +332,32 @@ fn remote_candidates_come_last_and_only_when_allowed() {
 }
 
 #[test]
+fn route_step_and_runtime_event_preserve_gpu_layers_across_placements() {
+    let rts = fleet("linux", "x86_64", &["llama-server"], &[]);
+    // Full GPU placement -> Some(-1)
+    let full_dec = route(&gguf(4.0), &nvidia("linux", 12), &rts, 8192);
+    let full_plan = RoutePlan::from_decision(full_dec, "m", vec![]).unwrap();
+    assert_eq!(full_plan.steps[0].gpu_layers, Some(-1));
+    assert_eq!(runtime_event(&full_plan, None)["gpu_layers"], json!(-1));
+    // Split GPU+RAM placement with block_count -> bounded positive Some(n)
+    let mut split_model = gguf(10.0);
+    split_model.block_count = Some(32);
+    let split_dec = route(&split_model, &nvidia("linux", 8), &rts, 4096);
+    let split_plan = RoutePlan::from_decision(split_dec, "m", vec![]).unwrap();
+    let n = split_plan.steps[0].gpu_layers.expect("split step carries gpu_layers");
+    assert!(n > 0 && n < 32, "expected 0 < gpu_layers < 32, got {n}");
+    assert_eq!(runtime_event(&split_plan, None)["gpu_layers"], json!(n));
+    // CPU-only placement -> Some(0)
+    let cpu_dec = route(&gguf(2.5), &cpu_only(), &rts, 8192);
+    let cpu_plan = RoutePlan::from_decision(cpu_dec, "m", vec![]).unwrap();
+    assert_eq!(cpu_plan.steps[0].gpu_layers, Some(0));
+    assert_eq!(runtime_event(&cpu_plan, None)["gpu_layers"], json!(0));
+}
+
+#[test]
 fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
     let rts = fleet("linux", "x86_64", &["llama-server", "ollama"], &[]);
-    let skip = |kind, ctx| Skip { runtime_id: "llama-server".into(), kind, context: ctx, detail: "boom".into() };
+    let skip = |kind, ctx, gpu_layers| Skip { runtime_id: "llama-server".into(), kind, context: ctx, gpu_layers, detail: "boom".into() };
     let with = |skips: &[Skip]| {
         rank(&RouteInput {
             model: &gguf(2.0),
@@ -339,30 +370,59 @@ fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
             embedded_accelerators: &["cpu"],
         })
     };
-    let r = with(&[skip(FailureKind::Start, None)]);
+    let r = with(&[skip(FailureKind::Start, None, None)]);
     assert_eq!(ids(&r), ["ollama"]);
     assert_eq!(why(&r, "llama-server"), "ha già fallito da poco con questo modello: boom");
-    let r = with(&[skip(FailureKind::Memory, Some(8192))]);
+    let r = with(&[skip(FailureKind::Memory, Some(8192), None)]);
     assert_eq!(r.candidates[0].runtime_id, "llama-server");
     assert_eq!(r.candidates[0].context, 4096, "below the context that ran out of memory");
     // Failed at the smallest context already: nothing left to reduce.
-    assert_eq!(ids(&with(&[skip(FailureKind::Memory, Some(2048))])), ["ollama"]);
+    assert_eq!(ids(&with(&[skip(FailureKind::Memory, Some(2048), None)])), ["ollama"]);
+    // Memory failure with gpu_layers caps subsequent routes below the failing offload level.
+    let mut m32 = gguf(4.0);
+    m32.block_count = Some(32);
+    let r_gpu = rank(&RouteInput {
+        model: &m32,
+        want_context: 8192,
+        device: &nvidia("linux", 12),
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        skips: &[skip(FailureKind::Memory, Some(8192), Some(-1))],
+        embedded_accelerators: &["cpu"],
+    });
+    let llama = r_gpu.candidates.iter().find(|c| c.runtime_id == "llama-server").unwrap();
+    assert_eq!(llama.offload, "partial");
+    assert_eq!(llama.gpu_layers, Some(16), "capped below failing full offload");
+    // Memory failure at 1 layer caps subsequent route to CPU-only (0 layers).
+    let r_cpu = rank(&RouteInput {
+        model: &m32,
+        want_context: 8192,
+        device: &nvidia("linux", 12),
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        skips: &[skip(FailureKind::Memory, Some(8192), Some(1))],
+        embedded_accelerators: &["cpu"],
+    });
+    let llama = r_cpu.candidates.iter().find(|c| c.runtime_id == "llama-server").unwrap();
+    assert_eq!((llama.offload.as_str(), llama.gpu_layers), ("none", Some(0)));
 }
 
 #[test]
 fn failures_are_forgotten_after_the_ttl() {
     let mem = FailureMemory::new(Duration::from_secs(60));
     let t0 = Instant::now();
-    mem.record_at(t0, "llama-server", "m", FailureKind::Start, None, "boom");
-    mem.record_at(t0 + Duration::from_secs(30), "ollama", "m", FailureKind::Memory, Some(8192), "oom");
-    mem.record_at(t0, "ollama", "other", FailureKind::Start, None, "x");
+    mem.record_at(t0, "llama-server", "m", FailureKind::Start, None, None, "boom");
+    mem.record_at(t0 + Duration::from_secs(30), "ollama", "m", FailureKind::Memory, Some(8192), Some(16), "oom");
+    mem.record_at(t0, "ollama", "other", FailureKind::Start, None, None, "x");
     let at = |s| mem.skips_at(t0 + Duration::from_secs(s), "m").into_iter().map(|k| k.runtime_id).collect::<Vec<_>>();
     assert_eq!(at(10), ["llama-server", "ollama"]);
     assert_eq!(at(59), ["llama-server", "ollama"]);
     assert_eq!(at(61), ["ollama"], "the first one expired, the second is 31 seconds old");
     assert!(at(95).is_empty());
     // The same candidate failing again renews the entry instead of piling up.
-    mem.record_at(t0 + Duration::from_secs(100), "ollama", "m", FailureKind::Start, None, "again");
+    mem.record_at(t0 + Duration::from_secs(100), "ollama", "m", FailureKind::Start, None, None, "again");
     assert_eq!(mem.skips_at(t0 + Duration::from_secs(110), "m").len(), 1);
     mem.clear();
     assert!(mem.skips_at(t0, "m").is_empty());
@@ -458,7 +518,7 @@ fn scripted(behaviours: Vec<(&'static str, Behaviour)>) -> (Arc<RouteEnv>, Scrip
     let notes: Arc<Mutex<Vec<String>>> = Default::default();
     let (s2, n2) = (starts.clone(), notes.clone());
     let env = RouteEnv {
-        starter: Box::new(move |step, ctx| {
+        starter: Box::new(move |step, ctx, _gpu_layers| {
             s2.lock().unwrap().push((step.runtime_id.clone(), ctx));
             let b = behaviours.iter().find(|(id, _)| *id == step.runtime_id).map(|(_, b)| b.clone()).unwrap();
             Box::pin(async move {
@@ -558,6 +618,78 @@ async fn memory_failures_reduce_the_context_before_the_next_runtime_is_tried() {
     assert_eq!(said(&b).await.unwrap(), "da b");
     assert_eq!(starts.lock().unwrap().len(), 3);
     assert!(notes.lock().unwrap()[0].contains("a non ha abbastanza memoria: uso b"));
+}
+
+#[tokio::test]
+async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
+    let mut p = plan(&["llama-server", "ollama"]).with_block_count(Some(32));
+    p.steps[0].gpu_layers = Some(-1);
+    p.steps[1].gpu_layers = None;
+    let attempts: Arc<Mutex<Vec<(String, u32, Option<i32>)>>> = Default::default();
+    let notified: Arc<Mutex<Vec<(Option<i32>, u32, String)>>> = Default::default();
+    let (a2, n2) = (attempts.clone(), notified.clone());
+    let mem = Arc::new(FailureMemory::default());
+    // Fails with OOM whenever gpu_layers is full (-1) or > 8; succeeds at 8 layers.
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            Box::pin(async move {
+                if matches!(gpu_layers, Some(g) if g < 0 || g > 8) {
+                    return Err(Error::Runtime("CUDA error: out of memory".into()));
+                }
+                Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn(&format!("gpu={gpu_layers:?},ctx={ctx}"))]))
+                    as Arc<dyn ChatBackend>)
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.gpu_layers, to.context, note.to_string()))),
+    });
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "gpu=Some(8),ctx=8192");
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        [("llama-server".into(), 8192, Some(-1)), ("llama-server".into(), 8192, Some(16)), ("llama-server".into(), 8192, Some(8)),]
+    );
+    assert_eq!(notified.lock().unwrap().len(), 1);
+    assert_eq!(notified.lock().unwrap()[0].0, Some(8));
+    // FailureMemory recorded the last failing offload ceiling (16).
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1);
+    assert_eq!((skips[0].runtime_id.as_str(), skips[0].kind, skips[0].gpu_layers), ("llama-server", FailureKind::Memory, Some(16)));
+
+    // Now test stepping all the way down to CPU (0) and halving context before succeeding.
+    let mut p2 = plan(&["llama-server", "ollama"]);
+    p2.steps[0].gpu_layers = Some(4);
+    let attempts2: Arc<Mutex<Vec<(String, u32, Option<i32>)>>> = Default::default();
+    let a3 = attempts2.clone();
+    let mem2 = Arc::new(FailureMemory::default());
+    let env2 = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a3.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            Box::pin(async move {
+                if gpu_layers != Some(0) || ctx > 4096 {
+                    return Err(Error::Runtime("CUDA error: out of memory".into()));
+                }
+                Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("cpu-4096")])) as Arc<dyn ChatBackend>)
+            })
+        }),
+        memory: mem2.clone(),
+        notify: Box::new(|_, _, _| {}),
+    });
+    let b2 = build_routed(&p2, env2).await.unwrap();
+    assert_eq!(said(&b2).await.unwrap(), "cpu-4096");
+    assert_eq!(
+        attempts2.lock().unwrap().as_slice(),
+        [
+            ("llama-server".into(), 8192, Some(4)),
+            ("llama-server".into(), 8192, Some(2)),
+            ("llama-server".into(), 8192, Some(1)),
+            ("llama-server".into(), 8192, Some(0)),
+            ("llama-server".into(), 4096, Some(0)),
+        ]
+    );
+    let skips2 = mem2.skips("m");
+    assert_eq!((skips2[0].context, skips2[0].gpu_layers), (Some(8192), Some(0)));
 }
 
 #[tokio::test]
