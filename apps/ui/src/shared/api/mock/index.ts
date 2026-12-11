@@ -560,35 +560,104 @@ export class MockTransport implements Transport {
     if (i >= 0) agents.splice(i, 1);
   }
 
-  async sessions() { return structuredClone(sessions); }
+  async sessions(query?: { q?: string; include_archived?: boolean }) {
+    const q = query?.q?.trim().toLowerCase() ?? "";
+    const words = q ? q.split(/\s+/).filter(Boolean) : [];
+    const filtered = sessions.filter((s) => {
+      if (s.kind === "internal") return false;
+      if (!query?.include_archived && s.archived_at) return false;
+      if (words.length === 0) return true;
+      const agentName = agents.find((a) => a.id === s.agent_id)?.name ?? s.agent_id;
+      const msgText = (sessionMessages[s.id] ?? []).map((m) => m.content).join(" ");
+      const hay = `${s.title} ${s.topic ?? ""} ${agentName} ${msgText}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    filtered.sort((a, b) => {
+      if (a.pinned_at && !b.pinned_at) return -1;
+      if (!a.pinned_at && b.pinned_at) return 1;
+      return b.updated_at.localeCompare(a.updated_at);
+    });
+    return structuredClone(filtered);
+  }
   async getSession(id: string) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new Error("Sessione non trovata");
     return structuredClone(s);
   }
   async renameSession(id: string, title: string) {
-    const s = sessions.find((x) => x.id === id);
-    if (!s) throw new Error("Sessione non trovata");
-    const t = title.trim();
-    if (!t) throw new Error("Il titolo non può essere vuoto");
-    s.title = t;
-    s.updated_at = now();
-    return structuredClone(s);
+    return this.patchSession(id, { title });
   }
   async setSessionProfile(id: string, profile: string | null) {
+    return this.patchSession(id, { profile });
+  }
+  async patchSession(id: string, patch: { title?: string; profile?: string | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) {
     const s = sessions.find((x) => x.id === id);
-    if (!s) throw new Error("Sessione non trovata");
-    if (profile !== null && !profiles.some((p) => p.id === profile)) throw new Error(`Il profilo di inferenza \`${profile}\` non esiste`);
-    if (profile === null) delete s.profile;
-    else s.profile = profile;
-    s.updated_at = now();
+    if (!s) throw new ApiError(404, "Sessione non trovata");
+    if (patch.title !== undefined) {
+      const t = patch.title.trim();
+      if (!t) throw new Error("Il titolo non può essere vuoto");
+      s.title = t;
+    }
+    if (patch.profile !== undefined) {
+      if (patch.profile !== null && !profiles.some((p) => p.id === patch.profile)) throw new Error(`Il profilo di inferenza \`${patch.profile}\` non esiste`);
+      if (patch.profile === null) delete s.profile;
+      else s.profile = patch.profile;
+    }
+    if (patch.pinned !== undefined) {
+      if (patch.pinned) s.pinned_at = now();
+      else delete s.pinned_at;
+    }
+    if (patch.archived !== undefined) {
+      if (patch.archived) s.archived_at = now();
+      else delete s.archived_at;
+    }
+    if (patch.topic !== undefined) {
+      const t = patch.topic?.trim();
+      if (t) s.topic = t;
+      else delete s.topic;
+    }
+    if (patch.dismiss_topic_suggestion) {
+      delete s.topic_suggestion;
+    }
     return structuredClone(s);
+  }
+  async branchSession(id: string, input: { fork_message_id?: string; title?: string } = {}) {
+    const parent = sessions.find((x) => x.id === id);
+    if (!parent) throw new ApiError(404, "Sessione non trovata");
+    const history = sessionMessages[id] ?? [];
+    let copied = history;
+    let forkId = history.length > 0 ? history[history.length - 1].id : undefined;
+    if (input.fork_message_id) {
+      const idx = history.findIndex((m) => m.id === input.fork_message_id);
+      if (idx >= 0) {
+        copied = history.slice(0, idx + 1);
+        forkId = input.fork_message_id;
+      }
+    }
+    const childId = nid("ses");
+    const ts = now();
+    const child: Session = {
+      id: childId,
+      title: input.title?.trim() || `${parent.title} (branch)`,
+      agent_id: parent.agent_id,
+      created_at: ts,
+      updated_at: ts,
+      kind: "user",
+      parent_id: parent.id,
+      fork_message_id: forkId,
+      topic: parent.topic,
+      profile: parent.profile,
+    };
+    sessions.unshift(child);
+    sessionMessages[childId] = copied.map((m) => ({ ...structuredClone(m), id: nid("msg") }));
+    delete parent.topic_suggestion;
+    return structuredClone(child);
   }
   async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
     const id = nid("ses");
     const short = Math.random().toString(16).slice(2, 10);
     const s: Session = {
-      id, title: input.title ?? "Nuova sessione", agent_id: input.agent_id, created_at: now(), updated_at: now(),
+      id, title: input.title ?? "Nuova sessione", agent_id: input.agent_id, created_at: now(), updated_at: now(), kind: "user",
       worktree: input.isolation === "worktree"
         ? { path: `~/.aiw/worktrees/progetto-${short}`, root: `~/.aiw/worktrees/progetto-${short}`, branch: `aiw/${short}`, base: "9c39159", repo: "~/progetto" }
         : undefined,

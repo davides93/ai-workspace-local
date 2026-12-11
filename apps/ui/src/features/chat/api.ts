@@ -3,13 +3,17 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, Feedback, Session, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, Feedback, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
-export function useSessions() {
+export function useSessions(query?: SessionsQuery) {
   const api = useApi();
-  return useQuery({ queryKey: qk.sessions.list(), queryFn: () => api.sessions() });
+  return useQuery({
+    queryKey: qk.sessions.list(query),
+    queryFn: () => api.sessions(query),
+    placeholderData: (prev) => prev,
+  });
 }
 
 export function useCreateSession() {
@@ -19,7 +23,7 @@ export function useCreateSession() {
     mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => api.createSession(input),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
-      void qc.invalidateQueries({ queryKey: qk.sessions.list() });
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
 }
@@ -45,6 +49,52 @@ export function useSetSessionProfile() {
     mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, profile: s.profile } : x)));
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function usePinSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; pinned: boolean }) => api.patchSession(v.id, { pinned: v.pinned }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useArchiveSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; archived: boolean }) => api.patchSession(v.id, { archived: v.archived }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useDismissTopicSuggestion() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.patchSession(id, { dismiss_topic_suggestion: true }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useBranchSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string } & BranchSessionInput) =>
+      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title }),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });

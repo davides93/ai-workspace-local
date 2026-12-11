@@ -32,6 +32,8 @@ interface Props {
   sessionKey: string | null;
   /** Thumbs up/down on the final answers. */
   feedback?: FeedbackController;
+  /** Fork a new thread starting at this message. */
+  onBranch?: (messageId: string) => void;
   /** Something that belongs to the conversation after its last row (a proposal waiting for an answer). */
   footer?: ReactNode;
 }
@@ -42,7 +44,7 @@ interface Props {
  * region of the view tells when a reply starts and ends.
  */
 export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-  { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, footer },
+  { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, footer },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -65,6 +67,7 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
           {state.status === "ready" && items.map((it, i) => (
             <ItemView
               key={itemKey(it, i)} it={it} cold={i < cold} sessionId={sessionKey ?? undefined} onRespond={onRespond} onAction={onAction} busy={busy} respondingId={respondingId}
+              onBranch={onBranch}
               {...(it.kind === "text" && feedback
                 ? {
                     rateable: feedback.rateable.has(it.id), rating: feedback.ratings.get(it.id), ratePending: feedback.pendingId === it.id,

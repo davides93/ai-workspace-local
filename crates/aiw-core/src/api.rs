@@ -1009,6 +1009,22 @@ pub struct TeamMember {
 
 // ---------------------------------------------------------------- sessions & messages
 
+pub fn default_session_kind() -> String {
+    "user".into()
+}
+
+/// Optional non-blocking suggestion to split a shifted topic into a linked child thread.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TopicSuggestion {
+    /// Suggested short topic label for the new thread.
+    pub topic: String,
+    /// Message where the topic shift was detected.
+    pub message_id: String,
+    /// Short explanation of why a split was suggested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Session {
     pub id: String,
@@ -1018,6 +1034,27 @@ pub struct Session {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_status: Option<String>,
+    /// Thread visibility kind: `"user"` (default, shown in sidebar) or `"internal"` (e.g. proactive proposal runs).
+    #[serde(default = "default_session_kind")]
+    pub kind: String,
+    /// Parent thread id when this session was branched from another thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// Message id in the parent thread from which this branch was forked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_message_id: Option<String>,
+    /// Lightweight topic label inferred for this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// RFC3339 timestamp when the thread was pinned to the top of the sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
+    /// RFC3339 timestamp when the thread was archived (hidden unless Archived filter is enabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
+    /// Optional non-blocking suggestion to split a detected topic shift into a linked child thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_suggestion: Option<TopicSuggestion>,
     /// Set when the session works in its own git worktree instead of the shared workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeInfo>,

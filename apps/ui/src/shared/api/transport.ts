@@ -7,7 +7,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, ToolInfo,
+  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
   WorkflowDef, WorkflowRun, ApprovalRequest, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
@@ -130,12 +130,14 @@ export interface Transport {
   /** A team can always be deleted; the sessions that use it can no longer continue. */
   deleteTeam(id: string): Promise<void>;
 
-  sessions(): Promise<Session[]>;
+  sessions(query?: SessionsQuery): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
   createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }): Promise<Session>;
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
+  patchSession(id: string, patch: SessionPatchInput): Promise<Session>;
+  branchSession(id: string, input?: BranchSessionInput): Promise<Session>;
   deleteSession(id: string): Promise<void>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;

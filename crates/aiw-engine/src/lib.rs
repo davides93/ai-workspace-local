@@ -42,6 +42,7 @@ mod secrets;
 pub mod store;
 pub mod tls;
 pub mod tokens;
+pub mod topics;
 pub mod traces;
 pub mod train;
 pub mod train_jobs;
@@ -465,7 +466,7 @@ impl Engine {
         );
         // Nothing can be running yet: whatever says so was interrupted by a crash or a kill.
         if s.fail_interrupted_runs()? > 0 {
-            for mut session in s.sessions()?.into_iter().filter(|x| x.last_status.as_deref() == Some("running")) {
+            for mut session in s.all_sessions()?.into_iter().filter(|x| x.last_status.as_deref() == Some("running")) {
                 session.last_status = Some("failed".into());
                 s.upsert_session(&session)?;
             }
@@ -1354,12 +1355,16 @@ impl Engine {
 
     // ------------------------------------------------------------------ sessions & runs
     pub fn sessions(&self) -> Result<Vec<Session>> {
-        let mut list = self.0.store.sessions()?;
+        self.sessions_filtered(None, false)
+    }
+    pub fn sessions_filtered(&self, query: Option<&str>, include_archived: bool) -> Result<Vec<Session>> {
+        let mut list = self.0.store.sessions_query(query, include_archived, false)?;
         let channels = self.channel_session_kinds();
         for s in &mut list {
             s.worktree = self.worktree_info(&s.id);
             s.channel = channels.get(&s.id).cloned();
             s.profile = self.session_profile(&s.id);
+            s.topic_suggestion = self.session_topic_suggestion(&s.id);
         }
         Ok(list)
     }
@@ -1368,11 +1373,15 @@ impl Engine {
         s.worktree = self.worktree_info(id);
         s.channel = self.channel_session_kinds().remove(id);
         s.profile = self.session_profile(id);
+        s.topic_suggestion = self.session_topic_suggestion(id);
         Ok(s)
     }
     /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
     fn session_profile(&self, session_id: &str) -> Option<String> {
         self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
+    }
+    fn session_topic_suggestion(&self, session_id: &str) -> Option<TopicSuggestion> {
+        self.0.store.get_doc::<TopicSuggestion>("session_topic_suggestion", session_id).ok().flatten()
     }
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
@@ -1407,6 +1416,7 @@ impl Engine {
             }
         }
         let now = now_rfc3339();
+        let kind = if agent_id.starts_with(proactive::PROACTIVE_PREFIX) { "internal" } else { "user" };
         let mut s = Session {
             id: new_id("ses"),
             title: title.unwrap_or_else(|| "Nuova sessione".into()),
@@ -1414,6 +1424,13 @@ impl Engine {
             created_at: now.clone(),
             updated_at: now,
             last_status: None,
+            kind: kind.into(),
+            parent_id: None,
+            fork_message_id: None,
+            topic: None,
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
             worktree: None,
             channel: None,
             profile: None,
@@ -1447,6 +1464,100 @@ impl Engine {
         self.0.store.rename_session(id, &title)?;
         self.session(id)
     }
+    /// Pins or unpins a session in the sidebar.
+    pub fn set_session_pinned(&self, id: &str, pinned: bool) -> Result<Session> {
+        let ts = pinned.then(now_rfc3339);
+        self.0.store.set_session_pinned(id, ts.as_deref())?;
+        self.session(id)
+    }
+    /// Archives or unarchives a session.
+    pub fn set_session_archived(&self, id: &str, archived: bool) -> Result<Session> {
+        let ts = archived.then(now_rfc3339);
+        self.0.store.set_session_archived(id, ts.as_deref())?;
+        self.session(id)
+    }
+    /// Sets or clears the lightweight topic label of a session.
+    pub fn set_session_topic(&self, id: &str, topic: Option<&str>) -> Result<Session> {
+        let cleaned = topic.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        if let Some(t) = &cleaned {
+            if t.chars().count() > 80 {
+                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
+            }
+        }
+        self.0.store.set_session_topic(id, cleaned.as_deref())?;
+        self.session(id)
+    }
+    /// Dismisses any pending topic-shift suggestion for this session.
+    pub fn dismiss_topic_suggestion(&self, id: &str) -> Result<Session> {
+        self.0.store.session(id)?;
+        let _ = self.0.store.delete_doc("session_topic_suggestion", id);
+        self.session(id)
+    }
+    /// Branches a thread into a linked child session, copying history up to `fork_message_id` (or all
+    /// messages currently persisted when `None`). The child gets its own session ID and run lock so it
+    /// can run concurrently even while the parent session has an active run.
+    pub fn branch_session(&self, parent_id: &str, fork_message_id: Option<&str>, title: Option<String>) -> Result<Session> {
+        let parent = self.session(parent_id)?;
+        let history = self.0.store.messages(parent_id)?;
+        let (copied, resolved_fork_id) = match fork_message_id {
+            Some(mid) => {
+                let pos = history
+                    .iter()
+                    .position(|m| m.id == mid)
+                    .ok_or_else(|| Error::NotFound(format!("messaggio {mid} non trovato nella sessione {parent_id}")))?;
+                (history[..=pos].to_vec(), Some(mid.to_string()))
+            }
+            None => {
+                let last_id = history.last().map(|m| m.id.clone());
+                (history, last_id)
+            }
+        };
+        let branch_title =
+            title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).unwrap_or_else(|| {
+                let base = parent.title.trim();
+                if base.is_empty() || base == "Nuova sessione" {
+                    "Nuovo branch".into()
+                } else {
+                    format!("{base} (branch)")
+                }
+            });
+        let now = now_rfc3339();
+        let child = Session {
+            id: new_id("ses"),
+            title: branch_title,
+            agent_id: parent.agent_id.clone(),
+            created_at: now.clone(),
+            updated_at: now,
+            last_status: None,
+            kind: "user".into(),
+            parent_id: Some(parent.id.clone()),
+            fork_message_id: resolved_fork_id,
+            topic: parent.topic.clone(),
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
+            worktree: None,
+            channel: None,
+            profile: parent.profile.clone(),
+        };
+        self.0.store.upsert_session(&child)?;
+        if let Some(p) = &parent.profile {
+            let _ = self.0.store.put_doc("session_profile", &child.id, p);
+        }
+        if !copied.is_empty() {
+            let cloned_msgs: Vec<ChatMessage> = copied
+                .into_iter()
+                .map(|mut m| {
+                    m.id = new_id("msg");
+                    m
+                })
+                .collect();
+            self.0.store.append_messages(&child.id, &cloned_msgs)?;
+        }
+        // If branching was triggered while a topic suggestion was pending, clear the suggestion on the parent.
+        let _ = self.0.store.delete_doc("session_topic_suggestion", parent_id);
+        self.session(&child.id)
+    }
     pub fn delete_session(&self, id: &str) -> Result<()> {
         self.0.store.session(id)?; // not found: 404, like every other route of a session
                                    // A run still going would keep executing tools for a session that no longer exists.
@@ -1460,6 +1571,7 @@ impl Engine {
             self.0.store.delete_doc("worktree", id)?;
         }
         let _ = self.0.store.delete_doc("session_profile", id);
+        let _ = self.0.store.delete_doc("session_topic_suggestion", id);
         self.tasks_forget_session(id);
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
@@ -2236,6 +2348,13 @@ impl Engine {
                 s.last_status = Some(status.into());
                 s.updated_at = now_rfc3339();
                 let _ = engine.0.store.upsert_session(&s);
+                if s.kind == "user" && status == "succeeded" {
+                    let bg_engine = engine.clone();
+                    let bg_sid = s.id.clone();
+                    tokio::spawn(async move {
+                        bg_engine.update_session_topic_bg(&bg_sid);
+                    });
+                }
             }
             let out_of_budget = engine
                 .run_events(&rid)
@@ -2257,6 +2376,30 @@ impl Engine {
             }
         });
         Ok(run_id)
+    }
+
+    /// Computes lightweight topic label and optional topic-shift suggestion in the background
+    /// after a turn completes, without blocking the reply or moving messages automatically.
+    pub fn update_session_topic_bg(&self, session_id: &str) {
+        let Ok(session) = self.0.store.session(session_id) else {
+            return;
+        };
+        if session.kind != "user" {
+            return;
+        }
+        let Ok(messages) = self.0.store.messages(session_id) else {
+            return;
+        };
+        let mut current_topic = session.topic.clone();
+        if current_topic.is_none() {
+            if let Some(inferred) = topics::infer_topic(&messages) {
+                let _ = self.0.store.set_session_topic(session_id, Some(&inferred));
+                current_topic = Some(inferred);
+            }
+        }
+        if let Some(suggestion) = topics::detect_topic_shift(&messages, current_topic.as_deref()) {
+            let _ = self.0.store.put_doc("session_topic_suggestion", session_id, &suggestion);
+        }
     }
 
     /// The run of a session ended asking for a handoff: moves the session to the new agent and

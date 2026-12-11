@@ -307,6 +307,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
+        .route("/api/sessions/{id}/branch", post(branch_session))
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
         .route("/api/sessions/{id}/worktree/apply", post(worktree_apply))
         .route("/api/sessions/{id}/messages", get(messages))
@@ -866,8 +867,13 @@ async fn put_hooks(State(s): State<AppState>, Json(v): Json<aiw_engine::HooksDoc
     s.engine.set_hooks(v.hooks)?;
     get_hooks(State(s)).await
 }
-async fn sessions(State(s): State<AppState>) -> ApiResult<Vec<Session>> {
-    ok(s.engine.sessions()?)
+#[derive(Deserialize, Default)]
+struct SessionsQuery {
+    q: Option<String>,
+    include_archived: Option<bool>,
+}
+async fn sessions(State(s): State<AppState>, Query(q): Query<SessionsQuery>) -> ApiResult<Vec<Session>> {
+    ok(s.engine.sessions_filtered(q.q.as_deref(), q.include_archived.unwrap_or(false))?)
 }
 #[derive(Deserialize)]
 struct NewSession {
@@ -887,10 +893,20 @@ struct SessionPatch {
     title: Option<String>,
     /// Model of this conversation: a profile id, or an empty string to go back to the agent's own.
     profile: Option<String>,
+    pinned: Option<bool>,
+    archived: Option<bool>,
+    topic: Option<String>,
+    dismiss_topic_suggestion: Option<bool>,
 }
 async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
-    if b.title.is_none() && b.profile.is_none() {
-        return Err(Error::Invalid("niente da cambiare: indica `title` o `profile`".into()).into());
+    if b.title.is_none()
+        && b.profile.is_none()
+        && b.pinned.is_none()
+        && b.archived.is_none()
+        && b.topic.is_none()
+        && b.dismiss_topic_suggestion.is_none()
+    {
+        return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
     }
     let mut out = None;
     if let Some(t) = &b.title {
@@ -899,7 +915,27 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     if let Some(p) = &b.profile {
         out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
     }
-    ok(out.expect("one of the two changes ran"))
+    if let Some(pinned) = b.pinned {
+        out = Some(s.engine.set_session_pinned(&id, pinned)?);
+    }
+    if let Some(archived) = b.archived {
+        out = Some(s.engine.set_session_archived(&id, archived)?);
+    }
+    if let Some(topic) = &b.topic {
+        out = Some(s.engine.set_session_topic(&id, (!topic.trim().is_empty()).then_some(topic.trim()))?);
+    }
+    if b.dismiss_topic_suggestion == Some(true) {
+        out = Some(s.engine.dismiss_topic_suggestion(&id)?);
+    }
+    ok(out.unwrap_or(s.engine.session(&id)?))
+}
+#[derive(Deserialize, Default)]
+struct BranchSession {
+    fork_message_id: Option<String>,
+    title: Option<String>,
+}
+async fn branch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<BranchSession>) -> ApiResult<Session> {
+    ok(s.engine.branch_session(&id, b.fork_message_id.as_deref(), b.title)?)
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
     ok(s.engine.worktree_status(&id)?)
@@ -2162,6 +2198,8 @@ mod tests_remote;
 mod tests_security;
 #[cfg(test)]
 mod tests_tasks;
+#[cfg(test)]
+mod tests_threads;
 #[cfg(test)]
 mod tests_tls;
 #[cfg(test)]

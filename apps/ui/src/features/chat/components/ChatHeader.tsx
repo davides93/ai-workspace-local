@@ -105,6 +105,14 @@ export function ChatHeader({ session, agent, profile, role, running, simple = fa
           )}
           {!(simple && onOpenOptions) && <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>{mode.label}</Meta>}
           {!simple && <Meta icon="lock" label={t("chat.sandbox")} tone={sandbox.tone} title={`${sandbox.label}: ${sandbox.hint}`}>{sandbox.label}</Meta>}
+          {session.topic && (
+            <li>
+              <span className="pill ws-topic-pill" title={`${t("chat.argomento")}: ${session.topic}`}>
+                <span className="sr-only">{t("chat.argomento")}: </span>
+                {session.topic}
+              </span>
+            </li>
+          )}
           {!simple && session.worktree && (
             <li>
               <button type="button" className="pill neutral mono pill-btn" onClick={onOpenWorktree} title={t("chat.worktree_isolato", { path: session.worktree.path })}>
