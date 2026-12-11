@@ -959,12 +959,37 @@ impl Engine {
     /// conflict the person can fix, like a profile without a model.
     pub fn resolve_auto_profile(&self, task: aiw_core::api::AdviserTask) -> Result<InferenceProfile> {
         use aiw_core::api::AdviserTask;
+        let mode = self.routing_mode();
+        let allow_remote = mode.allows_remote();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec) {
+        if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
             return Ok(p);
         }
         if task != AdviserTask::Vision {
             if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
+                return Ok(p);
+            }
+        }
+        if allow_remote {
+            let empty_spec = router::ModelSpec::default();
+            if let Some(cloud_model) = self
+                .0
+                .runtimes
+                .list()
+                .iter()
+                .find(|r| r.id == "remote-openai" && matches!(r.status.as_str(), "running" | "available" | "starting"))
+                .and_then(|r| router::resolve_remote_openai_model(r, Some(task), &empty_spec))
+            {
+                let label = match task {
+                    AdviserTask::Chat => "chat",
+                    AdviserTask::Agent => "agente",
+                    AdviserTask::Reasoning => "ragionamento",
+                    AdviserTask::Vision => "immagini",
+                    AdviserTask::Embeddings => "ricerca",
+                };
+                let mut p = defaults::profile(format!("{cloud_model} (escalation cloud per {label})"), "auto", &cloud_model, 32768, true);
+                p.id = adviser::auto_profile_id(task);
+                p.name = format!("Automatico: {label}");
                 return Ok(p);
             }
         }
