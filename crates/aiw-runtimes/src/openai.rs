@@ -159,19 +159,21 @@ fn parse_embeddings(v: &Value, expected: usize) -> Result<Vec<Vec<f32>>> {
     Ok(out)
 }
 
-/// Incremental Server-Sent-Events line parser (handles frames split across network chunks).
+/// Incremental Server-Sent-Events line parser (handles frames split across network chunks,
+/// including multi-byte UTF-8 sequences split across arbitrary byte boundaries).
 #[derive(Default)]
 pub struct SseParser {
-    buf: String,
+    buf: Vec<u8>,
 }
 
 impl SseParser {
     /// Feeds bytes; returns complete `data:` payloads.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.buf.push_str(&String::from_utf8_lossy(bytes));
+        self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
-        while let Some(pos) = self.buf.find('\n') {
-            let line: String = self.buf.drain(..=pos).collect();
+        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+            let raw: Vec<u8> = self.buf.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&raw);
             let line = line.trim_end_matches(['\r', '\n']);
             if let Some(data) = line.strip_prefix("data:") {
                 out.push(data.trim_start().to_string());

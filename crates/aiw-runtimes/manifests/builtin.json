@@ -2469,6 +2469,41 @@
      "minimum": 5,
      "maximum": 7200,
      "advanced": true
+    },
+    "privacy_mode": {
+     "type": "string",
+     "title": "Modalità privacy",
+     "description": "Maschera segreti e dati personali prima di inviare richieste a endpoint remoti (mask, strict o off).",
+     "enum": [
+      "mask",
+      "strict",
+      "off"
+     ],
+     "default": "mask"
+    },
+    "image_policy": {
+     "type": "string",
+     "title": "Immagini verso endpoint remoto",
+     "description": "Come trattare immagini e screenshot nelle richieste remote (strip, block o allow).",
+     "enum": [
+      "strip",
+      "block",
+      "allow"
+     ],
+     "default": "strip",
+     "advanced": true
+    },
+    "embed_policy": {
+     "type": "string",
+     "title": "Embedding verso endpoint remoto",
+     "description": "Come trattare le richieste di embedding verso endpoint remoti (mask, block o allow).",
+     "enum": [
+      "mask",
+      "block",
+      "allow"
+     ],
+     "default": "mask",
+     "advanced": true
     }
    }
   },
@@ -2518,6 +2553,41 @@
      "default": 600,
      "minimum": 5,
      "maximum": 7200,
+     "advanced": true
+    },
+    "privacy_mode": {
+     "type": "string",
+     "title": "Modalità privacy",
+     "description": "Maschera segreti e dati personali prima di inviare richieste al dispositivo accoppiato (off di default in LAN, configurabile su mask o strict).",
+     "enum": [
+      "off",
+      "mask",
+      "strict"
+     ],
+     "default": "off"
+    },
+    "image_policy": {
+     "type": "string",
+     "title": "Immagini verso dispositivo accoppiato",
+     "description": "Come trattare immagini e screenshot quando la privacy è attiva (strip, block o allow).",
+     "enum": [
+      "strip",
+      "block",
+      "allow"
+     ],
+     "default": "strip",
+     "advanced": true
+    },
+    "embed_policy": {
+     "type": "string",
+     "title": "Embedding verso dispositivo accoppiato",
+     "description": "Come trattare le richieste di embedding quando la privacy è attiva (mask, block o allow).",
+     "enum": [
+      "mask",
+      "block",
+      "allow"
+     ],
+     "default": "mask",
      "advanced": true
     }
    }
