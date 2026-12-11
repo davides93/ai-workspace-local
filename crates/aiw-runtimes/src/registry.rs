@@ -451,16 +451,27 @@ impl RuntimeRegistry {
             if let Ok(m) = self.manifest(id) {
                 let (_, served) = self.supervisor.endpoint(id).await.unwrap_or_default();
                 let served_ctx = self.supervisor.served_ctx(id).await;
+                let served_gpu_layers = self.supervisor.served_gpu_layers(id).await;
                 let single = m.launch.as_ref().map(launch_uses_model).unwrap_or(false);
                 let adapters_changed = m.adapters.is_some() && self.supervisor.served_adapters(id).await != adapters;
                 if !adapters_changed
-                    && !needs_restart(single, m.ctx_setting().is_some(), model.as_deref(), served.as_deref(), ctx, served_ctx)
+                    && !needs_restart(
+                        single,
+                        m.ctx_setting().is_some(),
+                        m.gpu_layers_setting().is_some(),
+                        model.as_deref(),
+                        served.as_deref(),
+                        ctx,
+                        served_ctx,
+                        None,
+                        served_gpu_layers,
+                    )
                 {
                     return self.refresh_one(id).await;
                 }
             }
         }
-        self.start_unlocked(id, model, ctx, adapters).await
+        self.start_unlocked(id, model, ctx, adapters, None).await
     }
 
     fn start_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -472,7 +483,14 @@ impl RuntimeRegistry {
     }
 
     /// The body of [`start_with`](Self::start_with); the caller holds the runtime's start lock.
-    async fn start_unlocked(&self, id: &str, model: Option<String>, ctx: Option<u32>, adapters: &[AdapterRef]) -> Result<RuntimeInfo> {
+    async fn start_unlocked(
+        &self,
+        id: &str,
+        model: Option<String>,
+        ctx: Option<u32>,
+        adapters: &[AdapterRef],
+        gpu_layers: Option<i32>,
+    ) -> Result<RuntimeInfo> {
         let m = self.manifest(id)?;
         crate::adapters::validate(&m, adapters)?;
         if !self.supports(&m) {
@@ -527,6 +545,7 @@ impl RuntimeRegistry {
                             model_path,
                             models_dir: self.models_dir.clone(),
                             ctx,
+                            gpu_layers,
                             adapters,
                         },
                         &self.http,
@@ -716,11 +735,12 @@ impl RuntimeRegistry {
     ///   [`needs_restart`]);
     /// - an in-process engine runs its generations with it ([`ChatBackend::with_context`]).
     pub async fn backend_with(&self, id: &str, model: Option<&str>, ctx: Option<u32>) -> Result<Arc<dyn ChatBackend>> {
-        self.backend_for(id, model, ctx, &[]).await
+        self.backend_for(id, model, ctx, &[], None).await
     }
 
-    /// [`backend_with`](Self::backend_with) for a profile that names LoRA adapters: a sidecar
-    /// started now loads them, one that runs with other adapters is restarted, and a runtime that
+    /// [`backend_with`](Self::backend_with) for a profile that names LoRA adapters and optional
+    /// routed `gpu_layers`: a sidecar started now loads them, one that runs with other adapters or
+    /// offload count is restarted (when idle for offload/context-only changes), and a runtime that
     /// cannot load adapters refuses (see [`crate::adapters::validate`]).
     pub async fn backend_for(
         &self,
@@ -728,10 +748,13 @@ impl RuntimeRegistry {
         model: Option<&str>,
         ctx: Option<u32>,
         adapters: &[AdapterRef],
+        gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
         let bridge = self.bridges.read().unwrap().get(id).cloned();
         if let Some(b) = bridge {
-            return Ok(ctx.and_then(|c| b.with_context(c)).unwrap_or(b));
+            let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
+            let b = gpu_layers.and_then(|g| b.with_gpu_layers(g)).unwrap_or(b);
+            return Ok(b);
         }
         let m = self.manifest(id)?;
         crate::adapters::validate(&m, adapters)?;
@@ -746,20 +769,46 @@ impl RuntimeRegistry {
         if self.supervisor.is_running(id).await {
             let (ep, served) = self.supervisor.endpoint(id).await.unwrap_or_default();
             let served_ctx = self.supervisor.served_ctx(id).await;
+            let served_gpu_layers = self.supervisor.served_gpu_layers(id).await;
             let single_model = m.launch.as_ref().map(launch_uses_model).unwrap_or(false);
             let supports_ctx = m.ctx_setting().is_some();
-            let mut restart = needs_restart(single_model, supports_ctx, model, served.as_deref(), ctx, served_ctx);
+            let supports_gpu_layers = m.gpu_layers_setting().is_some();
+            let want_gpu_layers = gpu_layers.and_then(|g| m.resolve_gpu_layers(g));
+            let mut restart = needs_restart(
+                single_model,
+                supports_ctx,
+                supports_gpu_layers,
+                model,
+                served.as_deref(),
+                ctx,
+                served_ctx,
+                want_gpu_layers,
+                served_gpu_layers,
+            );
             // A different set of adapters is a different model: restart whatever is in flight.
             let adapters_changed = m.adapters.is_some() && self.supervisor.served_adapters(id).await != adapters;
             restart |= adapters_changed;
-            if restart && !adapters_changed && !needs_restart(single_model, supports_ctx, model, served.as_deref(), None, served_ctx) {
-                // Only the context grew. Restarting would cut the streams of the requests that
-                // are running right now: serve with the current context and say so.
+            if restart
+                && !adapters_changed
+                && !needs_restart(
+                    single_model,
+                    supports_ctx,
+                    supports_gpu_layers,
+                    model,
+                    served.as_deref(),
+                    None,
+                    served_ctx,
+                    None,
+                    served_gpu_layers,
+                )
+            {
+                // Only the context grew or gpu_layers changed. Restarting would cut the streams of
+                // the requests that are running right now: serve with the current settings and say so.
                 let busy = self.inflight_counter(id).load(Ordering::SeqCst);
                 if busy > 0 {
                     tracing::warn!(
-                        runtime = %id, busy, ?served_ctx, wanted = ?ctx,
-                        "context larger than the running sidecar's, but {busy} request(s) are in flight: not restarting"
+                        runtime = %id, busy, ?served_ctx, wanted_ctx = ?ctx, ?served_gpu_layers, wanted_gpu_layers = ?want_gpu_layers,
+                        "context or gpu_layers changed for the running sidecar, but {busy} request(s) are in flight: not restarting"
                     );
                     restart = false;
                 }
@@ -767,7 +816,7 @@ impl RuntimeRegistry {
             if !restart {
                 return Ok(self.sidecar_backend(id, &m, ep, api_key, timeout).await);
             }
-            // Different model or a larger context: stop it and take the start path below.
+            // Different model, larger context, or different gpu_layers: stop it and take the start path below.
             model_to_start = model_to_start.or(served);
             self.supervisor.stop(id).await?;
         }
@@ -789,7 +838,7 @@ impl RuntimeRegistry {
                         return Ok(make_backend(&m, ep, api_key, timeout, None));
                     }
                 }
-                self.start_unlocked(id, model_to_start, ctx, adapters).await?;
+                self.start_unlocked(id, model_to_start, ctx, adapters, gpu_layers).await?;
                 let (ep, _) = self.supervisor.endpoint(id).await.ok_or_else(|| Error::Runtime(format!("{} non è partito", m.name)))?;
                 Ok(self.sidecar_backend(id, &m, ep, api_key, timeout).await)
             }
@@ -952,18 +1001,25 @@ fn launch_uses_model(l: &Launch) -> bool {
 /// - a context window larger than the one the process was launched with (`served_ctx`, `None`
 ///   = the server's own default). A smaller request does not restart anything: a server with
 ///   more context serves it correctly, since the profile context only drives compaction, and
-///   alternating profiles would otherwise bounce the process (and cut other runs' streams).
+///   alternating profiles would otherwise bounce the process (and cut other runs' streams);
+/// - a routed `gpu_layers` count different from the one the process was launched with
+///   (`served_gpu_layers`), when the runtime supports `gpu_layers`.
+#[allow(clippy::too_many_arguments)]
 pub fn needs_restart(
     single_model: bool,
     supports_ctx: bool,
+    supports_gpu_layers: bool,
     want_model: Option<&str>,
     served_model: Option<&str>,
     want_ctx: Option<u32>,
     served_ctx: Option<u32>,
+    want_gpu_layers: Option<u32>,
+    served_gpu_layers: Option<u32>,
 ) -> bool {
     let model_changed = single_model && matches!((want_model, served_model), (Some(w), Some(h)) if w != h);
     let ctx_grew = supports_ctx && want_ctx.is_some_and(|w| served_ctx.is_none_or(|h| w > h));
-    model_changed || ctx_grew
+    let gpu_changed = supports_gpu_layers && want_gpu_layers.is_some_and(|w| served_gpu_layers != Some(w));
+    model_changed || ctx_grew || gpu_changed
 }
 
 fn redact(m: &RuntimeManifest, mut s: Map<String, Value>) -> Map<String, Value> {
@@ -1156,47 +1212,60 @@ mod tests {
         assert_eq!(linux.refresh_one("mlx-lm").await.unwrap().status, "unsupported");
     }
 
-    struct CtxProbe(u32);
+    struct CtxProbe(u32, Option<i32>);
 
     #[async_trait::async_trait]
     impl ChatBackend for CtxProbe {
         async fn list_models(&self) -> Result<Vec<String>> {
-            Ok(vec![format!("ctx={}", self.0)])
+            Ok(vec![format!("ctx={},gpu={:?}", self.0, self.1)])
         }
         async fn chat(&self, _req: ChatRequest, _cancel: CancellationToken) -> Result<DeltaStream> {
             Err(Error::Unsupported("test".into()))
         }
         fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
-            Some(Arc::new(CtxProbe(ctx)))
+            Some(Arc::new(CtxProbe(ctx, self.1)))
+        }
+        fn with_gpu_layers(&self, gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
+            Some(Arc::new(CtxProbe(self.0, Some(gpu_layers))))
         }
     }
 
     #[tokio::test]
-    async fn in_process_engines_receive_the_profile_context() {
+    async fn in_process_engines_receive_the_profile_context_and_routed_gpu_layers() {
         let (reg, _dir) = registry("linux");
-        reg.register_bridge("llama-embedded", Arc::new(CtxProbe(8192)));
+        reg.register_bridge("llama-embedded", Arc::new(CtxProbe(8192, None)));
         let plain = reg.backend("llama-embedded", Some("m")).await.unwrap();
-        assert_eq!(plain.list_models().await.unwrap(), vec!["ctx=8192"]);
+        assert_eq!(plain.list_models().await.unwrap(), vec!["ctx=8192,gpu=None"]);
         let with = reg.backend_with("llama-embedded", Some("m"), Some(16384)).await.unwrap();
-        assert_eq!(with.list_models().await.unwrap(), vec!["ctx=16384"]);
+        assert_eq!(with.list_models().await.unwrap(), vec!["ctx=16384,gpu=None"]);
+        let routed = reg.backend_for("llama-embedded", Some("m"), Some(4096), &[], Some(16)).await.unwrap();
+        assert_eq!(routed.list_models().await.unwrap(), vec!["ctx=4096,gpu=Some(16)"]);
     }
 
     #[test]
     fn restart_rules_for_running_sidecars() {
-        // (single_model, supports_ctx, want_model, served_model, want_ctx, served_ctx)
-        assert!(!needs_restart(true, true, Some("a"), Some("a"), Some(8192), Some(8192)));
+        // (single_model, supports_ctx, supports_gpu_layers, want_model, served_model, want_ctx, served_ctx, want_gpu, served_gpu)
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(999), Some(999)));
         // Another model on a single-model server.
-        assert!(needs_restart(true, true, Some("b"), Some("a"), Some(8192), Some(8192)));
-        assert!(!needs_restart(false, true, Some("b"), Some("a"), Some(8192), Some(8192)));
+        assert!(needs_restart(true, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999)));
+        assert!(!needs_restart(false, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999)));
         // A larger context restarts; an equal or smaller one does not.
-        assert!(needs_restart(true, true, Some("a"), Some("a"), Some(16384), Some(8192)));
-        assert!(!needs_restart(true, true, Some("a"), Some("a"), Some(4096), Some(8192)));
-        // No context requested: nothing to restart for.
-        assert!(!needs_restart(true, true, Some("a"), Some("a"), None, Some(8192)));
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(16384), Some(8192), None, Some(999)));
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(4096), Some(8192), None, Some(999)));
+        // No context or gpu_layers requested: nothing to restart for.
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), None, Some(8192), None, Some(999)));
         // A server launched with its own default context (Ollama) cannot be assumed large enough.
-        assert!(needs_restart(false, true, None, None, Some(16384), None));
+        assert!(needs_restart(false, true, false, None, None, Some(16384), None, None, None));
         // Runtimes without a context setting are never restarted for it.
-        assert!(!needs_restart(true, false, Some("a"), Some("a"), Some(65536), None));
+        assert!(!needs_restart(true, false, false, Some("a"), Some("a"), Some(65536), None, None, None));
+        // A different routed gpu_layers count restarts when supported; matching or None does not.
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(999)));
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(0), Some(16)));
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None));
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(16)));
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), None, Some(16)));
+        // Runtimes without a gpu_layers setting are never restarted for it.
+        assert!(!needs_restart(true, true, false, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None));
     }
 
     #[test]

@@ -22,6 +22,9 @@ pub struct SidecarHandle {
     /// Context window the process was launched with (profile context or the runtime setting),
     /// `None` when the runtime has no context setting.
     pub ctx: Option<u32>,
+    /// GPU layer count the process was launched with (routed override or the runtime setting),
+    /// `None` when the runtime has no `gpu_layers` launch setting.
+    pub gpu_layers: Option<u32>,
     /// LoRA adapters the process was launched with.
     pub adapters: Vec<AdapterRef>,
     pub started_at: Instant,
@@ -96,6 +99,9 @@ pub struct LaunchSpec<'a> {
     /// runtime's own context setting (`-c`, `--max-model-len`, `--contextsize`,
     /// `OLLAMA_CONTEXT_LENGTH`…), see [`RuntimeManifest::apply_ctx`].
     pub ctx: Option<u32>,
+    /// Routed GPU layer count override (`-1` = full offload, `0` = CPU only). `None` keeps the
+    /// runtime's own `gpu_layers` setting (manual profiles).
+    pub gpu_layers: Option<i32>,
     /// LoRA adapters of the inference profile, loaded at launch for runtimes that declare
     /// `adapters` in their manifest (see [`crate::adapters`]).
     pub adapters: &'a [AdapterRef],
@@ -109,6 +115,8 @@ pub struct LaunchPlan {
     pub env: Vec<(String, String)>,
     /// Context window actually passed to the process (after clamping to the schema range).
     pub ctx: Option<u32>,
+    /// GPU layer count actually passed to the process (after mapping `-1` and clamping).
+    pub gpu_layers: Option<u32>,
 }
 
 /// Expands a launch recipe for `spec` on `port`.
@@ -125,6 +133,10 @@ pub fn plan_launch(spec: &LaunchSpec<'_>, launch: &Launch, port: u16) -> LaunchP
     let ctx = match spec.ctx {
         Some(c) => spec.manifest.apply_ctx(&mut settings, c),
         None => spec.manifest.ctx_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_u64())).map(|c| c as u32),
+    };
+    let gpu_layers = match spec.gpu_layers {
+        Some(g) => spec.manifest.apply_gpu_layers(&mut settings, g),
+        None => spec.manifest.gpu_layers_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_u64())).map(|g| g as u32),
     };
     let mut vars: BTreeMap<String, String> = BTreeMap::new();
     for (k, v) in &settings {
@@ -144,7 +156,7 @@ pub fn plan_launch(spec: &LaunchSpec<'_>, launch: &Launch, port: u16) -> LaunchP
     vars.insert("model_path".into(), model_path.unwrap_or_default());
     let mut args = expand_args(launch, &settings, &vars);
     args.extend(crate::adapters::launch_args(spec.manifest.adapters.as_ref(), spec.adapters));
-    LaunchPlan { args, env: expand_env(launch, &vars), ctx }
+    LaunchPlan { args, env: expand_env(launch, &vars), ctx, gpu_layers }
 }
 
 /// How long a port handed out by `free_port` is not handed out again in the same process.
@@ -247,6 +259,12 @@ impl Supervisor {
     /// runtime has no context setting).
     pub async fn served_ctx(&self, id: &str) -> Option<u32> {
         self.running.lock().await.get(id).and_then(|h| h.ctx)
+    }
+
+    /// GPU layer count the running sidecar was launched with (`None`: not running, or the
+    /// runtime has no `gpu_layers` launch setting).
+    pub async fn served_gpu_layers(&self, id: &str) -> Option<u32> {
+        self.running.lock().await.get(id).and_then(|h| h.gpu_layers)
     }
 
     /// LoRA adapters the running sidecar was launched with (empty: none, or not running).
@@ -393,6 +411,7 @@ impl Supervisor {
             port,
             model: spec.model.clone(),
             ctx: plan.ctx,
+            gpu_layers: plan.gpu_layers,
             adapters: spec.adapters.to_vec(),
             started_at: Instant::now(),
             logs,
@@ -489,7 +508,14 @@ mod tests {
         builtin().into_iter().find(|m| m.id == id).unwrap_or_else(|| panic!("no manifest {id}"))
     }
 
-    fn plan(id: &str, overrides: Value, model: Option<&str>, model_path: Option<&str>, ctx: Option<u32>) -> (LaunchPlan, String) {
+    fn plan_with_gpu(
+        id: &str,
+        overrides: Value,
+        model: Option<&str>,
+        model_path: Option<&str>,
+        ctx: Option<u32>,
+        gpu_layers: Option<i32>,
+    ) -> (LaunchPlan, String) {
         let m = manifest(id);
         let settings = m.settings.resolve(overrides.as_object().unwrap()).unwrap();
         let spec = LaunchSpec {
@@ -500,11 +526,16 @@ mod tests {
             model_path: model_path.map(PathBuf::from),
             models_dir: PathBuf::from("/data/models"),
             ctx,
+            gpu_layers,
             adapters: &[],
         };
         let p = plan_launch(&spec, m.launch.as_ref().unwrap(), 9100);
         let joined = p.args.join(" ");
         (p, joined)
+    }
+
+    fn plan(id: &str, overrides: Value, model: Option<&str>, model_path: Option<&str>, ctx: Option<u32>) -> (LaunchPlan, String) {
+        plan_with_gpu(id, overrides, model, model_path, ctx, None)
     }
 
     fn env(p: &LaunchPlan, k: &str) -> Option<String> {
@@ -523,6 +554,7 @@ mod tests {
             model_path: Some(PathBuf::from(model_path)),
             models_dir: PathBuf::from("/data/models"),
             ctx: None,
+            gpu_layers: None,
             adapters,
         };
         plan_launch(&spec, m.launch.as_ref().unwrap(), 9100).args.join(" ")
@@ -579,6 +611,41 @@ mod tests {
         assert!(!args.contains("16384"), "{args}");
         let (p, _) = plan("sglang", json!({}), Some("Qwen/Qwen3-4B"), None, Some(16384));
         assert_eq!(p.ctx, None);
+    }
+
+    #[test]
+    fn routed_gpu_layers_overrides_llama_server_koboldcpp_and_llamafile() {
+        // Explicit split count overrides the default 999.
+        let (p, args) = plan_with_gpu("llama-server", json!({}), Some("q"), Some("/m/q.gguf"), Some(8192), Some(20));
+        assert!(args.contains("-ngl 20"), "{args}");
+        assert!(!args.contains("-ngl 999"), "{args}");
+        assert_eq!(p.gpu_layers, Some(20));
+        // Full offload (-1) maps to the schema maximum (999); CPU-only (0) emits -ngl 0.
+        let (p, args) = plan_with_gpu("llama-server", json!({"gpu_layers": 10}), Some("q"), Some("/m/q.gguf"), None, Some(-1));
+        assert!(args.contains("-ngl 999"), "{args}");
+        assert_eq!(p.gpu_layers, Some(999));
+        let (p, args) = plan_with_gpu("llama-server", json!({}), Some("q"), Some("/m/q.gguf"), None, Some(0));
+        assert!(args.contains("-ngl 0"), "{args}");
+        assert_eq!(p.gpu_layers, Some(0));
+        // Explicit count above schema maximum is clamped to 999.
+        let (p, args) = plan_with_gpu("llama-server", json!({}), Some("q"), Some("/m/q.gguf"), None, Some(5000));
+        assert!(args.contains("-ngl 999"), "{args}");
+        assert_eq!(p.gpu_layers, Some(999));
+        // Without a routed override, the runtime's configured setting stands.
+        let (p, args) = plan_with_gpu("llama-server", json!({"gpu_layers": 12}), Some("q"), Some("/m/q.gguf"), None, None);
+        assert!(args.contains("-ngl 12"), "{args}");
+        assert_eq!(p.gpu_layers, Some(12));
+        // koboldcpp uses --gpulayers, llamafile uses -ngl.
+        let (p, args) = plan_with_gpu("koboldcpp", json!({}), Some("m"), Some("/m/m.gguf"), None, Some(16));
+        assert!(args.contains("--gpulayers 16"), "{args}");
+        assert_eq!(p.gpu_layers, Some(16));
+        let (p, args) = plan_with_gpu("llamafile", json!({}), Some("m"), Some("/m/m.gguf"), None, Some(0));
+        assert!(args.contains("-ngl 0"), "{args}");
+        assert_eq!(p.gpu_layers, Some(0));
+        // Runtimes without a gpu_layers launch setting are unaffected.
+        let (p, args) = plan_with_gpu("vllm", json!({}), Some("Qwen/Qwen3-4B"), None, None, Some(12));
+        assert_eq!(p.gpu_layers, None);
+        assert!(!args.contains("-ngl") && !args.contains("gpulayers"), "{args}");
     }
 
     #[test]

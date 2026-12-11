@@ -1017,7 +1017,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
         let backend = self
             .0
             .runtimes
-            .backend_for(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters)
+            .backend_for(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),
