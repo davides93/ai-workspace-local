@@ -178,9 +178,10 @@ export function Composer({ value, onChange, onSend, onStop, running, waitingProm
             />}
           </>
         )}
-        {running && !waitingPrompt ? (
+        {running && (
           <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">{t("chat.ferma")}</Button>
-        ) : (
+        )}
+        {(!running || waitingPrompt) && (
           <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
         )}
       </div>

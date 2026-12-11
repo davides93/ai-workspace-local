@@ -27,6 +27,7 @@
 }
 .ws-search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .ws-search-input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 7px 0; font-size: var(--fs-sm); color: var(--fg); }
+.ws-search-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .ws-sessions-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-2) var(--space-4); }
 .ws-sessions-empty { margin: var(--space-2); padding: var(--space-4); }
 .ws-group { margin: 0; padding: 12px 10px 4px; font-family: var(--font-body); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-faint); }

@@ -175,8 +175,9 @@ test.describe("notes of the conversation", () => {
     await expect(meta.getByRole("link")).toHaveCount(0);
     await meta.getByRole("button", { name: /^Opzioni della conversazione/ }).click();
     const options = page.getByRole("dialog", { name: "Opzioni della conversazione" });
-    await expect(options.getByText("Approvazione")).toBeVisible();
-    await expect(options.getByText("Chiedi")).toBeVisible();
+    const approval = options.getByRole("combobox", { name: "Approvazione" });
+    await expect(approval).toBeVisible();
+    await expect(approval).toContainText("Chiedi");
   });
 });
 
