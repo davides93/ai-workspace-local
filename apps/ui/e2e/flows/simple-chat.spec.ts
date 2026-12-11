@@ -434,7 +434,7 @@ test.describe("proactive assistant in simple chat", () => {
     await openApp(page, "/chat/ses_pdf");
     const menuBtn = page.getByRole("button", { name: "Altro" });
     await expect(menuBtn).toBeVisible();
-    await expect(menuBtn.getByLabel("2 proposte in attesa")).toHaveText("2");
+    await expect(page.locator(".ws-menu-wrap").getByLabel("2 proposte in attesa")).toHaveText("2");
   });
 
   test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({ page }) => {

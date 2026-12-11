@@ -57,11 +57,13 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
         <kbd className="nav-text">Ctrl K</kbd>
       </button>
       {simple && (
-        <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={onOpenMenu} title={menuLabel}>
-          <Icon name="more" size={16} />
-          <span className="nav-text">{t("shell.menu")}</span>
+        <div className="rail-menu-wrap">
+          <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={onOpenMenu} title={menuLabel}>
+            <Icon name="more" size={16} />
+            <span className="nav-text">{t("shell.menu")}</span>
+          </button>
           <InboxBadge />
-        </button>
+        </div>
       )}
       {hasNavigation(ROUTES, mode) && navGroups(GROUPS, ROUTES, mode).map(({ group, label, routes }) => (
         <div className="nav-group" key={group.id}>

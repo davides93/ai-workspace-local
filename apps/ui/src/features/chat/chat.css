@@ -67,9 +67,9 @@
 .ws-meta-model { font-weight: 500; max-width: 26ch; opacity: 0.85; }
 .ws-head .icon-btn.is-on { background: var(--accent-soft); color: var(--accent-ink); }
 /* The «Menu» button of the simple interface: on phones only (wider screens have the rail). */
-.icon-btn.ws-menu-btn { display: none; position: relative; }
-.icon-btn.ws-menu-btn .nav-badge { position: absolute; top: 1px; right: 1px; margin: 0; min-width: 1rem; padding: 0 4px; font-size: 0.65rem; line-height: 1rem; background: var(--warn); color: var(--on-accent); }
-@media (max-width: 700px) { .icon-btn.ws-menu-btn { display: inline-grid; } }
+.ws-menu-wrap { display: none; position: relative; }
+.ws-menu-wrap .nav-badge { position: absolute; top: 1px; right: 1px; margin: 0; pointer-events: none; min-width: 1rem; padding: 0 4px; font-size: 0.65rem; line-height: 1rem; background: var(--warn); color: var(--on-accent); }
+@media (max-width: 700px) { .ws-menu-wrap { display: inline-grid; } }
 
 /* ---------- Conversation ---------- */
 .ws-log-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
