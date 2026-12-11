@@ -84,6 +84,7 @@ fn route(model: &ModelSpec, device: &DeviceProfile, runtimes: &[RuntimeInfo], ct
         runtimes,
         peers: &[],
         allow_remote: false,
+        task: None,
         skips: &[],
         embedded_accelerators: &["cpu", "metal"],
     })
@@ -267,7 +268,8 @@ fn a_runtime_that_already_serves_the_model_is_not_asked_for_more_memory() {
 
 #[test]
 fn remote_candidates_come_last_and_only_when_allowed() {
-    let rts = fleet("linux", "x86_64", &["llama-server"], &["aiw-peer", "remote-openai"]);
+    let mut rts = fleet("linux", "x86_64", &["llama-server"], &["aiw-peer", "remote-openai"]);
+    rts.iter_mut().find(|r| r.id == "remote-openai").unwrap().settings.insert("default_model".into(), json!("gpt-4o-mini"));
     let peers = [
         RemotePeer { name: "Mac studio".into(), memory_mb: 96 * 1024, vram_mb: 0, unified: true, known: true, models: vec![] },
         RemotePeer { name: "Telefono".into(), memory_mb: 0, vram_mb: 0, unified: false, known: false, models: vec!["altro".into()] },
@@ -281,6 +283,7 @@ fn remote_candidates_come_last_and_only_when_allowed() {
         runtimes: &rts,
         peers: &peers,
         allow_remote: allow,
+        task: None,
         skips: &[],
         embedded_accelerators: &["cpu"],
     };
@@ -335,6 +338,7 @@ fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
             runtimes: &rts,
             peers: &[],
             allow_remote: false,
+            task: None,
             skips,
             embedded_accelerators: &["cpu"],
         })
@@ -378,11 +382,17 @@ fn errors_are_classified_by_what_they_say() {
         ("llama-server si è chiuso durante l’avvio (exit status: 1)", Start),
         ("impossibile avviare /usr/bin/llama-server: No such file or directory", Missing),
         ("unknown model architecture: 'foo'", Format),
-        ("HTTP 400: prompt troppo lungo", Other),
+        ("HTTP 400: prompt troppo lungo", ContextOverflow),
+        ("maximum context length is 8192 tokens", ContextOverflow),
+        ("this model does not support vision inputs", UnsupportedCapability),
+        ("HTTP 400: richiesta non valida", Other),
     ] {
         assert_eq!(FailureKind::classify(text), kind, "{text}");
     }
     assert!(Memory.is_load_error() && !Other.is_load_error());
+    assert!(ContextOverflow.should_fallback() && !ContextOverflow.is_load_error());
+    assert!(UnsupportedCapability.should_fallback() && !UnsupportedCapability.is_load_error());
+    assert!(!Other.should_fallback());
 }
 
 // ----------------------------------------------------------------------------- the start chain
@@ -476,6 +486,7 @@ fn scripted(behaviours: Vec<(&'static str, Behaviour)>) -> (Arc<RouteEnv>, Scrip
         }),
         memory: Arc::new(FailureMemory::default()),
         notify: Box::new(move |to, _from, note| n2.lock().unwrap().push(format!("{}: {note}", to.runtime_id))),
+        confirm_remote: None,
     };
     (Arc::new(env), starts, notes)
 }
@@ -697,4 +708,358 @@ async fn a_run_on_auto_announces_the_choice_and_falls_back_with_a_note() {
         again.excluded.iter().any(|x| x.runtime_id == "llama-embedded" && x.reason.contains("già fallito"))
             || again.candidates[0].runtime_id == "llama-embedded" && again.candidates[0].context < 8192
     );
+}
+
+// ----------------------------------------------------------------------------- hybrid routing & cloud escalation
+
+struct RecordingBackend {
+    models_seen: Arc<Mutex<Vec<String>>>,
+    reply: String,
+}
+
+#[async_trait::async_trait]
+impl ChatBackend for RecordingBackend {
+    async fn list_models(&self) -> Result<Vec<String>> {
+        Ok(vec![])
+    }
+    async fn chat(&self, req: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+        self.models_seen.lock().unwrap().push(req.model);
+        let text = self.reply.clone();
+        use futures::StreamExt;
+        Ok(futures::stream::iter(vec![Ok(ChatDelta::Text(text))]).boxed())
+    }
+}
+
+#[test]
+fn remote_openai_requires_mapped_or_loaded_model_and_never_uses_local_stem() {
+    let mut rts = fleet("linux", "x86_64", &["llama-server"], &["remote-openai"]);
+    let spec = gguf(2.0);
+    let cpu = cpu_only();
+    let run = |rts: &[RuntimeInfo], task: Option<AdviserTask>| {
+        rank(&RouteInput {
+            model: &spec,
+            want_context: 8192,
+            device: &cpu,
+            runtimes: rts,
+            peers: &[],
+            allow_remote: true,
+            task,
+            skips: &[],
+            embedded_accelerators: &["cpu"],
+        })
+    };
+
+    // Unconfigured remote-openai (no mapping and no loaded_models) is excluded.
+    let d = run(&rts, Some(AdviserTask::Agent));
+    assert!(!ids(&d).contains(&"remote-openai"));
+    assert!(why(&d, "remote-openai").contains("nessun modello remoto"));
+
+    // Probed loaded_models skips embedding models and picks a valid chat model.
+    let remote = rts.iter_mut().find(|r| r.id == "remote-openai").unwrap();
+    remote.loaded_models = vec!["text-embedding-3-small".into(), "gpt-4o-mini".into()];
+    let d = run(&rts, Some(AdviserTask::Chat));
+    let rc = d.candidates.iter().find(|c| c.runtime_id == "remote-openai").unwrap();
+    assert_eq!(rc.model, "gpt-4o-mini");
+
+    // Task-specific mapping overrides default_model and loaded_models.
+    let remote = rts.iter_mut().find(|r| r.id == "remote-openai").unwrap();
+    remote.settings.insert("default_model".into(), json!("gpt-4.1-mini"));
+    remote.settings.insert("vision_model".into(), json!("gpt-4o-vision"));
+    remote.settings.insert("reasoning_model".into(), json!("o3-mini"));
+    let d_vision = run(&rts, Some(AdviserTask::Vision));
+    assert_eq!(d_vision.candidates.iter().find(|c| c.runtime_id == "remote-openai").unwrap().model, "gpt-4o-vision");
+    let d_reason = run(&rts, Some(AdviserTask::Reasoning));
+    assert_eq!(d_reason.candidates.iter().find(|c| c.runtime_id == "remote-openai").unwrap().model, "o3-mini");
+    let d_chat = run(&rts, Some(AdviserTask::Chat));
+    assert_eq!(d_chat.candidates.iter().find(|c| c.runtime_id == "remote-openai").unwrap().model, "gpt-4.1-mini");
+
+    // Defense in depth: RoutePlan::from_decision never substitutes a raw local GGUF stem for remote-openai.
+    let raw = aiw_core::api::RouteDecision {
+        model: "qwen3-8b-q4_k_m".into(),
+        wanted_context: 8192,
+        candidates: vec![aiw_core::api::RouteCandidate {
+            rank: 1,
+            runtime_id: "remote-openai".into(),
+            runtime_name: "Endpoint compatibile OpenAI".into(),
+            model: String::new(),
+            accelerator: "remoto".into(),
+            offload: "all".into(),
+            gpu_layers: None,
+            context: 8192,
+            need_mb: 0,
+            kv_mb: 0,
+            kv_estimated: false,
+            remote: true,
+            ready: true,
+            reason: "test".into(),
+        }],
+        excluded: vec![],
+        notes: vec![],
+    };
+    assert!(RoutePlan::from_decision(raw, "qwen3-8b-q4_k_m", vec![]).is_none());
+}
+
+#[test]
+fn route_plan_reserves_one_remote_escalation_step_even_with_three_local_runtimes() {
+    let mut rts = fleet("linux", "x86_64", &["llama-server", "ollama", "lmstudio", "koboldcpp"], &["remote-openai"]);
+    rts.iter_mut().find(|r| r.id == "remote-openai").unwrap().settings.insert("agent_model".into(), json!("gpt-4o"));
+    let d = rank(&RouteInput {
+        model: &gguf(2.0),
+        want_context: 8192,
+        device: &cpu_only(),
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: true,
+        task: Some(AdviserTask::Agent),
+        skips: &[],
+        embedded_accelerators: &["cpu"],
+    });
+    assert!(d.candidates.iter().filter(|c| !c.remote).count() >= 3);
+    let plan = RoutePlan::from_decision(d, "qwen3-4b-q4_k_m", vec![]).unwrap();
+    // 3 local steps (1 + MAX_FALLBACKS) + 1 reserved remote escalation step.
+    assert_eq!(plan.steps.len(), 1 + MAX_FALLBACKS + 1);
+    assert!(plan.steps[..3].iter().all(|s| !s.remote && s.model == "qwen3-4b-q4_k_m"));
+    let last = plan.steps.last().unwrap();
+    assert!(last.remote);
+    assert_eq!(last.runtime_id, "remote-openai");
+    assert_eq!(last.model, "gpt-4o");
+}
+
+#[tokio::test]
+async fn build_routed_triggers_fallback_on_context_overflow_and_unsupported_capability() {
+    let make_plan = || {
+        let d = aiw_core::api::RouteDecision {
+            model: "local-gguf".into(),
+            wanted_context: 8192,
+            candidates: vec![
+                aiw_core::api::RouteCandidate {
+                    rank: 1,
+                    runtime_id: "local".into(),
+                    runtime_name: "Local".into(),
+                    model: String::new(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 2,
+                    runtime_id: "remote-openai".into(),
+                    runtime_name: "Cloud".into(),
+                    model: "gpt-4o".into(),
+                    accelerator: "remoto".into(),
+                    offload: "all".into(),
+                    gpu_layers: None,
+                    context: 32768,
+                    need_mb: 0,
+                    kv_mb: 0,
+                    kv_estimated: false,
+                    remote: true,
+                    ready: true,
+                    reason: "remoto".into(),
+                },
+            ],
+            excluded: vec![],
+            notes: vec![],
+        };
+        RoutePlan::from_decision(d, "local-gguf", vec![]).unwrap()
+    };
+
+    // Context overflow escalates to cloud without poisoning FailureMemory.
+    let (env, _starts, notes) = scripted(vec![
+        ("local", Behaviour::FailsOnFirstRequest("HTTP 400: prompt exceeds the available context size")),
+        ("remote-openai", Behaviour::Serves("cloud-ctx")),
+    ]);
+    let mem = env.memory.clone();
+    let b = build_routed(&make_plan(), env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "cloud-ctx");
+    assert!(notes.lock().unwrap()[0].contains("ha superato il limite di contesto: uso Cloud"));
+    assert!(mem.skips("local-gguf").is_empty(), "context overflow must not poison FailureMemory");
+
+    // Unsupported capability (vision) escalates to cloud without poisoning FailureMemory.
+    let (env, _starts, notes) = scripted(vec![
+        ("local", Behaviour::FailsOnFirstRequest("this model does not support vision")),
+        ("remote-openai", Behaviour::Serves("cloud-vision")),
+    ]);
+    let mem = env.memory.clone();
+    let b = build_routed(&make_plan(), env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "cloud-vision");
+    assert!(notes.lock().unwrap()[0].contains("non supporta questa capacità: uso Cloud"));
+    assert!(mem.skips("local-gguf").is_empty(), "capability error must not poison FailureMemory");
+}
+
+#[tokio::test]
+async fn workspace_local_only_excludes_remote_for_all_auto_profiles() {
+    let (e, _d, ws) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "cloud".into() }));
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({"default_model": "gpt-4o-mini", "vision_model": "gpt-4o", "agent_model": "gpt-4o"})).unwrap(),
+    )
+    .unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+
+    // Default mode is local_only; a workspace config attempting to loosen it is ignored.
+    std::fs::create_dir_all(ws.path().join(".aiw")).unwrap();
+    std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"hybrid_auto"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
+
+    // auto:vision fails with Conflict (no local vision model, remote excluded).
+    assert!(matches!(e.profile_routed("auto:vision"), Err(Error::Conflict(_))));
+    // auto:agent runs locally and excludes remote-openai & aiw-peer.
+    let (p, plan) = e.profile_routed("auto:agent").unwrap();
+    assert_eq!(p.runtime_id, "llama-embedded");
+    let plan = plan.unwrap();
+    assert!(plan.steps.iter().all(|s| !s.remote));
+    assert!(plan.decision.excluded.iter().any(|x| x.runtime_id == "remote-openai"));
+    assert!(plan.decision.excluded.iter().any(|x| x.runtime_id == "aiw-peer"));
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn hybrid_auto_routes_auto_vision_to_cloud_and_emits_escalation_event() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime(
+        "remote-openai",
+        Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "analisi immagine cloud".into() }),
+    );
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({"default_model": "gpt-4o-mini", "vision_model": "gpt-4o-vision"})).unwrap(),
+    )
+    .unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    // Only a non-vision local model is installed.
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+
+    let (p, plan) = e.profile_routed("auto:vision").unwrap();
+    assert_eq!((p.runtime_id.as_str(), p.model.as_str()), ("remote-openai", "gpt-4o-vision"));
+    assert!(plan.as_ref().unwrap().steps[0].remote);
+
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-agent".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+    let s = e.create_session("vision-agent", None).unwrap();
+    let run = e.start_run(&s.id, "descrivi l'immagine".into()).await.unwrap();
+    wait_finished(&e, &run).await;
+
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision"]);
+    let events: Vec<serde_json::Value> = e
+        .run_events(&run)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == RUNTIME_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["runtime"], "remote-openai");
+    assert_eq!(events[0]["model"], "gpt-4o-vision");
+    assert_eq!(events[0]["remote"], true);
+    assert_eq!(events[0]["escalated"], true);
+    assert!(events[0]["escalation_reason"].as_str().is_some_and(|r| !r.is_empty()), "{:?}", events[0]);
+}
+
+#[tokio::test]
+async fn hybrid_auto_falls_back_from_local_overflow_to_mapped_cloud_model() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(Failing("HTTP 400: maximum context length exceeded".into())));
+    e.register_native_runtime(
+        "remote-openai",
+        Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "risposta dal cloud".into() }),
+    );
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"agent_model": "gpt-4o-agent"})).unwrap()).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen-local-gguf", 2.5)];
+
+    let s = e.create_session("operator", None).unwrap();
+    let run = e.start_run(&s.id, "documento molto lungo".into()).await.unwrap();
+    wait_finished(&e, &run).await;
+
+    // Cloud endpoint received the mapped cloud model, never the raw local GGUF stem.
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-agent"]);
+    let events: Vec<serde_json::Value> = e
+        .run_events(&run)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == RUNTIME_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["runtime"], "llama-embedded");
+    assert_eq!(events[0]["escalated"], false);
+    assert_eq!(events[1]["runtime"], "remote-openai");
+    assert_eq!(events[1]["model"], "gpt-4o-agent");
+    assert_eq!(events[1]["remote"], true);
+    assert_eq!(events[1]["escalated"], true);
+    let reason = events[1]["escalation_reason"].as_str().unwrap();
+    assert!(reason.contains("ha superato il limite di contesto"), "{reason}");
+    let answer = e.messages(&s.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
+    assert!(answer.contains("risposta dal cloud"), "{answer}");
+}
+
+#[tokio::test]
+async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalation() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "confermato cloud".into() }));
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"vision_model": "gpt-4o-vision"})).unwrap()).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-ask".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+
+    // Case 1: denied -> remote backend is never invoked.
+    let s1 = e.create_session("vision-ask", None).unwrap();
+    let run1 = e.start_run(&s1.id, "guarda questa foto".into()).await.unwrap();
+    let req1 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run1) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("approval request for cloud escalation");
+    assert_eq!(req1.tool, "cloud_escalation");
+    assert!(seen.lock().unwrap().is_empty(), "remote backend must not be called before confirmation");
+    e.respond_approval(&req1.id, false, false).unwrap();
+    wait_finished(&e, &run1).await;
+    assert!(seen.lock().unwrap().is_empty(), "remote backend must not be called after denial");
+
+    // Case 2: approved -> remote backend is invoked with the mapped model and succeeds.
+    let s2 = e.create_session("vision-ask", None).unwrap();
+    let run2 = e.start_run(&s2.id, "guarda questa foto".into()).await.unwrap();
+    let req2 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run2) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("approval request for cloud escalation");
+    assert_eq!(req2.tool, "cloud_escalation");
+    assert_eq!(req2.args["model"], "gpt-4o-vision");
+    e.respond_approval(&req2.id, true, false).unwrap();
+    wait_finished(&e, &run2).await;
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision"]);
+    let answer = e.messages(&s2.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
+    assert!(answer.contains("confermato cloud"), "{answer}");
 }

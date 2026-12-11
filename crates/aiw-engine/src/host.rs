@@ -191,7 +191,10 @@ impl RunHost for EngineHost {
         if let (Some(plan), Some(run_id)) = (&self.route, &self.run_id) {
             let first = &plan.steps[0];
             if profile.runtime_id == first.runtime_id && profile.model == first.model {
-                return self.engine.routed_backend(plan, &profile.params, run_id).await;
+                return self
+                    .engine
+                    .routed_backend(plan, &profile.params, run_id, self.session_id.clone(), self.deny_approvals, self.approval_timeout)
+                    .await;
             }
         }
         // The profile's context window goes to the runtime (launch argument of a sidecar, or the
