@@ -45,18 +45,13 @@
 .ws-session.is-active { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
 .ws-session.is-archived { opacity: 0.72; }
 .ws-session.is-archived:hover, .ws-session.is-archived.is-active { opacity: 1; }
-.ws-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 9px 10px; border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; cursor: pointer; color: inherit; }
+.ws-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 9px 4px 9px 10px; border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; cursor: pointer; color: inherit; }
 .ws-session-title { display: flex; align-items: center; gap: 5px; font-size: var(--fs-sm); font-weight: 600; min-width: 0; }
 .ws-session-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ws-session-pin { flex: none; color: var(--accent); }
 .ws-session-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--fg-faint); }
 .ws-session-agent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.ws-session-actions {
-  position: absolute; right: 4px; top: 5px; z-index: 1;
-  display: flex; align-items: center; gap: 1px; padding: 1px 2px;
-  border-radius: var(--r-sm); background: var(--surface-2);
-  opacity: 0; transition: opacity var(--dur-fast) var(--ease);
-}
+.ws-session-actions { display: flex; align-items: center; flex: none; padding-right: 4px; opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
 .ws-session:hover .ws-session-actions, .ws-session:focus-within .ws-session-actions { opacity: 1; }
 .ws-session-actions .icon-btn { width: 24px; height: 24px; }
 .ws-session-actions .icon-btn.is-on { color: var(--accent-ink); background: var(--accent-soft); }
@@ -64,7 +59,7 @@
 .ws-rename-row { display: flex; align-items: center; gap: 2px; }
 .ws-rename-row .input { flex: 1; min-width: 0; padding-block: 5px; }
 @media (pointer: coarse) {
-  .ws-session-actions { position: static; background: transparent; padding-right: 4px; opacity: 1; }
+  .ws-session-actions { opacity: 1; }
   .ws-session-actions .icon-btn { width: 32px; height: 32px; }
   .ws-session-main { padding-block: 11px; }
 }
