@@ -378,11 +378,19 @@ fn errors_are_classified_by_what_they_say() {
         ("llama-server si è chiuso durante l’avvio (exit status: 1)", Start),
         ("impossibile avviare /usr/bin/llama-server: No such file or directory", Missing),
         ("unknown model architecture: 'foo'", Format),
-        ("HTTP 400: prompt troppo lungo", Other),
+        ("HTTP 400: prompt troppo lungo", ContextOverflow),
+        ("request exceeds the available context size", ContextOverflow),
+        ("maximum context length exceeded", ContextOverflow),
+        ("model does not support tools", UnsupportedCapability),
+        ("image input is not supported by this model", UnsupportedCapability),
+        ("HTTP 400: richiesta non valida", Other),
     ] {
         assert_eq!(FailureKind::classify(text), kind, "{text}");
     }
-    assert!(Memory.is_load_error() && !Other.is_load_error());
+    assert!(Memory.is_load_error() && !ContextOverflow.is_load_error() && !UnsupportedCapability.is_load_error() && !Other.is_load_error());
+    assert!(
+        ContextOverflow.allows_profile_fallback() && UnsupportedCapability.allows_profile_fallback() && !Other.allows_profile_fallback()
+    );
 }
 
 // ----------------------------------------------------------------------------- the start chain
@@ -697,4 +705,198 @@ async fn a_run_on_auto_announces_the_choice_and_falls_back_with_a_note() {
         again.excluded.iter().any(|x| x.runtime_id == "llama-embedded" && x.reason.contains("già fallito"))
             || again.candidates[0].runtime_id == "llama-embedded" && again.candidates[0].context < 8192
     );
+}
+
+struct ModelEchoBackend;
+#[async_trait::async_trait]
+impl ChatBackend for ModelEchoBackend {
+    async fn list_models(&self) -> Result<Vec<String>> {
+        Ok(vec![])
+    }
+    async fn chat(&self, req: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+        use futures::StreamExt;
+        Ok(futures::stream::iter(vec![
+            Ok(ChatDelta::Text(format!("model:{}", req.model))),
+            Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
+        ])
+        .boxed())
+    }
+}
+
+fn cloud_profile(id: &str, model: &str) -> InferenceProfile {
+    InferenceProfile {
+        id: id.into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: model.into(),
+        params: InferenceParams { context: Some(128_000), ..Default::default() },
+    }
+}
+
+#[test]
+fn route_plan_preserves_cloud_fallback_outside_local_cap() {
+    let base = plan(&["a", "b", "c", "d"]);
+    assert_eq!(base.steps.len(), 1 + MAX_FALLBACKS);
+    let fb = RouteStep {
+        runtime_id: "remote-openai".into(),
+        runtime_name: "OpenAI / compatibile".into(),
+        model: "gpt-4o-mini".into(),
+        context: 128_000,
+        remote: true,
+        fallback_profile: true,
+    };
+    let with_fb = RoutePlan::from_decision_with_fallback(base.decision.clone(), "local-qwen.gguf", vec![], Some(fb.clone())).unwrap();
+    assert_eq!(with_fb.steps.len(), 1 + MAX_FALLBACKS + 1);
+    let last = with_fb.steps.last().unwrap();
+    assert_eq!(
+        (last.runtime_id.as_str(), last.model.as_str(), last.remote, last.fallback_profile),
+        ("remote-openai", "gpt-4o-mini", true, true)
+    );
+    // Without a fallback step, zero remote steps exist.
+    base.steps.iter().for_each(|s| assert!(!s.remote));
+}
+
+#[tokio::test]
+async fn build_routed_switches_to_fallback_profile_on_context_overflow_and_unsupported_capability() {
+    let fb_step = RouteStep {
+        runtime_id: "remote-openai".into(),
+        runtime_name: "Cloud".into(),
+        model: "gpt-4o".into(),
+        context: 128_000,
+        remote: true,
+        fallback_profile: true,
+    };
+    let p = RoutePlan::from_decision_with_fallback(plan(&["a", "b", "c"]).decision, "local-qwen", vec![], Some(fb_step)).unwrap();
+    assert_eq!(p.steps.len(), 4);
+
+    // Context overflow jumps directly from `a` to the cloud fallback profile (skipping local `b` and `c`).
+    let (env, starts, notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: request exceeds the available context size")),
+        ("b", Behaviour::Serves("should not be called")),
+        ("c", Behaviour::Serves("should not be called")),
+        ("remote-openai", Behaviour::Serves("dal cloud")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "dal cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
+    assert!(notes.lock().unwrap()[0].contains("ha superato la finestra di contesto: uso Cloud"), "{:?}", notes.lock().unwrap());
+
+    // Unsupported capability also jumps directly to the cloud fallback profile.
+    let (env, starts, notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("model does not support tools")),
+        ("b", Behaviour::Serves("should not be called")),
+        ("c", Behaviour::Serves("should not be called")),
+        ("remote-openai", Behaviour::Serves("tools dal cloud")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "tools dal cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
+    assert!(notes.lock().unwrap()[0].contains("non supporta questa funzionalità: uso Cloud"), "{:?}", notes.lock().unwrap());
+
+    // All three local runtimes failing on load still reach the 4th cloud fallback step.
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsToStart("a non è partito")),
+        ("b", Behaviour::FailsToStart("b non è partito")),
+        ("c", Behaviour::FailsOnFirstRequest("failed to load model")),
+        ("remote-openai", Behaviour::Serves("ultimo step cloud")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "ultimo step cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "remote-openai"]);
+
+    // A generic refused request (`Other`) does not trigger cloud fallback.
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: richiesta non valida")),
+        ("remote-openai", Behaviour::Serves("should not be called")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert!(said(&b).await.unwrap_err().to_string().contains("richiesta non valida"));
+    assert_eq!(starts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn save_profile_validates_fallback_profile_id_chains_and_references() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.save_profile(cloud_profile("cloud", "gpt-4o")).unwrap();
+
+    // Nonexistent target rejected.
+    let mut bad = auto_profile("qwen");
+    bad.params.fallback_profile_id = Some("missing-profile".into());
+    assert!(matches!(e.save_profile(bad), Err(Error::Invalid(_))));
+
+    // Self-reference rejected.
+    let mut self_ref = cloud_profile("cloud", "gpt-4o");
+    self_ref.params.fallback_profile_id = Some("cloud".into());
+    assert!(matches!(e.save_profile(self_ref), Err(Error::Invalid(_))));
+
+    // auto:* target rejected.
+    let mut auto_ref = auto_profile("qwen");
+    auto_ref.params.fallback_profile_id = Some("auto:agent".into());
+    assert!(matches!(e.save_profile(auto_ref), Err(Error::Invalid(_))));
+
+    // Valid one-hop fallback accepted.
+    let mut local_p = auto_profile("qwen");
+    local_p.params.fallback_profile_id = Some("cloud".into());
+    e.save_profile(local_p).unwrap();
+
+    // Two-hop chain (`hop2 -> auto-test -> cloud`) rejected.
+    let mut hop2 = auto_profile("qwen");
+    hop2.id = "hop2".into();
+    hop2.params.fallback_profile_id = Some("auto-test".into());
+    assert!(matches!(e.save_profile(hop2), Err(Error::Invalid(_))));
+
+    // Circular / reverse chain (`cloud -> auto-test` when `auto-test -> cloud` exists) rejected.
+    let mut circular = cloud_profile("cloud", "gpt-4o");
+    circular.params.fallback_profile_id = Some("auto-test".into());
+    assert!(matches!(e.save_profile(circular), Err(Error::Invalid(_))));
+}
+
+#[tokio::test]
+async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_end_to_end() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    // Register 3 local runtimes plus the remote-openai runtime echoing the exact requested model.
+    e.register_native_runtime("llama-embedded", Arc::new(Failing("HTTP 400: prompt exceeds the available context size".into())));
+    e.register_native_runtime("koboldcpp", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("kobold")])));
+    e.register_native_runtime("llamafile", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("llamafile")])));
+    e.register_native_runtime("remote-openai", Arc::new(ModelEchoBackend));
+    *e.0.models.write().unwrap() = vec![local("qwen3-4b-q4_k_m", 2.5)];
+
+    e.save_profile(cloud_profile("my-cloud", "gpt-4o-mini")).unwrap();
+    e.set_config("global", "routing.cloud_fallback_profile", json!("my-cloud")).unwrap();
+
+    // RoutePlan for `auto:agent` keeps all 3 local runtimes AND appends the cloud fallback as the 4th step.
+    let (_p, plan) = e.profile_routed("auto:agent").unwrap();
+    let plan = plan.unwrap();
+    assert_eq!(plan.steps.len(), 4, "{:?}", plan.steps);
+    let last = plan.steps.last().unwrap();
+    assert_eq!(
+        (last.runtime_id.as_str(), last.model.as_str(), last.remote, last.fallback_profile),
+        ("remote-openai", "gpt-4o-mini", true, true)
+    );
+
+    // Running an `auto:agent` session switches to `remote-openai` with exact model `gpt-4o-mini` and emits `aiw.runtime`.
+    let s = e.create_session("operator", None).unwrap();
+    let run = e.start_run(&s.id, "ciao".into()).await.unwrap();
+    wait_finished(&e, &run).await;
+    let events: Vec<serde_json::Value> = e
+        .run_events(&run)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == RUNTIME_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["runtime"], "llama-embedded");
+    assert_eq!(events[1]["runtime"], "remote-openai");
+    assert_eq!(events[1]["model"], "gpt-4o-mini");
+    assert!(events[1]["fallback"]["note"].as_str().unwrap().contains("ha superato la finestra di contesto"));
+    let answer = e.messages(&s.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
+    assert_eq!(answer, "model:gpt-4o-mini");
+
+    // When cloud fallback is cleared, zero remote steps appear in the plan.
+    e.set_config("global", "routing.cloud_fallback_profile", json!("")).unwrap();
+    let (_p, local_only_plan) = e.profile_routed("auto:agent").unwrap();
+    assert!(local_only_plan.unwrap().steps.iter().all(|s| !s.remote));
 }

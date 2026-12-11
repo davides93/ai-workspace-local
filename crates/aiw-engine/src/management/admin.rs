@@ -459,6 +459,7 @@ const ORDINARY: &[&str] = &[
     "mcp.sampling.max_calls",
     "mcp.sampling.max_tokens",
     "routing.bandit",
+    "routing.cloud_fallback_profile",
     "learning.reflect",
     "learning.profile",
     "memory.enabled",

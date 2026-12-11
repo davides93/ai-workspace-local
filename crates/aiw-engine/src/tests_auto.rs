@@ -104,3 +104,28 @@ async fn the_gateway_accepts_an_auto_model_name() {
     let (_backend, model) = e.gateway_backend("auto:chat").await.unwrap();
     assert_eq!(model, "qwen3-4b-q4_k_m");
 }
+
+#[tokio::test]
+async fn resolve_auto_profile_uses_cloud_fallback_when_no_local_model_fits() {
+    let (e, _d, _w) = engine(vec![]).await;
+    e.delete_profile("default").unwrap();
+    e.save_profile(InferenceProfile {
+        id: "cloud".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        params: InferenceParams { context: Some(128_000), ..Default::default() },
+    })
+    .unwrap();
+    // Still a conflict while routing.cloud_fallback_profile is empty.
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Agent), Err(Error::Conflict(_))));
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Vision), Err(Error::Conflict(_))));
+
+    // Configured cloud fallback resolves instead of returning Conflict.
+    e.set_config("global", "routing.cloud_fallback_profile", json!("cloud")).unwrap();
+    let agent_p = e.resolve_auto_profile(AdviserTask::Agent).unwrap();
+    assert_eq!((agent_p.id.as_str(), agent_p.runtime_id.as_str(), agent_p.model.as_str()), ("cloud", "remote-openai", "gpt-4o"));
+    let vision_p = e.resolve_auto_profile(AdviserTask::Vision).unwrap();
+    assert_eq!((vision_p.id.as_str(), vision_p.runtime_id.as_str(), vision_p.model.as_str()), ("cloud", "remote-openai", "gpt-4o"));
+}

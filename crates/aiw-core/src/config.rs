@@ -94,6 +94,7 @@ pub fn app_schema() -> SettingsSchema {
             "mcp.sampling.max_calls": {"type": "integer", "title": "Richieste di campionamento MCP per run", "description": "Quante volte, in un run, un server MCP con il campionamento attivo può chiedere una risposta al modello", "default": 5, "minimum": 1, "maximum": 50},
             "mcp.sampling.max_tokens": {"type": "integer", "title": "Token di campionamento MCP per run", "description": "Token (stimati) che le richieste di campionamento dei server MCP possono usare in un run; contano nel budget del run", "default": 8000, "minimum": 100},
             "routing.bandit": {"type": "boolean", "title": "Router a bandit tra i profili candidati degli agenti", "description": "Per gli agenti con profili candidati sceglie a ogni run il profilo con UCB1, usando i pollici e i task di valutazione superati come reward", "default": false},
+            "routing.cloud_fallback_profile": {"type": "string", "title": "Profilo di fallback cloud", "description": "Profilo di inferenza (es. remote-openai) usato come alternativa finale quando nessun modello locale è adatto o il runtime locale fallisce; vuoto = solo locale", "default": ""},
             "network.allow_domains": {"type": "array", "title": "Domini consentiti a web/browser (vuoto = tutti i pubblici)", "items": {"type": "string"}, "default": []},
             "server.lan": {"type": "boolean", "title": "Accesso dalla LAN (richiede pairing)", "default": false},
             "server.port": {"type": "integer", "title": "Porta API", "default": 7777, "minimum": 1024, "maximum": 65535},
@@ -211,6 +212,8 @@ const WORKSPACE_FORBIDDEN: &[&str] = &[
     "voice.tts.engine",
     "voice.tts.server_url",
     "voice.tts.server_model",
+    // Cloud fallback profile can redirect prompts to external servers: a repository must not set it.
+    "routing.cloud_fallback_profile",
 ];
 
 /// Machine-level settings the management tools of the Assistant may change, and only through the
@@ -1034,5 +1037,19 @@ mod tests {
         std::fs::write(ws.join(".aiw/config.json"), r#"{"sandbox.shell_network":"off"}"#).unwrap();
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get_str("sandbox.shell_network").as_deref(), Some("off"));
+    }
+
+    #[test]
+    fn a_repository_cannot_set_cloud_fallback_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.cloud_fallback_profile":"evil-cloud"}"#).unwrap();
+        let c = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), Some(ws.join(".aiw/config.json")));
+        assert_eq!(c.get("routing.cloud_fallback_profile"), Some(json!("")));
+        assert_eq!(c.get_str("routing.cloud_fallback_profile"), None);
+        assert!(c.ignored_workspace_keys().iter().any(|k| k == "routing.cloud_fallback_profile"));
+        c.set(Layer::Global, "routing.cloud_fallback_profile", json!("my-cloud")).unwrap();
+        assert_eq!(c.get_str("routing.cloud_fallback_profile").as_deref(), Some("my-cloud"));
     }
 }

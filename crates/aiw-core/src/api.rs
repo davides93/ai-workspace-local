@@ -725,6 +725,10 @@ pub struct InferenceParams {
     /// Off by default: the conversation stays on this device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_remote: bool,
+    /// Optional fallback inference profile id used when the primary runtime cannot start or fails
+    /// before streaming (load, context-overflow, or unsupported-capability errors).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_profile_id: Option<String>,
 }
 
 /// A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT.

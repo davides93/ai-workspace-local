@@ -142,6 +142,10 @@ pub enum FailureKind {
     Missing,
     /// The runtime cannot read the model (format, architecture).
     Format,
+    /// The request exceeded the model's context window.
+    ContextOverflow,
+    /// The model or runtime does not support a required capability (e.g. tools, vision).
+    UnsupportedCapability,
     /// Anything else (a refused request…): never a reason to change runtime.
     Other,
 }
@@ -174,6 +178,41 @@ impl FailureKind {
         ]) {
             Self::Format
         } else if has(&[
+            "context length",
+            "context size",
+            "context window",
+            "context_length_exceeded",
+            "maximum context",
+            "prompt is too long",
+            "prompt too long",
+            "prompt troppo lungo",
+            "exceeds the available context",
+            "exceeds context",
+            "too many tokens",
+            "token limit",
+            "n_ctx",
+        ]) {
+            Self::ContextOverflow
+        } else if has(&[
+            "does not support tools",
+            "tools are not supported",
+            "tool use is not supported",
+            "function calling is not supported",
+            "does not support function",
+            "does not support vision",
+            "does not support image",
+            "vision is not supported",
+            "image input is not supported",
+            "image input not supported",
+            "images are not supported",
+            "multimodal is not supported",
+            "unsupported capability",
+            "capability not supported",
+            "non supporta le immagini",
+            "non supporta gli strumenti",
+        ]) {
+            Self::UnsupportedCapability
+        } else if has(&[
             "impossibile avviare",
             "no such file",
             "non è stato trovato",
@@ -194,7 +233,12 @@ impl FailureKind {
 
     /// Whether the next candidate should be tried after this failure.
     pub fn is_load_error(self) -> bool {
-        !matches!(self, Self::Other)
+        matches!(self, Self::Start | Self::Health | Self::Memory | Self::Missing | Self::Format)
+    }
+
+    /// Whether this request-level failure can switch to an explicit fallback profile step.
+    pub fn allows_profile_fallback(self) -> bool {
+        matches!(self, Self::ContextOverflow | Self::UnsupportedCapability)
     }
 }
 
@@ -713,10 +757,22 @@ pub struct RouteStep {
     pub model: String,
     pub context: u32,
     pub remote: bool,
+    /// True when this step was appended from an explicit fallback profile (`fallback_profile_id`
+    /// or `routing.cloud_fallback_profile`), preserved outside the `MAX_FALLBACKS` local cap.
+    pub fallback_profile: bool,
 }
 
 impl RoutePlan {
     pub fn from_decision(decision: RouteDecision, model: &str, extra: Vec<RouteStep>) -> Option<Self> {
+        Self::from_decision_with_fallback(decision, model, extra, None)
+    }
+
+    pub fn from_decision_with_fallback(
+        decision: RouteDecision,
+        model: &str,
+        extra: Vec<RouteStep>,
+        fallback: Option<RouteStep>,
+    ) -> Option<Self> {
         let mut steps: Vec<RouteStep> = decision
             .candidates
             .iter()
@@ -726,10 +782,16 @@ impl RoutePlan {
                 model: if c.model.is_empty() { model.to_string() } else { c.model.clone() },
                 context: c.context,
                 remote: c.remote,
+                fallback_profile: false,
             })
             .collect();
         steps.extend(extra);
         steps.truncate(1 + MAX_FALLBACKS);
+        if let Some(fb) = fallback {
+            if !steps.iter().any(|s| s.runtime_id == fb.runtime_id && s.model == fb.model) {
+                steps.push(fb);
+            }
+        }
         (!steps.is_empty()).then_some(Self { decision, steps })
     }
 }
@@ -742,6 +804,8 @@ pub fn fallback_note(from: &str, kind: FailureKind, to: &str) -> String {
         FailureKind::Memory => "non ha abbastanza memoria",
         FailureKind::Missing => "non è disponibile",
         FailureKind::Format => "non legge questo modello",
+        FailureKind::ContextOverflow => "ha superato la finestra di contesto",
+        FailureKind::UnsupportedCapability => "non supporta questa funzionalità",
         FailureKind::Other => "non ha funzionato",
     };
     format!("{from} {what}: uso {to}")
@@ -792,9 +856,55 @@ impl crate::Engine {
         })
     }
 
-    /// Resolves a profile whose runtime is `auto`. Other profiles come back as they are, with no plan.
+    fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
+        let (runtime_name, remote) = match self.0.runtimes.manifest(&p.runtime_id) {
+            Ok(m) => (m.name, m.kind == "remote"),
+            Err(_) => (p.runtime_id.clone(), false),
+        };
+        RouteStep {
+            runtime_id: p.runtime_id.clone(),
+            runtime_name,
+            model: p.model.clone(),
+            context: p.params.context.filter(|c| *c > 0).unwrap_or(8192),
+            remote,
+            fallback_profile,
+        }
+    }
+
+    fn resolve_fallback_step(&self, profile: &InferenceProfile) -> Result<Option<RouteStep>> {
+        let explicit = profile.params.fallback_profile_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let target = if let Some(fb_id) = explicit {
+            if fb_id == profile.id || crate::adviser::parse_auto_profile(fb_id).is_some() {
+                None
+            } else {
+                self.0.store.get_doc::<InferenceProfile>("profile", fb_id)?.filter(|p| p.runtime_id != "auto")
+            }
+        } else if profile.runtime_id == "auto" {
+            self.cloud_fallback_profile()?.filter(|fb| fb.id != profile.id)
+        } else {
+            None
+        };
+        Ok(target.map(|fb| self.route_step_for_profile(&fb, true)))
+    }
+
+    /// Resolves a profile whose runtime is `auto`, or builds a fallback plan when an explicit
+    /// profile links to a `fallback_profile_id`. Other profiles come back as they are, with no plan.
     pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
+            if let Some(fb) = fallback_step {
+                let primary = self.route_step_for_profile(&p, false);
+                if primary.runtime_id != fb.runtime_id || primary.model != fb.model {
+                    let decision = RouteDecision {
+                        model: p.model.clone(),
+                        wanted_context: primary.context,
+                        candidates: vec![],
+                        excluded: vec![],
+                        notes: vec![],
+                    };
+                    return Ok((p, Some(RoutePlan { decision, steps: vec![primary, fb] })));
+                }
+            }
             return Ok((p, None));
         }
         if p.model.is_empty() {
@@ -816,10 +926,11 @@ impl crate::Engine {
                     model: local.clone(),
                     context: c.context,
                     remote: false,
+                    fallback_profile: false,
                 }));
             }
         }
-        let Some(plan) = RoutePlan::from_decision(decision.clone(), &p.model, extra) else {
+        let Some(plan) = RoutePlan::from_decision_with_fallback(decision.clone(), &p.model, extra, fallback_step) else {
             let why = decision.excluded.iter().take(4).map(|e| format!("{}: {}", e.runtime_name, e.reason)).collect::<Vec<_>>().join("; ");
             return Err(Error::Conflict(format!(
                 "Nessun runtime può eseguire «{}» su questo dispositivo{}",
@@ -931,20 +1042,24 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
     }
     let cursor = Arc::new(AtomicUsize::new(index));
     let plan = Arc::new(plan.clone());
-    let left = MAX_FALLBACKS.saturating_sub(index);
+    let left = plan.steps.len().saturating_sub(index + 1);
     let resolver: aiw_runtimes::FallbackResolver = {
         let (plan, env) = (plan.clone(), env.clone());
         Arc::new(move |attempt| {
             let (plan, env, cursor) = (plan.clone(), env.clone(), cursor.clone());
             Box::pin(async move {
                 let kind = FailureKind::classify(&attempt.error);
-                if !kind.is_load_error() {
-                    return None;
-                }
                 let current = cursor.load(Ordering::SeqCst);
                 let step = plan.steps.get(current)?;
-                env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), &attempt.error);
-                let (i, backend) = start_chain(&plan, current + 1, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
+                let next_from = if kind.is_load_error() {
+                    env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), &attempt.error);
+                    current + 1
+                } else if kind.allows_profile_fallback() {
+                    plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.fallback_profile).map(|(i, _)| i)?
+                } else {
+                    return None;
+                };
+                let (i, backend) = start_chain(&plan, next_from, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
                 cursor.store(i, Ordering::SeqCst);
                 Some(aiw_runtimes::Fallback { backend, model: plan.steps[i].model.clone(), prefix: None })
             })
@@ -969,7 +1084,8 @@ impl crate::Engine {
                 let (engine, step, adapters) = (engine.clone(), step.clone(), adapters.clone());
                 Box::pin(async move {
                     let model = (!step.model.is_empty()).then_some(step.model.as_str());
-                    engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), &adapters).await
+                    let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
+                    engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), step_adapters).await
                 })
             })
         };
