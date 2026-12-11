@@ -79,7 +79,7 @@ impl Engine {
     }
 
     fn role_model(&self, p: &RolePick) -> RoleModel {
-        let mut profile = defaults::profile(p.name.clone(), &p.runtime_id, &p.model, p.context);
+        let mut profile = defaults::profile(p.name.clone(), &p.runtime_id, &p.model, p.context, false);
         profile.id = format!("role:{}", p.model);
         profile.name = p.name.clone();
         let can_reason = self.can_reason(&profile);

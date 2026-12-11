@@ -9,6 +9,44 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+/// How automatic routing treats remote/cloud endpoints (`routing.mode`).
+/// Ordered from strictest (`LocalOnly`) to loosest (`HybridAuto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoutingMode {
+    #[default]
+    LocalOnly,
+    HybridAsk,
+    HybridAuto,
+}
+
+impl RoutingMode {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "hybrid_ask" => Self::HybridAsk,
+            "hybrid_auto" => Self::HybridAuto,
+            _ => Self::LocalOnly,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalOnly => "local_only",
+            Self::HybridAsk => "hybrid_ask",
+            Self::HybridAuto => "hybrid_auto",
+        }
+    }
+
+    /// Whether remote/cloud endpoints may be included as routing or escalation candidates.
+    pub fn allows_remote(self) -> bool {
+        !matches!(self, Self::LocalOnly)
+    }
+
+    /// Whether invoking a remote/cloud step requires explicit user confirmation first.
+    pub fn requires_confirmation(self) -> bool {
+        matches!(self, Self::HybridAsk)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     Global,
@@ -94,6 +132,7 @@ pub fn app_schema() -> SettingsSchema {
             "mcp.sampling.max_calls": {"type": "integer", "title": "Richieste di campionamento MCP per run", "description": "Quante volte, in un run, un server MCP con il campionamento attivo può chiedere una risposta al modello", "default": 5, "minimum": 1, "maximum": 50},
             "mcp.sampling.max_tokens": {"type": "integer", "title": "Token di campionamento MCP per run", "description": "Token (stimati) che le richieste di campionamento dei server MCP possono usare in un run; contano nel budget del run", "default": 8000, "minimum": 100},
             "routing.bandit": {"type": "boolean", "title": "Router a bandit tra i profili candidati degli agenti", "description": "Per gli agenti con profili candidati sceglie a ogni run il profilo con UCB1, usando i pollici e i task di valutazione superati come reward", "default": false},
+            "routing.mode": {"type": "string", "title": "Modalità di routing ibrido", "description": "local_only = solo modelli locali (nessun dato esce dal dispositivo); hybrid_ask = prova prima in locale e chiede conferma prima di inviare al cloud; hybrid_auto = prova prima in locale e scala al modello cloud configurato quando il locale non basta. Un repository può solo restringerla, mai aprirla", "enum": ["local_only", "hybrid_ask", "hybrid_auto"], "default": "local_only"},
             "network.allow_domains": {"type": "array", "title": "Domini consentiti a web/browser (vuoto = tutti i pubblici)", "items": {"type": "string"}, "default": []},
             "server.lan": {"type": "boolean", "title": "Accesso dalla LAN (richiede pairing)", "default": false},
             "server.port": {"type": "integer", "title": "Porta API", "default": 7777, "minimum": 1024, "maximum": 65535},
@@ -151,6 +190,8 @@ const WORKSPACE_TIGHTEN_ONLY: &[(&str, &[&str])] = &[
     ("sandbox.mode", &["read-only", "workspace-write", "off"]),
     // A repository may close the network of the shell, never open it.
     ("sandbox.shell_network", &["off", "on"]),
+    // A repository may restrict cloud escalation, never enable or loosen it.
+    ("routing.mode", &["local_only", "hybrid_ask", "hybrid_auto"]),
 ];
 
 /// Machine-level keys the workspace layer cannot set: network reach, the listener, where models
@@ -980,6 +1021,7 @@ mod tests {
         sorted.sort_unstable();
         let mut expected = vec![
             "policy.mode",
+            "routing.mode",
             "sandbox.mode",
             "sandbox.shell_network",
             "sandbox.shell_network_notice",
@@ -1040,5 +1082,39 @@ mod tests {
         std::fs::write(ws.join(".aiw/config.json"), r#"{"sandbox.shell_network":"off"}"#).unwrap();
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get_str("sandbox.shell_network").as_deref(), Some("off"));
+    }
+
+    #[test]
+    fn routing_mode_defaults_to_local_only_and_workspace_can_only_tighten() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+        let c = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), None);
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+        assert_eq!(RoutingMode::parse(&c.get_str("routing.mode").unwrap()), RoutingMode::LocalOnly);
+        assert!(c.set(Layer::Global, "routing.mode", json!("cloud_only")).is_err());
+
+        // A repository cannot enable cloud escalation when global is local_only.
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"hybrid_auto"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+        assert!(c.ignored_workspace_keys().contains(&"routing.mode".to_string()));
+
+        // When global is hybrid_auto, workspace can tighten to hybrid_ask or local_only.
+        c.set(Layer::Global, "routing.mode", json!("hybrid_auto")).unwrap();
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"hybrid_ask"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
+
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+
+        // When global is hybrid_ask, workspace cannot loosen to hybrid_auto.
+        c.set(Layer::Global, "routing.mode", json!("hybrid_ask")).unwrap();
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"hybrid_auto"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
+        assert!(c.ignored_workspace_keys().contains(&"routing.mode".to_string()));
     }
 }

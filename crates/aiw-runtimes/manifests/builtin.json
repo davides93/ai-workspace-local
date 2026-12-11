@@ -2462,6 +2462,47 @@
      "default": "",
      "secret": true
     },
+    "default_model": {
+     "type": "string",
+     "title": "Modello predefinito",
+     "description": "Modello remoto usato come fallback generico quando non è configurato un modello specifico per il task.",
+     "default": "",
+     "placeholder": "gpt-4o-mini"
+    },
+    "chat_model": {
+     "type": "string",
+     "title": "Modello per chat",
+     "description": "Modello remoto per il profilo auto:chat (vuoto = usa il modello predefinito).",
+     "default": "",
+     "placeholder": "gpt-4o-mini"
+    },
+    "agent_model": {
+     "type": "string",
+     "title": "Modello per agenti",
+     "description": "Modello remoto per il profilo auto:agent (vuoto = usa il modello predefinito).",
+     "default": "",
+     "placeholder": "gpt-4o"
+    },
+    "reasoning_model": {
+     "type": "string",
+     "title": "Modello per ragionamento",
+     "description": "Modello remoto per il profilo auto:reasoning (vuoto = usa il modello predefinito).",
+     "default": "",
+     "placeholder": "o3-mini"
+    },
+    "vision_model": {
+     "type": "string",
+     "title": "Modello per immagini (vision)",
+     "description": "Modello remoto per il profilo auto:vision (vuoto = usa il modello predefinito).",
+     "default": "",
+     "placeholder": "gpt-4o"
+    },
+    "privacy_notice": {
+     "type": "boolean",
+     "title": "Avviso sulla privacy per l'invio al cloud",
+     "description": "Indica che i prompt instradati verso questo endpoint remoto escono dal dispositivo.",
+     "default": true
+    },
     "timeout_s": {
      "type": "integer",
      "title": "Timeout (s)",

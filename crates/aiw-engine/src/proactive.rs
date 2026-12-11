@@ -975,7 +975,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
                 None,
             );
             picks.summarize.map(|p| {
-                let mut prof = defaults::profile(p.name.clone(), &p.runtime_id, &p.model, p.context.min(8192));
+                let mut prof = defaults::profile(p.name.clone(), &p.runtime_id, &p.model, p.context.min(8192), false);
                 prof.id = format!("role:{}", p.model);
                 prof
             })
@@ -1002,7 +1002,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
             Err(e) => e,
         };
         if let Some(peer) = self.peer_planner() {
-            let mut profile = defaults::profile(format!("peer:{}", peer.name), "aiw-peer", &peer.model, 8192);
+            let mut profile = defaults::profile(format!("peer:{}", peer.name), "aiw-peer", &peer.model, 8192, false);
             profile.id = format!("role:{}", peer.model);
             profile.params.max_tokens = Some(120);
             profile.params.temperature = Some(0.0);
