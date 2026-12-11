@@ -33,6 +33,7 @@ fn populate(dirs: &DataDirs, marker: &str) {
         worktree: None,
         channel: None,
         profile: None,
+        ..Default::default()
     })
     .unwrap();
     drop(s);

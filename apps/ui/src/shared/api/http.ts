@@ -12,6 +12,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
   CommandAnalysis, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  SessionListQuery, SessionPatch, RouteMessageRequest, RouteMessageResult, SplitSessionRequest, SplitSessionResult,
 } from "./types";
 
 export class ApiError extends Error {
@@ -152,10 +153,26 @@ export class HttpTransport implements Transport {
   saveTeam = (t: TeamDef) => this.req<TeamDef>("PUT", `/teams/${enc(t.id)}`, t);
   deleteTeam = (id: string) => this.req<void>("DELETE", `/teams/${enc(id)}`);
 
-  sessions = () => this.req<Session[]>("GET", "/sessions");
+  sessions = (query?: SessionListQuery) =>
+    this.req<Session[]>(
+      "GET",
+      `/sessions${queryString({
+        archived: query?.archived,
+        q: query?.q?.trim() || undefined,
+        include_internal: query?.include_internal ? "true" : undefined,
+      })}`,
+    );
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
   createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
+  patchSession = (id: string, patch: SessionPatch) =>
+    this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
+      ...patch,
+      ...(patch.profile !== undefined ? { profile: patch.profile ?? "" } : {}),
+    });
+  routeMessage = (req: RouteMessageRequest) => this.req<RouteMessageResult>("POST", "/sessions/route", req);
+  splitSession = (id: string, body?: SplitSessionRequest) =>
+    this.req<SplitSessionResult>("POST", `/sessions/${enc(id)}/split`, body ?? {});
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
   mesh = () => this.req<MeshState>("GET", "/mesh");

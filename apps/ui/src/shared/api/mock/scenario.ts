@@ -43,7 +43,7 @@ export function applyMockScenario(name: MockScenario): void {
     taskScenario.empty = true;
   }
   if (name === "long-chat") {
-    sessions.unshift({ id: LONG_CHAT_ID, title: "Domande di programmazione (lunga)", agent_id: "coder", created_at: now(), updated_at: now(), last_status: "succeeded" });
+    sessions.unshift({ id: LONG_CHAT_ID, title: "Domande di programmazione (lunga)", agent_id: "coder", created_at: now(), updated_at: now(), last_status: "succeeded", topic_id: "development", topic_label: "Sviluppo" });
     sessionMessages[LONG_CHAT_ID] = longChatMessages();
   }
   if (name === "mail") {

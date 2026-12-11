@@ -61,8 +61,8 @@ function RenameForm({ session, onDone }: { session: Session; onDone: () => void 
   );
 }
 
-/** One session of the list: open it, rename it (inline) or delete it (the parent asks to confirm). */
-export function SessionItem({ session, agentName, active, renaming, reflecting, onSelect, onRename, onRenamed, onReflect, onDelete }: {
+/** One session of the list: open it, pin/archive, rename (inline) or delete (the parent asks to confirm). */
+export function SessionItem({ session, agentName, active, renaming, reflecting, onSelect, onPin, onArchive, onRename, onRenamed, onReflect, onDelete }: {
   session: Session;
   agentName: string;
   active: boolean;
@@ -70,6 +70,8 @@ export function SessionItem({ session, agentName, active, renaming, reflecting, 
   /** The agent is writing a lesson on this conversation. */
   reflecting: boolean;
   onSelect: () => void;
+  onPin?: () => void;
+  onArchive?: () => void;
   onRename: () => void;
   onRenamed: () => void;
   onReflect: () => void;
@@ -77,14 +79,20 @@ export function SessionItem({ session, agentName, active, renaming, reflecting, 
 }) {
   const titleId = useId();
   const status = session.last_status ? RUN_STATUS_LABEL[session.last_status] ?? session.last_status : tr("chat.nessun_run");
+  const isPinned = !!session.pinned_at;
+  const isArchived = !!session.archived_at;
   return (
-    <li className={cx("ws-session", active && "is-active")}>
+    <li className={cx("ws-session", active && "is-active", isPinned && "is-pinned")}>
       {renaming ? (
         <RenameForm session={session} onDone={onRenamed} />
       ) : (
         <>
           <button type="button" className="ws-session-main" aria-current={active ? "true" : undefined} onClick={onSelect}>
-            <span className="ws-session-title" id={titleId}>{session.title}</span>
+            <span className="ws-session-title-row">
+              <span className="ws-session-title" id={titleId}>{session.title}</span>
+              {session.last_status === "running" && <span className="ws-run-spinner" aria-hidden="true" />}
+            </span>
+            {session.summary && <span className="ws-session-summary">{session.summary}</span>}
             <span className="ws-session-meta">
               <Led tone={ledTone(session)} small />
               <span className="sr-only">{status}. </span>
@@ -99,6 +107,26 @@ export function SessionItem({ session, agentName, active, renaming, reflecting, 
           </button>
           <div className="ws-session-actions">
             {/* The title names the session; the buttons are described by it (their own names stay short). */}
+            {onPin && (
+              <IconButton
+                aria-label={isPinned ? t("chat.rimuovi_dagli_elementi_fissati") : t("chat.fissa_la_sessione")}
+                aria-describedby={titleId}
+                aria-pressed={isPinned}
+                icon="pin"
+                size={15}
+                className={isPinned ? "is-on" : undefined}
+                onClick={onPin}
+              />
+            )}
+            {onArchive && (
+              <IconButton
+                aria-label={isArchived ? t("chat.ripristina_dall_archivio") : t("chat.archivia_la_sessione")}
+                aria-describedby={titleId}
+                icon="archive"
+                size={15}
+                onClick={onArchive}
+              />
+            )}
             <IconButton aria-label={t("chat.rinomina_la_sessione")} aria-describedby={titleId} icon="edit" size={15} onClick={onRename} />
             <IconButton
               aria-label={t("chat.rifletti_su_questa_conversazione")} aria-describedby={titleId} icon="sparkle" size={15} disabled={reflecting || session.last_status === "running"}

@@ -806,6 +806,64 @@ export interface Session {
   channel?: ChannelKind | "shared";
   /** Inference profile chosen for this conversation only (the model switched from the chat); absent: the agent's own. */
   profile?: string;
+  /** Thread kind: `user` (default, shown in inbox) or `internal` (proactive/background, excluded from sidebar & routing). */
+  kind?: "user" | "internal";
+  /** Topic cluster identifier (e.g. `suppliers-quotes`, `documents-files`). */
+  topic_id?: string;
+  /** Human-readable topic cluster label shown in the sidebar. */
+  topic_label?: string;
+  /** Compact rolling summary of the thread. */
+  summary?: string;
+  /** Parent session id when forked in parallel or split via "Move to new thread". */
+  parent_session_id?: string;
+  /** RFC3339 timestamp when pinned to top of the inbox. */
+  pinned_at?: string;
+  /** RFC3339 timestamp when archived out of the active inbox. */
+  archived_at?: string;
+}
+
+export interface SessionListQuery {
+  archived?: "true" | "all";
+  q?: string;
+  include_internal?: boolean;
+}
+
+export interface SessionPatch {
+  title?: string;
+  profile?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  topic_id?: string | null;
+  topic_label?: string | null;
+  summary?: string | null;
+}
+
+export interface RouteMessageRequest {
+  input: string;
+  current_session_id?: string;
+  agent_id?: string;
+  thinking?: ThinkingMode;
+  attachments?: AttachmentUpload[];
+}
+
+export interface RouteMessageResult {
+  session: Session;
+  run_id: string;
+  user_message_id?: string;
+  created: boolean;
+  switched: boolean;
+  score: number;
+  reason: string;
+}
+
+export interface SplitSessionRequest {
+  message_id?: string;
+  input?: string;
+}
+
+export interface SplitSessionResult {
+  session: Session;
+  run_id?: string;
 }
 
 export interface WorktreeInfo {

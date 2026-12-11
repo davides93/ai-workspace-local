@@ -15,6 +15,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
   DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
+  SessionListQuery, SessionPatch, RouteMessageRequest, RouteMessageResult, SplitSessionRequest, SplitSessionResult,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -560,7 +561,36 @@ export class MockTransport implements Transport {
     if (i >= 0) agents.splice(i, 1);
   }
 
-  async sessions() { return structuredClone(sessions); }
+  async sessions(query?: SessionListQuery) {
+    const q = query?.q?.trim().toLowerCase() ?? "";
+    let list = sessions.filter((s) => {
+      if (!query?.include_internal && s.kind === "internal") return false;
+      if (query?.archived === "true") {
+        if (!s.archived_at) return false;
+      } else if (query?.archived !== "all") {
+        if (s.archived_at) return false;
+      }
+      if (q) {
+        const hay = [
+          s.title,
+          s.summary ?? "",
+          s.topic_label ?? "",
+          s.agent_id,
+          ...(sessionMessages[s.id] ?? []).map((m) => m.content),
+        ].join(" ").toLowerCase();
+        if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
+      }
+      return true;
+    });
+    list = [...list].sort((a, b) => {
+      const pa = a.pinned_at ? 1 : 0;
+      const pb = b.pinned_at ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      if (a.pinned_at && b.pinned_at && a.pinned_at !== b.pinned_at) return b.pinned_at.localeCompare(a.pinned_at);
+      return b.updated_at.localeCompare(a.updated_at);
+    });
+    return structuredClone(list);
+  }
   async getSession(id: string) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new Error("Sessione non trovata");
@@ -574,6 +604,172 @@ export class MockTransport implements Transport {
     s.title = t;
     s.updated_at = now();
     return structuredClone(s);
+  }
+  async patchSession(id: string, patch: SessionPatch) {
+    const s = sessions.find((x) => x.id === id);
+    if (!s) throw new ApiError(404, `sessione ${id} non trovata`);
+    if (patch.title !== undefined) {
+      const t = patch.title.trim();
+      if (!t) throw new ApiError(400, "Il titolo non può essere vuoto");
+      s.title = t;
+    }
+    if (patch.profile !== undefined) {
+      if (patch.profile === null || patch.profile === "") delete s.profile;
+      else s.profile = patch.profile;
+    }
+    if (patch.pinned !== undefined) {
+      if (patch.pinned) s.pinned_at = now();
+      else delete s.pinned_at;
+    }
+    if (patch.archived !== undefined) {
+      if (patch.archived) s.archived_at = now();
+      else delete s.archived_at;
+    }
+    if (patch.topic_id !== undefined) {
+      if (patch.topic_id) s.topic_id = patch.topic_id;
+      else delete s.topic_id;
+    }
+    if (patch.topic_label !== undefined) {
+      if (patch.topic_label) s.topic_label = patch.topic_label;
+      else delete s.topic_label;
+    }
+    if (patch.summary !== undefined) {
+      if (patch.summary) s.summary = patch.summary;
+      else delete s.summary;
+    }
+    s.updated_at = now();
+    return structuredClone(s);
+  }
+  private inferMockTopic(text: string): { id: string; label: string } {
+    const lower = text.toLowerCase();
+    if (/(fornitor|preventiv|offert|fattur|prezz|supplier|quote|invoice)/.test(lower)) return { id: "suppliers-quotes", label: "Fornitori & Preventivi" };
+    if (/(pdf|download|cartell|document|file|archivi|rinomin|riordin)/.test(lower)) return { id: "documents-files", label: "Documenti & File" };
+    if (/(bug|test|parser|gguf|rust|cargo|codice|commit|git|fix|build|typescript)/.test(lower)) return { id: "development", label: "Sviluppo" };
+    if (/(riunion|sala|calendari|appuntament|prenot|meeting|calendar)/.test(lower)) return { id: "calendar-meetings", label: "Calendario & Riunioni" };
+    if (/(mail|email|posta|bozz|messagg|rispond)/.test(lower)) return { id: "mail-messages", label: "Posta & Messaggi" };
+    return { id: "general", label: "Generale" };
+  }
+  private mockScore(prompt: string, s: Session): number {
+    const toks = (str: string) => new Set((str.toLowerCase().match(/[a-z0-9àèéìòù]{3,}/g) ?? []).filter((w) => !["per", "con", "che", "una", "del", "della", "dei", "the", "and", "for"].includes(w)));
+    const a = toks(prompt);
+    const b = toks([s.title, s.summary ?? "", s.topic_label ?? "", ...(sessionMessages[s.id] ?? []).slice(-4).map((m) => m.content)].join(" "));
+    if (a.size === 0 || b.size === 0) return 0;
+    let inter = 0;
+    for (const w of a) if (b.has(w)) inter++;
+    return inter / Math.sqrt(a.size * b.size);
+  }
+  async routeMessage(req: RouteMessageRequest): Promise<RouteMessageResult> {
+    const input = req.input.trim();
+    const attachments = req.attachments ?? [];
+    if (!input && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
+    const inferred = this.inferMockTopic(input);
+    const candidates = sessions.filter((s) => s.kind !== "internal" && !s.archived_at);
+    const currentEmptyIdle = req.current_session_id
+      ? candidates.find((s) => {
+          if (s.id !== req.current_session_id) return false;
+          const busy = this.activeRuns.has(s.id) || this.assistantRuns.has(s.id) || s.last_status === "running";
+          return !busy && (sessionMessages[s.id]?.length ?? 0) === 0;
+        })
+      : undefined;
+    let best: { s: Session; score: number } | null = null;
+    if (!currentEmptyIdle) {
+      for (const s of candidates) {
+        let score = this.mockScore(input, s);
+        if (inferred.id !== "general" && s.topic_id === inferred.id) score = Math.min(1, score + 0.25);
+        if (!best || score > best.score) best = { s, score };
+      }
+    }
+    const agentId = req.agent_id || (agents.some((a) => a.id === "assistant") ? "assistant" : agents[0]?.id ?? "operator");
+    let target: Session;
+    let created = false;
+    let reason = "new_topic";
+    let score = best?.score ?? 0;
+    if (currentEmptyIdle) {
+      target = currentEmptyIdle;
+      if (!target.topic_id) {
+        target.topic_id = inferred.id;
+        target.topic_label = inferred.label;
+      }
+      reason = "current_empty";
+      score = 0;
+    } else if (best && best.score >= 0.16) {
+      const busy = this.activeRuns.has(best.s.id) || this.assistantRuns.has(best.s.id) || best.s.last_status === "running";
+      if (busy) {
+        target = {
+          id: nid("ses"),
+          title: (input || attachments[0]?.name || "Nuova sessione").slice(0, 48),
+          agent_id: best.s.agent_id,
+          created_at: now(),
+          updated_at: now(),
+          kind: "user",
+          topic_id: best.s.topic_id ?? inferred.id,
+          topic_label: best.s.topic_label ?? inferred.label,
+          parent_session_id: best.s.id,
+        };
+        sessions.unshift(target);
+        created = true;
+        reason = "parallel_busy";
+      } else {
+        target = best.s;
+        reason = "matched_topic";
+      }
+    } else {
+      target = {
+        id: nid("ses"),
+        title: (input || attachments[0]?.name || "Nuova sessione").slice(0, 48),
+        agent_id: agentId,
+        created_at: now(),
+        updated_at: now(),
+        kind: "user",
+        topic_id: inferred.id,
+        topic_label: inferred.label,
+      };
+      sessions.unshift(target);
+      created = true;
+      reason = candidates.length === 0 ? "first_thread" : "new_topic";
+      score = 0;
+    }
+    const { run_id } = await this.startRun(target.id, req.input, undefined, req.thinking, attachments);
+    const msgs = sessionMessages[target.id] ?? [];
+    const userMsg = [...msgs].reverse().find((m) => m.role === "user");
+    return {
+      session: structuredClone(target),
+      run_id,
+      user_message_id: userMsg?.id,
+      created,
+      switched: req.current_session_id !== target.id,
+      score,
+      reason,
+    };
+  }
+  async splitSession(id: string, body?: SplitSessionRequest): Promise<SplitSessionResult> {
+    const src = sessions.find((x) => x.id === id);
+    if (!src) throw new ApiError(404, `sessione ${id} non trovata`);
+    const msgs = sessionMessages[id] ?? [];
+    let idx = body?.message_id ? msgs.findIndex((m) => m.id === body.message_id) : -1;
+    if (idx < 0) {
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].role === "user") { idx = i; break; }
+      }
+    }
+    const text = (body?.input?.trim() || (idx >= 0 ? msgs[idx].content : "")).trim();
+    if (!text) throw new ApiError(400, "nessun messaggio da spostare");
+    if (idx >= 0) sessionMessages[id] = msgs.slice(0, idx);
+    const inferred = this.inferMockTopic(text);
+    const next: Session = {
+      id: nid("ses"),
+      title: text.slice(0, 48),
+      agent_id: src.agent_id,
+      created_at: now(),
+      updated_at: now(),
+      kind: "user",
+      topic_id: inferred.id,
+      topic_label: inferred.label,
+      parent_session_id: src.id,
+    };
+    sessions.unshift(next);
+    const { run_id } = await this.startRun(next.id, text);
+    return { session: structuredClone(next), run_id };
   }
   async setSessionProfile(id: string, profile: string | null) {
     const s = sessions.find((x) => x.id === id);
@@ -909,9 +1105,11 @@ export class MockTransport implements Transport {
 
   /** The run of the Assistente that is going on in a session (`assistant.ts`): a conversation opened again re-attaches to it, like the live one. */
   private assistantRuns = new Map<string, string>();
+  private activeRuns = new Map<string, string>();
   async activeRun(sessionId?: string) {
     if (sessionId !== undefined && !sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
-    return (sessionId !== undefined ? this.assistantRuns.get(sessionId) : undefined) ?? null;
+    if (sessionId === undefined) return null;
+    return this.assistantRuns.get(sessionId) ?? this.activeRuns.get(sessionId) ?? null;
   }
   /** The screenshots the demo emitted for the session's runs, in the order they were taken. */
   async sessionImages(sessionId: string): Promise<SessionImage[]> {
@@ -1126,6 +1324,11 @@ export class MockTransport implements Transport {
     const list = this.runLog.get(runId) ?? [];
     list.push(ev);
     this.runLog.set(runId, list);
+    if (e.type === "RUN_FINISHED" || e.type === "RUN_ERROR") {
+      for (const [sid, rid] of this.activeRuns) {
+        if (rid === runId) this.activeRuns.delete(sid);
+      }
+    }
     this.runListeners.get(runId)?.forEach((fn) => fn(ev));
   }
 
@@ -1170,7 +1373,12 @@ export class MockTransport implements Transport {
     const msgs = sessionMessages[sessionId] ?? (sessionMessages[sessionId] = []);
     msgs.push({ id: nid("m"), role: "user", content: input, name: kind, ...(stored.length > 0 ? { attachments: stored } : {}), created_at: now() });
     const s = sessions.find((x) => x.id === sessionId);
-    if (s && s.title === "Nuova sessione" && !kind) s.title = (input.trim() || stored[0]?.name || "Sessione").slice(0, 48);
+    if (s) {
+      if (s.title === "Nuova sessione" && !kind) s.title = (input.trim() || stored[0]?.name || "Sessione").slice(0, 48);
+      s.last_status = "running";
+      s.updated_at = now();
+    }
+    this.activeRuns.set(sessionId, runId);
     if (kind === "a2ui.action") void this.actionReply(runId, sessionId, input);
     else if (stored.length > 0) void this.attachmentsReply(runId, sessionId, stored);
     else void this.scriptedRun(runId, sessionId, input);
@@ -1425,10 +1633,13 @@ export class MockTransport implements Transport {
 
   private finish(sessionId: string, final: string) {
     (sessionMessages[sessionId] ??= []).push({ id: nid("m"), role: "assistant", content: final, created_at: now() });
+    this.activeRuns.delete(sessionId);
     const s = sessions.find((x) => x.id === sessionId);
     if (s) {
       s.updated_at = now();
       s.last_status = "succeeded";
+      const clean = final.replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+      if (clean) s.summary = clean.length > 96 ? `${clean.slice(0, 95)}…` : clean;
     }
   }
 

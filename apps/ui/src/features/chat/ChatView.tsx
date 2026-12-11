@@ -30,7 +30,9 @@ import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
-import { useCreateSession, useSessions, useSetSessionProfile } from "./api";
+import { errorMessage } from "../../shared/lib/errors";
+import { toUploads } from "./model/pending";
+import { useCreateSession, usePatchSession, useRouteMessage, useSessions, useSetSessionProfile, useSplitSession } from "./api";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
@@ -46,6 +48,7 @@ import { ConversationOptions } from "./components/ConversationOptions";
 import { SessionList, type NewSessionInput } from "./components/SessionList";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
+import { byRecent } from "./model/sessions";
 import { forgetThinkingChoice } from "./model/thinkingChoice";
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
@@ -69,12 +72,22 @@ const BrowserPanel = lazy(() => import("../browser/BrowserPanel").then((m) => ({
  * the details of the setup are fewer, the first-run panel and the downloads live here, and nothing leads to a hidden section.
  */
 export function ChatView() {
-  const sessions = useSessions();
+  const [archived, setArchived] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const sessionQuery = useMemo(
+    () => (archived || searchQuery.trim() ? { archived: archived ? ("true" as const) : undefined, q: searchQuery.trim() || undefined } : undefined),
+    [archived, searchQuery],
+  );
+  const sessions = useSessions(sessionQuery);
+  const activeSessions = useSessions();
   const agents = useAgents();
   const teams = useTeams();
   const profiles = useProfiles();
   const config = useConfig();
   const createSession = useCreateSession();
+  const patchSession = usePatchSession();
+  const routeMessage = useRouteMessage();
+  const splitSession = useSplitSession();
   const setSessionProfile = useSetSessionProfile();
   // Mobile and Mac App Store: bring back the agent's native browser after the user closes it.
   const api = useApi();
@@ -87,7 +100,7 @@ export function ChatView() {
   // The open session lives in the URL (#/chat/:sessionId): back/forward, links and view switches keep it.
   const urlId = useParams().sessionId ?? null;
   const list = sessions.data;
-  const active = list?.find((s) => s.id === urlId) ?? null;
+  const active = list?.find((s) => s.id === urlId) ?? activeSessions.data?.find((s) => s.id === urlId) ?? null;
   const openId = active?.id ?? null;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
@@ -107,11 +120,13 @@ export function ChatView() {
 
   // No session in the URL (or a stale one): open the last used one, else the most recent.
   useEffect(() => {
-    if (!list || list.length === 0) return;
-    if (urlId && list.some((s) => s.id === urlId)) return;
-    const target = list.find((s) => s.id === lastChatSession()) ?? list[0];
+    if (archived || searchQuery.trim()) return;
+    const base = activeSessions.data;
+    if (!base || base.length === 0) return;
+    if (urlId && (base.some((s) => s.id === urlId) || list?.some((s) => s.id === urlId))) return;
+    const target = base.find((s) => s.id === lastChatSession()) ?? [...base].sort(byRecent)[0];
     navigate(chatPath(target.id), { replace: true });
-  }, [list, urlId]);
+  }, [activeSessions.data, list, urlId, archived, searchQuery]);
   useEffect(() => {
     if (openId) rememberChatSession(openId);
   }, [openId]);
@@ -154,6 +169,7 @@ export function ChatView() {
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [routingBanner, setRoutingBanner] = useState<{ sessionId: string; title: string; messageId?: string; reason?: string } | null>(null);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -241,7 +257,59 @@ export function ChatView() {
   const send = () => {
     const text = input.trim();
     const files = attachments.files;
-    if ((!text && files.length === 0) || !openId || conv.running) return;
+    if (!text && files.length === 0) return;
+
+    // Single-stream autonomous inbox (simple mode, or when no session is open yet):
+    // always enabled even while a run is active, routing to the best idle thread or spawning a parallel one.
+    if (simple || !openId) {
+      setInput("");
+      attachments.clear();
+      log.current?.scrollToBottom();
+      void (async () => {
+        let uploads: Awaited<ReturnType<typeof toUploads>> = [];
+        if (files.length > 0) {
+          try {
+            uploads = await toUploads(files);
+          } catch (e) {
+            setInput(text);
+            attachments.restore(files);
+            return void toast(tr("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
+          }
+        }
+        try {
+          const res = await routeMessage.mutateAsync({
+            input: text,
+            current_session_id: openId ?? undefined,
+            agent_id: defaultAgent || undefined,
+            thinking: reasons ? thinking : undefined,
+            ...(uploads.length > 0 ? { attachments: uploads } : {}),
+          });
+          if (res.switched || res.created) {
+            setRoutingBanner({
+              sessionId: res.session.id,
+              title: res.session.title,
+              messageId: res.user_message_id,
+              reason: res.reason,
+            });
+          } else {
+            setRoutingBanner(null);
+          }
+          if (res.session.id !== openId) {
+            navigate(chatPath(res.session.id));
+          } else {
+            conv.attachRouted(res.run_id, res.session.id, text, files, uploads);
+          }
+        } catch (e) {
+          setInput(text);
+          attachments.restore(files);
+          toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+        }
+      })();
+      return;
+    }
+
+    // Developer mode: direct explicit targeting of the open session.
+    if (conv.running) return;
     setInput("");
     attachments.clear();
     log.current?.scrollToBottom();
@@ -250,6 +318,38 @@ export function ChatView() {
       setInput(text);
       attachments.restore(files);
     }, files);
+  };
+
+  const splitRouted = () => {
+    if (!routingBanner || splitSession.isPending) return;
+    const { sessionId, messageId } = routingBanner;
+    splitSession.mutate(
+      { id: sessionId, body: { message_id: messageId } },
+      {
+        onSuccess: (res) => {
+          setRoutingBanner(null);
+          navigate(chatPath(res.session.id));
+        },
+      },
+    );
+  };
+
+  const togglePin = (s: Session) => {
+    patchSession.mutate({ id: s.id, patch: { pinned: !s.pinned_at } });
+  };
+  const toggleArchive = (s: Session) => {
+    const nextArchived = !s.archived_at;
+    patchSession.mutate(
+      { id: s.id, patch: { archived: nextArchived } },
+      {
+        onSuccess: () => {
+          if (nextArchived && s.id === openId && !archived) {
+            rememberChatSession(null);
+            navigate("/chat", { replace: true });
+          }
+        },
+      },
+    );
   };
 
   const create = (input: NewSessionInput) =>
@@ -272,7 +372,9 @@ export function ChatView() {
   const sessionList = (onClose?: () => void) => (
     <SessionList
       sessions={sessions} agents={agents.data ?? []} teams={teams.data ?? []} defaultAgent={defaultAgent} simple={simple} activeId={openId}
-      creating={createSession.isPending} onCreate={create} onDeleted={onDeleted} onClose={onClose}
+      creating={createSession.isPending} archived={archived} onToggleArchived={() => setArchived((a) => !a)}
+      searchQuery={searchQuery} onSearchChange={setSearchQuery} onPin={togglePin} onArchive={toggleArchive}
+      onCreate={create} onDeleted={onDeleted} onClose={onClose}
       onSelect={(id) => {
         navigate(chatPath(id));
         setShowSessions(false);
@@ -280,7 +382,7 @@ export function ChatView() {
     />
   );
 
-  const noSessions = !!list && list.length === 0;
+  const noSessions = !archived && !searchQuery.trim() && !!activeSessions.data && activeSessions.data.length === 0;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
   const logState = listFailed
@@ -334,6 +436,7 @@ export function ChatView() {
           <ConversationLog
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
+            routingBanner={routingBanner && routingBanner.sessionId === openId ? { ...routingBanner, splitting: splitSession.isPending, onSplit: splitRouted } : null}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
             empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
           />
@@ -365,11 +468,21 @@ export function ChatView() {
         )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
-          value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running} disabled={!openId || logState.status !== "ready"}
+          value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running}
+          allowSendWhileRunning={simple}
+          disabled={simple ? (routeMessage.isPending || (noSessions && !(models.data && models.data.length > 0))) : (!openId || logState.status !== "ready")}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
-          placeholder={!openId ? tr("chat.crea_una_sessione_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
+          placeholder={
+            simple
+              ? tr("chat.chiedi_qualsiasi_cosa_auto_routing")
+              : !openId
+                ? tr("chat.crea_una_sessione_per_iniziare")
+                : logState.status === "loading"
+                  ? tr("chat.carico_la_conversazione")
+                  : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })
+          }
         />
         {promptPicker && mcpPrompts.data && (
           <McpPromptPicker
