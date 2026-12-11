@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, Session } from "../../../shared/api/types";
+import { useOpenProposalCount } from "../../inbox/api";
+import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -56,6 +58,10 @@ export function ChatHeader({ session, agent, profile, role, running, simple = fa
 }) {
   const mode = modeInfo(agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
+  const openProposals = useOpenProposalCount();
+  const menuLabel = openProposals > 0
+    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
+    : t("shell.menu");
   return (
     <header className="ws-head">
       <div className="ws-head-top">
@@ -76,7 +82,12 @@ export function ChatHeader({ session, agent, profile, role, running, simple = fa
         )}
         {onOpenBrowser && <IconButton aria-label={t("chat.browser_dell_agente")} title={t("chat.apri_il_browser_dell_agente")} icon="globe" onClick={onOpenBrowser} />}
         {!simple && <IconButton aria-label={t("chat.pannello_del_run")} aria-pressed={inspectorOpen} icon="panel" onClick={onToggleInspector} className={inspectorOpen ? "is-on" : undefined} />}
-        {onOpenMenu && <IconButton aria-label={t("shell.menu")} icon="more" aria-haspopup="dialog" className="ws-menu-btn" onClick={onOpenMenu} />}
+        {onOpenMenu && (
+          <button type="button" className="icon-btn ws-menu-btn" aria-label={menuLabel} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
+            <Icon name="more" size={18} />
+            <InboxBadge />
+          </button>
+        )}
       </div>
       {session && agent && (
         <ul className="ws-head-meta" aria-label={t("chat.come_lavora_questa_sessione")}>

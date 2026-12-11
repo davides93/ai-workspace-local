@@ -37,4 +37,5 @@ export const proposals: Proposal[] = [
 export const proactiveState = {
   level: "propose" as ProactiveStatus["level"],
   lastTick: undefined as TickResult | undefined,
+  killed: false,
 };
