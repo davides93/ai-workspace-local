@@ -25,6 +25,7 @@ export function useSetConfig() {
       qc.setQueryData(qk.config(), view);
       // The voice settings (language, engine, model) change what the chat's microphone uses.
       if (v.key.startsWith("voice.")) void qc.invalidateQueries({ queryKey: qk.voice() });
+      if (v.key.startsWith("proactive.")) void qc.invalidateQueries({ queryKey: qk.proactive() });
       toast(v.value === null ? t("settings.ripristinato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }) : t("settings.salvato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }));
     },
   });

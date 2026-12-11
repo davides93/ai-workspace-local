@@ -390,3 +390,82 @@ test.describe("update notice", () => {
     await expect(notice).toBeFocused();
   });
 });
+
+test.describe("proactive assistant in simple chat", () => {
+  test("shows the ambient strip and rail badge, opens the slide-over drawer, and keeps every link inside /chat", async ({ page }) => {
+    await openApp(page, "/chat/ses_pdf");
+    const rail = page.getByRole("navigation", { name: "Sezioni" });
+    await expect(rail.getByLabel("2 proposte in attesa", { exact: true })).toHaveText("2");
+
+    const strip = page.getByRole("region", { name: "Aggiornamenti dall'assistente" });
+    await expect(strip).toBeVisible();
+    await expect(strip).toContainText("Riepilogo del mattino pronto");
+    await expect(strip).toContainText("2 proposte in attesa");
+
+    await strip.getByRole("button", { name: "Rivedi" }).click();
+    const drawer = page.getByRole("dialog", { name: "Dal tuo assistente" });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Controlla adesso" })).toBeVisible();
+    await expect(drawer.getByText("Il riepilogo di oggi")).toBeVisible();
+    await expect(drawer.getByText("Riordinare le fatture in Scaricati")).toBeVisible();
+    expect(linksOutsideChat(await appLinks(page)), "drawer").toEqual([]);
+
+    // Trigger manual check and dismiss the briefing without leaving /chat.
+    await drawer.getByRole("button", { name: "Controlla adesso" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Niente di nuovo" })).toBeVisible();
+    await drawer.getByRole("button", { name: "Fatto" }).click();
+    await expect(drawer.getByText("Il riepilogo di oggi")).toBeHidden();
+
+    // Edit and approve one proposal, dismiss the other: the strip disappears when calm.
+    const firstCard = drawer.locator("article.ib-card").first();
+    await firstCard.getByRole("button", { name: "Modifica" }).click();
+    await firstCard.getByRole("button", { name: "Approva" }).click();
+    await expect(drawer.locator("article.ib-card")).toHaveCount(1);
+    await drawer.locator("article.ib-card").first().getByRole("button", { name: "Scarta" }).click();
+    await expect(drawer.getByText("Nessuna proposta per ora")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(strip).toHaveCount(0);
+    await expect(page).toHaveURL(CHAT_URL);
+  });
+
+  test("mobile header menu trigger shows the unread badge at 390 px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openApp(page, "/chat/ses_pdf");
+    const menuBtn = page.getByRole("button", { name: "Altro" });
+    await expect(menuBtn).toBeVisible();
+    await expect(page.locator(".ws-menu-wrap").getByLabel("2 proposte in attesa")).toHaveText("2");
+  });
+
+  test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({ page }) => {
+    await openApp(page, "/chat/ses_pdf");
+    const rail = page.getByRole("navigation", { name: "Sezioni" });
+    await rail.getByRole("button", { name: "Altro" }).click();
+    const menu = page.getByRole("dialog", { name: "Altro" });
+    const group = menu.getByRole("group", { name: "Assistente proattivo" });
+    await expect(group.getByRole("button", { name: "Propone", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(menu.getByText(/di 15 min usati oggi/)).toBeVisible();
+
+    // Trigger Kill Switch and verify halted banner in both MoreSheet and ProactiveStrip, then Resume.
+    await menu.getByRole("button", { name: /Kill switch/ }).click();
+    await expect(menu.getByText("Assistente proattivo fermato dal Kill switch")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    const strip = page.getByRole("region", { name: "Aggiornamenti dall'assistente" });
+    await expect(strip.getByText("Assistente proattivo fermato dal Kill switch")).toBeVisible();
+    await strip.getByRole("button", { name: "Riprendi" }).click();
+    await expect(strip.getByText("Assistente proattivo fermato dal Kill switch")).toHaveCount(0);
+    await expect(strip.getByText("Riepilogo del mattino pronto")).toBeVisible();
+
+    // Turn proactive off in MoreSheet, then open a new chat to see the opt-in prompt.
+    await rail.getByRole("button", { name: "Altro" }).click();
+    await menu.getByRole("group", { name: "Assistente proattivo" }).getByRole("button", { name: "Spento" }).click();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Nuova", exact: true }).click();
+    const optin = page.getByRole("region", { name: "Vuoi il riepilogo del mattino?" });
+    await expect(optin).toBeVisible();
+    await optin.getByRole("button", { name: "Attiva «Propone»" }).click();
+    await expect(optin).toHaveCount(0);
+  });
+});

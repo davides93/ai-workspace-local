@@ -7,6 +7,8 @@ import { hasNavigation, navGroups, routeLabel } from "../navigation";
 import { GROUPS, ROUTES, routeHref, type RouteId } from "../routes";
 import { useUiMode } from "../useUiMode";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
+import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
+import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
 import { LanguageSelect } from "../LanguageSelect";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { PrivacyPanel } from "../../features/settings/components/PrivacyPanel";
@@ -37,6 +39,13 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
     <Sheet title={sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
       <div className="stack stack-lg more-sheet">
         <DeviceChip onNavigate={onClose} />
+        {simple && (
+          <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={() => { onClose(); openProactiveDrawer(); }}>
+            <Icon name="bulb" size={16} />
+            <span>{t("inbox.dal_tuo_assistente")}</span>
+            <InboxBadge />
+          </button>
+        )}
         {mode === "simple" && remote && (
           <button type="button" className="rail-search" onClick={() => setWatch(true)}>
             <Icon name="globe" size={16} />
@@ -73,6 +82,7 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
             </div>
           </div>
         ))}
+        {simple && <ProactiveControls />}
         <PrivacyPanel />
         <div className="stack stack-sm">
           <span className="eyebrow">{t("shell.modalita_dell_interfaccia")}</span>
