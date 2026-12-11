@@ -8,7 +8,7 @@ use crate::types::ChatBackend;
 use aiw_core::api::{AdapterRef, RuntimeInfo};
 use aiw_core::{Error, Result};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
@@ -27,6 +27,7 @@ struct Status {
     detail: Option<String>,
     endpoint: Option<String>,
     loaded: Vec<String>,
+    loaded_sizes: BTreeMap<String, u64>,
 }
 
 pub struct RuntimeRegistry {
@@ -268,15 +269,29 @@ impl RuntimeRegistry {
         Some(v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect()).unwrap_or_default())
     }
 
-    /// Models a running server exposes. Ollama lists the **installed** models (`/api/tags`), not
-    /// only what `/v1/models` reports; every other runtime uses `/models`.
-    async fn probe_loaded(&self, m: &RuntimeManifest, endpoint: &str, api_key: Option<&str>) -> Option<Vec<String>> {
+    /// Models a running server exposes, plus their byte sizes when reported. Ollama lists the
+    /// **installed** models (`/api/tags`), not only what `/v1/models` reports; every other runtime
+    /// uses `/models`.
+    async fn probe_loaded(
+        &self,
+        m: &RuntimeManifest,
+        endpoint: &str,
+        api_key: Option<&str>,
+    ) -> Option<(Vec<String>, BTreeMap<String, u64>)> {
         if m.api == "ollama" {
-            if let Some(models) = ollama::list_installed(&self.http, endpoint, api_key, Duration::from_millis(900)).await {
-                return Some(models);
+            if let Some(tags) = ollama::list_installed(&self.http, endpoint, api_key, Duration::from_millis(900)).await {
+                let mut names = Vec::with_capacity(tags.len());
+                let mut sizes = BTreeMap::new();
+                for t in tags {
+                    if let Some(size) = t.size_bytes {
+                        sizes.insert(t.name.clone(), size);
+                    }
+                    names.push(t.name);
+                }
+                return Some((names, sizes));
             }
         }
-        self.probe_models(endpoint, api_key).await
+        self.probe_models(endpoint, api_key).await.map(|models| (models, BTreeMap::new()))
     }
 
     /// Readiness of a server that has no OpenAI `/models` (e.g. whisper-server): its health path.
@@ -300,8 +315,15 @@ impl RuntimeRegistry {
         let settings = self.settings(&m.id).unwrap_or_default();
         if let Some((endpoint, model)) = self.supervisor.endpoint(&m.id).await {
             if self.supervisor.is_running(&m.id).await {
-                let loaded = self.probe_loaded(m, &endpoint, None).await.unwrap_or_else(|| model.into_iter().collect());
-                return Status { status: "running".into(), detail: Some("avviato da AIW".into()), endpoint: Some(endpoint), loaded };
+                let (loaded, loaded_sizes) =
+                    self.probe_loaded(m, &endpoint, None).await.unwrap_or_else(|| (model.into_iter().collect(), BTreeMap::new()));
+                return Status {
+                    status: "running".into(),
+                    detail: Some("avviato da AIW".into()),
+                    endpoint: Some(endpoint),
+                    loaded,
+                    loaded_sizes,
+                };
             }
         }
         match m.kind.as_str() {
@@ -310,14 +332,15 @@ impl RuntimeRegistry {
                     let probed = if m.api == "openai" || m.api == "ollama" {
                         self.probe_loaded(m, &ep, settings.get("api_key").and_then(|v| v.as_str())).await
                     } else {
-                        self.probe_health(&ep, m).await.then(Vec::new)
+                        self.probe_health(&ep, m).await.then(|| (Vec::new(), BTreeMap::new()))
                     };
-                    if let Some(models) = probed {
+                    if let Some((models, sizes)) = probed {
                         return Status {
                             status: "running".into(),
                             detail: Some("server già attivo".into()),
                             endpoint: Some(ep),
                             loaded: models,
+                            loaded_sizes: sizes,
                         };
                     }
                 }
@@ -350,9 +373,13 @@ impl RuntimeRegistry {
                 let ep = self.external_endpoint(m, &settings);
                 match ep {
                     Some(ep) => match self.probe_models(&ep, settings.get("api_key").and_then(|v| v.as_str())).await {
-                        Some(models) => {
-                            Status { status: "running".into(), detail: Some("raggiungibile".into()), endpoint: Some(ep), loaded: models }
-                        }
+                        Some(models) => Status {
+                            status: "running".into(),
+                            detail: Some("raggiungibile".into()),
+                            endpoint: Some(ep),
+                            loaded: models,
+                            ..Default::default()
+                        },
                         None => Status {
                             status: "stopped".into(),
                             detail: Some(format!("{ep} non raggiungibile")),
@@ -413,6 +440,7 @@ impl RuntimeRegistry {
             status_detail: s.detail,
             endpoint: s.endpoint,
             loaded_models: s.loaded,
+            loaded_model_sizes: s.loaded_sizes,
             settings_schema: m.settings.clone(),
             settings: redact(&m, settings),
             install_hint: m.install_hint(&self.os),
@@ -1068,6 +1096,8 @@ mod tests {
         let info = reg.refresh_one("ollama").await.unwrap();
         assert_eq!(info.status, "running");
         assert_eq!(info.loaded_models, vec!["qwen3:4b", "gemma3:12b"]);
+        assert_eq!(info.loaded_model_sizes.get("qwen3:4b"), Some(&2497293931));
+        assert_eq!(info.loaded_model_sizes.get("gemma3:12b"), Some(&8149190253));
         assert_eq!(info.api, "ollama");
         // The backend handed out for the runtime lists the same installed models.
         let backend = reg.backend("ollama", None).await.unwrap();
@@ -1081,6 +1111,10 @@ mod tests {
         reg.update_settings("lmstudio", json!({"base_url": fake_ollama().await}).as_object().unwrap().clone()).unwrap();
         let info = reg.refresh_one("lmstudio").await.unwrap();
         assert_eq!(info.loaded_models, vec!["qwen3:4b"]);
+        assert!(info.loaded_model_sizes.is_empty());
+        // Backward compatibility: empty `loaded_model_sizes` is omitted from serialized JSON.
+        let v = serde_json::to_value(&info).unwrap();
+        assert!(v.get("loaded_model_sizes").is_none());
     }
 
     /// A virtual environment whose `python` only "imports" the modules in `has`.

@@ -241,6 +241,9 @@ pub struct RuntimeInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
     pub loaded_models: Vec<String>,
+    /// Byte sizes of models in `loaded_models`, when the runtime reports them (e.g. Ollama `/api/tags`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub loaded_model_sizes: std::collections::BTreeMap<String, u64>,
     pub settings_schema: SettingsSchema,
     pub settings: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

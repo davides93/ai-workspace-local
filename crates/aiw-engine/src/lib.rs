@@ -183,13 +183,39 @@ pub struct HooksDoc {
     pub hooks: Vec<HookConfig>,
 }
 
+/// How long a live `available_memory_mb` probe result is cached on [`Engine::device`].
+const MEMORY_REFRESH_TTL: Duration = Duration::from_secs(2);
+
+pub(crate) struct DeviceState {
+    profile: DeviceProfile,
+    /// `true` when the profile was probed from the host (`EngineOptions::device` was `None` and
+    /// `Engine::set_device` has not replaced it); `false` for synthetic/injected profiles so tests
+    /// and platform overrides remain deterministic and never read host RAM.
+    live_memory: bool,
+    memory_refreshed_at: Instant,
+    memory_ttl: Duration,
+    memory_probe: Arc<dyn Fn() -> u64 + Send + Sync>,
+}
+
+impl DeviceState {
+    fn new(profile: DeviceProfile, live_memory: bool) -> Self {
+        Self {
+            profile,
+            live_memory,
+            memory_refreshed_at: Instant::now(),
+            memory_ttl: MEMORY_REFRESH_TTL,
+            memory_probe: Arc::new(aiw_hw::available_memory_mb),
+        }
+    }
+}
+
 pub(crate) struct Inner {
     pub mode: String,
     pub started: Instant,
     pub dirs: DataDirs,
     pub config: LayeredConfig,
     pub workspace_root: RwLock<PathBuf>,
-    pub device: RwLock<DeviceProfile>,
+    pub device: RwLock<DeviceState>,
     pub runtimes: RuntimeRegistry,
     pub downloads: DownloadManager,
     /// Multi-provider model hub (search, variants, download plans).
@@ -295,9 +321,9 @@ impl Engine {
         {
             tracing::warn!("migration of sandbox.shell_network failed: {e}");
         }
-        let device = match opts.device.clone() {
-            Some(d) => d,
-            None => tokio::task::spawn_blocking(aiw_hw::probe).await.map_err(Error::other)?,
+        let (device, live_memory) = match opts.device.clone() {
+            Some(d) => (d, false),
+            None => (tokio::task::spawn_blocking(aiw_hw::probe).await.map_err(Error::other)?, true),
         };
         let config = LayeredConfig::load(app_schema(), dirs.config_file(), dirs.device_config(&device.name), None);
         let workspace_root = opts
@@ -383,7 +409,7 @@ impl Engine {
             dirs,
             config,
             workspace_root: RwLock::new(workspace_root),
-            device: RwLock::new(device),
+            device: RwLock::new(DeviceState::new(device, live_memory)),
             runtimes,
             models,
             tools,
@@ -615,11 +641,32 @@ impl Engine {
         })
     }
     pub fn device(&self) -> DeviceProfile {
-        self.0.device.read().unwrap().clone()
+        {
+            let guard = self.0.device.read().unwrap();
+            if !guard.live_memory || guard.memory_refreshed_at.elapsed() < guard.memory_ttl {
+                return guard.profile.clone();
+            }
+        }
+        let mut guard = self.0.device.write().unwrap();
+        if guard.live_memory && guard.memory_refreshed_at.elapsed() >= guard.memory_ttl {
+            guard.profile.available_memory_mb = (guard.memory_probe)();
+            guard.memory_refreshed_at = Instant::now();
+        }
+        guard.profile.clone()
     }
     /// Lets platform plugins add accelerators (NNAPI/QNN/ANE…) discovered natively.
     pub fn set_device(&self, d: DeviceProfile) {
-        *self.0.device.write().unwrap() = d;
+        let mut guard = self.0.device.write().unwrap();
+        guard.profile = d;
+        guard.live_memory = false;
+    }
+    #[cfg(test)]
+    pub(crate) fn set_live_memory_probe(&self, probe: Arc<dyn Fn() -> u64 + Send + Sync>, ttl: Duration) {
+        let mut guard = self.0.device.write().unwrap();
+        guard.memory_probe = probe;
+        guard.memory_ttl = ttl;
+        guard.live_memory = true;
+        guard.memory_refreshed_at = Instant::now() - ttl;
     }
     /// Registers an in-process backend (native plugin or embedded engine) for a runtime id.
     pub fn register_native_runtime(&self, id: &str, backend: Arc<dyn ChatBackend>) {
@@ -923,12 +970,43 @@ impl Engine {
     }
     /// Like [`Engine::profile`], with the plan of the runtime router when the profile's runtime is
     /// `auto` (the returned profile always names a real runtime).
+    ///
+    /// For `auto:<task>` profiles, tries ranked fitting installed candidates in order before
+    /// falling back to `default` or returning `Error::Conflict`.
     pub(crate) fn profile_routed(&self, id: &str) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
-        let p = match adviser::parse_auto_profile(id) {
-            Some(task) => self.resolve_auto_profile(task)?,
-            None => self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?,
+        let Some(task) = adviser::parse_auto_profile(id) else {
+            let p = self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?;
+            return self.resolve_runtime(p);
         };
-        self.resolve_runtime(p)
+        let device = self.device();
+        let local = self.live_local_models();
+        let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
+        let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail);
+        let mut last_err: Option<Error> = None;
+        for p in candidates {
+            match self.resolve_runtime(p) {
+                Ok(routed) => return Ok(routed),
+                Err(e) => {
+                    tracing::debug!(profile = id, error = %e, "auto profile candidate could not be routed; trying next");
+                    last_err = Some(e);
+                }
+            }
+        }
+        if task != aiw_core::api::AdviserTask::Vision {
+            if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
+                match self.resolve_runtime(p) {
+                    Ok(routed) => return Ok(routed),
+                    Err(e) if last_err.is_none() => last_err = Some(e),
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| {
+            Error::Conflict(match task {
+                aiw_core::api::AdviserTask::Vision => "Nessun modello installato sa leggere le immagini: scaricane uno da Modelli (cerca «vision») o scegli un altro profilo in Agenti.".into(),
+                _ => "Non c'è ancora un modello adatto a questo dispositivo: scaricane uno da Modelli e riprova.".into(),
+            })
+        }))
     }
     /// The model adviser's answer for this device, from the models found on disk right now.
     pub fn recommend(&self) -> aiw_core::api::Recommendations {
