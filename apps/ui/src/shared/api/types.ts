@@ -806,6 +806,10 @@ export interface Session {
   channel?: ChannelKind | "shared";
   /** Inference profile chosen for this conversation only (the model switched from the chat); absent: the agent's own. */
   profile?: string;
+  /** Pinned to the top of the session list. */
+  pinned?: boolean;
+  /** Archived (hidden from the default session list until the archived filter is enabled). */
+  archived?: boolean;
 }
 
 export interface WorktreeInfo {

@@ -38,6 +38,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   const [runId, setRunId] = useState<string | null>(null);
   const [runState, setRunState] = useState<RunState>({});
   const [history, setHistory] = useState<HistoryState>({ status: "loading" });
+  const [readySessionId, setReadySessionId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const unsub = useRef<(() => void) | null>(null);
   // The run asked to hand the conversation over: the engine starts the next agent's run once this one is stored.
@@ -116,6 +117,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
     setRunId(null);
     setRunState({});
     setItems([]);
+    setReadySessionId(null);
     if (!sessionId) {
       setHistory({ status: "ready" });
       return;
@@ -133,6 +135,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
         rememberSessionImages(sessionId, stored);
         // The history already holds the prompt of the running turn; the events rebuild the rest.
         setItems(historyToItems(msgs, { images: imagesFor(sessionId) }));
+        setReadySessionId(sessionId);
         setHistory({ status: "ready" });
         if (running) attach(running, sessionId);
       } catch (e) {
@@ -219,7 +222,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   const respondingId = respondApproval.isPending ? respondApproval.variables?.request.id ?? null : null;
 
   return {
-    items, runId, running: runId !== null, runState, history, pending, respondingId,
+    items, runId, running: runId !== null, runState, history, readySessionId, pending, respondingId,
     reload: () => setReloadTick((n) => n + 1),
     send, sendAction, stop, respond,
   };

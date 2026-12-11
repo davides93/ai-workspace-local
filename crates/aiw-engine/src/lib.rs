@@ -1354,12 +1354,15 @@ impl Engine {
 
     // ------------------------------------------------------------------ sessions & runs
     pub fn sessions(&self) -> Result<Vec<Session>> {
-        let mut list = self.0.store.sessions()?;
+        let mut list: Vec<Session> =
+            self.0.store.sessions()?.into_iter().filter(|s| !s.agent_id.starts_with(proactive::PROACTIVE_PREFIX)).collect();
         let channels = self.channel_session_kinds();
         for s in &mut list {
             s.worktree = self.worktree_info(&s.id);
             s.channel = channels.get(&s.id).cloned();
             s.profile = self.session_profile(&s.id);
+            s.pinned = self.session_pinned(&s.id);
+            s.archived = self.session_archived(&s.id);
         }
         Ok(list)
     }
@@ -1368,11 +1371,39 @@ impl Engine {
         s.worktree = self.worktree_info(id);
         s.channel = self.channel_session_kinds().remove(id);
         s.profile = self.session_profile(id);
+        s.pinned = self.session_pinned(id);
+        s.archived = self.session_archived(id);
         Ok(s)
     }
     /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
     fn session_profile(&self, session_id: &str) -> Option<String> {
         self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
+    }
+    fn session_pinned(&self, session_id: &str) -> Option<bool> {
+        self.0.store.get_doc::<bool>("session_pinned", session_id).ok().flatten().filter(|&v| v)
+    }
+    fn session_archived(&self, session_id: &str) -> Option<bool> {
+        self.0.store.get_doc::<bool>("session_archived", session_id).ok().flatten().filter(|&v| v)
+    }
+    /// Pins or unpins a session in the sidebar (stored in the `documents` table without a schema migration).
+    pub fn set_session_pinned(&self, id: &str, pinned: bool) -> Result<Session> {
+        self.0.store.session(id)?;
+        if pinned {
+            self.0.store.put_doc("session_pinned", id, &true)?;
+        } else {
+            self.0.store.delete_doc("session_pinned", id)?;
+        }
+        self.session(id)
+    }
+    /// Archives or unarchives a session in the sidebar (stored in the `documents` table without a schema migration).
+    pub fn set_session_archived(&self, id: &str, archived: bool) -> Result<Session> {
+        self.0.store.session(id)?;
+        if archived {
+            self.0.store.put_doc("session_archived", id, &true)?;
+        } else {
+            self.0.store.delete_doc("session_archived", id)?;
+        }
+        self.session(id)
     }
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
@@ -1417,6 +1448,8 @@ impl Engine {
             worktree: None,
             channel: None,
             profile: None,
+            pinned: None,
+            archived: None,
         };
         match isolation.unwrap_or("none") {
             "none" | "" => {}
@@ -1460,6 +1493,8 @@ impl Engine {
             self.0.store.delete_doc("worktree", id)?;
         }
         let _ = self.0.store.delete_doc("session_profile", id);
+        let _ = self.0.store.delete_doc("session_pinned", id);
+        let _ = self.0.store.delete_doc("session_archived", id);
         self.tasks_forget_session(id);
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);

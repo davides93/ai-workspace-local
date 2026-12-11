@@ -33,6 +33,8 @@ fn populate(dirs: &DataDirs, marker: &str) {
         worktree: None,
         channel: None,
         profile: None,
+        pinned: None,
+        archived: None,
     })
     .unwrap();
     drop(s);

@@ -1,5 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { MockTransport } from "../../shared/api/mock";
+import type { Session } from "../../shared/api/types";
 import { renderApp } from "../../test-utils/render";
 
 // The chat view inside the whole shell, against the demo transport, in both interface modes. What the browser does with the layout
@@ -118,5 +120,53 @@ describe("chat, Developer interface", () => {
     await user.click(within(card).getByRole("button", { name: "Consenti per la sessione" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
     expect(within(log()).getByText("Consentito")).toBeInTheDocument();
+  }, 60_000);
+
+  it("allows typing and sending immediately when zero sessions exist", async () => {
+    class EmptySessionsMock extends MockTransport {
+      private created: Session[] = [];
+      override async sessions() { return structuredClone(this.created); }
+      override async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
+        const s = await super.createSession(input);
+        this.created.unshift(s);
+        return s;
+      }
+    }
+    const { user } = await renderApp({ route: "/chat", mode: "simple", api: new EmptySessionsMock() });
+    await screen.findByRole("button", { name: "Inizia una chat" });
+    expect(box()).toBeEnabled();
+    await user.type(box(), "Ciao dal workspace vuoto{Enter}");
+    await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
+    expect(await within(log()).findByText("Ciao dal workspace vuoto", {}, { timeout: SLOW })).toBeInTheDocument();
+  }, 60_000);
+
+  it("pins a chat into the top Pinned group and hides archived chats behind the Archived toggle", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
+    const pdfRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
+    await user.click(within(pdfRow).getByRole("button", { name: "Fissa la sessione" }));
+    const pinnedHeading = await within(nav).findByRole("heading", { name: "Fissate" });
+    expect(pinnedHeading).toBeInTheDocument();
+
+    const pinnedRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
+    await user.click(within(pinnedRow).getByRole("button", { name: "Archivia la sessione" }));
+    await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Archiviate" }));
+    expect(await within(nav).findByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeInTheDocument();
+  });
+
+  it("sends a drafted message in a new chat while a run is active", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    await user.type(box(), "Ordina i PDF in Downloads{Enter}");
+    expect(await screen.findByRole("button", { name: "Ferma" }, { timeout: SLOW })).toBeInTheDocument();
+    expect(box()).toBeEnabled();
+    await user.type(box(), "Quante fatture ci sono in Documenti?");
+    const sendNew = screen.getByRole("button", { name: "Invia in nuova chat" });
+    expect(sendNew).toBeEnabled();
+    const prevHash = location.hash;
+    await user.click(sendNew);
+    await waitFor(() => expect(location.hash).not.toBe(prevHash));
+    expect(await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW })).toBeInTheDocument();
   }, 60_000);
 });

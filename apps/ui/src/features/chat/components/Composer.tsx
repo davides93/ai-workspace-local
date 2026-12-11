@@ -17,10 +17,13 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onStop, running, disabled, placeholder, modelLabel, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
+export function Composer({ value, onChange, onSend, onSendInNewChat, sendingInNewChat, onStop, running, disabled, placeholder, modelLabel, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
+  /** Sends the typed draft into a newly created session while the current run continues. */
+  onSendInNewChat?: () => void;
+  sendingInNewChat?: boolean;
   onStop: () => void;
   running: boolean;
   /** No session to write to. */
@@ -70,7 +73,9 @@ export function Composer({ value, onChange, onSend, onStop, running, disabled, p
 
   const converse = !!voice && voice.convo !== "off";
   const hasFiles = (attachments?.items.length ?? 0) > 0;
-  const canSend = !disabled && !running && (value.trim() !== "" || hasFiles);
+  const hasContent = value.trim() !== "" || hasFiles;
+  const canSend = !disabled && !running && hasContent;
+  const canSendInNewChat = !disabled && running && !!onSendInNewChat && !sendingInNewChat && hasContent;
 
   const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const onDragOver = (e: DragEvent) => {
@@ -177,7 +182,14 @@ export function Composer({ value, onChange, onSend, onStop, running, disabled, p
           </>
         )}
         {running ? (
-          <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">{t("chat.ferma")}</Button>
+          <div className="ws-composer-actions">
+            {onSendInNewChat && (
+              <Button variant="default" icon="send" onClick={onSendInNewChat} disabled={!canSendInNewChat}>
+                {t("chat.invia_in_nuova_chat")}
+              </Button>
+            )}
+            <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">{t("chat.ferma")}</Button>
+          </div>
         ) : (
           <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
         )}

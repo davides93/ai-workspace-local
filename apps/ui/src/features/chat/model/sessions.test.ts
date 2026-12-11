@@ -42,6 +42,18 @@ describe("groupSessions", () => {
     expect(groupSessions([], now)).toEqual([]);
     expect(list[0].id).toBe("a");
   });
+  it("puts pinned sessions in a top Pinned group sorted newest first", () => {
+    const withPinned: Session[] = [
+      { ...session("p1", "Fissata vecchia", at(-10)), pinned: true },
+      session("t1", "Oggi", at(0, 12)),
+      { ...session("p2", "Fissata recente", at(-1)), pinned: true },
+    ];
+    const groups = groupSessions(withPinned, now);
+    expect(groups.map((g) => g.id)).toEqual(["pinned", "today"]);
+    expect(groups[0].label).toBe("Fissate");
+    expect(groups[0].sessions.map((s) => s.id)).toEqual(["p2", "p1"]);
+    expect(groups[1].sessions.map((s) => s.id)).toEqual(["t1"]);
+  });
 });
 
 describe("filterSessions", () => {
@@ -57,6 +69,16 @@ describe("filterSessions", () => {
   it("returns everything for an empty query and nothing for a miss", () => {
     expect(filterSessions(list, "  ", name)).toBe(list);
     expect(filterSessions(list, "zzz", name)).toEqual([]);
+  });
+  it("hides archived sessions by default and includes them when showArchived is true", () => {
+    const withArchived: Session[] = [
+      list[0],
+      { ...list[1], archived: true },
+    ];
+    expect(filterSessions(withArchived, "", name).map((s) => s.id)).toEqual(["a"]);
+    expect(filterSessions(withArchived, "", name, true).map((s) => s.id)).toEqual(["a", "b"]);
+    expect(filterSessions(withArchived, "sala", name, false)).toEqual([]);
+    expect(filterSessions(withArchived, "sala", name, true).map((s) => s.id)).toEqual(["b"]);
   });
 });
 

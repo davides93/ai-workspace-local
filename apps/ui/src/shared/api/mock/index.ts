@@ -584,6 +584,19 @@ export class MockTransport implements Transport {
     s.updated_at = now();
     return structuredClone(s);
   }
+  async updateSessionFlags(id: string, patch: { pinned?: boolean; archived?: boolean }) {
+    const s = sessions.find((x) => x.id === id);
+    if (!s) throw new Error("Sessione non trovata");
+    if (patch.pinned !== undefined) {
+      if (patch.pinned) s.pinned = true;
+      else delete s.pinned;
+    }
+    if (patch.archived !== undefined) {
+      if (patch.archived) s.archived = true;
+      else delete s.archived;
+    }
+    return structuredClone(s);
+  }
   async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
     const id = nid("ses");
     const short = Math.random().toString(16).slice(2, 10);
