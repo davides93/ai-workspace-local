@@ -79,10 +79,11 @@ export function App() {
   }, [resolved, mode, locale]);
 
   const View = resolved?.route.View;
+  const simple = mode === "simple";
   return (
-    <div className="shell">
+    <div className={simple ? "shell is-simple" : "shell"}>
       <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>{t("shell.vai_al_contenuto")}</button>
-      <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => setMoreOpen(true)} />
+      {!simple && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => setMoreOpen(true)} />}
 
       <main className="main" ref={mainRef} tabIndex={-1} id="main">
         <DemoBanner />

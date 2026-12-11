@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { openPalette } from "../../../app/palette/openPalette";
+import { openMenu } from "../../../app/shell/openMenu";
+import { UpdateDialog } from "../../../app/shell/UpdateDialog";
+import { useUpdateStatus } from "../../settings/updateApi";
+import { useSystem } from "../../../shared/query/system";
 import { Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
 import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
 import { useReflect } from "../../learning/api";
@@ -17,7 +22,8 @@ export interface NewSessionInput {
 /**
  * The sessions column: new session (agent, optional git worktree), search, and the sessions grouped
  * by day with rename and delete. The search box filters by title and agent name.
- * In the simple interface «Nuova» starts a session with `defaultAgent` (the Assistente): no agent to choose, no worktree.
+ * In the simple interface this is the unified left sidebar: brand header, «Nuova», search with Ctrl K,
+ * grouped chats, and a compact footer with Menu and the update trigger.
  */
 export function SessionList({ sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating, onCreate, onSelect, onDeleted, onClose }: {
   sessions: UseQueryResult<Session[]>;
@@ -25,7 +31,7 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
   /** Teams are chosen like agents; their session agent id is `team:<id>`. */
   teams?: TeamDef[];
   defaultAgent: string;
-  /** The simple interface: a single «Nuova» button. */
+  /** The simple interface: unified left sidebar with brand, «Nuova», Ctrl K, and Menu footer. */
   simple?: boolean;
   activeId: string | null;
   creating: boolean;
@@ -40,7 +46,11 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
   const [query, setQuery] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
+  const [updating, setUpdating] = useState(false);
   const reflect = useReflect();
+  const { data: system } = useSystem();
+  const update = useUpdateStatus().data?.available;
+  const updateLabel = update ? t("shell.aggiornamento_disponibile_versione", { version: update.version }) : "";
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
@@ -58,11 +68,24 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
 
   return (
     <div className="ws-sessions-in">
-      <div className="ws-sessions-head">
-        <h2 className="grow">{tr("chat.sessioni")}</h2>
-        {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
-        {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
-      </div>
+      {simple ? (
+        <div className="ws-sessions-brand">
+          <div className="brand">
+            <div className="brand-mark"><Icon name="bolt" size={18} /></div>
+            <div className="brand-text">
+              <div className="brand-name">{t("shell.ai_workspace")}</div>
+              <div className="brand-sub">{t("shell.locale", { p: system?.version ?? "…" })}</div>
+            </div>
+          </div>
+          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+        </div>
+      ) : (
+        <div className="ws-sessions-head">
+          <h2 className="grow">{tr("chat.sessioni")}</h2>
+          {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
+          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+        </div>
+      )}
 
       <div className="ws-new">
         <div className="ws-new-row">
@@ -93,7 +116,7 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
           type="search"
           className="ws-search-input"
           aria-label={tr("chat.cerca_nelle_sessioni")}
-          placeholder={tr("chat.cerca_per_titolo_o_agente")}
+          placeholder={simple ? t("shell.cerca_e_comandi_2") : tr("chat.cerca_per_titolo_o_agente")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -103,6 +126,17 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
             }
           }}
         />
+        {simple && (
+          <button
+            type="button"
+            className="ws-search-kbd"
+            onClick={() => { onClose?.(); openPalette(); }}
+            title={t("shell.cerca_e_comandi_ctrl_k")}
+            aria-label={t("shell.cerca_nome_accessibile")}
+          >
+            <kbd>Ctrl K</kbd>
+          </button>
+        )}
       </div>
 
       <div className="ws-sessions-scroll">
@@ -149,7 +183,36 @@ export function SessionList({ sessions, agents, teams = [], defaultAgent, simple
           }
         </QueryState>
       </div>
+      {simple && (
+        <div className="ws-sessions-foot">
+          <button
+            type="button"
+            className="ws-foot-btn"
+            aria-haspopup="dialog"
+            onClick={() => { onClose?.(); openMenu(); }}
+            title={t("shell.menu")}
+            aria-label={t("shell.menu")}
+          >
+            <Icon name="more" size={16} />
+            <span>{t("shell.menu")}</span>
+          </button>
+          {update && (
+            <button
+              type="button"
+              className="ws-foot-update"
+              aria-haspopup="dialog"
+              onClick={() => setUpdating(true)}
+              title={t("shell.disponibile_la_versione", { version: update.version })}
+              aria-label={updateLabel}
+            >
+              <Icon name="download" size={15} />
+              <span>{t("shell.aggiornamento", { version: update.version })}</span>
+            </button>
+          )}
+        </div>
+      )}
       {deleting && <DeleteSessionDialog session={deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
+      {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </div>
   );
 }

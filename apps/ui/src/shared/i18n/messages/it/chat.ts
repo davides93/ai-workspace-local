@@ -346,4 +346,8 @@ export const chatIt = {
   "chat.opz_modello_default": "Come impostato per l'assistente",
   "chat.opz_modello_cambia": "Cambia modello",
   "chat.opz_modello_cambia_hint": "Vale da questa conversazione in poi; il modello deve essere già disponibile.",
+  "chat.opz_approvazione_default": "Come impostato per l'assistente",
+  "chat.rinomina": "Rinomina",
+  "chat.elimina_chat": "Elimina chat",
+  "chat.rispondi_o_cambia_argomento": "Rispondi o cambia argomento…",
 } as const;

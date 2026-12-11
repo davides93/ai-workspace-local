@@ -348,4 +348,8 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.opz_modello_default": "As set for the assistant",
   "chat.opz_modello_cambia": "Change model",
   "chat.opz_modello_cambia_hint": "It applies from this conversation on; the model has to be available already.",
+  "chat.opz_approvazione_default": "As set for the assistant",
+  "chat.rinomina": "Rename",
+  "chat.elimina_chat": "Delete chat",
+  "chat.rispondi_o_cambia_argomento": "Reply or change topic…",
 };

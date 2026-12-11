@@ -30,7 +30,7 @@ import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
-import { useCreateSession, useSessions, useSetSessionProfile } from "./api";
+import { useCreateSession, useSessions, useSetSessionMode, useSetSessionProfile } from "./api";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
@@ -69,13 +69,16 @@ const BrowserPanel = lazy(() => import("../browser/BrowserPanel").then((m) => ({
  * the details of the setup are fewer, the first-run panel and the downloads live here, and nothing leads to a hidden section.
  */
 export function ChatView() {
+  const [uiMode] = useUiMode();
+  const simple = uiMode === "simple";
+  const developer = uiMode === "developer";
   const sessions = useSessions();
   const agents = useAgents();
-  const teams = useTeams();
   const profiles = useProfiles();
   const config = useConfig();
   const createSession = useCreateSession();
   const setSessionProfile = useSetSessionProfile();
+  const setSessionMode = useSetSessionMode();
   // Mobile and Mac App Store: bring back the agent's native browser after the user closes it.
   const api = useApi();
   const system = useSystem();
@@ -90,7 +93,9 @@ export function ChatView() {
   const active = list?.find((s) => s.id === urlId) ?? null;
   const openId = active?.id ?? null;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
+  // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
+  const teams = useTeams(developer || !!sessionTeamId);
   const sessionTeam = sessionTeamId ? teams.data?.find((t) => t.id === sessionTeamId) : undefined;
   const agent = sessionTeamId
     ? (sessionTeam ? teamAsAgent(sessionTeam, agents.data ?? []) : null)
@@ -101,8 +106,6 @@ export function ChatView() {
   const profileId = active?.profile ?? agent?.inference_profile;
   const profile = profiles.data?.find((p) => p.id === profileId)
     ?? (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null);
-  const [uiMode, setUiMode] = useUiMode();
-  const simple = uiMode === "simple";
   const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
 
   // No session in the URL (or a stale one): open the last used one, else the most recent.
@@ -146,7 +149,6 @@ export function ChatView() {
   const lessonToReview = memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
   const [input, setInput] = useDraft(openId);
   // «Prompt MCP»: developer mode, and only when a connected server has prompts.
-  const developer = uiMode === "developer";
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
@@ -230,18 +232,14 @@ export function ChatView() {
         setInput(withSeed(getDraft(openId), text));
         setFocusTick((n) => n + 1);
       },
-      showAllSections: (to) => {
-        setUiMode("developer");
-        navigate(to);
-      },
     }),
-    [openId, setInput, setUiMode],
+    [openId, setInput],
   );
 
   const send = () => {
     const text = input.trim();
     const files = attachments.files;
-    if ((!text && files.length === 0) || !openId || conv.running) return;
+    if ((!text && files.length === 0) || !openId || (conv.running && !conv.hasOpenPrompt)) return;
     setInput("");
     attachments.clear();
     log.current?.scrollToBottom();
@@ -298,12 +296,12 @@ export function ChatView() {
   const pick = (text: string) => { setInput(text); setFocusTick((n) => n + 1); };
   const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
-  const inspector = (
+  const inspector = !simple ? (
     <InspectorBody
       runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
       respondingId={conv.respondingId} compactAt={compactAt} onRespond={conv.respond}
     />
-  );
+  ) : null;
 
   return (
     <ChatActionsContext.Provider value={actions}>
@@ -365,11 +363,11 @@ export function ChatView() {
         )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
-          value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running} disabled={!openId || logState.status !== "ready"}
+          value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running} waitingPrompt={conv.hasOpenPrompt} disabled={!openId || logState.status !== "ready"}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
-          placeholder={!openId ? tr("chat.crea_una_sessione_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
+          placeholder={!openId ? tr("chat.crea_una_sessione_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
         />
         {promptPicker && mcpPrompts.data && (
           <McpPromptPicker
@@ -394,7 +392,13 @@ export function ChatView() {
         </ModalShell>
       )}
       {simple && showOptions && (
-        <ConversationOptions profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data} chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })} onClose={() => setShowOptions(false)} />
+        <ConversationOptions
+          session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
+          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
+          chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
+          chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
+          onDeleted={onDeleted} onClose={() => setShowOptions(false)}
+        />
       )}
       {simple && showLessons && (
         <Drawer title={tr("learning.lezioni_da_rivedere")} onClose={() => setShowLessons(false)}>

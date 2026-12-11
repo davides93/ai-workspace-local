@@ -806,6 +806,8 @@ export interface Session {
   channel?: ChannelKind | "shared";
   /** Inference profile chosen for this conversation only (the model switched from the chat); absent: the agent's own. */
   profile?: string;
+  /** Approval mode chosen for this conversation only; absent: the agent's own. */
+  mode?: PolicyMode;
 }
 
 export interface WorktreeInfo {

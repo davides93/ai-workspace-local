@@ -174,6 +174,7 @@ async fn diagnostics_have_what_support_needs_and_none_of_the_secrets_or_the_cont
             worktree: None,
             channel: None,
             profile: None,
+            mode: None,
         })
         .unwrap();
     e.0.store

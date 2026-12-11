@@ -54,3 +54,95 @@ async fn a_team_session_refuses_a_model_of_its_own() {
         assert!(e.set_session_profile(&s.id, Some("grande")).is_err());
     }
 }
+
+#[tokio::test]
+async fn the_chosen_approval_mode_overrides_session_and_can_be_cleared() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let s = e.create_session("operator", None).unwrap();
+    assert_eq!(s.mode, None);
+
+    assert!(e.set_session_mode(&s.id, Some("invalid")).is_err());
+    assert_eq!(e.session(&s.id).unwrap().mode, None);
+
+    let s = e.set_session_mode(&s.id, Some("plan")).unwrap();
+    assert_eq!(s.mode.as_deref(), Some("plan"));
+    assert_eq!(e.sessions().unwrap().iter().find(|x| x.id == s.id).unwrap().mode.as_deref(), Some("plan"));
+
+    let s = e.set_session_mode(&s.id, None).unwrap();
+    assert_eq!(s.mode, None);
+}
+
+#[tokio::test]
+async fn starting_a_new_run_supersedes_a_run_paused_on_ask_user() {
+    let ask_turn = ScriptedBackend::tool_turn(
+        "c1",
+        "ask_user",
+        serde_json::json!({
+            "kind": "confirm",
+            "message": "Procedo con il riordino?"
+        }),
+    );
+    let follow_turn = ScriptedBackend::text_turn("Va bene, cambio argomento!");
+    let (e, _d, _w) = engine(vec![ask_turn, follow_turn]).await;
+    let s = e.create_session("assistant", None).unwrap();
+    let origin = RunOrigin { owner: true, questions: true, secrets: true };
+    let run1 = e.start_run_from(&s.id, "riordina i file".into(), None, None, vec![], Some(origin)).await.unwrap();
+
+    // Wait until the first run pauses on the open question.
+    for _ in 0..100 {
+        if !e.questions().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(e.questions().len(), 1, "first run should pause on ask_user");
+
+    // Sending a new message on the same session declines the open question and supersedes run1 without 409.
+    let run2 = e.start_run(&s.id, "Anzi, parliamo d'altro".into()).await.expect("must supersede without Conflict");
+    assert_ne!(run1, run2);
+    wait_finished(&e, &run2).await;
+    assert!(e.questions().is_empty(), "open question must be closed");
+
+    let evs = e.run_events(&run1);
+    assert!(
+        evs.iter().any(|ev| matches!(&ev.event.event, AgEvent::Custom { name, value } if name == "aiw.question_resolved" && value["outcome"] == "declined")),
+        "paused question must be resolved as declined before superseding"
+    );
+}
+
+#[tokio::test]
+async fn starting_a_new_run_declines_open_secret_request_before_starting_normal_turn() {
+    let secret_turn = ScriptedBackend::tool_turn(
+        "c1",
+        "aiw_secret_request",
+        serde_json::json!({
+            "target": "setting:search.brave_api_key",
+            "label": "Brave API key"
+        }),
+    );
+    let follow_turn = ScriptedBackend::text_turn("Ok, saltiamo la chiave.");
+    let (e, _d, _w) = engine(vec![secret_turn, follow_turn]).await;
+    let s = e.create_session("assistant", None).unwrap();
+    let origin = RunOrigin { owner: true, questions: true, secrets: true };
+    let run1 = e.start_run_from(&s.id, "configura la ricerca".into(), None, None, vec![], Some(origin)).await.unwrap();
+
+    for _ in 0..100 {
+        if !e.secret_requests().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(e.secret_requests().len(), 1, "first run should pause on aiw_secret_request");
+
+    // Free-text turn during an open secret prompt must decline the secret request and start a normal chat turn.
+    let run2 = e.start_run(&s.id, "Lascia stare la chiave, fai altro".into()).await.expect("must supersede without Conflict");
+    assert_ne!(run1, run2);
+    wait_finished(&e, &run2).await;
+    assert!(e.secret_requests().is_empty(), "secret request must be closed");
+
+    let evs = e.run_events(&run1);
+    assert!(
+        evs.iter().any(|ev| matches!(&ev.event.event, AgEvent::Custom { name, value } if name == "aiw.secret_resolved" && value["outcome"] == "declined")),
+        "paused secret request must be resolved as declined"
+    );
+}

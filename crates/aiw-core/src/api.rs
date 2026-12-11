@@ -1028,6 +1028,9 @@ pub struct Session {
     /// Inference profile chosen for this conversation only (the model switched from the chat). Absent: the agent's own profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Approval mode chosen for this conversation only (`plan` | `ask` | `auto-edit` | `auto` | `yolo`). Absent: the agent's own mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the

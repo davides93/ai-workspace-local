@@ -150,12 +150,12 @@ test.describe("keyboard", () => {
       await page.keyboard.press("Enter");
       await expect(page.locator("#main")).toBeFocused();
 
-      // From the skip link, the next stops are the rail: search, then the menu button, which opens the sheet, with its focus trap.
+      // From the skip link, the next stops are the unified sidebar: search, sessions, then the menu button, which opens the sheet, with its focus trap.
       await skip.focus();
-      const rail = page.getByRole("navigation", { name: "Sezioni" });
+      const sidebar = page.getByRole("complementary", { name: "Sessioni" });
       const stops = await tabUntil(page, (f) => f.name === "Altro", 80);
       expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
-      await expectModal(page, rail.getByRole("button", { name: "Altro" }), page.getByRole("dialog", { name: "Altro" }));
+      await expectModal(page, sidebar.getByRole("button", { name: "Altro" }), page.getByRole("dialog", { name: "Altro" }));
 
       // The message box is one Tab stop of the page.
       await page.locator("#main").focus();
@@ -164,16 +164,18 @@ test.describe("keyboard", () => {
     });
 
     // The things a person must be able to do without a mouse, on every width: switch to the developer view, change language and
-    // theme, stop everything. Desktop has the kill switch and the way to the developer view in the rail; the menu has the rest.
+    // theme, stop everything.
     for (const size of [{ name: "390", width: 390, height: 844 }, { name: "1440", width: 1440, height: 900 }]) {
       test(`${size.name}: kill switch, language, theme and the developer view are reachable with Tab`, async ({ page }) => {
         await page.setViewportSize({ width: size.width, height: size.height });
         await openApp(page, "/chat");
-        const wanted = ["Kill switch", "Italiano", "English", "Sistema", "Chiaro", "Scuro", "Semplice", "Sviluppatore"];
+        const wanted = ["Kill switch", "Italiano", "English", "Sistema", "Chiaro", "Scuro", "Avanzate"];
         const seen = new Set<string>();
 
         // Open the menu with the keyboard.
-        const menu = page.getByRole("button", { name: "Altro", exact: true });
+        const menu = size.width < 701
+          ? page.locator(".ws-menu-btn")
+          : page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro", exact: true });
         await menu.focus();
         await page.keyboard.press("Enter");
         const dialog = page.getByRole("dialog", { name: "Altro" });
@@ -185,8 +187,10 @@ test.describe("keyboard", () => {
         expect([...seen].sort()).toEqual([...wanted].sort());
         expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
 
-        // The developer view with the keyboard: the section list appears.
-        await dialog.getByRole("group", { name: "Modalità dell'interfaccia" }).getByRole("button", { name: "Sviluppatore" }).focus();
+        // Expand Advanced and switch to Developer view with the keyboard: the section list appears.
+        await dialog.locator("summary").focus();
+        await page.keyboard.press("Enter");
+        await dialog.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).focus();
         await page.keyboard.press("Enter");
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
