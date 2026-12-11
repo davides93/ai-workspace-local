@@ -216,6 +216,7 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-secret { width: min(820px, calc(100% - 36px)); margin-inline: auto; box-sizing: border-box; }
 .ws-secret-text { margin: 0; }
 .ws-secret[data-on] { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-2); padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: var(--r-md); background: var(--warn-soft); font-size: var(--fs-sm); }
+.ws-secret-icon { flex: none; color: var(--warn); }
 .ws-secret[data-on] .ws-secret-text { flex: 1 1 24ch; min-width: 0; }
 
 /* ---------- Composer ---------- */
@@ -244,7 +245,11 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-composer-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-top: 6px; font-size: var(--fs-xs); color: var(--fg-faint); }
 .ws-think { display: inline-flex; align-items: center; gap: 6px; }
 .ws-think select { width: auto; min-height: 0; padding-block: 2px; font-size: var(--fs-xs); }
-.ws-composer-model { min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-composer-route { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 72%; }
+.ws-composer-badge { flex: none; font-size: var(--fs-xs); padding-block: 1px; }
+.ws-composer-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-composer-privacy { padding: 0; border: 0; background: none; color: var(--fg-faint); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.ws-composer-privacy:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
 @media (pointer: coarse) {
   .ws-composer-hint { display: none; }
   .ws-composer-box textarea { font-size: max(16px, var(--fs-md)); }
@@ -327,10 +332,8 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-composer.is-simple .ws-composer-box { flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 10px 10px 8px 14px; border-radius: var(--r-lg); }
 .ws-composer.is-simple .ws-composer-box textarea { order: -1; flex: 1 0 100%; min-height: 28px; }
 .ws-composer.is-simple .ws-composer-box .ws-mic { margin-left: auto; }
-.ws-composer.is-simple .ws-composer-model { display: none; }
 
 /* ---------- Simple interface: the model button of the header and the options sheet ---------- */
 .ws-model-btn { max-width: 100%; }
 .ws-option-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .ws-option-row .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-composer.is-simple .ws-composer-meta { display: none; }

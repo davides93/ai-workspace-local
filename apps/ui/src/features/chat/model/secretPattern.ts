@@ -7,11 +7,12 @@
 // without a lookbehind (`(?<!…)`): WebKit has it only from Safari 16.4, and on an older macOS (the app runs on macOS 11) the
 // literal is a SyntaxError when the file is parsed, which would take the whole chat block down with it.
 //
-// Not covered, as in the engine: tokens of providers that have no fixed prefix, and `hf_…` tokens of Hugging Face.
+// Also covered: `hf_…` Hugging Face tokens (`hf_[A-Za-z0-9]{20,}`). Tokens of providers that have no fixed prefix are not covered.
 
 export const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/,
+  /\bhf_[A-Za-z0-9]{20,}/,
   /gh[pousr]_[A-Za-z0-9]{20,}/,
   /github_pat_[A-Za-z0-9_]{20,}/,
   /\bAKIA[0-9A-Z]{16}\b/,
