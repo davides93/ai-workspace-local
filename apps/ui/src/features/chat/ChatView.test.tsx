@@ -16,7 +16,7 @@ describe("chat, simple interface", () => {
     expect(within(log()).getByText(/Quanti PDF ci sono in Downloads/)).toBeInTheDocument();
     expect(box()).toBeEnabled();
     expect(screen.getByRole("button", { name: "Invia" })).toBeInTheDocument();
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).queryAllByRole("link")).toHaveLength(0);
+    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).toBeInTheDocument();
     // Nothing technical to choose: no agent, no engine, no «Prompt MCP».
     expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();

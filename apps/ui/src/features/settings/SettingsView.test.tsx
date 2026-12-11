@@ -24,8 +24,8 @@ describe("Settings view", () => {
     await user.click(within(mode).getByRole("button", { name: "Semplice" }));
     await waitFor(() => expect(location.hash).toMatch(/^#\/chat/));
     expect(save).toHaveBeenCalledWith("global", "ui.mode", "simple");
-    // The sections go away with the mode.
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).queryAllByRole("link")).toHaveLength(0);
+    // The sections rail goes away with the mode.
+    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Impostazioni", level: 1 })).toBeNull();
   });
 

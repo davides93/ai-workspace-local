@@ -8,9 +8,7 @@ export type NoticeTone = "neutral" | "warn" | "crit";
  * What a note offers in the simple interface, where its usual link would lead to a section that is not there: put a
  * sentence in the message box for the assistant to act on, or show every section (developer mode) and open the one that helps.
  */
-export type NoticeAction =
-  | { kind: "ask"; label: string; text: string }
-  | { kind: "developer"; label: string; to: string };
+export type NoticeAction = { kind: "ask"; label: string; text: string };
 
 export interface RunNoticeInfo {
   tone: NoticeTone;
@@ -24,7 +22,6 @@ export interface RunNoticeInfo {
 }
 
 const askAssistant = (text: string): NoticeAction => ({ kind: "ask", label: t("chat.chiedi_all_assistente"), text });
-const showAll = (to: string): NoticeAction => ({ kind: "developer", label: t("shell.mostra_tutte_le_sezioni"), to });
 
 /**
  * How a failed run is told. The backend marks the end of a run with `RUN_ERROR` and a code:
@@ -40,7 +37,7 @@ export function describeRunError(code?: string, simple = false): RunNoticeInfo {
       return simple
         ? {
             tone: "crit", icon: "alert", title: t("chat.errore_del_runtime"), hint: t("chat.il_modello_non_ha_risposto_semplice"),
-            actions: [askAssistant(t("chat.richiesta_controlla_il_motore")), showAll("/runtimes")],
+            actions: [askAssistant(t("chat.richiesta_controlla_il_motore"))],
           }
         : {
             tone: "crit", icon: "alert", title: t("chat.errore_del_runtime"),
@@ -49,7 +46,7 @@ export function describeRunError(code?: string, simple = false): RunNoticeInfo {
           };
     case "hook_blocked":
       return simple
-        ? { tone: "warn", icon: "shield", title: t("chat.bloccato_da_un_hook"), hint: t("chat.un_hook_di_sicurezza_ha"), actions: [showAll("/security/hooks")] }
+        ? { tone: "warn", icon: "shield", title: t("chat.bloccato_da_un_hook"), hint: t("chat.un_hook_di_sicurezza_ha") }
         : { tone: "warn", icon: "shield", title: t("chat.bloccato_da_un_hook"), hint: t("chat.un_hook_di_sicurezza_ha"), link: { to: "/security/hooks", label: t("chat.vedi_gli_hook") } };
     default:
       return { tone: "crit", icon: "alert", title: t("chat.run_non_riuscito") };
@@ -112,7 +109,7 @@ export function lastRunNotice(status: RunStatus | undefined, items: Item[], runn
   }
   if (status === "failed") {
     return simple
-      ? { tone: "crit", icon: "alert", title: t("chat.l_ultimo_run_non_e"), hint: t("chat.qui_sopra_c_e_quello_semplice"), actions: [askAssistant(t("chat.richiesta_controlla_il_motore")), showAll("/runtimes")] }
+      ? { tone: "crit", icon: "alert", title: t("chat.l_ultimo_run_non_e"), hint: t("chat.qui_sopra_c_e_quello_semplice"), actions: [askAssistant(t("chat.richiesta_controlla_il_motore"))] }
       : { tone: "crit", icon: "alert", title: t("chat.l_ultimo_run_non_e"), hint: t("chat.qui_sopra_c_e_quello") , link: { to: "/runtimes", label: t("chat.apri_i_runtime") } };
   }
   return null;

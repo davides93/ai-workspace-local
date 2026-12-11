@@ -10,7 +10,7 @@ import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
 import type { BrowserViewRequests, BrowserViewStatus } from "../types";
 import type {
   AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
-  ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
+  ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
@@ -581,6 +581,15 @@ export class MockTransport implements Transport {
     if (profile !== null && !profiles.some((p) => p.id === profile)) throw new Error(`Il profilo di inferenza \`${profile}\` non esiste`);
     if (profile === null) delete s.profile;
     else s.profile = profile;
+    s.updated_at = now();
+    return structuredClone(s);
+  }
+  async setSessionMode(id: string, mode: PolicyMode | null) {
+    const s = sessions.find((x) => x.id === id);
+    if (!s) throw new Error("Sessione non trovata");
+    if (mode !== null && !["plan", "ask", "auto-edit", "auto", "yolo"].includes(mode)) throw new Error(`Modalità di approvazione \`${mode}\` non valida`);
+    if (mode === null) delete s.mode;
+    else s.mode = mode;
     s.updated_at = now();
     return structuredClone(s);
   }

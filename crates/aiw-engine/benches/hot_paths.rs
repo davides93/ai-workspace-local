@@ -206,6 +206,7 @@ fn session(i: usize) -> Session {
         worktree: None,
         channel: None,
         profile: None,
+        mode: None,
     }
 }
 

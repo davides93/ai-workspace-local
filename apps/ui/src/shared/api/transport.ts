@@ -12,7 +12,7 @@ import type {
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
-  PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
 } from "./types";
 
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
@@ -136,6 +136,8 @@ export interface Transport {
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
+  /** Overrides the approval mode of a conversation; `null` goes back to the agent's own mode. */
+  setSessionMode(id: string, mode: PolicyMode | null): Promise<Session>;
   deleteSession(id: string): Promise<void>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;

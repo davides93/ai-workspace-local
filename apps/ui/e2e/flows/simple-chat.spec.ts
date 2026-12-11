@@ -86,7 +86,7 @@ test.describe("nothing leads to a hidden section", () => {
     await expect(conversation(page).getByText("Errore del runtime", { exact: true })).toBeVisible();
     expect(linksOutsideChat(await appLinks(page))).toEqual([]);
 
-    await page.getByRole("navigation", { name: "Sezioni" }).getByRole("button", { name: "Altro" }).click();
+    await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro" }).click();
     await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
     expect(linksOutsideChat(await appLinks(page)), "menu").toEqual([]);
     await page.keyboard.press("Escape");
@@ -96,15 +96,14 @@ test.describe("nothing leads to a hidden section", () => {
     expect(linksOutsideChat(await appLinks(page)), "palette").toEqual([]);
   });
 
-  test("the device in the rail is text, not a link, and there is no section list", async ({ page }) => {
+  test("the desktop rail is hidden and the sidebar footer hosts the menu with device and kill switch", async ({ page }) => {
     await openApp(page, "/chat");
-    const rail = page.getByRole("navigation", { name: "Sezioni" });
-    await expect(rail.getByRole("link")).toHaveCount(0);
-    // The rail is calm: no device card, no kill switch; everything else is behind «Altro».
-    await expect(rail.locator(".device-chip")).toHaveCount(0);
-    await expect(rail.getByRole("button", { name: "Kill switch" })).toHaveCount(0);
-    await expect(rail.getByRole("button", { name: "Altro" })).toBeVisible();
-    await rail.getByRole("button", { name: "Altro" }).click();
+    await expect(page.getByRole("navigation", { name: "Sezioni" })).toHaveCount(0);
+    const sidebar = page.getByRole("complementary", { name: "Sessioni" });
+    await expect(sidebar.locator(".device-chip")).toHaveCount(0);
+    await expect(sidebar.getByRole("button", { name: "Kill switch" })).toHaveCount(0);
+    await expect(sidebar.getByRole("button", { name: "Altro" })).toBeVisible();
+    await sidebar.getByRole("button", { name: "Altro" }).click();
     const menu = page.getByRole("dialog", { name: "Altro" });
     await expect(menu.locator(".device-chip")).toContainText("Studio-PC");
     await expect(menu.getByRole("button", { name: /Kill switch/ })).toBeVisible();
@@ -121,21 +120,17 @@ test.describe("nothing leads to a hidden section", () => {
 });
 
 test.describe("notes of the conversation", () => {
-  test("a failed run: «Chiedi all'assistente» types a sentence in the message box, «Mostra tutte le sezioni» opens the runtimes", async ({ page }) => {
+  test("a failed run: «Chiedi all'assistente» types a sentence in the message box, with no developer escape hatch", async ({ page }) => {
     await openApp(page, "/chat/ses_bug");
     const log = conversation(page);
     // The session is the Coder's: its name is in the header (the Assistente's is not, it is the one chat).
     await expect(page.getByRole("list", { name: "Come lavora questa sessione" }).getByText("Coder")).toBeVisible();
     const ask = log.getByRole("button", { name: /^Chiedi all'assistente/ });
     await expect(ask).toBeVisible();
+    await expect(log.getByRole("button", { name: /^Mostra tutte le sezioni/ })).toHaveCount(0);
     await ask.click();
     await expect(messageBox(page)).toHaveValue(/controlla perché il motore non funziona/);
     await expect(messageBox(page)).toBeFocused();
-
-    await log.getByRole("button", { name: /^Mostra tutte le sezioni/ }).click();
-    await expect(page).toHaveURL(/#\/runtimes$/);
-    await expect(page.getByRole("heading", { name: "Runtime", level: 1 })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Sicurezza" })).toBeVisible();
   });
 
   test("a lesson to review opens in a side panel, not in the Panoramica", async ({ page }) => {
@@ -180,8 +175,9 @@ test.describe("notes of the conversation", () => {
     await expect(meta.getByRole("link")).toHaveCount(0);
     await meta.getByRole("button", { name: /^Opzioni della conversazione/ }).click();
     const options = page.getByRole("dialog", { name: "Opzioni della conversazione" });
-    await expect(options.getByText("Approvazione")).toBeVisible();
-    await expect(options.getByText("Chiedi")).toBeVisible();
+    const approval = options.getByRole("combobox", { name: "Approvazione" });
+    await expect(approval).toBeVisible();
+    await expect(approval).toContainText("Chiedi");
   });
 });
 
@@ -377,8 +373,9 @@ test.describe("update notice", () => {
     await expect(rail.getByRole("link", { name: /^Aggiornamento disponibile/ })).toHaveAttribute("href", "#/settings");
 
     await goSimpleWithPalette(page);
-    const notice = rail.getByRole("button", { name: /^Aggiornamento disponibile/ });
-    await expect(rail.getByRole("link", { name: /^Aggiornamento disponibile/ })).toHaveCount(0);
+    const sidebar = page.getByRole("complementary", { name: "Sessioni" });
+    const notice = sidebar.getByRole("button", { name: /^Aggiornamento disponibile/ });
+    await expect(sidebar.getByRole("link", { name: /^Aggiornamento disponibile/ })).toHaveCount(0);
     await notice.click();
     const dialog = page.getByRole("dialog", { name: "Aggiornamento disponibile" });
     await expect(dialog.getByText("Versione 0.5.0-beta.3")).toBeVisible();

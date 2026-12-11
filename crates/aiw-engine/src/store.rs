@@ -491,6 +491,7 @@ impl Store {
                     worktree: None,
                     channel: None,
                     profile: None,
+                    mode: None,
                 })
             })
             .optional()
@@ -514,6 +515,7 @@ impl Store {
                     worktree: None,
                     channel: None,
                     profile: None,
+                    mode: None,
                 })
             })
             .map_err(db)?;
@@ -536,6 +538,7 @@ impl Store {
                     worktree: None,
                     channel: None,
                     profile: None,
+                    mode: None,
                 })
             })
             .map_err(db)?;
@@ -904,6 +907,7 @@ mod tests {
             worktree: None,
             channel: None,
             profile: None,
+            mode: None,
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {

@@ -73,11 +73,13 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
             </div>
           </div>
         ))}
-        <PrivacyPanel />
-        <div className="stack stack-sm">
-          <span className="eyebrow">{t("shell.modalita_dell_interfaccia")}</span>
-          <Segmented label={t("shell.modalita_dell_interfaccia")} value={mode} onChange={setMode} options={UI_MODES.map((m) => ({ id: m, label: UI_MODE_LABEL[m] }))} />
-        </div>
+        {!simple && <PrivacyPanel />}
+        {!simple && (
+          <div className="stack stack-sm">
+            <span className="eyebrow">{t("shell.modalita_dell_interfaccia")}</span>
+            <Segmented label={t("shell.modalita_dell_interfaccia")} value={mode} onChange={setMode} options={UI_MODES.map((m) => ({ id: m, label: UI_MODE_LABEL[m] }))} />
+          </div>
+        )}
         <div className="stack stack-sm">
           <span className="eyebrow">{t("common.language")}</span>
           <LanguageSelect />
@@ -86,6 +88,19 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
           <span className="eyebrow">{t("shell.tema")}</span>
           <Segmented label={t("shell.tema")} value={theme} onChange={setTheme} options={[{ id: "system", label: t("shell.sistema") }, { id: "light", label: t("shell.chiaro") }, { id: "dark", label: t("shell.scuro") }]} />
         </div>
+        {simple && (
+          <details className="more-advanced">
+            <summary>{t("shell.avanzate")}</summary>
+            <div className="more-advanced-body">
+              <span className="eyebrow">{t("shell.modalita_dell_interfaccia")}</span>
+              <p className="muted text-sm">{t("shell.avanzate_sviluppatore_hint")}</p>
+              <button type="button" className="btn" onClick={() => { setMode("developer"); onClose(); }}>
+                <Icon name="settings" size={15} />
+                <span>{t("shell.passa_a_sviluppatore")}</span>
+              </button>
+            </div>
+          </details>
+        )}
       </div>
     </Sheet>
     {watch && <PhoneBrowserView onClose={() => setWatch(false)} />}

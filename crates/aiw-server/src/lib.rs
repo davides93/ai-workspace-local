@@ -887,10 +887,12 @@ struct SessionPatch {
     title: Option<String>,
     /// Model of this conversation: a profile id, or an empty string to go back to the agent's own.
     profile: Option<String>,
+    /// Approval mode of this conversation: `plan` | `ask` | `auto-edit` | `auto` | `yolo`, or an empty string to go back to the agent's own.
+    mode: Option<String>,
 }
 async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
-    if b.title.is_none() && b.profile.is_none() {
-        return Err(Error::Invalid("niente da cambiare: indica `title` o `profile`".into()).into());
+    if b.title.is_none() && b.profile.is_none() && b.mode.is_none() {
+        return Err(Error::Invalid("niente da cambiare: indica `title`, `profile` o `mode`".into()).into());
     }
     let mut out = None;
     if let Some(t) = &b.title {
@@ -899,7 +901,10 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     if let Some(p) = &b.profile {
         out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
     }
-    ok(out.expect("one of the two changes ran"))
+    if let Some(m) = &b.mode {
+        out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
+    }
+    ok(out.expect("at least one change ran"))
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
     ok(s.engine.worktree_status(&id)?)

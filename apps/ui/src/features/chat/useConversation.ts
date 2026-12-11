@@ -11,9 +11,9 @@ import { actionText, type A2uiAction } from "./a2ui";
 import { useCancelRun, useStartRun } from "./api";
 import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
-import { HANDOFF, type ApprovalItem, type Item } from "./model/items";
+import { HANDOFF, type ApprovalItem, type Item, type QuestionItem, type SecretItem } from "./model/items";
 import { localAttachments, toUploads, type PendingFile } from "./model/pending";
-import { parseImageEvent, reduce } from "./model/reduce";
+import { parseImageEvent, reduce, settle } from "./model/reduce";
 
 import { t } from "../../shared/i18n";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
@@ -149,17 +149,49 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
 
   useEffect(() => () => unsub.current?.(), []);
 
+  const openQuestion = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "question" && it.outcome === undefined) return it;
+    }
+    return null;
+  }, [items]);
+  const openSecret = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "secret" && it.outcome === undefined) return it;
+    }
+    return null;
+  }, [items]);
+  const openPrompt: QuestionItem | SecretItem | null = openQuestion ?? openSecret;
+
   // The actions below keep a stable identity (rows are memoized) and read the latest state from here.
-  const latest = useRef({ sessionId, runId, startRun, cancelRun, respondApproval, attach });
-  latest.current = { sessionId, runId, startRun, cancelRun, respondApproval, attach };
+  const latest = useRef({ sessionId, runId, startRun, cancelRun, respondApproval, attach, openQuestion, openSecret });
+  latest.current = { sessionId, runId, startRun, cancelRun, respondApproval, attach, openQuestion, openSecret };
 
   /**
    * Sends a message, with the files chosen for it. `onRejected` runs when the run could not start
-   * (to give the text and the files back).
+   * (to give the text and the files back). When a run is paused on an open prompt (`aiw.question` or
+   * `aiw.secret_request`), answers a free-text-capable question directly or supersedes the paused run
+   * (declining the prompt first — never forwarding a secret through chat history).
    */
   const send = useCallback(async (text: string, onRejected?: () => void, files: PendingFile[] = []) => {
-    const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
-    if (!sid || rid) return;
+    const { sessionId: sid, runId: rid, startRun: start, attach: join, openQuestion: oq, openSecret: os } = latest.current;
+    if (!sid) return;
+    if (rid) {
+      if (!oq && !os) return;
+      // Free-text answer to an open choice question that accepts «Altro» (no attachments): resume the active run directly.
+      if (oq && !os && oq.q.kind === "choice" && oq.q.allow_other && files.length === 0 && text) {
+        try {
+          await api.answerQuestion(oq.q.id, { action: "answer", selected: null, other: text, confirmed: null, values: null });
+          void qc.invalidateQueries({ queryKey: qk.questions() });
+          return;
+        } catch (e) {
+          onRejected?.();
+          return void toast(t("ask.risposta_non_inviata", { error: errorMessage(e) }), "crit");
+        }
+      }
+    }
     let uploads: AttachmentUpload[] = [];
     if (files.length > 0) {
       try {
@@ -171,12 +203,28 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
       // The conversation changed while the files were read.
       if (current.current !== sid) return void onRejected?.();
     }
+    const superseding = !!rid && (!!oq || !!os);
     const tempId = `u-${Date.now()}`;
-    setItems((prev) => [...prev, { kind: "user", id: tempId, text, ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}) }]);
+    setItems((prev) => {
+      const base = superseding
+        ? settle(prev.map((it) => {
+            if (oq && it.kind === "question" && it.id === oq.id && it.outcome === undefined) return { ...it, outcome: "declined" as const, answer: null };
+            if (os && it.kind === "secret" && it.id === os.id && it.outcome === undefined) return { ...it, outcome: "declined" as const };
+            return it;
+          }))
+        : prev;
+      return [...base, { kind: "user", id: tempId, text, ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}) }];
+    });
     start.mutate(
       { sessionId: sid, input: text, thinking: thinking.current, ...(uploads.length > 0 ? { attachments: uploads } : {}) },
       {
-        onSuccess: ({ run_id }) => join(run_id, sid),
+        onSuccess: ({ run_id }) => {
+          if (superseding) {
+            void qc.invalidateQueries({ queryKey: qk.questions() });
+            void qc.invalidateQueries({ queryKey: qk.secretRequests() });
+          }
+          join(run_id, sid);
+        },
         onError: (e) => {
           setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
           onRejected?.();
@@ -185,7 +233,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
         },
       },
     );
-  }, []);
+  }, [api, qc]);
 
   const sendAction = useCallback((a: A2uiAction) => {
     const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
@@ -220,6 +268,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
 
   return {
     items, runId, running: runId !== null, runState, history, pending, respondingId,
+    openQuestion, openSecret, openPrompt, hasOpenPrompt: openPrompt !== null,
     reload: () => setReloadTick((n) => n + 1),
     send, sendAction, stop, respond,
   };

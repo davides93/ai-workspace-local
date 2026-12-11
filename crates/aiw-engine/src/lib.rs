@@ -1360,6 +1360,7 @@ impl Engine {
             s.worktree = self.worktree_info(&s.id);
             s.channel = channels.get(&s.id).cloned();
             s.profile = self.session_profile(&s.id);
+            s.mode = self.session_mode(&s.id);
         }
         Ok(list)
     }
@@ -1368,11 +1369,16 @@ impl Engine {
         s.worktree = self.worktree_info(id);
         s.channel = self.channel_session_kinds().remove(id);
         s.profile = self.session_profile(id);
+        s.mode = self.session_mode(id);
         Ok(s)
     }
     /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
     fn session_profile(&self, session_id: &str) -> Option<String> {
         self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
+    }
+    /// The approval mode chosen for this conversation alone, if any.
+    fn session_mode(&self, session_id: &str) -> Option<String> {
+        self.0.store.get_doc::<String>("session_mode", session_id).ok().flatten()
     }
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
@@ -1388,6 +1394,23 @@ impl Engine {
             }
             None => {
                 self.0.store.delete_doc("session_profile", id)?;
+            }
+        }
+        self.session(id)
+    }
+    /// Overrides the approval mode of a single conversation (`plan` | `ask` | `auto-edit` | `auto` | `yolo`);
+    /// `None` clears the override and returns to the agent's own mode.
+    pub fn set_session_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
+        self.0.store.session(id)?;
+        match mode {
+            Some(m) => {
+                if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
+                    return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
+                }
+                self.0.store.put_doc("session_mode", id, &m.to_string())?;
+            }
+            None => {
+                self.0.store.delete_doc("session_mode", id)?;
             }
         }
         self.session(id)
@@ -1417,6 +1440,7 @@ impl Engine {
             worktree: None,
             channel: None,
             profile: None,
+            mode: None,
         };
         match isolation.unwrap_or("none") {
             "none" | "" => {}
@@ -1460,6 +1484,7 @@ impl Engine {
             self.0.store.delete_doc("worktree", id)?;
         }
         let _ = self.0.store.delete_doc("session_profile", id);
+        let _ = self.0.store.delete_doc("session_mode", id);
         self.tasks_forget_session(id);
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
@@ -2044,6 +2069,9 @@ impl Engine {
             other => other,
         };
         let (mut agent, team) = self.session_agent(&session.agent_id).map_err(|e| gone("l'agente o il team", e))?;
+        if let Some(m) = self.session_mode(session_id) {
+            agent.mode = m;
+        }
         // A background task works while nobody is watching: never freer than «ask» (nothing that writes or acts without a
         // confirmation), and with what is left of the task's own limits as the budget of this run.
         if let Some(seed) = &task {
@@ -2075,7 +2103,28 @@ impl Engine {
         let cancel = CancellationToken::new();
         {
             // Check and insert under the same lock: two runs on one session would interleave
-            // their messages without seeing each other.
+            // their messages without seeing each other. If the active run is paused on an open
+            // interactive prompt (`ask_user` or `aiw_secret_request`), decline the prompt and
+            // supersede the paused run cleanly instead of returning a 409 conflict.
+            let superseded = {
+                let runs = self.0.runs.lock().unwrap();
+                runs.iter()
+                    .find(|(_, h)| !h.done && h.session_id.as_deref() == Some(session_id))
+                    .map(|(id, h)| (id.clone(), h.cancel.clone()))
+            };
+            if let Some((prev_id, prev_cancel)) = superseded {
+                if self.has_open_interaction(&prev_id) {
+                    self.decline_interactions_for_run(&prev_id);
+                    prev_cancel.cancel();
+                    for _ in 0..200 {
+                        let done = self.0.runs.lock().unwrap().get(&prev_id).is_none_or(|h| h.done);
+                        if done {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+            }
             let mut runs = self.0.runs.lock().unwrap();
             if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id)) {
                 return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
