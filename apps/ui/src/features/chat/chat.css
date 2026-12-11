@@ -54,19 +54,20 @@
 .ws-session-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--fg-faint); }
 .ws-session-agent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ws-session-actions {
-  display: flex; align-items: center; flex: none;
-  max-width: 0; overflow: hidden; opacity: 0; pointer-events: none;
+  position: absolute; right: 4px; bottom: 2px;
+  display: flex; align-items: center; padding: 1px 2px; border-radius: var(--r-sm);
+  background: var(--surface-2); opacity: 0;
   transition: opacity var(--dur-fast) var(--ease);
 }
 .ws-session:hover .ws-session-actions, .ws-session:focus-within .ws-session-actions {
-  max-width: 180px; padding-right: 4px; opacity: 1; pointer-events: auto;
+  opacity: 1;
 }
-.ws-session-actions .icon-btn { width: 24px; height: 24px; }
+.ws-session-actions .icon-btn { width: 22px; height: 22px; }
 .ws-rename { flex: 1; min-width: 0; padding: 6px 6px 6px 8px; display: flex; flex-direction: column; gap: 4px; }
 .ws-rename-row { display: flex; align-items: center; gap: 2px; }
 .ws-rename-row .input { flex: 1; min-width: 0; padding-block: 5px; }
 @media (pointer: coarse) {
-  .ws-session-actions { max-width: 220px; padding-right: 4px; opacity: 1; pointer-events: auto; }
+  .ws-session-actions { position: static; padding-right: 4px; background: transparent; opacity: 1; }
   .ws-session-actions .icon-btn { width: 32px; height: 32px; }
   .ws-session-main { padding-block: 11px; }
 }
