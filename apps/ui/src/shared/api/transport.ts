@@ -301,8 +301,10 @@ export interface Transport {
   workflows(): Promise<WorkflowDef[]>;
   saveWorkflow(w: WorkflowDef): Promise<WorkflowDef>;
   deleteWorkflow(id: string): Promise<void>;
-  runWorkflow(id: string, inputs?: Record<string, unknown>): Promise<WorkflowRun>;
+  runWorkflow(id: string, inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }): Promise<WorkflowRun>;
   workflowRuns(): Promise<WorkflowRun[]>;
+  resumeWorkflowRun(id: string, opts?: { force?: boolean }): Promise<WorkflowRun>;
+  cancelWorkflowRun(id: string): Promise<WorkflowRun>;
 
   evalSuites(): Promise<EvalSuite[]>;
   /** The server checks the suite (tasks, graders, agents and profiles named) and refuses it with the reason. */

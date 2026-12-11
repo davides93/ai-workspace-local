@@ -85,6 +85,8 @@ pub(crate) struct ProactiveRuntime {
     pub on_power: Mutex<Option<bool>>,
     /// Cancels the model call or run of the tick in progress (kill switch).
     pub current: Mutex<Option<CancellationToken>>,
+    /// Why the last scheduled workflow trigger was skipped by the shared safety gate, if any.
+    pub last_workflow_skip: Mutex<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -403,9 +405,14 @@ impl Engine {
         }
     }
 
-    /// The person set the level: the heartbeat may run again.
+    /// The person set the level: the heartbeat and scheduled workflows may run again.
     pub(crate) fn proactive_level_set(&self) {
         self.0.proactive.killed.store(false, std::sync::atomic::Ordering::SeqCst);
+        *self.0.proactive.last_workflow_skip.lock().unwrap() = None;
+    }
+
+    pub(crate) fn record_workflow_skip(&self, reason: Option<String>) {
+        *self.0.proactive.last_workflow_skip.lock().unwrap() = reason;
     }
 
     // -------------------------------------------------------------------------------- status & API
@@ -416,24 +423,31 @@ impl Engine {
     pub fn proactive_status_at(&self, now: DateTime<Local>) -> ProactiveStatus {
         let st = self.state();
         let level = self.proactive_level();
+        let gate = self.automation_gate();
         let today = now.format("%Y-%m-%d").to_string();
         let spent = if st.spent_day == today { st.spent_s } else { 0.0 } + self.tasks_seconds_today(now);
         let next_wake = (level != "off").then(|| self.next_wake(&st, now).to_rfc3339());
+        let quiet = gate.quiet_hours();
+        let quiet_hours = (!quiet.trim().is_empty()).then(|| quiet.trim().to_string());
         ProactiveStatus {
             level,
             last_tick: st.last_result.clone(),
             skipped_reason: st.last_skip.clone(),
             next_wake,
             budget_used_minutes: (spent / 60.0 * 10.0).round() / 10.0,
-            budget_minutes: self.cfg_u64("proactive.daily_budget_minutes", 15) as u32,
+            budget_minutes: gate.daily_budget_minutes() as u32,
             open_proposals: self
                 .0
                 .store
                 .proposal_list(Some("open"), 500)
                 .map(|l| l.iter().filter(|p| p.kind == "proposal").count() as u32)
                 .unwrap_or(0),
-            stopped_by_kill_switch: self.0.proactive.killed.load(std::sync::atomic::Ordering::SeqCst),
-            on_power: *self.0.proactive.on_power.lock().unwrap(),
+            stopped_by_kill_switch: gate.is_killed(),
+            on_power: gate.on_power(),
+            quiet_hours,
+            in_quiet_hours: gate.in_quiet_hours(now),
+            only_on_power: Some(gate.only_on_power()),
+            workflow_skipped_reason: self.0.proactive.last_workflow_skip.lock().unwrap().clone(),
         }
     }
 
@@ -658,18 +672,12 @@ impl Engine {
         if self.proactive_level() == "off" {
             return Some("L'assistente proattivo è spento: lo accendi dalle impostazioni.".into());
         }
-        if self.0.proactive.killed.load(std::sync::atomic::Ordering::SeqCst) {
-            return Some("Fermato dal pulsante di emergenza: ricomincia quando scegli di nuovo il livello nelle impostazioni.".into());
+        let gate = self.automation_gate();
+        if let Some(block) = gate.evaluate(now, false) {
+            return Some(block.text);
         }
-        let quiet = self.cfg_str("proactive.quiet_hours", "");
-        if in_quiet_hours(&quiet, now.time()) {
-            return Some(format!("Orario di silenzio ({}).", quiet.trim()));
-        }
-        let only_on_power = self.0.config.get("proactive.only_on_power").and_then(|v| v.as_bool()).unwrap_or(true);
-        if only_on_power && *self.0.proactive.on_power.lock().unwrap() == Some(false) {
-            return Some("Il computer è a batteria: aspetto che sia collegato.".into());
-        }
-        let budget_min = self.cfg_u64("proactive.daily_budget_minutes", 15);
+        // Also check the in-memory `state.spent_s` in case `state` was just reset/updated before saving.
+        let budget_min = gate.daily_budget_minutes();
         if state.spent_s + self.tasks_seconds_today(now) >= (budget_min * 60) as f64 {
             return Some(format!("Il tempo di oggi è finito ({budget_min} minuti): riprovo domani."));
         }

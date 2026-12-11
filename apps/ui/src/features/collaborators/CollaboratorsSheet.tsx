@@ -1,7 +1,10 @@
 import { useId, useState } from "react";
 import { useSystem } from "../../shared/query/system";
 import { Button, Field, Input, Sheet, Textarea } from "../../shared/ui";
+import { AutomationSafetyBar } from "../inbox/components/AutomationSafetyBar";
+import { ScheduledRoutinesPanel } from "../inbox/components/ScheduledRoutinesPanel";
 import { TasksPanel } from "../inbox/components/TasksPanel";
+import "../inbox/inbox.css";
 import { useCreateCollaborator } from "./api";
 import { problem, remoteComputer, toTask } from "./model";
 
@@ -29,7 +32,7 @@ export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
     <Sheet title={t("collab.title")} onClose={onClose}>
       <div className="stack stack-lg">
         <p className="muted">{remote ? t("collab.intro_remote", { device: remote }) : t("collab.intro")}</p>
-        <p className="muted">{t("collab.intro")}</p>
+        <AutomationSafetyBar />
         <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <Field label={t("collab.name")} htmlFor={`${id}-name`}>
             <Input id={`${id}-name`} value={name} maxLength={60} placeholder={t("collab.name_placeholder")} onChange={(e) => setName(e.target.value)} />
@@ -44,7 +47,8 @@ export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
           </Field>
           <Button type="submit" variant="primary" icon="sparkle" disabled={create.isPending}>{t("collab.start")}</Button>
         </form>
-        <TasksPanel />
+        <TasksPanel onNavigate={onClose} />
+        <ScheduledRoutinesPanel />
       </div>
     </Sheet>
   );

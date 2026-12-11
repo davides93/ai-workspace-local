@@ -55,9 +55,31 @@
 .tk-done-text { margin: 0; overflow-wrap: anywhere; }
 .tk-more-body { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); min-width: 0; }
 
+/* Shared background safety strip */
+.asb { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); min-width: 0; }
+.asb-stopped { border-color: var(--crit); }
+.asb-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.asb-title { font-size: var(--fs-xs); font-weight: 650; color: var(--fg); }
+.asb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--fg-muted); min-width: 0; }
+.asb-sep { opacity: 0.45; }
+.asb-notice { margin: 0; overflow-wrap: anywhere; }
+.asb-notice-crit { color: var(--crit); font-weight: 500; }
+
+/* Shared scheduled routines card */
+.sr-card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); min-width: 0; }
+.sr-eyebrow { font-size: var(--fs-xs); font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
+.sr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.sr-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--line); min-width: 0; }
+.sr-item:first-child { padding-top: 0; border-top: 0; }
+.sr-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 14ch; }
+.sr-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.sr-name { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.sr-detail { margin: 0; overflow-wrap: anywhere; }
+.sr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex: none; }
+
 /* A phone: bigger targets for the commands and the summaries that open the history. */
 @media (max-width: 600px), (pointer: coarse) {
-  .tk-actions .btn, .tk-say-row .btn, .tk-card .apv-actions .btn { min-height: 44px; }
+  .tk-actions .btn, .tk-say-row .btn, .tk-card .apv-actions .btn, .sr-actions .btn { min-height: 44px; }
   .tk-notes summary, .tk-more summary { display: flex; align-items: center; min-height: 44px; }
   .tk-chat { display: inline-flex; align-items: center; min-height: 44px; }
 }

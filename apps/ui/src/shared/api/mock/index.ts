@@ -189,6 +189,15 @@ export class MockTransport implements Transport {
   async kill() {
     for (const [, p] of this.pendingApprovals) p.resolve(false);
     this.taskStore.killSwitch();
+    proactiveState.killed = true;
+    for (const r of workflowRuns) {
+      if (r.status === "running" || r.status === "waiting_approval") {
+        r.status = "cancelled";
+        r.pause_reason = "kill_switch";
+        r.pause_text = "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        r.finished_at = now();
+      }
+    }
     this.ask.cancelRun();
     this.browser.endHandover();
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
@@ -833,11 +842,19 @@ export class MockTransport implements Transport {
     return structuredClone(p);
   }
   async proactiveStatus(): Promise<ProactiveStatus> {
-    const level = String(effective()["proactive.level"] ?? proactiveState.level) as ProactiveStatus["level"];
+    const eff = effective();
+    const level = String(eff["proactive.level"] ?? proactiveState.level) as ProactiveStatus["level"];
+    const quiet = String(eff["proactive.quiet_hours"] ?? "22:00-07:00").trim();
+    const onlyOnPower = eff["proactive.only_on_power"] === undefined ? true : Boolean(eff["proactive.only_on_power"]);
+    const budgetMinutes = Number(eff["proactive.daily_budget_minutes"] ?? 15);
     return {
-      level, last_tick: proactiveState.lastTick, next_wake: level === "off" ? undefined : new Date(Date.now() + 30 * 60_000).toISOString(),
-      budget_used_minutes: 2.5, budget_minutes: 15, open_proposals: proposals.filter((p) => p.kind === "proposal" && p.status === "open").length,
-      stopped_by_kill_switch: false,
+      level, last_tick: proactiveState.lastTick, next_wake: level === "off" || proactiveState.killed ? undefined : new Date(Date.now() + 30 * 60_000).toISOString(),
+      budget_used_minutes: 4, budget_minutes: Number.isFinite(budgetMinutes) ? budgetMinutes : 15, open_proposals: proposals.filter((p) => p.kind === "proposal" && p.status === "open").length,
+      stopped_by_kill_switch: proactiveState.killed,
+      on_power: true,
+      quiet_hours: quiet || undefined,
+      in_quiet_hours: false,
+      only_on_power: onlyOnPower,
     };
   }
   async proactiveTick(): Promise<TickResult> {
@@ -1443,7 +1460,52 @@ export class MockTransport implements Transport {
     if (i >= 0) workflows.splice(i, 1);
   }
   async workflowRuns() { return structuredClone(workflowRuns); }
-  async runWorkflow(id: string) {
+  async resumeWorkflowRun(id: string) {
+    if (proactiveState.killed) throw new ApiError(409, "Fermato dal pulsante di emergenza: riparte solo quando scegli di nuovo il livello nelle impostazioni.");
+    const run = workflowRuns.find((r) => r.id === id);
+    if (!run) throw new ApiError(404, `esecuzione workflow ${id} non trovata`);
+    if (run.status !== "paused") throw new ApiError(409, `l'esecuzione ${id} non è in pausa`);
+    run.status = "running";
+    run.pause_reason = undefined;
+    run.pause_text = undefined;
+    void (async () => {
+      for (const st of run.steps) {
+        if (st.status === "done" || st.status === "skipped") continue;
+        st.status = "running";
+        await sleep(600);
+        if (run.status !== "running") return;
+        st.status = "done";
+        st.output = "ok";
+      }
+      if (run.status === "running") {
+        run.status = "succeeded";
+        run.finished_at = now();
+      }
+    })();
+    return structuredClone(run);
+  }
+  async cancelWorkflowRun(id: string) {
+    const run = workflowRuns.find((r) => r.id === id);
+    if (!run) throw new ApiError(404, `esecuzione workflow ${id} non trovata`);
+    if (run.status !== "running" && run.status !== "waiting_approval" && run.status !== "paused") {
+      throw new ApiError(409, `l'esecuzione ${id} è già terminata`);
+    }
+    for (const st of run.steps) {
+      if (st.status === "running" || st.status === "waiting") {
+        st.status = "failed";
+        st.error = "annullato dall'utente";
+      }
+    }
+    run.status = "cancelled";
+    run.pause_reason = undefined;
+    run.pause_text = undefined;
+    run.finished_at = now();
+    return structuredClone(run);
+  }
+  async runWorkflow(id: string, _inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }) {
+    if (proactiveState.killed && !opts?.confirm_kill_switch) {
+      throw new ApiError(409, "Fermato dal pulsante di emergenza: riattiva l'automazione nelle impostazioni o conferma esplicitamente l'avvio.");
+    }
     const w = workflows.find((x) => x.id === id)!;
     const run: WorkflowRun = { id: nid("wfr"), workflow_id: id, status: "running", started_at: now(), steps: w.steps.map((s) => ({ id: s.id, status: "pending" })) };
     workflowRuns.unshift(run);
@@ -1833,6 +1895,7 @@ export class MockTransport implements Transport {
     // `null` removes the key from the layer, as the real config does.
     if (value === null) delete l.values[key];
     else l.values[key] = value;
+    if (key === "proactive.level") proactiveState.killed = false;
     return this.config();
   }
   async audit() { return structuredClone(audit); }

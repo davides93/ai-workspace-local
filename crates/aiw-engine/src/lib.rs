@@ -7,6 +7,7 @@ mod agent_computer;
 mod agent_credentials;
 pub mod agui_threads;
 pub mod attachments;
+mod automation_gate;
 pub mod background;
 pub mod backup;
 mod bgtasks;
@@ -242,6 +243,7 @@ pub(crate) struct Inner {
     pub kb_jobs: Mutex<kb::Jobs>,
     pub bus: broadcast::Sender<RunEventMsg>,
     pub workflow_runs: Mutex<Vec<WorkflowRun>>,
+    pub workflow_cancels: Mutex<HashMap<String, CancellationToken>>,
     pub scheduler: Mutex<aiw_workflow::Scheduler>,
     /// The proactive assistant's heartbeat (see `proactive`).
     pub proactive: proactive::ProactiveRuntime,
@@ -411,6 +413,7 @@ impl Engine {
             kb_jobs: Default::default(),
             bus,
             workflow_runs: Default::default(),
+            workflow_cancels: Default::default(),
             scheduler: Default::default(),
             proactive: Default::default(),
             tasks: bgtasks::TaskRuntime::new(!opts.no_tasks),
@@ -551,12 +554,7 @@ impl Engine {
             loop {
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 tick += 1;
-                let wfs: Vec<WorkflowDef> = e.0.store.list_docs("workflow").unwrap_or_default();
-                let due = e.0.scheduler.lock().unwrap().due(&wfs, aiw_core::datetime::Local::now());
-                for id in due {
-                    tracing::info!(workflow = %id, "scheduled trigger");
-                    let _ = e.run_workflow(&id, Map::new(), "workflow").await;
-                }
+                e.scheduled_workflows_pass(aiw_core::datetime::Local::now()).await;
                 e.proactive_pass();
                 e.tasks_pass();
                 if tick % 3 == 0 {
@@ -778,8 +776,9 @@ impl Engine {
         // The questions and the requests for a secret close first, each with its own outcome: the tool
         // that waits for one wakes up with `cancelled` and writes the closing event itself, before the run ends.
         let (n_questions, n_secrets) = self.close_interactions();
-        // Background tasks stop first and are marked paused, so that the runs that end next do not turn them into failures.
+        // Background tasks and active workflows stop first so that runs/approvals cancelled next do not turn them into generic failures.
         self.tasks_killed();
+        let n_workflows = self.workflows_killed();
         let runs: Vec<CancellationToken> = self.0.runs.lock().unwrap().values().filter(|r| !r.done).map(|r| r.cancel.clone()).collect();
         for c in &runs {
             c.cancel();
@@ -799,8 +798,9 @@ impl Engine {
         self.browser_view_revoke_all();
         let browser = self.0.browser.close().await;
         let detail = format!(
-            "{} run, {} conferme, {} domande, {} richieste di segreti, {} addestramenti, {} canali, {} sidecar fermati{}",
+            "{} run, {} workflow, {} conferme, {} domande, {} richieste di segreti, {} addestramenti, {} canali, {} sidecar fermati{}",
             runs.len(),
+            n_workflows,
             n_appr,
             n_questions,
             n_secrets,
@@ -810,7 +810,7 @@ impl Engine {
             if browser { ", browser chiuso" } else { "" }
         );
         self.audit_system("kill", &detail);
-        json!({"runs": runs.len(), "approvals": n_appr, "questions": n_questions, "secret_requests": n_secrets, "training": training.len(), "channels": channels_stopped, "sidecars": sidecars, "browser": browser})
+        json!({"runs": runs.len(), "workflows": n_workflows, "approvals": n_appr, "questions": n_questions, "secret_requests": n_secrets, "training": training.len(), "channels": channels_stopped, "sidecars": sidecars, "browser": browser})
     }
 
     // ------------------------------------------------------------------ runtimes
@@ -2520,25 +2520,223 @@ impl Engine {
         all.sort_by(|a, b| b.started_at.cmp(&a.started_at));
         all
     }
+    /// Evaluates due scheduled workflows against the shared [`automation_gate::AutomationGate`].
+    /// Blocked triggers are recorded in audit and status; allowed triggers launch and charge active
+    /// execution time to the shared daily budget.
+    pub async fn scheduled_workflows_pass(&self, now: aiw_core::datetime::DateTime<aiw_core::datetime::Local>) -> usize {
+        let wfs: Vec<WorkflowDef> = self.0.store.list_docs("workflow").unwrap_or_default();
+        let due = self.0.scheduler.lock().unwrap().due(&wfs, now);
+        let mut launched = 0usize;
+        for id in due {
+            let name = wfs.iter().find(|w| w.id == id).map(|w| w.name.as_str()).unwrap_or(id.as_str());
+            if let Some(block) = self.automation_gate().evaluate(now, false) {
+                tracing::info!(workflow = %id, reason = block.reason, "scheduled trigger skipped by safety gate");
+                self.record_workflow_skip(Some(format!("{name}: {}", block.text)));
+                let _ = self.0.store.add_audit(&AuditEntry {
+                    id: new_id("aud"),
+                    ts: now_rfc3339(),
+                    run_id: None,
+                    actor: "workflow".into(),
+                    action: "workflow.skipped".into(),
+                    tool: None,
+                    decision: Some(block.reason.into()),
+                    detail: format!("{name}: {}", block.text),
+                });
+                continue;
+            }
+            self.record_workflow_skip(None);
+            tracing::info!(workflow = %id, "scheduled trigger");
+            if self.run_workflow(&id, Map::new(), "workflow").await.is_ok() {
+                launched += 1;
+            }
+        }
+        launched
+    }
+
     /// Starts a workflow in the background and returns its first state.
     pub async fn run_workflow(&self, id: &str, inputs: Map<String, Value>, actor: &str) -> Result<WorkflowRun> {
+        self.run_workflow_with_confirm(id, inputs, actor, false).await
+    }
+
+    /// Starts a workflow; manual runs (`actor == "user"`) may bypass quiet hours and battery gates,
+    /// but never bypass an active kill switch unless `confirm_kill_switch` is true.
+    pub async fn run_workflow_with_confirm(
+        &self,
+        id: &str,
+        inputs: Map<String, Value>,
+        actor: &str,
+        confirm_kill_switch: bool,
+    ) -> Result<WorkflowRun> {
+        if self.automation_gate().is_killed() && !(actor == "user" && confirm_kill_switch) {
+            return Err(Error::Conflict(
+                "Fermato dal pulsante di emergenza: riattiva l'automazione nelle impostazioni o conferma esplicitamente l'avvio.".into(),
+            ));
+        }
         let wf: WorkflowDef = self.0.store.get_doc("workflow", id)?.ok_or_else(|| Error::NotFound(format!("workflow {id} non trovato")))?;
-        let (tx, rx) = oneshot::channel();
-        let host = EngineHost::for_workflow(self.clone(), wf.clone(), Some(tx));
+        let state = aiw_workflow::WorkflowState::new(&wf, inputs);
+        let run_id = state.run.id.clone();
+        let charge_budget = actor == "workflow" || matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. });
         let _ = self.0.store.add_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
-            run_id: None,
+            run_id: Some(run_id.clone()),
             actor: actor.into(),
             action: "workflow.run".into(),
             tool: None,
             decision: None,
             detail: wf.name.clone(),
         });
+        self.spawn_workflow_state(wf, state, charge_budget).await
+    }
+
+    async fn spawn_workflow_state(&self, wf: WorkflowDef, state: aiw_workflow::WorkflowState, charge_budget: bool) -> Result<WorkflowRun> {
+        let run_id = state.run.id.clone();
+        let cancel = CancellationToken::new();
+        self.0.workflow_cancels.lock().unwrap().insert(run_id.clone(), cancel.clone());
+        let (tx, rx) = oneshot::channel();
+        let host = EngineHost::for_workflow(self.clone(), wf, Some(tx)).with_cancel(cancel);
+        let engine = self.clone();
+        let cleanup_id = run_id.clone();
         tokio::spawn(async move {
-            aiw_workflow::run_workflow(&wf, inputs, &host).await;
+            let started = Instant::now();
+            aiw_workflow::run_from(state, &host).await;
+            engine.0.workflow_cancels.lock().unwrap().remove(&cleanup_id);
+            if charge_budget {
+                let active = started.elapsed().saturating_sub(host.approval_waited());
+                engine.spend_add(aiw_core::datetime::Local::now(), active.as_secs_f64());
+            }
         });
         rx.await.map_err(|_| Error::Runtime("il workflow non è partito".into()))
+    }
+
+    /// Cancels all active workflow runs when the emergency kill switch is pressed.
+    pub(crate) fn workflows_killed(&self) -> usize {
+        let tokens: Vec<CancellationToken> = self.0.workflow_cancels.lock().unwrap().values().cloned().collect();
+        for token in &tokens {
+            token.cancel();
+        }
+        let reason = "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        let active_ids: Vec<String> = self
+            .workflow_runs()
+            .into_iter()
+            .filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval"))
+            .map(|r| r.id)
+            .collect();
+        let mut count = 0usize;
+        for run_id in active_ids {
+            let known = self.0.workflow_runs.lock().unwrap().iter().find(|r| r.id == run_id).cloned();
+            let run = known.or_else(|| self.0.store.workflow_run(&run_id).ok().flatten());
+            if let Some(mut run) = run.filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval")) {
+                for s in run.steps.iter_mut().filter(|s| matches!(s.status.as_str(), "running" | "waiting")) {
+                    s.status = "failed".into();
+                    s.error = Some("Fermato dal pulsante di emergenza.".into());
+                }
+                run.status = "cancelled".into();
+                run.pause_reason = Some("kill_switch".into());
+                run.pause_text = Some(reason.into());
+                run.finished_at = Some(now_rfc3339());
+                let _ = self.0.store.save_workflow_run(&run);
+                let mut runs = self.0.workflow_runs.lock().unwrap();
+                if let Some(m) = runs.iter_mut().find(|r| r.id == run_id) {
+                    *m = run;
+                } else {
+                    runs.insert(0, run);
+                }
+                let _ = self.0.store.clear_workflow_state(&run_id);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Resumes a paused workflow run (e.g. one paused after an app restart).
+    pub async fn resume_workflow_run(&self, run_id: &str, force: bool) -> Result<WorkflowRun> {
+        let mut st = self
+            .0
+            .store
+            .workflow_state(run_id)?
+            .ok_or_else(|| Error::NotFound(format!("esecuzione workflow {run_id} non trovata o non riprendibile")))?;
+        if st.run.status != "paused" {
+            return Err(Error::Conflict(format!("l'esecuzione {run_id} non è in pausa (stato: {})", st.run.status)));
+        }
+        if let Some(block) = self.automation_gate().evaluate(aiw_core::datetime::Local::now(), force) {
+            return Err(Error::Conflict(block.text));
+        }
+        let wf: WorkflowDef = match self.0.store.get_doc("workflow", &st.run.workflow_id)? {
+            Some(wf) => wf,
+            None => {
+                let at = st.next.min(st.run.steps.len().saturating_sub(1));
+                if let Some(step) = st.run.steps.get_mut(at) {
+                    step.status = "failed".into();
+                    step.error = Some(format!("il workflow «{}» non esiste più", st.run.workflow_id));
+                }
+                st.run.status = "failed".into();
+                st.run.pause_reason = None;
+                st.run.pause_text = None;
+                st.run.finished_at = Some(now_rfc3339());
+                let _ = self.0.store.save_workflow_run(&st.run);
+                let _ = self.0.store.clear_workflow_state(run_id);
+                return Err(Error::NotFound(format!("workflow {} non trovato", st.run.workflow_id)));
+            }
+        };
+        let _ = self.0.store.add_audit(&AuditEntry {
+            id: new_id("aud"),
+            ts: now_rfc3339(),
+            run_id: Some(run_id.to_string()),
+            actor: "user".into(),
+            action: "workflow.resume".into(),
+            tool: None,
+            decision: None,
+            detail: format!("{} (dal passo {})", wf.name, st.next + 1),
+        });
+        st.run.status = "running".into();
+        st.run.pause_reason = None;
+        st.run.pause_text = None;
+        let charge_budget = matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. });
+        self.spawn_workflow_state(wf, st, charge_budget).await
+    }
+
+    /// Cancels an active or paused workflow run explicitly.
+    pub fn cancel_workflow_run(&self, run_id: &str) -> Result<WorkflowRun> {
+        if let Some(token) = self.0.workflow_cancels.lock().unwrap().get(run_id).cloned() {
+            token.cancel();
+        }
+        let known = self.0.workflow_runs.lock().unwrap().iter().find(|r| r.id == run_id).cloned();
+        let mut run = known
+            .or_else(|| self.0.store.workflow_run(run_id).ok().flatten())
+            .ok_or_else(|| Error::NotFound(format!("esecuzione workflow {run_id} non trovata")))?;
+        if !matches!(run.status.as_str(), "running" | "waiting_approval" | "paused") {
+            return Err(Error::Conflict(format!("l'esecuzione {run_id} è già terminata (stato: {})", run.status)));
+        }
+        for s in run.steps.iter_mut().filter(|s| matches!(s.status.as_str(), "running" | "waiting")) {
+            s.status = "failed".into();
+            s.error = Some("annullato dall'utente".into());
+        }
+        run.status = "cancelled".into();
+        run.pause_reason = None;
+        run.pause_text = None;
+        run.finished_at = Some(now_rfc3339());
+        self.0.store.save_workflow_run(&run)?;
+        {
+            let mut runs = self.0.workflow_runs.lock().unwrap();
+            if let Some(m) = runs.iter_mut().find(|r| r.id == run_id) {
+                *m = run.clone();
+            } else {
+                runs.insert(0, run.clone());
+            }
+        }
+        let _ = self.0.store.clear_workflow_state(run_id);
+        let _ = self.0.store.add_audit(&AuditEntry {
+            id: new_id("aud"),
+            ts: now_rfc3339(),
+            run_id: Some(run_id.to_string()),
+            actor: "user".into(),
+            action: "workflow.cancel".into(),
+            tool: None,
+            decision: None,
+            detail: run.workflow_id.clone(),
+        });
+        Ok(run)
     }
 
     /// Ends a run that nobody is going to finish: the steps that were going are `failed`, the run
@@ -2546,7 +2744,7 @@ impl Engine {
     pub(crate) fn abandon_workflow_run(&self, run_id: &str, reason: &str) {
         let known = self.0.workflow_runs.lock().unwrap().iter().find(|r| r.id == run_id).cloned();
         let run = known.or_else(|| self.0.store.workflow_run(run_id).ok().flatten());
-        if let Some(mut run) = run.filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval")) {
+        if let Some(mut run) = run.filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval" | "paused")) {
             for s in run.steps.iter_mut().filter(|s| matches!(s.status.as_str(), "running" | "waiting")) {
                 s.status = "failed".into();
                 s.error = Some(reason.into());
@@ -2561,28 +2759,28 @@ impl Engine {
         let _ = self.0.store.clear_workflow_state(run_id);
     }
 
-    /// Goes on with the workflow runs that were interrupted by a restart (state saved at every
-    /// step). The step that was running starts again from the beginning, so a step can run more
-    /// than once (at-least-once): a step with side effects should be safe to repeat. An approval
-    /// that was pending is asked again. A run whose workflow no longer exists is marked failed.
+    /// Recovers workflow runs that were interrupted by a restart (state saved at every step).
+    /// Matching `tasks_recover`, interrupted runs are marked `paused` with reason `restart` and
+    /// never replay side effects automatically on startup; the user inspects and resumes or
+    /// cancels each run explicitly. A run whose workflow no longer exists is marked failed.
     fn resume_workflows(&self) {
         let states = self.0.store.workflow_states().unwrap_or_default();
         for mut st in states {
             let run_id = st.run.id.clone();
             // A sub-workflow is never resumed on its own: its parent starts it again from the step
-            // that was waiting for it.
+            // that was waiting for it when the parent is resumed.
             if st.run.parent_run_id.is_some() {
                 self.abandon_workflow_run(&run_id, "interrotto dal riavvio: il workflow padre lo riavvia");
                 continue;
             }
-            let live = matches!(st.run.status.as_str(), "running" | "waiting_approval");
+            let live = matches!(st.run.status.as_str(), "running" | "waiting_approval" | "paused");
             let finished = self
                 .0
                 .store
                 .workflow_run(&run_id)
                 .ok()
                 .flatten()
-                .is_some_and(|r| !matches!(r.status.as_str(), "running" | "waiting_approval"));
+                .is_some_and(|r| !matches!(r.status.as_str(), "running" | "waiting_approval" | "paused"));
             if !live || finished {
                 let _ = self.0.store.clear_workflow_state(&run_id);
                 continue;
@@ -2595,25 +2793,30 @@ impl Engine {
                     step.error = Some(format!("il workflow «{}» non esiste più: run interrotto dal riavvio", st.run.workflow_id));
                 }
                 st.run.status = "failed".into();
+                st.run.pause_reason = None;
+                st.run.pause_text = None;
                 st.run.finished_at = Some(now_rfc3339());
                 let _ = self.0.store.save_workflow_run(&st.run);
                 let _ = self.0.store.clear_workflow_state(&run_id);
                 continue;
             };
+            if st.run.status == "paused" {
+                continue;
+            }
+            st.run.status = "paused".into();
+            st.run.pause_reason = Some("restart".into());
+            st.run.pause_text = Some("Interrotto dal riavvio dell'app: riprendi quando vuoi.".into());
+            let _ = self.0.store.save_workflow_run(&st.run);
+            let _ = self.0.store.save_workflow_state(&st);
             let _ = self.0.store.add_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: Some(run_id.clone()),
                 actor: "workflow".into(),
-                action: "workflow.resume".into(),
+                action: "workflow.paused".into(),
                 tool: None,
-                decision: None,
-                detail: format!("{} (dal passo {})", wf.name, st.next + 1),
-            });
-            st.run.status = "running".into();
-            let host = EngineHost::for_workflow(self.clone(), wf, None);
-            tokio::spawn(async move {
-                aiw_workflow::run_from(st, &host).await;
+                decision: Some("restart".into()),
+                detail: format!("{} (interrotto dal riavvio al passo {})", wf.name, st.next + 1),
             });
         }
     }

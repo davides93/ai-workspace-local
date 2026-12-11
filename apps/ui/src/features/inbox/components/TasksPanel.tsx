@@ -11,7 +11,7 @@ import { t } from "../../../shared/i18n";
  * paused, resumed, told something and cancelled; the confirmation a task waits for is answered here too. A hidden live
  * region says in words when a task changes state (paused, waiting for a confirmation, finished…).
  */
-export function TasksPanel() {
+export function TasksPanel({ onNavigate }: { onNavigate?: () => void } = {}) {
   const tasks = useTasks();
   const pause = usePauseTask();
   const resume = useResumeTask();
@@ -68,7 +68,7 @@ export function TasksPanel() {
             <ul className="tk-list" aria-label={t("inbox.task_open_label")}>
               {open.map((task) => (
                 <li key={task.id}>
-                  <TaskCard task={task} busy={busy.has(task.id)} answering={approval.pending} actions={actions} />
+                  <TaskCard task={task} busy={busy.has(task.id)} answering={approval.pending} actions={actions} onNavigate={onNavigate} />
                 </li>
               ))}
             </ul>
@@ -76,7 +76,7 @@ export function TasksPanel() {
           {done.length > 0 && (
             <div className="tk-finished">
               <h3 className="tk-sub">{t("inbox.task_finished_title")}</h3>
-              <ul className="tk-done-list">{done.map((task) => <TaskDoneRow key={task.id} task={task} />)}</ul>
+              <ul className="tk-done-list">{done.map((task) => <TaskDoneRow key={task.id} task={task} onNavigate={onNavigate} />)}</ul>
               {total > done.length && <p className="faint text-xs">{t("inbox.task_finished_latest", { shown: done.length, total })}</p>}
             </div>
           )}
