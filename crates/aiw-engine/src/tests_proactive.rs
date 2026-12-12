@@ -535,3 +535,240 @@ async fn a_workspace_cannot_switch_the_connectors_on() {
     assert!(e.0.config.get("connectors.calendar.sources").is_none_or(|v| v == json!([])));
     assert!(e.tool_registry().get("mail_recent").unwrap().available().is_err());
 }
+
+fn gguf_model(id: &str, runtimes: &[&str]) -> LocalModel {
+    serde_json::from_value(json!({
+        "id": id,
+        "name": id,
+        "path": format!("/models/{id}.gguf"),
+        "format": "gguf",
+        "size_bytes": (2.5 * 1024.0 * 1024.0 * 1024.0) as u64,
+        "context_length": 40960,
+        "capabilities": ["chat", "tools", "reasoning"],
+        "runtimes": runtimes,
+        "params_b": 4.0,
+    }))
+    .unwrap()
+}
+
+fn set_desktop_cpu(e: &Engine) {
+    let mut device = e.device();
+    device.memory_mb = 64 * 1024;
+    device.available_memory_mb = 48 * 1024;
+    device.accelerators.retain(|a| a.kind == "cpu");
+    e.set_device(device);
+}
+
+struct FailingBackend(&'static str);
+
+#[async_trait::async_trait]
+impl aiw_runtimes::ChatBackend for FailingBackend {
+    async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+        Ok(vec!["scripted".into()])
+    }
+
+    async fn chat(
+        &self,
+        _req: aiw_runtimes::ChatRequest,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> aiw_core::Result<futures::stream::BoxStream<'static, aiw_core::Result<ChatDelta>>> {
+        Err(Error::Runtime(self.0.into()))
+    }
+}
+
+#[tokio::test]
+async fn auto_fallback_resolves_to_a_concrete_runtime_for_filter_and_ask_once() {
+    let (e, b, _d, ws) = rig(vec![
+        ScriptedBackend::text_turn(r#"{"act": true, "item": 1, "why": "nuovo file"}"#),
+        ScriptedBackend::text_turn(r#"{"title": "Controlla file", "noticed": "Nuovo file trovato.", "instruction": "Leggi il file"}"#),
+        ScriptedBackend::text_turn("pong"),
+    ])
+    .await;
+    set_desktop_cpu(&e);
+    on(&e, "propose");
+    // Single installed model: plan_auto_roles leaves summarize as None, so proactive_filter_profile
+    // falls back to resolve_auto_profile(AdviserTask::Chat) which returns runtime_id = "auto".
+    *e.0.models.write().unwrap() = vec![gguf_model("qwen3-4b-q4_k_m", &["llama-embedded"])];
+
+    let prof = e.proactive_filter_profile().await.unwrap();
+    assert_eq!(prof.runtime_id, "llama-embedded", "auto runtime must be resolved before backend lookup");
+    assert_eq!(prof.model, "qwen3-4b-q4_k_m");
+
+    let inbox = ws.path().join("inbox");
+    std::fs::create_dir(&inbox).unwrap();
+    e.set_config("global", "proactive.watch_folders", json!([inbox.display().to_string()])).unwrap();
+    let _ = e.proactive_tick_at(Wake::Interval, Local::now() - D::seconds(10)).await.unwrap();
+    std::fs::write(inbox.join("nota.txt"), "ciao").unwrap();
+    let r = e.proactive_tick_at(Wake::Interval, Local::now() + D::seconds(5)).await.unwrap();
+    assert_eq!((r.outcome.as_str(), r.model_called), ("proposed", true), "{r:?}");
+    assert_eq!(open_proposals(&e).len(), 1);
+
+    // ask_once defensively resolves an unresolved auto profile as well.
+    let mut raw_auto = e.resolve_auto_profile(aiw_core::api::AdviserTask::Chat).unwrap();
+    assert_eq!(raw_auto.runtime_id, "auto");
+    raw_auto.params.max_tokens = Some(32);
+    let reply = e.ask_once(&raw_auto, vec![aiw_runtimes::Msg::user("ping")], &tokio_util::sync::CancellationToken::new()).await.unwrap();
+    assert_eq!(reply, "pong");
+    assert_eq!(calls(&b), 3);
+}
+
+#[tokio::test]
+async fn single_model_runtime_preserves_currently_serving_model_on_auto_fallback() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        device: None,
+        extra_bin_dirs: vec![],
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    set_desktop_cpu(&e);
+    *e.0.models.write().unwrap() = vec![gguf_model("qwen3-4b-q4_k_m", &["llama-server"])];
+    e.0.runtimes.register_running_sidecar_for_test("llama-server", "http://127.0.0.1:1", Some("already-serving-qwen")).await;
+
+    let prof = e.proactive_filter_profile().await.unwrap();
+    assert_eq!(prof.runtime_id, "llama-server");
+    assert_eq!(prof.model, "already-serving-qwen", "must keep the model already served by a single-model runtime");
+}
+
+#[tokio::test]
+async fn skipped_model_tick_preserves_last_tick_at_so_items_are_not_dropped() {
+    let (e, _b, _d, ws) = rig(vec![]).await;
+    on(&e, "propose");
+    // Remove usable model from the default profile so proactive_filter_model skips the model.
+    e.save_profile(InferenceProfile {
+        id: "default".into(),
+        name: "Empty".into(),
+        description: None,
+        runtime_id: "llama-embedded".into(),
+        model: String::new(),
+        params: InferenceParams { context: Some(8192), ..Default::default() },
+    })
+    .unwrap();
+
+    let inbox = ws.path().join("inbox");
+    std::fs::create_dir(&inbox).unwrap();
+    e.set_config("global", "proactive.watch_folders", json!([inbox.display().to_string()])).unwrap();
+
+    let t0 = Local::now() - D::seconds(30);
+    let r0 = e.proactive_tick_at(Wake::Interval, t0).await.unwrap();
+    assert_eq!(r0.outcome, "nothing");
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()));
+
+    std::fs::write(inbox.join("doc.txt"), "contenuto").unwrap();
+    let t1 = Local::now() + D::seconds(5);
+    let r1 = e.proactive_tick_at(Wake::Interval, t1).await.unwrap();
+    assert!(r1.model_skipped.is_some(), "expected model_skipped: {r1:?}");
+    assert_eq!(
+        e.proactive_last_tick_at().as_deref(),
+        Some(t0.to_rfc3339().as_str()),
+        "last_tick_at must not advance when the model is skipped"
+    );
+
+    // Once a model becomes available, the next tick still sees doc.txt and proposes it.
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::text_turn(r#"{"act": true, "item": 1, "why": "nuovo documento"}"#),
+        ScriptedBackend::text_turn(r#"{"title": "Esamina doc.txt", "noticed": "Nuovo doc.", "instruction": "Leggi doc.txt"}"#),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+    e.save_profile(InferenceProfile {
+        id: "default".into(),
+        name: "Ready".into(),
+        description: None,
+        runtime_id: "llama-embedded".into(),
+        model: "scripted".into(),
+        params: InferenceParams { context: Some(8192), ..Default::default() },
+    })
+    .unwrap();
+
+    let t2 = Local::now() + D::seconds(10);
+    let r2 = e.proactive_tick_at(Wake::Interval, t2).await.unwrap();
+    assert_eq!((r2.outcome.as_str(), r2.model_called, open_proposals(&e).len()), ("proposed", true, 1), "{r2:?}");
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t2.to_rfc3339().as_str()));
+    assert_eq!(calls(&backend), 2);
+}
+
+#[tokio::test]
+async fn failed_filter_tick_preserves_last_tick_at_and_retries_on_next_tick() {
+    let (e, _b, _d, ws) = rig(vec![]).await;
+    on(&e, "propose");
+    e.register_native_runtime("llama-embedded", Arc::new(FailingBackend("errore temporaneo")));
+
+    let inbox = ws.path().join("inbox");
+    std::fs::create_dir(&inbox).unwrap();
+    e.set_config("global", "proactive.watch_folders", json!([inbox.display().to_string()])).unwrap();
+
+    let t0 = Local::now() - D::seconds(30);
+    let _ = e.proactive_tick_at(Wake::Interval, t0).await.unwrap();
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()));
+
+    std::fs::write(inbox.join("report.pdf"), "pdf").unwrap();
+    let t1 = Local::now() + D::seconds(5);
+    let r1 = e.proactive_tick_at(Wake::Interval, t1).await.unwrap();
+    assert_eq!(r1.outcome, "nothing");
+    assert!(r1.reason.as_deref().unwrap_or_default().contains("errore temporaneo"), "{r1:?}");
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()), "last_tick_at must not advance when tick_work fails");
+
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::text_turn(r#"{"act": true, "item": 1, "why": "nuovo report"}"#),
+        ScriptedBackend::text_turn(r#"{"title": "Leggi report", "noticed": "Nuovo report.", "instruction": "Riassumi report.pdf"}"#),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+
+    let t2 = Local::now() + D::seconds(10);
+    let r2 = e.proactive_tick_at(Wake::Interval, t2).await.unwrap();
+    assert_eq!((r2.outcome.as_str(), open_proposals(&e).len()), ("proposed", 1), "{r2:?}");
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t2.to_rfc3339().as_str()));
+    assert_eq!(calls(&backend), 2);
+}
+
+#[tokio::test]
+async fn multi_item_tick_holds_watermark_until_all_items_drain_without_duplicates() {
+    let (e, b, _d, ws) = rig(vec![
+        ScriptedBackend::text_turn(r#"{"act": true, "item": 1, "why": "prima cartella"}"#),
+        ScriptedBackend::text_turn(r#"{"title": "Proposta A", "noticed": "File in A.", "instruction": "Controlla A"}"#),
+        ScriptedBackend::text_turn(r#"{"act": true, "item": 1, "why": "seconda cartella"}"#),
+        ScriptedBackend::text_turn(r#"{"title": "Proposta B", "noticed": "File in B.", "instruction": "Controlla B"}"#),
+    ])
+    .await;
+    on(&e, "propose");
+    let dir_a = ws.path().join("cartella_a");
+    let dir_b = ws.path().join("cartella_b");
+    std::fs::create_dir(&dir_a).unwrap();
+    std::fs::create_dir(&dir_b).unwrap();
+    e.set_config("global", "proactive.watch_folders", json!([dir_a.display().to_string(), dir_b.display().to_string()])).unwrap();
+
+    let t0 = Local::now() - D::seconds(30);
+    let _ = e.proactive_tick_at(Wake::Interval, t0).await.unwrap();
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()));
+
+    std::fs::write(dir_a.join("a.txt"), "a").unwrap();
+    std::fs::write(dir_b.join("b.txt"), "b").unwrap();
+
+    // Tick 1 with 2 fresh items: proposes item 1 and keeps last_tick_at at t0.
+    let t1 = Local::now() + D::seconds(5);
+    let r1 = e.proactive_tick_at(Wake::Interval, t1).await.unwrap();
+    assert_eq!((r1.outcome.as_str(), open_proposals(&e).len()), ("proposed", 1), "{r1:?}");
+    assert_eq!(
+        e.proactive_last_tick_at().as_deref(),
+        Some(t0.to_rfc3339().as_str()),
+        "watermark must stay at t0 while another fresh item remains unproposed"
+    );
+
+    // Tick 2: skips already-proposed item via proposal_source_exists, proposes the remaining item, and advances watermark.
+    let t2 = Local::now() + D::seconds(10);
+    let r2 = e.proactive_tick_at(Wake::Interval, t2).await.unwrap();
+    assert_eq!((r2.outcome.as_str(), open_proposals(&e).len()), ("proposed", 2), "{r2:?}");
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t2.to_rfc3339().as_str()));
+
+    // Tick 3: nothing left to drain, no duplicate proposals, no model call.
+    let t3 = Local::now() + D::seconds(15);
+    let r3 = e.proactive_tick_at(Wake::Interval, t3).await.unwrap();
+    assert_eq!((r3.outcome.as_str(), r3.model_called, open_proposals(&e).len(), calls(&b)), ("nothing", false, 2, 4), "{r3:?}");
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t3.to_rfc3339().as_str()));
+}

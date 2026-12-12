@@ -258,6 +258,24 @@ impl Supervisor {
         self.last_logs.lock().unwrap().get(id).map(|logs| logs.lock().unwrap().iter().cloned().collect()).unwrap_or_default()
     }
 
+    #[cfg(feature = "testing")]
+    pub async fn insert_running_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
+        let handle = SidecarHandle {
+            runtime_id: id.to_string(),
+            endpoint: endpoint.to_string(),
+            port: 0,
+            model: model.map(str::to_string),
+            ctx: None,
+            adapters: vec![],
+            started_at: Instant::now(),
+            logs: Arc::new(Mutex::new(VecDeque::new())),
+            model_path: None,
+            pid: None,
+            child: None,
+        };
+        self.running.lock().await.insert(id.to_string(), handle);
+    }
+
     pub async fn running_ids(&self) -> Vec<String> {
         self.running.lock().await.keys().cloned().collect()
     }
