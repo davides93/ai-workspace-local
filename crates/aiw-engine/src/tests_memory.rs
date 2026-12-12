@@ -527,3 +527,33 @@ async fn teacher_agent_is_seeded_and_restored_when_missing() {
     assert!(e.agents().unwrap().iter().any(|a| a.id == "teacher"));
     assert!(e.agents().unwrap().iter().any(|a| a.id == "operator"));
 }
+
+#[tokio::test]
+async fn clean_text_masks_known_secrets_and_generic_credential_patterns() {
+    const PROVIDER: &str = "provider-secret-9f8e7d6c";
+    const SETTING: &str = "brave-setting-1a2b3c4d";
+    let (e, _d, _w) = engine(vec![]).await;
+    e.set_provider_auth("hf", Some(Some(PROVIDER.into())), Some("http://127.0.0.1:9".into())).await.unwrap();
+    e.set_config("global", "search.brave_api_key", json!(SETTING)).unwrap();
+
+    let created = create(
+        &e,
+        &format!(
+            "Usa {PROVIDER}, {SETTING}, Authorization: Basic dXNlcjpwYXNz, password=kvpass, https://u:urlpass@host.example/api?api_key=qsecret"
+        ),
+        "fact",
+    );
+    for leaked in [PROVIDER, SETTING, "dXNlcjpwYXNz", "kvpass", "urlpass", "qsecret"] {
+        assert!(!created.text.contains(leaked), "{leaked} leaked into memory: {}", created.text);
+    }
+    assert!(created.text.contains(crate::traces::REDACTED), "{}", created.text);
+
+    let updated = e
+        .memory_update(
+            &created.id,
+            MemoryPatch { text: Some(format!("Chiave aggiornata: {SETTING} e token=tok_new_99")), ..Default::default() },
+        )
+        .unwrap();
+    assert!(!updated.text.contains(SETTING) && !updated.text.contains("tok_new_99"), "{}", updated.text);
+    assert!(updated.text.contains(crate::traces::REDACTED), "{}", updated.text);
+}
