@@ -169,8 +169,7 @@ pub(super) fn clip(s: &str, max: usize) -> String {
 /// Free text from elsewhere (an error, a memory, an argument): `token=…`, `password: …`, `Bearer …` and
 /// credentials in URLs are hidden by the redactor of the diagnostics.
 pub(super) fn redact(s: &str) -> String {
-    static PATTERNS: std::sync::OnceLock<Vec<(regex::Regex, &'static str)>> = std::sync::OnceLock::new();
-    crate::diagnostics::scrub_line(PATTERNS.get_or_init(crate::diagnostics::line_patterns), s)
+    crate::diagnostics::scrub_line(s)
 }
 
 /// [`clip`], then [`redact`].

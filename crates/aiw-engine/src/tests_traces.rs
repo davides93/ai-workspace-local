@@ -106,10 +106,18 @@ fn redactor_masks_known_formats_and_stored_secrets() {
         assert_eq!(out, format!("token {REDACTED} fine"), "{secret}");
     }
     assert_eq!(r.apply("Authorization: Bearer abc.def-123456"), format!("Authorization: Bearer {REDACTED}"));
+    assert_eq!(r.apply("Authorization: Basic dXNlcjpwYXNz"), format!("Authorization: Basic {REDACTED}"));
+    assert_eq!(r.apply("Authorization: raw-secret-token"), format!("Authorization: {REDACTED}"));
     assert_eq!(r.apply("-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\ndopo"), format!("{REDACTED}\ndopo"));
     assert_eq!(r.apply("la password è hunter2-secret"), format!("la password è {REDACTED}"));
-    // Short stored values are not masked (they would eat ordinary words), plain text is untouched.
+    assert_eq!(r.apply("config token=tok_val_123 password: my_pass_456"), format!("config token={REDACTED} password: {REDACTED}"));
+    assert_eq!(
+        r.apply(r#"{"api_key": "my_api_key_789", "url": "https://user:pass@host.example/api?token=qsecret&ok=1"}"#),
+        format!(r#"{{"api_key": "{REDACTED}", "url": "https://{REDACTED}@host.example/api?token={REDACTED}&ok=1"}}"#)
+    );
+    // Short stored values and ordinary words containing a token prefix are not masked.
     assert_eq!(r.apply("abc e sk-corto"), "abc e sk-corto");
+    assert_eq!(r.apply("@scope/task-runner-mcp-server"), "@scope/task-runner-mcp-server");
 }
 
 #[tokio::test]
