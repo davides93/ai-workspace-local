@@ -1888,6 +1888,8 @@ impl Engine {
             agent,
             profile,
             history,
+            history_seqs: vec![],
+            user_msg_seq: 0,
             user_input,
             user_extra: Default::default(),
             system_extra,
@@ -2133,7 +2135,20 @@ impl Engine {
         // Only a model known not to see images loses them; an unknown one gets them and the runner
         // retries without them if the backend refuses.
         let vision = self.vision_support(&profile).unwrap_or(true);
-        let history = self.history_with_attachments(session_id, &self.0.store.messages(session_id)?, vision);
+        let checkpoint = self.0.store.compaction_checkpoint(session_id)?;
+        let after_seq = checkpoint.as_ref().map_or(0, |c| c.up_to_seq);
+        let stored_after = self.0.store.messages_with_seq(session_id, after_seq)?;
+        let (mut history, mut history_seqs) = (Vec::new(), Vec::new());
+        if let Some(cp) = &checkpoint {
+            let [sum_user, sum_asst] = aiw_agent::summary_history_msgs(&cp.summary);
+            history.push(sum_user);
+            history_seqs.push(cp.up_to_seq);
+            history.push(sum_asst);
+            history_seqs.push(cp.up_to_seq);
+        }
+        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, &stored_after, vision);
+        history.extend(recent_msgs);
+        history_seqs.extend(recent_seqs);
         let user_msg = ChatMessage {
             id: new_id("msg"),
             role: "user".into(),
@@ -2146,6 +2161,7 @@ impl Engine {
             created_at: now_rfc3339(),
         };
         self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
+        let user_msg_seq = self.0.store.max_message_seq(session_id)?;
         if session.title == "Nuova sessione" && user_msg.name.is_none() {
             session.title = match attached.first() {
                 Some(first) if input.trim().is_empty() => session_title(&first.name),
@@ -2160,6 +2176,8 @@ impl Engine {
         // own, and what was allowed in the chat of the same session does not carry over either.
         let allow = if task.is_some() { Default::default() } else { self.session_allow(session_id) };
         let mut run_input = self.build_input(&run_id, session_id, agent, profile, history, input, cancel, 0, allow);
+        run_input.history_seqs = history_seqs;
+        run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
         if !attached.is_empty() {
@@ -2256,6 +2274,11 @@ impl Engine {
                 created_at: now_rfc3339(),
             }));
             let _ = engine.0.store.append_messages(&session.id, &stored);
+            if let Some(cp) = &out.compaction {
+                if cp.up_to_seq > 0 && !cp.summary.trim().is_empty() {
+                    let _ = engine.0.store.upsert_compaction_checkpoint(&session.id, cp.up_to_seq, &cp.summary);
+                }
+            }
             let _ = engine.0.store.finish_run(&rid, status);
             if let Ok(mut s) = engine.0.store.session(&session.id) {
                 s.last_status = Some(status.into());
@@ -3208,6 +3231,8 @@ mod tests_eval;
 #[cfg(test)]
 mod tests_vault;
 // The folders of the person exist on macOS only; the tests use canonicalised temp dirs (verbatim paths on Windows).
+#[cfg(test)]
+mod tests_compaction;
 #[cfg(test)]
 mod tests_credentials;
 #[cfg(all(test, unix))]

@@ -379,10 +379,16 @@ impl Engine {
             .collect()
     }
 
-    /// The conversation as the model gets it: [`to_msgs`] plus the attachments of the user messages.
+    /// The conversation as the model gets it: [`to_msgs`] plus the attachments of the user messages,
+    /// preserving the store `seq` of each emitted message.
     /// `vision` is false only when the model is known not to see images.
-    pub(crate) fn history_with_attachments(&self, session_id: &str, stored: &[ChatMessage], vision: bool) -> Vec<Msg> {
-        build_history(stored, vision, &mut |m, want_images| {
+    pub(crate) fn history_with_attachments_seqs(
+        &self,
+        session_id: &str,
+        stored: &[(i64, ChatMessage)],
+        vision: bool,
+    ) -> (Vec<Msg>, Vec<i64>) {
+        build_history_with_seqs(stored, vision, &mut |m, want_images| {
             self.load_attachment_files(session_id, m.attachments.as_deref().unwrap_or_default(), want_images)
         })
     }
@@ -513,16 +519,27 @@ fn has_image(m: &ChatMessage) -> bool {
 /// their text blocks every time; their images are sent again only for the last
 /// [`HISTORY_IMAGE_MESSAGES`] messages that have any. `load` reads the files of a message (and the
 /// images only when asked).
+#[cfg(test)]
 pub(crate) fn build_history(stored: &[ChatMessage], vision: bool, load: &mut dyn FnMut(&ChatMessage, bool) -> Vec<AttFile>) -> Vec<Msg> {
+    let with_seqs: Vec<(i64, ChatMessage)> = stored.iter().enumerate().map(|(i, m)| (i as i64 + 1, m.clone())).collect();
+    build_history_with_seqs(&with_seqs, vision, load).0
+}
+
+pub(crate) fn build_history_with_seqs(
+    stored: &[(i64, ChatMessage)],
+    vision: bool,
+    load: &mut dyn FnMut(&ChatMessage, bool) -> Vec<AttFile>,
+) -> (Vec<Msg>, Vec<i64>) {
     let with_images: Vec<usize> = stored
         .iter()
         .enumerate()
-        .filter(|(_, m)| m.role == "user" && has_image(m) && !to_msgs(std::slice::from_ref(m)).is_empty())
+        .filter(|(_, (_, m))| m.role == "user" && has_image(m) && !to_msgs(std::slice::from_ref(m)).is_empty())
         .map(|(i, _)| i)
         .collect();
     let recent: Vec<usize> = with_images.iter().rev().take(HISTORY_IMAGE_MESSAGES).copied().collect();
     let mut out = Vec::with_capacity(stored.len());
-    for (i, m) in stored.iter().enumerate() {
+    let mut seqs = Vec::with_capacity(stored.len());
+    for (i, (seq, m)) in stored.iter().enumerate() {
         let Some(mut msg) = to_msgs(std::slice::from_ref(m)).into_iter().next() else { continue };
         if m.role == "user" && m.attachments.as_ref().is_some_and(|a| !a.is_empty()) {
             let want_images = recent.contains(&i);
@@ -538,6 +555,7 @@ pub(crate) fn build_history(stored: &[ChatMessage], vision: bool, load: &mut dyn
             });
         }
         out.push(msg);
+        seqs.push(*seq);
     }
-    out
+    (out, seqs)
 }

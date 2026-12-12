@@ -82,6 +82,10 @@ pub(crate) fn local_fit(m: &LocalModel, device: &DeviceProfile) -> Fit {
     Fit::from_label(&aiw_models::fit_need(aiw_models::min_memory_mb(m.size_bytes, 0), &m.format, device).0)
 }
 
+/// Minimum context window required for a dedicated `ModelRole::Summarize` model so it can fit
+/// a meaningful transcript chunk plus its output summary without thrashing.
+pub const MIN_SUMMARIZE_CONTEXT: u64 = 4096;
+
 /// Context window for a profile: what the model supports, capped by how comfortably it fits
 /// (the KV cache grows with it) and never below 2048.
 pub(crate) fn context_for(model_context: Option<u64>, fit: Fit) -> u32 {
@@ -684,13 +688,21 @@ pub fn plan_auto_roles(
     }
 
     if matches!(tier.as_str(), "m" | "l" | "xl") {
-        // The smallest installed chat model, if it is a different (and smaller) one than what runs already.
-        let smallest = installed.iter().filter(|c| c.runtime_ready && c.scores.chat > 0 && c.fit >= Fit::Ok).min_by(|a, b| {
+        let has_min_summarize_ctx = |c: &&Candidate| {
+            c.context.is_none_or(|ctx| ctx >= MIN_SUMMARIZE_CONTEXT) && context_for(c.context, c.fit) as u64 >= MIN_SUMMARIZE_CONTEXT
+        };
+        let cmp_small = |a: &&Candidate, b: &&Candidate| {
             ((a.params_b * 10.0) as u32)
                 .cmp(&((b.params_b * 10.0) as u32))
                 .then(a.size_bytes.cmp(&b.size_bytes))
                 .then_with(|| a.id.cmp(&b.id))
-        });
+        };
+        // The smallest installed chat model with enough context for a minimal chunk, if it is a
+        // different (and smaller) one than what runs already.
+        let smallest = installed
+            .iter()
+            .filter(|c| c.runtime_ready && c.scores.chat > 0 && c.fit >= Fit::Ok && has_min_summarize_ctx(c))
+            .min_by(cmp_small);
         if let Some(small) = smallest {
             let known_main = resident.iter().map(|c| c.params_b).fold(f64::MAX, f64::min);
             let is_new = !resident.iter().any(|c| c.id == small.id);
@@ -705,6 +717,21 @@ pub fn plan_auto_roles(
                     out.notes
                         .push("Il modello piccolo per i riassunti non sta in memoria insieme agli altri: uso quello principale.".into());
                 }
+            }
+        }
+        if out.summarize.is_none() {
+            let known_main = resident.iter().map(|c| c.params_b).fold(f64::MAX, f64::min);
+            let skipped_too_small_ctx = installed.iter().any(|c| {
+                c.runtime_ready
+                    && c.scores.chat > 0
+                    && c.fit >= Fit::Ok
+                    && !has_min_summarize_ctx(&c)
+                    && !resident.iter().any(|r| r.id == c.id)
+                    && (resident.is_empty() || c.params_b < known_main)
+            });
+            if skipped_too_small_ctx {
+                out.notes
+                    .push("Il modello piccolo per i riassunti ha una finestra di contesto troppo ridotta: uso quello principale.".into());
             }
         }
     }
@@ -1072,5 +1099,17 @@ mod tests {
         // Nor one that is only as strong as "m".
         let mid = PeerPlanner { name: "Portatile".into(), tier: "m".into(), model: "x".into() };
         assert!(picks(&device("android", 4, None), &[], "qwen3-8b", Some(&mid)).plan.is_none());
+    }
+
+    #[test]
+    fn summarize_role_falls_back_to_main_when_small_model_context_is_too_small() {
+        let d = device("linux", 24, None);
+        assert_eq!(aiw_hw::tier_for(&d), "m");
+        let main = installed("qwen3-8b");
+        let mut tiny = installed("qwen3-0.6b");
+        tiny.context_length = Some(2048); // below MIN_SUMMARIZE_CONTEXT (4096)
+        let p = plan_auto_roles(&d, &[main.clone(), tiny], &catalog(), &avail(), &main_model(&main.id), None);
+        assert_eq!(p.summarize, None, "small model with 2048 context must not be assigned to summarize");
+        assert!(p.notes.iter().any(|n| n.contains("finestra di contesto troppo ridotta")), "{:?}", p.notes);
     }
 }
