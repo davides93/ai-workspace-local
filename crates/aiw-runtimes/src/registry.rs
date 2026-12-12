@@ -209,6 +209,21 @@ impl RuntimeRegistry {
         self.supervisor.endpoint(id).await.and_then(|(_, m)| m)
     }
 
+    /// Registers a synthetic running sidecar for tests without spawning an external process.
+    #[cfg(feature = "testing")]
+    pub async fn register_running_sidecar_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
+        self.supervisor.insert_running_for_test(id, endpoint, model).await;
+        self.status.write().unwrap().insert(
+            id.to_string(),
+            Status {
+                status: "running".into(),
+                endpoint: Some(endpoint.to_string()),
+                loaded: model.map(|m| vec![m.to_string()]).unwrap_or_default(),
+                ..Default::default()
+            },
+        );
+    }
+
     pub fn manifests(&self) -> Vec<RuntimeManifest> {
         self.manifests.read().unwrap().clone()
     }

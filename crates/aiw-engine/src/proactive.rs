@@ -106,6 +106,7 @@ struct TickAccounting<'a> {
     at: DateTime<Local>,
     result: TickResult,
     cancel: CancellationToken,
+    advance_watermark: bool,
 }
 
 impl Drop for TickAccounting<'_> {
@@ -113,7 +114,9 @@ impl Drop for TickAccounting<'_> {
         self.cancel.cancel();
         *self.engine.0.proactive.current.lock().unwrap() = None;
         self.state.spent_s += self.started.elapsed().as_secs_f64();
-        self.state.last_tick_at = Some(self.at.to_rfc3339());
+        if self.advance_watermark {
+            self.state.last_tick_at = Some(self.at.to_rfc3339());
+        }
         self.state.last_skip = None;
         self.state.last_result = Some(self.result.clone());
         self.engine.save_state(&self.state);
@@ -341,6 +344,10 @@ impl Engine {
     }
     fn state(&self) -> State {
         self.0.store.get_doc(STATE_KIND, STATE_ID).ok().flatten().unwrap_or_default()
+    }
+    #[cfg(test)]
+    pub(crate) fn proactive_last_tick_at(&self) -> Option<String> {
+        self.state().last_tick_at
     }
     /// Seconds the heartbeat itself used today (the time of the background tasks is counted apart).
     pub(crate) fn proactive_spent_s(&self, now: DateTime<Local>) -> f64 {
@@ -642,14 +649,19 @@ impl Engine {
             at: now,
             result: Self::result(wake, "nothing", Some("Il controllo è stato interrotto.".into()), now),
             cancel: cancel.clone(),
+            advance_watermark: false,
         };
-        let mut result = self.tick_work(wake, now, &accounting.state, &cancel).await.unwrap_or_else(|e| {
-            let mut r = Self::result(wake, "nothing", Some(format!("Non sono riuscito a completare il controllo: {e}")), now);
-            r.model_called = false;
-            r
-        });
+        let (mut result, advance_watermark) = match self.tick_work(wake, now, &accounting.state, &cancel).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                let mut r = Self::result(wake, "nothing", Some(format!("Non sono riuscito a completare il controllo: {e}")), now);
+                r.model_called = false;
+                (r, false)
+            }
+        };
         result.at = now.to_rfc3339();
         accounting.result = result.clone();
+        accounting.advance_watermark = advance_watermark;
         Ok(result)
     }
 
@@ -679,7 +691,7 @@ impl Engine {
         None
     }
 
-    async fn tick_work(&self, wake: Wake, now: DateTime<Local>, state: &State, cancel: &CancellationToken) -> Result<TickResult> {
+    async fn tick_work(&self, wake: Wake, now: DateTime<Local>, state: &State, cancel: &CancellationToken) -> Result<(TickResult, bool)> {
         self.refresh_proposals(now);
         let mut created: Vec<String> = vec![];
         let agent_id = self.cfg_str("proactive.agent", "operator");
@@ -787,7 +799,7 @@ impl Engine {
             result.reason =
                 Some(if created.is_empty() { "Niente di nuovo da guardare.".into() } else { "Promemoria e riepilogo pronti.".into() });
             result.proposals = created;
-            return Ok(result);
+            return Ok((result, true));
         }
 
         // One question to the smallest model: on this device, else on a paired one, else the step is skipped
@@ -798,7 +810,7 @@ impl Engine {
                 result.reason = Some(if created.is_empty() { why.clone() } else { format!("Riepilogo e promemoria pronti. {why}") });
                 result.model_skipped = Some(why);
                 result.proposals = created;
-                return Ok(result);
+                return Ok((result, false));
             }
         };
         result.delegated_to = delegated.clone();
@@ -825,14 +837,14 @@ impl Engine {
                 result.model_skipped = Some(why.clone());
                 result.reason = Some(why);
                 result.proposals = created;
-                return Ok(result);
+                return Ok((result, false));
             }
             Err(e) => return Err(e),
         };
         let Some(n) = parse_filter(&answer, fresh.len()) else {
             result.reason = Some("Il filtro non ha trovato nulla che meriti una proposta adesso.".into());
             result.proposals = created;
-            return Ok(result);
+            return Ok((result, true));
         };
         let item = fresh[n - 1].clone();
 
@@ -873,7 +885,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
         created.push(p.id);
         result.outcome = "proposed".into();
         result.proposals = created;
-        Ok(result)
+        Ok((result, fresh.len() == 1))
     }
 
     /// Today's remaining events and the mail since `since`, from the local connectors (none when they are off).
@@ -963,8 +975,8 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
     /// The smallest suitable model for the filter: the `summarize` role of the automatic roles when the device
     /// has one, else the adviser's chat choice. On a runtime that holds one model at a time it never asks for
     /// a different model than the one that is running (that would restart it under the person's chat).
-    async fn proactive_filter_profile(&self) -> Result<InferenceProfile> {
-        let main_profile = self.resolve_auto_profile(AdviserTask::Agent).or_else(|_| self.profile("default")).ok();
+    pub(crate) async fn proactive_filter_profile(&self) -> Result<InferenceProfile> {
+        let main_profile = self.profile("auto:agent").or_else(|_| self.profile("default")).ok();
         let picked = main_profile.as_ref().and_then(|main| {
             let picks = adviser::plan_auto_roles(
                 &self.device(),
@@ -980,10 +992,11 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
                 prof
             })
         });
-        let mut profile = match picked {
+        let raw = match picked {
             Some(p) => p,
             None => self.resolve_auto_profile(AdviserTask::Chat)?,
         };
+        let (mut profile, _) = self.resolve_runtime(raw)?;
         if self.0.runtimes.holds_one_model(&profile.runtime_id) {
             if let Some(current) = self.0.runtimes.serving_model(&profile.runtime_id).await {
                 profile.model = current;
@@ -1014,6 +1027,13 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
 
     /// One short question, the whole answer as text.
     pub(crate) async fn ask_once(&self, p: &InferenceProfile, messages: Vec<Msg>, cancel: &CancellationToken) -> Result<String> {
+        let resolved;
+        let p = if p.runtime_id == "auto" {
+            resolved = self.resolve_runtime(p.clone())?.0;
+            &resolved
+        } else {
+            p
+        };
         let backend = self
             .0
             .runtimes
