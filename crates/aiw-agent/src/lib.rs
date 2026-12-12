@@ -22,7 +22,10 @@ pub use hooks::HookConfig;
 pub use internal::{internal_tools, InternalTool};
 pub use narrow::{narrow_sandbox, narrow_tools, narrow_tools_delegating};
 pub use policy::{Decision, Policy, PolicyRule};
-pub use runner::{to_msgs, user_msg, AgentRunner, Checkpoint, RunEnd, RunHost, RunInput, RunOutcome, UserExtra, INSTRUCTION_NAME};
+pub use runner::{
+    summary_history_msgs, to_msgs, user_msg, AgentRunner, Checkpoint, CompactionResult, RunEnd, RunHost, RunInput, RunOutcome, UserExtra,
+    INSTRUCTION_NAME,
+};
 pub use skills::Skill;
 
 #[cfg(test)]
@@ -172,6 +175,8 @@ mod tests {
                 params: InferenceParams { context: Some(8192), ..Default::default() },
             },
             history: vec![],
+            history_seqs: vec![],
+            user_msg_seq: 0,
             user_input: "Fai il lavoro".into(),
             user_extra: Default::default(),
             system_extra: vec![],

@@ -146,7 +146,16 @@ CREATE INDEX api_tokens_prefix ON api_tokens(prefix);
 CREATE INDEX api_tokens_device ON api_tokens(device_id);
 ";
 
-const STAGES: [&str; 6] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6];
+const STAGE_7: &str = "
+CREATE TABLE compaction_checkpoints (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    up_to_seq INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+";
+
+const STAGES: [&str; 7] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -182,6 +191,9 @@ fn data_for(stage: usize) -> &'static str {
         }
         6 => {
             "INSERT INTO api_tokens (id, name, kind, salt, hash, prefix, scopes, created_at) VALUES ('tok_1', 'Telefono', 'device', 's', 'h', 'aiw_ab', '[\"device\"]', '2026-11-12T10:00:00Z');"
+        }
+        7 => {
+            "INSERT INTO compaction_checkpoints (session_id, up_to_seq, summary, created_at) VALUES ('ses_1', 1, 'Riassunto iniziale del contratto', '2026-11-12T10:30:00Z');"
         }
         _ => "",
     }
@@ -303,6 +315,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             if stage >= 6 {
                 assert_eq!(s.token_list().unwrap()[0].name, "Telefono", "{ctx}");
             }
+            if stage >= 7 {
+                let cp = s.compaction_checkpoint("ses_1").unwrap().expect("stage 7 checkpoint kept");
+                assert_eq!(cp.up_to_seq, 1, "{ctx}");
+                assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
+            }
 
             // The tables the stage did not have exist now and work.
             s.put_doc("agent", "nuovo", &serde_json::json!({"x": 1})).unwrap();
@@ -394,7 +411,35 @@ fn table_counts_list_the_data_tables_without_the_index_internals() {
     s.put_doc("agent", "a", &serde_json::json!({})).unwrap();
     let counts = s.table_counts().unwrap();
     let names: Vec<&str> = counts.iter().map(|(n, _)| n.as_str()).collect();
-    assert!(names.contains(&"documents") && names.contains(&"api_tokens") && names.contains(&"kb_chunks") && names.contains(&"memories"));
+    assert!(
+        names.contains(&"documents")
+            && names.contains(&"api_tokens")
+            && names.contains(&"kb_chunks")
+            && names.contains(&"memories")
+            && names.contains(&"compaction_checkpoints")
+    );
     assert!(!names.iter().any(|n| n.starts_with("sqlite_") || n.contains("_fts_")), "{names:?}");
     assert_eq!(counts.iter().find(|(n, _)| n == "documents").unwrap().1, 1);
+}
+
+#[test]
+fn deleting_a_session_cascades_to_compaction_checkpoints() {
+    let s = Store::in_memory().unwrap();
+    let ses = Session {
+        id: "ses_del".into(),
+        title: "Test".into(),
+        agent_id: "operator".into(),
+        created_at: "2026-11-12T10:00:00Z".into(),
+        updated_at: "2026-11-12T10:00:00Z".into(),
+        last_status: None,
+        worktree: None,
+        channel: None,
+        profile: None,
+    };
+    s.upsert_session(&ses).unwrap();
+    s.upsert_compaction_checkpoint("ses_del", 5, "Summary up to 5").unwrap();
+    assert_eq!(s.compaction_checkpoint("ses_del").unwrap().unwrap().up_to_seq, 5);
+
+    s.delete_session("ses_del").unwrap();
+    assert!(s.compaction_checkpoint("ses_del").unwrap().is_none());
 }

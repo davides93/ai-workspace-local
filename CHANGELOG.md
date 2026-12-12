@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Compattazione persistente della chat con riassunto a blocchi e fallback deterministico.** I riassunti di compattazione vengono salvati in SQLite (schema v7, tabella `compaction_checkpoints` con cancellazione a cascata sulla sessione) mentre la tabella `messages` resta append-only per cronologia, tracce e dataset. I turni successivi caricano il riassunto più recente e i soli messaggi successivi; la compattazione rispetta la finestra di contesto effettiva del modello di riassunto suddividendo le trascrizioni lunghe in blocchi, ripiega su un taglio deterministico che non separa mai i risultati dei tool dalle loro chiamate in caso di errore, gestisce anche thread brevi con output o allegati molto grandi e richiede almeno 4.096 token di contesto per assegnare un modello piccolo al ruolo `summarize`. Provato con test automatici su backend finti; **non provato con un modello locale reale su dispositivo**.
 - **Android: un errore nativo non ferma più l'app.** Il plugin nativo risponde sempre all'avvio (AICore assente, libreria che non si carica, memoria), cattura anche gli `Error` e le coroutine non hanno più eccezioni senza gestore; le regole R8 non rinominano più il ponte JNI dei controlli in background. **Non provato su un telefono; la causa del crash segnalato sulla build 5015 non è ancora confermata (servono i report degli store).**
 
 ## 0.5.0-beta.13 - pre-release
