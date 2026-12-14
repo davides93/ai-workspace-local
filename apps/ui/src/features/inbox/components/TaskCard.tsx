@@ -159,7 +159,7 @@ export function TaskDoneRow({ task, onNavigate }: { task: BackgroundTask; onNavi
       <div className="tk-done-head">
         <Pill tone={status.tone}>{status.label}</Pill>
         <span id={`${id}-t`} className="tk-done-title">{task.title}</span>
-        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm" onClick={onNavigate}>{t("inbox.apri_la_chat")}</Link>
+        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm tk-done-chat" onClick={onNavigate}>{t("inbox.apri_la_chat")}</Link>
         <time className="faint text-xs" dateTime={task.finished_at ?? task.updated_at}>{relTime(task.finished_at ?? task.updated_at)}</time>
       </div>
       {ended && <p className="text-sm muted tk-done-text"><span className="faint">{task.error ? t("inbox.task_error") : t("inbox.task_result")}{" "}</span>{ended}</p>}
