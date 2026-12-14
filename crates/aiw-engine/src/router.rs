@@ -338,20 +338,8 @@ pub struct RouteInput<'a> {
     pub embedded_accelerators: &'a [&'a str],
 }
 
-/// Rough KV cache per token of context when the header does not say: about 26 KB per GB of weights
-/// (a 4.9 GB Llama 3 8B needs 128 KB per token).
-const KV_BYTES_PER_GB: u64 = 26_000;
-
-fn kv_mb(spec: &ModelSpec, ctx: u32) -> (u64, bool) {
-    match spec.kv_bytes_per_token {
-        Some(b) => ((b * ctx as u64) >> 20, false),
-        None => (((spec.size_bytes / (1 << 30)).max(1) * KV_BYTES_PER_GB * ctx as u64) >> 20, true),
-    }
-}
-
 fn need_mb(spec: &ModelSpec, ctx: u32) -> (u64, u64, bool) {
-    let (kv, est) = kv_mb(spec, ctx);
-    (aiw_models::min_memory_mb(spec.size_bytes, kv), kv, est)
+    aiw_models::memory_need_mb(spec.size_bytes, spec.kv_bytes_per_token, ctx)
 }
 
 fn gb(mb: u64) -> String {
@@ -964,7 +952,10 @@ impl crate::Engine {
                 let block_count = gguf.as_ref().and_then(|i| i.block_count());
                 ModelSpec::from_local(m, kv, block_count)
             }
-            None => ModelSpec { id: id.into(), ..Default::default() },
+            None => {
+                let size_bytes = self.0.runtimes.info("ollama").ok().and_then(|r| r.loaded_model_sizes.get(id).copied()).unwrap_or(0);
+                ModelSpec { id: id.into(), size_bytes, ..Default::default() }
+            }
         }
     }
 
@@ -979,6 +970,33 @@ impl crate::Engine {
         self.route_spec(&spec, context, allow_remote, None)
     }
 
+    /// Whether remote cloud runtimes (`kind == "remote"`) are allowed by `privacy.allow_cloud_models`.
+    pub(crate) fn allow_cloud_models(&self) -> bool {
+        self.0.config.get("privacy.allow_cloud_models").and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    /// True when `runtime_id` refers to a runtime whose manifest/info declares `kind == "remote"`.
+    pub(crate) fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+        self.0
+            .runtimes
+            .info(runtime_id)
+            .map(|r| r.kind == "remote")
+            .unwrap_or_else(|_| self.0.runtimes.manifest(runtime_id).map(|m| m.kind == "remote").unwrap_or(false))
+    }
+
+    /// Clear localized error returned when `privacy.allow_cloud_models` blocks a remote runtime.
+    pub(crate) fn cloud_egress_blocked_error(&self, runtime_id: &str) -> Error {
+        if self.0.config.get_str("ui.language").as_deref() == Some("en") {
+            Error::Denied(format!(
+                "Remote cloud models are blocked (Local only is on): runtime \"{runtime_id}\" would send this conversation off your device. Switch to a local model or allow cloud models in Settings → Privacy and control."
+            ))
+        } else {
+            Error::Denied(format!(
+                "I modelli remoti sono bloccati («Solo locale» attivo): il runtime «{runtime_id}» invierebbe la conversazione fuori dal dispositivo. Passa a un modello locale oppure consenti i modelli remoti in Impostazioni → Privacy e controllo."
+            ))
+        }
+    }
+
     pub(crate) fn route_spec(
         &self,
         spec: &ModelSpec,
@@ -991,6 +1009,7 @@ impl crate::Engine {
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
+        let allow_remote = allow_remote && self.allow_cloud_models();
         rank(&RouteInput {
             model: spec,
             want_context: want,
@@ -1006,7 +1025,11 @@ impl crate::Engine {
 
     /// Resolves a profile whose runtime is `auto`. Other profiles come back as they are, with no plan.
     pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        let allow_cloud = self.allow_cloud_models();
         if p.runtime_id != "auto" {
+            if !allow_cloud && self.is_remote_runtime(&p.runtime_id) {
+                return Err(self.cloud_egress_blocked_error(&p.runtime_id));
+            }
             return Ok((p, None));
         }
         if p.model.is_empty() {
@@ -1038,6 +1061,11 @@ impl crate::Engine {
         }
         let Some(mut plan) = RoutePlan::from_decision(decision.clone(), &p.model, extra).map(|pl| pl.with_block_count(spec.block_count))
         else {
+            if !allow_cloud && p.params.allow_remote {
+                if let Some(blocked) = decision.excluded.iter().find(|e| self.is_remote_runtime(&e.runtime_id)) {
+                    return Err(self.cloud_egress_blocked_error(&blocked.runtime_id));
+                }
+            }
             let why = decision.excluded.iter().take(4).map(|e| format!("{}: {}", e.runtime_name, e.reason)).collect::<Vec<_>>().join("; ");
             return Err(Error::Conflict(format!(
                 "Nessun runtime può eseguire «{}» su questo dispositivo{}",
@@ -1053,6 +1081,9 @@ impl crate::Engine {
             });
         }
         let first = &plan.steps[0];
+        if !allow_cloud && (first.remote || self.is_remote_runtime(&first.runtime_id)) {
+            return Err(self.cloud_egress_blocked_error(&first.runtime_id));
+        }
         p.runtime_id = first.runtime_id.clone();
         p.model = first.model.clone();
         p.params.context = Some(first.context);
@@ -1252,6 +1283,9 @@ impl crate::Engine {
                       -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
                     let (engine, step, adapters) = (engine.clone(), step.clone(), adapters.clone());
                     Box::pin(async move {
+                        if !engine.allow_cloud_models() && (step.remote || engine.is_remote_runtime(&step.runtime_id)) {
+                            return Err(engine.cloud_egress_blocked_error(&step.runtime_id));
+                        }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), &adapters, gpu_layers).await
                     })

@@ -187,6 +187,9 @@ impl RunHost for EngineHost {
     }
 
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
+        if !self.engine.allow_cloud_models() && self.engine.is_remote_runtime(&profile.runtime_id) {
+            return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
+        }
         // The model the router chose for this run (not the models of the roles, or of a sub-agent).
         if let (Some(plan), Some(run_id)) = (&self.route, &self.run_id) {
             let first = &plan.steps[0];

@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, Session } from "../../../shared/api/types";
+import { useOpenProposalCount } from "../../inbox/api";
+import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -28,12 +30,14 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({ session, agent, profile, role, routing, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
   /** Simple interface: the role of the model («Intelligente»), shown before the model's own name; absent when unknown. */
   role?: string;
+  /** Whether the active runtime runs locally on this device or sends prompts to a remote cloud runtime. */
+  routing?: "local" | "cloud";
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
@@ -56,6 +60,10 @@ export function ChatHeader({ session, agent, profile, role, running, simple = fa
 }) {
   const mode = modeInfo(agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
+  const openProposals = useOpenProposalCount();
+  const menuLabel = openProposals > 0
+    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
+    : t("shell.menu");
   return (
     <header className="ws-head">
       <div className="ws-head-top">
@@ -76,7 +84,14 @@ export function ChatHeader({ session, agent, profile, role, running, simple = fa
         )}
         {onOpenBrowser && <IconButton aria-label={t("chat.browser_dell_agente")} title={t("chat.apri_il_browser_dell_agente")} icon="globe" onClick={onOpenBrowser} />}
         {!simple && <IconButton aria-label={t("chat.pannello_del_run")} aria-pressed={inspectorOpen} icon="panel" onClick={onToggleInspector} className={inspectorOpen ? "is-on" : undefined} />}
-        {onOpenMenu && <IconButton aria-label={t("shell.menu")} icon="more" aria-haspopup="dialog" className="ws-menu-btn" onClick={onOpenMenu} />}
+        {onOpenMenu && (
+          <span className="ws-menu-wrap">
+            <button type="button" className="icon-btn ws-menu-btn" aria-label={t("shell.menu")} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
+              <Icon name="more" size={18} />
+            </button>
+            <InboxBadge />
+          </span>
+        )}
       </div>
       {session && agent && (
         <ul className="ws-head-meta" aria-label={t("chat.come_lavora_questa_sessione")}>
@@ -101,6 +116,16 @@ export function ChatHeader({ session, agent, profile, role, running, simple = fa
                 ? <span className="ws-meta-text">{role ?? profile.name}</span>
                 : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}
               {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
+            </Meta>
+          )}
+          {profile && routing && (
+            <Meta
+              icon={routing === "cloud" ? "cloud" : "device"}
+              label={t("chat.destinazione_modello")}
+              tone={routing === "cloud" ? "warn" : "ok"}
+              title={t(routing === "cloud" ? "chat.badge_cloud_hint" : "chat.badge_locale_hint")}
+            >
+              {t(routing === "cloud" ? "chat.badge_cloud" : "chat.badge_locale")}
             </Meta>
           )}
           {!(simple && onOpenOptions) && <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>{mode.label}</Meta>}

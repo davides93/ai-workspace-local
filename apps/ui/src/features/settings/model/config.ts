@@ -67,7 +67,7 @@ export const SECTIONS: SettingsSection[] = [
   { id: "ui", get title() { return t("settings.interfaccia"); }, get description() { return t("settings.modalita_tema_e_lingua"); }, prefixes: ["ui"] },
   { id: "app", get title() { return t("settings.programma"); }, get description() { return t("settings.cosa_fa_l_app_quando"); }, prefixes: ["app"] },
   { id: "agents", get title() { return t("settings.agenti"); }, get description() { return t("settings.agente_predefinito_subagenti_budget_dei"); }, prefixes: ["agent", "agents", "context"] },
-  { id: "security", get title() { return t("settings.sicurezza_e_rete"); }, get description() { return t("settings.conferme_sandbox_e_siti_raggiungibili"); }, prefixes: ["policy", "sandbox", "network"] },
+  { id: "security", get title() { return t("settings.sicurezza_e_rete"); }, get description() { return t("settings.conferme_sandbox_e_siti_raggiungibili"); }, prefixes: ["policy", "sandbox", "network", "privacy"] },
   { id: "server", get title() { return t("settings.server_e_accesso"); }, get description() { return t("settings.come_altri_dispositivi_e_programmi"); }, prefixes: ["server"] },
   { id: "folders", get title() { return t("settings.cartelle"); }, get description() { return t("settings.dove_stanno_i_modelli_e"); }, prefixes: ["models", "workspace"] },
   { id: "memory", get title() { return t("settings.memoria"); }, get description() { return t("settings.cio_che_l_assistente_ricorda"); }, prefixes: ["memory"] },
