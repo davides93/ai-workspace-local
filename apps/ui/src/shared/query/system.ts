@@ -43,6 +43,7 @@ export function useKill() {
       void qc.invalidateQueries({ queryKey: qk.training.all() });
       void qc.invalidateQueries({ queryKey: qk.proactive() });
       void qc.invalidateQueries({ queryKey: qk.tasks.all() });
+      void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
     },
     onError: (e) => toast(t("lib.kill_switch_non_riuscito", { error: String(e instanceof Error ? e.message : e) }), "crit"),
   });

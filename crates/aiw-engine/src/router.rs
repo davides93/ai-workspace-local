@@ -43,10 +43,11 @@
 //! | phone | GGUF | `llama-embedded` (sidecars are not available) |
 //! | system model | `system` | only the platform runtime (Apple Foundation Models…), then the smallest local GGUF |
 //!
-//! Limits: the acceleration of a candidate (`gpu_layers`) is reported, not forced: the runtime
-//! starts with its own settings and only the context is applied. A candidate on a paired device is
-//! checked against the memory that device reported when it was paired (total, not free); a plain
-//! remote server reports nothing, and the check is skipped, with a note.
+//! Limits: for runtimes that expose a `gpu_layers` setting (sidecars and `llama-embedded`), the
+//! planned offload (`gpu_layers`) is enforced at launch and stepped down on out-of-memory failures;
+//! runtimes without that setting still use their own offload defaults. A candidate on a paired
+//! device is checked against the memory that device reported when it was paired (total, not free);
+//! a plain remote server reports nothing, and the check is skipped, with a note.
 
 use aiw_core::api::{
     AdviserTask, ApprovalOutcome, ApprovalRequest, DeviceProfile, InferenceProfile, LocalModel, PeerDevice, RouteCandidate, RouteDecision,
@@ -81,6 +82,8 @@ pub struct ModelSpec {
     pub quant: Option<String>,
     /// KV cache per token of context, when the model header gives the shape.
     pub kv_bytes_per_token: Option<u64>,
+    /// Number of transformer blocks (layers), when the model header exposes it (GGUF `*.block_count`).
+    pub block_count: Option<u32>,
     /// Longest context the model supports.
     pub native_context: Option<u64>,
     /// The only runtime that serves a system model.
@@ -88,13 +91,14 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
-    pub fn from_local(m: &LocalModel, kv_bytes_per_token: Option<u64>) -> Self {
+    pub fn from_local(m: &LocalModel, kv_bytes_per_token: Option<u64>, block_count: Option<u32>) -> Self {
         Self {
             id: m.id.clone(),
             format: m.format.clone(),
             size_bytes: m.size_bytes,
             quant: m.quant.clone(),
             kv_bytes_per_token,
+            block_count,
             native_context: m.context_length,
             system_runtime: (m.format == "system").then(|| m.runtimes.first().cloned()).flatten(),
         }
@@ -176,6 +180,7 @@ impl FailureKind {
         } else if has(&[
             "context length",
             "context_length",
+            "context_length_exceeded",
             "context window",
             "context size",
             "maximum context",
@@ -196,6 +201,7 @@ impl FailureKind {
             "does not support vision",
             "does not support image",
             "does not support images",
+            "image input is not supported",
             "image input not supported",
             "images are not supported",
             "vision is not supported",
@@ -205,7 +211,9 @@ impl FailureKind {
             "tool use is not supported",
             "tools are not supported",
             "function calling is not supported",
+            "does not support function",
             "unsupported capability",
+            "capability not supported",
             "non supporta le immagini",
             "non supporta gli strumenti",
             "non supporta la visione",
@@ -244,6 +252,11 @@ impl FailureKind {
         matches!(self, Self::Start | Self::Health | Self::Memory | Self::Missing | Self::Format)
     }
 
+    /// Whether this request-level failure can switch to an explicit fallback profile step.
+    pub fn allows_profile_fallback(self) -> bool {
+        matches!(self, Self::ContextOverflow | Self::UnsupportedCapability)
+    }
+
     /// Whether the next candidate should be tried after this failure (load errors, context overflow,
     /// or unsupported capability).
     pub fn should_fallback(self) -> bool {
@@ -258,12 +271,14 @@ pub struct Skip {
     pub kind: FailureKind,
     /// Context it failed with (memory failures).
     pub context: Option<u32>,
+    /// GPU layer count it failed with (memory failures).
+    pub gpu_layers: Option<i32>,
     pub detail: String,
 }
 
 /// Failures of the last minutes, in memory only: a runtime that failed to start a model is not
 /// tried again for it until the failure expires. Memory failures do not exclude the runtime: they
-/// cap its context below the one that failed.
+/// cap its GPU offload and context below the ones that failed.
 pub struct FailureMemory {
     ttl: Duration,
     seen: Mutex<HashMap<(String, String), (Instant, Skip)>>,
@@ -274,12 +289,22 @@ impl FailureMemory {
         Self { ttl, seen: Mutex::new(HashMap::new()) }
     }
 
-    pub fn record(&self, runtime_id: &str, model: &str, kind: FailureKind, context: Option<u32>, detail: &str) {
-        self.record_at(Instant::now(), runtime_id, model, kind, context, detail);
+    pub fn record(&self, runtime_id: &str, model: &str, kind: FailureKind, context: Option<u32>, gpu_layers: Option<i32>, detail: &str) {
+        self.record_at(Instant::now(), runtime_id, model, kind, context, gpu_layers, detail);
     }
 
-    pub fn record_at(&self, now: Instant, runtime_id: &str, model: &str, kind: FailureKind, context: Option<u32>, detail: &str) {
-        let skip = Skip { runtime_id: runtime_id.into(), kind, context, detail: detail.chars().take(200).collect() };
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_at(
+        &self,
+        now: Instant,
+        runtime_id: &str,
+        model: &str,
+        kind: FailureKind,
+        context: Option<u32>,
+        gpu_layers: Option<i32>,
+        detail: &str,
+    ) {
+        let skip = Skip { runtime_id: runtime_id.into(), kind, context, gpu_layers, detail: detail.chars().take(200).collect() };
         self.seen.lock().unwrap().insert((runtime_id.into(), model.into()), (now, skip));
     }
 
@@ -398,6 +423,40 @@ struct Placement {
     gpu_layers: Option<i32>,
 }
 
+/// Next lower GPU layer count to try after a memory failure (`None` when already CPU-only at 0).
+/// Full offload (`-1`) steps to half of `block_count` when known, or `0` otherwise; positive
+/// counts halve toward `0` so CPU-only is always tried as the last offload step.
+pub(crate) fn next_gpu_layers(current: i32, block_count: Option<u32>) -> Option<i32> {
+    if current == 0 {
+        None
+    } else if current < 0 {
+        Some(block_count.filter(|&b| b > 1).map(|b| (b / 2) as i32).unwrap_or(0))
+    } else {
+        Some(current / 2)
+    }
+}
+
+/// Bounded GPU layer count for a split GPU+RAM placement. Falls back to `0` when the model
+/// format does not expose `block_count` so a split launch never defaults to an unbounded `999`.
+fn split_gpu_layers(spec: &ModelSpec, vram_mb: u64, need_mb: u64, cap: Option<i32>) -> i32 {
+    let Some(blocks) = spec.block_count.filter(|&b| b > 0) else {
+        return 0;
+    };
+    const OVERHEAD_MB: u64 = 700;
+    let usable_vram = vram_mb.saturating_sub(OVERHEAD_MB);
+    let model_mem = need_mb.saturating_sub(OVERHEAD_MB);
+    if usable_vram == 0 || model_mem == 0 {
+        return 0;
+    }
+    let est = ((usable_vram as u128 * blocks as u128) / model_mem as u128) as u32;
+    let max_partial = if blocks > 1 { blocks - 1 } else { blocks };
+    let mut layers = est.min(max_partial) as i32;
+    if let Some(c) = cap {
+        layers = layers.min(c.max(0));
+    }
+    layers
+}
+
 /// Where a model of `spec` fits on `device` with the accelerators `accels` (those of the runtime
 /// that the device has, best first), at the largest context ≤ `want`.
 fn place(
@@ -407,6 +466,7 @@ fn place(
     cpu_ok: bool,
     want: u32,
     cap: Option<u32>,
+    gpu_layers_cap: Option<i32>,
 ) -> std::result::Result<Placement, String> {
     let ram_free = if device.available_memory_mb > 0 { device.available_memory_mb } else { device.memory_mb };
     let want = want.min(cap.unwrap_or(u32::MAX)).max(MIN_CONTEXT);
@@ -425,19 +485,26 @@ fn place(
     // Whole model on the accelerator, keeping at least 4096 tokens of context.
     if let Some(g) = gpus.first() {
         let cap_full = if unified { aiw_hw::model_budget_mb(device).min(ram_free) } else { vram };
-        let place = if is_native_gpu(g) { Place::NativeGpu } else { Place::PortableGpu };
-        for ctx in context_ladder(want, want.min(4096)) {
-            let (need, kv, est) = need_mb(spec, ctx);
-            if cap_full > 0 && need <= cap_full {
-                return Ok(mk(place, g, ctx, need, kv, est, Some(-1)));
+        if gpu_layers_cap.is_none() {
+            let place = if is_native_gpu(g) { Place::NativeGpu } else { Place::PortableGpu };
+            for ctx in context_ladder(want, want.min(4096)) {
+                let (need, kv, est) = need_mb(spec, ctx);
+                if cap_full > 0 && need <= cap_full {
+                    return Ok(mk(place, g, ctx, need, kv, est, Some(-1)));
+                }
             }
         }
         // Split between GPU and RAM: the memory the GPU has plus 60 % of the free RAM.
-        let split_cap = if unified { cap_full } else { vram + ram_free * 6 / 10 };
-        for ctx in context_ladder(want, MIN_CONTEXT) {
-            let (need, kv, est) = need_mb(spec, ctx);
-            if need <= split_cap && !unified {
-                return Ok(mk(Place::Split, g, ctx, need, kv, est, None));
+        // Skip GPU completely when a prior OOM capped offload to 0 (CPU-only).
+        if gpu_layers_cap != Some(0) && (!unified || gpu_layers_cap.is_some()) {
+            let split_cap = if unified { cap_full } else { vram + ram_free * 6 / 10 };
+            for ctx in context_ladder(want, MIN_CONTEXT) {
+                let (need, kv, est) = need_mb(spec, ctx);
+                if need <= split_cap {
+                    let layers =
+                        if unified { gpu_layers_cap.unwrap_or(0).max(0) } else { split_gpu_layers(spec, vram, need, gpu_layers_cap) };
+                    return Ok(mk(Place::Split, g, ctx, need, kv, est, Some(layers)));
+                }
             }
         }
     }
@@ -540,10 +607,22 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         other => return Eval::Out(other.to_string()),
     }
     let mut cap = None;
+    let mut gpu_layers_cap = None;
     if let Some(skip) = input.skips.iter().find(|s| s.runtime_id == r.id) {
-        match (skip.kind, skip.context) {
-            (FailureKind::Memory, Some(c)) if c / 2 >= MIN_CONTEXT => cap = Some(c / 2),
-            _ => return Eval::Out(format!("ha già fallito da poco con questo modello: {}", skip.detail)),
+        if skip.kind == FailureKind::Memory {
+            let next_gpu = skip.gpu_layers.and_then(|g| next_gpu_layers(g, spec.block_count));
+            if let Some(g) = next_gpu {
+                gpu_layers_cap = Some(g);
+            } else if let Some(c) = skip.context.filter(|c| c / 2 >= MIN_CONTEXT) {
+                cap = Some(c / 2);
+                if skip.gpu_layers == Some(0) {
+                    gpu_layers_cap = Some(0);
+                }
+            } else {
+                return Eval::Out(format!("ha già fallito da poco con questo modello: {}", skip.detail));
+            }
+        } else {
+            return Eval::Out(format!("ha già fallito da poco con questo modello: {}", skip.detail));
         }
     }
     let ready = r.status == "running";
@@ -608,7 +687,7 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         let c = candidate(r, &p, ready, true, want);
         return Eval::In(Box::new(c), place.score(), priority);
     }
-    match place(spec, input.device, &usable, cpu_ok, want, cap) {
+    match place(spec, input.device, &usable, cpu_ok, want, cap, gpu_layers_cap) {
         Ok(p) => {
             let place = p.place;
             let c = candidate(r, &p, ready, false, want);
@@ -644,19 +723,67 @@ fn candidate(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: 
     }
 }
 
+/// Whether a request error indicates the local model lacks a required capability (vision) or
+/// exceeded its context window — a reason to fall back to a remote/cloud step if one is in the plan.
+pub fn is_capability_or_context_error(error: &str) -> bool {
+    let e = error.to_lowercase();
+    [
+        "vision",
+        "image input",
+        "does not support image",
+        "images are not supported",
+        "multimodal",
+        "mmproj",
+        "context length",
+        "context window",
+        "context size",
+        "maximum context",
+        "too many tokens",
+        "prompt troppo lungo",
+        "prompt is too long",
+    ]
+    .iter()
+    .any(|n| e.contains(n))
+}
+
+/// Resolves the configured cloud model id for a remote OpenAI-compatible runtime from its settings
+/// (`plan_model`, `reasoning_model`, `vision_model`, `long_context_model`, `default_model`) or
+/// advertised `loaded_models`. Never returns a local GGUF model id.
+pub fn cloud_model_for(r: &RuntimeInfo, task_hint: Option<&str>) -> Option<String> {
+    let setting = |key: &str| r.settings.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let task_keys: &[&str] = match task_hint {
+        Some("plan" | "reasoning") => &["plan_model", "reasoning_model"],
+        Some("vision") => &["vision_model"],
+        Some("long_context") => &["long_context_model"],
+        Some("chat") => &["chat_model"],
+        Some("agent") => &["agent_model"],
+        _ => &[],
+    };
+    task_keys
+        .iter()
+        .find_map(|k| setting(k))
+        .or_else(|| setting("default_model"))
+        .or_else(|| r.loaded_models.iter().find(|m| !m.trim().is_empty() && !crate::defaults::looks_like_embedding_model(m)).cloned())
+}
+
+/// Maximum context window declared for a remote runtime (from settings or manifest metadata).
+pub fn remote_max_context(r: &RuntimeInfo) -> Option<u32> {
+    r.settings.get("max_context").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).or(r.max_context)
+}
+
 /// Resolves the target cloud model identifier for `remote-openai` from its task-specific mapping,
 /// `default_model`, or probed `loaded_models`. Returns `None` when no valid cloud model identifier
 /// is configured or discovered, so raw local GGUF stems are never forwarded to a remote endpoint.
 pub(crate) fn resolve_remote_openai_model(r: &RuntimeInfo, task: Option<AdviserTask>, spec: &ModelSpec) -> Option<String> {
     let setting = |key: &str| r.settings.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let task_key = match task {
-        Some(AdviserTask::Chat) => Some("chat_model"),
-        Some(AdviserTask::Agent) => Some("agent_model"),
-        Some(AdviserTask::Reasoning) => Some("reasoning_model"),
-        Some(AdviserTask::Vision) => Some("vision_model"),
-        Some(AdviserTask::Embeddings) | None => None,
+    let task_keys: &[&str] = match task {
+        Some(AdviserTask::Chat) => &["chat_model"],
+        Some(AdviserTask::Agent) => &["agent_model"],
+        Some(AdviserTask::Reasoning) => &["reasoning_model", "plan_model"],
+        Some(AdviserTask::Vision) => &["vision_model"],
+        Some(AdviserTask::Embeddings) | None => &[],
     };
-    if let Some(m) = task_key.and_then(setting) {
+    if let Some(m) = task_keys.iter().find_map(|k| setting(k)) {
         return Some(m);
     }
     if let Some(m) = setting("default_model") {
@@ -676,6 +803,7 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
     let reason;
     let mut model = String::new();
     let mut checked = false;
+    let mut ctx = want;
     if r.id == "aiw-peer" {
         let peers: Vec<&RemotePeer> =
             input.peers.iter().filter(|p| p.models.is_empty() || p.models.iter().any(|m| m == &spec.id)).collect();
@@ -703,10 +831,23 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         let Some(cloud_model) = resolve_remote_openai_model(r, input.task, spec) else {
             return Eval::Out("nessun modello remoto configurato o rilevato sull'endpoint".into());
         };
+        if let Some(max_ctx) = remote_max_context(r) {
+            ctx = want.min(max_ctx);
+        }
         reason = format!("modello remoto «{cloud_model}»; nessun dato sulla sua memoria: stima non fatta");
         model = cloud_model;
     } else {
-        reason = "server remoto; nessun dato sulla sua memoria: stima non fatta".into();
+        if let Some(m) = cloud_model_for(r, None) {
+            model = m;
+        }
+        if let Some(max_ctx) = remote_max_context(r) {
+            ctx = want.min(max_ctx);
+        }
+        reason = if model.is_empty() {
+            "server remoto; nessun dato sulla sua memoria: stima non fatta".into()
+        } else {
+            format!("server remoto (modello «{model}»); nessun dato sulla sua memoria: stima non fatta")
+        };
     }
     let c = RouteCandidate {
         rank: 0,
@@ -716,7 +857,7 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         accelerator: "remoto".into(),
         offload: "all".into(),
         gpu_layers: None,
-        context: want,
+        context: ctx,
         need_mb: need,
         kv_mb: kv,
         kv_estimated: est,
@@ -779,6 +920,8 @@ pub struct RoutePlan {
     pub decision: RouteDecision,
     /// Up to `1 + MAX_FALLBACKS` local steps, plus up to 1 reserved remote escalation step at the end.
     pub steps: Vec<RouteStep>,
+    /// Model layer count (from GGUF `*.block_count`), used to step down full GPU offload (`-1`).
+    pub block_count: Option<u32>,
     /// Why the initial route escalated directly to a remote cloud model, when applicable.
     pub escalation_reason: Option<String>,
 }
@@ -789,11 +932,24 @@ pub struct RouteStep {
     pub runtime_name: String,
     pub model: String,
     pub context: u32,
+    pub gpu_layers: Option<i32>,
     pub remote: bool,
+    /// True when this step was appended from an explicit fallback profile (`fallback_profile_id`
+    /// or `routing.cloud_fallback_profile`), preserved outside the `MAX_FALLBACKS` local cap.
+    pub fallback_profile: bool,
 }
 
 impl RoutePlan {
     pub fn from_decision(decision: RouteDecision, model: &str, extra: Vec<RouteStep>) -> Option<Self> {
+        Self::from_decision_with_fallback(decision, model, extra, None)
+    }
+
+    pub fn from_decision_with_fallback(
+        decision: RouteDecision,
+        model: &str,
+        extra: Vec<RouteStep>,
+        fallback: Option<RouteStep>,
+    ) -> Option<Self> {
         let mut all_steps: Vec<RouteStep> = decision
             .candidates
             .iter()
@@ -807,13 +963,15 @@ impl RoutePlan {
                     runtime_name: c.runtime_name.clone(),
                     model: if c.model.is_empty() { model.to_string() } else { c.model.clone() },
                     context: c.context,
+                    gpu_layers: c.gpu_layers,
                     remote: c.remote,
+                    fallback_profile: false,
                 })
             })
             .collect();
         all_steps.extend(extra);
         let (mut local_steps, mut remote_steps): (Vec<RouteStep>, Vec<RouteStep>) = all_steps.into_iter().partition(|s| !s.remote);
-        let steps = if !local_steps.is_empty() {
+        let mut steps = if !local_steps.is_empty() {
             local_steps.truncate(1 + MAX_FALLBACKS);
             if let Some(remote_escalation) = remote_steps.into_iter().next() {
                 local_steps.push(remote_escalation);
@@ -823,6 +981,13 @@ impl RoutePlan {
             remote_steps.truncate(1 + MAX_FALLBACKS);
             remote_steps
         };
+        if let Some(fb) = fallback {
+            if let Some(existing) = steps.iter_mut().find(|s| s.runtime_id == fb.runtime_id && s.model == fb.model) {
+                existing.fallback_profile = true;
+            } else {
+                steps.push(fb);
+            }
+        }
         let escalation_reason = if steps.first().is_some_and(|s| s.remote) {
             let local_excluded: Vec<String> = decision
                 .excluded
@@ -839,7 +1004,12 @@ impl RoutePlan {
         } else {
             None
         };
-        (!steps.is_empty()).then_some(Self { decision, steps, escalation_reason })
+        (!steps.is_empty()).then_some(Self { decision, steps, block_count: None, escalation_reason })
+    }
+
+    pub fn with_block_count(mut self, block_count: Option<u32>) -> Self {
+        self.block_count = block_count;
+        self
     }
 }
 
@@ -864,12 +1034,14 @@ impl crate::Engine {
         let local = self.live_local_models();
         match local.iter().find(|m| m.id == id) {
             Some(m) => {
-                let kv = if m.format == "gguf" {
-                    m.path.as_deref().and_then(|p| aiw_models::gguf_kv_bytes_per_token(std::path::Path::new(p)))
+                let gguf = if m.format == "gguf" {
+                    m.path.as_deref().and_then(|p| aiw_models::gguf_info_cached(std::path::Path::new(p)))
                 } else {
                     None
                 };
-                ModelSpec::from_local(m, kv)
+                let kv = gguf.as_ref().and_then(|i| i.kv_cache_bytes(1024)).map(|b| b / 1024);
+                let block_count = gguf.as_ref().and_then(|i| i.block_count());
+                ModelSpec::from_local(m, kv, block_count)
             }
             None => {
                 let size_bytes = self.0.runtimes.info("ollama").ok().and_then(|r| r.loaded_model_sizes.get(id).copied()).unwrap_or(0);
@@ -881,6 +1053,14 @@ impl crate::Engine {
     /// Effective hybrid routing policy for this workspace (`defaults → global → device → workspace`).
     pub fn routing_mode(&self) -> RoutingMode {
         self.0.config.get_str("routing.mode").as_deref().map(RoutingMode::parse).unwrap_or_default()
+    }
+
+    /// Effective hybrid routing policy for a session. A per-chat override can only tighten the
+    /// effective mode (global, then workspace): it never loosens `local_only`.
+    pub fn routing_mode_for_session(&self, session_id: Option<&str>) -> RoutingMode {
+        let effective = self.routing_mode();
+        let session = session_id.and_then(|id| self.session_routing_mode(id)).and_then(|s| RoutingMode::parse_strict(&s));
+        session.map(|s| s.min(effective)).unwrap_or(effective)
     }
 
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
@@ -928,7 +1108,7 @@ impl crate::Engine {
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
-        let allow_remote = allow_remote && self.allow_cloud_models();
+        let allow_remote = allow_remote && self.allow_cloud_models() && self.routing_mode().allows_remote();
         rank(&RouteInput {
             model: spec,
             want_context: want,
@@ -942,12 +1122,92 @@ impl crate::Engine {
         })
     }
 
-    /// Resolves a profile whose runtime is `auto`. Other profiles come back as they are, with no plan.
-    pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
-        let allow_cloud = self.allow_cloud_models();
+    fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
+        let (runtime_name, remote) = match self.0.runtimes.manifest(&p.runtime_id) {
+            Ok(m) => (m.name, m.kind == "remote"),
+            Err(_) => (p.runtime_id.clone(), false),
+        };
+        RouteStep {
+            runtime_id: p.runtime_id.clone(),
+            runtime_name,
+            model: p.model.clone(),
+            context: p.params.context.filter(|c| *c > 0).unwrap_or(8192),
+            gpu_layers: None,
+            remote,
+            fallback_profile,
+        }
+    }
+
+    fn resolve_fallback_step(&self, profile: &InferenceProfile) -> Result<Option<RouteStep>> {
+        let explicit = profile.params.fallback_profile_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let target = if let Some(fb_id) = explicit {
+            if fb_id == profile.id || crate::adviser::parse_auto_profile(fb_id).is_some() {
+                None
+            } else {
+                self.0.store.get_doc::<InferenceProfile>("profile", fb_id)?.filter(|p| p.runtime_id != "auto")
+            }
+        } else if profile.runtime_id == "auto" {
+            self.cloud_fallback_profile()?.filter(|fb| fb.id != profile.id)
+        } else {
+            None
+        };
+        Ok(target.map(|fb| self.route_step_for_profile(&fb, true)))
+    }
+
+    /// Resolves a profile whose runtime is `auto`, or builds a fallback plan when an explicit
+    /// profile links to a `fallback_profile_id`. Other profiles come back as they are, with no plan.
+    pub(crate) fn resolve_runtime(&self, p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        self.resolve_runtime_with_mode(p, self.routing_mode())
+    }
+
+    /// Resolves a profile whose runtime is `auto`, using an explicit effective [`RoutingMode`]
+    /// (a per-session override already clamped so it cannot loosen `local_only`).
+    pub(crate) fn resolve_runtime_with_mode(
+        &self,
+        mut p: InferenceProfile,
+        mode: RoutingMode,
+    ) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        let allow_cloud = mode.allows_remote() && self.allow_cloud_models();
+        let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
-            if !allow_cloud && self.is_remote_runtime(&p.runtime_id) {
+            // The routing mode governs automatic routing and escalation only. A remote runtime the
+            // person chose explicitly stays allowed while `privacy.allow_cloud_models` allows remote
+            // models; in `hybrid_ask` it still needs a confirmation before the request leaves the device.
+            let explicit_remote = self.is_remote_runtime(&p.runtime_id);
+            if explicit_remote && !self.allow_cloud_models() {
                 return Err(self.cloud_egress_blocked_error(&p.runtime_id));
+            }
+            if explicit_remote && mode.requires_confirmation() {
+                let mut primary = self.route_step_for_profile(&p, false);
+                primary.remote = true;
+                let decision = RouteDecision {
+                    model: p.model.clone(),
+                    wanted_context: primary.context,
+                    candidates: vec![],
+                    excluded: vec![],
+                    notes: vec![],
+                };
+                let mut steps = vec![primary];
+                if let Some(fb) = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id))) {
+                    if fb.runtime_id != steps[0].runtime_id || fb.model != steps[0].model {
+                        steps.push(fb);
+                    }
+                }
+                let reason = Some("profilo remoto scelto esplicitamente".to_string());
+                return Ok((p, Some(RoutePlan { decision, steps, block_count: None, escalation_reason: reason })));
+            }
+            if let Some(fb) = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id))) {
+                let primary = self.route_step_for_profile(&p, false);
+                if primary.runtime_id != fb.runtime_id || primary.model != fb.model {
+                    let decision = RouteDecision {
+                        model: p.model.clone(),
+                        wanted_context: primary.context,
+                        candidates: vec![],
+                        excluded: vec![],
+                        notes: vec![],
+                    };
+                    return Ok((p, Some(RoutePlan { decision, steps: vec![primary, fb], block_count: None, escalation_reason: None })));
+                }
             }
             return Ok((p, None));
         }
@@ -958,8 +1218,8 @@ impl crate::Engine {
             )));
         }
         let task = crate::adviser::parse_auto_profile(&p.id);
-        let mode = self.routing_mode();
-        let allow_remote = if task.is_some() { mode.allows_remote() } else { p.params.allow_remote || mode.allows_remote() };
+        // `local_only` wins over a profile flag: a chat cannot be sent off the device until the mode allows it.
+        let allow_remote = mode.allows_remote();
         p.params.allow_remote = allow_remote;
         let spec = self.model_spec(&p.model);
         let decision = self.route_spec(&spec, p.params.context, allow_remote, task);
@@ -973,11 +1233,16 @@ impl crate::Engine {
                     runtime_name: c.runtime_name.clone(),
                     model: local.clone(),
                     context: c.context,
+                    gpu_layers: c.gpu_layers,
                     remote: false,
+                    fallback_profile: false,
                 }));
             }
         }
-        let Some(mut plan) = RoutePlan::from_decision(decision.clone(), &p.model, extra) else {
+        let fallback_step = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id)));
+        let Some(mut plan) = RoutePlan::from_decision_with_fallback(decision.clone(), &p.model, extra, fallback_step)
+            .map(|pl| pl.with_block_count(spec.block_count))
+        else {
             if !allow_cloud && p.params.allow_remote {
                 if let Some(blocked) = decision.excluded.iter().find(|e| self.is_remote_runtime(&e.runtime_id)) {
                     return Err(self.cloud_egress_blocked_error(&blocked.runtime_id));
@@ -1030,6 +1295,7 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
         "name": step.runtime_name,
         "model": step.model,
         "context": step.context,
+        "gpu_layers": step.gpu_layers,
         "remote": step.remote,
         "escalated": step.remote,
         "escalation_reason": escalation_reason,
@@ -1041,13 +1307,13 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
     })
 }
 
-type Starter = Box<dyn Fn(&RouteStep, u32) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> + Send + Sync>;
+type Starter = Box<dyn Fn(&RouteStep, u32, Option<i32>) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> + Send + Sync>;
 type Notifier = Box<dyn Fn(&RouteStep, &str, &str) + Send + Sync>;
 type RemoteConfirmer = Box<dyn Fn(&RouteStep, &str) -> futures::future::BoxFuture<'static, Result<()>> + Send + Sync>;
 
 /// What the start of a plan needs from the outside, so that it can be scripted in tests.
 pub(crate) struct RouteEnv {
-    /// Starts `runtime` for `model` with the context given (the runtime registry, in the engine).
+    /// Starts `runtime` for `model` with the context and GPU offload given (the runtime registry, in the engine).
     pub starter: Starter,
     pub memory: Arc<FailureMemory>,
     /// Tells the person (run event): the step now used, who failed, and the note.
@@ -1057,14 +1323,15 @@ pub(crate) struct RouteEnv {
 }
 
 /// Starts the first step of `plan`, from `from` on, that works. A step that fails is remembered (so
-/// that it is skipped for a while); a memory failure first retries the same runtime with half the
-/// context. Returns the index of the step that started, and its backend.
+/// that it is skipped for a while); a memory failure first steps down `gpu_layers` toward zero
+/// (CPU-only) and then halves the context before failing over to the next candidate. Returns the
+/// index of the step that started, the effective step parameters used, and its backend.
 pub(crate) async fn start_chain(
     plan: &RoutePlan,
     from: usize,
     mut failed: Option<(String, FailureKind)>,
     env: &RouteEnv,
-) -> Result<(usize, Arc<dyn ChatBackend>)> {
+) -> Result<(usize, RouteStep, Arc<dyn ChatBackend>)> {
     let mut last = Error::Runtime("nessun runtime disponibile".into());
     for (i, step) in plan.steps.iter().enumerate().skip(from) {
         if step.remote {
@@ -1077,29 +1344,53 @@ pub(crate) async fn start_chain(
             }
         }
         let mut ctx = step.context;
+        let mut gpu_layers = step.gpu_layers;
         let mut ctx_retry = false;
+        let mut gpu_retry = false;
         loop {
-            match (env.starter)(step, ctx).await {
+            match (env.starter)(step, ctx, gpu_layers).await {
                 Ok(b) => {
+                    let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
                     if let Some((name, kind)) = failed.take() {
-                        (env.notify)(step, &name, &fallback_note(&name, kind, &step.runtime_name));
-                    } else if ctx_retry {
-                        let note = format!("{} non ha abbastanza memoria con il contesto richiesto: uso contesto {ctx}", step.runtime_name);
-                        (env.notify)(step, &step.runtime_name, &note);
+                        (env.notify)(&effective, &name, &fallback_note(&name, kind, &step.runtime_name));
+                    } else if gpu_retry || ctx_retry {
+                        let note = match (gpu_retry, ctx_retry, gpu_layers) {
+                            (true, true, Some(0)) => {
+                                format!("{} non ha abbastanza memoria: uso solo CPU e contesto {ctx}", step.runtime_name)
+                            }
+                            (true, true, Some(g)) => {
+                                format!("{} non ha abbastanza memoria: uso {g} layer GPU e contesto {ctx}", step.runtime_name)
+                            }
+                            (true, false, Some(0)) => {
+                                format!("{} non ha abbastanza memoria su GPU: uso solo CPU", step.runtime_name)
+                            }
+                            (true, false, Some(g)) => {
+                                format!("{} non ha abbastanza memoria su GPU: uso {g} layer GPU", step.runtime_name)
+                            }
+                            _ => format!("{} non ha abbastanza memoria con il contesto richiesto: uso contesto {ctx}", step.runtime_name),
+                        };
+                        (env.notify)(&effective, &step.runtime_name, &note);
                     }
-                    return Ok((i, b));
+                    return Ok((i, effective, b));
                 }
                 Err(e) => {
                     let text = e.to_string();
                     let kind = FailureKind::classify(&text);
                     tracing::warn!("runtime {} non è utilizzabile per {}: {text}", step.runtime_id, step.model);
                     if kind.is_load_error() {
-                        env.memory.record(&step.runtime_id, &step.model, kind, Some(ctx), &text);
+                        env.memory.record(&step.runtime_id, &step.model, kind, Some(ctx), gpu_layers, &text);
                     }
-                    if kind == FailureKind::Memory && !ctx_retry && ctx / 2 >= MIN_CONTEXT {
-                        ctx_retry = true;
-                        ctx /= 2;
-                        continue;
+                    if kind == FailureKind::Memory {
+                        if let Some(next_g) = gpu_layers.and_then(|g| next_gpu_layers(g, plan.block_count)) {
+                            gpu_retry = true;
+                            gpu_layers = Some(next_g);
+                            continue;
+                        }
+                        if !ctx_retry && ctx / 2 >= MIN_CONTEXT {
+                            ctx_retry = true;
+                            ctx /= 2;
+                            continue;
+                        }
                     }
                     if matches!(e, Error::Cancelled | Error::Denied(_)) {
                         // Not a problem of the runtime: do not hide it behind another one.
@@ -1120,29 +1411,50 @@ pub(crate) async fn start_chain(
 /// error, the next ones (up to the remaining steps in the plan, never once the reply has started,
 /// and never a remote device unless hybrid routing / profile policy allows it).
 pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result<Arc<dyn ChatBackend>> {
-    let (index, backend) = start_chain(plan, 0, None, &env).await?;
+    let (index, active_step, backend) = start_chain(plan, 0, None, &env).await?;
     if index + 1 >= plan.steps.len() {
         return Ok(backend);
     }
     let cursor = Arc::new(AtomicUsize::new(index));
+    let current_step = Arc::new(Mutex::new(active_step));
     let plan = Arc::new(plan.clone());
-    let left = plan.steps.len().saturating_sub(1 + index);
+    let left = plan.steps.len().saturating_sub(index + 1);
     let resolver: aiw_runtimes::FallbackResolver = {
         let (plan, env) = (plan.clone(), env.clone());
         Arc::new(move |attempt| {
-            let (plan, env, cursor) = (plan.clone(), env.clone(), cursor.clone());
+            let (plan, env, cursor, current_step) = (plan.clone(), env.clone(), cursor.clone(), current_step.clone());
             Box::pin(async move {
                 let kind = FailureKind::classify(&attempt.error);
-                if !kind.should_fallback() {
+                let cap_or_ctx = matches!(kind, FailureKind::ContextOverflow | FailureKind::UnsupportedCapability)
+                    || is_capability_or_context_error(&attempt.error);
+                if !kind.should_fallback() && !cap_or_ctx {
                     return None;
                 }
                 let current = cursor.load(Ordering::SeqCst);
-                let step = plan.steps.get(current)?;
+                let step = current_step.lock().unwrap().clone();
+                let capability = kind.allows_profile_fallback() || cap_or_ctx;
                 if kind.is_load_error() {
-                    env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), &attempt.error);
+                    env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), step.gpu_layers, &attempt.error);
                 }
-                let (i, backend) = start_chain(&plan, current + 1, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
+                // A missing capability (vision, tools) is a property of the model, so another
+                // local runtime of the same model is skipped. A context overflow is not: the next
+                // local candidate may have a larger window and must be tried before any cloud step.
+                let next_from = if !step.remote && matches!(kind, FailureKind::UnsupportedCapability) {
+                    plan.steps
+                        .iter()
+                        .enumerate()
+                        .skip(current + 1)
+                        .find(|(_, s)| s.fallback_profile)
+                        .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote))
+                        .map(|(i, _)| i)?
+                } else if kind.should_fallback() || capability {
+                    current + 1
+                } else {
+                    return None;
+                };
+                let (i, next_step, backend) = start_chain(&plan, next_from, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
                 cursor.store(i, Ordering::SeqCst);
+                *current_step.lock().unwrap() = next_step;
                 Some(aiw_runtimes::Fallback { backend, model: plan.steps[i].model.clone(), prefix: None })
             })
         })
@@ -1165,16 +1477,22 @@ impl crate::Engine {
         let engine = self.clone();
         let starter = {
             let engine = engine.clone();
-            Box::new(move |step: &RouteStep, ctx: u32| -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
-                let (engine, step, adapters) = (engine.clone(), step.clone(), adapters.clone());
-                Box::pin(async move {
-                    if !engine.allow_cloud_models() && (step.remote || engine.is_remote_runtime(&step.runtime_id)) {
-                        return Err(engine.cloud_egress_blocked_error(&step.runtime_id));
-                    }
-                    let model = (!step.model.is_empty()).then_some(step.model.as_str());
-                    engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), &adapters).await
-                })
-            })
+            Box::new(
+                move |step: &RouteStep,
+                      ctx: u32,
+                      gpu_layers: Option<i32>|
+                      -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
+                    let (engine, step, adapters) = (engine.clone(), step.clone(), adapters.clone());
+                    Box::pin(async move {
+                        if !engine.allow_cloud_models() && (step.remote || engine.is_remote_runtime(&step.runtime_id)) {
+                            return Err(engine.cloud_egress_blocked_error(&step.runtime_id));
+                        }
+                        let model = (!step.model.is_empty()).then_some(step.model.as_str());
+                        let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
+                        engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers).await
+                    })
+                },
+            )
         };
         let (plan2, rid) = (plan.clone(), run_id.to_string());
         let notify = {
@@ -1186,15 +1504,22 @@ impl crate::Engine {
                 );
             })
         };
-        let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode().requires_confirmation() {
+        let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode_for_session(session_id.as_deref()).requires_confirmation() {
             let engine = engine.clone();
             let rid = run_id.to_string();
             Some(Box::new(move |step: &RouteStep, reason: &str| {
                 let (engine, rid, session_id) = (engine.clone(), rid.clone(), session_id.clone());
                 let (step, reason) = (step.clone(), reason.to_string());
                 Box::pin(async move {
+                    // A background run cannot confirm, and a remembered "allow for this chat"
+                    // must not skip that refusal.
                     if deny_approvals {
                         return Err(Error::Denied("conferma per l'escalation verso il cloud non disponibile in questo run".into()));
+                    }
+                    if let Some(sid) = session_id.as_deref() {
+                        if engine.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
+                            return Ok(());
+                        }
                     }
                     let req = ApprovalRequest {
                         id: new_id("apr"),

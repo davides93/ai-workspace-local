@@ -1733,7 +1733,10 @@ mod tests {
             }
         }
         assert_eq!(classes, all, "a key of the schema is in no class, or a class names a key that is not in the schema");
-        assert_eq!((secret.len(), protected.len(), forbidden.len()), (1, 6, 17));
+        assert_eq!((secret.len(), protected.len(), forbidden.len()), (1, 6, 20));
+        // A prompt must not be able to point conversations at a remote server.
+        assert_eq!(classify(&schema, "routing.cloud_fallback_profile"), Access::Forbidden);
+        assert!(forbidden.contains("routing.cloud_fallback_profile"));
         assert_eq!(secret, BTreeSet::from(["search.brave_api_key"]));
         for key in &ordinary {
             assert_eq!(classify(&schema, key), Access::Ordinary, "{key}");

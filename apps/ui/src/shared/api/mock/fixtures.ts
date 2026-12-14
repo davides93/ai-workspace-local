@@ -244,11 +244,11 @@ export const teams: TeamDef[] = [
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 export const sessions: Session[] = [
-  { id: "ses_pdf", title: "Riordino PDF in Downloads", agent_id: "operator", created_at: ago(95), updated_at: ago(4), last_status: "succeeded" },
-  { id: "ses_cv", title: "Confronto offerte fornitori", agent_id: "browser", created_at: ago(300), updated_at: ago(75), last_status: "succeeded" },
-  { id: "ses_ui", title: "Prenotazione sala riunioni", agent_id: "operator", created_at: ago(1500), updated_at: ago(190), last_status: "succeeded" },
+  { id: "ses_pdf", title: "Riordino PDF in Downloads", agent_id: "operator", created_at: ago(95), updated_at: ago(4), last_status: "succeeded", kind: "user", topic: "Files & PDFs" },
+  { id: "ses_cv", title: "Confronto offerte fornitori", agent_id: "browser", created_at: ago(300), updated_at: ago(75), last_status: "succeeded", kind: "user", topic: "Quotes & Vendors" },
+  { id: "ses_ui", title: "Prenotazione sala riunioni", agent_id: "operator", created_at: ago(1500), updated_at: ago(190), last_status: "succeeded", kind: "user", topic: "Email & Calendar" },
   {
-    id: "ses_bug", title: "Fix test parser GGUF", agent_id: "coder", created_at: ago(3000), updated_at: ago(1450), last_status: "failed",
+    id: "ses_bug", title: "Fix test parser GGUF", agent_id: "coder", created_at: ago(3000), updated_at: ago(1450), last_status: "failed", kind: "user", topic: "Code & Tests",
     worktree: { path: "~/.aiw/worktrees/ai-workspace-local-7c1e9a20", root: "~/.aiw/worktrees/ai-workspace-local-7c1e9a20", branch: "aiw/7c1e9a20", base: "9c39159", repo: "~/code/ai-workspace-local" },
   },
 ];
@@ -454,6 +454,8 @@ export const workflows: WorkflowDef[] = [
 ];
 
 export const workflowRuns: WorkflowRun[] = [
+  { id: "wfr_paused_digest", workflow_id: "inbox-digest", status: "paused", pause_reason: "restart", pause_text: "Interrotto dal riavvio dell'app: riprendi quando vuoi.", started_at: new Date(Date.now() - 1800e3).toISOString(),
+    steps: [{ id: "scan", status: "done", output: "8 file" }, { id: "triage", status: "pending" }, { id: "confirm", status: "pending" }, { id: "act", status: "pending" }] },
   { id: "wfr_1", workflow_id: "inbox-digest", status: "succeeded", started_at: new Date(Date.now() - 86400e3).toISOString(), finished_at: new Date(Date.now() - 86300e3).toISOString(),
     steps: [{ id: "scan", status: "done", output: "14 file" }, { id: "triage", status: "done", output: "4 categorie" }, { id: "confirm", status: "done", output: "approvato" }, { id: "act", status: "done", output: "14 file spostati" }] },
 ];
@@ -493,6 +495,7 @@ export const configSchema: SettingsSchema = {
     "agents.budget.max_turns": { type: "integer", title: "Budget di turni per run (0 = nessun limite)", default: 0, minimum: 0 },
     "agents.budget.max_seconds": { type: "integer", title: "Tempo massimo per run, in secondi (0 = nessun limite)", default: 0, minimum: 0 },
     "context.compact_at": { type: "number", title: "Compatta il contesto al", default: 0.8, minimum: 0.3, maximum: 0.95, step: 0.05 },
+    "routing.mode": { type: "string", title: "Modalità di routing ibrido", description: "local_only = solo modelli locali (nessun dato esce dal dispositivo); hybrid_ask = prova prima in locale e chiede conferma prima di inviare al cloud; hybrid_auto = prova prima in locale e scala al modello cloud configurato quando il locale non basta. Un repository può solo restringerla, mai aprirla", enum: ["local_only", "hybrid_ask", "hybrid_auto"], default: "local_only" },
     "network.allow_domains": { type: "array", title: "Domini consentiti a web/browser (vuoto = tutti i pubblici)", items: { type: "string" }, default: [] },
     "privacy.allow_cloud_models": { type: "boolean", title: "Consenti modelli remoti o cloud", description: "Spento (o con «Solo locale» attivo), impedisce l'invio delle conversazioni a runtime remoti come server OpenAI-compatibili o dispositivi accoppiati", default: true },
     "server.lan": { type: "boolean", title: "Accesso dalla LAN (richiede pairing)", default: false },

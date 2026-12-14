@@ -220,18 +220,18 @@ async fn a_change_of_adapters_restarts_the_sidecar_and_a_bad_one_never_starts_it
     std::fs::write(&b, b"x").unwrap();
     let adapter = |p: &Path| vec![AdapterRef { path: p.display().to_string(), scale: None }];
     let fx = fixture(None);
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&a)).await).await;
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&a), None).await).await;
     assert_eq!(fx.starts(), 1);
     // The same adapters: the process is reused.
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&a)).await).await;
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&a), None).await).await;
     assert_eq!(fx.starts(), 1);
     // Another adapter, then none: each is a restart.
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&b)).await).await;
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&b), None).await).await;
     assert_eq!(fx.starts(), 2);
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &[]).await).await;
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &[], None).await).await;
     assert_eq!(fx.starts(), 3);
     // A path that is not an adapter is refused before anything is stopped or started.
-    let err = fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&models.path().join("nope.gguf"))).await.err().unwrap();
+    let err = fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&models.path().join("nope.gguf")), None).await.err().unwrap();
     assert!(err.to_string().contains("non esiste"), "{err}");
     assert_eq!(fx.starts(), 3);
     fx.reg.stop_all().await;

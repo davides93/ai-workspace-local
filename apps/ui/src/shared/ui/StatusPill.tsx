@@ -22,6 +22,8 @@ export function statusTone(s: string): LedTone {
     case "auth_required":
     case "approval_required":
       return "run";
+    case "paused":
+      return "warn";
     case "error":
     case "unreachable":
     case "failed":
@@ -36,7 +38,7 @@ export const statusLabel: Record<string, string> = {
   get stopped() { return t("ui.fermo"); }, get error() { return t("ui.errore"); }, get connected() { return t("ui.connesso"); }, get disconnected() { return t("ui.disconnesso"); }, get succeeded() { return t("ui.completato"); }, get completed() { return t("ui.completato"); }, get failed() { return t("ui.fallito"); },
   get waiting_approval() { return t("ui.attende_conferma"); }, get cancelled() { return t("ui.annullato"); }, get pending() { return t("ui.status_pending"); }, get done() { return t("ui.fatto"); }, get applied() { return t("ui.applicato"); }, get skipped() { return t("ui.saltato"); }, get waiting() { return t("ui.status_waiting"); },
   get reconnecting() { return t("ui.status_reconnecting"); }, get connecting() { return t("ui.status_connecting"); }, get unreachable() { return t("ui.status_unreachable"); }, get auth_required() { return t("ui.serve_l_accesso"); }, get approval_required() { return t("ui.status_approval_required"); },
-  get online() { return t("ui.online"); }, get offline() { return t("ui.offline"); }, get queued() { return t("ui.status_queued"); }, get verifying() { return t("ui.verifica"); },
+  get online() { return t("ui.online"); }, get offline() { return t("ui.offline"); }, get queued() { return t("ui.status_queued"); }, get verifying() { return t("ui.verifica"); }, get paused() { return t("ui.status_paused"); },
 };
 
 export function StatusPill({ status }: { status: string }) {

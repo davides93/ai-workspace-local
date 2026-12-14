@@ -1,0 +1,166 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MockTransport } from "../../shared/api/mock";
+import type { AgEvent } from "../../shared/api/types";
+import { renderApp } from "../../test-utils/render";
+
+const SLOW = 30_000;
+const box = () => screen.getByRole("textbox", { name: "Messaggio" });
+
+describe("Simple shell unification, ConversationOptions, and hook gating", () => {
+  it("opens the command palette from the unified Simple sidebar Ctrl K button", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
+    const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
+    expect(within(sidebar).getByText("AI Workspace")).toBeInTheDocument();
+    await user.click(within(sidebar).getByRole("button", { name: /Cerca Ctrl K/ }));
+    expect(await screen.findByRole("dialog", { name: "Cerca e comandi" })).toBeInTheDocument();
+  });
+
+  it("edits approval mode, shows PrivacyPanel, and exposes Rename / Delete inside ConversationOptions (not MoreSheet)", async () => {
+    const api = new MockTransport();
+    const setMode = vi.spyOn(api, "setSessionMode");
+    const rename = vi.spyOn(api, "renameSession");
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+
+    // MoreSheet in Simple mode no longer hosts PrivacyPanel and keeps Developer mode collapsed under Advanced.
+    const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
+    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    const more = await screen.findByRole("dialog", { name: "Altro" });
+    expect(within(more).queryByTestId("privacy-panel")).toBeNull();
+    expect(within(more).getByText("Avanzate").closest("details")).not.toHaveAttribute("open");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());
+
+    // ConversationOptions consolidates approval mode, PrivacyPanel, Rename, and Delete chat.
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
+    const options = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+
+    // Editable approval mode
+    const approval = within(options).getByRole("combobox", { name: "Approvazione" });
+    await user.selectOptions(approval, "auto");
+    await waitFor(() => expect(setMode).toHaveBeenCalledWith("ses_pdf", "auto"));
+
+    // Embedded PrivacyPanel
+    expect(within(options).getByTestId("privacy-panel")).toBeInTheDocument();
+
+    // Active-thread Rename & Delete actions
+    expect(within(options).getByRole("button", { name: "Elimina chat" })).toBeInTheDocument();
+    await user.click(within(options).getByRole("button", { name: "Rinomina" }));
+    const renameInput = within(options).getByRole("textbox", { name: "Nuovo titolo della sessione" });
+    await user.clear(renameInput);
+    await user.type(renameInput, "PDF riordinati{Enter}");
+    await waitFor(() => expect(rename).toHaveBeenCalledWith("ses_pdf", "PDF riordinati"));
+  });
+
+  it("does not fetch teams in Simple mode for a normal session, but does in Developer mode", async () => {
+    const simpleApi = new MockTransport();
+    const simpleTeams = vi.spyOn(simpleApi, "teams");
+    const { unmount } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api: simpleApi });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled());
+    expect(simpleTeams).not.toHaveBeenCalled();
+    unmount();
+
+    const devApi = new MockTransport();
+    const devTeams = vi.spyOn(devApi, "teams");
+    await renderApp({ route: "/chat/ses_pdf", mode: "developer", api: devApi });
+    await waitFor(() => expect(devTeams).toHaveBeenCalled());
+  });
+});
+
+describe("Interruptible interactive prompts", () => {
+  it("keeps the composer unlocked during a choice question with allow_other and answers directly via free text", async () => {
+    const api = new MockTransport();
+    let emitEvent: ((ev: AgEvent) => void) | null = null;
+    vi.spyOn(api, "startRun").mockResolvedValue({ run_id: "run_q1" });
+    vi.spyOn(api, "subscribeRun").mockImplementation((_runId, onEvent) => {
+      emitEvent = onEvent;
+      setTimeout(() => {
+        onEvent({ type: "RUN_STARTED", threadId: "ses_pdf", runId: "run_q1" });
+        onEvent({
+          type: "CUSTOM",
+          name: "aiw.question",
+          value: {
+            id: "q_1",
+            run_id: "run_q1",
+            kind: "choice",
+            title: "Quale cartella preferisci?",
+            message: "Scegli una cartella o scrivine un'altra.",
+            options: [{ id: "docs", label: "Documenti", description: null }],
+            multiple: false,
+            allow_other: true,
+            fields: [],
+            confirm_label: null,
+            deny_label: null,
+            expires_at: null,
+          },
+        });
+      }, 0);
+      return () => true;
+    });
+    const answerQuestion = vi.spyOn(api, "answerQuestion").mockImplementation(async () => {
+      emitEvent?.({ type: "CUSTOM", name: "aiw.question_resolved", value: { id: "q_1", outcome: "answered", answer: { selected: [], other: "Scrivania/Archivio", confirmed: null, values: null } } });
+      emitEvent?.({ type: "RUN_FINISHED", threadId: "ses_pdf", runId: "run_q1" });
+    });
+
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+    await user.type(box(), "Aiutami con i file{Enter}");
+
+    await screen.findByText("Quale cartella preferisci?", {}, { timeout: SLOW });
+    // Composer stays unlocked with Send button available while paused on the question.
+    expect(box()).toBeEnabled();
+    expect(within(box().closest(".ws-composer") as HTMLElement).getByRole("button", { name: "Invia" })).toBeInTheDocument();
+
+    await user.type(box(), "Scrivania/Archivio{Enter}");
+    await waitFor(() => expect(answerQuestion).toHaveBeenCalledWith("q_1", { action: "answer", selected: null, other: "Scrivania/Archivio", confirmed: null, values: null }));
+    expect(api.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("supersedes an open secret request via startRun when the user sends a normal message, never providing a secret", async () => {
+    const api = new MockTransport();
+    let runCount = 0;
+    const startRun = vi.spyOn(api, "startRun").mockImplementation(async () => {
+      runCount += 1;
+      return { run_id: `run_s${runCount}` };
+    });
+    vi.spyOn(api, "subscribeRun").mockImplementation((runId, onEvent) => {
+      setTimeout(() => {
+        onEvent({ type: "RUN_STARTED", threadId: "ses_pdf", runId });
+        if (runId === "run_s1") {
+          onEvent({
+            type: "CUSTOM",
+            name: "aiw.secret_request",
+            value: {
+              id: "sec_1",
+              run_id: "run_s1",
+              target: "setting:search.brave_api_key",
+              label: "Chiave Brave Search",
+              reason: "Serve per la ricerca web",
+              destination: "Brave Search (api.search.brave.com)",
+              expires_at: null,
+            },
+          });
+        } else {
+          onEvent({ type: "TEXT_MESSAGE_CONTENT", messageId: "m_2", delta: "Va bene, parliamo d'altro." });
+          onEvent({ type: "RUN_FINISHED", threadId: "ses_pdf", runId });
+        }
+      }, 0);
+      return () => true;
+    });
+    const answerSecret = vi.spyOn(api, "answerSecretRequest").mockResolvedValue({ stored: false });
+
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+    await user.type(box(), "Cerca sul web{Enter}");
+
+    await screen.findByText("Chiave Brave Search", {}, { timeout: SLOW });
+    expect(box()).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Invia" })).toBeInTheDocument();
+
+    await user.type(box(), "Lascia stare, riassumi i miei PDF{Enter}");
+    await waitFor(() => expect(startRun).toHaveBeenCalledTimes(2));
+    expect(startRun).toHaveBeenLastCalledWith("ses_pdf", "Lascia stare, riassumi i miei PDF", undefined, "auto", undefined);
+    expect(answerSecret).not.toHaveBeenCalled();
+    expect(await screen.findByText("Va bene, parliamo d'altro.", {}, { timeout: SLOW })).toBeInTheDocument();
+  });
+});

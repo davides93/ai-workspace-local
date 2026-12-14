@@ -791,6 +791,7 @@ async fn main() -> Result<()> {
                     thinking_budget: None,
                     adapters: adapter.into_iter().map(|path| aiw_core::api::AdapterRef { path, scale: None }).collect(),
                     allow_remote: false,
+                    fallback_profile_id: None,
                 },
             })?;
             println!("Profilo {} → {} · {}", p.id, p.runtime_id, p.model);

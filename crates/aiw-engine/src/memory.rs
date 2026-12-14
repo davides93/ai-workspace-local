@@ -26,7 +26,6 @@
 //! never block a reply; without an embedding model everything still works on keywords alone.
 
 use crate::store::MemoryFilter;
-use crate::traces::Redactor;
 use crate::Engine;
 use aiw_core::api::{Memory, MemoryCreate, MemoryHit, MemoryPatch};
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
@@ -292,7 +291,7 @@ impl Engine {
     }
 
     fn clean_text(&self, text: &str) -> Result<String> {
-        let t = one_line(&Redactor::new(self.known_secrets()).apply(text));
+        let t = one_line(&self.redactor().apply(text));
         if t.is_empty() {
             return Err(Error::Invalid("il testo del ricordo non può essere vuoto".into()));
         }

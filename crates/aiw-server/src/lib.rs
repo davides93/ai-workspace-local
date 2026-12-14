@@ -306,7 +306,10 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/policy/analyze", post(analyze_policy_command))
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
+        .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
+        .route("/api/sessions/{id}/branch", post(branch_session))
+        .route("/api/sessions/{id}/split", post(split_session))
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
         .route("/api/sessions/{id}/worktree/apply", post(worktree_apply))
         .route("/api/sessions/{id}/messages", get(messages))
@@ -390,6 +393,8 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/proactive/background-tick", post(proactive_background_tick))
         .route("/api/workflows", get(workflows))
         .route("/api/workflows/runs", get(workflow_runs))
+        .route("/api/workflows/runs/{id}/resume", post(resume_workflow_run))
+        .route("/api/workflows/runs/{id}/cancel", post(cancel_workflow_run))
         .route("/api/workflows/{id}", put(save_workflow).delete(delete_workflow))
         .route("/api/workflows/{id}/run", post(run_workflow))
         // Outside /api: authenticated by the workflow's own secret, not by the pairing token.
@@ -866,8 +871,13 @@ async fn put_hooks(State(s): State<AppState>, Json(v): Json<aiw_engine::HooksDoc
     s.engine.set_hooks(v.hooks)?;
     get_hooks(State(s)).await
 }
-async fn sessions(State(s): State<AppState>) -> ApiResult<Vec<Session>> {
-    ok(s.engine.sessions()?)
+#[derive(Deserialize, Default)]
+struct SessionsQuery {
+    q: Option<String>,
+    include_archived: Option<bool>,
+}
+async fn sessions(State(s): State<AppState>, Query(q): Query<SessionsQuery>) -> ApiResult<Vec<Session>> {
+    ok(s.engine.sessions_filtered(q.q.as_deref(), q.include_archived.unwrap_or(false))?)
 }
 #[derive(Deserialize)]
 struct NewSession {
@@ -887,10 +897,26 @@ struct SessionPatch {
     title: Option<String>,
     /// Model of this conversation: a profile id, or an empty string to go back to the agent's own.
     profile: Option<String>,
+    /// Approval mode of this conversation: `plan` | `ask` | `auto-edit` | `auto` | `yolo`, or an empty string to go back to the agent's own.
+    mode: Option<String>,
+    /// Hybrid routing override: `local_only` | `hybrid_ask` | `hybrid_auto`, or an empty string to inherit the effective mode.
+    routing_mode: Option<String>,
+    pinned: Option<bool>,
+    archived: Option<bool>,
+    topic: Option<String>,
+    dismiss_topic_suggestion: Option<bool>,
 }
 async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
-    if b.title.is_none() && b.profile.is_none() {
-        return Err(Error::Invalid("niente da cambiare: indica `title` o `profile`".into()).into());
+    if b.title.is_none()
+        && b.profile.is_none()
+        && b.mode.is_none()
+        && b.routing_mode.is_none()
+        && b.pinned.is_none()
+        && b.archived.is_none()
+        && b.topic.is_none()
+        && b.dismiss_topic_suggestion.is_none()
+    {
+        return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
     }
     let mut out = None;
     if let Some(t) = &b.title {
@@ -899,7 +925,50 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     if let Some(p) = &b.profile {
         out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
     }
-    ok(out.expect("one of the two changes ran"))
+    if let Some(m) = &b.mode {
+        out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
+    }
+    if let Some(m) = &b.routing_mode {
+        out = Some(s.engine.set_session_routing_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
+    }
+    if let Some(pinned) = b.pinned {
+        out = Some(s.engine.set_session_pinned(&id, pinned)?);
+    }
+    if let Some(archived) = b.archived {
+        out = Some(s.engine.set_session_archived(&id, archived)?);
+    }
+    if let Some(topic) = &b.topic {
+        out = Some(s.engine.set_session_topic(&id, (!topic.trim().is_empty()).then_some(topic.trim()))?);
+    }
+    if b.dismiss_topic_suggestion == Some(true) {
+        out = Some(s.engine.dismiss_topic_suggestion(&id)?);
+    }
+    ok(out.unwrap_or(s.engine.session(&id)?))
+}
+#[derive(Deserialize, Default)]
+struct BranchSession {
+    fork_message_id: Option<String>,
+    title: Option<String>,
+}
+async fn branch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<BranchSession>) -> ApiResult<Session> {
+    ok(s.engine.branch_session(&id, b.fork_message_id.as_deref(), b.title)?)
+}
+async fn route_message(
+    State(s): State<AppState>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<aiw_core::api::RouteMessageRequest>,
+) -> ApiResult<aiw_core::api::RouteMessageResult> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine.route_message(b, Some(origin)).await?)
+}
+async fn split_session(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<aiw_core::api::SplitSessionRequest>>,
+) -> ApiResult<aiw_core::api::SplitSessionResult> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine.split_session(&id, body.map(|b| b.0).unwrap_or_default(), Some(origin)).await?)
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
     ok(s.engine.worktree_status(&id)?)
@@ -1733,9 +1802,32 @@ async fn delete_workflow(State(s): State<AppState>, Path(id): Path<String>) -> A
 struct RunWf {
     #[serde(default)]
     inputs: Map<String, Value>,
+    #[serde(default)]
+    confirm_kill_switch: bool,
 }
-async fn run_workflow(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<RunWf>>) -> ApiResult<WorkflowRun> {
-    ok(s.engine.run_workflow(&id, body.map(|b| b.0.inputs).unwrap_or_default(), "user").await?)
+async fn run_workflow(
+    State(s): State<AppState>,
+    IsOwner(owner): IsOwner,
+    Path(id): Path<String>,
+    body: Option<Json<RunWf>>,
+) -> ApiResult<WorkflowRun> {
+    let body = body.map(|b| b.0).unwrap_or_default();
+    // The kill switch is a hard stop. Only the owner of this computer can confirm a one-off run;
+    // a paired device, a webhook, or the assistant cannot set the flag and slip past it.
+    let confirm = owner && body.confirm_kill_switch;
+    ok(s.engine.run_workflow_with_confirm(&id, body.inputs, "user", confirm).await?)
+}
+#[derive(Deserialize, Default)]
+struct ResumeWf {
+    #[serde(default)]
+    force: bool,
+}
+async fn resume_workflow_run(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<ResumeWf>>) -> ApiResult<WorkflowRun> {
+    let force = body.map(|b| b.0.force).unwrap_or(false);
+    ok(s.engine.resume_workflow_run(&id, force).await?)
+}
+async fn cancel_workflow_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<WorkflowRun> {
+    ok(s.engine.cancel_workflow_run(&id)?)
 }
 async fn eval_suites(State(s): State<AppState>) -> ApiResult<Vec<aiw_eval::Suite>> {
     ok(s.engine.eval_suites()?)
@@ -2162,6 +2254,8 @@ mod tests_remote;
 mod tests_security;
 #[cfg(test)]
 mod tests_tasks;
+#[cfg(test)]
+mod tests_threads;
 #[cfg(test)]
 mod tests_tls;
 #[cfg(test)]

@@ -8,8 +8,10 @@ pub struct RunBudget {
     max_tokens: Option<u64>,
     max_turns: Option<u32>,
     deadline: Option<Instant>,
+    max_cloud_tokens: Option<u64>,
     used_tokens: AtomicU64,
     used_turns: AtomicU32,
+    used_cloud_tokens: AtomicU64,
 }
 
 impl RunBudget {
@@ -19,13 +21,21 @@ impl RunBudget {
             max_tokens,
             max_turns,
             deadline: max_seconds.map(|s| Instant::now() + Duration::from_secs(s)),
+            max_cloud_tokens: None,
             used_tokens: AtomicU64::new(0),
             used_turns: AtomicU32::new(0),
+            used_cloud_tokens: AtomicU64::new(0),
         }
     }
 
     pub fn unlimited() -> Self {
         Self::new(None, None, None)
+    }
+
+    /// Sets the maximum cloud tokens (prompt + completion) allowed for this run (`None` = unlimited).
+    pub fn with_cloud_budget(mut self, max_cloud_tokens: Option<u64>) -> Self {
+        self.max_cloud_tokens = max_cloud_tokens.filter(|n| *n > 0);
+        self
     }
 
     /// Counts one model call.
@@ -38,12 +48,30 @@ impl RunBudget {
         self.used_tokens.fetch_add(n, Ordering::Relaxed);
     }
 
+    /// Adds the tokens (prompt + completion) of one cloud model call.
+    pub fn record_cloud_tokens(&self, n: u64) {
+        self.used_cloud_tokens.fetch_add(n, Ordering::Relaxed);
+    }
+
     pub fn used_tokens(&self) -> u64 {
         self.used_tokens.load(Ordering::Relaxed)
     }
 
     pub fn used_turns(&self) -> u32 {
         self.used_turns.load(Ordering::Relaxed)
+    }
+
+    pub fn used_cloud_tokens(&self) -> u64 {
+        self.used_cloud_tokens.load(Ordering::Relaxed)
+    }
+
+    pub fn cloud_budget_limit(&self) -> Option<u64> {
+        self.max_cloud_tokens
+    }
+
+    /// True once the configured cloud token budget has been reached or exceeded.
+    pub fn cloud_budget_exceeded(&self) -> bool {
+        self.max_cloud_tokens.is_some_and(|max| self.used_cloud_tokens() >= max)
     }
 
     /// Why the run has to stop (in Italian, for the user), or `None` while there is budget left.

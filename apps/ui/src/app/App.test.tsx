@@ -18,22 +18,26 @@ describe("App shell: simple interface", () => {
     }
   });
 
-  it("has no section links, only the menu, which opens the sheet with the mode choice", async () => {
+  it("hides the desktop rail and puts the menu trigger in the sidebar footer, with Developer mode tucked under Advanced", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).queryAllByRole("link")).toHaveLength(0);
-    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: "Altro" }));
+    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
+    const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
+    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
-    const mode = within(sheet).getByRole("group", { name: "Modalità dell'interfaccia" });
-    expect(within(mode).getByRole("button", { name: "Semplice" })).toHaveAttribute("aria-pressed", "true");
+    // Developer mode is inside a collapsed disclosure, not a top-level mode toggle.
+    const adv = within(sheet).getByText("Avanzate");
+    expect(adv.closest("details")).not.toHaveAttribute("open");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("the menu switches to Developer: every section appears and the address stays", async () => {
+  it("the Advanced disclosure in the menu switches to Developer: the rail and every section appear and the address stays", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
-    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: "Altro" }));
+    const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
+    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
-    await user.click(within(within(sheet).getByRole("group", { name: "Modalità dell'interfaccia" })).getByRole("button", { name: "Sviluppatore" }));
+    await user.click(within(sheet).getByText("Avanzate"));
+    await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));
     await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link").length).toBeGreaterThan(10));
     expect(location.hash).toMatch(/^#\/chat/);
   });
@@ -74,7 +78,7 @@ describe("App shell: Developer interface", () => {
     await user.type(within(await screen.findByRole("dialog", { name: "Cerca e comandi" })).getByRole("combobox"), "semplice");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(location.hash).toMatch(/^#\/chat/));
-    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).queryAllByRole("link")).toHaveLength(0));
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull());
   });
 
   it("the skip link puts the focus on the main area", async () => {

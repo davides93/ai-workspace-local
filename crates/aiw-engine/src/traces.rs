@@ -1,15 +1,15 @@
 //! Export of the agent trajectories: one record per session, in a shape that fits fine-tuning and
 //! evaluation pipelines (OpenAI-style messages plus the run, approval and feedback signals).
 
-use crate::store::Store;
 use crate::Engine;
-use aiw_core::api::{ChatMessage, McpServerConfig, BLOCKED_PROMPT_MESSAGE, RUN_ERROR_MESSAGE};
+use aiw_core::api::{ChatMessage, BLOCKED_PROMPT_MESSAGE, RUN_ERROR_MESSAGE};
 use aiw_core::datetime::{DateTime, Duration, NaiveDate, Utc};
 use aiw_core::{Error, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 /// What replaces a secret in an export.
 pub const REDACTED: &str = "[SEGRETO]";
@@ -105,32 +105,55 @@ pub fn to_jsonl(records: &[TraceRecord]) -> Result<String> {
     Ok(out)
 }
 
+fn redactor_patterns() -> &'static [(Regex, &'static str)] {
+    static PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        [
+            (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", REDACTED),
+            (r"\bsk-[A-Za-z0-9_\-]{16,}", REDACTED),
+            (r"\bgh[pousr]_[A-Za-z0-9]{20,}", REDACTED),
+            (r"\bgithub_pat_[A-Za-z0-9_]{20,}", REDACTED),
+            (r"\bAKIA[0-9A-Z]{16}\b", REDACTED),
+            (r"\bxox[bp]-[A-Za-z0-9\-]{10,}", REDACTED),
+            (r"(?i)(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=\-]{6,}", "${1}[SEGRETO]"),
+            (
+                r#"(?i)((?:api[_-]?key|token|secret|passw(?:or)?d|authorization|cookie|signature)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?)[^\s"',;&]+"#,
+                "${1}[SEGRETO]",
+            ),
+            (r"(?i)(\b[a-z][a-z0-9+.\-]*://)[^/\s:@]+(?::[^/\s@]*)?@", "${1}[SEGRETO]@"),
+            (r#"(?i)([?&](?:api[_-]?key|key|token|access_token|secret|password|sig|signature)=)[^\s&#"']+"#, "${1}[SEGRETO]"),
+        ]
+        .into_iter()
+        .map(|(re, to)| (Regex::new(re).expect("static pattern"), to))
+        .collect()
+    })
+}
+
 /// Masks the secrets that agents and tools tend to leave in a conversation.
 pub struct Redactor {
-    patterns: Vec<(Regex, &'static str)>,
-    /// Exact values of secrets the app itself stores (MCP headers and variables).
+    patterns: &'static [(Regex, &'static str)],
+    /// Exact values of secrets the app itself stores.
     known: Vec<String>,
 }
 
 impl Redactor {
     pub fn new(known: Vec<String>) -> Self {
-        let patterns = [
-            (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", "[SEGRETO]"),
-            (r"sk-[A-Za-z0-9_\-]{16,}", "[SEGRETO]"),
-            (r"gh[pousr]_[A-Za-z0-9]{20,}", "[SEGRETO]"),
-            (r"github_pat_[A-Za-z0-9_]{20,}", "[SEGRETO]"),
-            (r"\bAKIA[0-9A-Z]{16}\b", "[SEGRETO]"),
-            (r"xox[bp]-[A-Za-z0-9\-]{10,}", "[SEGRETO]"),
-            (r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=\-]{8,}", "${1}[SEGRETO]"),
-        ]
-        .into_iter()
-        .map(|(re, to)| (Regex::new(re).expect("static pattern"), to))
-        .collect();
+        let patterns = redactor_patterns();
         // Longest first, so that a value which contains another is masked whole.
         let mut known: Vec<String> = known.into_iter().filter(|v| v.chars().count() >= 6).collect();
         known.sort_by_key(|v| std::cmp::Reverse(v.len()));
         known.dedup();
         Self { patterns, known }
+    }
+
+    pub(crate) fn apply_patterns(text: &str) -> String {
+        let mut out = text.to_string();
+        for (re, to) in redactor_patterns() {
+            if let std::borrow::Cow::Owned(s) = re.replace_all(&out, *to) {
+                out = s;
+            }
+        }
+        out
     }
 
     pub fn apply(&self, text: &str) -> String {
@@ -140,34 +163,13 @@ impl Redactor {
                 out = out.replace(v.as_str(), REDACTED);
             }
         }
-        for (re, to) in &self.patterns {
+        for (re, to) in self.patterns {
             if let std::borrow::Cow::Owned(s) = re.replace_all(&out, *to) {
                 out = s;
             }
         }
         out
     }
-}
-
-/// The values of the stored MCP servers that are secrets (see `secrets::is_secret_name`).
-pub(crate) fn mcp_secret_values(store: &Store) -> Vec<String> {
-    let mut out = crate::mcp_oauth::secret_values(store);
-    for cfg in store.list_docs::<McpServerConfig>("mcp").unwrap_or_default() {
-        for map in [cfg.headers.as_ref(), cfg.env.as_ref()].into_iter().flatten() {
-            for (k, v) in map {
-                if crate::secrets::is_secret_name(k) {
-                    if let Some(s) = v.as_str() {
-                        out.push(s.to_string());
-                        // `Authorization: Bearer xyz` is quoted by the model without the scheme.
-                        if let Some((_, token)) = s.split_once(' ') {
-                            out.push(token.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 /// `since`/`until` as instants. A bare date means the whole day (UTC): the start for `since`,
@@ -227,7 +229,7 @@ pub(crate) fn is_note(m: &ChatMessage) -> bool {
     }
 }
 
-fn message_json(m: &ChatMessage, content: String, args: impl Fn(&str, &str) -> String) -> Value {
+pub(crate) fn message_json(m: &ChatMessage, content: String, args: impl Fn(&str, &str) -> String) -> Value {
     let mut o = serde_json::Map::new();
     o.insert("role".into(), json!(m.role));
     o.insert("content".into(), json!(content));
@@ -263,7 +265,7 @@ impl Engine {
         };
         // Every secret the app stores (provider tokens, secret settings, mail passwords…), not only the MCP ones:
         // a token the person once pasted in a conversation is hidden by its exact value too.
-        let redactor = filter.redact.then(|| Redactor::new(self.known_secrets()));
+        let redactor = filter.redact.then(|| self.redactor());
         let clean = |s: &str| redactor.as_ref().map(|r| r.apply(s)).unwrap_or_else(|| s.to_string());
         let mut out = Vec::new();
         for s in store.all_sessions()? {

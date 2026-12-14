@@ -7,6 +7,7 @@ import { chatPathForRun } from "../../../shared/lib/runIndex";
 import { Button, CodeBlock, Icon, Pill } from "../../../shared/ui";
 import type { ApprovalRequest } from "../../../shared/api/types";
 import { isManagementTool } from "../../ask/model";
+import { CloudEscalationCard } from "./CloudEscalationCard";
 import "../approvals.css";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -38,7 +39,11 @@ export interface ApprovalCardProps {
  * confirmation drawer. Tool, risk, reason, the arguments (one line, full JSON on demand) and the
  * decision buttons, or the decision once it is taken.
  */
-export function ApprovalCard({ request, resolved, variant = "full", pending, onRespond, allowRemember, afterExternal, selected, showShortcuts, onSelect }: ApprovalCardProps) {
+export function ApprovalCard(props: ApprovalCardProps) {
+  if (props.request.tool === "cloud_escalation") {
+    return <CloudEscalationCard {...props} />;
+  }
+  const { request, resolved, variant = "full", pending, onRespond, allowRemember, afterExternal, selected, showShortcuts, onSelect } = props;
   const id = useId();
   const decided = resolved !== undefined;
   const compact = variant === "compact";

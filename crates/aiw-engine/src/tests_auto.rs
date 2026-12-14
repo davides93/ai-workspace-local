@@ -106,6 +106,39 @@ async fn the_gateway_accepts_an_auto_model_name() {
 }
 
 #[tokio::test]
+async fn resolve_auto_profile_uses_cloud_fallback_when_no_local_model_fits() {
+    let (e, _d, _w) = engine(vec![]).await;
+    e.delete_profile("default").unwrap();
+    e.save_profile(InferenceProfile {
+        id: "cloud".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        params: InferenceParams { context: Some(128_000), ..Default::default() },
+    })
+    .unwrap();
+    // Still a conflict while routing.cloud_fallback_profile is empty.
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Agent), Err(Error::Conflict(_))));
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Vision), Err(Error::Conflict(_))));
+
+    // The default mode is local_only: a configured cloud profile must not resolve.
+    e.set_config("global", "routing.cloud_fallback_profile", json!("cloud")).unwrap();
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Agent), Err(Error::Conflict(_))));
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Vision), Err(Error::Conflict(_))));
+    assert!(matches!(e.profile_routed("auto:agent"), Err(Error::Conflict(_))));
+
+    // hybrid_auto is the explicit choice that may leave the device.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let agent_p = e.resolve_auto_profile(AdviserTask::Agent).unwrap();
+    assert_eq!((agent_p.id.as_str(), agent_p.runtime_id.as_str(), agent_p.model.as_str()), ("cloud", "remote-openai", "gpt-4o"));
+    let vision_p = e.resolve_auto_profile(AdviserTask::Vision).unwrap();
+    assert_eq!((vision_p.id.as_str(), vision_p.runtime_id.as_str(), vision_p.model.as_str()), ("cloud", "remote-openai", "gpt-4o"));
+    let (routed_p, _) = e.profile_routed("auto:agent").unwrap();
+    assert_eq!((routed_p.id.as_str(), routed_p.runtime_id.as_str(), routed_p.model.as_str()), ("cloud", "remote-openai", "gpt-4o"));
+}
+
+#[tokio::test]
 async fn engine_route_refreshes_live_available_memory_without_restart_and_preserves_synthetic_device() {
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -161,7 +194,7 @@ async fn profile_routed_steps_down_to_next_fitting_installed_model_before_confli
     assert_eq!(e.profile_routed("auto:agent").unwrap().0.model, "qwen3-8b-q4_k_m");
 
     // Simulate the top candidate failing on llama-embedded so router::rank excludes it.
-    e.0.route_failures.record("llama-embedded", "qwen3-8b-q4_k_m", router::FailureKind::Format, None, "unsupported model");
+    e.0.route_failures.record("llama-embedded", "qwen3-8b-q4_k_m", router::FailureKind::Format, None, None, "unsupported model");
 
     // Engine::profile_routed must step down to the next fitting installed model instead of Error::Conflict.
     let (picked, plan) = e.profile_routed("auto:agent").unwrap();

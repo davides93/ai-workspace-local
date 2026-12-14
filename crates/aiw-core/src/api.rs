@@ -260,6 +260,15 @@ pub struct RuntimeInfo {
     /// Tie-break of the runtime router between equally good runtimes (lower = preferred).
     #[serde(default = "default_route_priority")]
     pub route_priority: u32,
+    /// Maximum context window declared by a remote/cloud provider manifest (tokens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_context: Option<u32>,
+    /// Privacy classification of a remote provider (`private_lan` | `cloud_zero_retention` | `cloud_standard`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy: Option<String>,
+    /// Relative cost tier of a remote provider (`free` | `low` | `medium` | `high`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_tier: Option<String>,
 }
 
 fn default_route_priority() -> u32 {
@@ -728,6 +737,10 @@ pub struct InferenceParams {
     /// Off by default: the conversation stays on this device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_remote: bool,
+    /// Optional fallback inference profile id used when the primary runtime cannot start or fails
+    /// before streaming (load, context-overflow, or unsupported-capability errors).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_profile_id: Option<String>,
 }
 
 /// A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT.
@@ -1012,6 +1025,22 @@ pub struct TeamMember {
 
 // ---------------------------------------------------------------- sessions & messages
 
+pub fn default_session_kind() -> String {
+    "user".into()
+}
+
+/// Optional non-blocking suggestion to split a shifted topic into a linked child thread.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TopicSuggestion {
+    /// Suggested short topic label for the new thread.
+    pub topic: String,
+    /// Message where the topic shift was detected.
+    pub message_id: String,
+    /// Short explanation of why a split was suggested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Session {
     pub id: String,
@@ -1021,6 +1050,27 @@ pub struct Session {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_status: Option<String>,
+    /// Thread visibility kind: `"user"` (default, shown in sidebar) or `"internal"` (e.g. proactive proposal runs).
+    #[serde(default = "default_session_kind")]
+    pub kind: String,
+    /// Parent thread id when this session was branched from another thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// Message id in the parent thread from which this branch was forked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_message_id: Option<String>,
+    /// Lightweight topic label inferred for this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// RFC3339 timestamp when the thread was pinned to the top of the sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
+    /// RFC3339 timestamp when the thread was archived (hidden unless Archived filter is enabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
+    /// Optional non-blocking suggestion to split a detected topic shift into a linked child thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_suggestion: Option<TopicSuggestion>,
     /// Set when the session works in its own git worktree instead of the shared workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeInfo>,
@@ -1031,6 +1081,62 @@ pub struct Session {
     /// Inference profile chosen for this conversation only (the model switched from the chat). Absent: the agent's own profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Approval mode chosen for this conversation only (`plan` | `ask` | `auto-edit` | `auto` | `yolo`). Absent: the agent's own mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Hybrid routing override for this conversation only (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    /// Absent: inherit the effective mode. A chat can only tighten that mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_mode: Option<String>,
+}
+
+/// Request to route a user message from the single-stream inbox (`POST /api/sessions/route`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RouteMessageRequest {
+    pub input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingMode>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentUpload>,
+    #[serde(default)]
+    pub force_new: bool,
+}
+
+/// Result of routing a message to an existing or newly created thread (`POST /api/sessions/route`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteMessageResult {
+    pub session: Session,
+    pub run_id: String,
+    pub created: bool,
+    pub switched: bool,
+    /// `matched_topic` | `new_topic` | `parallel_busy` | `first_thread` | `current_empty` | `forced_new`
+    pub reason: String,
+    pub score: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_id: Option<String>,
+}
+
+/// Request to split a routed turn out into its own new thread (`POST /api/sessions/{id}/split`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SplitSessionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+}
+
+/// Result of splitting a turn into a new thread (`POST /api/sessions/{id}/split`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SplitSessionResult {
+    pub session: Session,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
 }
 
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the
@@ -1961,6 +2067,12 @@ pub struct WorkflowRun {
     /// The run of the workflow that started this one as a sub-workflow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_run_id: Option<String>,
+    /// Why the run was paused or stopped (e.g. `restart`, `kill_switch`, `quiet_hours`, `battery`, `daily_budget`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<String>,
+    /// Human-readable explanation of why the run is paused or stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_text: Option<String>,
     pub steps: Vec<WorkflowStepRun>,
 }
 
@@ -2683,6 +2795,18 @@ pub struct ProactiveStatus {
     /// Power state when the platform reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_power: Option<bool>,
+    /// Configured quiet hours range (e.g. `22:00-07:00`), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<String>,
+    /// Whether the current local time falls within `quiet_hours`.
+    #[serde(default)]
+    pub in_quiet_hours: bool,
+    /// Whether background automation is restricted to AC power (`proactive.only_on_power`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_on_power: Option<bool>,
+    /// Why the last scheduled workflow trigger was skipped by the shared safety gate, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_skipped_reason: Option<String>,
 }
 
 // ---------------------------------------------------------------- background tasks

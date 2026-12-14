@@ -8,8 +8,6 @@ import type { NoticeAction } from "./model/runNotice";
 export interface ChatActions {
   /** Puts the sentence in the message box (below what is typed) and focuses it. */
   askAssistant: (text: string) => void;
-  /** Switches to developer mode and opens `to`. */
-  showAllSections: (to: string) => void;
 }
 
 export const ChatActionsContext = createContext<ChatActions | null>(null);
@@ -17,4 +15,4 @@ export const ChatActionsContext = createContext<ChatActions | null>(null);
 export const useChatActions = (): ChatActions | null => useContext(ChatActionsContext);
 
 /** Runs a note's action with the chat's actions. */
-export const runNoticeAction = (a: NoticeAction, actions: ChatActions): void => (a.kind === "ask" ? actions.askAssistant(a.text) : actions.showAllSections(a.to));
+export const runNoticeAction = (a: NoticeAction, actions: ChatActions): void => actions.askAssistant(a.text);

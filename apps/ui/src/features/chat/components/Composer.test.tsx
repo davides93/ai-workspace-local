@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer";
 import type { VoiceController } from "../useVoice";
@@ -18,5 +18,31 @@ describe("Composer dictation", () => {
     mount(false);
     expect(screen.queryByRole("button", { name: "Detta" })).toBeNull();
     expect(screen.getByRole("button", { name: "Detta il messaggio" })).toBeInTheDocument();
+  });
+});
+
+describe("Composer active run parallel action", () => {
+  it("keeps the textarea editable while running and enables «Chiedi in un nuovo branch» when text is present", () => {
+    const onBranchSend = vi.fn();
+    const { rerender } = render(
+      <Composer
+        value="" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
+        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Ferma" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chiedi in un nuovo branch" })).toBeDisabled();
+
+    rerender(
+      <Composer
+        value="Quante fatture ci sono?" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
+        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "Chiedi in un nuovo branch" });
+    expect(btn).toBeEnabled();
+    fireEvent.click(btn);
+    expect(onBranchSend).toHaveBeenCalledTimes(1);
   });
 });

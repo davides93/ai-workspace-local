@@ -12,11 +12,11 @@
 //! Paths under the home folder are shown as `~` (they would name the person), and so are the computer's and paired devices'
 //! names (left out).
 
-use crate::traces::Redactor;
+use crate::store::Store;
+use crate::traces::{Redactor, REDACTED};
 use crate::Engine;
 use aiw_core::api::{McpServerConfig, SECRET_MASK};
 use aiw_core::{now_rfc3339, Result};
-use regex::Regex;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -60,31 +60,21 @@ fn log_tail(dir: &Path, max: usize) -> Option<(String, Vec<String>)> {
     Some((newest.file_name()?.to_string_lossy().into_owned(), lines.split_off(skip)))
 }
 
-/// What a line of log can carry that the redactor of the traces does not know: `token=…`, `password: …`, credentials in URLs.
-pub(crate) fn scrub_line(re: &[(Regex, &'static str)], s: &str) -> String {
-    let mut out = s.to_string();
-    for (r, to) in re {
-        out = r.replace_all(&out, *to).into_owned();
-    }
-    out
-}
-
-pub(crate) fn line_patterns() -> Vec<(Regex, &'static str)> {
-    [
-        (r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]{6,}", "${1} ••••••"),
-        (r#"(?i)((?:api[_-]?key|token|secret|passw(?:or)?d|authorization|cookie|signature)["']?\s*[:=]\s*["']?)[^\s"',;&]+"#, "${1}••••••"),
-        (r"(?i)(\b[a-z][a-z0-9+.\-]*://)[^/\s:@]+(?::[^/\s@]*)?@", "${1}••••••@"),
-        (r"(?i)([?&](?:api[_-]?key|key|token|access_token|secret|password|sig|signature)=)[^\s&#]+", "${1}••••••"),
-    ]
-    .into_iter()
-    .map(|(r, to)| (Regex::new(r).expect("static pattern"), to))
-    .collect()
+/// Masks generic credential patterns (`token=…`, `password: …`, `Bearer`/`Basic …`, credentials in URLs,
+/// and known token formats) using `SECRET_MASK`.
+pub(crate) fn scrub_line(s: &str) -> String {
+    Redactor::apply_patterns(s).replace(REDACTED, SECRET_MASK)
 }
 
 impl Engine {
+    /// A [`Redactor`] loaded with every secret this installation stores and the consolidated credential patterns.
+    pub(crate) fn redactor(&self) -> Redactor {
+        Redactor::new(self.known_secrets())
+    }
+
     /// The exact values of the secrets this installation stores: the list the redactor is told to hide.
     pub(crate) fn known_secrets(&self) -> Vec<String> {
-        let mut out = crate::traces::mcp_secret_values(&self.0.store);
+        let mut out = mcp_secret_values(&self.0.store);
         let schema = self.0.config.schema();
         for (k, f) in &schema.properties {
             if f.secret {
@@ -150,7 +140,6 @@ impl Engine {
         let doctor = self.train_doctor().await;
         let local_models = self.models().len();
         let logs = log_tail(&self.0.dirs.logs(), LOG_LINES);
-        let line_re = line_patterns();
 
         let mut doc = json!({
             "format": DIAGNOSTICS_FORMAT,
@@ -182,15 +171,15 @@ impl Engine {
             },
             "logs": logs.map(|(file, lines)| json!({
                 "file": file,
-                "lines": lines.iter().map(|l| scrub_line(&line_re, l)).collect::<Vec<_>>(),
+                "lines": lines,
             })).unwrap_or(Value::Null),
         });
 
         // The safety net over the whole document.
-        let redactor = Redactor::new(self.known_secrets());
+        let redactor = self.redactor();
         let home = dirs::home_dir().map(|h| h.display().to_string()).filter(|h| h.len() > 3);
         walk_strings(&mut doc, &|s| {
-            let mut out = redactor.apply(s).replace("[SEGRETO]", SECRET_MASK);
+            let mut out = redactor.apply(s).replace(REDACTED, SECRET_MASK);
             if let Some(h) = &home {
                 out = out.replace(h.as_str(), "~");
             }
@@ -217,6 +206,27 @@ fn collect_secret_strings(v: &Value, out: &mut Vec<String>) {
         Value::Array(a) => a.iter().for_each(|x| collect_secret_strings(x, out)),
         _ => {}
     }
+}
+
+/// The values of the stored MCP servers that are secrets (see `secrets::is_secret_name`).
+fn mcp_secret_values(store: &Store) -> Vec<String> {
+    let mut out = crate::mcp_oauth::secret_values(store);
+    for cfg in store.list_docs::<McpServerConfig>("mcp").unwrap_or_default() {
+        for map in [cfg.headers.as_ref(), cfg.env.as_ref()].into_iter().flatten() {
+            for (k, v) in map {
+                if crate::secrets::is_secret_name(k) {
+                    if let Some(s) = v.as_str() {
+                        out.push(s.to_string());
+                        // `Authorization: Bearer xyz` is quoted by the model without the scheme.
+                        if let Some((_, token)) = s.split_once(' ') {
+                            out.push(token.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The password and user of a `scheme://user:password@host` URL.
