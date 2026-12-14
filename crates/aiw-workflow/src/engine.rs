@@ -31,6 +31,14 @@ pub trait WorkflowHost: Send + Sync {
     fn save_state(&self, _state: &WorkflowState) {}
     /// Called once the run has finished (any outcome).
     fn clear_state(&self, _run_id: &str) {}
+    /// Returns true once this workflow run has been cancelled (e.g. kill switch or explicit cancel).
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+    /// Resolves when this workflow run is cancelled.
+    async fn cancelled(&self) {
+        std::future::pending::<()>().await
+    }
 }
 
 /// What the placeholders of a template can see.
@@ -195,6 +203,8 @@ impl WorkflowState {
                 started_at: now_rfc3339(),
                 finished_at: None,
                 parent_run_id: None,
+                pause_reason: None,
+                pause_text: None,
                 steps: wf
                     .steps
                     .iter()
@@ -233,7 +243,7 @@ impl Shared<'_> {
             g.clone()
         };
         self.host.update(&snapshot.run);
-        if matches!(snapshot.run.status.as_str(), "running" | "waiting_approval") {
+        if matches!(snapshot.run.status.as_str(), "running" | "waiting_approval" | "paused") {
             self.host.save_state(&snapshot);
         } else {
             self.host.clear_state(&snapshot.run.id);
@@ -449,6 +459,13 @@ pub async fn run_state(state: WorkflowState, host: &dyn WorkflowHost) -> Workflo
         .flatten()
         .collect();
     for (i, step) in def.steps.iter().enumerate().skip(first) {
+        if host.is_cancelled() {
+            sh.publish(|st| {
+                st.run.status = "cancelled".into();
+                st.run.finished_at = Some(now_rfc3339());
+            });
+            return sh.st.into_inner().unwrap();
+        }
         let id = step.id().to_string();
         let skip = {
             let g = sh.st.lock().unwrap();
@@ -484,11 +501,35 @@ pub async fn run_state(state: WorkflowState, host: &dyn WorkflowHost) -> Workflo
             | WorkflowStep::Parallel { .. }
             | WorkflowStep::Workflow { .. } => {
                 let opts = step.opts().cloned().unwrap_or_default();
-                run_with_options(&opts, |n| sh.publish(|st| st.run.steps[i].attempts = Some(n)), || exec_body(&sh, i, step, &run_id, &ctx))
-                    .await
+                tokio::select! {
+                    biased;
+                    _ = host.cancelled() => {
+                        sh.publish(|st| {
+                            st.run.steps[i].status = "failed".into();
+                            st.run.steps[i].error = Some("annullato".into());
+                            st.run.status = "cancelled".into();
+                            st.run.finished_at = Some(now_rfc3339());
+                        });
+                        return sh.st.into_inner().unwrap();
+                    }
+                    r = run_with_options(&opts, |n| sh.publish(|st| st.run.steps[i].attempts = Some(n)), || exec_body(&sh, i, step, &run_id, &ctx)) => r,
+                }
             }
             WorkflowStep::Approval { message, timeout_s, on_timeout, .. } => {
-                let outcome = host.approval(&run_id, &render_ctx(message, &ctx), *timeout_s).await;
+                let rendered_msg = render_ctx(message, &ctx);
+                let outcome = tokio::select! {
+                    biased;
+                    _ = host.cancelled() => {
+                        sh.publish(|st| {
+                            st.run.steps[i].status = "failed".into();
+                            st.run.steps[i].error = Some("annullato".into());
+                            st.run.status = "cancelled".into();
+                            st.run.finished_at = Some(now_rfc3339());
+                        });
+                        return sh.st.into_inner().unwrap();
+                    }
+                    o = host.approval(&run_id, &rendered_msg, *timeout_s) => o,
+                };
                 // Nobody answered in time: the default of the step is the answer.
                 let (allowed, reason, output) = match (outcome, on_timeout) {
                     (ApprovalOutcome::Allowed, _) => (true, "", "approvato"),

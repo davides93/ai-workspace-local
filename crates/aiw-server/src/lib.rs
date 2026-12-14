@@ -390,6 +390,8 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/proactive/background-tick", post(proactive_background_tick))
         .route("/api/workflows", get(workflows))
         .route("/api/workflows/runs", get(workflow_runs))
+        .route("/api/workflows/runs/{id}/resume", post(resume_workflow_run))
+        .route("/api/workflows/runs/{id}/cancel", post(cancel_workflow_run))
         .route("/api/workflows/{id}", put(save_workflow).delete(delete_workflow))
         .route("/api/workflows/{id}/run", post(run_workflow))
         // Outside /api: authenticated by the workflow's own secret, not by the pairing token.
@@ -1733,9 +1735,24 @@ async fn delete_workflow(State(s): State<AppState>, Path(id): Path<String>) -> A
 struct RunWf {
     #[serde(default)]
     inputs: Map<String, Value>,
+    #[serde(default)]
+    confirm_kill_switch: bool,
 }
 async fn run_workflow(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<RunWf>>) -> ApiResult<WorkflowRun> {
-    ok(s.engine.run_workflow(&id, body.map(|b| b.0.inputs).unwrap_or_default(), "user").await?)
+    let body = body.map(|b| b.0).unwrap_or_default();
+    ok(s.engine.run_workflow_with_confirm(&id, body.inputs, "user", body.confirm_kill_switch).await?)
+}
+#[derive(Deserialize, Default)]
+struct ResumeWf {
+    #[serde(default)]
+    force: bool,
+}
+async fn resume_workflow_run(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<ResumeWf>>) -> ApiResult<WorkflowRun> {
+    let force = body.map(|b| b.0.force).unwrap_or(false);
+    ok(s.engine.resume_workflow_run(&id, force).await?)
+}
+async fn cancel_workflow_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<WorkflowRun> {
+    ok(s.engine.cancel_workflow_run(&id)?)
 }
 async fn eval_suites(State(s): State<AppState>) -> ApiResult<Vec<aiw_eval::Suite>> {
     ok(s.engine.eval_suites()?)

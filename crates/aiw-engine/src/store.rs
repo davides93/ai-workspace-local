@@ -858,6 +858,16 @@ impl Store {
         self.conn.lock().unwrap().execute("DELETE FROM workflow_state WHERE run_id=?1", params![run_id]).map_err(db)?;
         Ok(())
     }
+    pub fn workflow_state(&self, run_id: &str) -> Result<Option<WorkflowState>> {
+        let s: Option<String> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT json FROM workflow_state WHERE run_id=?1", params![run_id], |r| r.get(0))
+            .optional()
+            .map_err(db)?;
+        Ok(s.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
     /// States that cannot be read (a format from another version) are skipped.
     pub fn workflow_states(&self) -> Result<Vec<WorkflowState>> {
         let c = self.conn.lock().unwrap();

@@ -299,9 +299,13 @@ export class HttpTransport implements Transport {
   workflows = () => this.req<WorkflowDef[]>("GET", "/workflows");
   saveWorkflow = (w: WorkflowDef) => this.req<WorkflowDef>("PUT", `/workflows/${enc(w.id)}`, w);
   deleteWorkflow = (id: string) => this.req<void>("DELETE", `/workflows/${enc(id)}`);
-  runWorkflow = (id: string, inputs?: Record<string, unknown>) =>
-    this.req<WorkflowRun>("POST", `/workflows/${enc(id)}/run`, { inputs: inputs ?? {} });
+  runWorkflow = (id: string, inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }) =>
+    this.req<WorkflowRun>("POST", `/workflows/${enc(id)}/run`, { inputs: inputs ?? {}, ...(opts?.confirm_kill_switch ? { confirm_kill_switch: true } : {}) });
   workflowRuns = () => this.req<WorkflowRun[]>("GET", "/workflows/runs");
+  resumeWorkflowRun = (id: string, opts?: { force?: boolean }) =>
+    this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/resume`, opts ?? {});
+  cancelWorkflowRun = (id: string) =>
+    this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/cancel`, {});
 
   lessons = (status?: LessonStatus) => this.req<Lesson[]>("GET", status ? `/lessons?status=${enc(status)}` : "/lessons");
   approveLesson = (id: string, edit?: { title?: string; content?: string }) => this.req<Lesson>("POST", `/lessons/${enc(id)}/approve`, edit ?? {});

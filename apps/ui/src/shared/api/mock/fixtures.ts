@@ -454,6 +454,8 @@ export const workflows: WorkflowDef[] = [
 ];
 
 export const workflowRuns: WorkflowRun[] = [
+  { id: "wfr_paused_digest", workflow_id: "inbox-digest", status: "paused", pause_reason: "restart", pause_text: "Interrotto dal riavvio dell'app: riprendi quando vuoi.", started_at: new Date(Date.now() - 1800e3).toISOString(),
+    steps: [{ id: "scan", status: "done", output: "8 file" }, { id: "triage", status: "pending" }, { id: "confirm", status: "pending" }, { id: "act", status: "pending" }] },
   { id: "wfr_1", workflow_id: "inbox-digest", status: "succeeded", started_at: new Date(Date.now() - 86400e3).toISOString(), finished_at: new Date(Date.now() - 86300e3).toISOString(),
     steps: [{ id: "scan", status: "done", output: "14 file" }, { id: "triage", status: "done", output: "4 categorie" }, { id: "confirm", status: "done", output: "approvato" }, { id: "act", status: "done", output: "14 file spostati" }] },
 ];
