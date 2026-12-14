@@ -5,7 +5,7 @@
 //! A dataset is a folder in `~/.aiw/datasets/<id>/`: `train.jsonl`, `valid.jsonl` (90/10, in an order
 //! that depends only on the examples) and `meta.json`.
 
-use crate::traces::{Redactor, TraceFilter, TraceRecord};
+use crate::traces::{TraceFilter, TraceRecord};
 use crate::Engine;
 use aiw_core::api::{DatasetInfo, DatasetSpec};
 use aiw_core::events::AgEvent;
@@ -138,7 +138,7 @@ impl Engine {
         if jsonl.len() > 1_000_000 {
             return Err(Error::Invalid("Il file di esempi supera 1 MB.".into()));
         }
-        let redactor = Redactor::new(crate::traces::mcp_secret_values(&self.0.store));
+        let redactor = self.redactor();
         let mut examples = Vec::new();
         let mut seen = BTreeSet::new();
         for (index, line) in jsonl.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
@@ -276,7 +276,7 @@ impl Engine {
         let id = spec.suite.as_deref().ok_or_else(|| Error::Invalid("GRPO richiede la suite da cui prendere i prompt (suite)".into()))?;
         let suite = self.reward_suite(id)?;
         let repeat = spec.repeat.unwrap_or(1).clamp(1, 1000) as usize;
-        let redactor = Redactor::new(crate::traces::mcp_secret_values(&self.0.store));
+        let redactor = self.redactor();
         let mut out = vec![];
         for t in &suite.tasks {
             for n in 1..=repeat {
@@ -329,7 +329,7 @@ impl Engine {
         let store = &self.0.store;
         let since = spec.since.as_deref().map(|s| crate::traces::parse_bound(s, false, "since")).transpose()?;
         let until = spec.until.as_deref().map(|s| crate::traces::parse_bound(s, true, "until")).transpose()?;
-        let redactor = Redactor::new(crate::traces::mcp_secret_values(store));
+        let redactor = self.redactor();
         // Rated answers grouped by the normalized user message they answer.
         let mut groups: std::collections::BTreeMap<String, (Vec<Answer>, Vec<Answer>)> = Default::default();
         for s in store.all_sessions()? {
@@ -362,10 +362,8 @@ impl Engine {
                 let prompt: Vec<Value> = convo[..=last_user]
                     .iter()
                     .map(|x| {
-                        let v = serde_json::to_value(x).unwrap_or(Value::Null);
-                        let mut c = chat_message(&v);
-                        c["content"] = json!(redactor.apply(x.content.as_str()));
-                        c
+                        let v = crate::traces::message_json(x, redactor.apply(&x.content), |_, raw| redactor.apply(raw));
+                        chat_message(&v)
                     })
                     .collect();
                 let key = normalize(&convo[last_user].content);
@@ -398,7 +396,7 @@ impl Engine {
                 "la sorgente eval richiede i report di valutazione (con --repeat) da cui prendere le coppie".into(),
             ));
         }
-        let redactor = Redactor::new(crate::traces::mcp_secret_values(&self.0.store));
+        let redactor = self.redactor();
         let mut out = vec![];
         for report_id in &spec.eval_reports {
             let report = self.eval_report(report_id)?;
@@ -477,7 +475,7 @@ impl Engine {
         if spec.eval_reports.is_empty() {
             return Err(Error::Invalid("la sorgente eval richiede i report di valutazione da cui prendere i task riusciti".into()));
         }
-        let redactor = Redactor::new(crate::traces::mcp_secret_values(&self.0.store));
+        let redactor = self.redactor();
         let mut out = vec![];
         for report_id in &spec.eval_reports {
             let report = self.eval_report(report_id)?;
@@ -611,5 +609,176 @@ mod tests {
         assert_ne!(a.key, pair_example("x", &prompt, "no", "si", "").key);
         assert_eq!(a.value["chosen"], "si");
         assert_eq!(normalize("  Che   ORA è? "), "che ora è?");
+    }
+
+    #[tokio::test]
+    async fn all_dataset_builders_mask_known_secrets_patterns_and_tool_arguments() {
+        use crate::tests::engine;
+        use crate::traces::REDACTED;
+        use aiw_core::api::{ChatMessage, ToolCall};
+        use aiw_core::events::{SeqEvent, TimedEvent};
+        use aiw_eval::{EvalReport, Summary, TaskResult};
+
+        const SETTING: &str = "brave-dataset-secret-7766";
+        let (e, _d, _w) = engine(vec![]).await;
+        e.set_config("global", "search.brave_api_key", json!(SETTING)).unwrap();
+
+        let assert_clean = |label: &str, text: &str| {
+            for leaked in [SETTING, "dXNlcjpwYXNz", "kvpass", "urlpass", "qsecret"] {
+                assert!(!text.contains(leaked), "{label}: {leaked} leaked in {text}");
+            }
+            assert!(text.contains(REDACTED), "{label}: expected {REDACTED} in {text}");
+        };
+
+        // 1. import_sft_dataset
+        let import_jsonl: String = (0..MIN_EXAMPLES)
+            .map(|i| {
+                json!({"messages": [
+                    {"role": "user", "content": format!("domanda {i} con {SETTING} e Authorization: Basic dXNlcjpwYXNz")},
+                    {"role": "assistant", "content": format!("risposta {i} password=kvpass https://u:urlpass@host.example/api?token=qsecret")}
+                ]})
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let imported = e.import_sft_dataset("Segreti", &import_jsonl).unwrap();
+        let imported_text = format!(
+            "{}{}",
+            std::fs::read_to_string(format!("{}/train.jsonl", imported.path)).unwrap(),
+            std::fs::read_to_string(format!("{}/valid.jsonl", imported.path)).unwrap()
+        );
+        assert_clean("import_sft_dataset", &imported_text);
+
+        // 2. grpo_examples
+        let suite_yaml = format!(
+            "id: grpo_sec\nname: Segreti\ntasks:\n  - id: t1\n    prompt: 'usa {SETTING} Authorization: Basic dXNlcjpwYXNz password=kvpass https://u:urlpass@host.example/api?token=qsecret'\n    graders: [{{ kind: output_matches, pattern: 'ok' }}]\n"
+        );
+        e.save_eval_suite(aiw_eval::Suite::parse(&suite_yaml).unwrap()).unwrap();
+        let (grpo, _) =
+            e.grpo_examples(&DatasetSpec { method: "grpo".into(), suite: Some("grpo_sec".into()), ..Default::default() }).unwrap();
+        assert_eq!(grpo.len(), 1);
+        assert_clean("grpo_examples", &grpo[0].value.to_string());
+
+        // 3. feedback_pairs (including tool call arguments)
+        let s = e.create_session("operator", None).unwrap();
+        let mk_msg =
+            |role: &str, content: String, tool_calls: Option<Vec<ToolCall>>, tool_call_id: Option<&str>, name: Option<&str>| ChatMessage {
+                id: new_id("msg"),
+                role: role.into(),
+                content,
+                reasoning: None,
+                tool_calls,
+                tool_call_id: tool_call_id.map(String::from),
+                name: name.map(String::from),
+                attachments: None,
+                created_at: now_rfc3339(),
+            };
+        let tool_args = json!({
+            "secret": SETTING,
+            "header": "Authorization: Basic dXNlcjpwYXNz",
+            "url": "https://u:urlpass@host.example/api?token=qsecret"
+        })
+        .to_string();
+        let good = mk_msg("assistant", format!("buona con {SETTING} e password=kvpass"), None, None, None);
+        let bad = mk_msg("assistant", format!("scartata con {SETTING}"), None, None, None);
+        let (good_id, bad_id) = (good.id.clone(), bad.id.clone());
+        e.0.store
+            .append_messages(
+                &s.id,
+                &[
+                    mk_msg("user", "prima chiamata".into(), None, None, None),
+                    mk_msg(
+                        "assistant",
+                        String::new(),
+                        Some(vec![ToolCall { id: "c1".into(), name: "fetch".into(), arguments: tool_args }]),
+                        None,
+                        None,
+                    ),
+                    mk_msg("tool", format!("ok {SETTING}"), None, Some("c1"), Some("fetch")),
+                    mk_msg("user", format!("domanda finale con {SETTING}"), None, None, None),
+                    bad,
+                    good,
+                ],
+            )
+            .unwrap();
+        e.set_feedback(&s.id, &bad_id, -1, None).unwrap();
+        e.set_feedback(&s.id, &good_id, 1, None).unwrap();
+        let pairs = e.feedback_pairs(&DatasetSpec { method: "dpo".into(), ..Default::default() }).unwrap();
+        assert_eq!(pairs.len(), 1);
+        let pair_json = pairs[0].value.to_string();
+        assert_clean("feedback_pairs", &pair_json);
+        let tc_args = &pairs[0].value["prompt"][1]["tool_calls"][0]["function"]["arguments"];
+        assert!(tc_args.is_object(), "tool call arguments remain a JSON object: {tc_args}");
+        assert_eq!(tc_args["secret"], REDACTED);
+        assert_eq!(tc_args["header"], format!("Authorization: Basic {REDACTED}"));
+        assert_eq!(tc_args["url"], format!("https://{REDACTED}@host.example/api?token={REDACTED}"));
+
+        // 4 & 5. eval_pairs and eval_examples
+        let run_ok = new_id("run");
+        let run_fail = new_id("run");
+        let ev = |text: String| SeqEvent {
+            seq: 0,
+            event: TimedEvent::now(AgEvent::TextMessageContent { message_id: new_id("m"), delta: text }),
+        };
+        e.0.store
+            .save_events(
+                &run_ok,
+                &[ev(format!(
+                    "ok {SETTING} Authorization: Basic dXNlcjpwYXNz password=kvpass https://u:urlpass@host.example/api?token=qsecret"
+                ))],
+            )
+            .unwrap();
+        e.0.store.save_events(&run_fail, &[ev(format!("fail {SETTING}"))]).unwrap();
+        let report = EvalReport {
+            id: "ev_sec".into(),
+            suite_id: "grpo_sec".into(),
+            suite_name: "Segreti".into(),
+            status: "succeeded".into(),
+            started_at: now_rfc3339(),
+            finished_at: Some(now_rfc3339()),
+            agent: Some("operator".into()),
+            profile: None,
+            repeat: 2,
+            tasks: vec![
+                TaskResult {
+                    task_id: "t1".into(),
+                    attempt: 1,
+                    passed: true,
+                    score: 1.0,
+                    graders: vec![],
+                    duration_ms: 1,
+                    tokens: 1,
+                    turns: 1,
+                    run_id: Some(run_ok),
+                    error: None,
+                    workdir: None,
+                },
+                TaskResult {
+                    task_id: "t1".into(),
+                    attempt: 2,
+                    passed: false,
+                    score: 0.0,
+                    graders: vec![],
+                    duration_ms: 1,
+                    tokens: 1,
+                    turns: 1,
+                    run_id: Some(run_fail),
+                    error: None,
+                    workdir: None,
+                },
+            ],
+            summary: Summary::default(),
+            error: None,
+        };
+        e.0.store.save_eval_report(&report.id, &report.suite_id, &report.started_at, &report).unwrap();
+
+        let eval_spec = DatasetSpec { eval_reports: vec!["ev_sec".into()], ..Default::default() };
+        let eval_dpo = e.eval_pairs(&eval_spec).unwrap();
+        assert_eq!(eval_dpo.len(), 1);
+        assert_clean("eval_pairs", &eval_dpo[0].value.to_string());
+
+        let eval_sft = e.eval_examples(&eval_spec).unwrap();
+        assert_eq!(eval_sft.len(), 1);
+        assert_clean("eval_examples", &eval_sft[0].value.to_string());
     }
 }
