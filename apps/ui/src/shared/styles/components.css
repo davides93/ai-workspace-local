@@ -85,7 +85,11 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 
 /* The count next to a section's name in the rail and the "Altro" sheet. */
 .nav-badge { margin-left: auto; min-width: 1.25rem; padding: 0 var(--space-1); border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font-size: var(--fs-xs); line-height: 1.25rem; text-align: center; font-variant-numeric: tabular-nums; }
-.nav-item, .more-item { position: relative; }
+.nav-item, .more-item, .rail-menu { position: relative; }
+.rail-menu .nav-badge { background: var(--warn); color: var(--on-accent); }
+.rail-menu-wrap { position: relative; display: flex; margin: 0 4px 6px; }
+.rail-menu-wrap .rail-menu { flex: 1; margin: 0; }
+.rail-menu-wrap .nav-badge { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); margin: 0; pointer-events: none; background: var(--warn); color: var(--on-accent); }
 .more-item .nav-badge { position: absolute; top: 4px; right: 6px; margin: 0; }
 
 /* Tablet: icon-only rail (labels stay available as tooltips and accessible names) */
@@ -97,7 +101,8 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
   .nav-group + .nav-group { border-top: 1px solid var(--line); margin-top: var(--space-1); padding-top: var(--space-1); }
   .nav-label-spacer { display: none; }
   .nav-item { justify-content: center; padding: 10px; width: 100%; }
-  .nav-item .nav-badge { position: absolute; top: 2px; right: 4px; margin: 0; min-width: 1rem; font-size: 0.65rem; line-height: 1rem; }
+  .rail-menu-wrap { margin-inline: 0; width: 100%; }
+  .nav-item .nav-badge, .rail-menu .nav-badge, .rail-menu-wrap .nav-badge { position: absolute; top: 2px; right: 4px; transform: none; margin: 0; min-width: 1rem; font-size: 0.65rem; line-height: 1rem; }
   .device-chip { grid-template-columns: auto; justify-items: center; padding: 10px 0; margin-inline: 0; width: 100%; }
   .device-chip .led { grid-row: auto; }
   .rail-search { justify-content: center; margin-inline: 0; width: 100%; padding: 9px 0; }

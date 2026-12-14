@@ -53,7 +53,9 @@ describe("looksLikeSecret", () => {
     expect(looksLikeSecret("Bearer corto")).toBe(false);
     expect(looksLikeSecret("-----BEGIN CERTIFICATE-----")).toBe(false);
   });
-  it("does not cover Hugging Face tokens (the engine does not mask them either)", () => {
-    expect(looksLikeSecret(`${"hf"}_TEST_ONLY_not_a_real_token_0000`)).toBe(false);
+  it("covers Hugging Face tokens (hf_ followed by 20+ alphanumerics) and ignores short ones", () => {
+    expect(looksLikeSecret(`${"hf"}_9aK2xLmQp7vR4sT8wN1zB`)).toBe(true);
+    expect(looksLikeSecret(`Use token ${"hf"}_9aK2xLmQp7vR4sT8wN1zB to fetch the dataset`)).toBe(true);
+    expect(looksLikeSecret(`${"hf"}_short`)).toBe(false);
   });
 });

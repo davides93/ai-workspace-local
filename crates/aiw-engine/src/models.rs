@@ -207,17 +207,11 @@ impl Engine {
             }
             m.runtimes = compat.iter().map(|c| c.id.clone()).collect();
             m.runtime_compat = compat;
-            let kv_mb = if m.format == "gguf" {
-                m.path
-                    .as_deref()
-                    .and_then(|p| aiw_models::gguf_info_cached(Path::new(p)))
-                    .and_then(|i| i.kv_cache_bytes(i.context_length().unwrap_or(4096).min(4096)))
-                    .map(|b| b >> 20)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            let (fit, detail) = aiw_models::fit_need(aiw_models::min_memory_mb(m.size_bytes, kv_mb), &m.format, &device);
+            let kv_per_tok =
+                if m.format == "gguf" { m.path.as_deref().and_then(|p| aiw_models::gguf_kv_bytes_per_token(Path::new(p))) } else { None };
+            let ctx = m.context_length.unwrap_or(4096).min(4096) as u32;
+            let (need, _, _) = aiw_models::memory_need_mb(m.size_bytes, kv_per_tok, ctx);
+            let (fit, detail) = aiw_models::fit_need(need, &m.format, &device);
             m.fit = fit;
             m.fit_detail = detail;
         }

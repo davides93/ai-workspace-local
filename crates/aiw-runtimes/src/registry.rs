@@ -2,13 +2,14 @@ use crate::install::{self, InstallJob, InstallPlan, InstallState};
 use crate::manifest::{builtin, Launch, RuntimeManifest};
 use crate::ollama::{self, OllamaBackend};
 use crate::openai::OpenAiBackend;
+use crate::privacy::{is_loopback_endpoint, PrivacyConfig, PrivacyMaskingBackend, PrivacyMode, SecretsProvider};
 use crate::supervisor::{find_binary, LaunchSpec, Supervisor};
 use crate::trainer::{self, TrainerManifest};
 use crate::types::ChatBackend;
 use aiw_core::api::{AdapterRef, RuntimeInfo};
 use aiw_core::{Error, Result};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
@@ -27,6 +28,7 @@ struct Status {
     detail: Option<String>,
     endpoint: Option<String>,
     loaded: Vec<String>,
+    loaded_sizes: BTreeMap<String, u64>,
 }
 
 pub struct RuntimeRegistry {
@@ -42,6 +44,8 @@ pub struct RuntimeRegistry {
     bin_dirs: Vec<PathBuf>,
     models_dir: PathBuf,
     resolver: RwLock<Option<ModelResolver>>,
+    /// Exact known secrets loaded from the host engine for cloud privacy masking.
+    secrets_provider: RwLock<Option<SecretsProvider>>,
     /// Single-flight lock per runtime id: check / stop / start of a sidecar never interleave.
     start_locks: StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Chat requests in flight per sidecar runtime (see [`Tracked`]).
@@ -81,6 +85,7 @@ impl RuntimeRegistry {
             bin_dirs,
             models_dir,
             resolver: RwLock::new(None),
+            secrets_provider: RwLock::new(None),
             start_locks: StdMutex::new(HashMap::new()),
             inflight: StdMutex::new(HashMap::new()),
             pyenv: RwLock::new(pyenv),
@@ -172,6 +177,34 @@ impl RuntimeRegistry {
         *self.resolver.write().unwrap() = Some(r);
     }
 
+    /// Registers a callback supplying exact stored secrets (e.g. `Engine::known_secrets`) for
+    /// irreversible redaction on remote cloud backends.
+    pub fn set_secrets_provider(&self, provider: SecretsProvider) {
+        *self.secrets_provider.write().unwrap() = Some(provider);
+    }
+
+    /// Wraps non-loopback `kind == "remote"` backends in [`PrivacyMaskingBackend`] when the
+    /// runtime's privacy mode is enabled (`mask` or `strict`). Local sidecars, loopback URLs, and
+    /// runtimes with `privacy_mode = "off"` (such as trusted `aiw-peer` LAN peers by default)
+    /// receive the bare backend unchanged.
+    fn wrap_remote_backend(
+        &self,
+        m: &RuntimeManifest,
+        endpoint: &str,
+        settings: &Map<String, Value>,
+        inner: Arc<dyn ChatBackend>,
+    ) -> Arc<dyn ChatBackend> {
+        if m.kind != "remote" || is_loopback_endpoint(endpoint) {
+            return inner;
+        }
+        let cfg = PrivacyConfig::from_settings(&m.id, settings);
+        if cfg.mode == PrivacyMode::Off {
+            return inner;
+        }
+        let secrets_provider = self.secrets_provider.read().unwrap().clone();
+        Arc::new(PrivacyMaskingBackend::new(inner, cfg, secrets_provider))
+    }
+
     pub fn manifest(&self, id: &str) -> Result<RuntimeManifest> {
         self.manifests
             .read()
@@ -207,6 +240,21 @@ impl RuntimeRegistry {
             return None;
         }
         self.supervisor.endpoint(id).await.and_then(|(_, m)| m)
+    }
+
+    /// Registers a synthetic running sidecar for tests without spawning an external process.
+    #[cfg(feature = "testing")]
+    pub async fn register_running_sidecar_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
+        self.supervisor.insert_running_for_test(id, endpoint, model).await;
+        self.status.write().unwrap().insert(
+            id.to_string(),
+            Status {
+                status: "running".into(),
+                endpoint: Some(endpoint.to_string()),
+                loaded: model.map(|m| vec![m.to_string()]).unwrap_or_default(),
+                ..Default::default()
+            },
+        );
     }
 
     pub fn manifests(&self) -> Vec<RuntimeManifest> {
@@ -268,15 +316,29 @@ impl RuntimeRegistry {
         Some(v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect()).unwrap_or_default())
     }
 
-    /// Models a running server exposes. Ollama lists the **installed** models (`/api/tags`), not
-    /// only what `/v1/models` reports; every other runtime uses `/models`.
-    async fn probe_loaded(&self, m: &RuntimeManifest, endpoint: &str, api_key: Option<&str>) -> Option<Vec<String>> {
+    /// Models a running server exposes, plus their byte sizes when reported. Ollama lists the
+    /// **installed** models (`/api/tags`), not only what `/v1/models` reports; every other runtime
+    /// uses `/models`.
+    async fn probe_loaded(
+        &self,
+        m: &RuntimeManifest,
+        endpoint: &str,
+        api_key: Option<&str>,
+    ) -> Option<(Vec<String>, BTreeMap<String, u64>)> {
         if m.api == "ollama" {
-            if let Some(models) = ollama::list_installed(&self.http, endpoint, api_key, Duration::from_millis(900)).await {
-                return Some(models);
+            if let Some(tags) = ollama::list_installed(&self.http, endpoint, api_key, Duration::from_millis(900)).await {
+                let mut names = Vec::with_capacity(tags.len());
+                let mut sizes = BTreeMap::new();
+                for t in tags {
+                    if let Some(size) = t.size_bytes {
+                        sizes.insert(t.name.clone(), size);
+                    }
+                    names.push(t.name);
+                }
+                return Some((names, sizes));
             }
         }
-        self.probe_models(endpoint, api_key).await
+        self.probe_models(endpoint, api_key).await.map(|models| (models, BTreeMap::new()))
     }
 
     /// Readiness of a server that has no OpenAI `/models` (e.g. whisper-server): its health path.
@@ -300,8 +362,15 @@ impl RuntimeRegistry {
         let settings = self.settings(&m.id).unwrap_or_default();
         if let Some((endpoint, model)) = self.supervisor.endpoint(&m.id).await {
             if self.supervisor.is_running(&m.id).await {
-                let loaded = self.probe_loaded(m, &endpoint, None).await.unwrap_or_else(|| model.into_iter().collect());
-                return Status { status: "running".into(), detail: Some("avviato da AIW".into()), endpoint: Some(endpoint), loaded };
+                let (loaded, loaded_sizes) =
+                    self.probe_loaded(m, &endpoint, None).await.unwrap_or_else(|| (model.into_iter().collect(), BTreeMap::new()));
+                return Status {
+                    status: "running".into(),
+                    detail: Some("avviato da AIW".into()),
+                    endpoint: Some(endpoint),
+                    loaded,
+                    loaded_sizes,
+                };
             }
         }
         match m.kind.as_str() {
@@ -310,14 +379,15 @@ impl RuntimeRegistry {
                     let probed = if m.api == "openai" || m.api == "ollama" {
                         self.probe_loaded(m, &ep, settings.get("api_key").and_then(|v| v.as_str())).await
                     } else {
-                        self.probe_health(&ep, m).await.then(Vec::new)
+                        self.probe_health(&ep, m).await.then(|| (Vec::new(), BTreeMap::new()))
                     };
-                    if let Some(models) = probed {
+                    if let Some((models, sizes)) = probed {
                         return Status {
                             status: "running".into(),
                             detail: Some("server già attivo".into()),
                             endpoint: Some(ep),
                             loaded: models,
+                            loaded_sizes: sizes,
                         };
                     }
                 }
@@ -350,9 +420,13 @@ impl RuntimeRegistry {
                 let ep = self.external_endpoint(m, &settings);
                 match ep {
                     Some(ep) => match self.probe_models(&ep, settings.get("api_key").and_then(|v| v.as_str())).await {
-                        Some(models) => {
-                            Status { status: "running".into(), detail: Some("raggiungibile".into()), endpoint: Some(ep), loaded: models }
-                        }
+                        Some(models) => Status {
+                            status: "running".into(),
+                            detail: Some("raggiungibile".into()),
+                            endpoint: Some(ep),
+                            loaded: models,
+                            ..Default::default()
+                        },
                         None => Status {
                             status: "stopped".into(),
                             detail: Some(format!("{ep} non raggiungibile")),
@@ -413,6 +487,7 @@ impl RuntimeRegistry {
             status_detail: s.detail,
             endpoint: s.endpoint,
             loaded_models: s.loaded,
+            loaded_model_sizes: s.loaded_sizes,
             settings_schema: m.settings.clone(),
             settings: redact(&m, settings),
             install_hint: m.install_hint(&self.os),
@@ -775,7 +850,8 @@ impl RuntimeRegistry {
             "remote" => {
                 let ep =
                     self.external_endpoint(&m, &settings).ok_or_else(|| Error::Invalid(format!("configura l'endpoint di {}", m.name)))?;
-                Ok(make_backend(&m, ep, api_key, timeout, None))
+                let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
+                Ok(self.wrap_remote_backend(&m, &ep, &settings, inner))
             }
             "sidecar" => {
                 if let Some(ep) = self.external_endpoint(&m, &settings) {
@@ -820,7 +896,8 @@ impl RuntimeRegistry {
         }
         let ep = self.external_endpoint(&m, &settings)?;
         self.probe_models(&ep, api_key.as_deref()).await?;
-        Some(make_backend(&m, ep, api_key, timeout, None))
+        let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
+        Some(self.wrap_remote_backend(&m, &ep, &settings, inner))
     }
 
     /// The backend for a sidecar AIW started: it sends the model name the server really serves
@@ -1068,6 +1145,8 @@ mod tests {
         let info = reg.refresh_one("ollama").await.unwrap();
         assert_eq!(info.status, "running");
         assert_eq!(info.loaded_models, vec!["qwen3:4b", "gemma3:12b"]);
+        assert_eq!(info.loaded_model_sizes.get("qwen3:4b"), Some(&2497293931));
+        assert_eq!(info.loaded_model_sizes.get("gemma3:12b"), Some(&8149190253));
         assert_eq!(info.api, "ollama");
         // The backend handed out for the runtime lists the same installed models.
         let backend = reg.backend("ollama", None).await.unwrap();
@@ -1081,6 +1160,10 @@ mod tests {
         reg.update_settings("lmstudio", json!({"base_url": fake_ollama().await}).as_object().unwrap().clone()).unwrap();
         let info = reg.refresh_one("lmstudio").await.unwrap();
         assert_eq!(info.loaded_models, vec!["qwen3:4b"]);
+        assert!(info.loaded_model_sizes.is_empty());
+        // Backward compatibility: empty `loaded_model_sizes` is omitted from serialized JSON.
+        let v = serde_json::to_value(&info).unwrap();
+        assert!(v.get("loaded_model_sizes").is_none());
     }
 
     /// A virtual environment whose `python` only "imports" the modules in `has`.
@@ -1243,5 +1326,72 @@ mod tests {
         }
         // A model-less runtime has none.
         assert_eq!(all.iter().find(|m| m.id == "lmstudio").unwrap().ctx_setting(), None);
+        // Remote manifests expose privacy_mode, image_policy, and embed_policy with safe defaults.
+        let remote = all.iter().find(|m| m.id == "remote-openai").unwrap();
+        assert_eq!(remote.settings.defaults().get("privacy_mode").and_then(Value::as_str), Some("mask"));
+        assert_eq!(remote.settings.defaults().get("image_policy").and_then(Value::as_str), Some("strip"));
+        assert_eq!(remote.settings.defaults().get("embed_policy").and_then(Value::as_str), Some("mask"));
+        let peer = all.iter().find(|m| m.id == "aiw-peer").unwrap();
+        assert_eq!(peer.settings.defaults().get("privacy_mode").and_then(Value::as_str), Some("off"));
+    }
+
+    #[tokio::test]
+    async fn remote_backend_wrapping_respects_loopback_peer_and_privacy_mode() {
+        use crate::types::{ContentPart, ImageUrl, Msg, MsgContent};
+        let (reg, _dir) = registry("linux");
+        let img_req = ChatRequest {
+            model: "m".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![ContentPart::ImageUrl {
+                    image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() },
+                }])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+
+        // 1. Non-loopback remote-openai with strict mode is wrapped and blocks images & embeddings before any HTTP call.
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let b = reg.backend_for("remote-openai", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(b.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
+        assert!(matches!(b.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
+
+        // 2. Non-loopback remote-openai with privacy_mode = "off" is NOT wrapped.
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": "off"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let off = reg.backend_for("remote-openai", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(off.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        // 3. Loopback remote-openai is NOT wrapped even when privacy_mode = "strict".
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "http://127.0.0.1:1/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let loopback = reg.backend_for("remote-openai", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(loopback.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        // 4. Paired LAN peer (`aiw-peer`) defaults to privacy_mode = "off", but can be enabled via settings.
+        reg.update_settings("aiw-peer", json!({"base_url": "http://192.0.2.10:7777/v1"}).as_object().unwrap().clone()).unwrap();
+        let peer_default = reg.backend_for("aiw-peer", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(peer_default.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        reg.update_settings(
+            "aiw-peer",
+            json!({"base_url": "http://192.0.2.10:7777/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let peer_strict = reg.backend_for("aiw-peer", Some("m"), None, &[]).await.unwrap();
+        assert!(matches!(peer_strict.chat(img_req, cancelled).await, Err(Error::Denied(_))));
     }
 }
