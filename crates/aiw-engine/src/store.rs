@@ -20,6 +20,15 @@ pub struct RunRow {
     pub finished_at: Option<String>,
 }
 
+/// Latest persisted compaction checkpoint for a session (`compaction_checkpoints`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionCheckpoint {
+    pub session_id: String,
+    pub up_to_seq: i64,
+    pub summary: String,
+    pub created_at: String,
+}
+
 mod memory;
 pub use memory::MemoryFilter;
 mod kb;
@@ -36,6 +45,8 @@ pub struct Store {
     fts: bool,
     /// Same for the knowledge-base passages.
     kb_fts: bool,
+    /// Same for the chat messages full-text index.
+    msg_fts: bool,
     /// Seals and opens the secrets of the documents of the kinds in `vault::rules` (see [`Store::set_codec`]). Without one,
     /// documents are stored exactly as they are given.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
@@ -67,13 +78,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 9;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 6] = [
+const MIGRATIONS: [(i64, &str, Step); 9] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -83,6 +94,9 @@ const MIGRATIONS: [(i64, &str, Step); 6] = [
     }),
     (5, "basi di conoscenza (con indice FTS5)", |c| kb::migrate(c).map(|_| ())),
     (6, "token di accesso", tokens::migrate),
+    (7, "metadati thread (kind, parent, fork, topic, pin, archivio) e indice FTS5 dei messaggi", migrate_v7),
+    (8, "riassunto del thread e embedding locale per il routing della inbox", migrate_v8),
+    (9, "checkpoint di compattazione delle sessioni", migrate_v9),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -115,6 +129,150 @@ fn migrate_v3(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS train_jobs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, trainer TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, json TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS profile_rewards (agent_id TEXT NOT NULL, key TEXT NOT NULL, profile_id TEXT NOT NULL, reward REAL NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(agent_id, key));",
+    )
+    .map_err(db)
+}
+
+fn migrate_v7(conn: &Connection) -> Result<()> {
+    let existing_cols: std::collections::HashSet<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(sessions)").map_err(db)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)?
+    };
+    let add_cols = [
+        ("kind", "ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'user'"),
+        ("parent_id", "ALTER TABLE sessions ADD COLUMN parent_id TEXT"),
+        ("fork_message_id", "ALTER TABLE sessions ADD COLUMN fork_message_id TEXT"),
+        ("topic", "ALTER TABLE sessions ADD COLUMN topic TEXT"),
+        ("pinned_at", "ALTER TABLE sessions ADD COLUMN pinned_at TEXT"),
+        ("archived_at", "ALTER TABLE sessions ADD COLUMN archived_at TEXT"),
+    ];
+    for (col, ddl) in add_cols {
+        if !existing_cols.contains(col) {
+            conn.execute_batch(ddl).map_err(db)?;
+        }
+    }
+    conn.execute_batch(
+        "UPDATE sessions SET kind = 'internal' WHERE kind = 'user' AND agent_id LIKE 'proactive:%';
+         CREATE INDEX IF NOT EXISTS sessions_kind_updated ON sessions(kind, updated_at);
+         CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id);",
+    )
+    .map_err(db)?;
+
+    let fts_existed: bool = conn
+        .query_row("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'", [], |_| Ok(true))
+        .optional()
+        .map_err(db)?
+        .unwrap_or(false);
+    // A failed FTS setup must fail the step. The caller stamps the schema version only after
+    // this returns, and each step is one transaction, so the next start retries instead of
+    // leaving search without an index forever.
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+            session_id UNINDEXED,
+            message_id UNINDEXED,
+            content,
+            tokenize='unicode61 remove_diacritics 2'
+         );
+         CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+            INSERT INTO messages_fts(session_id, message_id, content)
+            VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+         END;
+         CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+            DELETE FROM messages_fts WHERE message_id = old.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF json ON messages BEGIN
+            DELETE FROM messages_fts WHERE message_id = old.id;
+            INSERT INTO messages_fts(session_id, message_id, content)
+            VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+         END;",
+    )
+    .map_err(db)?;
+    if !fts_existed {
+        conn.execute(
+            "INSERT INTO messages_fts(session_id, message_id, content)
+             SELECT session_id, id, COALESCE(json_extract(json, '$.content'), '') FROM messages",
+            [],
+        )
+        .map_err(db)?;
+    }
+    Ok(())
+}
+
+fn migrate_v8(conn: &Connection) -> Result<()> {
+    let existing_cols: std::collections::HashSet<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(sessions)").map_err(db)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)?
+    };
+    for (col, ddl) in [
+        ("summary", "ALTER TABLE sessions ADD COLUMN summary TEXT"),
+        ("embedding", "ALTER TABLE sessions ADD COLUMN embedding BLOB"),
+        ("embedding_model", "ALTER TABLE sessions ADD COLUMN embedding_model TEXT"),
+    ] {
+        if !existing_cols.contains(col) {
+            conn.execute_batch(ddl).map_err(db)?;
+        }
+    }
+    Ok(())
+}
+
+fn has_messages_fts(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'", [], |_| Ok(true)).optional().map_err(db)?.unwrap_or(false))
+}
+
+fn fts_match_query(raw: &str) -> Option<String> {
+    let mut terms = Vec::new();
+    let mut cur = String::new();
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                cur.push(lc);
+            }
+        } else if !cur.is_empty() {
+            terms.push(format!("\"{}\"*", std::mem::take(&mut cur)));
+        }
+    }
+    if !cur.is_empty() {
+        terms.push(format!("\"{cur}\"*"));
+    }
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+const SESSION_COLUMNS: &str =
+    "id, title, agent_id, created_at, updated_at, last_status, kind, parent_id, fork_message_id, topic, pinned_at, archived_at";
+
+fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        agent_id: r.get(2)?,
+        created_at: r.get(3)?,
+        updated_at: r.get(4)?,
+        last_status: r.get(5)?,
+        kind: r.get::<_, Option<String>>(6)?.unwrap_or_else(|| "user".into()),
+        parent_id: r.get(7)?,
+        fork_message_id: r.get(8)?,
+        topic: r.get(9)?,
+        pinned_at: r.get(10)?,
+        archived_at: r.get(11)?,
+        topic_suggestion: None,
+        worktree: None,
+        channel: None,
+        profile: None,
+        mode: None,
+        routing_mode: None,
+    })
+}
+
+fn migrate_v9(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS compaction_checkpoints (
+             session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+             up_to_seq INTEGER NOT NULL,
+             summary TEXT NOT NULL,
+             created_at TEXT NOT NULL
+         );",
     )
     .map_err(db)
 }
@@ -199,7 +357,8 @@ impl Store {
         // Not part of any step: what runs at every start, and what depends on this build's SQLite.
         let fts = memory::has_fts(&conn)?;
         let kb_fts = kb::start(&conn)?;
-        Ok(Self { conn: Mutex::new(conn), fts, kb_fts, codec: RwLock::new(None) })
+        let msg_fts = has_messages_fts(&conn)?;
+        Ok(Self { conn: Mutex::new(conn), fts, kb_fts, msg_fts, codec: RwLock::new(None) })
     }
 
     /// The schema version of this database (always [`SCHEMA_VERSION`] once it is open).
@@ -457,13 +616,38 @@ impl Store {
 
     // ---------------- sessions & messages
     pub fn upsert_session(&self, s: &Session) -> Result<()> {
+        let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
         self.conn
             .lock()
             .unwrap()
             .execute(
-                "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status) VALUES(?1,?2,?3,?4,?5,?6)
-                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, agent_id=excluded.agent_id, updated_at=excluded.updated_at, last_status=excluded.last_status",
-                params![s.id, s.title, s.agent_id, s.created_at, s.updated_at, s.last_status],
+                "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+                 ON CONFLICT(id) DO UPDATE SET
+                   title=excluded.title,
+                   agent_id=excluded.agent_id,
+                   updated_at=excluded.updated_at,
+                   last_status=excluded.last_status,
+                   kind=excluded.kind,
+                   parent_id=excluded.parent_id,
+                   fork_message_id=excluded.fork_message_id,
+                   topic=excluded.topic,
+                   pinned_at=excluded.pinned_at,
+                   archived_at=excluded.archived_at",
+                params![
+                    s.id,
+                    s.title,
+                    s.agent_id,
+                    s.created_at,
+                    s.updated_at,
+                    s.last_status,
+                    kind,
+                    s.parent_id,
+                    s.fork_message_id,
+                    s.topic,
+                    s.pinned_at,
+                    s.archived_at
+                ],
             )
             .map_err(db)?;
         Ok(())
@@ -476,69 +660,149 @@ impl Store {
         }
         Ok(())
     }
+    /// Sets or clears `pinned_at` without touching `updated_at`.
+    pub fn set_session_pinned(&self, id: &str, pinned_at: Option<&str>) -> Result<()> {
+        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET pinned_at=?2 WHERE id=?1", params![id, pinned_at]).map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+    /// Sets or clears `archived_at` without touching `updated_at`.
+    pub fn set_session_archived(&self, id: &str, archived_at: Option<&str>) -> Result<()> {
+        let n =
+            self.conn.lock().unwrap().execute("UPDATE sessions SET archived_at=?2 WHERE id=?1", params![id, archived_at]).map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+    /// Sets or clears `topic` without touching `updated_at`.
+    pub fn set_session_topic(&self, id: &str, topic: Option<&str>) -> Result<()> {
+        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET topic=?2 WHERE id=?1", params![id, topic]).map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+    /// Rolling one-line summary used by single-stream routing. Not part of the session API payload.
+    pub fn session_summary(&self, id: &str) -> Result<Option<String>> {
+        self.conn.lock().unwrap().query_row("SELECT summary FROM sessions WHERE id=?1", params![id], |r| r.get(0)).map_err(db)
+    }
+    /// Sets or clears `summary` without touching `updated_at`.
+    pub fn set_session_summary(&self, id: &str, summary: Option<&str>) -> Result<()> {
+        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET summary=?2 WHERE id=?1", params![id, summary]).map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+    /// Caches the local embedding of a thread so routing can score it without re-embedding history.
+    pub fn set_session_embedding(&self, id: &str, model: &str, vec: &[f32]) -> Result<()> {
+        let blob = memory::f32_to_blob(vec);
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE sessions SET embedding=?2, embedding_model=?3 WHERE id=?1", params![id, blob, model])
+            .map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+    pub fn session_embeddings(&self, model: &str) -> Result<Vec<(String, Vec<f32>)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, embedding FROM sessions WHERE kind != 'internal' AND archived_at IS NULL AND embedding IS NOT NULL AND embedding_model = ?1",
+            )
+            .map_err(db)?;
+        let rows =
+            st.query_map(params![model], |r| Ok((r.get::<_, String>(0)?, memory::blob_to_f32(&r.get::<_, Vec<u8>>(1)?)))).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
         self.conn
             .lock()
             .unwrap()
-            .query_row("SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions WHERE id=?1", params![id], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    agent_id: r.get(2)?,
-                    created_at: r.get(3)?,
-                    updated_at: r.get(4)?,
-                    last_status: r.get(5)?,
-                    worktree: None,
-                    channel: None,
-                    profile: None,
-                })
-            })
+            .query_row(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id=?1"), params![id], session_row)
             .optional()
             .map_err(db)?
             .ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))
     }
+    /// Default user-facing session list: excludes `internal` threads (e.g. `proactive:<id>`) and archived threads.
     pub fn sessions(&self) -> Result<Vec<Session>> {
+        self.sessions_query(None, false, false)
+    }
+    /// Query sessions with optional full-text search (titles, topics, and FTS5 message contents),
+    /// archived visibility, and internal visibility.
+    pub fn sessions_query(&self, query: Option<&str>, include_archived: bool, include_internal: bool) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
-        let mut st = c
-            .prepare("SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions ORDER BY updated_at DESC LIMIT 500")
-            .map_err(db)?;
-        let rows = st
-            .query_map([], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    agent_id: r.get(2)?,
-                    created_at: r.get(3)?,
-                    updated_at: r.get(4)?,
-                    last_status: r.get(5)?,
-                    worktree: None,
-                    channel: None,
-                    profile: None,
-                })
-            })
-            .map_err(db)?;
+        let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
+        let mut conds: Vec<String> = Vec::new();
+        if !include_internal {
+            conds.push("kind = 'user'".into());
+        }
+        if !include_archived {
+            conds.push("archived_at IS NULL".into());
+        }
+        let base_where = if conds.is_empty() { "1=1".to_string() } else { conds.join(" AND ") };
+        let order =
+            "ORDER BY CASE WHEN pinned_at IS NOT NULL THEN 0 ELSE 1 END, COALESCE(pinned_at, updated_at) DESC, updated_at DESC LIMIT 500";
+
+        let Some(q) = trimmed else {
+            let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE {base_where} {order}");
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let rows = st.query_map([], session_row).map_err(db)?;
+            return rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db);
+        };
+
+        let like = format!("%{}%", q.to_lowercase());
+        if self.msg_fts {
+            if let Some(fts_q) = fts_match_query(q) {
+                let sql = format!(
+                    "SELECT {SESSION_COLUMNS} FROM sessions
+                     WHERE {base_where}
+                       AND (
+                         LOWER(title) LIKE ?1
+                         OR LOWER(COALESCE(topic, '')) LIKE ?1
+                         OR LOWER(agent_id) LIKE ?1
+                         OR id IN (SELECT DISTINCT session_id FROM messages_fts WHERE messages_fts MATCH ?2)
+                       )
+                     {order}"
+                );
+                let mut st = c.prepare(&sql).map_err(db)?;
+                let rows = st.query_map(params![like, fts_q], session_row).map_err(db)?;
+                return rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db);
+            }
+        }
+
+        // Fallback when FTS5 is unavailable or query has only punctuation.
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions
+             WHERE {base_where}
+               AND (
+                 LOWER(title) LIKE ?1
+                 OR LOWER(COALESCE(topic, '')) LIKE ?1
+                 OR LOWER(agent_id) LIKE ?1
+                 OR EXISTS (
+                   SELECT 1 FROM messages m
+                   WHERE m.session_id = sessions.id
+                     AND LOWER(COALESCE(json_extract(m.json, '$.content'), '')) LIKE ?1
+                 )
+               )
+             {order}"
+        );
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows = st.query_map(params![like], session_row).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
-    /// Every session, most recently active first (no cap, unlike [`Store::sessions`]): for exports.
+    /// Every session, most recently active first (no cap, includes internal and archived): for exports and diagnostics.
     pub fn all_sessions(&self) -> Result<Vec<Session>> {
         let c = self.conn.lock().unwrap();
-        let mut st =
-            c.prepare("SELECT id,title,agent_id,created_at,updated_at,last_status FROM sessions ORDER BY updated_at DESC").map_err(db)?;
-        let rows = st
-            .query_map([], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    agent_id: r.get(2)?,
-                    created_at: r.get(3)?,
-                    updated_at: r.get(4)?,
-                    last_status: r.get(5)?,
-                    worktree: None,
-                    channel: None,
-                    profile: None,
-                })
-            })
-            .map_err(db)?;
+        let mut st = c.prepare(&format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC")).map_err(db)?;
+        let rows = st.query_map([], session_row).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
@@ -569,6 +833,28 @@ impl Store {
             .map_err(db)?;
         Ok(())
     }
+    /// Removes a message and every later message in the session (splitting a routed turn into a new thread).
+    pub fn remove_messages_from(&self, session_id: &str, message_id: &str) -> Result<Vec<ChatMessage>> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        let seq: Option<i64> = tx
+            .query_row("SELECT seq FROM messages WHERE session_id=?1 AND id=?2", params![session_id, message_id], |r| r.get(0))
+            .optional()
+            .map_err(db)?;
+        let Some(seq) = seq else {
+            return Ok(Vec::new());
+        };
+        let mut st = tx.prepare("SELECT json FROM messages WHERE session_id=?1 AND seq >= ?2 ORDER BY seq").map_err(db)?;
+        let rows = st.query_map(params![session_id, seq], |r| r.get::<_, String>(0)).map_err(db)?;
+        let mut removed = Vec::new();
+        for raw in rows {
+            removed.push(serde_json::from_str(&raw.map_err(db)?)?);
+        }
+        drop(st);
+        tx.execute("DELETE FROM messages WHERE session_id=?1 AND seq >= ?2", params![session_id, seq]).map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(removed)
+    }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT json FROM messages WHERE session_id=?1 ORDER BY seq").map_err(db)?;
@@ -578,6 +864,56 @@ impl Store {
             out.push(serde_json::from_str(&r.map_err(db)?)?);
         }
         Ok(out)
+    }
+    /// Stored messages of a session with `seq > after_seq`, together with their sequence numbers.
+    pub fn messages_with_seq(&self, session_id: &str, after_seq: i64) -> Result<Vec<(i64, ChatMessage)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT seq, json FROM messages WHERE session_id=?1 AND seq > ?2 ORDER BY seq").map_err(db)?;
+        let rows = st.query_map(params![session_id, after_seq], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r.map_err(db)?;
+            out.push((seq, serde_json::from_str(&json)?));
+        }
+        Ok(out)
+    }
+    /// Highest `seq` currently stored in `messages` for `session_id` (`0` if empty).
+    pub fn max_message_seq(&self, session_id: &str) -> Result<i64> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id=?1", params![session_id], |r| r.get(0))
+            .map_err(db)
+    }
+    /// Latest compaction checkpoint for `session_id`, if any.
+    pub fn compaction_checkpoint(&self, session_id: &str) -> Result<Option<CompactionCheckpoint>> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT session_id, up_to_seq, summary, created_at FROM compaction_checkpoints WHERE session_id=?1",
+                params![session_id],
+                |r| Ok(CompactionCheckpoint { session_id: r.get(0)?, up_to_seq: r.get(1)?, summary: r.get(2)?, created_at: r.get(3)? }),
+            )
+            .optional()
+            .map_err(db)
+    }
+    /// Persists or advances the compaction checkpoint for `session_id`.
+    pub fn upsert_compaction_checkpoint(&self, session_id: &str, up_to_seq: i64, summary: &str) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO compaction_checkpoints(session_id, up_to_seq, summary, created_at) VALUES(?1, ?2, ?3, ?4)
+                 ON CONFLICT(session_id) DO UPDATE SET
+                     up_to_seq=excluded.up_to_seq,
+                     summary=excluded.summary,
+                     created_at=excluded.created_at
+                 WHERE excluded.up_to_seq >= compaction_checkpoints.up_to_seq",
+                params![session_id, up_to_seq, summary, aiw_core::now_rfc3339()],
+            )
+            .map_err(db)?;
+        Ok(())
     }
 
     // ---------------- feedback
@@ -858,6 +1194,16 @@ impl Store {
         self.conn.lock().unwrap().execute("DELETE FROM workflow_state WHERE run_id=?1", params![run_id]).map_err(db)?;
         Ok(())
     }
+    pub fn workflow_state(&self, run_id: &str) -> Result<Option<WorkflowState>> {
+        let s: Option<String> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT json FROM workflow_state WHERE run_id=?1", params![run_id], |r| r.get(0))
+            .optional()
+            .map_err(db)?;
+        Ok(s.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
     /// States that cannot be read (a format from another version) are skipped.
     pub fn workflow_states(&self) -> Result<Vec<WorkflowState>> {
         let c = self.conn.lock().unwrap();
@@ -901,9 +1247,18 @@ mod tests {
             created_at: "1".into(),
             updated_at: "1".into(),
             last_status: None,
+            kind: "user".into(),
+            parent_id: None,
+            fork_message_id: None,
+            topic: None,
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
             worktree: None,
             channel: None,
             profile: None,
+            mode: None,
+            routing_mode: None,
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {

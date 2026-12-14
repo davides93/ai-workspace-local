@@ -101,7 +101,7 @@ test.describe("long conversation", () => {
 
   test("a reply that arrives while the reader is far from the end shows the pill; the pill brings the reader back; at the end the view follows the reply", async ({ page }) => {
     const log = page.locator(".ws-log");
-    await messageBox(page).fill("Ordina i PDF in Downloads");
+    await messageBox(page).fill("Domanda numero 121: mostrami programmazione");
     await page.getByRole("button", { name: "Invia" }).click();
     // At the end, the reply is followed as it grows, up to the confirmation that stops the run.
     await expect(conversation(page).getByRole("article", { name: "shell" })).toBeVisible();

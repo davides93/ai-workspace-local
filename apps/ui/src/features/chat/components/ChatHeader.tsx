@@ -2,7 +2,8 @@ import { Link } from "../../../app/router";
 import type { ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, Session } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
+import { routingModeHint, routingPillLabel } from "../../../shared/lib/routing";
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
@@ -30,7 +31,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({ session, agent, profile, role, routing, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -38,6 +39,8 @@ export function ChatHeader({ session, agent, profile, role, routing, running, si
   role?: string;
   /** Whether the active runtime runs locally on this device or sends prompts to a remote cloud runtime. */
   routing?: "local" | "cloud";
+  /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
+  routingMode?: { effective: RoutingMode; overridden: boolean };
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
@@ -58,7 +61,7 @@ export function ChatHeader({ session, agent, profile, role, routing, running, si
   /** Simple interface: opens the menu (shown on phones only, where there is no rail). */
   onOpenMenu?: () => void;
 }) {
-  const mode = modeInfo(agent?.mode);
+  const mode = modeInfo(session?.mode ?? agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
   const openProposals = useOpenProposalCount();
   const menuLabel = openProposals > 0
@@ -128,8 +131,38 @@ export function ChatHeader({ session, agent, profile, role, routing, running, si
               {t(routing === "cloud" ? "chat.badge_cloud" : "chat.badge_locale")}
             </Meta>
           )}
+          {routingMode && (routingMode.effective !== "local_only" || routingMode.overridden) && (
+            simple && onOpenOptions ? (
+              <li>
+                <button
+                  type="button"
+                  className="pill neutral pill-btn ws-routing-btn"
+                  aria-haspopup="dialog"
+                  onClick={onOpenOptions}
+                  title={routingModeHint(routingMode.effective)}
+                  data-testid="chat-routing-pill"
+                >
+                  <Icon name="cloud" size={13} />
+                  <span className="sr-only">{t("chat.routing_pill_label")}: </span>
+                  <span>{routingPillLabel(routingMode.effective)}</span>
+                </button>
+              </li>
+            ) : (
+              <Meta icon="cloud" label={t("chat.routing_pill_label")} title={routingModeHint(routingMode.effective)}>
+                <span data-testid="chat-routing-pill">{routingPillLabel(routingMode.effective)}</span>
+              </Meta>
+            )
+          )}
           {!(simple && onOpenOptions) && <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>{mode.label}</Meta>}
           {!simple && <Meta icon="lock" label={t("chat.sandbox")} tone={sandbox.tone} title={`${sandbox.label}: ${sandbox.hint}`}>{sandbox.label}</Meta>}
+          {session.topic && (
+            <li>
+              <span className="pill ws-topic-pill" title={`${t("chat.argomento")}: ${session.topic}`}>
+                <span className="sr-only">{t("chat.argomento")}: </span>
+                {session.topic}
+              </span>
+            </li>
+          )}
           {!simple && session.worktree && (
             <li>
               <button type="button" className="pill neutral mono pill-btn" onClick={onOpenWorktree} title={t("chat.worktree_isolato", { path: session.worktree.path })}>

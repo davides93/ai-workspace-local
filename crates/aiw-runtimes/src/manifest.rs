@@ -64,6 +64,15 @@ pub struct RuntimeManifest {
     /// (lower = preferred; see `aiw_engine::router`).
     #[serde(default = "default_route_priority")]
     pub route_priority: u32,
+    /// Maximum context window declared by a remote/cloud provider manifest (tokens).
+    #[serde(default)]
+    pub max_context: Option<u32>,
+    /// Privacy classification of a remote provider (`private_lan` | `cloud_zero_retention` | `cloud_standard`).
+    #[serde(default)]
+    pub privacy: Option<String>,
+    /// Relative cost tier of a remote provider (`free` | `low` | `medium` | `high`).
+    #[serde(default)]
+    pub cost_tier: Option<String>,
 }
 
 /// Priority of a runtime whose manifest does not say.
@@ -203,6 +212,34 @@ impl RuntimeManifest {
             }
         }
         let v = v as u32;
+        settings.insert(key, Value::from(v));
+        Some(v)
+    }
+
+    /// The setting that carries the GPU layer offload count for a sidecar launch, if this runtime
+    /// has one.
+    pub fn gpu_layers_setting(&self) -> Option<String> {
+        let launch = self.launch.as_ref()?;
+        launch.settings_args.contains_key("gpu_layers").then(|| "gpu_layers".to_string())
+    }
+
+    /// Maps a routed GPU layer count (`-1` = full offload) into the schema range of this runtime's
+    /// `gpu_layers` setting. Returns `None` when the runtime has no `gpu_layers` launch setting.
+    pub fn resolve_gpu_layers(&self, gpu_layers: i32) -> Option<u32> {
+        let key = self.gpu_layers_setting()?;
+        let prop = self.settings.properties.get(&key);
+        let min = prop.and_then(|f| f.minimum).unwrap_or(0.0).max(0.0);
+        let max = prop.and_then(|f| f.maximum).unwrap_or(999.0).max(min);
+        let v = if gpu_layers < 0 { max } else { (gpu_layers as f64).clamp(min, max) };
+        Some(v as u32)
+    }
+
+    /// Applies a routed GPU layer count over `settings`, mapping `-1` (full offload) to the schema
+    /// maximum (`999`) and clamping explicit counts to the schema range. Returns the value
+    /// actually stored, or `None` when the runtime has no `gpu_layers` launch setting.
+    pub fn apply_gpu_layers(&self, settings: &mut Map<String, Value>, gpu_layers: i32) -> Option<u32> {
+        let key = self.gpu_layers_setting()?;
+        let v = self.resolve_gpu_layers(gpu_layers)?;
         settings.insert(key, Value::from(v));
         Some(v)
     }
@@ -349,5 +386,23 @@ mod tests {
         let vars: BTreeMap<String, String> =
             [("bind".to_string(), "0.0.0.0".to_string()), ("port".to_string(), "50052".to_string())].into();
         assert_eq!(expand_args(launch, &settings, &vars), vec!["-H", "0.0.0.0", "-p", "50052", "-c"]);
+    }
+
+    #[test]
+    fn remote_openai_manifest_declares_hybrid_cloud_metadata() {
+        let all = builtin();
+        let remote = all.iter().find(|m| m.id == "remote-openai").unwrap();
+        assert!(remote.capabilities.iter().any(|c| c == "reasoning"));
+        assert!(remote.capabilities.iter().any(|c| c == "vision"));
+        assert!(remote.capabilities.iter().any(|c| c == "tools"));
+        assert_eq!(remote.max_context, Some(128_000));
+        assert_eq!(remote.privacy.as_deref(), Some("cloud_standard"));
+        assert_eq!(remote.cost_tier.as_deref(), Some("medium"));
+        for key in ["default_model", "plan_model", "vision_model", "long_context_model", "max_context", "privacy", "cost_tier"] {
+            assert!(remote.settings.properties.contains_key(key), "missing remote-openai setting {key}");
+        }
+        let peer = all.iter().find(|m| m.id == "aiw-peer").unwrap();
+        assert_eq!(peer.privacy.as_deref(), Some("private_lan"));
+        assert_eq!(peer.cost_tier.as_deref(), Some("free"));
     }
 }

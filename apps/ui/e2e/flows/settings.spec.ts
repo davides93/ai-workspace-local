@@ -15,25 +15,20 @@ test.describe("settings", () => {
   });
 
   test("interface mode: from the chat, the menu switches to the developer view and back; the settings address redirects in simple mode", async ({ page }) => {
-    // Simple mode: the chat is the only section, and the other addresses lead to it.
+    // Simple mode: the chat is the only section, the desktop rail is hidden, and the other addresses lead to it.
     await openApp(page, "/chat");
     const nav = page.getByRole("navigation", { name: "Sezioni" });
-    await expect(nav.getByRole("link")).toHaveCount(0);
+    await expect(nav).toHaveCount(0);
     await page.evaluate(() => { location.hash = "/settings"; });
     await expect(page).toHaveURL(/#\/chat(\/ses_\w+)?$/);
     await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeHidden();
 
-    // The menu has the mode selector.
-    await nav.getByRole("button", { name: "Altro" }).click();
+    // The menu in the unified sidebar holds the Developer mode switch under Advanced.
+    await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro" }).click();
     const menu = page.getByRole("dialog", { name: "Altro" });
-    const mode = menu.getByRole("group", { name: "Modalità dell'interfaccia" });
-    await expect(mode.getByRole("button", { name: "Semplice" })).toHaveAttribute("aria-pressed", "true");
-    await mode.getByRole("button", { name: "Sviluppatore" }).click();
-    // The sheet is the same one, now with the sections (it is called «Altre sezioni» then).
-    const sheet = page.getByRole("dialog", { name: "Altre sezioni" });
-    await expect(sheet.getByRole("group", { name: "Modalità dell'interfaccia" }).getByRole("button", { name: "Sviluppatore" })).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("Escape");
-    await expect(sheet).toBeHidden();
+    await menu.getByText("Avanzate").click();
+    await menu.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).click();
+    await expect(menu).toBeHidden();
 
     // Developer mode: every section is there and the settings page opens.
     await expect(nav.getByRole("link", { name: "Runtime" })).toBeVisible();
@@ -46,7 +41,7 @@ test.describe("settings", () => {
     const settingsMode = page.getByRole("group", { name: "Modalità dell'interfaccia" });
     await settingsMode.getByRole("button", { name: "Semplice" }).click();
     await expect(page).toHaveURL(/#\/chat(\/ses_\w+)?$/);
-    await expect(nav.getByRole("link")).toHaveCount(0);
+    await expect(nav).toHaveCount(0);
     await expect(page.getByRole("textbox", { name: "Messaggio" })).toBeVisible();
   });
 

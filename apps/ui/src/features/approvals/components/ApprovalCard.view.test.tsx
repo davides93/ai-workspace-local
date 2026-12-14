@@ -84,4 +84,32 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Richiesta arrivata dopo la lettura di contenuti esterni.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Consenti per la sessione" })).toBeNull();
   });
+
+  it("renders a dedicated CloudEscalationCard for cloud_escalation with structured fields and no raw tool name", async () => {
+    const { user, onRespond } = show({
+      request: request({
+        tool: "cloud_escalation",
+        args: {
+          runtime: "remote-openai",
+          runtime_name: "OpenAI Remote",
+          model: "gpt-4o",
+          reason: "Nessun modello locale supporta le immagini",
+        },
+        reason: "Invio al cloud",
+      }),
+    });
+    const card = screen.getByTestId("cloud-escalation-card");
+    expect(within(card).getByText("Inviare questa richiesta a un modello cloud?")).toBeInTheDocument();
+    expect(within(card).getByText("gpt-4o")).toBeInTheDocument();
+    expect(within(card).getByText("OpenAI Remote")).toBeInTheDocument();
+    expect(within(card).getByText("Nessun modello locale supporta le immagini")).toBeInTheDocument();
+    expect(within(card).queryByText("cloud_escalation")).toBeNull();
+    // Raw JSON details stay collapsed by default.
+    const details = card.querySelector("details")!;
+    expect(details).not.toHaveAttribute("open");
+    await user.click(within(card).getByRole("button", { name: "Invia una volta" }));
+    await user.click(within(card).getByRole("button", { name: "Consenti per questa chat" }));
+    await user.click(within(card).getByRole("button", { name: "Resta in locale" }));
+    expect(onRespond.mock.calls).toEqual([["allow"], ["allow", true], ["deny"]]);
+  });
 });

@@ -46,6 +46,9 @@ impl GgufInfo {
     pub fn context_length(&self) -> Option<u64> {
         self.architecture().and_then(|a| self.u64(&format!("{a}.context_length")))
     }
+    pub fn block_count(&self) -> Option<u32> {
+        self.architecture().and_then(|a| self.u64(&format!("{a}.block_count"))).and_then(|n| u32::try_from(n).ok())
+    }
     pub fn quant(&self) -> Option<&'static str> {
         self.u64("general.file_type").and_then(ftype_name)
     }
@@ -55,7 +58,7 @@ impl GgufInfo {
     /// Estimated f16 KV cache for `ctx` tokens, when the header carries the attention shape.
     pub fn kv_cache_bytes(&self, ctx: u64) -> Option<u64> {
         let a = self.architecture()?;
-        let layers = self.u64(&format!("{a}.block_count"))?;
+        let layers = self.block_count()? as u64;
         let heads = self.u64(&format!("{a}.attention.head_count"))?;
         let kv_heads = self.u64(&format!("{a}.attention.head_count_kv")).unwrap_or(heads);
         let head_dim = match self.u64(&format!("{a}.attention.key_length")) {
@@ -354,8 +357,10 @@ pub(crate) mod tests {
         i.metadata.insert("llama.attention.head_count_kv".into(), GgufValue::U64(8));
         i.metadata.insert("llama.embedding_length".into(), GgufValue::U64(4096));
         // 32 layers * 8 kv heads * 128 dim * 4096 tokens * 4 bytes (K+V, f16) = 512 MiB
+        assert_eq!(i.block_count(), Some(32));
         assert_eq!(i.kv_cache_bytes(4096), Some(512 << 20));
         i.metadata.remove("llama.block_count");
+        assert_eq!(i.block_count(), None);
         assert_eq!(i.kv_cache_bytes(4096), None);
     }
 }

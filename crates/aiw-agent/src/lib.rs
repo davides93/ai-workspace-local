@@ -22,7 +22,10 @@ pub use hooks::HookConfig;
 pub use internal::{internal_tools, InternalTool};
 pub use narrow::{narrow_sandbox, narrow_tools, narrow_tools_delegating};
 pub use policy::{Decision, Policy, PolicyRule};
-pub use runner::{to_msgs, user_msg, AgentRunner, Checkpoint, RunEnd, RunHost, RunInput, RunOutcome, UserExtra, INSTRUCTION_NAME};
+pub use runner::{
+    summary_history_msgs, to_msgs, user_msg, AgentRunner, Checkpoint, CompactionResult, HybridConfig, RunEnd, RunHost, RunInput,
+    RunOutcome, UserExtra, CLOUD_BUDGET_EVENT, ESCALATION_EVENT, INSTRUCTION_NAME,
+};
 pub use skills::Skill;
 
 #[cfg(test)]
@@ -172,6 +175,8 @@ mod tests {
                 params: InferenceParams { context: Some(8192), ..Default::default() },
             },
             history: vec![],
+            history_seqs: vec![],
+            user_msg_seq: 0,
             user_input: "Fai il lavoro".into(),
             user_extra: Default::default(),
             system_extra: vec![],
@@ -189,6 +194,7 @@ mod tests {
             root_run: "run_1".into(),
             thinking: None,
             roles: None,
+            hybrid: None,
         }
     }
 
@@ -987,13 +993,13 @@ mod hook_event_tests {
             }
         }
 
-        // Turn 1: primary (16384 ctx) fails with OOM, FallbackBackend switches to backup (100 ctx)
+        // Turn 1: primary (16384 ctx) fails with OOM, FallbackBackend switches to backup (4096 ctx)
         // which calls a tool so the runner proceeds to turn 2.
-        // Turn 2: runner checks `picked.backend.served_context()` -> gets 100 (not 16384), triggers
+        // Turn 2: runner checks `picked.backend.served_context()` -> gets 4096 (not 16384), triggers
         // compaction (extra summary turn), then produces final reply.
         let primary = Arc::new(CtxBackend { ctx: 16384, inner: None });
         let backup = Arc::new(CtxBackend {
-            ctx: 100,
+            ctx: 4096,
             inner: Some(ScriptedBackend::new(vec![
                 vec![
                     ChatDelta::ToolCall { index: 0, id: Some("c1".into()), name: Some("list_dir".into()), arguments: "{}".into() },
@@ -1014,11 +1020,12 @@ mod hook_event_tests {
         *host.replacement.lock().unwrap() = Some(fb.clone());
         let mut inp = tests_support::input(dir.path(), "auto");
         inp.profile.params.context = Some(16384);
-        // ~150+ estimated tokens: below 0.8 * 16384 (so turn 1 does NOT compact),
-        // but above 0.8 * 100 (so turn 2 MUST compact once FallbackBackend switches to ctx 100).
-        inp.history = (0..8)
+        // ~3400 estimated tokens: below 0.8 * 16384 (so turn 1 does NOT compact),
+        // but above 0.8 * 4096 (so turn 2 MUST compact once FallbackBackend switches to ctx 4096),
+        // while keeping the older slice within a single budgeted summarizer chunk.
+        inp.history = (0..6)
             .map(|i| {
-                let text = format!("messaggio {i} {}", "parola ".repeat(15));
+                let text = format!("messaggio {i} {}", "parola ".repeat(240));
                 if i % 2 == 0 {
                     Msg::user(text)
                 } else {
@@ -1030,7 +1037,7 @@ mod hook_event_tests {
 
         let out = AgentRunner::run(inp, host.clone()).await.unwrap();
         assert_eq!(out.final_text, "fatto");
-        assert_eq!(fb.served_context(), Some(100));
+        assert_eq!(fb.served_context(), Some(4096));
         let compacted = host.events.lock().unwrap().iter().any(|e| matches!(e, AgEvent::Custom { name, .. } if name == "aiw.compacted"));
         assert!(compacted, "turn 2 must compact using the fallback backend's smaller served_context");
     }

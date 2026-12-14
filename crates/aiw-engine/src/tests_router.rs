@@ -239,8 +239,16 @@ fn memory_decides_the_context_the_offload_and_the_exclusion() {
     assert!(r.candidates.is_empty());
     assert!(why(&r, "llama-server").starts_with("memoria insufficiente: servono ~"), "{}", why(&r, "llama-server"));
     // GPU too small for the whole model: split between GPU and RAM.
+    // Without block_count, split placement falls back to safe 0 layers instead of unbounded 999.
     let r = route(&gguf(10.0), &nvidia("linux", 8), &rts, 4096);
-    assert_eq!((r.candidates[0].offload.as_str(), r.candidates[0].gpu_layers), ("partial", None));
+    assert_eq!((r.candidates[0].offload.as_str(), r.candidates[0].gpu_layers), ("partial", Some(0)));
+    // With block_count present, split placement computes a positive bounded layer count (< block_count).
+    let mut with_blocks = gguf(10.0);
+    with_blocks.block_count = Some(32);
+    let r = route(&with_blocks, &nvidia("linux", 8), &rts, 4096);
+    let split_layers = r.candidates[0].gpu_layers.expect("split placement computes concrete gpu_layers");
+    assert_eq!(r.candidates[0].offload, "partial");
+    assert!(split_layers > 0 && split_layers < 32, "expected 0 < gpu_layers < 32, got {split_layers}");
     // A GPU that holds it all is better than a context at full size on the CPU.
     let r = route(&gguf(4.0), &nvidia("linux", 8), &rts, 8192);
     assert_eq!(r.candidates[0].offload, "all");
@@ -327,9 +335,32 @@ fn remote_candidates_come_last_and_only_when_allowed() {
 }
 
 #[test]
+fn route_step_and_runtime_event_preserve_gpu_layers_across_placements() {
+    let rts = fleet("linux", "x86_64", &["llama-server"], &[]);
+    // Full GPU placement -> Some(-1)
+    let full_dec = route(&gguf(4.0), &nvidia("linux", 12), &rts, 8192);
+    let full_plan = RoutePlan::from_decision(full_dec, "m", vec![]).unwrap();
+    assert_eq!(full_plan.steps[0].gpu_layers, Some(-1));
+    assert_eq!(runtime_event(&full_plan, None)["gpu_layers"], json!(-1));
+    // Split GPU+RAM placement with block_count -> bounded positive Some(n)
+    let mut split_model = gguf(10.0);
+    split_model.block_count = Some(32);
+    let split_dec = route(&split_model, &nvidia("linux", 8), &rts, 4096);
+    let split_plan = RoutePlan::from_decision(split_dec, "m", vec![]).unwrap();
+    let n = split_plan.steps[0].gpu_layers.expect("split step carries gpu_layers");
+    assert!(n > 0 && n < 32, "expected 0 < gpu_layers < 32, got {n}");
+    assert_eq!(runtime_event(&split_plan, None)["gpu_layers"], json!(n));
+    // CPU-only placement -> Some(0)
+    let cpu_dec = route(&gguf(2.5), &cpu_only(), &rts, 8192);
+    let cpu_plan = RoutePlan::from_decision(cpu_dec, "m", vec![]).unwrap();
+    assert_eq!(cpu_plan.steps[0].gpu_layers, Some(0));
+    assert_eq!(runtime_event(&cpu_plan, None)["gpu_layers"], json!(0));
+}
+
+#[test]
 fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
     let rts = fleet("linux", "x86_64", &["llama-server", "ollama"], &[]);
-    let skip = |kind, ctx| Skip { runtime_id: "llama-server".into(), kind, context: ctx, detail: "boom".into() };
+    let skip = |kind, ctx, gpu_layers| Skip { runtime_id: "llama-server".into(), kind, context: ctx, gpu_layers, detail: "boom".into() };
     let with = |skips: &[Skip]| {
         rank(&RouteInput {
             model: &gguf(2.0),
@@ -343,30 +374,61 @@ fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
             embedded_accelerators: &["cpu"],
         })
     };
-    let r = with(&[skip(FailureKind::Start, None)]);
+    let r = with(&[skip(FailureKind::Start, None, None)]);
     assert_eq!(ids(&r), ["ollama"]);
     assert_eq!(why(&r, "llama-server"), "ha già fallito da poco con questo modello: boom");
-    let r = with(&[skip(FailureKind::Memory, Some(8192))]);
+    let r = with(&[skip(FailureKind::Memory, Some(8192), None)]);
     assert_eq!(r.candidates[0].runtime_id, "llama-server");
     assert_eq!(r.candidates[0].context, 4096, "below the context that ran out of memory");
     // Failed at the smallest context already: nothing left to reduce.
-    assert_eq!(ids(&with(&[skip(FailureKind::Memory, Some(2048))])), ["ollama"]);
+    assert_eq!(ids(&with(&[skip(FailureKind::Memory, Some(2048), None)])), ["ollama"]);
+    // Memory failure with gpu_layers caps subsequent routes below the failing offload level.
+    let mut m32 = gguf(4.0);
+    m32.block_count = Some(32);
+    let r_gpu = rank(&RouteInput {
+        model: &m32,
+        want_context: 8192,
+        device: &nvidia("linux", 12),
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        task: None,
+        skips: &[skip(FailureKind::Memory, Some(8192), Some(-1))],
+        embedded_accelerators: &["cpu"],
+    });
+    let llama = r_gpu.candidates.iter().find(|c| c.runtime_id == "llama-server").unwrap();
+    assert_eq!(llama.offload, "partial");
+    assert_eq!(llama.gpu_layers, Some(16), "capped below failing full offload");
+    // Memory failure at 1 layer caps subsequent route to CPU-only (0 layers).
+    let r_cpu = rank(&RouteInput {
+        model: &m32,
+        want_context: 8192,
+        device: &nvidia("linux", 12),
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        task: None,
+        skips: &[skip(FailureKind::Memory, Some(8192), Some(1))],
+        embedded_accelerators: &["cpu"],
+    });
+    let llama = r_cpu.candidates.iter().find(|c| c.runtime_id == "llama-server").unwrap();
+    assert_eq!((llama.offload.as_str(), llama.gpu_layers), ("none", Some(0)));
 }
 
 #[test]
 fn failures_are_forgotten_after_the_ttl() {
     let mem = FailureMemory::new(Duration::from_secs(60));
     let t0 = Instant::now();
-    mem.record_at(t0, "llama-server", "m", FailureKind::Start, None, "boom");
-    mem.record_at(t0 + Duration::from_secs(30), "ollama", "m", FailureKind::Memory, Some(8192), "oom");
-    mem.record_at(t0, "ollama", "other", FailureKind::Start, None, "x");
+    mem.record_at(t0, "llama-server", "m", FailureKind::Start, None, None, "boom");
+    mem.record_at(t0 + Duration::from_secs(30), "ollama", "m", FailureKind::Memory, Some(8192), Some(16), "oom");
+    mem.record_at(t0, "ollama", "other", FailureKind::Start, None, None, "x");
     let at = |s| mem.skips_at(t0 + Duration::from_secs(s), "m").into_iter().map(|k| k.runtime_id).collect::<Vec<_>>();
     assert_eq!(at(10), ["llama-server", "ollama"]);
     assert_eq!(at(59), ["llama-server", "ollama"]);
     assert_eq!(at(61), ["ollama"], "the first one expired, the second is 31 seconds old");
     assert!(at(95).is_empty());
     // The same candidate failing again renews the entry instead of piling up.
-    mem.record_at(t0 + Duration::from_secs(100), "ollama", "m", FailureKind::Start, None, "again");
+    mem.record_at(t0 + Duration::from_secs(100), "ollama", "m", FailureKind::Start, None, None, "again");
     assert_eq!(mem.skips_at(t0 + Duration::from_secs(110), "m").len(), 1);
     mem.clear();
     assert!(mem.skips_at(t0, "m").is_empty());
@@ -383,13 +445,20 @@ fn errors_are_classified_by_what_they_say() {
         ("impossibile avviare /usr/bin/llama-server: No such file or directory", Missing),
         ("unknown model architecture: 'foo'", Format),
         ("HTTP 400: prompt troppo lungo", ContextOverflow),
+        ("request exceeds the available context size", ContextOverflow),
+        ("maximum context length exceeded", ContextOverflow),
         ("maximum context length is 8192 tokens", ContextOverflow),
+        ("model does not support tools", UnsupportedCapability),
+        ("image input is not supported by this model", UnsupportedCapability),
         ("this model does not support vision inputs", UnsupportedCapability),
         ("HTTP 400: richiesta non valida", Other),
     ] {
         assert_eq!(FailureKind::classify(text), kind, "{text}");
     }
-    assert!(Memory.is_load_error() && !Other.is_load_error());
+    assert!(Memory.is_load_error() && !ContextOverflow.is_load_error() && !UnsupportedCapability.is_load_error() && !Other.is_load_error());
+    assert!(
+        ContextOverflow.allows_profile_fallback() && UnsupportedCapability.allows_profile_fallback() && !Other.allows_profile_fallback()
+    );
     assert!(ContextOverflow.should_fallback() && !ContextOverflow.is_load_error());
     assert!(UnsupportedCapability.should_fallback() && !UnsupportedCapability.is_load_error());
     assert!(!Other.should_fallback());
@@ -468,7 +537,7 @@ fn scripted(behaviours: Vec<(&'static str, Behaviour)>) -> (Arc<RouteEnv>, Scrip
     let notes: Arc<Mutex<Vec<String>>> = Default::default();
     let (s2, n2) = (starts.clone(), notes.clone());
     let env = RouteEnv {
-        starter: Box::new(move |step, ctx| {
+        starter: Box::new(move |step, ctx, _gpu_layers| {
             s2.lock().unwrap().push((step.runtime_id.clone(), ctx));
             let b = behaviours.iter().find(|(id, _)| *id == step.runtime_id).map(|(_, b)| b.clone()).unwrap();
             Box::pin(async move {
@@ -569,6 +638,80 @@ async fn memory_failures_reduce_the_context_before_the_next_runtime_is_tried() {
     assert_eq!(said(&b).await.unwrap(), "da b");
     assert_eq!(starts.lock().unwrap().len(), 3);
     assert!(notes.lock().unwrap()[0].contains("a non ha abbastanza memoria: uso b"));
+}
+
+#[tokio::test]
+async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
+    let mut p = plan(&["llama-server", "ollama"]).with_block_count(Some(32));
+    p.steps[0].gpu_layers = Some(-1);
+    p.steps[1].gpu_layers = None;
+    let attempts: Arc<Mutex<Vec<(String, u32, Option<i32>)>>> = Default::default();
+    let notified: Arc<Mutex<Vec<(Option<i32>, u32, String)>>> = Default::default();
+    let (a2, n2) = (attempts.clone(), notified.clone());
+    let mem = Arc::new(FailureMemory::default());
+    // Fails with OOM whenever gpu_layers is full (-1) or > 8; succeeds at 8 layers.
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            Box::pin(async move {
+                if matches!(gpu_layers, Some(g) if g < 0 || g > 8) {
+                    return Err(Error::Runtime("CUDA error: out of memory".into()));
+                }
+                Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn(&format!("gpu={gpu_layers:?},ctx={ctx}"))]))
+                    as Arc<dyn ChatBackend>)
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.gpu_layers, to.context, note.to_string()))),
+        confirm_remote: None,
+    });
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "gpu=Some(8),ctx=8192");
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        [("llama-server".into(), 8192, Some(-1)), ("llama-server".into(), 8192, Some(16)), ("llama-server".into(), 8192, Some(8)),]
+    );
+    assert_eq!(notified.lock().unwrap().len(), 1);
+    assert_eq!(notified.lock().unwrap()[0].0, Some(8));
+    // FailureMemory recorded the last failing offload ceiling (16).
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1);
+    assert_eq!((skips[0].runtime_id.as_str(), skips[0].kind, skips[0].gpu_layers), ("llama-server", FailureKind::Memory, Some(16)));
+
+    // Now test stepping all the way down to CPU (0) and halving context before succeeding.
+    let mut p2 = plan(&["llama-server", "ollama"]);
+    p2.steps[0].gpu_layers = Some(4);
+    let attempts2: Arc<Mutex<Vec<(String, u32, Option<i32>)>>> = Default::default();
+    let a3 = attempts2.clone();
+    let mem2 = Arc::new(FailureMemory::default());
+    let env2 = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a3.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            Box::pin(async move {
+                if gpu_layers != Some(0) || ctx > 4096 {
+                    return Err(Error::Runtime("CUDA error: out of memory".into()));
+                }
+                Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("cpu-4096")])) as Arc<dyn ChatBackend>)
+            })
+        }),
+        memory: mem2.clone(),
+        notify: Box::new(|_, _, _| {}),
+        confirm_remote: None,
+    });
+    let b2 = build_routed(&p2, env2).await.unwrap();
+    assert_eq!(said(&b2).await.unwrap(), "cpu-4096");
+    assert_eq!(
+        attempts2.lock().unwrap().as_slice(),
+        [
+            ("llama-server".into(), 8192, Some(4)),
+            ("llama-server".into(), 8192, Some(2)),
+            ("llama-server".into(), 8192, Some(1)),
+            ("llama-server".into(), 8192, Some(0)),
+            ("llama-server".into(), 4096, Some(0)),
+        ]
+    );
+    let skips2 = mem2.skips("m");
+    assert_eq!((skips2[0].context, skips2[0].gpu_layers), (Some(8192), Some(0)));
 }
 
 #[tokio::test]
@@ -739,8 +882,17 @@ async fn cloud_egress_gate_blocks_remote_runtimes_in_router_and_host_backend() {
     let mut auto_remote = auto_profile("gpt-4.1-mini");
     auto_remote.params.allow_remote = true;
 
-    // Default (`privacy.allow_cloud_models = true`): remote runtimes are allowed.
+    // Default routing is local_only, even when privacy still allows cloud models: no remote path.
     assert!(e.allow_cloud_models());
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
+    // `local_only` governs automatic routing only: a remote runtime chosen explicitly stays allowed.
+    assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
+    assert!(e.resolve_runtime(remote_peer.clone()).is_ok());
+    assert!(e.resolve_runtime(auto_remote.clone()).is_err());
+    assert!(e.route("gpt-4.1-mini", Some(8192), true).candidates.iter().all(|c| c.runtime_id != "remote-openai"));
+
+    // hybrid_auto is the explicit choice that may use a remote profile.
+    e.0.config.set(Layer::Global, "routing.mode", serde_json::json!("hybrid_auto")).unwrap();
     assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
     assert!(e.resolve_runtime(remote_peer.clone()).is_ok());
     assert!(e.route("gpt-4.1-mini", Some(8192), true).candidates.iter().any(|c| c.runtime_id == "remote-openai"));
@@ -1134,4 +1286,517 @@ async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalatio
     assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision"]);
     let answer = e.messages(&s2.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
     assert!(answer.contains("confermato cloud"), "{answer}");
+}
+
+// ----------------------------------------------------------------------------- explicit cloud fallback profile
+
+struct ModelEchoBackend;
+#[async_trait::async_trait]
+impl ChatBackend for ModelEchoBackend {
+    async fn list_models(&self) -> Result<Vec<String>> {
+        Ok(vec![])
+    }
+    async fn chat(&self, req: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+        use futures::StreamExt;
+        Ok(futures::stream::iter(vec![
+            Ok(ChatDelta::Text(format!("model:{}", req.model))),
+            Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
+        ])
+        .boxed())
+    }
+}
+
+fn cloud_profile(id: &str, model: &str) -> InferenceProfile {
+    InferenceProfile {
+        id: id.into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: model.into(),
+        params: InferenceParams { context: Some(128_000), ..Default::default() },
+    }
+}
+
+#[test]
+fn route_plan_preserves_cloud_fallback_outside_local_cap() {
+    let base = plan(&["a", "b", "c", "d"]);
+    assert_eq!(base.steps.len(), 1 + MAX_FALLBACKS);
+    let fb = RouteStep {
+        runtime_id: "remote-openai".into(),
+        runtime_name: "OpenAI / compatibile".into(),
+        model: "gpt-4o-mini".into(),
+        context: 128_000,
+        gpu_layers: None,
+        remote: true,
+        fallback_profile: true,
+    };
+    let with_fb = RoutePlan::from_decision_with_fallback(base.decision.clone(), "local-qwen.gguf", vec![], Some(fb.clone())).unwrap();
+    assert_eq!(with_fb.steps.len(), 1 + MAX_FALLBACKS + 1);
+    let last = with_fb.steps.last().unwrap();
+    assert_eq!(
+        (last.runtime_id.as_str(), last.model.as_str(), last.remote, last.fallback_profile),
+        ("remote-openai", "gpt-4o-mini", true, true)
+    );
+    // Without a fallback step, zero remote steps exist.
+    base.steps.iter().for_each(|s| assert!(!s.remote));
+}
+
+#[tokio::test]
+async fn build_routed_switches_to_fallback_profile_on_context_overflow_and_unsupported_capability() {
+    let fb_step = RouteStep {
+        runtime_id: "remote-openai".into(),
+        runtime_name: "Cloud".into(),
+        model: "gpt-4o".into(),
+        context: 128_000,
+        gpu_layers: None,
+        remote: true,
+        fallback_profile: true,
+    };
+    let p = RoutePlan::from_decision_with_fallback(plan(&["a", "b", "c"]).decision, "local-qwen", vec![], Some(fb_step)).unwrap();
+    assert_eq!(p.steps.len(), 4);
+
+    // Context overflow tries the next local candidate before the reserved cloud profile.
+    let (env, starts, notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: request exceeds the available context size")),
+        ("b", Behaviour::Serves("dal locale")),
+        ("c", Behaviour::Serves("should not be called")),
+        ("remote-openai", Behaviour::Serves("should not be called")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "dal locale");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    assert!(notes.lock().unwrap()[0].contains("ha superato il limite di contesto: uso b"), "{:?}", notes.lock().unwrap());
+
+    // Unsupported capability also jumps directly to the cloud fallback profile.
+    let (env, starts, notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("model does not support tools")),
+        ("b", Behaviour::Serves("should not be called")),
+        ("c", Behaviour::Serves("should not be called")),
+        ("remote-openai", Behaviour::Serves("tools dal cloud")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "tools dal cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
+    assert!(notes.lock().unwrap()[0].contains("non supporta questa capacità: uso Cloud"), "{:?}", notes.lock().unwrap());
+
+    // All three local runtimes failing on load still reach the 4th cloud fallback step.
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsToStart("a non è partito")),
+        ("b", Behaviour::FailsToStart("b non è partito")),
+        ("c", Behaviour::FailsOnFirstRequest("failed to load model")),
+        ("remote-openai", Behaviour::Serves("ultimo step cloud")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "ultimo step cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "remote-openai"]);
+
+    // A generic refused request (`Other`) does not trigger cloud fallback.
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: richiesta non valida")),
+        ("remote-openai", Behaviour::Serves("should not be called")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert!(said(&b).await.unwrap_err().to_string().contains("richiesta non valida"));
+    assert_eq!(starts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn save_profile_validates_fallback_profile_id_chains_and_references() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.save_profile(cloud_profile("cloud", "gpt-4o")).unwrap();
+
+    // Nonexistent target rejected.
+    let mut bad = auto_profile("qwen");
+    bad.params.fallback_profile_id = Some("missing-profile".into());
+    assert!(matches!(e.save_profile(bad), Err(Error::Invalid(_))));
+
+    // Self-reference rejected.
+    let mut self_ref = cloud_profile("cloud", "gpt-4o");
+    self_ref.params.fallback_profile_id = Some("cloud".into());
+    assert!(matches!(e.save_profile(self_ref), Err(Error::Invalid(_))));
+
+    // auto:* target rejected.
+    let mut auto_ref = auto_profile("qwen");
+    auto_ref.params.fallback_profile_id = Some("auto:agent".into());
+    assert!(matches!(e.save_profile(auto_ref), Err(Error::Invalid(_))));
+
+    // Valid one-hop fallback accepted.
+    let mut local_p = auto_profile("qwen");
+    local_p.params.fallback_profile_id = Some("cloud".into());
+    e.save_profile(local_p).unwrap();
+
+    // Two-hop chain (`hop2 -> auto-test -> cloud`) rejected.
+    let mut hop2 = auto_profile("qwen");
+    hop2.id = "hop2".into();
+    hop2.params.fallback_profile_id = Some("auto-test".into());
+    assert!(matches!(e.save_profile(hop2), Err(Error::Invalid(_))));
+
+    // Circular / reverse chain (`cloud -> auto-test` when `auto-test -> cloud` exists) rejected.
+    let mut circular = cloud_profile("cloud", "gpt-4o");
+    circular.params.fallback_profile_id = Some("auto-test".into());
+    assert!(matches!(e.save_profile(circular), Err(Error::Invalid(_))));
+}
+
+#[tokio::test]
+async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_end_to_end() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    // Register 3 local runtimes plus the remote-openai runtime echoing the exact requested model.
+    let overflow = "HTTP 400: prompt exceeds the available context size";
+    e.register_native_runtime("llama-embedded", Arc::new(Failing(overflow.into())));
+    e.register_native_runtime("koboldcpp", Arc::new(Failing(overflow.into())));
+    e.register_native_runtime("llamafile", Arc::new(Failing(overflow.into())));
+    e.register_native_runtime("remote-openai", Arc::new(ModelEchoBackend));
+    *e.0.models.write().unwrap() = vec![local("qwen3-4b-q4_k_m", 2.5)];
+
+    e.save_profile(cloud_profile("my-cloud", "gpt-4o-mini")).unwrap();
+    e.set_config("global", "routing.cloud_fallback_profile", json!("my-cloud")).unwrap();
+    // Default routing.mode is local_only: the configured cloud profile must not enter the plan.
+    let (_p, locked) = e.profile_routed("auto:agent").unwrap();
+    assert!(locked.unwrap().steps.iter().all(|s| !s.remote), "local_only must ignore routing.cloud_fallback_profile");
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+
+    // RoutePlan for `auto:agent` keeps all 3 local runtimes AND appends the cloud fallback as the 4th step.
+    let (_p, plan) = e.profile_routed("auto:agent").unwrap();
+    let plan = plan.unwrap();
+    assert_eq!(plan.steps.len(), 4, "{:?}", plan.steps);
+    let last = plan.steps.last().unwrap();
+    assert_eq!(
+        (last.runtime_id.as_str(), last.model.as_str(), last.remote, last.fallback_profile),
+        ("remote-openai", "gpt-4o-mini", true, true)
+    );
+
+    // Running an `auto:agent` session switches to `remote-openai` with exact model `gpt-4o-mini` and emits `aiw.runtime`.
+    let s = e.create_session("operator", None).unwrap();
+    let run = e.start_run(&s.id, "ciao".into()).await.unwrap();
+    wait_finished(&e, &run).await;
+    let events: Vec<serde_json::Value> = e
+        .run_events(&run)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == RUNTIME_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(events.iter().any(|ev| ev["runtime"] == "llama-embedded"), "{events:?}");
+    assert!(events.iter().any(|ev| ev["runtime"] == "koboldcpp"), "context overflow must try the next local runtime: {events:?}");
+    let last = events.last().unwrap();
+    assert_eq!(last["runtime"], "remote-openai");
+    assert_eq!(last["model"], "gpt-4o-mini");
+    assert!(last["fallback"]["note"].as_str().unwrap_or("").contains("ha superato il limite di contesto"), "{last}");
+    let answer = e.messages(&s.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
+    assert_eq!(answer, "model:gpt-4o-mini");
+
+    // When cloud fallback is cleared, zero remote steps appear in the plan.
+    e.set_config("global", "routing.cloud_fallback_profile", json!("")).unwrap();
+    let (_p, local_only_plan) = e.profile_routed("auto:agent").unwrap();
+    assert!(local_only_plan.unwrap().steps.iter().all(|s| !s.remote));
+}
+
+#[tokio::test]
+async fn capability_error_skips_other_local_runtimes_directly_to_remote() {
+    let cap_plan = RoutePlan::from_decision(
+        aiw_core::api::RouteDecision {
+            model: "local-gguf".into(),
+            wanted_context: 8192,
+            candidates: vec![
+                aiw_core::api::RouteCandidate {
+                    rank: 1,
+                    runtime_id: "a".into(),
+                    runtime_name: "a".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 2,
+                    runtime_id: "b".into(),
+                    runtime_name: "b".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 3,
+                    runtime_id: "remote-openai".into(),
+                    runtime_name: "Endpoint remoto".into(),
+                    model: "gpt-4o".into(),
+                    accelerator: "remote".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 128_000,
+                    need_mb: 0,
+                    kv_mb: 0,
+                    kv_estimated: false,
+                    remote: true,
+                    ready: true,
+                    reason: "cloud".into(),
+                },
+            ],
+            excluded: vec![],
+            notes: vec![],
+        },
+        "local-gguf",
+        vec![],
+    )
+    .unwrap();
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("this model does not support vision")),
+        ("b", Behaviour::Serves("should not be called")),
+        ("remote-openai", Behaviour::Serves("risposta cloud")),
+    ]);
+    let b = build_routed(&cap_plan, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "risposta cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
+}
+
+#[tokio::test]
+async fn context_overflow_tries_the_next_local_candidate_before_cloud() {
+    let plan = RoutePlan::from_decision(
+        aiw_core::api::RouteDecision {
+            model: "local-gguf".into(),
+            wanted_context: 8192,
+            candidates: vec![
+                aiw_core::api::RouteCandidate {
+                    rank: 1,
+                    runtime_id: "a".into(),
+                    runtime_name: "a".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 4096,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 2,
+                    runtime_id: "b".into(),
+                    runtime_name: "b".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale più ampio".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 3,
+                    runtime_id: "remote-openai".into(),
+                    runtime_name: "Endpoint remoto".into(),
+                    model: "gpt-4o".into(),
+                    accelerator: "remote".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 128_000,
+                    need_mb: 0,
+                    kv_mb: 0,
+                    kv_estimated: false,
+                    remote: true,
+                    ready: true,
+                    reason: "cloud".into(),
+                },
+            ],
+            excluded: vec![],
+            notes: vec![],
+        },
+        "local-gguf",
+        vec![],
+    )
+    .unwrap();
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: maximum context length exceeded")),
+        ("b", Behaviour::Serves("risposta locale")),
+        ("remote-openai", Behaviour::Serves("non dovevo")),
+    ]);
+    let b = build_routed(&plan, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "risposta locale");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+}
+
+#[tokio::test]
+async fn hybrid_ask_remember_for_session_skips_repeat_cloud_escalation_prompts() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "ok cloud".into() }));
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"vision_model": "gpt-4o-vision"})).unwrap()).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-ask-session".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+    let s = e.create_session("vision-ask-session", None).unwrap();
+
+    // First run: prompts, user approves with remember=true ("Allow for this chat").
+    let run1 = e.start_run(&s.id, "prima immagine".into()).await.unwrap();
+    let req1 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run1) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first approval request");
+    assert_eq!(req1.tool, "cloud_escalation");
+    e.respond_approval(&req1.id, true, true).unwrap();
+    wait_finished(&e, &run1).await;
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision"]);
+
+    // Second run in the same session: skips confirmation and succeeds directly.
+    let run2 = e.start_run(&s.id, "seconda immagine".into()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), wait_finished(&e, &run2)).await.expect("second run finishes without waiting for approval");
+    assert!(e.approvals().into_iter().all(|a| a.run_id != run2));
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision", "gpt-4o-vision"]);
+}
+
+#[tokio::test]
+async fn session_routing_mode_override_applies_and_respects_workspace_tightening() {
+    let (e, _d, ws) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "cloud".into() }));
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"vision_model": "gpt-4o-vision"})).unwrap()).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-override".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+    let s = e.create_session("vision-override", None).unwrap();
+    assert_eq!(s.routing_mode, None);
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::HybridAuto);
+
+    // Invalid mode is rejected.
+    assert!(e.set_session_routing_mode(&s.id, Some("bogus")).is_err());
+
+    // Override this sensitive chat to local_only -> auto:vision fails with Conflict (no cloud escalation).
+    let s = e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
+    assert_eq!(s.routing_mode.as_deref(), Some("local_only"));
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::LocalOnly);
+    assert!(matches!(e.profile_routed_for_session("auto:vision", Some(&s.id)), Err(Error::Conflict(_))));
+
+    // Clear override -> inherits hybrid_auto again.
+    let s = e.set_session_routing_mode(&s.id, None).unwrap();
+    assert_eq!(s.routing_mode, None);
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::HybridAuto);
+
+    // Set session override to hybrid_auto, then tighten workspace config to local_only.
+    let s = e.set_session_routing_mode(&s.id, Some("hybrid_auto")).unwrap();
+    assert_eq!(s.routing_mode.as_deref(), Some("hybrid_auto"));
+    std::fs::create_dir_all(ws.path().join(".aiw")).unwrap();
+    std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+
+    // Runtime clamps the existing override to local_only, and new looser overrides are rejected.
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::LocalOnly);
+    assert!(e.set_session_routing_mode(&s.id, Some("hybrid_ask")).is_err());
+    assert!(e.set_session_routing_mode(&s.id, Some("hybrid_auto")).is_err());
+    assert!(e.set_session_routing_mode(&s.id, Some("local_only")).is_ok());
+}
+
+#[tokio::test]
+async fn session_routing_cannot_loosen_global_local_only() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    let s = e.create_session("operator", None).unwrap();
+    assert!(e.set_session_routing_mode(&s.id, Some("hybrid_auto")).is_err());
+    assert!(e.set_session_routing_mode(&s.id, Some("hybrid_ask")).is_err());
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::LocalOnly);
+    e.0.store.put_doc("session_routing_mode", &s.id, &"hybrid_auto".to_string()).unwrap();
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::LocalOnly);
+    assert!(matches!(e.profile_routed_for_session("auto:chat", Some(&s.id)), Err(Error::Conflict(_)) | Ok(_)));
+    if let Ok((_, Some(plan))) = e.profile_routed_for_session("auto:chat", Some(&s.id)) {
+        assert!(plan.steps.iter().all(|step| !step.remote), "a stored looser override must not add a remote step");
+    }
+}
+
+#[tokio::test]
+async fn remembered_cloud_approval_does_not_bypass_deny_approvals() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("remote-openai", Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "cloud".into() }));
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let s = e.create_session("operator", None).unwrap();
+    e.session_allow(&s.id).lock().unwrap().insert("cloud_escalation".into());
+    let plan = RoutePlan {
+        decision: aiw_core::api::RouteDecision {
+            model: "gpt-4o".into(),
+            wanted_context: 8192,
+            candidates: vec![],
+            excluded: vec![],
+            notes: vec![],
+        },
+        steps: vec![RouteStep {
+            runtime_id: "remote-openai".into(),
+            runtime_name: "Cloud".into(),
+            model: "gpt-4o".into(),
+            context: 8192,
+            gpu_layers: None,
+            remote: true,
+            fallback_profile: false,
+        }],
+        block_count: None,
+        escalation_reason: Some("test".into()),
+    };
+    let denied =
+        e.routed_backend(&plan, &InferenceParams::default(), "run-bg", Some(s.id.clone()), true, Some(Duration::from_millis(20))).await;
+    assert!(denied.is_err(), "a background run must not escalate on a remembered approval");
+    assert!(seen.lock().unwrap().is_empty(), "the remote runtime must not be started");
+    let allowed = e.routed_backend(&plan, &InferenceParams::default(), "run-fg", Some(s.id), false, Some(Duration::from_millis(20))).await;
+    assert!(allowed.is_ok(), "{}", allowed.as_ref().err().map(|e| e.to_string()).unwrap_or_default());
+    let backend = allowed.unwrap();
+    let _ = backend.chat(ChatRequest { model: "gpt-4o".into(), ..Default::default() }, CancellationToken::new()).await.unwrap();
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o"]);
+}
+
+#[tokio::test]
+async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+    let remote = InferenceProfile {
+        id: "cloud-openai".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: InferenceParams::default(),
+    };
+    // Default `local_only`: the explicit remote profile is allowed and runs without a plan or a prompt.
+    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
+    assert!(plan.is_none());
+    // `hybrid_ask`: the same profile gets a one-step remote plan, so the run asks before sending.
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
+    let plan = plan.expect("hybrid_ask needs a plan to confirm the remote step");
+    assert!(plan.steps[0].remote && plan.steps[0].runtime_id == "remote-openai");
+    // Remote models switched off: refused with the message that names the switch that unblocks it.
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = e.resolve_runtime(remote).unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "{err}");
 }

@@ -11,6 +11,9 @@
 //! 4. `4b70465`: memories (+ FTS5 and triggers), proposals.
 //! 5. `ca52bad`: kb_collections, kb_documents, kb_chunks (+ FTS5 and triggers).
 //! 6. `d78681a`: api_tokens.
+//! 7. Thread metadata (`kind`, `parent_id`, `fork_message_id`, `topic`, pin, archive) and `messages_fts`.
+//! 8. Rolling thread summary and a cached local embedding for single-stream routing.
+//! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -146,7 +149,51 @@ CREATE INDEX api_tokens_prefix ON api_tokens(prefix);
 CREATE INDEX api_tokens_device ON api_tokens(device_id);
 ";
 
-const STAGES: [&str; 6] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6];
+const STAGE_7: &str = "
+ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE sessions ADD COLUMN parent_id TEXT;
+ALTER TABLE sessions ADD COLUMN fork_message_id TEXT;
+ALTER TABLE sessions ADD COLUMN topic TEXT;
+ALTER TABLE sessions ADD COLUMN pinned_at TEXT;
+ALTER TABLE sessions ADD COLUMN archived_at TEXT;
+CREATE INDEX sessions_kind_updated ON sessions(kind, updated_at);
+CREATE INDEX sessions_parent ON sessions(parent_id);
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+    session_id UNINDEXED,
+    message_id UNINDEXED,
+    content,
+    tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(session_id, message_id, content)
+    VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+    DELETE FROM messages_fts WHERE message_id = old.id;
+END;
+CREATE TRIGGER messages_au AFTER UPDATE OF json ON messages BEGIN
+    DELETE FROM messages_fts WHERE message_id = old.id;
+    INSERT INTO messages_fts(session_id, message_id, content)
+    VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+END;
+";
+
+const STAGE_8: &str = "
+ALTER TABLE sessions ADD COLUMN summary TEXT;
+ALTER TABLE sessions ADD COLUMN embedding BLOB;
+ALTER TABLE sessions ADD COLUMN embedding_model TEXT;
+";
+
+const STAGE_9: &str = "
+CREATE TABLE compaction_checkpoints (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    up_to_seq INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+";
+
+const STAGES: [&str; 9] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -154,7 +201,7 @@ fn data_for(stage: usize) -> &'static str {
         1 => {
             "INSERT INTO documents VALUES ('agent', 'operator', '{\"id\":\"operator\",\"name\":\"Operatore\"}', '2026-11-02T10:00:00Z');
              INSERT INTO documents VALUES ('policy', 'default', '{\"rules\":[]}', '2026-11-02T10:00:01Z');
-             INSERT INTO sessions VALUES ('ses_1', 'Riassunto del contratto', 'operator', '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z', 'completed');
+             INSERT INTO sessions (id, title, agent_id, created_at, updated_at, last_status) VALUES ('ses_1', 'Riassunto del contratto', 'operator', '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z', 'completed');
              INSERT INTO runs VALUES ('run_1', 'ses_1', 'completed', '2026-11-02T10:00:10Z', '2026-11-02T10:00:40Z');
              INSERT INTO audit VALUES ('aud_1', '2026-11-02T10:00:11Z', '{\"id\":\"aud_1\",\"ts\":\"2026-11-02T10:00:11Z\",\"run_id\":\"run_1\",\"actor\":\"agent\",\"action\":\"fs.read\",\"detail\":\"README.md\"}');
              INSERT INTO workflow_runs VALUES ('wfr_1', 'wf_daily', '2026-11-02T11:00:00Z', '{\"id\":\"wfr_1\"}');"
@@ -182,6 +229,10 @@ fn data_for(stage: usize) -> &'static str {
         }
         6 => {
             "INSERT INTO api_tokens (id, name, kind, salt, hash, prefix, scopes, created_at) VALUES ('tok_1', 'Telefono', 'device', 's', 'h', 'aiw_ab', '[\"device\"]', '2026-11-12T10:00:00Z');"
+        }
+        8 => "UPDATE sessions SET summary = 'Riassunto del contratto di affitto' WHERE id = 'ses_1';",
+        9 => {
+            "INSERT INTO compaction_checkpoints (session_id, up_to_seq, summary, created_at) VALUES ('ses_1', 1, 'Riassunto iniziale del contratto', '2026-11-12T10:30:00Z');"
         }
         _ => "",
     }
@@ -277,6 +328,12 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             // The data of every table the stage had is still there, readable through the store's own API.
             assert_eq!(s.list_docs::<serde_json::Value>("agent").unwrap()[0]["name"], "Operatore", "{ctx}");
             assert_eq!(s.sessions().unwrap()[0].title, "Riassunto del contratto", "{ctx}");
+            assert_eq!(s.sessions().unwrap()[0].kind, "user", "{ctx}: existing sessions migrate as kind='user'");
+            assert_eq!(
+                s.sessions_query(Some("canone"), false, false).unwrap().iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+                ["ses_1"],
+                "{ctx}: messages_fts indexes existing message content"
+            );
             let msgs = s.messages("ses_1").unwrap();
             assert_eq!(msgs.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg_1", "msg_2"], "{ctx}");
             assert_eq!(s.events("run_1").unwrap().len(), 1, "{ctx}");
@@ -302,6 +359,14 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             }
             if stage >= 6 {
                 assert_eq!(s.token_list().unwrap()[0].name, "Telefono", "{ctx}");
+            }
+            if stage >= 8 {
+                assert_eq!(s.session_summary("ses_1").unwrap().as_deref(), Some("Riassunto del contratto di affitto"), "{ctx}");
+            }
+            if stage >= 9 {
+                let cp = s.compaction_checkpoint("ses_1").unwrap().expect("stage 9 checkpoint kept");
+                assert_eq!(cp.up_to_seq, 1, "{ctx}");
+                assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
             }
 
             // The tables the stage did not have exist now and work.
@@ -377,6 +442,22 @@ fn a_step_that_fails_leaves_the_previous_version_and_none_of_its_tables() {
     assert_eq!(count(&conn, "sessions"), 1, "the data is intact");
 }
 
+/// The messages FTS setup used to swallow its error and still stamp the schema, so a failed
+/// index was never retried. Dropping `messages` makes the trigger fail: the step must roll back
+/// and leave the previous version.
+#[test]
+fn a_failed_messages_fts_setup_does_not_stamp_the_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aiw.db");
+    build(&path, 6, 6);
+    Connection::open(&path).unwrap().execute_batch("DROP TABLE messages;").unwrap();
+    let err = Store::open(&path).err().expect("the fts triggers need the messages table").to_string();
+    assert!(err.contains("versione 7"), "{err}");
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(user_version(&conn).unwrap(), 6, "a failed fts setup must not advance the schema");
+    assert!(!schema_objects(&conn).iter().any(|(_, name)| name == "messages_fts"), "the partial fts objects were rolled back");
+}
+
 #[test]
 fn an_empty_or_new_file_gets_the_whole_schema() {
     let dir = tempfile::tempdir().unwrap();
@@ -394,7 +475,44 @@ fn table_counts_list_the_data_tables_without_the_index_internals() {
     s.put_doc("agent", "a", &serde_json::json!({})).unwrap();
     let counts = s.table_counts().unwrap();
     let names: Vec<&str> = counts.iter().map(|(n, _)| n.as_str()).collect();
-    assert!(names.contains(&"documents") && names.contains(&"api_tokens") && names.contains(&"kb_chunks") && names.contains(&"memories"));
+    assert!(
+        names.contains(&"documents")
+            && names.contains(&"api_tokens")
+            && names.contains(&"kb_chunks")
+            && names.contains(&"memories")
+            && names.contains(&"compaction_checkpoints")
+    );
     assert!(!names.iter().any(|n| n.starts_with("sqlite_") || n.contains("_fts_")), "{names:?}");
     assert_eq!(counts.iter().find(|(n, _)| n == "documents").unwrap().1, 1);
+}
+
+#[test]
+fn deleting_a_session_cascades_to_compaction_checkpoints() {
+    let s = Store::in_memory().unwrap();
+    let ses = Session {
+        id: "ses_del".into(),
+        title: "Test".into(),
+        agent_id: "operator".into(),
+        created_at: "2026-11-12T10:00:00Z".into(),
+        updated_at: "2026-11-12T10:00:00Z".into(),
+        last_status: None,
+        kind: "user".into(),
+        parent_id: None,
+        fork_message_id: None,
+        topic: None,
+        pinned_at: None,
+        archived_at: None,
+        topic_suggestion: None,
+        worktree: None,
+        channel: None,
+        profile: None,
+        mode: None,
+        routing_mode: None,
+    };
+    s.upsert_session(&ses).unwrap();
+    s.upsert_compaction_checkpoint("ses_del", 5, "Summary up to 5").unwrap();
+    assert_eq!(s.compaction_checkpoint("ses_del").unwrap().unwrap().up_to_seq, 5);
+
+    s.delete_session("ses_del").unwrap();
+    assert!(s.compaction_checkpoint("ses_del").unwrap().is_none());
 }

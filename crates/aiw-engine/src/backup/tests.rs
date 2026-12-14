@@ -30,9 +30,18 @@ fn populate(dirs: &DataDirs, marker: &str) {
         created_at: "2026-11-12T10:00:00Z".into(),
         updated_at: "2026-11-12T10:00:00Z".into(),
         last_status: None,
+        kind: "user".into(),
+        parent_id: None,
+        fork_message_id: None,
+        topic: None,
+        pinned_at: None,
+        archived_at: None,
+        topic_suggestion: None,
         worktree: None,
         channel: None,
         profile: None,
+        mode: None,
+        routing_mode: None,
     })
     .unwrap();
     drop(s);

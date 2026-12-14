@@ -74,4 +74,16 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.menu": "More",
   "shell.aggiornamento_disponibile_titolo": "Update available",
   "shell.cmd_download_model_prompt": "Download a model that suits this computer",
-};
+  "shell.avanzate": "Advanced",
+  "shell.avanzate_sviluppatore_hint": "Show every technical section (agents, runtimes, security and settings).",
+  "shell.passa_a_sviluppatore": "Switch to Developer mode",
+  "shell.routing_label": "Hybrid routing",
+  "shell.routing_local_only": "Local only",
+  "shell.routing_hybrid_ask": "Ask before cloud",
+  "shell.routing_hybrid_auto": "Auto hybrid",
+  "shell.routing_hint_local_only": "Use on-device models only; no data leaves your device.",
+  "shell.routing_hint_hybrid_ask": "Try local first and ask your confirmation before sending to a cloud model.",
+  "shell.routing_hint_hybrid_auto": "Try local first and escalate automatically to the configured cloud model when needed.",
+  "shell.routing_workspace_restricted": "The effective mode restricts routing to “{mode}”: looser options are disabled.",
+  "shell.routing_remote_unconfigured": "No cloud endpoint (remote-openai) is configured: cloud escalation is unavailable until you configure one.",
+} as const;

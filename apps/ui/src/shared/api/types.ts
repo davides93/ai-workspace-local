@@ -792,7 +792,37 @@ export const TEAM_PREFIX = "team:";
 /** Prefix of the id of a remote agent in a team. */
 export const REMOTE_PREFIX = "remote:";
 
+/** How automatic routing treats remote/cloud endpoints (`routing.mode`). */
+export type RoutingMode = "local_only" | "hybrid_ask" | "hybrid_auto";
+
 // ---------- Sessions, messages, runs ----------
+export interface TopicSuggestion {
+  topic: string;
+  message_id: string;
+  reason?: string;
+}
+
+export interface SessionsQuery {
+  q?: string;
+  include_archived?: boolean;
+}
+
+export interface SessionPatchInput {
+  title?: string;
+  profile?: string | null;
+  mode?: PolicyMode | null;
+  routing_mode?: RoutingMode | null;
+  pinned?: boolean;
+  archived?: boolean;
+  topic?: string | null;
+  dismiss_topic_suggestion?: boolean;
+}
+
+export interface BranchSessionInput {
+  fork_message_id?: string;
+  title?: string;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -800,12 +830,58 @@ export interface Session {
   created_at: string;
   updated_at: string;
   last_status?: RunStatus;
+  /** Thread visibility kind: `user` (default) or `internal` (e.g. proactive proposal runs). */
+  kind?: "user" | "internal";
+  /** Parent thread id when this session was branched from another thread. */
+  parent_id?: string;
+  /** Message id in the parent thread where this branch forked. */
+  fork_message_id?: string;
+  /** Lightweight topic label inferred for this thread. */
+  topic?: string;
+  /** Timestamp when the thread was pinned to the top of the sidebar. */
+  pinned_at?: string;
+  /** Timestamp when the thread was archived. */
+  archived_at?: string;
+  /** Optional non-blocking suggestion to split a shifted topic into a linked child thread. */
+  topic_suggestion?: TopicSuggestion;
   /** Present when the session works in its own git worktree (branch `aiw/<id>`). */
   worktree?: WorktreeInfo;
   /** Present when the conversation comes from a channel: `telegram` | `slack` | `email`, or `shared` (a shared context). */
   channel?: ChannelKind | "shared";
   /** Inference profile chosen for this conversation only (the model switched from the chat); absent: the agent's own. */
   profile?: string;
+  /** Approval mode chosen for this conversation only; absent: the agent's own. */
+  mode?: PolicyMode;
+  /** Hybrid routing override for this conversation only. A chat can only tighten the effective mode. */
+  routing_mode?: RoutingMode;
+}
+
+export interface RouteMessageRequest {
+  input: string;
+  current_session_id?: string;
+  agent_id?: string;
+  thinking?: ThinkingMode;
+  attachments?: AttachmentUpload[];
+}
+
+export interface RouteMessageResult {
+  session: Session;
+  run_id: string;
+  user_message_id?: string;
+  created: boolean;
+  switched: boolean;
+  score: number;
+  reason: string;
+}
+
+export interface SplitSessionRequest {
+  message_id?: string;
+  input?: string;
+}
+
+export interface SplitSessionResult {
+  session: Session;
+  run_id?: string;
 }
 
 export interface WorktreeInfo {
@@ -1356,14 +1432,20 @@ export interface WorkflowDef {
   steps: WorkflowStep[];
 }
 
+export type WorkflowRunStatus = RunStatus | "paused";
+
 export interface WorkflowRun {
   id: string;
   workflow_id: string;
-  status: RunStatus;
+  status: WorkflowRunStatus;
   started_at: string;
   finished_at?: string;
   /** The run of the workflow that started this one as a sub-workflow. */
   parent_run_id?: string;
+  /** Why the run was paused or stopped (e.g. `restart`, `kill_switch`). */
+  pause_reason?: string;
+  /** Human-readable explanation of why the run is paused or stopped. */
+  pause_text?: string;
   steps: { id: string; status: "pending" | "running" | "done" | "failed" | "skipped" | "waiting"; output?: string; error?: string; attempts?: number }[];
 }
 
@@ -1915,6 +1997,10 @@ export interface ProactiveStatus {
   open_proposals: number;
   stopped_by_kill_switch: boolean;
   on_power?: boolean;
+  quiet_hours?: string;
+  in_quiet_hours?: boolean;
+  only_on_power?: boolean;
+  workflow_skipped_reason?: string;
 }
 
 // ---- background tasks (what the assistant does while the person is elsewhere: a chain of runs in one chat session)

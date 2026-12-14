@@ -1,8 +1,8 @@
-import { CopyButton, Drawer, Icon, KeyValue, Led, StatusPill } from "../../../shared/ui";
+import { Button, CopyButton, Drawer, Icon, KeyValue, Led, StatusPill } from "../../../shared/ui";
 import { formatDateTime, formatDuration } from "../../../shared/lib/format";
 import type { WorkflowDef, WorkflowRun } from "../../../shared/api/types";
 import { stepMeta } from "../model/steps";
-import { isActiveRun } from "../api";
+import { isActiveRun, useCancelWorkflowRun, useResumeWorkflowRun } from "../api";
 import { runSeconds } from "../model/triggers";
 import { runProgress } from "./RunsPanel";
 
@@ -10,6 +10,10 @@ import { t } from "../../../shared/i18n";
 /** Detail of one run: every step with its status, result or error. Updates by itself while the run goes on. */
 export function RunDrawer({ run, workflow, onClose }: { run: WorkflowRun; workflow?: WorkflowDef; onClose: () => void }) {
   const active = isActiveRun(run);
+  const paused = run.status === "paused";
+  const resumeRun = useResumeWorkflowRun();
+  const cancelRun = useCancelWorkflowRun();
+  const busy = resumeRun.isPending || cancelRun.isPending;
   const secs = runSeconds(run.started_at, run.finished_at);
   const p = runProgress(run);
   return (
@@ -28,6 +32,15 @@ export function RunDrawer({ run, workflow, onClose }: { run: WorkflowRun; workfl
             <Led tone="run" small />
             {run.status === "waiting_approval" ? t("workflows.in_attesa_della_tua_conferma") : t("workflows.in_corso_la_pagina_si")}
           </p>
+        )}
+        {paused && (
+          <div className="stack" role="status">
+            <p className="muted text-sm">{run.pause_text ?? (run.pause_reason === "restart" ? t("inbox.routines_paused_restart") : t("inbox.routines_paused_generic"))}</p>
+            <div className="row">
+              <Button size="sm" variant="primary" icon="play" disabled={busy} onClick={() => resumeRun.mutate({ id: run.id })}>{t("inbox.routines_resume")}</Button>
+              <Button size="sm" variant="danger" icon="close" disabled={busy} onClick={() => cancelRun.mutate(run.id)}>{t("inbox.routines_cancel")}</Button>
+            </div>
+          </div>
         )}
       </div>
       <ol className="run-steps-list" aria-label={t("workflows.passi_dell_esecuzione")}>

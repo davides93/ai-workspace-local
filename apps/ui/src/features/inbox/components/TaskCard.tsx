@@ -76,6 +76,7 @@ export function TaskCard({ task, busy, answering, actions, onNavigate }: {
   /** The id of the confirmation whose answer is on its way. */
   answering?: string;
   actions: TaskActions;
+  /** Optional callback fired when navigating to the task chat (e.g. to close a hosting modal). */
   onNavigate?: () => void;
 }) {
   const id = useId();

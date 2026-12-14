@@ -26,6 +26,22 @@ use std::sync::{Arc, Mutex};
 pub const MAX_DEPTH: u32 = 2;
 const MAX_TOOL_OUTPUT: usize = 24_000;
 
+/// Latest compaction checkpoint produced during a run (summary text and the highest stored
+/// message sequence number folded into that summary).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionResult {
+    pub up_to_seq: i64,
+    pub summary: String,
+}
+
+/// Synthetic history pair representing a persisted compaction summary.
+pub fn summary_history_msgs(summary: &str) -> [Msg; 2] {
+    [
+        Msg::user(format!("[Riassunto automatico del contesto precedente]\n{}", summary.trim())),
+        Msg::assistant("Ok, riprendo dal riassunto."),
+    ]
+}
+
 /// What the host answers at a turn boundary (see [`RunHost::checkpoint`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Checkpoint {
@@ -137,12 +153,47 @@ pub struct UserExtra {
     pub images: Vec<String>,
 }
 
+/// Configuration for per-turn cloud escalation and cloud token budgeting in a run.
+#[derive(Debug, Clone, Default)]
+pub struct HybridConfig {
+    /// `local_only` | `hybrid_ask` | `hybrid_auto`
+    pub mode: String,
+    /// Allowed cloud roles/triggers: `plan`, `vision`, `long_context`.
+    pub cloud_roles: Vec<String>,
+    /// Does the active local base model support vision?
+    pub local_supports_vision: bool,
+    /// Mapped cloud profile for `vision` escalation (if configured and allowed).
+    pub vision_profile: Option<InferenceProfile>,
+    /// Mapped cloud profile for `long_context` escalation (if configured and allowed).
+    pub long_context_profile: Option<InferenceProfile>,
+}
+
+/// Runtimes that send the prompt off the device. Budget, confirmation and the fail-closed
+/// hybrid gate apply to both the configured cloud endpoint and a paired peer.
+fn is_cloud_runtime(runtime_id: &str) -> bool {
+    matches!(runtime_id, "remote-openai" | "aiw-peer")
+}
+
+impl HybridConfig {
+    pub fn allows_cloud(&self) -> bool {
+        matches!(self.mode.as_str(), "hybrid_auto" | "hybrid_ask")
+    }
+
+    pub fn allows_role(&self, role: &str) -> bool {
+        self.allows_cloud() && self.cloud_roles.iter().any(|r| r == role)
+    }
+}
+
 pub struct RunInput {
     pub run_id: String,
     pub thread_id: String,
     pub agent: AgentProfile,
     pub profile: InferenceProfile,
     pub history: Vec<Msg>,
+    /// Sequence numbers in the session store parallel to `history` (empty when not backed by a session store).
+    pub history_seqs: Vec<i64>,
+    /// Sequence number of the current user message in the session store (`0` when not backed by a session store).
+    pub user_msg_seq: i64,
     pub user_input: String,
     /// Attachments of the user message, for the model only (empty without attachments).
     pub user_extra: UserExtra,
@@ -175,6 +226,8 @@ pub struct RunInput {
     /// Models by role (plan, act, check, summarize), decided by the engine when the agent asks for
     /// them. `None`: every call uses `profile`, as always. Sub-agents never get one.
     pub roles: Option<RolePlan>,
+    /// Hybrid cloud escalation policy and mapped cloud profiles for this run (`None` = local only).
+    pub hybrid: Option<HybridConfig>,
 }
 
 #[derive(Debug, Default)]
@@ -189,6 +242,8 @@ pub struct RunOutcome {
     pub handoff: Option<(String, String)>,
     /// How the run ended (a run that failed or was cancelled has no outcome of this kind).
     pub ended: RunEnd,
+    /// Latest compaction checkpoint produced during this run, if any.
+    pub compaction: Option<CompactionResult>,
 }
 
 const MAX_SELF_CHECKS: u32 = 2;
@@ -373,12 +428,16 @@ fn is_acting_tool(registry: &ToolRegistry, name: &str) -> bool {
     name == crate::code::TOOL || registry.get(name).is_some_and(|t| matches!(t.risk(), Risk::Write | Risk::Exec | Risk::Computer))
 }
 
-/// Name of the AG-UI CUSTOM event that says which model handled a call (only in runs with roles).
+/// Name of the AG-UI CUSTOM event that says which model handled a call (only in runs with roles or cloud escalation).
 pub const MODEL_EVENT: &str = "aiw.model";
 /// Name of the AG-UI CUSTOM event emitted once at the start of a run with roles: who does what.
 pub const ROLES_EVENT: &str = "aiw.roles";
 /// Name of the AG-UI CUSTOM event with the verdict of the `check` pass.
 pub const CHECK_EVENT: &str = "aiw.check";
+/// Name of the AG-UI CUSTOM event emitted when the cloud token budget is exhausted and a turn stays local.
+pub const CLOUD_BUDGET_EVENT: &str = "aiw.cloud_budget";
+/// Name of the AG-UI CUSTOM event emitted when a turn escalates to a cloud model (vision or long_context).
+pub const ESCALATION_EVENT: &str = "aiw.escalation";
 
 /// Name of the AG-UI CUSTOM event emitted after a memory tool ran (the UI refreshes what it shows).
 pub const MEMORY_EVENT: &str = "aiw.memory";
@@ -612,12 +671,29 @@ impl AgentRunner {
             }
         }
         let mut messages = vec![Msg::system(system)];
+        let mut msg_seqs: Vec<i64> = vec![0];
         messages.extend(input.history.iter().cloned());
+        if input.history_seqs.len() == input.history.len() {
+            msg_seqs.extend(input.history_seqs.iter().copied());
+        } else {
+            msg_seqs.extend(std::iter::repeat_n(0, input.history.len()));
+        }
+        let mut next_seq = input.user_msg_seq;
+        let alloc_seq = |seq: &mut i64| -> i64 {
+            if *seq > 0 {
+                let s = *seq;
+                *seq += 1;
+                s
+            } else {
+                0
+            }
+        };
         let mut user_text = input.task_text();
         for c in hook.context {
             user_text.push_str(&format!("\n\n[contesto aggiunto da un hook]\n{c}"));
         }
         messages.push(user_msg(user_text, &input.user_extra.images));
+        msg_seqs.push(alloc_seq(&mut next_seq));
         outcome.new_messages.push(ChatMessage {
             id: new_id("msg"),
             role: "user".into(),
@@ -692,6 +768,7 @@ impl AgentRunner {
                 for text in cp.instructions {
                     let note = format!("[Istruzione dell'utente, arrivata mentre lavoravi] {}", text.trim());
                     messages.push(Msg::user(note.clone()));
+                    msg_seqs.push(alloc_seq(&mut next_seq));
                     ev.emit(AgEvent::Custom { name: "aiw.instruction".into(), value: json!({"text": text.trim()}) });
                     outcome.new_messages.push(ChatMessage {
                         id: new_id("msg"),
@@ -708,10 +785,126 @@ impl AgentRunner {
             }
             let site = CallSite { first_call: !made_call, after_failure };
             let role = roles::role_for_call(site);
-            let picked = routing.pick(role, &host).await;
+            let mut picked = routing.pick(role, &host).await;
+            let mut escalation_reason: Option<&'static str> = None;
+
+            // Pre-turn hybrid escalation & cloud budget enforcement.
+            let is_cloud = |p: &roles::Picked| is_cloud_runtime(&p.profile.runtime_id);
+            let local_ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
+            let est_prompt_tokens = estimate_tokens(&messages);
+
+            if is_cloud(&picked) {
+                // Missing hybrid config fails closed: a cloud turn is not allowed unless the run
+                // was explicitly opened in hybrid_ask or hybrid_auto.
+                let allowed = input.hybrid.as_ref().is_some_and(|h| h.allows_cloud());
+                if !allowed {
+                    picked = routing.base().clone();
+                } else if input.budget.cloud_budget_exceeded() {
+                    let used = input.budget.used_cloud_tokens();
+                    let limit = input.budget.cloud_budget_limit().unwrap_or(0);
+                    ev.emit(AgEvent::Custom {
+                        name: CLOUD_BUDGET_EVENT.into(),
+                        value: json!({
+                            "used": used,
+                            "limit": limit,
+                            "role": role.as_str(),
+                            "fallback": "local",
+                            "message": format!("Budget cloud esaurito ({used}/{limit} token): il turno resta sul modello locale."),
+                        }),
+                    });
+                    picked = routing.base().clone();
+                } else if picked.role.is_some() && input.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask") {
+                    let req = ApprovalRequest {
+                        id: new_id("apr"),
+                        run_id: input.run_id.clone(),
+                        tool: "cloud_escalation".into(),
+                        args: json!({"role": role.as_str(), "model": picked.profile.model, "runtime": picked.profile.runtime_id}),
+                        risk: "medium".into(),
+                        reason: format!("Invia il turno {} al modello cloud `{}`?", role.as_str(), picked.profile.model),
+                    };
+                    if !host.approve(req).await {
+                        picked = routing.base().clone();
+                    }
+                }
+            } else if let Some(hybrid) = &input.hybrid {
+                if hybrid.allows_cloud() {
+                    let want_vision = !strip_images
+                        && needs_vision(&messages)
+                        && !hybrid.local_supports_vision
+                        && hybrid.allows_role("vision")
+                        && hybrid.vision_profile.is_some();
+                    let want_long_ctx = est_prompt_tokens > local_ctx_max as u64
+                        && hybrid.allows_role("long_context")
+                        && hybrid.long_context_profile.is_some();
+                    let target = if want_vision {
+                        hybrid.vision_profile.as_ref().map(|p| (p, "vision"))
+                    } else if want_long_ctx {
+                        hybrid.long_context_profile.as_ref().map(|p| (p, "long_context"))
+                    } else {
+                        None
+                    };
+                    if let Some((cloud_prof, reason)) = target {
+                        if input.budget.cloud_budget_exceeded() {
+                            let used = input.budget.used_cloud_tokens();
+                            let limit = input.budget.cloud_budget_limit().unwrap_or(0);
+                            ev.emit(AgEvent::Custom {
+                                name: CLOUD_BUDGET_EVENT.into(),
+                                value: json!({
+                                    "used": used,
+                                    "limit": limit,
+                                    "role": reason,
+                                    "fallback": "local",
+                                    "message": format!("Budget cloud esaurito ({used}/{limit} token): il turno {reason} resta sul modello locale."),
+                                }),
+                            });
+                        } else {
+                            let approved = if hybrid.mode == "hybrid_ask" {
+                                let req = ApprovalRequest {
+                                    id: new_id("apr"),
+                                    run_id: input.run_id.clone(),
+                                    tool: "cloud_escalation".into(),
+                                    args: json!({"reason": reason, "model": cloud_prof.model, "runtime": cloud_prof.runtime_id, "estimated_tokens": est_prompt_tokens}),
+                                    risk: "medium".into(),
+                                    reason: format!("Escalation al modello cloud `{}` per `{reason}`?", cloud_prof.model),
+                                };
+                                host.approve(req).await
+                            } else {
+                                true
+                            };
+                            if approved {
+                                match host.backend(cloud_prof).await {
+                                    Ok(cloud_backend) => {
+                                        picked = roles::Picked {
+                                            profile: cloud_prof.clone(),
+                                            backend: cloud_backend,
+                                            can_reason: false,
+                                            role: Some(role),
+                                        };
+                                        escalation_reason = Some(reason);
+                                        ev.emit(AgEvent::Custom {
+                                            name: ESCALATION_EVENT.into(),
+                                            value: json!({
+                                                "reason": reason,
+                                                "model": cloud_prof.model,
+                                                "runtime": cloud_prof.runtime_id,
+                                                "estimated_tokens": est_prompt_tokens,
+                                                "local_context": local_ctx_max,
+                                            }),
+                                        });
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!("cloud escalation ({reason}) unavailable, staying local: {e}");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             let ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
             // Context compaction (P10).
-            if estimate_tokens(&messages) as f64 > input.compact_at * ctx_max as f64 && messages.len() > 6 {
+            if estimate_tokens(&messages) as f64 > input.compact_at * ctx_max as f64 {
                 let pre = run_hooks(
                     &input.hooks,
                     "PreCompact",
@@ -724,14 +917,29 @@ impl AgentRunner {
                 } else {
                     let summ = routing.pick(ModelRole::Summarize, &host).await;
                     if routing.active() {
-                        Self::announce(&ev, &summ, None);
+                        Self::announce(&ev, &summ, None, None);
                     }
-                    if let Some(n) = compact(&mut messages, summ.backend.as_ref(), &summ.profile.model, input).await {
-                        ev.emit(AgEvent::Custom { name: "aiw.compacted".into(), value: json!({"removed_messages": n}) });
+                    let summ_ctx = effective_context(summ.profile.params.context, summ.backend.served_context());
+                    let stats =
+                        compact_context(&mut messages, &mut msg_seqs, summ.backend.as_ref(), &summ.profile.model, summ_ctx, ctx_max, input)
+                            .await;
+                    if let Some(cp) = stats.checkpoint {
+                        outcome.compaction = Some(cp);
+                    }
+                    if stats.removed > 0 || stats.truncated > 0 {
+                        ev.emit(AgEvent::Custom {
+                            name: "aiw.compacted".into(),
+                            value: json!({"removed_messages": stats.removed, "truncated_messages": stats.truncated}),
+                        });
                     }
                 }
             }
-            let req_messages = if strip_images { without_images(&messages) } else { messages.clone() };
+            let strip_for_turn = strip_images
+                || (!is_cloud(&picked)
+                    && input.hybrid.as_ref().is_some_and(|h| !h.local_supports_vision)
+                    && has_images(&messages)
+                    && !needs_vision(&messages));
+            let req_messages = if strip_for_turn { without_images(&messages) } else { messages.clone() };
             let req = ChatRequest {
                 model: picked.profile.model.clone(),
                 messages: req_messages,
@@ -746,6 +954,7 @@ impl AgentRunner {
                     thinking::resolve(input.thinking, input.profile.params.thinking_budget, site)
                 },
             };
+            let turn_is_cloud = is_cloud(&picked);
             let stream = match picked.backend.chat(req, input.tool_ctx.cancel.clone()).await {
                 Ok(s) => s,
                 Err(e) if !strip_images && has_images(&messages) && looks_like_vision_error(&e.to_string()) => {
@@ -766,8 +975,8 @@ impl AgentRunner {
             made_call = true;
             // The stored message keeps the id its live events carry, so that clients can refer to it (feedback).
             let msg_id = new_id("msg");
-            if routing.active() {
-                Self::announce(&ev, &picked, Some(&msg_id));
+            if routing.active() || escalation_reason.is_some() {
+                Self::announce(&ev, &picked, Some(&msg_id), escalation_reason);
             }
             let (text, reasoning, mut calls, usage, stream_error) = Self::consume(stream, &ev, turn, &msg_id).await;
             if let Some(e) = stream_error {
@@ -794,16 +1003,24 @@ impl AgentRunner {
                 return Err(e);
             }
             if let Some(u) = usage {
-                input.budget.record_tokens(u.prompt_tokens + u.completion_tokens);
+                let total_turn = u.prompt_tokens + u.completion_tokens;
+                input.budget.record_tokens(total_turn);
+                if turn_is_cloud {
+                    input.budget.record_cloud_tokens(total_turn);
+                }
                 let mut acc = outcome.usage.clone();
                 acc.prompt_tokens = u.prompt_tokens.max(acc.prompt_tokens);
                 acc.completion_tokens += u.completion_tokens;
                 acc.tokens_per_s = u.tokens_per_s.or(acc.tokens_per_s);
-                acc.context_used = Some(u.prompt_tokens + u.completion_tokens);
+                acc.context_used = Some(total_turn);
                 acc.context_max = Some(ctx_max);
                 outcome.usage = acc;
                 state.usage = Some(outcome.usage.clone());
                 ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
+            } else if turn_is_cloud {
+                // Fallback accounting when a remote provider omits usage in its stream.
+                let est = est_prompt_tokens + (text.len() as u64 / 3);
+                input.budget.record_cloud_tokens(est);
             }
             // Fallback: tool calls written as text.
             let mut text = text;
@@ -848,6 +1065,7 @@ impl AgentRunner {
                 }),
                 ..Default::default()
             });
+            msg_seqs.push(alloc_seq(&mut next_seq));
             outcome.new_messages.push(ChatMessage {
                 id: msg_id,
                 role: "assistant".into(),
@@ -877,6 +1095,7 @@ impl AgentRunner {
                         value: json!({"failed": unresolved.iter().map(|(n, _)| n).collect::<Vec<_>>()}),
                     });
                     messages.push(Msg::user(note.clone()));
+                    msg_seqs.push(alloc_seq(&mut next_seq));
                     outcome.new_messages.push(ChatMessage {
                         id: new_id("msg"),
                         role: "user".into(),
@@ -903,7 +1122,7 @@ impl AgentRunner {
                             if let Some(note) =
                                 Self::maybe_check(&mut routing, &host, input, &ev, &acted, &mut check_rounds, turn, &text).await
                             {
-                                Self::push_check_feedback(&mut messages, outcome, note);
+                                Self::push_check_feedback(&mut messages, &mut msg_seqs, alloc_seq(&mut next_seq), outcome, note);
                                 after_failure = true;
                                 continue;
                             }
@@ -920,6 +1139,7 @@ impl AgentRunner {
                             );
                             ev.emit(AgEvent::Custom { name: FORMAT_CHECK_NAME.into(), value: json!({"errors": errors}) });
                             messages.push(Msg::user(note.clone()));
+                            msg_seqs.push(alloc_seq(&mut next_seq));
                             outcome.new_messages.push(ChatMessage {
                                 id: new_id("msg"),
                                 role: "user".into(),
@@ -937,7 +1157,7 @@ impl AgentRunner {
                     }
                 }
                 if let Some(note) = Self::maybe_check(&mut routing, &host, input, &ev, &acted, &mut check_rounds, turn, &text).await {
-                    Self::push_check_feedback(&mut messages, outcome, note);
+                    Self::push_check_feedback(&mut messages, &mut msg_seqs, alloc_seq(&mut next_seq), outcome, note);
                     after_failure = true;
                     continue;
                 }
@@ -1017,6 +1237,7 @@ impl AgentRunner {
                 };
                 ev.emit(AgEvent::ToolCallResult { message_id: new_id("msg"), tool_call_id: tc.id.clone(), content: content.clone() });
                 messages.push(Msg::tool(&tc.id, &tc.name, &content));
+                msg_seqs.push(alloc_seq(&mut next_seq));
                 outcome.new_messages.push(ChatMessage {
                     id: new_id("msg"),
                     role: "tool".into(),
@@ -1073,6 +1294,7 @@ impl AgentRunner {
                 }];
                 parts.extend(images.into_iter().map(|(_, url)| ContentPart::ImageUrl { image_url: ImageUrl { url } }));
                 messages.push(Msg { role: "user".into(), content: Some(MsgContent::Parts(parts)), ..Default::default() });
+                msg_seqs.push(0);
             }
             if turn + 1 == input.agent.max_turns {
                 outcome.final_text = format!("{text}\n\n(Limite di {} turni raggiunto: dimmi se devo continuare.)", input.agent.max_turns)
@@ -1097,16 +1319,19 @@ impl AgentRunner {
     }
 
     /// The small label of the inspector: which model handles this call, and in which role.
-    fn announce(ev: &Emitter<'_>, picked: &roles::Picked, message_id: Option<&str>) {
-        ev.emit(AgEvent::Custom {
-            name: MODEL_EVENT.into(),
-            value: json!({
-                "role": picked.role.map(|r| r.as_str()),
-                "model": picked.profile.model,
-                "runtime": picked.profile.runtime_id,
-                "messageId": message_id,
-            }),
+    fn announce(ev: &Emitter<'_>, picked: &roles::Picked, message_id: Option<&str>, escalation: Option<&str>) {
+        let remote = matches!(picked.profile.runtime_id.as_str(), "remote-openai" | "aiw-peer");
+        let mut val = json!({
+            "role": picked.role.map(|r| r.as_str()),
+            "model": picked.profile.model,
+            "runtime": picked.profile.runtime_id,
+            "messageId": message_id,
+            "remote": remote,
         });
+        if let Some(reason) = escalation {
+            val["escalation"] = json!(reason);
+        }
+        ev.emit(AgEvent::Custom { name: MODEL_EVENT.into(), value: val });
     }
 
     /// Runs the `check` pass when it applies: roles with a check, a tool that acted, at most
@@ -1135,9 +1360,10 @@ impl AgentRunner {
         Self::final_check(routing, host, input, ev, acted, answer).await
     }
 
-    fn push_check_feedback(messages: &mut Vec<Msg>, outcome: &mut RunOutcome, sentence: String) {
+    fn push_check_feedback(messages: &mut Vec<Msg>, msg_seqs: &mut Vec<i64>, seq: i64, outcome: &mut RunOutcome, sentence: String) {
         let note = roles::feedback_note(&sentence);
         messages.push(Msg::user(note.clone()));
+        msg_seqs.push(seq);
         outcome.new_messages.push(ChatMessage {
             id: new_id("msg"),
             role: "user".into(),
@@ -1162,8 +1388,37 @@ impl AgentRunner {
         actions: &[(String, String)],
         answer: &str,
     ) -> Option<String> {
-        let picked = routing.pick(ModelRole::Check, host).await;
-        Self::announce(ev, &picked, None);
+        let mut picked = routing.pick(ModelRole::Check, host).await;
+        if is_cloud_runtime(&picked.profile.runtime_id) {
+            let allowed = input.hybrid.as_ref().is_some_and(|h| h.allows_cloud());
+            let over_budget = input.budget.cloud_budget_exceeded();
+            let needs_confirm = input.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask");
+            let approved = if !allowed || over_budget {
+                false
+            } else if needs_confirm {
+                let req = ApprovalRequest {
+                    id: new_id("apr"),
+                    run_id: input.run_id.clone(),
+                    tool: "cloud_escalation".into(),
+                    args: json!({"role": "check", "model": picked.profile.model, "runtime": picked.profile.runtime_id}),
+                    risk: "medium".into(),
+                    reason: format!("Invia il controllo al modello cloud `{}`?", picked.profile.model),
+                };
+                host.approve(req).await
+            } else {
+                true
+            };
+            if !approved {
+                let local = routing.base().clone();
+                if is_cloud_runtime(&local.profile.runtime_id) {
+                    tracing::info!("check pass skipped: cloud review is not allowed");
+                    return None;
+                }
+                picked = local;
+            }
+        }
+        let check_is_cloud = is_cloud_runtime(&picked.profile.runtime_id);
+        Self::announce(ev, &picked, None, None);
         let req = ChatRequest {
             model: picked.profile.model.clone(),
             messages: roles::check_messages(&input.user_input, actions, answer),
@@ -1192,7 +1447,13 @@ impl AgentRunner {
         while let Some(d) = stream.next().await {
             match d {
                 Ok(ChatDelta::Text(t)) => collect(splitter.push(&t), &mut text),
-                Ok(ChatDelta::Usage(u)) => input.budget.record_tokens(u.prompt_tokens + u.completion_tokens),
+                Ok(ChatDelta::Usage(u)) => {
+                    let total = u.prompt_tokens + u.completion_tokens;
+                    input.budget.record_tokens(total);
+                    if check_is_cloud {
+                        input.budget.record_cloud_tokens(total);
+                    }
+                }
                 Ok(_) => {}
                 Err(e) => {
                     tracing::info!("check pass interrupted: {e}");
@@ -1718,6 +1979,14 @@ fn has_images(msgs: &[Msg]) -> bool {
     msgs.iter().any(|m| matches!(&m.content, Some(MsgContent::Parts(p)) if p.iter().any(|x| matches!(x, ContentPart::ImageUrl { .. }))))
 }
 
+/// True when an image appears after the last assistant message (i.e. this turn has an unprocessed
+/// image that needs vision; once an assistant turn has handled it, follow-up text/tool turns can
+/// resume locally).
+fn needs_vision(msgs: &[Msg]) -> bool {
+    let start = msgs.iter().rposition(|m| m.role == "assistant").map(|i| i + 1).unwrap_or(0);
+    has_images(&msgs[start..])
+}
+
 fn without_images(msgs: &[Msg]) -> Vec<Msg> {
     msgs.iter()
         .map(|m| match &m.content {
@@ -1751,18 +2020,73 @@ fn effective_context(profile: Option<u32>, served: Option<u32>) -> u64 {
     served.map_or(profile, |s| s.min(profile)) as u64
 }
 
-async fn compact(messages: &mut Vec<Msg>, backend: &dyn ChatBackend, model: &str, input: &RunInput) -> Option<usize> {
-    let keep_tail = 4;
-    let mut cut = messages.len().saturating_sub(keep_tail);
-    while cut > 1 && messages[cut].role == "tool" {
-        cut -= 1; // never separate tool results from the assistant call
+const SUMMARY_SYSTEM_INITIAL: &str = "Riassumi la conversazione tra utente e agente per poterla continuare: obiettivo, decisioni, file e risorse toccati, risultati dei tool, passi rimanenti. Massimo 300 parole.";
+const SUMMARY_SYSTEM_ROLLING: &str = "Aggiorna il riassunto precedente integrando i nuovi messaggi della conversazione: mantieni obiettivo, decisioni, file e risorse toccati, risultati dei tool e passi rimanenti. Massimo 300 parole.";
+const TRUNCATION_MARKER: &str = "\n[... contenuto troncato per limiti di contesto ...]";
+
+/// Output token cap and total input token budget for a single summarizer call, derived from the
+/// summarizer's effective context window.
+pub(crate) fn summarizer_budgets(summ_ctx: u64) -> (u32, u64) {
+    let max_tokens = (summ_ctx / 4).clamp(128, 800).min(summ_ctx.saturating_sub(256).max(64)) as u32;
+    let available = summ_ctx.saturating_sub(max_tokens as u64);
+    let input_budget = available.saturating_sub((available / 10).max(64));
+    (max_tokens, input_budget)
+}
+
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if max_bytes >= s.len() {
+        return s.len();
     }
-    if cut <= 2 {
-        return None;
+    let mut i = max_bytes;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
     }
-    let old = &messages[1..cut];
-    let transcript: String = old
-        .iter()
+    i
+}
+
+fn truncate_str_bytes(s: &str, max_bytes: usize) -> &str {
+    &s[..floor_char_boundary(s, max_bytes)]
+}
+
+fn truncate_msg_content(msg: &mut Msg, max_bytes: usize) -> bool {
+    let cur = msg.text().len();
+    if cur <= max_bytes {
+        return false;
+    }
+    let body_budget = max_bytes.saturating_sub(TRUNCATION_MARKER.len());
+    match &mut msg.content {
+        Some(MsgContent::Text(t)) => {
+            let cut = floor_char_boundary(t, body_budget);
+            t.truncate(cut);
+            t.push_str(TRUNCATION_MARKER);
+            true
+        }
+        Some(MsgContent::Parts(parts)) => {
+            let mut remaining = body_budget;
+            let mut truncated = false;
+            for part in parts.iter_mut() {
+                if let ContentPart::Text { text } = part {
+                    if text.len() > remaining {
+                        let cut = floor_char_boundary(text, remaining);
+                        text.truncate(cut);
+                        if !truncated {
+                            text.push_str(TRUNCATION_MARKER);
+                            truncated = true;
+                        }
+                        remaining = 0;
+                    } else {
+                        remaining -= text.len();
+                    }
+                }
+            }
+            truncated
+        }
+        None => false,
+    }
+}
+
+fn format_transcript(msgs: &[Msg]) -> String {
+    msgs.iter()
         .map(|m| {
             format!(
                 "[{}] {}{}",
@@ -1775,32 +2099,230 @@ async fn compact(messages: &mut Vec<Msg>, backend: &dyn ChatBackend, model: &str
             )
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    let req = ChatRequest {
-        model: model.to_string(),
-        messages: vec![
-            Msg::system("Riassumi la conversazione tra utente e agente per poterla continuare: obiettivo, decisioni, file e risorse toccati, risultati dei tool, passi rimanenti. Massimo 300 parole."),
-            Msg::user(transcript.chars().take(60_000).collect::<String>()),
-        ],
-        temperature: Some(0.2),
-        max_tokens: Some(800),
-        ..Default::default()
-    };
-    let mut summary = String::new();
-    let mut stream = backend.chat(req, input.tool_ctx.cancel.clone()).await.ok()?;
-    while let Some(Ok(d)) = stream.next().await {
-        if let ChatDelta::Text(t) = d {
-            summary.push_str(&t);
+        .join("\n")
+}
+
+async fn summarize_chunked(
+    old: &[Msg],
+    backend: &dyn ChatBackend,
+    model: &str,
+    summ_ctx: u64,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<String> {
+    let (max_tokens, input_budget) = summarizer_budgets(summ_ctx);
+    let transcript = format_transcript(old);
+    if transcript.trim().is_empty() {
+        return Err(Error::Runtime("trascrizione vuota da riassumere".into()));
+    }
+
+    let mut rolling = String::new();
+    let mut pos = 0usize;
+    while pos < transcript.len() {
+        let sys_text = if rolling.is_empty() { SUMMARY_SYSTEM_INITIAL } else { SUMMARY_SYSTEM_ROLLING };
+        let sys_msg = Msg::system(sys_text);
+        let sys_tokens = estimate_tokens(std::slice::from_ref(&sys_msg));
+        let max_user_tokens = input_budget.saturating_sub(sys_tokens + 4);
+        let max_user_bytes = (max_user_tokens as usize).saturating_mul(3);
+        if max_user_bytes < 128 {
+            return Err(Error::Runtime(format!("finestra di contesto del modello di riassunto insufficiente ({summ_ctx} token)")));
+        }
+
+        let prefix = if rolling.is_empty() {
+            String::new()
+        } else {
+            let capped_prev = truncate_str_bytes(&rolling, max_user_bytes / 2);
+            format!("[Riassunto precedente]\n{capped_prev}\n\n[Nuovi messaggi]\n")
+        };
+        let chunk_budget = max_user_bytes.saturating_sub(prefix.len()).max(64);
+        let remaining = &transcript[pos..];
+        let mut end_rel = floor_char_boundary(remaining, chunk_budget);
+        if end_rel == 0 {
+            end_rel = remaining.chars().next().map_or(0, char::len_utf8);
+        } else if end_rel < remaining.len() {
+            if let Some(nl) = remaining[..end_rel].rfind('\n') {
+                if nl >= end_rel / 2 {
+                    end_rel = nl + 1;
+                }
+            }
+        }
+        let chunk = &remaining[..end_rel];
+        let mut user_content = format!("{prefix}{chunk}");
+        // Final guard against integer-division rounding in `estimate_tokens`.
+        while estimate_tokens(&[sys_msg.clone(), Msg::user(user_content.clone())]) > input_budget && user_content.len() > 32 {
+            let next = floor_char_boundary(&user_content, user_content.len().saturating_sub(16));
+            if next == 0 {
+                break;
+            }
+            user_content.truncate(next);
+        }
+
+        let req = ChatRequest {
+            model: model.to_string(),
+            messages: vec![sys_msg, Msg::user(user_content)],
+            temperature: Some(0.2),
+            max_tokens: Some(max_tokens),
+            ..Default::default()
+        };
+        let mut stream = backend.chat(req, cancel.clone()).await?;
+        let mut summary_piece = String::new();
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(ChatDelta::Text(t)) => summary_piece.push_str(&t),
+                Ok(_) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let cleaned = extract_text_tool_calls(&summary_piece).0.trim().to_string();
+        if cleaned.is_empty() {
+            return Err(Error::Runtime("il modello di riassunto ha restituito una risposta vuota".into()));
+        }
+        rolling = cleaned;
+        pos += end_rel;
+    }
+
+    Ok(rolling)
+}
+
+/// Returns the exclusive end index of the atomic message group starting at `start`.
+/// An assistant message with tool calls and all immediately following `role == "tool"` messages
+/// stay together so tool results are never separated from their tool calls.
+fn atomic_group_end(messages: &[Msg], start: usize) -> usize {
+    let mut end = (start + 1).min(messages.len());
+    while end < messages.len() && messages[end].role == "tool" {
+        end += 1;
+    }
+    end
+}
+
+/// Deterministically trims `messages` (and parallel `msg_seqs`) to fit `target_tokens` without
+/// ever removing `messages[0]` (system prompt) or splitting a tool result from its assistant
+/// tool-call message. Returns `(removed_messages, truncated_messages)`.
+fn deterministic_trim(messages: &mut Vec<Msg>, msg_seqs: &mut Vec<i64>, target_tokens: u64) -> (usize, usize) {
+    let mut removed = 0usize;
+    let mut truncated_ids: HashSet<usize> = HashSet::new();
+
+    // 1. First shrink any individual message that alone consumes more than half the budget
+    //    (e.g., a 24 KB tool output or huge attachment in a short thread), so we do not drop
+    //    the user's question just because a single payload is oversized.
+    let single_msg_cap_bytes = ((target_tokens / 2).max(128) as usize).saturating_mul(3);
+    if estimate_tokens(messages) > target_tokens {
+        for (idx, msg) in messages.iter_mut().enumerate().skip(1) {
+            if msg.text().len() > single_msg_cap_bytes && truncate_msg_content(msg, single_msg_cap_bytes) {
+                truncated_ids.insert(idx);
+            }
         }
     }
-    let summary = extract_text_tool_calls(&summary).0;
-    let removed = cut - 1;
-    let tail: Vec<Msg> = messages.drain(cut..).collect();
-    messages.truncate(1);
-    messages.push(Msg::user(format!("[Riassunto automatico del contesto precedente]\n{}", summary.trim())));
-    messages.push(Msg::assistant("Ok, riprendo dal riassunto."));
-    messages.extend(tail);
-    Some(removed)
+
+    // 2. Drop oldest atomic groups from `messages[1..]` while keeping at least the most recent group.
+    while estimate_tokens(messages) > target_tokens && messages.len() > 2 {
+        let group_end = atomic_group_end(messages, 1);
+        if group_end >= messages.len() {
+            break;
+        }
+        messages.drain(1..group_end);
+        if msg_seqs.len() >= group_end {
+            msg_seqs.drain(1..group_end);
+        }
+        removed += group_end - 1;
+        // Shift tracked indices down after draining.
+        truncated_ids = truncated_ids.into_iter().filter(|&i| i >= group_end).map(|i| i - (group_end - 1)).collect();
+    }
+
+    // 3. If still above budget (e.g., few remaining messages with large payloads), iteratively
+    //    truncate the largest non-system message until within budget.
+    while estimate_tokens(messages) > target_tokens {
+        let Some((idx, cur_len)) = messages.iter().enumerate().skip(1).map(|(i, m)| (i, m.text().len())).max_by_key(|&(_, len)| len) else {
+            break;
+        };
+        if cur_len <= 128 {
+            break;
+        }
+        let excess_tokens = estimate_tokens(messages).saturating_sub(target_tokens);
+        let shrink_by = ((excess_tokens as usize).saturating_mul(3)).max(cur_len / 4);
+        let mut new_len = cur_len.saturating_sub(shrink_by).max(128);
+        if new_len >= cur_len {
+            new_len = cur_len / 2;
+        }
+        if !truncate_msg_content(&mut messages[idx], new_len) {
+            break;
+        }
+        truncated_ids.insert(idx);
+    }
+
+    (removed, truncated_ids.len())
+}
+
+#[derive(Default)]
+struct CompactStats {
+    removed: usize,
+    truncated: usize,
+    checkpoint: Option<CompactionResult>,
+}
+
+async fn compact_context(
+    messages: &mut Vec<Msg>,
+    msg_seqs: &mut Vec<i64>,
+    backend: &dyn ChatBackend,
+    model: &str,
+    summ_ctx: u64,
+    ctx_max: u64,
+    input: &RunInput,
+) -> CompactStats {
+    let target_tokens = ((input.compact_at * ctx_max as f64) as u64).max(256);
+    let mut stats = CompactStats::default();
+
+    let mut cut = if messages.len() > 5 {
+        messages.len() - 4
+    } else if messages.len() > 2 {
+        messages.len() - 1
+    } else {
+        1
+    };
+    while cut > 1 && messages[cut].role == "tool" {
+        cut -= 1; // never separate tool results from the assistant call
+    }
+
+    if cut > 1 && (cut >= 3 || estimate_tokens(&messages[1..cut]) >= 256) {
+        match summarize_chunked(&messages[1..cut], backend, model, summ_ctx, input.tool_ctx.cancel.clone()).await {
+            Ok(summary) => {
+                let up_to_seq = msg_seqs.get(1..cut).and_then(|s| s.iter().copied().max()).unwrap_or(0);
+                let removed = cut - 1;
+                let tail: Vec<Msg> = messages.drain(cut..).collect();
+                messages.truncate(1);
+                let [sum_user, sum_asst] = summary_history_msgs(&summary);
+                messages.push(sum_user);
+                messages.push(sum_asst);
+                messages.extend(tail);
+
+                if msg_seqs.len() >= cut {
+                    let tail_seqs: Vec<i64> = msg_seqs.drain(cut..).collect();
+                    msg_seqs.truncate(1);
+                    msg_seqs.push(up_to_seq);
+                    msg_seqs.push(up_to_seq);
+                    msg_seqs.extend(tail_seqs);
+                }
+
+                stats.removed += removed;
+                if up_to_seq > 0 {
+                    stats.checkpoint = Some(CompactionResult { up_to_seq, summary });
+                }
+            }
+            Err(Error::Cancelled) if input.tool_ctx.cancel.is_cancelled() => {
+                return stats;
+            }
+            Err(e) => {
+                tracing::warn!(model, "compaction summarizer failed, falling back to deterministic trimming: {e}");
+            }
+        }
+    }
+
+    if estimate_tokens(messages) > target_tokens {
+        let (removed, truncated) = deterministic_trim(messages, msg_seqs, target_tokens);
+        stats.removed += removed;
+        stats.truncated += truncated;
+    }
+
+    stats
 }
 
 #[cfg(test)]
@@ -1888,5 +2410,238 @@ mod image_event_tests {
         let (events, note) = image_events("c1", &mixed);
         assert_eq!(events.len(), 4);
         assert!(note.unwrap().contains('1'));
+    }
+}
+
+#[cfg(test)]
+mod compaction_tests {
+    use super::*;
+    use aiw_core::api::{ApprovalRequest, AuditEntry, InferenceParams, InferenceProfile};
+    use aiw_runtimes::{DeltaStream, ScriptedBackend};
+    use aiw_tools::ToolRegistry;
+    use futures::stream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct MockSummarizer {
+        served: Option<u32>,
+        fail: bool,
+        requests: Arc<Mutex<Vec<ChatRequest>>>,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl ChatBackend for MockSummarizer {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["tiny-summ".into()])
+        }
+        fn served_context(&self) -> Option<u32> {
+            self.served
+        }
+        async fn chat(&self, req: ChatRequest, _cancel: tokio_util::sync::CancellationToken) -> Result<DeltaStream> {
+            self.requests.lock().unwrap().push(req);
+            if self.fail {
+                return Err(Error::Runtime("summarizer backend unavailable".into()));
+            }
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            let text = format!("Riassunto parziale #{n}");
+            Ok(Box::pin(stream::iter(vec![Ok(ChatDelta::Text(text)), Ok(ChatDelta::Done { finish_reason: Some("stop".into()) })])))
+        }
+    }
+
+    struct SplitHost {
+        main: Arc<dyn ChatBackend>,
+        summarizer: Arc<dyn ChatBackend>,
+        events: Mutex<Vec<AgEvent>>,
+    }
+
+    #[async_trait]
+    impl RunHost for SplitHost {
+        fn emit(&self, _run_id: &str, ev: AgEvent) {
+            self.events.lock().unwrap().push(ev);
+        }
+        async fn approve(&self, _req: ApprovalRequest) -> bool {
+            true
+        }
+        fn audit(&self, _e: AuditEntry) {}
+        async fn backend(&self, p: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
+            if p.model == "tiny-summ" {
+                Ok(self.summarizer.clone())
+            } else {
+                Ok(self.main.clone())
+            }
+        }
+        fn tools(&self) -> Arc<ToolRegistry> {
+            Arc::new(ToolRegistry::default())
+        }
+        fn skills(&self) -> Vec<Skill> {
+            vec![]
+        }
+        async fn subagent(&self, _p: &RunInput, _a: &str, _t: &str, _r: &str) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    fn summ_profile(model: &str, context: Option<u32>) -> InferenceProfile {
+        InferenceProfile {
+            id: model.into(),
+            name: model.into(),
+            description: None,
+            runtime_id: "mock".into(),
+            model: model.into(),
+            params: InferenceParams { context, ..Default::default() },
+        }
+    }
+
+    #[tokio::test]
+    async fn chunked_summarizer_stays_within_2048_served_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Fatto.")]);
+        let summ_reqs = Arc::new(Mutex::new(Vec::new()));
+        let summarizer =
+            Arc::new(MockSummarizer { served: Some(2048), fail: false, requests: summ_reqs.clone(), calls: AtomicUsize::new(0) });
+        let host = Arc::new(SplitHost { main: Arc::new(main.clone()), summarizer, events: Mutex::new(vec![]) });
+
+        let mut inp = crate::tests_support::input(dir.path(), "auto");
+        inp.profile.params.context = Some(4096);
+        inp.compact_at = 0.7;
+        // Dedicated summarizer role with a 2,048-token served_context (profile claims 16,384).
+        inp.roles = Some(RolePlan {
+            mode: "auto".into(),
+            plan: None,
+            act: None,
+            check: None,
+            summarize: Some(roles::RoleModel { profile: summ_profile("tiny-summ", Some(16384)), can_reason: false }),
+            base_can_reason: false,
+            check_enabled: false,
+            notes: vec![],
+        });
+        // 10 long messages (~18,000 bytes -> ~6,000 tokens > 0.7 * 4096) with seqs 1..=10.
+        for i in 1..=10i64 {
+            let role = if i % 2 == 1 { "user" } else { "assistant" };
+            inp.history.push(Msg {
+                role: role.into(),
+                content: Some(MsgContent::Text(format!("Messaggio {i}: {}", "dettaglio ".repeat(180)))),
+                ..Default::default()
+            });
+            inp.history_seqs.push(i);
+        }
+        inp.user_msg_seq = 11;
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "Fatto.");
+
+        let (expected_max_tokens, input_budget) = summarizer_budgets(2048);
+        let reqs = summ_reqs.lock().unwrap();
+        assert!(reqs.len() >= 2, "expected multiple chunked requests, got {}", reqs.len());
+        for (idx, req) in reqs.iter().enumerate() {
+            let est = estimate_tokens(&req.messages);
+            assert!(est <= input_budget, "chunk {idx} exceeded summarizer input budget: {est} > {input_budget}");
+            assert_eq!(req.max_tokens, Some(expected_max_tokens));
+            if idx > 0 {
+                assert!(req.messages[1].text().contains("[Riassunto precedente]"), "chunk {idx} should fold the rolling summary");
+            }
+        }
+        let cp = out.compaction.expect("compaction checkpoint should be recorded");
+        assert_eq!(cp.up_to_seq, 7);
+        assert!(cp.summary.contains("Riassunto parziale #"));
+        assert!(
+            host.events.lock().unwrap().iter().any(|e| matches!(e, AgEvent::Custom { name, .. } if name == "aiw.compacted")),
+            "aiw.compacted event must be emitted"
+        );
+    }
+
+    #[tokio::test]
+    async fn summarizer_error_falls_back_to_deterministic_trim_without_run_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Completato comunque.")]);
+        let summ_reqs = Arc::new(Mutex::new(Vec::new()));
+        let summarizer =
+            Arc::new(MockSummarizer { served: Some(4096), fail: true, requests: summ_reqs.clone(), calls: AtomicUsize::new(0) });
+        let host = Arc::new(SplitHost { main: Arc::new(main.clone()), summarizer, events: Mutex::new(vec![]) });
+
+        let mut inp = crate::tests_support::input(dir.path(), "auto");
+        inp.profile.params.context = Some(2048);
+        inp.compact_at = 0.75;
+        inp.roles = Some(RolePlan {
+            mode: "auto".into(),
+            plan: None,
+            act: None,
+            check: None,
+            summarize: Some(roles::RoleModel { profile: summ_profile("tiny-summ", Some(4096)), can_reason: false }),
+            base_can_reason: false,
+            check_enabled: false,
+            notes: vec![],
+        });
+        // Include an assistant tool_call + tool result pair inside the history to ensure trimming never splits them.
+        inp.history.push(Msg::user("primo ".repeat(300)));
+        inp.history.push(Msg {
+            role: "assistant".into(),
+            content: None,
+            tool_calls: Some(vec![OaiToolCall {
+                id: "call_1".into(),
+                kind: "function".into(),
+                function: OaiFunctionCall { name: "read_file".into(), arguments: "{}".into() },
+            }]),
+            ..Default::default()
+        });
+        inp.history.push(Msg::tool("call_1", "read_file", "contenuto ".repeat(300)));
+        inp.history.push(Msg::assistant("secondo ".repeat(300)));
+        inp.history.push(Msg::user("terzo ".repeat(300)));
+        inp.history.push(Msg::assistant("quarto ".repeat(300)));
+        inp.history_seqs = (1..=6).collect();
+        inp.user_msg_seq = 7;
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "Completato comunque.");
+        assert!(out.compaction.is_none(), "failed summarizer must not save a checkpoint");
+        assert!(
+            !host.events.lock().unwrap().iter().any(|e| matches!(e, AgEvent::RunError { .. })),
+            "summarizer failure must not emit RunError"
+        );
+
+        let sent = &main.requests.lock().unwrap()[0].messages;
+        assert!(estimate_tokens(sent) <= 2048, "trimmed messages must fit ctx_max (got {})", estimate_tokens(sent));
+        // Verify no orphaned tool result exists.
+        for (i, m) in sent.iter().enumerate() {
+            if m.role == "tool" {
+                assert!(i > 0 && (sent[i - 1].role == "tool" || sent[i - 1].tool_calls.is_some()));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn four_message_thread_with_24kb_tool_output_trims_before_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("big.log"), "X".repeat(MAX_TOOL_OUTPUT + 1000)).unwrap();
+        let (host, _) = crate::tests_support::setup(
+            vec![
+                ScriptedBackend::tool_turn("tc_big", "read_file", json!({"path": "big.log"})),
+                ScriptedBackend::text_turn("Ho analizzato il file."),
+            ],
+            true,
+        );
+
+        let mut inp = crate::tests_support::input(dir.path(), "auto");
+        inp.profile.params.context = Some(4096);
+        inp.compact_at = 0.8;
+        inp.user_input = "Leggi big.log".into();
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "Ho analizzato il file.");
+
+        let reqs = host.backend.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 2, "turn 0 tool call + turn 1 final answer");
+        // Before turn 1's chat(), messages had 4 items: [system, user, assistant(tc), tool(24KB)].
+        let sent = &reqs[1].messages;
+        assert_eq!(sent.len(), 4);
+        let est = estimate_tokens(sent);
+        assert!(est <= (0.8 * 4096.0) as u64, "expected trimmed prompt <= 3276 tokens, got {est}");
+        assert_eq!(sent[3].role, "tool");
+        assert!(sent[2].tool_calls.is_some(), "tool result stays paired with assistant call");
+        assert!(sent[3].text().contains(TRUNCATION_MARKER));
+        assert!(
+            host.events.lock().unwrap().iter().any(|e| matches!(e, AgEvent::Custom { name, .. } if name == "aiw.compacted")),
+            "aiw.compacted event must be emitted"
+        );
     }
 }

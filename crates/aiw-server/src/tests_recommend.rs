@@ -105,6 +105,18 @@ async fn route_ranks_the_runtimes_for_a_model_with_reasons() {
     assert!(v["candidates"].as_array().unwrap().is_empty(), "a model nobody has is routed nowhere: {v}");
     let (st, v) = dispatch(app.clone(), "GET", "/api/route?model=x&context=4096&remote=true", None).await;
     assert_eq!((st, v["wanted_context"].as_u64()), (200, Some(4096)));
+    // The default mode is local_only: asking for remote candidates must not surface a cloud runtime.
+    let denied = "è un altro dispositivo o un server remoto: il profilo non lo consente";
+    for id in ["remote-openai", "aiw-peer"] {
+        assert!(
+            v["excluded"].as_array().unwrap().iter().any(|x| x["runtime_id"] == id && x["reason"] == denied),
+            "local_only must exclude {id}: {v}"
+        );
+        assert!(v["candidates"].as_array().unwrap().iter().all(|c| c["runtime_id"] != id), "{v}");
+    }
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let (st, v) = dispatch(app.clone(), "GET", "/api/route?model=x&context=4096&remote=true", None).await;
+    assert_eq!(st, 200, "{v}");
     assert!(v["excluded"].as_array().unwrap().iter().any(|x| x["runtime_id"] == "aiw-peer" && x["reason"] == "non raggiungibile"), "{v}");
     let (st, v) = dispatch(app.clone(), "GET", "/api/route?model=", None).await;
     assert_eq!(st, 400, "{v}");

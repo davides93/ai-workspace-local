@@ -7,6 +7,7 @@ mod agent_computer;
 mod agent_credentials;
 pub mod agui_threads;
 pub mod attachments;
+mod automation_gate;
 pub mod background;
 pub mod backup;
 mod bgtasks;
@@ -20,6 +21,7 @@ pub mod defaults;
 pub mod diagnostics;
 pub mod eval;
 mod host;
+pub mod inbox_router;
 mod isolation;
 pub mod kb;
 mod learning;
@@ -42,6 +44,7 @@ mod secrets;
 pub mod store;
 pub mod tls;
 pub mod tokens;
+pub mod topics;
 pub mod traces;
 pub mod train;
 pub mod train_jobs;
@@ -268,6 +271,7 @@ pub(crate) struct Inner {
     pub kb_jobs: Mutex<kb::Jobs>,
     pub bus: broadcast::Sender<RunEventMsg>,
     pub workflow_runs: Mutex<Vec<WorkflowRun>>,
+    pub workflow_cancels: Mutex<HashMap<String, CancellationToken>>,
     pub scheduler: Mutex<aiw_workflow::Scheduler>,
     /// The proactive assistant's heartbeat (see `proactive`).
     pub proactive: proactive::ProactiveRuntime,
@@ -437,6 +441,7 @@ impl Engine {
             kb_jobs: Default::default(),
             bus,
             workflow_runs: Default::default(),
+            workflow_cancels: Default::default(),
             scheduler: Default::default(),
             proactive: Default::default(),
             tasks: bgtasks::TaskRuntime::new(!opts.no_tasks),
@@ -496,7 +501,7 @@ impl Engine {
         );
         // Nothing can be running yet: whatever says so was interrupted by a crash or a kill.
         if s.fail_interrupted_runs()? > 0 {
-            for mut session in s.sessions()?.into_iter().filter(|x| x.last_status.as_deref() == Some("running")) {
+            for mut session in s.all_sessions()?.into_iter().filter(|x| x.last_status.as_deref() == Some("running")) {
                 session.last_status = Some("failed".into());
                 s.upsert_session(&session)?;
             }
@@ -582,12 +587,7 @@ impl Engine {
             loop {
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 tick += 1;
-                let wfs: Vec<WorkflowDef> = e.0.store.list_docs("workflow").unwrap_or_default();
-                let due = e.0.scheduler.lock().unwrap().due(&wfs, aiw_core::datetime::Local::now());
-                for id in due {
-                    tracing::info!(workflow = %id, "scheduled trigger");
-                    let _ = e.run_workflow(&id, Map::new(), "workflow").await;
-                }
+                e.scheduled_workflows_pass(aiw_core::datetime::Local::now()).await;
                 e.proactive_pass();
                 e.tasks_pass();
                 if tick % 3 == 0 {
@@ -830,8 +830,9 @@ impl Engine {
         // The questions and the requests for a secret close first, each with its own outcome: the tool
         // that waits for one wakes up with `cancelled` and writes the closing event itself, before the run ends.
         let (n_questions, n_secrets) = self.close_interactions();
-        // Background tasks stop first and are marked paused, so that the runs that end next do not turn them into failures.
+        // Background tasks and active workflows stop first so that runs/approvals cancelled next do not turn them into generic failures.
         self.tasks_killed();
+        let n_workflows = self.workflows_killed();
         let runs: Vec<CancellationToken> = self.0.runs.lock().unwrap().values().filter(|r| !r.done).map(|r| r.cancel.clone()).collect();
         for c in &runs {
             c.cancel();
@@ -851,8 +852,9 @@ impl Engine {
         self.browser_view_revoke_all();
         let browser = self.0.browser.close().await;
         let detail = format!(
-            "{} run, {} conferme, {} domande, {} richieste di segreti, {} addestramenti, {} canali, {} sidecar fermati{}",
+            "{} run, {} workflow, {} conferme, {} domande, {} richieste di segreti, {} addestramenti, {} canali, {} sidecar fermati{}",
             runs.len(),
+            n_workflows,
             n_appr,
             n_questions,
             n_secrets,
@@ -862,7 +864,7 @@ impl Engine {
             if browser { ", browser chiuso" } else { "" }
         );
         self.audit_system("kill", &detail);
-        json!({"runs": runs.len(), "approvals": n_appr, "questions": n_questions, "secret_requests": n_secrets, "training": training.len(), "channels": channels_stopped, "sidecars": sidecars, "browser": browser})
+        json!({"runs": runs.len(), "workflows": n_workflows, "approvals": n_appr, "questions": n_questions, "secret_requests": n_secrets, "training": training.len(), "channels": channels_stopped, "sidecars": sidecars, "browser": browser})
     }
 
     // ------------------------------------------------------------------ runtimes
@@ -979,18 +981,28 @@ impl Engine {
     /// For `auto:<task>` profiles, tries ranked fitting installed candidates in order before
     /// falling back to `default` or returning `Error::Conflict`.
     pub(crate) fn profile_routed(&self, id: &str) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
+        self.profile_routed_for_session(id, None)
+    }
+    /// Like [`Engine::profile_routed`], applying any per-session routing override.
+    /// The override can only tighten the effective mode, so `local_only` is never loosened.
+    pub(crate) fn profile_routed_for_session(
+        &self,
+        id: &str,
+        session_id: Option<&str>,
+    ) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
+        let mode = self.routing_mode_for_session(session_id);
         let Some(task) = adviser::parse_auto_profile(id) else {
             let p = self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?;
-            return self.resolve_runtime(p);
+            return self.resolve_runtime_with_mode(p, mode);
         };
-        let allow_remote = self.routing_mode().allows_remote();
+        let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let device = self.device();
         let local = self.live_local_models();
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
         for p in candidates {
-            match self.resolve_runtime(p) {
+            match self.resolve_runtime_with_mode(p, mode) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
                     tracing::debug!(profile = id, error = %e, "auto profile candidate could not be routed; trying next");
@@ -1000,7 +1012,7 @@ impl Engine {
         }
         if task != aiw_core::api::AdviserTask::Vision {
             if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
-                match self.resolve_runtime(p) {
+                match self.resolve_runtime_with_mode(p, mode) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -1008,8 +1020,15 @@ impl Engine {
             }
         }
         if allow_remote {
+            if let Some(fallback) = self.cloud_fallback_profile()? {
+                match self.resolve_runtime_with_mode(fallback, mode) {
+                    Ok(routed) => return Ok(routed),
+                    Err(e) if last_err.is_none() => last_err = Some(e),
+                    Err(_) => {}
+                }
+            }
             if let Some(p) = self.cloud_escalation_profile(task) {
-                match self.resolve_runtime(p) {
+                match self.resolve_runtime_with_mode(p, mode) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -1025,14 +1044,26 @@ impl Engine {
     }
     fn cloud_escalation_profile(&self, task: aiw_core::api::AdviserTask) -> Option<InferenceProfile> {
         use aiw_core::api::AdviserTask;
+        let role_ok = match task {
+            AdviserTask::Vision => self.routing_cloud_roles().iter().any(|r| r == "vision"),
+            AdviserTask::Reasoning => self.routing_cloud_roles().iter().any(|r| r == "plan"),
+            _ => true,
+        };
+        if !role_ok || !self.allow_cloud_models() {
+            return None;
+        }
         let empty_spec = router::ModelSpec::default();
-        let cloud_model = self
+        let (cloud_model, ctx) = self
             .0
             .runtimes
             .list()
             .iter()
             .find(|r| r.id == "remote-openai" && matches!(r.status.as_str(), "running" | "available" | "starting"))
-            .and_then(|r| router::resolve_remote_openai_model(r, Some(task), &empty_spec))?;
+            .and_then(|r| {
+                let model = router::resolve_remote_openai_model(r, Some(task), &empty_spec)?;
+                let ctx = router::remote_max_context(r).unwrap_or(32768);
+                Some((model, ctx))
+            })?;
         let label = match task {
             AdviserTask::Chat => "chat",
             AdviserTask::Agent => "agente",
@@ -1040,11 +1071,12 @@ impl Engine {
             AdviserTask::Vision => "immagini",
             AdviserTask::Embeddings => "ricerca",
         };
-        let mut p = defaults::profile(format!("{cloud_model} (escalation cloud per {label})"), "auto", &cloud_model, 32768, true);
+        let mut p = defaults::profile(format!("{cloud_model} (escalation cloud per {label})"), "auto", &cloud_model, ctx, true);
         p.id = adviser::auto_profile_id(task);
         p.name = format!("Automatico: {label}");
         Some(p)
     }
+
     /// The model adviser's answer for this device, from the models found on disk right now.
     pub fn recommend(&self) -> aiw_core::api::Recommendations {
         let local = self.models();
@@ -1065,27 +1097,52 @@ impl Engine {
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         adviser::advise(&self.device(), &local, &self.catalog_entries(), &avail)
     }
+    pub(crate) fn cloud_fallback_profile(&self) -> Result<Option<InferenceProfile>> {
+        let Some(raw) = self.0.config.get_str("routing.cloud_fallback_profile") else {
+            return Ok(None);
+        };
+        let id = raw.trim();
+        if id.is_empty() || adviser::parse_auto_profile(id).is_some() {
+            return Ok(None);
+        }
+        Ok(self.0.store.get_doc::<InferenceProfile>("profile", id)?.filter(|p| p.runtime_id != "auto"))
+    }
     /// What `auto:<task>` stands for right now. Looks at the models already known (no disk scan:
     /// this runs at the start of every run) and the runtimes' current state.
     ///
     /// When the adviser finds nothing installed for chat, agent or reasoning but the `default`
     /// profile points at a model, that profile is used, so installs that picked their model by
-    /// hand (an Ollama or remote model the adviser cannot see) keep working. Nothing usable is a
-    /// conflict the person can fix, like a profile without a model.
+    /// hand (an Ollama or remote model the adviser cannot see) keep working. When no local model
+    /// fits or supports the task and `routing.cloud_fallback_profile` is configured, that profile
+    /// is returned. Otherwise nothing usable is a conflict the person can fix.
     pub fn resolve_auto_profile(&self, task: aiw_core::api::AdviserTask) -> Result<InferenceProfile> {
+        self.resolve_auto_profile_with_mode(task, self.routing_mode())
+    }
+    pub(crate) fn resolve_auto_profile_with_mode(
+        &self,
+        task: aiw_core::api::AdviserTask,
+        mode: aiw_core::config::RoutingMode,
+    ) -> Result<InferenceProfile> {
         use aiw_core::api::AdviserTask;
-        let mode = self.routing_mode();
-        let allow_remote = mode.allows_remote();
+        let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
         if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
             return Ok(p);
         }
         if task != AdviserTask::Vision {
-            if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
+            if let Some(p) = self
+                .0
+                .store
+                .get_doc::<InferenceProfile>("profile", "default")?
+                .filter(|p| !p.model.is_empty() && (allow_remote || !self.is_remote_runtime(&p.runtime_id)))
+            {
                 return Ok(p);
             }
         }
         if allow_remote {
+            if let Some(fallback) = self.cloud_fallback_profile()? {
+                return Ok(fallback);
+            }
             if let Some(p) = self.cloud_escalation_profile(task) {
                 return Ok(p);
             }
@@ -1095,7 +1152,7 @@ impl Engine {
             _ => "Non c'è ancora un modello adatto a questo dispositivo: scaricane uno da Modelli e riprova.".into(),
         }))
     }
-    pub fn save_profile(&self, p: InferenceProfile) -> Result<InferenceProfile> {
+    pub fn save_profile(&self, mut p: InferenceProfile) -> Result<InferenceProfile> {
         if p.id.trim().is_empty() || p.runtime_id.trim().is_empty() {
             return Err(Error::Invalid("profilo senza id o runtime".into()));
         }
@@ -1115,6 +1172,35 @@ impl Engine {
             let manifest = self.0.runtimes.manifest(&p.runtime_id)?;
             // A runtime that cannot load an adapter says so now, not at the first message.
             aiw_runtimes::adapters::validate(&manifest, &p.params.adapters)?;
+        }
+        p.params.fallback_profile_id = p.params.fallback_profile_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        if let Some(fb_id) = p.params.fallback_profile_id.as_deref() {
+            if fb_id == p.id {
+                return Err(Error::Invalid("un profilo non può avere se stesso come fallback".into()));
+            }
+            if fb_id.starts_with("auto:") {
+                return Err(Error::Invalid("il profilo di fallback non può essere un profilo automatico".into()));
+            }
+            let Some(target) = self.0.store.get_doc::<InferenceProfile>("profile", fb_id)? else {
+                return Err(Error::Invalid(format!("il profilo di fallback `{fb_id}` non esiste")));
+            };
+            if target.params.fallback_profile_id.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                return Err(Error::Invalid(format!(
+                    "il profilo di fallback `{fb_id}` ha già un proprio fallback: è consentito un solo salto"
+                )));
+            }
+            let referenced_by_other = self
+                .0
+                .store
+                .list_docs::<InferenceProfile>("profile")?
+                .into_iter()
+                .any(|other| other.id != p.id && other.params.fallback_profile_id.as_deref() == Some(p.id.as_str()));
+            if referenced_by_other {
+                return Err(Error::Invalid(format!(
+                    "il profilo `{}` è già usato come fallback da un altro profilo: non può avere un ulteriore fallback",
+                    p.id
+                )));
+            }
         }
         self.0.store.put_doc("profile", &p.id, &p)?;
         Ok(p)
@@ -1476,12 +1562,18 @@ impl Engine {
 
     // ------------------------------------------------------------------ sessions & runs
     pub fn sessions(&self) -> Result<Vec<Session>> {
-        let mut list = self.0.store.sessions()?;
+        self.sessions_filtered(None, false)
+    }
+    pub fn sessions_filtered(&self, query: Option<&str>, include_archived: bool) -> Result<Vec<Session>> {
+        let mut list = self.0.store.sessions_query(query, include_archived, false)?;
         let channels = self.channel_session_kinds();
         for s in &mut list {
             s.worktree = self.worktree_info(&s.id);
             s.channel = channels.get(&s.id).cloned();
             s.profile = self.session_profile(&s.id);
+            s.mode = self.session_mode(&s.id);
+            s.routing_mode = self.session_routing_mode(&s.id);
+            s.topic_suggestion = self.session_topic_suggestion(&s.id);
         }
         Ok(list)
     }
@@ -1490,11 +1582,50 @@ impl Engine {
         s.worktree = self.worktree_info(id);
         s.channel = self.channel_session_kinds().remove(id);
         s.profile = self.session_profile(id);
+        s.mode = self.session_mode(id);
+        s.routing_mode = self.session_routing_mode(id);
+        s.topic_suggestion = self.session_topic_suggestion(id);
         Ok(s)
     }
     /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
     fn session_profile(&self, session_id: &str) -> Option<String> {
         self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
+    }
+    /// The approval mode chosen for this conversation alone, if any.
+    fn session_mode(&self, session_id: &str) -> Option<String> {
+        self.0.store.get_doc::<String>("session_mode", session_id).ok().flatten()
+    }
+    fn session_topic_suggestion(&self, session_id: &str) -> Option<TopicSuggestion> {
+        self.0.store.get_doc::<TopicSuggestion>("session_topic_suggestion", session_id).ok().flatten()
+    }
+    /// The hybrid routing override chosen for this conversation alone, if any.
+    pub(crate) fn session_routing_mode(&self, session_id: &str) -> Option<String> {
+        self.0.store.get_doc::<String>("session_routing_mode", session_id).ok().flatten()
+    }
+    /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
+    pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
+        let _ = self.0.store.session(id)?;
+        match mode {
+            Some(m) => {
+                let parsed = aiw_core::config::RoutingMode::parse_strict(m).ok_or_else(|| {
+                    Error::Invalid(format!("modalità di routing sconosciuta `{m}` (usa local_only, hybrid_ask o hybrid_auto)"))
+                })?;
+                let effective = self.routing_mode();
+                if parsed > effective {
+                    return Err(Error::Invalid(format!(
+                        "la modalità effettiva è `{}`: una chat può solo restringerla, non impostare `{}`",
+                        effective.as_str(),
+                        parsed.as_str()
+                    )));
+                }
+                self.0.store.put_doc("session_routing_mode", id, &parsed.as_str().to_string())?;
+            }
+            None => {
+                self.0.store.delete_doc("session_routing_mode", id)?;
+            }
+        }
+        self.session(id)
     }
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
@@ -1514,6 +1645,23 @@ impl Engine {
         }
         self.session(id)
     }
+    /// Overrides the approval mode of a single conversation (`plan` | `ask` | `auto-edit` | `auto` | `yolo`);
+    /// `None` clears the override and returns to the agent's own mode.
+    pub fn set_session_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
+        self.0.store.session(id)?;
+        match mode {
+            Some(m) => {
+                if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
+                    return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
+                }
+                self.0.store.put_doc("session_mode", id, &m.to_string())?;
+            }
+            None => {
+                self.0.store.delete_doc("session_mode", id)?;
+            }
+        }
+        self.session(id)
+    }
     pub fn create_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
         self.create_session_with(agent_id, title, None)
     }
@@ -1529,6 +1677,7 @@ impl Engine {
             }
         }
         let now = now_rfc3339();
+        let kind = if agent_id.starts_with(proactive::PROACTIVE_PREFIX) { "internal" } else { "user" };
         let mut s = Session {
             id: new_id("ses"),
             title: title.unwrap_or_else(|| "Nuova sessione".into()),
@@ -1536,9 +1685,18 @@ impl Engine {
             created_at: now.clone(),
             updated_at: now,
             last_status: None,
+            kind: kind.into(),
+            parent_id: None,
+            fork_message_id: None,
+            topic: None,
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
             worktree: None,
             channel: None,
             profile: None,
+            mode: None,
+            routing_mode: None,
         };
         match isolation.unwrap_or("none") {
             "none" | "" => {}
@@ -1569,6 +1727,108 @@ impl Engine {
         self.0.store.rename_session(id, &title)?;
         self.session(id)
     }
+    /// Pins or unpins a session in the sidebar.
+    pub fn set_session_pinned(&self, id: &str, pinned: bool) -> Result<Session> {
+        let ts = pinned.then(now_rfc3339);
+        self.0.store.set_session_pinned(id, ts.as_deref())?;
+        self.session(id)
+    }
+    /// Archives or unarchives a session.
+    pub fn set_session_archived(&self, id: &str, archived: bool) -> Result<Session> {
+        let ts = archived.then(now_rfc3339);
+        self.0.store.set_session_archived(id, ts.as_deref())?;
+        self.session(id)
+    }
+    /// Sets or clears the lightweight topic label of a session.
+    pub fn set_session_topic(&self, id: &str, topic: Option<&str>) -> Result<Session> {
+        let cleaned = topic.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        if let Some(t) = &cleaned {
+            if t.chars().count() > 80 {
+                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
+            }
+        }
+        self.0.store.set_session_topic(id, cleaned.as_deref())?;
+        self.session(id)
+    }
+    /// Dismisses any pending topic-shift suggestion for this session.
+    pub fn dismiss_topic_suggestion(&self, id: &str) -> Result<Session> {
+        self.0.store.session(id)?;
+        let _ = self.0.store.delete_doc("session_topic_suggestion", id);
+        self.session(id)
+    }
+    /// Branches a thread into a linked child session, copying history up to `fork_message_id` (or all
+    /// messages currently persisted when `None`). The child gets its own session ID and run lock so it
+    /// can run concurrently even while the parent session has an active run.
+    pub fn branch_session(&self, parent_id: &str, fork_message_id: Option<&str>, title: Option<String>) -> Result<Session> {
+        let parent = self.session(parent_id)?;
+        let history = self.0.store.messages(parent_id)?;
+        let (copied, resolved_fork_id) = match fork_message_id {
+            Some(mid) => {
+                let pos = history
+                    .iter()
+                    .position(|m| m.id == mid)
+                    .ok_or_else(|| Error::NotFound(format!("messaggio {mid} non trovato nella sessione {parent_id}")))?;
+                (history[..=pos].to_vec(), Some(mid.to_string()))
+            }
+            None => {
+                let last_id = history.last().map(|m| m.id.clone());
+                (history, last_id)
+            }
+        };
+        let branch_title =
+            title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).unwrap_or_else(|| {
+                let base = parent.title.trim();
+                if base.is_empty() || base == "Nuova sessione" {
+                    "Nuovo branch".into()
+                } else {
+                    format!("{base} (branch)")
+                }
+            });
+        let now = now_rfc3339();
+        let child = Session {
+            id: new_id("ses"),
+            title: branch_title,
+            agent_id: parent.agent_id.clone(),
+            created_at: now.clone(),
+            updated_at: now,
+            last_status: None,
+            kind: "user".into(),
+            parent_id: Some(parent.id.clone()),
+            fork_message_id: resolved_fork_id,
+            topic: parent.topic.clone(),
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
+            worktree: None,
+            channel: None,
+            profile: parent.profile.clone(),
+            mode: parent.mode.clone(),
+            routing_mode: parent.routing_mode.clone(),
+        };
+        self.0.store.upsert_session(&child)?;
+        if let Some(p) = &parent.profile {
+            let _ = self.0.store.put_doc("session_profile", &child.id, p);
+        }
+        if let Some(m) = &parent.mode {
+            let _ = self.0.store.put_doc("session_mode", &child.id, m);
+        }
+        if let Some(m) = &parent.routing_mode {
+            let _ = self.0.store.put_doc("session_routing_mode", &child.id, m);
+        }
+        if !copied.is_empty() {
+            let cloned_msgs: Vec<ChatMessage> = copied
+                .into_iter()
+                .map(|mut m| {
+                    m.id = new_id("msg");
+                    m
+                })
+                .collect();
+            self.0.store.append_messages(&child.id, &cloned_msgs)?;
+        }
+        // If branching was triggered while a topic suggestion was pending, clear the suggestion on the parent.
+        let _ = self.0.store.delete_doc("session_topic_suggestion", parent_id);
+        self.session(&child.id)
+    }
     pub fn delete_session(&self, id: &str) -> Result<()> {
         self.0.store.session(id)?; // not found: 404, like every other route of a session
                                    // A run still going would keep executing tools for a session that no longer exists.
@@ -1582,6 +1842,9 @@ impl Engine {
             self.0.store.delete_doc("worktree", id)?;
         }
         let _ = self.0.store.delete_doc("session_profile", id);
+        let _ = self.0.store.delete_doc("session_mode", id);
+        let _ = self.0.store.delete_doc("session_routing_mode", id);
+        let _ = self.0.store.delete_doc("session_topic_suggestion", id);
         self.tasks_forget_session(id);
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
@@ -1974,6 +2237,7 @@ impl Engine {
         }
         // Models by role: only for the run the person started, never for a sub-agent.
         let roles = if depth == 0 { self.resolve_roles(&agent, &profile) } else { None };
+        let hybrid = if depth == 0 { self.hybrid_config(&profile) } else { None };
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
@@ -1985,6 +2249,8 @@ impl Engine {
             agent,
             profile,
             history,
+            history_seqs: vec![],
+            user_msg_seq: 0,
             user_input,
             user_extra: Default::default(),
             system_extra,
@@ -2002,6 +2268,7 @@ impl Engine {
             root_run: run_id.into(),
             thinking,
             roles,
+            hybrid,
         }
     }
 
@@ -2022,6 +2289,7 @@ impl Engine {
             own.max_turns.or_else(|| setting("agents.budget.max_turns").map(|n| n.min(u32::MAX as u64) as u32)),
             own.max_seconds.or_else(|| setting("agents.budget.max_seconds")).map(|s| cap_seconds.map_or(s, |c| s.min(c))).or(cap_seconds),
         )
+        .with_cloud_budget(setting("routing.cloud_budget_tokens"))
     }
 
     /// The skills of the user (`<data>/skills`, read as they are) and those the workspace brings (`<workspace>/.aiw/skills`, which
@@ -2166,6 +2434,9 @@ impl Engine {
             other => other,
         };
         let (mut agent, team) = self.session_agent(&session.agent_id).map_err(|e| gone("l'agente o il team", e))?;
+        if let Some(m) = self.session_mode(session_id) {
+            agent.mode = m;
+        }
         // A background task works while nobody is watching: never freer than «ask» (nothing that writes or acts without a
         // confirmation), and with what is left of the task's own limits as the budget of this run.
         if let Some(seed) = &task {
@@ -2182,9 +2453,11 @@ impl Engine {
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
         let (profile, route_plan) = match (&chosen, &routed) {
-            (Some(id), _) => self.profile_routed(id).map_err(|e| gone("il profilo", e))?,
-            (None, Some((p, _))) => self.profile_routed(&p.id).map_err(|e| gone("il profilo", e))?,
-            (None, None) => self.profile_routed(&agent.inference_profile).map_err(|e| gone("il profilo", e))?,
+            (Some(id), _) => self.profile_routed_for_session(id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
+            (None, Some((p, _))) => self.profile_routed_for_session(&p.id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
+            (None, None) => {
+                self.profile_routed_for_session(&agent.inference_profile, Some(session_id)).map_err(|e| gone("il profilo", e))?
+            }
         };
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -2197,7 +2470,28 @@ impl Engine {
         let cancel = CancellationToken::new();
         {
             // Check and insert under the same lock: two runs on one session would interleave
-            // their messages without seeing each other.
+            // their messages without seeing each other. If the active run is paused on an open
+            // interactive prompt (`ask_user` or `aiw_secret_request`), decline the prompt and
+            // supersede the paused run cleanly instead of returning a 409 conflict.
+            let superseded = {
+                let runs = self.0.runs.lock().unwrap();
+                runs.iter()
+                    .find(|(_, h)| !h.done && h.session_id.as_deref() == Some(session_id))
+                    .map(|(id, h)| (id.clone(), h.cancel.clone()))
+            };
+            if let Some((prev_id, prev_cancel)) = superseded {
+                if self.has_open_interaction(&prev_id) {
+                    self.decline_interactions_for_run(&prev_id);
+                    prev_cancel.cancel();
+                    for _ in 0..200 {
+                        let done = self.0.runs.lock().unwrap().get(&prev_id).is_none_or(|h| h.done);
+                        if done {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+            }
             let mut runs = self.0.runs.lock().unwrap();
             if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id)) {
                 return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
@@ -2230,7 +2524,20 @@ impl Engine {
         // Only a model known not to see images loses them; an unknown one gets them and the runner
         // retries without them if the backend refuses.
         let vision = self.vision_support(&profile).unwrap_or(true);
-        let history = self.history_with_attachments(session_id, &self.0.store.messages(session_id)?, vision);
+        let checkpoint = self.0.store.compaction_checkpoint(session_id)?;
+        let after_seq = checkpoint.as_ref().map_or(0, |c| c.up_to_seq);
+        let stored_after = self.0.store.messages_with_seq(session_id, after_seq)?;
+        let (mut history, mut history_seqs) = (Vec::new(), Vec::new());
+        if let Some(cp) = &checkpoint {
+            let [sum_user, sum_asst] = aiw_agent::summary_history_msgs(&cp.summary);
+            history.push(sum_user);
+            history_seqs.push(cp.up_to_seq);
+            history.push(sum_asst);
+            history_seqs.push(cp.up_to_seq);
+        }
+        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, &stored_after, vision);
+        history.extend(recent_msgs);
+        history_seqs.extend(recent_seqs);
         let user_msg = ChatMessage {
             id: new_id("msg"),
             role: "user".into(),
@@ -2243,6 +2550,7 @@ impl Engine {
             created_at: now_rfc3339(),
         };
         self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
+        let user_msg_seq = self.0.store.max_message_seq(session_id)?;
         if session.title == "Nuova sessione" && user_msg.name.is_none() {
             session.title = match attached.first() {
                 Some(first) if input.trim().is_empty() => session_title(&first.name),
@@ -2257,6 +2565,8 @@ impl Engine {
         // own, and what was allowed in the chat of the same session does not carry over either.
         let allow = if task.is_some() { Default::default() } else { self.session_allow(session_id) };
         let mut run_input = self.build_input(&run_id, session_id, agent, profile, history, input, cancel, 0, allow);
+        run_input.history_seqs = history_seqs;
+        run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
         if !attached.is_empty() {
@@ -2353,12 +2663,26 @@ impl Engine {
                 created_at: now_rfc3339(),
             }));
             let _ = engine.0.store.append_messages(&session.id, &stored);
+            if let Some(cp) = &out.compaction {
+                if cp.up_to_seq > 0 && !cp.summary.trim().is_empty() {
+                    let _ = engine.0.store.upsert_compaction_checkpoint(&session.id, cp.up_to_seq, &cp.summary);
+                }
+            }
             let _ = engine.0.store.finish_run(&rid, status);
             if let Ok(mut s) = engine.0.store.session(&session.id) {
                 s.last_status = Some(status.into());
                 s.updated_at = now_rfc3339();
                 let _ = engine.0.store.upsert_session(&s);
+                if s.kind == "user" && status == "succeeded" {
+                    let bg_engine = engine.clone();
+                    let bg_sid = s.id.clone();
+                    tokio::spawn(async move {
+                        bg_engine.update_session_topic_bg(&bg_sid);
+                    });
+                }
             }
+            // Update rolling summary and cached thread embedding asynchronously without blocking streaming.
+            engine.schedule_session_summary(session.id.clone());
             let out_of_budget = engine
                 .run_events(&rid)
                 .iter()
@@ -2379,6 +2703,30 @@ impl Engine {
             }
         });
         Ok(run_id)
+    }
+
+    /// Computes lightweight topic label and optional topic-shift suggestion in the background
+    /// after a turn completes, without blocking the reply or moving messages automatically.
+    pub fn update_session_topic_bg(&self, session_id: &str) {
+        let Ok(session) = self.0.store.session(session_id) else {
+            return;
+        };
+        if session.kind != "user" {
+            return;
+        }
+        let Ok(messages) = self.0.store.messages(session_id) else {
+            return;
+        };
+        let mut current_topic = session.topic.clone();
+        if current_topic.is_none() {
+            if let Some(inferred) = topics::infer_topic(&messages) {
+                let _ = self.0.store.set_session_topic(session_id, Some(&inferred));
+                current_topic = Some(inferred);
+            }
+        }
+        if let Some(suggestion) = topics::detect_topic_shift(&messages, current_topic.as_deref()) {
+            let _ = self.0.store.put_doc("session_topic_suggestion", session_id, &suggestion);
+        }
     }
 
     /// The run of a session ended asking for a handoff: moves the session to the new agent and
@@ -2624,6 +2972,20 @@ impl Engine {
                 inputs.insert("payload".into(), Value::String(String::from_utf8_lossy(body).chars().take(100_000).collect()));
             }
         }
+        let now = aiw_core::datetime::Local::now();
+        if let Some(block) = self.automation_gate().evaluate(now, false) {
+            let _ = self.0.store.add_audit(&AuditEntry {
+                id: new_id("aud"),
+                ts: now_rfc3339(),
+                run_id: None,
+                actor: "webhook".into(),
+                action: "workflow.skipped".into(),
+                tool: None,
+                decision: Some(block.reason.into()),
+                detail: format!("{}: {}", wf.name, block.text),
+            });
+            return Err(Error::Conflict(block.text));
+        }
         self.run_workflow(id, inputs, "webhook").await
     }
     pub fn delete_workflow(&self, id: &str) -> Result<bool> {
@@ -2642,25 +3004,224 @@ impl Engine {
         all.sort_by(|a, b| b.started_at.cmp(&a.started_at));
         all
     }
+    /// Evaluates due scheduled workflows against the shared [`automation_gate::AutomationGate`].
+    /// Blocked triggers are recorded in audit and status; allowed triggers launch and charge active
+    /// execution time to the shared daily budget.
+    pub async fn scheduled_workflows_pass(&self, now: aiw_core::datetime::DateTime<aiw_core::datetime::Local>) -> usize {
+        let wfs: Vec<WorkflowDef> = self.0.store.list_docs("workflow").unwrap_or_default();
+        let due = self.0.scheduler.lock().unwrap().due(&wfs, now);
+        let mut launched = 0usize;
+        for id in due {
+            let name = wfs.iter().find(|w| w.id == id).map(|w| w.name.as_str()).unwrap_or(id.as_str());
+            if let Some(block) = self.automation_gate().evaluate(now, false) {
+                tracing::info!(workflow = %id, reason = block.reason, "scheduled trigger skipped by safety gate");
+                self.record_workflow_skip(Some(format!("{name}: {}", block.text)));
+                let _ = self.0.store.add_audit(&AuditEntry {
+                    id: new_id("aud"),
+                    ts: now_rfc3339(),
+                    run_id: None,
+                    actor: "workflow".into(),
+                    action: "workflow.skipped".into(),
+                    tool: None,
+                    decision: Some(block.reason.into()),
+                    detail: format!("{name}: {}", block.text),
+                });
+                continue;
+            }
+            self.record_workflow_skip(None);
+            tracing::info!(workflow = %id, "scheduled trigger");
+            if self.run_workflow(&id, Map::new(), "workflow").await.is_ok() {
+                launched += 1;
+            }
+        }
+        launched
+    }
+
     /// Starts a workflow in the background and returns its first state.
     pub async fn run_workflow(&self, id: &str, inputs: Map<String, Value>, actor: &str) -> Result<WorkflowRun> {
+        self.run_workflow_with_confirm(id, inputs, actor, false).await
+    }
+
+    /// Starts a workflow; manual runs (`actor == "user"`) may bypass quiet hours and battery gates,
+    /// but never bypass an active kill switch unless `confirm_kill_switch` is true.
+    pub async fn run_workflow_with_confirm(
+        &self,
+        id: &str,
+        inputs: Map<String, Value>,
+        actor: &str,
+        confirm_kill_switch: bool,
+    ) -> Result<WorkflowRun> {
+        if self.automation_gate().is_killed() && !(actor == "user" && confirm_kill_switch) {
+            return Err(Error::Conflict(
+                "Fermato dal pulsante di emergenza: riattiva l'automazione nelle impostazioni o conferma esplicitamente l'avvio.".into(),
+            ));
+        }
         let wf: WorkflowDef = self.0.store.get_doc("workflow", id)?.ok_or_else(|| Error::NotFound(format!("workflow {id} non trovato")))?;
-        let (tx, rx) = oneshot::channel();
-        let host = EngineHost::for_workflow(self.clone(), wf.clone(), Some(tx));
+        let state = aiw_workflow::WorkflowState::new(&wf, inputs);
+        let run_id = state.run.id.clone();
+        let charge_budget = matches!(actor, "workflow" | "webhook")
+            || matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. } | WorkflowTrigger::Webhook { .. });
         let _ = self.0.store.add_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
-            run_id: None,
+            run_id: Some(run_id.clone()),
             actor: actor.into(),
             action: "workflow.run".into(),
             tool: None,
             decision: None,
             detail: wf.name.clone(),
         });
+        self.spawn_workflow_state(wf, state, charge_budget).await
+    }
+
+    async fn spawn_workflow_state(&self, wf: WorkflowDef, state: aiw_workflow::WorkflowState, charge_budget: bool) -> Result<WorkflowRun> {
+        let run_id = state.run.id.clone();
+        let cancel = CancellationToken::new();
+        self.0.workflow_cancels.lock().unwrap().insert(run_id.clone(), cancel.clone());
+        let (tx, rx) = oneshot::channel();
+        let host = EngineHost::for_workflow(self.clone(), wf, Some(tx)).with_cancel(cancel);
+        let engine = self.clone();
+        let cleanup_id = run_id.clone();
         tokio::spawn(async move {
-            aiw_workflow::run_workflow(&wf, inputs, &host).await;
+            let started = Instant::now();
+            aiw_workflow::run_from(state, &host).await;
+            engine.0.workflow_cancels.lock().unwrap().remove(&cleanup_id);
+            if charge_budget {
+                let active = started.elapsed().saturating_sub(host.approval_waited());
+                engine.spend_add(aiw_core::datetime::Local::now(), active.as_secs_f64());
+            }
         });
         rx.await.map_err(|_| Error::Runtime("il workflow non è partito".into()))
+    }
+
+    /// Cancels all active workflow runs when the emergency kill switch is pressed.
+    pub(crate) fn workflows_killed(&self) -> usize {
+        let tokens: Vec<CancellationToken> = self.0.workflow_cancels.lock().unwrap().values().cloned().collect();
+        for token in &tokens {
+            token.cancel();
+        }
+        let reason = "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        let active_ids: Vec<String> = self
+            .workflow_runs()
+            .into_iter()
+            .filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval"))
+            .map(|r| r.id)
+            .collect();
+        let mut count = 0usize;
+        for run_id in active_ids {
+            let known = self.0.workflow_runs.lock().unwrap().iter().find(|r| r.id == run_id).cloned();
+            let run = known.or_else(|| self.0.store.workflow_run(&run_id).ok().flatten());
+            if let Some(mut run) = run.filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval")) {
+                for s in run.steps.iter_mut().filter(|s| matches!(s.status.as_str(), "running" | "waiting")) {
+                    s.status = "failed".into();
+                    s.error = Some("Fermato dal pulsante di emergenza.".into());
+                }
+                run.status = "cancelled".into();
+                run.pause_reason = Some("kill_switch".into());
+                run.pause_text = Some(reason.into());
+                run.finished_at = Some(now_rfc3339());
+                let _ = self.0.store.save_workflow_run(&run);
+                let mut runs = self.0.workflow_runs.lock().unwrap();
+                if let Some(m) = runs.iter_mut().find(|r| r.id == run_id) {
+                    *m = run;
+                } else {
+                    runs.insert(0, run);
+                }
+                let _ = self.0.store.clear_workflow_state(&run_id);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Resumes a paused workflow run (e.g. one paused after an app restart).
+    pub async fn resume_workflow_run(&self, run_id: &str, force: bool) -> Result<WorkflowRun> {
+        let mut st = self
+            .0
+            .store
+            .workflow_state(run_id)?
+            .ok_or_else(|| Error::NotFound(format!("esecuzione workflow {run_id} non trovata o non riprendibile")))?;
+        if st.run.status != "paused" {
+            return Err(Error::Conflict(format!("l'esecuzione {run_id} non è in pausa (stato: {})", st.run.status)));
+        }
+        if let Some(block) = self.automation_gate().evaluate(aiw_core::datetime::Local::now(), force) {
+            return Err(Error::Conflict(block.text));
+        }
+        let wf: WorkflowDef = match self.0.store.get_doc("workflow", &st.run.workflow_id)? {
+            Some(wf) => wf,
+            None => {
+                let at = st.next.min(st.run.steps.len().saturating_sub(1));
+                if let Some(step) = st.run.steps.get_mut(at) {
+                    step.status = "failed".into();
+                    step.error = Some(format!("il workflow «{}» non esiste più", st.run.workflow_id));
+                }
+                st.run.status = "failed".into();
+                st.run.pause_reason = None;
+                st.run.pause_text = None;
+                st.run.finished_at = Some(now_rfc3339());
+                let _ = self.0.store.save_workflow_run(&st.run);
+                let _ = self.0.store.clear_workflow_state(run_id);
+                return Err(Error::NotFound(format!("workflow {} non trovato", st.run.workflow_id)));
+            }
+        };
+        let _ = self.0.store.add_audit(&AuditEntry {
+            id: new_id("aud"),
+            ts: now_rfc3339(),
+            run_id: Some(run_id.to_string()),
+            actor: "user".into(),
+            action: "workflow.resume".into(),
+            tool: None,
+            decision: None,
+            detail: format!("{} (dal passo {})", wf.name, st.next + 1),
+        });
+        st.run.status = "running".into();
+        st.run.pause_reason = None;
+        st.run.pause_text = None;
+        let charge_budget = matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. });
+        self.spawn_workflow_state(wf, st, charge_budget).await
+    }
+
+    /// Cancels an active or paused workflow run explicitly.
+    pub fn cancel_workflow_run(&self, run_id: &str) -> Result<WorkflowRun> {
+        if let Some(token) = self.0.workflow_cancels.lock().unwrap().get(run_id).cloned() {
+            token.cancel();
+        }
+        let known = self.0.workflow_runs.lock().unwrap().iter().find(|r| r.id == run_id).cloned();
+        let mut run = known
+            .or_else(|| self.0.store.workflow_run(run_id).ok().flatten())
+            .ok_or_else(|| Error::NotFound(format!("esecuzione workflow {run_id} non trovata")))?;
+        if !matches!(run.status.as_str(), "running" | "waiting_approval" | "paused") {
+            return Err(Error::Conflict(format!("l'esecuzione {run_id} è già terminata (stato: {})", run.status)));
+        }
+        for s in run.steps.iter_mut().filter(|s| matches!(s.status.as_str(), "running" | "waiting")) {
+            s.status = "failed".into();
+            s.error = Some("annullato dall'utente".into());
+        }
+        run.status = "cancelled".into();
+        run.pause_reason = None;
+        run.pause_text = None;
+        run.finished_at = Some(now_rfc3339());
+        self.0.store.save_workflow_run(&run)?;
+        {
+            let mut runs = self.0.workflow_runs.lock().unwrap();
+            if let Some(m) = runs.iter_mut().find(|r| r.id == run_id) {
+                *m = run.clone();
+            } else {
+                runs.insert(0, run.clone());
+            }
+        }
+        let _ = self.0.store.clear_workflow_state(run_id);
+        let _ = self.0.store.add_audit(&AuditEntry {
+            id: new_id("aud"),
+            ts: now_rfc3339(),
+            run_id: Some(run_id.to_string()),
+            actor: "user".into(),
+            action: "workflow.cancel".into(),
+            tool: None,
+            decision: None,
+            detail: run.workflow_id.clone(),
+        });
+        Ok(run)
     }
 
     /// Ends a run that nobody is going to finish: the steps that were going are `failed`, the run
@@ -2668,7 +3229,7 @@ impl Engine {
     pub(crate) fn abandon_workflow_run(&self, run_id: &str, reason: &str) {
         let known = self.0.workflow_runs.lock().unwrap().iter().find(|r| r.id == run_id).cloned();
         let run = known.or_else(|| self.0.store.workflow_run(run_id).ok().flatten());
-        if let Some(mut run) = run.filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval")) {
+        if let Some(mut run) = run.filter(|r| matches!(r.status.as_str(), "running" | "waiting_approval" | "paused")) {
             for s in run.steps.iter_mut().filter(|s| matches!(s.status.as_str(), "running" | "waiting")) {
                 s.status = "failed".into();
                 s.error = Some(reason.into());
@@ -2683,28 +3244,28 @@ impl Engine {
         let _ = self.0.store.clear_workflow_state(run_id);
     }
 
-    /// Goes on with the workflow runs that were interrupted by a restart (state saved at every
-    /// step). The step that was running starts again from the beginning, so a step can run more
-    /// than once (at-least-once): a step with side effects should be safe to repeat. An approval
-    /// that was pending is asked again. A run whose workflow no longer exists is marked failed.
+    /// Recovers workflow runs that were interrupted by a restart (state saved at every step).
+    /// Matching `tasks_recover`, interrupted runs are marked `paused` with reason `restart` and
+    /// never replay side effects automatically on startup; the user inspects and resumes or
+    /// cancels each run explicitly. A run whose workflow no longer exists is marked failed.
     fn resume_workflows(&self) {
         let states = self.0.store.workflow_states().unwrap_or_default();
         for mut st in states {
             let run_id = st.run.id.clone();
             // A sub-workflow is never resumed on its own: its parent starts it again from the step
-            // that was waiting for it.
+            // that was waiting for it when the parent is resumed.
             if st.run.parent_run_id.is_some() {
                 self.abandon_workflow_run(&run_id, "interrotto dal riavvio: il workflow padre lo riavvia");
                 continue;
             }
-            let live = matches!(st.run.status.as_str(), "running" | "waiting_approval");
+            let live = matches!(st.run.status.as_str(), "running" | "waiting_approval" | "paused");
             let finished = self
                 .0
                 .store
                 .workflow_run(&run_id)
                 .ok()
                 .flatten()
-                .is_some_and(|r| !matches!(r.status.as_str(), "running" | "waiting_approval"));
+                .is_some_and(|r| !matches!(r.status.as_str(), "running" | "waiting_approval" | "paused"));
             if !live || finished {
                 let _ = self.0.store.clear_workflow_state(&run_id);
                 continue;
@@ -2717,25 +3278,30 @@ impl Engine {
                     step.error = Some(format!("il workflow «{}» non esiste più: run interrotto dal riavvio", st.run.workflow_id));
                 }
                 st.run.status = "failed".into();
+                st.run.pause_reason = None;
+                st.run.pause_text = None;
                 st.run.finished_at = Some(now_rfc3339());
                 let _ = self.0.store.save_workflow_run(&st.run);
                 let _ = self.0.store.clear_workflow_state(&run_id);
                 continue;
             };
+            if st.run.status == "paused" {
+                continue;
+            }
+            st.run.status = "paused".into();
+            st.run.pause_reason = Some("restart".into());
+            st.run.pause_text = Some("Interrotto dal riavvio dell'app: riprendi quando vuoi.".into());
+            let _ = self.0.store.save_workflow_run(&st.run);
+            let _ = self.0.store.save_workflow_state(&st);
             let _ = self.0.store.add_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: Some(run_id.clone()),
                 actor: "workflow".into(),
-                action: "workflow.resume".into(),
+                action: "workflow.paused".into(),
                 tool: None,
-                decision: None,
-                detail: format!("{} (dal passo {})", wf.name, st.next + 1),
-            });
-            st.run.status = "running".into();
-            let host = EngineHost::for_workflow(self.clone(), wf, None);
-            tokio::spawn(async move {
-                aiw_workflow::run_from(st, &host).await;
+                decision: Some("restart".into()),
+                detail: format!("{} (interrotto dal riavvio al passo {})", wf.name, st.next + 1),
             });
         }
     }
@@ -3022,7 +3588,10 @@ impl Engine {
     /// Resolves a gateway model name to a backend and the model to send to it.
     pub async fn gateway_backend(&self, model: &str) -> Result<(Arc<dyn ChatBackend>, String)> {
         if let Ok(p) = self.profile(model) {
-            return Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters).await?, p.model));
+            return Ok((
+                self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
+                p.model,
+            ));
         }
         if let Some(local) = self.available_system_models().into_iter().find(|m| m.id == model) {
             let runtime = &local.runtimes[0];
@@ -3040,7 +3609,7 @@ impl Engine {
             }
         }
         let p = self.fallback_profile()?;
-        Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters).await?, p.model))
+        Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the
@@ -3305,6 +3874,8 @@ mod tests_eval;
 #[cfg(test)]
 mod tests_vault;
 // The folders of the person exist on macOS only; the tests use canonicalised temp dirs (verbatim paths on Windows).
+#[cfg(test)]
+mod tests_compaction;
 #[cfg(test)]
 mod tests_credentials;
 #[cfg(all(test, unix))]

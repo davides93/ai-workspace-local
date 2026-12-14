@@ -22,7 +22,7 @@ use aiw_tools::{Risk, Tool, ToolContext, ToolOutput};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 
 /// Longest answer, in bytes: the agent loop keeps a tool result of at most this many bytes
 /// (`MAX_TOOL_OUTPUT` in `runner.rs`, compared with `str::len`) and cuts a longer one in the middle.
@@ -102,8 +102,7 @@ fn card(s: &str, max: usize) -> String {
 /// Free text from elsewhere (a provider, an error): `token=…`, `password: …`, `Bearer …` and
 /// credentials in URLs are hidden by the redactor of the diagnostics.
 fn redact(s: &str) -> String {
-    static PATTERNS: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
-    crate::diagnostics::scrub_line(PATTERNS.get_or_init(crate::diagnostics::line_patterns), s)
+    crate::diagnostics::scrub_line(s)
 }
 
 fn text(s: &str, max: usize) -> String {

@@ -2,7 +2,7 @@
 //! `AGENTS.md` or a new skill). A lesson is only a proposal until the user approves it; nothing is
 //! written to disk before that, and never inside the workspace folder (it is repository content).
 
-use crate::traces::{mcp_secret_values, Redactor, TraceFilter};
+use crate::traces::TraceFilter;
 use crate::Engine;
 use aiw_core::api::{ChatMessage, Lesson, RUN_ERROR_MESSAGE};
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
@@ -140,7 +140,7 @@ impl Engine {
             }
         }
         // Run errors are notes, left out of the export's messages.
-        let redactor = Redactor::new(mcp_secret_values(&self.0.store));
+        let redactor = self.redactor();
         let errors: Vec<ChatMessage> =
             self.messages(session_id)?.into_iter().filter(|m| m.name.as_deref() == Some(RUN_ERROR_MESSAGE)).collect();
         for e in errors.iter().rev().take(3).rev() {
@@ -351,5 +351,52 @@ impl Engine {
             return Err(e.into());
         }
         Ok(file.display().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::engine;
+    use crate::traces::REDACTED;
+
+    #[tokio::test]
+    async fn reflection_trace_masks_known_secrets_and_generic_patterns_in_run_errors() {
+        const SETTING: &str = "brave-reflect-secret-9988";
+        let (e, _d, _w) = engine(vec![]).await;
+        e.set_config("global", "search.brave_api_key", json!(SETTING)).unwrap();
+        let s = e.create_session("operator", None).unwrap();
+        let msg = |role: &str, content: String, name: Option<&str>| ChatMessage {
+            id: new_id("msg"),
+            role: role.into(),
+            content,
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: name.map(String::from),
+            attachments: None,
+            created_at: now_rfc3339(),
+        };
+        e.0.store
+            .append_messages(
+                &s.id,
+                &[
+                    msg("user", "ciao".into(), None),
+                    msg(
+                        "system",
+                        format!(
+                            "errore con {SETTING}, Authorization: Basic dXNlcjpwYXNz, password=kvpass, https://u:urlpass@host.example/api?token=qsecret"
+                        ),
+                        Some(RUN_ERROR_MESSAGE),
+                    ),
+                ],
+            )
+            .unwrap();
+
+        let trace = e.reflection_trace(&s.id, None).unwrap();
+        for leaked in [SETTING, "dXNlcjpwYXNz", "kvpass", "urlpass", "qsecret"] {
+            assert!(!trace.contains(leaked), "{leaked} leaked into reflection trace: {trace}");
+        }
+        assert!(trace.contains(REDACTED), "{trace}");
     }
 }
