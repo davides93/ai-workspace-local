@@ -1084,6 +1084,10 @@ pub struct Session {
     /// Approval mode chosen for this conversation only (`plan` | `ask` | `auto-edit` | `auto` | `yolo`). Absent: the agent's own mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// Hybrid routing override for this conversation only (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    /// Absent: inherit the effective mode. A chat can only tighten that mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_mode: Option<String>,
 }
 
 /// Request to route a user message from the single-stream inbox (`POST /api/sessions/route`).

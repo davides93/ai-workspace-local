@@ -372,4 +372,13 @@ export const chatIt = {
   "chat.separa_thread": "Separa thread",
   "chat.ignora_suggerimento": "Ignora suggerimento",
   "chat.argomento": "Argomento",
+  "chat.opz_routing": "Routing ibrido",
+  "chat.opz_routing_inherit": "Eredita predefinito ({mode})",
+  "chat.opz_routing_hint": "Può solo restringere la modalità effettiva, non allargare «Solo locale».",
+  "chat.routing_pill_label": "Routing ibrido",
+  "chat.routing_pill_local": "Solo locale",
+  "chat.routing_pill_ask": "Ibrido: Chiedi",
+  "chat.routing_pill_auto": "Ibrido: Auto",
+  "chat.cloud_escalated_with_model": "Escalation su {provider} ({model})",
+  "chat.cloud_escalated": "Escalation su {provider}",
 } as const;

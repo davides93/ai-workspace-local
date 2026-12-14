@@ -792,6 +792,9 @@ export const TEAM_PREFIX = "team:";
 /** Prefix of the id of a remote agent in a team. */
 export const REMOTE_PREFIX = "remote:";
 
+/** How automatic routing treats remote/cloud endpoints (`routing.mode`). */
+export type RoutingMode = "local_only" | "hybrid_ask" | "hybrid_auto";
+
 // ---------- Sessions, messages, runs ----------
 export interface TopicSuggestion {
   topic: string;
@@ -808,6 +811,7 @@ export interface SessionPatchInput {
   title?: string;
   profile?: string | null;
   mode?: PolicyMode | null;
+  routing_mode?: RoutingMode | null;
   pinned?: boolean;
   archived?: boolean;
   topic?: string | null;
@@ -848,6 +852,8 @@ export interface Session {
   profile?: string;
   /** Approval mode chosen for this conversation only; absent: the agent's own. */
   mode?: PolicyMode;
+  /** Hybrid routing override for this conversation only. A chat can only tighten the effective mode. */
+  routing_mode?: RoutingMode;
 }
 
 export interface RouteMessageRequest {

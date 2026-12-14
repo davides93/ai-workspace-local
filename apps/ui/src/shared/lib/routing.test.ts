@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import type { ConfigView, RuntimeInfo } from "../api/types";
+import {
+  effectiveRoutingMode,
+  isRemoteOpenAiConfigured,
+  isRoutingModeBlocked,
+  workspaceRoutingCeiling,
+} from "./routing";
+
+function makeConfig(effectiveMode: string, workspaceMode?: string): ConfigView {
+  return {
+    layers: [
+      { name: "defaults", values: { "routing.mode": "local_only" } },
+      { name: "global", values: { "routing.mode": effectiveMode } },
+      { name: "device", values: {} },
+      { name: "workspace", values: workspaceMode ? { "routing.mode": workspaceMode } : {} },
+    ],
+    effective: { "routing.mode": workspaceMode ?? effectiveMode },
+    schema: { type: "object", properties: {} },
+  };
+}
+
+describe("routing helpers", () => {
+  it("reads workspace tightening ceiling and blocks looser choices", () => {
+    const restricted = makeConfig("hybrid_auto", "local_only");
+    const ceiling = workspaceRoutingCeiling(restricted);
+    expect(ceiling).toBe("local_only");
+    expect(isRoutingModeBlocked("local_only", ceiling)).toBe(false);
+    expect(isRoutingModeBlocked("hybrid_ask", ceiling)).toBe(true);
+    expect(isRoutingModeBlocked("hybrid_auto", ceiling)).toBe(true);
+  });
+
+  it("applies session override while clamping against workspace ceiling", () => {
+    const open = makeConfig("hybrid_auto");
+    expect(effectiveRoutingMode(open, undefined)).toBe("hybrid_auto");
+    expect(effectiveRoutingMode(open, "local_only")).toBe("local_only");
+    expect(effectiveRoutingMode(open, "hybrid_ask")).toBe("hybrid_ask");
+
+    const askCap = makeConfig("hybrid_auto", "hybrid_ask");
+    expect(effectiveRoutingMode(askCap, "hybrid_auto")).toBe("hybrid_ask");
+    expect(effectiveRoutingMode(askCap, "local_only")).toBe("local_only");
+
+    const local = makeConfig("local_only");
+    expect(effectiveRoutingMode(local, "hybrid_auto")).toBe("local_only");
+    expect(effectiveRoutingMode(local, "hybrid_ask")).toBe("local_only");
+  });
+
+  it("detects whether remote-openai is configured and reachable", () => {
+    const rt = (status: RuntimeInfo["status"]) => ({ id: "remote-openai", status });
+    expect(isRemoteOpenAiConfigured([])).toBe(false);
+    expect(isRemoteOpenAiConfigured([rt("stopped")])).toBe(false);
+    expect(isRemoteOpenAiConfigured([rt("available")])).toBe(true);
+    expect(isRemoteOpenAiConfigured([rt("running")])).toBe(true);
+  });
+});

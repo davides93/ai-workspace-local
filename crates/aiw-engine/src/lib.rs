@@ -981,18 +981,28 @@ impl Engine {
     /// For `auto:<task>` profiles, tries ranked fitting installed candidates in order before
     /// falling back to `default` or returning `Error::Conflict`.
     pub(crate) fn profile_routed(&self, id: &str) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
+        self.profile_routed_for_session(id, None)
+    }
+    /// Like [`Engine::profile_routed`], applying any per-session routing override.
+    /// The override can only tighten the effective mode, so `local_only` is never loosened.
+    pub(crate) fn profile_routed_for_session(
+        &self,
+        id: &str,
+        session_id: Option<&str>,
+    ) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
+        let mode = self.routing_mode_for_session(session_id);
         let Some(task) = adviser::parse_auto_profile(id) else {
             let p = self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?;
-            return self.resolve_runtime(p);
+            return self.resolve_runtime_with_mode(p, mode);
         };
-        let allow_remote = self.routing_mode().allows_remote() && self.allow_cloud_models();
+        let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let device = self.device();
         let local = self.live_local_models();
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
         for p in candidates {
-            match self.resolve_runtime(p) {
+            match self.resolve_runtime_with_mode(p, mode) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
                     tracing::debug!(profile = id, error = %e, "auto profile candidate could not be routed; trying next");
@@ -1002,7 +1012,7 @@ impl Engine {
         }
         if task != aiw_core::api::AdviserTask::Vision {
             if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
-                match self.resolve_runtime(p) {
+                match self.resolve_runtime_with_mode(p, mode) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -1011,14 +1021,14 @@ impl Engine {
         }
         if allow_remote {
             if let Some(fallback) = self.cloud_fallback_profile()? {
-                match self.resolve_runtime(fallback) {
+                match self.resolve_runtime_with_mode(fallback, mode) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
                 }
             }
             if let Some(p) = self.cloud_escalation_profile(task) {
-                match self.resolve_runtime(p) {
+                match self.resolve_runtime_with_mode(p, mode) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -1066,6 +1076,7 @@ impl Engine {
         p.name = format!("Automatico: {label}");
         Some(p)
     }
+
     /// The model adviser's answer for this device, from the models found on disk right now.
     pub fn recommend(&self) -> aiw_core::api::Recommendations {
         let local = self.models();
@@ -1105,17 +1116,26 @@ impl Engine {
     /// fits or supports the task and `routing.cloud_fallback_profile` is configured, that profile
     /// is returned. Otherwise nothing usable is a conflict the person can fix.
     pub fn resolve_auto_profile(&self, task: aiw_core::api::AdviserTask) -> Result<InferenceProfile> {
+        self.resolve_auto_profile_with_mode(task, self.routing_mode())
+    }
+    pub(crate) fn resolve_auto_profile_with_mode(
+        &self,
+        task: aiw_core::api::AdviserTask,
+        mode: aiw_core::config::RoutingMode,
+    ) -> Result<InferenceProfile> {
         use aiw_core::api::AdviserTask;
-        let mode = self.routing_mode();
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
         if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
             return Ok(p);
         }
         if task != AdviserTask::Vision {
-            if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| {
-                !p.model.is_empty() && (allow_remote || !self.is_remote_runtime(&p.runtime_id))
-            }) {
+            if let Some(p) = self
+                .0
+                .store
+                .get_doc::<InferenceProfile>("profile", "default")?
+                .filter(|p| !p.model.is_empty() && (allow_remote || !self.is_remote_runtime(&p.runtime_id)))
+            {
                 return Ok(p);
             }
         }
@@ -1552,6 +1572,7 @@ impl Engine {
             s.channel = channels.get(&s.id).cloned();
             s.profile = self.session_profile(&s.id);
             s.mode = self.session_mode(&s.id);
+            s.routing_mode = self.session_routing_mode(&s.id);
             s.topic_suggestion = self.session_topic_suggestion(&s.id);
         }
         Ok(list)
@@ -1562,6 +1583,7 @@ impl Engine {
         s.channel = self.channel_session_kinds().remove(id);
         s.profile = self.session_profile(id);
         s.mode = self.session_mode(id);
+        s.routing_mode = self.session_routing_mode(id);
         s.topic_suggestion = self.session_topic_suggestion(id);
         Ok(s)
     }
@@ -1575,6 +1597,35 @@ impl Engine {
     }
     fn session_topic_suggestion(&self, session_id: &str) -> Option<TopicSuggestion> {
         self.0.store.get_doc::<TopicSuggestion>("session_topic_suggestion", session_id).ok().flatten()
+    }
+    /// The hybrid routing override chosen for this conversation alone, if any.
+    pub(crate) fn session_routing_mode(&self, session_id: &str) -> Option<String> {
+        self.0.store.get_doc::<String>("session_routing_mode", session_id).ok().flatten()
+    }
+    /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
+    pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
+        let _ = self.0.store.session(id)?;
+        match mode {
+            Some(m) => {
+                let parsed = aiw_core::config::RoutingMode::parse_strict(m).ok_or_else(|| {
+                    Error::Invalid(format!("modalità di routing sconosciuta `{m}` (usa local_only, hybrid_ask o hybrid_auto)"))
+                })?;
+                let effective = self.routing_mode();
+                if parsed > effective {
+                    return Err(Error::Invalid(format!(
+                        "la modalità effettiva è `{}`: una chat può solo restringerla, non impostare `{}`",
+                        effective.as_str(),
+                        parsed.as_str()
+                    )));
+                }
+                self.0.store.put_doc("session_routing_mode", id, &parsed.as_str().to_string())?;
+            }
+            None => {
+                self.0.store.delete_doc("session_routing_mode", id)?;
+            }
+        }
+        self.session(id)
     }
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
@@ -1645,6 +1696,7 @@ impl Engine {
             channel: None,
             profile: None,
             mode: None,
+            routing_mode: None,
         };
         match isolation.unwrap_or("none") {
             "none" | "" => {}
@@ -1751,6 +1803,7 @@ impl Engine {
             channel: None,
             profile: parent.profile.clone(),
             mode: parent.mode.clone(),
+            routing_mode: parent.routing_mode.clone(),
         };
         self.0.store.upsert_session(&child)?;
         if let Some(p) = &parent.profile {
@@ -1758,6 +1811,9 @@ impl Engine {
         }
         if let Some(m) = &parent.mode {
             let _ = self.0.store.put_doc("session_mode", &child.id, m);
+        }
+        if let Some(m) = &parent.routing_mode {
+            let _ = self.0.store.put_doc("session_routing_mode", &child.id, m);
         }
         if !copied.is_empty() {
             let cloned_msgs: Vec<ChatMessage> = copied
@@ -1787,6 +1843,7 @@ impl Engine {
         }
         let _ = self.0.store.delete_doc("session_profile", id);
         let _ = self.0.store.delete_doc("session_mode", id);
+        let _ = self.0.store.delete_doc("session_routing_mode", id);
         let _ = self.0.store.delete_doc("session_topic_suggestion", id);
         self.tasks_forget_session(id);
         self.0.store.delete_session(id)?;
@@ -2396,9 +2453,11 @@ impl Engine {
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
         let (profile, route_plan) = match (&chosen, &routed) {
-            (Some(id), _) => self.profile_routed(id).map_err(|e| gone("il profilo", e))?,
-            (None, Some((p, _))) => self.profile_routed(&p.id).map_err(|e| gone("il profilo", e))?,
-            (None, None) => self.profile_routed(&agent.inference_profile).map_err(|e| gone("il profilo", e))?,
+            (Some(id), _) => self.profile_routed_for_session(id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
+            (None, Some((p, _))) => self.profile_routed_for_session(&p.id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
+            (None, None) => {
+                self.profile_routed_for_session(&agent.inference_profile, Some(session_id)).map_err(|e| gone("il profilo", e))?
+            }
         };
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {

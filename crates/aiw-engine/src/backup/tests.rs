@@ -41,6 +41,7 @@ fn populate(dirs: &DataDirs, marker: &str) {
         channel: None,
         profile: None,
         mode: None,
+        routing_mode: None,
     })
     .unwrap();
     drop(s);

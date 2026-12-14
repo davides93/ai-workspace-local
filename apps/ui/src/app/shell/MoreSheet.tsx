@@ -1,6 +1,16 @@
 import { useState } from "react";
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
+import {
+  isRemoteOpenAiConfigured,
+  isRoutingModeBlocked,
+  parseRoutingMode,
+  ROUTING_MODES,
+  routingModeHint,
+  routingModeLabel,
+  workspaceRoutingCeiling,
+} from "../../shared/lib/routing";
+import type { RoutingMode } from "../../shared/api/types";
 import { Icon, Segmented, Sheet } from "../../shared/ui";
 import { Link } from "../router";
 import { hasNavigation, navGroups, routeLabel } from "../navigation";
@@ -12,6 +22,8 @@ import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
 import { LanguageSelect } from "../LanguageSelect";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { PrivacyPanel } from "../../features/settings/components/PrivacyPanel";
+import { useConfig, useSetConfig } from "../../features/settings/api";
+import { useRuntimes } from "../../features/runtimes/api";
 import { DeviceChip } from "./DeviceChip";
 import { KillSwitch } from "./KillSwitch";
 import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
@@ -34,6 +46,17 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
   // Talking to another computer (the phone paired with the desktop): it may ask to look at the agent's browser.
   const remote = useSystem().data?.mode === "daemon";
   const simple = mode === "simple";
+  const cfg = useConfig();
+  const setConfig = useSetConfig();
+  const runtimes = useRuntimes();
+  const routingMode = parseRoutingMode(cfg.data?.effective["routing.mode"]);
+  const routingCeiling = workspaceRoutingCeiling(cfg.data);
+  const routingRestricted = routingCeiling !== null && routingCeiling !== "hybrid_auto";
+  const remoteConfigured = isRemoteOpenAiConfigured(runtimes.data);
+  const setRoutingMode = (next: RoutingMode) => {
+    if (isRoutingModeBlocked(next, routingCeiling) || next === routingMode) return;
+    setConfig.mutate({ layer: "global", key: "routing.mode", value: next, title: t("shell.routing_label") });
+  };
   return (
     <>
     <Sheet title={sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
@@ -84,6 +107,34 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
         ))}
         {simple && <ProactiveControls />}
         {!simple && <PrivacyPanel />}
+        <div className="stack stack-sm" data-testid="more-routing-section">
+          <span className="eyebrow">{t("shell.routing_label")}</span>
+          <Segmented
+            className="seg-wrap"
+            label={t("shell.routing_label")}
+            value={routingMode}
+            onChange={setRoutingMode}
+            options={ROUTING_MODES.map((m) => ({
+              id: m,
+              label: routingModeLabel(m),
+              title: routingModeHint(m),
+              disabled: setConfig.isPending || isRoutingModeBlocked(m, routingCeiling),
+            }))}
+          />
+          <span className="muted text-sm">{routingModeHint(routingMode)}</span>
+          {routingRestricted && (
+            <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
+              <Icon name="lock" size={15} />
+              <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(routingCeiling) })}</span>
+            </div>
+          )}
+          {runtimes.data && !remoteConfigured && (
+            <div className="ws-note" role="status" data-testid="more-routing-remote-notice">
+              <Icon name="cloud" size={15} />
+              <span>{t("shell.routing_remote_unconfigured")}</span>
+            </div>
+          )}
+        </div>
         {!simple && (
           <div className="stack stack-sm">
             <span className="eyebrow">{t("shell.modalita_dell_interfaccia")}</span>

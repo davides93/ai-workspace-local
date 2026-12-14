@@ -2,6 +2,7 @@ import { memo, type ReactNode } from "react";
 import { Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
+import { CloudEscalationCard } from "../../approvals/components/CloudEscalationCard";
 import { QuestionCard } from "../../ask/QuestionCard";
 import { SecretPrompt } from "../../ask/SecretPrompt";
 import { A2uiSurface, type A2uiAction } from "../a2ui";
@@ -97,10 +98,11 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       // The surface itself is shown; keep the card only when the call did not produce one.
       if (it.name === "render_ui" && it.status === "done") return null;
       return <div className="ws-msg ws-assistant"><ToolCard tool={it} /></div>;
-    case "approval":
+    case "approval": {
+      const Card = it.req.tool === "cloud_escalation" ? CloudEscalationCard : ApprovalCard;
       return (
         <div className="ws-msg ws-assistant">
-          <ApprovalCard
+          <Card
             request={it.req}
             resolved={it.resolved}
             allowRemember
@@ -110,6 +112,7 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
           />
         </div>
       );
+    }
     case "question":
       return <div className="ws-msg ws-assistant"><QuestionCard it={it} /></div>;
     case "secret":
@@ -124,6 +127,19 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       return <div className="ws-msg ws-assistant"><span className="ws-modelchip" title={it.title}><Icon name="chip" size={12} /> {it.label}</span></div>;
     case "route":
       return <RouteRow it={it} />;
+    case "cloud_notice": {
+      const target = it.model
+        ? t("chat.cloud_escalated_with_model", { provider: it.provider, model: it.model })
+        : t("chat.cloud_escalated", { provider: it.provider });
+      return (
+        <div className="ws-msg ws-assistant">
+          <div className="ws-cloud-notice" role="status" data-testid="cloud-escalation-notice">
+            <Icon name="cloud" size={14} />
+            <span>{it.reason ? `${target} · ${it.reason}` : target}</span>
+          </div>
+        </div>
+      );
+    }
     case "note":
       return <div className="ws-msg ws-assistant"><div className="ws-loopnote"><Icon name="refresh" size={14} /> {it.text}</div></div>;
     case "warning":

@@ -259,6 +259,7 @@ fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         channel: None,
         profile: None,
         mode: None,
+        routing_mode: None,
     })
 }
 
@@ -1255,6 +1256,7 @@ mod tests {
             channel: None,
             profile: None,
             mode: None,
+            routing_mode: None,
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {

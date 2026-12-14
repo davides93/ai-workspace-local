@@ -1055,6 +1055,14 @@ impl crate::Engine {
         self.0.config.get_str("routing.mode").as_deref().map(RoutingMode::parse).unwrap_or_default()
     }
 
+    /// Effective hybrid routing policy for a session. A per-chat override can only tighten the
+    /// effective mode (global, then workspace): it never loosens `local_only`.
+    pub fn routing_mode_for_session(&self, session_id: Option<&str>) -> RoutingMode {
+        let effective = self.routing_mode();
+        let session = session_id.and_then(|id| self.session_routing_mode(id)).and_then(|s| RoutingMode::parse_strict(&s));
+        session.map(|s| s.min(effective)).unwrap_or(effective)
+    }
+
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
@@ -1100,7 +1108,7 @@ impl crate::Engine {
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
-        let allow_remote = allow_remote && self.allow_cloud_models();
+        let allow_remote = allow_remote && self.allow_cloud_models() && self.routing_mode().allows_remote();
         rank(&RouteInput {
             model: spec,
             want_context: want,
@@ -1148,8 +1156,18 @@ impl crate::Engine {
 
     /// Resolves a profile whose runtime is `auto`, or builds a fallback plan when an explicit
     /// profile links to a `fallback_profile_id`. Other profiles come back as they are, with no plan.
-    pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
-        let allow_cloud = self.routing_mode().allows_remote() && self.allow_cloud_models();
+    pub(crate) fn resolve_runtime(&self, p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        self.resolve_runtime_with_mode(p, self.routing_mode())
+    }
+
+    /// Resolves a profile whose runtime is `auto`, using an explicit effective [`RoutingMode`]
+    /// (a per-session override already clamped so it cannot loosen `local_only`).
+    pub(crate) fn resolve_runtime_with_mode(
+        &self,
+        mut p: InferenceProfile,
+        mode: RoutingMode,
+    ) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        let allow_cloud = mode.allows_remote() && self.allow_cloud_models();
         let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
             if !allow_cloud && self.is_remote_runtime(&p.runtime_id) {
@@ -1177,8 +1195,8 @@ impl crate::Engine {
             )));
         }
         let task = crate::adviser::parse_auto_profile(&p.id);
-        let mode = self.routing_mode();
-        let allow_remote = if task.is_some() { mode.allows_remote() } else { p.params.allow_remote || mode.allows_remote() };
+        // `local_only` wins over a profile flag: a chat cannot be sent off the device until the mode allows it.
+        let allow_remote = mode.allows_remote();
         p.params.allow_remote = allow_remote;
         let spec = self.model_spec(&p.model);
         let decision = self.route_spec(&spec, p.params.context, allow_remote, task);
@@ -1463,15 +1481,22 @@ impl crate::Engine {
                 );
             })
         };
-        let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode().requires_confirmation() {
+        let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode_for_session(session_id.as_deref()).requires_confirmation() {
             let engine = engine.clone();
             let rid = run_id.to_string();
             Some(Box::new(move |step: &RouteStep, reason: &str| {
                 let (engine, rid, session_id) = (engine.clone(), rid.clone(), session_id.clone());
                 let (step, reason) = (step.clone(), reason.to_string());
                 Box::pin(async move {
+                    // A background run cannot confirm, and a remembered "allow for this chat"
+                    // must not skip that refusal.
                     if deny_approvals {
                         return Err(Error::Denied("conferma per l'escalation verso il cloud non disponibile in questo run".into()));
+                    }
+                    if let Some(sid) = session_id.as_deref() {
+                        if engine.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
+                            return Ok(());
+                        }
                     }
                     let req = ApprovalRequest {
                         id: new_id("apr"),

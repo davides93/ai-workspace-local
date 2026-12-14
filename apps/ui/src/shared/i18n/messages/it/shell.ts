@@ -75,4 +75,13 @@ export const shellIt = {
   "shell.avanzate": "Avanzate",
   "shell.avanzate_sviluppatore_hint": "Mostra tutte le sezioni tecniche (agenti, runtime, sicurezza e impostazioni).",
   "shell.passa_a_sviluppatore": "Passa alla modalità Sviluppatore",
+  "shell.routing_label": "Routing ibrido",
+  "shell.routing_local_only": "Solo locale",
+  "shell.routing_hybrid_ask": "Chiedi prima del cloud",
+  "shell.routing_hybrid_auto": "Ibrido automatico",
+  "shell.routing_hint_local_only": "Usa solo modelli sul dispositivo; nessun dato viene inviato al cloud.",
+  "shell.routing_hint_hybrid_ask": "Prova prima in locale e chiede la tua conferma prima di inviare al cloud.",
+  "shell.routing_hint_hybrid_auto": "Prova prima in locale e scala automaticamente al cloud quando il locale non basta.",
+  "shell.routing_workspace_restricted": "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
+  "shell.routing_remote_unconfigured": "Nessun endpoint cloud (remote-openai) è configurato: l'escalation verso il cloud non è disponibile finché non lo imposti.",
 } as const;

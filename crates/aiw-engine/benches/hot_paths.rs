@@ -214,6 +214,7 @@ fn session(i: usize) -> Session {
         channel: None,
         profile: None,
         mode: None,
+        routing_mode: None,
     }
 }
 

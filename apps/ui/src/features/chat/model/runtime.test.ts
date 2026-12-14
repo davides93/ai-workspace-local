@@ -34,4 +34,44 @@ describe("aiw.runtime", () => {
   it("an event without details still gives a row", () => {
     expect(reduceRuntime([], {})).toHaveLength(1);
   });
+
+  it("a direct cloud escalation emits a Simple-visible cloud_notice plus the Developer route row", () => {
+    const items = reduceRuntime([], {
+      requested: "auto",
+      runtime: "remote-openai",
+      name: "OpenAI Remote",
+      model: "gpt-4o",
+      remote: true,
+      escalated: true,
+      escalation_reason: "Local model does not support vision",
+      fallback: null,
+    });
+    expect(items.map((i) => i.kind)).toEqual(["cloud_notice", "route"]);
+    expect(items[0]).toMatchObject({
+      kind: "cloud_notice",
+      provider: "OpenAI Remote",
+      model: "gpt-4o",
+      reason: "Local model does not support vision",
+    });
+  });
+
+  it("a fallback cloud escalation emits a cloud_notice with escalation_reason and does not duplicate a plain note", () => {
+    const items = reduceRuntime(reduceRuntime([], first), {
+      requested: "auto",
+      runtime: "remote-openai",
+      name: "OpenAI Remote",
+      model: "gpt-4o-agent",
+      remote: true,
+      escalated: true,
+      escalation_reason: "Context length exceeded on local model",
+      fallback: { from: "llama-server", note: "llama-server overflow" },
+    });
+    expect(items.map((i) => i.kind)).toEqual(["route", "cloud_notice", "route"]);
+    expect(items[1]).toMatchObject({
+      kind: "cloud_notice",
+      provider: "OpenAI Remote",
+      model: "gpt-4o-agent",
+      reason: "Context length exceeded on local model",
+    });
+  });
 });

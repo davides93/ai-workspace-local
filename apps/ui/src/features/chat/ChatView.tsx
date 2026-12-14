@@ -26,6 +26,7 @@ import { RememberCard } from "../learning/components/RememberCard";
 import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useTeams } from "../teams/api";
 import { teamAsAgent, teamIdOf } from "../teams/model/teams";
+import { effectiveRoutingMode, parseRoutingMode, workspaceRoutingCeiling } from "../../shared/lib/routing";
 import { useConfig } from "../settings/api";
 import { isLocalOnly } from "../settings/model/privacy";
 import { useRuntimes } from "../runtimes/api";
@@ -35,7 +36,7 @@ import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
 import {
   useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
-  usePinSession, useSessions, useSetSessionMode, useSetSessionProfile,
+  usePinSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
 } from "./api";
 import { toUploads } from "./model/pending";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
@@ -107,6 +108,7 @@ export function ChatView() {
   const createSession = useCreateSession();
   const setSessionProfile = useSetSessionProfile();
   const setSessionMode = useSetSessionMode();
+  const setSessionRoutingMode = useSetSessionRoutingMode();
   const pinSession = usePinSession();
   const archiveSession = useArchiveSession();
   const branchSession = useBranchSession();
@@ -420,6 +422,9 @@ export function ChatView() {
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
   const routing: "local" | "cloud" | undefined = profile ? (activeRuntime?.kind === "remote" ? "cloud" : "local") : undefined;
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
+  const workspaceRoutingDefault = parseRoutingMode(config.data?.effective["routing.mode"]);
+  const routingCeiling = workspaceRoutingCeiling(config.data) ?? (workspaceRoutingDefault === "hybrid_auto" ? null : workspaceRoutingDefault);
+  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
   const inspector = !simple ? (
     <InspectorBody
       runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
@@ -436,7 +441,10 @@ export function ChatView() {
 
       <section className="ws-main" aria-label={tr("chat.workspace")}>
         <ChatHeader
-          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined} routing={routing} running={conv.running} simple={simple}
+          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
+          routing={routing}
+          routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
+          running={conv.running} simple={simple}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={browser ? { open: browserShown, onToggle: toggleBrowser, status: shortStatus(browser), attention: browser.handover !== null && !browserShown, overlay: mode !== "inline" } : undefined}
@@ -548,6 +556,12 @@ export function ChatView() {
           thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
           chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
           chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
+          routing={{
+            override: active?.routing_mode,
+            workspaceDefault: workspaceRoutingDefault,
+            ceiling: routingCeiling,
+            onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
+          }}
           onDeleted={onDeleted} onClose={() => setShowOptions(false)}
         />
       )}

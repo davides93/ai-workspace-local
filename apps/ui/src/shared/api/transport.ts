@@ -3,7 +3,7 @@ import { isUiMode } from "../lib/uiMode";
 import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
   AgEvent, AgentProfile, BrowserViewRequests, BrowserViewStatus, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
+  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
@@ -138,6 +138,8 @@ export interface Transport {
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
   /** Overrides the approval mode of a conversation; `null` goes back to the agent's own mode. */
   setSessionMode(id: string, mode: PolicyMode | null): Promise<Session>;
+  /** Sets or clears the hybrid routing override; `null` inherits the effective mode. A chat can only tighten it. */
+  setSessionRoutingMode(id: string, mode: RoutingMode | null): Promise<Session>;
   patchSession(id: string, patch: SessionPatchInput): Promise<Session>;
   branchSession(id: string, input?: BranchSessionInput): Promise<Session>;
   deleteSession(id: string): Promise<void>;

@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Button, Icon, IconButton, Select, Sheet } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, PolicyMode, Session, ThinkingMode } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
 import { PrivacyPanel } from "../../settings/components/PrivacyPanel";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
@@ -15,11 +16,10 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
 
 /**
  * Simple interface: everything about how this conversation works, in one place behind the header options pill:
- * the model, editable approval mode, reasoning, voice conversation, privacy controls, and active-thread
- * rename and delete actions.
+ * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, onDeleted, onClose,
+  session, profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
@@ -36,6 +36,13 @@ export function ConversationOptions({
   /** Approval mode override for this conversation (absent: the agent's own). */
   chosenMode?: PolicyMode;
   onChooseMode?: (mode: PolicyMode | null) => void;
+  /** Per-conversation hybrid routing override. Looser than the effective mode is disabled. */
+  routing?: {
+    override?: RoutingMode;
+    workspaceDefault: RoutingMode;
+    ceiling: RoutingMode | null;
+    onChange: (mode: RoutingMode | null) => void;
+  };
   onDeleted?: (id: string) => void;
   onClose: () => void;
 }) {
@@ -47,6 +54,7 @@ export function ConversationOptions({
   const [title, setTitle] = useState(session?.title ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const routingRestricted = routing?.ceiling !== null && routing?.ceiling !== undefined && routing.ceiling !== "hybrid_auto";
 
   const startRename = () => {
     if (!session) return;
@@ -119,6 +127,34 @@ export function ConversationOptions({
                 </>
               )}
               <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
+            </div>
+          )}
+          {routing && (
+            <div className="stack stack-sm" data-testid="conv-routing-section">
+              <label className="eyebrow" htmlFor="ws-opt-routing">{t("chat.opz_routing")}</label>
+              <Select
+                id="ws-opt-routing"
+                value={routing.override ?? ""}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "") routing.onChange(null);
+                  else if (isRoutingMode(v)) routing.onChange(v);
+                }}
+              >
+                <option value="">{t("chat.opz_routing_inherit", { mode: routingModeLabel(routing.workspaceDefault) })}</option>
+                {ROUTING_MODES.map((m) => (
+                  <option key={m} value={m} disabled={isRoutingModeBlocked(m, routing.ceiling)}>
+                    {routingModeLabel(m)}
+                  </option>
+                ))}
+              </Select>
+              <span className="muted text-sm">{routingModeHint(routing.override ?? routing.workspaceDefault)}</span>
+              {routingRestricted && routing.ceiling && (
+                <div className="ws-note ws-note-warn" role="status">
+                  <Icon name="lock" size={15} />
+                  <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(routing.ceiling) })}</span>
+                </div>
+              )}
             </div>
           )}
           <div className="stack stack-sm">

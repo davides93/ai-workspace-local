@@ -11,7 +11,7 @@ use std::sync::{Arc, RwLock};
 
 /// How automatic routing treats remote/cloud endpoints (`routing.mode`).
 /// Ordered from strictest (`LocalOnly`) to loosest (`HybridAuto`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum RoutingMode {
     #[default]
     LocalOnly,
@@ -21,10 +21,15 @@ pub enum RoutingMode {
 
 impl RoutingMode {
     pub fn parse(s: &str) -> Self {
+        Self::parse_strict(s).unwrap_or_default()
+    }
+
+    pub fn parse_strict(s: &str) -> Option<Self> {
         match s {
-            "hybrid_ask" => Self::HybridAsk,
-            "hybrid_auto" => Self::HybridAuto,
-            _ => Self::LocalOnly,
+            "local_only" => Some(Self::LocalOnly),
+            "hybrid_ask" => Some(Self::HybridAsk),
+            "hybrid_auto" => Some(Self::HybridAuto),
+            _ => None,
         }
     }
 
@@ -751,6 +756,12 @@ impl LayeredConfig {
     pub fn ignored_workspace_keys(&self) -> Vec<String> {
         let ws = self.workspace.read().unwrap().clone();
         ws.iter().filter(|(k, v)| self.workspace_value(k, Some(v)).is_none()).map(|(k, _)| k.clone()).collect()
+    }
+
+    /// Strictest `routing.mode` set by the workspace layer (`.aiw/config.json`), if any.
+    /// Session-level overrides can never loosen past this ceiling.
+    pub fn workspace_routing_ceiling(&self) -> Option<RoutingMode> {
+        self.workspace.read().unwrap().get("routing.mode").and_then(|v| v.as_str()).and_then(RoutingMode::parse_strict)
     }
 
     pub fn get_str(&self, key: &str) -> Option<String> {

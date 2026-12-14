@@ -899,6 +899,8 @@ struct SessionPatch {
     profile: Option<String>,
     /// Approval mode of this conversation: `plan` | `ask` | `auto-edit` | `auto` | `yolo`, or an empty string to go back to the agent's own.
     mode: Option<String>,
+    /// Hybrid routing override: `local_only` | `hybrid_ask` | `hybrid_auto`, or an empty string to inherit the effective mode.
+    routing_mode: Option<String>,
     pinned: Option<bool>,
     archived: Option<bool>,
     topic: Option<String>,
@@ -908,6 +910,7 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     if b.title.is_none()
         && b.profile.is_none()
         && b.mode.is_none()
+        && b.routing_mode.is_none()
         && b.pinned.is_none()
         && b.archived.is_none()
         && b.topic.is_none()
@@ -924,6 +927,9 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     }
     if let Some(m) = &b.mode {
         out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
+    }
+    if let Some(m) = &b.routing_mode {
+        out = Some(s.engine.set_session_routing_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
     }
     if let Some(pinned) = b.pinned {
         out = Some(s.engine.set_session_pinned(&id, pinned)?);

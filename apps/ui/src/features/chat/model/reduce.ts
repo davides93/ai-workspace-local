@@ -111,6 +111,9 @@ interface RuntimeEvent {
   name?: string;
   model?: string;
   context?: number;
+  remote?: boolean;
+  escalated?: boolean;
+  escalation_reason?: string | null;
   reason?: string;
   alternatives?: { name?: string; runtime?: string; reason?: string }[];
   excluded?: { name?: string; runtime?: string; reason?: string }[];
@@ -119,15 +122,36 @@ interface RuntimeEvent {
 
 /**
  * The runtime router (`aiw.runtime`): the first event says what it chose and why (a Developer-mode row); a
- * later one says that it moved on to another runtime, and that is a note for everybody.
+ * later one says that it moved on to another runtime, and that is a note for everybody. Whenever the router
+ * escalates to a cloud model (`escalated: true`), a compact cloud notice is shown in Simple mode too.
  */
 export function reduceRuntime(items: Item[], value: unknown): Item[] {
   const v = (value ?? {}) as RuntimeEvent;
   const name = v.name ?? v.runtime ?? "runtime";
-  if (v.fallback?.note) {
-    return [...items, { kind: "note", id: `rt-${items.length}`, text: `${v.fallback.note}.` }, { kind: "route", id: `rr-${items.length}`, label: t("chat.runtime", { name }), lines: routeLines(v) }];
+  const routeRow: Item = {
+    kind: "route",
+    id: `rr-${items.length}`,
+    label: t(v.fallback?.note ? "chat.runtime" : "chat.runtime_automatico", { name }),
+    lines: routeLines(v),
+  };
+  if (v.escalated) {
+    const reason = (typeof v.escalation_reason === "string" && v.escalation_reason.trim())
+      || (typeof v.fallback?.note === "string" && v.fallback.note.trim())
+      || (typeof v.reason === "string" && v.reason.trim())
+      || undefined;
+    const notice: Item = {
+      kind: "cloud_notice",
+      id: `cn-${items.length}`,
+      provider: name,
+      model: v.model || undefined,
+      reason,
+    };
+    return [...items, notice, routeRow];
   }
-  return [...items, { kind: "route", id: `rr-${items.length}`, label: t("chat.runtime_automatico", { name }), lines: routeLines(v) }];
+  if (v.fallback?.note) {
+    return [...items, { kind: "note", id: `rt-${items.length}`, text: `${v.fallback.note}.` }, routeRow];
+  }
+  return [...items, routeRow];
 }
 
 function routeLines(v: RuntimeEvent): string[] {

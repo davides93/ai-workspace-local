@@ -40,6 +40,8 @@ export type Item =
   | { kind: "model"; id: string; label: string; title: string }
   /** The runtime the router chose for a run on `auto` (`aiw.runtime`): shown in Developer mode only. */
   | { kind: "route"; id: string; label: string; lines: string[] }
+  /** Visible in Simple and Developer modes whenever `aiw.runtime` emits `escalated: true`. */
+  | { kind: "cloud_notice"; id: string; provider: string; model?: string; reason?: string }
   | { kind: "surface"; id: string; surface: SurfaceState }
   | { kind: "action"; id: string; name: string; context: Record<string, unknown> }
   | { kind: "error"; id: string; message: string; code?: string; /** Rebuilt from the stored history (not announced as a live alert). */ stored?: boolean };
