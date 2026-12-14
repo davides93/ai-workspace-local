@@ -1,7 +1,7 @@
 {
-  "_comment": "Reference build of 2026-11-13: dist 1940196 B on disk / 531126 B gzip, dist-mockup 1982603 B / 720174 B. Dist total raised to 2260000 on 2026-12-02 (chat model switch + simple-mode options sheet). Budgets = reference + about 15 %, rounded up to 10 kB. Raise a number in the same commit that needs it and say why.",
+  "_comment": "Reference build of 2026-11-13: dist 1940196 B on disk / 531126 B gzip, dist-mockup 1982603 B / 720174 B. Dist total raised to 2260000 on 2026-12-02 (chat model switch + simple-mode options sheet). Raised dist total to 2310000 and dist-mockup total to 2360000 on 2026-12-13 (proactive Simple UI + privacy routing badges from main combined with thread metadata, branching, FTS5 search, and topic routing). Budgets = reference + about 15 %, rounded up to 10 kB. Raise a number in the same commit that needs it and say why.",
   "builds": {
-    "dist": { "total": 2260000, "gzip": 620000 },
-    "dist-mockup": { "total": 2330000, "gzip": 830000 }
+    "dist": { "total": 2310000, "gzip": 620000 },
+    "dist-mockup": { "total": 2360000, "gzip": 830000 }
   }
 }

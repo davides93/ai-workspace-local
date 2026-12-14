@@ -104,3 +104,67 @@ async fn the_gateway_accepts_an_auto_model_name() {
     let (_backend, model) = e.gateway_backend("auto:chat").await.unwrap();
     assert_eq!(model, "qwen3-4b-q4_k_m");
 }
+
+#[tokio::test]
+async fn engine_route_refreshes_live_available_memory_without_restart_and_preserves_synthetic_device() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    // Synthetic DeviceProfile injected via EngineOptions::device must remain deterministic.
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let mut synthetic = aiw_hw::probe();
+    synthetic.memory_mb = 16 * 1024;
+    synthetic.available_memory_mb = 1234;
+    let opts = EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        device: Some(synthetic.clone()),
+        offline: true,
+        ..Default::default()
+    };
+    let e_syn = Engine::new(opts).await.unwrap();
+    assert_eq!(e_syn.device().available_memory_mb, 1234);
+
+    // Live memory probe: Engine::route picks up updated free RAM after TTL without restarting Engine.
+    let (e, _d, _w) = engine(vec![]).await;
+    *e.0.models.write().unwrap() = vec![gguf("qwen3-8b-q4_k_m", "Qwen3-8B-Q4_K_M.gguf", 5.0, &["chat", "tools"])];
+    let free_mb = Arc::new(AtomicU64::new(16 * 1024));
+    let free_clone = free_mb.clone();
+    e.set_live_memory_probe(Arc::new(move || free_clone.load(Ordering::SeqCst)), Duration::ZERO);
+
+    let ok = e.route("qwen3-8b-q4_k_m", Some(8192), false);
+    assert!(!ok.candidates.is_empty(), "should route with 16 GB free: {ok:?}");
+
+    // System free RAM drops to 2 GB: Engine::route immediately sees the drop without restart.
+    free_mb.store(2 * 1024, Ordering::SeqCst);
+    assert_eq!(e.device().available_memory_mb, 2 * 1024);
+    let low = e.route("qwen3-8b-q4_k_m", Some(8192), false);
+    assert!(low.candidates.is_empty(), "5 GB model must not route with only 2 GB free: {low:?}");
+
+    // set_device disables live probing so synthetic overrides stay deterministic.
+    let mut fixed = e.device();
+    fixed.available_memory_mb = 32 * 1024;
+    e.set_device(fixed);
+    free_mb.store(512, Ordering::SeqCst);
+    assert_eq!(e.device().available_memory_mb, 32 * 1024);
+}
+
+#[tokio::test]
+async fn profile_routed_steps_down_to_next_fitting_installed_model_before_conflict() {
+    let (e, _d, _w) = engine(vec![]).await;
+    e.delete_profile("default").unwrap();
+    *e.0.models.write().unwrap() = vec![
+        gguf("qwen3-8b-q4_k_m", "Qwen3-8B-Q4_K_M.gguf", 5.0, &["chat", "tools", "reasoning"]),
+        gguf("qwen3-4b-q4_k_m", "Qwen3-4B-Q4_K_M.gguf", 2.5, &["chat", "tools", "reasoning"]),
+    ];
+    // Top choice is qwen3-8b-q4_k_m.
+    assert_eq!(e.profile_routed("auto:agent").unwrap().0.model, "qwen3-8b-q4_k_m");
+
+    // Simulate the top candidate failing on llama-embedded so router::rank excludes it.
+    e.0.route_failures.record("llama-embedded", "qwen3-8b-q4_k_m", router::FailureKind::Format, None, "unsupported model");
+
+    // Engine::profile_routed must step down to the next fitting installed model instead of Error::Conflict.
+    let (picked, plan) = e.profile_routed("auto:agent").unwrap();
+    assert_eq!(picked.model, "qwen3-4b-q4_k_m");
+    assert!(plan.is_some());
+}
