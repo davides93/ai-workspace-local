@@ -1083,6 +1083,55 @@ pub struct Session {
     pub profile: Option<String>,
 }
 
+/// Request to route a user message from the single-stream inbox (`POST /api/sessions/route`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RouteMessageRequest {
+    pub input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingMode>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentUpload>,
+    #[serde(default)]
+    pub force_new: bool,
+}
+
+/// Result of routing a message to an existing or newly created thread (`POST /api/sessions/route`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteMessageResult {
+    pub session: Session,
+    pub run_id: String,
+    pub created: bool,
+    pub switched: bool,
+    /// `matched_topic` | `new_topic` | `parallel_busy` | `first_thread` | `current_empty` | `forced_new`
+    pub reason: String,
+    pub score: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_id: Option<String>,
+}
+
+/// Request to split a routed turn out into its own new thread (`POST /api/sessions/{id}/split`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SplitSessionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+}
+
+/// Result of splitting a turn into a new thread (`POST /api/sessions/{id}/split`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SplitSessionResult {
+    pub session: Session,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+}
+
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the
 /// chat can show it again after a reload. `data` is base64 without the `data:` prefix.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -11,6 +11,8 @@
 //! 4. `4b70465`: memories (+ FTS5 and triggers), proposals.
 //! 5. `ca52bad`: kb_collections, kb_documents, kb_chunks (+ FTS5 and triggers).
 //! 6. `d78681a`: api_tokens.
+//! 7. Thread metadata (`kind`, `parent_id`, `fork_message_id`, `topic`, pin, archive) and `messages_fts`.
+//! 8. Rolling thread summary and a cached local embedding for single-stream routing.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -175,7 +177,13 @@ CREATE TRIGGER messages_au AFTER UPDATE OF json ON messages BEGIN
 END;
 ";
 
-const STAGES: [&str; 7] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7];
+const STAGE_8: &str = "
+ALTER TABLE sessions ADD COLUMN summary TEXT;
+ALTER TABLE sessions ADD COLUMN embedding BLOB;
+ALTER TABLE sessions ADD COLUMN embedding_model TEXT;
+";
+
+const STAGES: [&str; 8] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -212,6 +220,7 @@ fn data_for(stage: usize) -> &'static str {
         6 => {
             "INSERT INTO api_tokens (id, name, kind, salt, hash, prefix, scopes, created_at) VALUES ('tok_1', 'Telefono', 'device', 's', 'h', 'aiw_ab', '[\"device\"]', '2026-11-12T10:00:00Z');"
         }
+        8 => "UPDATE sessions SET summary = 'Riassunto del contratto di affitto' WHERE id = 'ses_1';",
         _ => "",
     }
 }
@@ -337,6 +346,9 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             }
             if stage >= 6 {
                 assert_eq!(s.token_list().unwrap()[0].name, "Telefono", "{ctx}");
+            }
+            if stage >= 8 {
+                assert_eq!(s.session_summary("ses_1").unwrap().as_deref(), Some("Riassunto del contratto di affitto"), "{ctx}");
             }
 
             // The tables the stage did not have exist now and work.

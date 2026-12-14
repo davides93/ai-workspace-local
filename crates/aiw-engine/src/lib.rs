@@ -21,6 +21,7 @@ pub mod defaults;
 pub mod diagnostics;
 pub mod eval;
 mod host;
+pub mod inbox_router;
 mod isolation;
 pub mod kb;
 mod learning;
@@ -2543,6 +2544,8 @@ impl Engine {
                     });
                 }
             }
+            // Update rolling summary and cached thread embedding asynchronously without blocking streaming.
+            engine.schedule_session_summary(session.id.clone());
             let out_of_budget = engine
                 .run_events(&rid)
                 .iter()

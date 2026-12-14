@@ -306,8 +306,10 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/policy/analyze", post(analyze_policy_command))
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
+        .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
         .route("/api/sessions/{id}/branch", post(branch_session))
+        .route("/api/sessions/{id}/split", post(split_session))
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
         .route("/api/sessions/{id}/worktree/apply", post(worktree_apply))
         .route("/api/sessions/{id}/messages", get(messages))
@@ -938,6 +940,23 @@ struct BranchSession {
 }
 async fn branch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<BranchSession>) -> ApiResult<Session> {
     ok(s.engine.branch_session(&id, b.fork_message_id.as_deref(), b.title)?)
+}
+async fn route_message(
+    State(s): State<AppState>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<aiw_core::api::RouteMessageRequest>,
+) -> ApiResult<aiw_core::api::RouteMessageResult> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine.route_message(b, Some(origin)).await?)
+}
+async fn split_session(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<aiw_core::api::SplitSessionRequest>>,
+) -> ApiResult<aiw_core::api::SplitSessionResult> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine.split_session(&id, body.map(|b| b.0).unwrap_or_default(), Some(origin)).await?)
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
     ok(s.engine.worktree_status(&id)?)

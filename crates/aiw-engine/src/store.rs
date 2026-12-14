@@ -69,13 +69,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 7] = [
+const MIGRATIONS: [(i64, &str, Step); 8] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -86,6 +86,7 @@ const MIGRATIONS: [(i64, &str, Step); 7] = [
     (5, "basi di conoscenza (con indice FTS5)", |c| kb::migrate(c).map(|_| ())),
     (6, "token di accesso", tokens::migrate),
     (7, "metadati thread (kind, parent, fork, topic, pin, archivio) e indice FTS5 dei messaggi", migrate_v7),
+    (8, "riassunto del thread e embedding locale per il routing della inbox", migrate_v8),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -182,6 +183,24 @@ fn migrate_v7(conn: &Connection) -> Result<()> {
             [],
         )
         .map_err(db)?;
+    }
+    Ok(())
+}
+
+fn migrate_v8(conn: &Connection) -> Result<()> {
+    let existing_cols: std::collections::HashSet<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(sessions)").map_err(db)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)?
+    };
+    for (col, ddl) in [
+        ("summary", "ALTER TABLE sessions ADD COLUMN summary TEXT"),
+        ("embedding", "ALTER TABLE sessions ADD COLUMN embedding BLOB"),
+        ("embedding_model", "ALTER TABLE sessions ADD COLUMN embedding_model TEXT"),
+    ] {
+        if !existing_cols.contains(col) {
+            conn.execute_batch(ddl).map_err(db)?;
+        }
     }
     Ok(())
 }
@@ -640,6 +659,43 @@ impl Store {
         }
         Ok(())
     }
+    /// Rolling one-line summary used by single-stream routing. Not part of the session API payload.
+    pub fn session_summary(&self, id: &str) -> Result<Option<String>> {
+        self.conn.lock().unwrap().query_row("SELECT summary FROM sessions WHERE id=?1", params![id], |r| r.get(0)).map_err(db)
+    }
+    /// Sets or clears `summary` without touching `updated_at`.
+    pub fn set_session_summary(&self, id: &str, summary: Option<&str>) -> Result<()> {
+        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET summary=?2 WHERE id=?1", params![id, summary]).map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+    /// Caches the local embedding of a thread so routing can score it without re-embedding history.
+    pub fn set_session_embedding(&self, id: &str, model: &str, vec: &[f32]) -> Result<()> {
+        let blob = memory::f32_to_blob(vec);
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE sessions SET embedding=?2, embedding_model=?3 WHERE id=?1", params![id, blob, model])
+            .map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+    pub fn session_embeddings(&self, model: &str) -> Result<Vec<(String, Vec<f32>)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, embedding FROM sessions WHERE kind != 'internal' AND archived_at IS NULL AND embedding IS NOT NULL AND embedding_model = ?1",
+            )
+            .map_err(db)?;
+        let rows =
+            st.query_map(params![model], |r| Ok((r.get::<_, String>(0)?, memory::blob_to_f32(&r.get::<_, Vec<u8>>(1)?)))).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
         self.conn
             .lock()
@@ -750,6 +806,28 @@ impl Store {
         c.execute("UPDATE messages SET json=?3 WHERE id=?1 AND session_id=?2", params![m.id, session_id, serde_json::to_string(m)?])
             .map_err(db)?;
         Ok(())
+    }
+    /// Removes a message and every later message in the session (splitting a routed turn into a new thread).
+    pub fn remove_messages_from(&self, session_id: &str, message_id: &str) -> Result<Vec<ChatMessage>> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        let seq: Option<i64> = tx
+            .query_row("SELECT seq FROM messages WHERE session_id=?1 AND id=?2", params![session_id, message_id], |r| r.get(0))
+            .optional()
+            .map_err(db)?;
+        let Some(seq) = seq else {
+            return Ok(Vec::new());
+        };
+        let mut st = tx.prepare("SELECT json FROM messages WHERE session_id=?1 AND seq >= ?2 ORDER BY seq").map_err(db)?;
+        let rows = st.query_map(params![session_id, seq], |r| r.get::<_, String>(0)).map_err(db)?;
+        let mut removed = Vec::new();
+        for raw in rows {
+            removed.push(serde_json::from_str(&raw.map_err(db)?)?);
+        }
+        drop(st);
+        tx.execute("DELETE FROM messages WHERE session_id=?1 AND seq >= ?2", params![session_id, seq]).map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(removed)
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         let c = self.conn.lock().unwrap();

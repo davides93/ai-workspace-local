@@ -847,6 +847,34 @@ export interface Session {
   profile?: string;
 }
 
+export interface RouteMessageRequest {
+  input: string;
+  current_session_id?: string;
+  agent_id?: string;
+  thinking?: ThinkingMode;
+  attachments?: AttachmentUpload[];
+}
+
+export interface RouteMessageResult {
+  session: Session;
+  run_id: string;
+  user_message_id?: string;
+  created: boolean;
+  switched: boolean;
+  score: number;
+  reason: string;
+}
+
+export interface SplitSessionRequest {
+  message_id?: string;
+  input?: string;
+}
+
+export interface SplitSessionResult {
+  session: Session;
+  run_id?: string;
+}
+
 export interface WorktreeInfo {
   path: string;
   root: string;

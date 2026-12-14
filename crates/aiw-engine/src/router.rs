@@ -1124,7 +1124,7 @@ impl crate::Engine {
             runtime_name,
             model: p.model.clone(),
             context: p.params.context.filter(|c| *c > 0).unwrap_or(8192),
-            gpu_layers: p.params.gpu_layers,
+            gpu_layers: None,
             remote,
             fallback_profile,
         }

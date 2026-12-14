@@ -218,9 +218,16 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   const pending = useMemo(() => items.filter((i): i is ApprovalItem => i.kind === "approval" && i.resolved === undefined), [items]);
   const respondingId = respondApproval.isPending ? respondApproval.variables?.request.id ?? null : null;
 
+  /** Attaches to a run already started by `/api/sessions/route` on the currently open session. */
+  const attachRouted = useCallback((rid: string, sid: string, text: string, files: PendingFile[] = [], uploads: AttachmentUpload[] = []) => {
+    const tempId = `u-${Date.now()}`;
+    setItems((prev) => [...prev, { kind: "user", id: tempId, text, ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}) }]);
+    latest.current.attach(rid, sid);
+  }, []);
+
   return {
     items, runId, running: runId !== null, runState, history, pending, respondingId,
     reload: () => setReloadTick((n) => n + 1),
-    send, sendAction, stop, respond,
+    send, attachRouted, sendAction, stop, respond,
   };
 }
