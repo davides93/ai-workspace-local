@@ -48,7 +48,12 @@
 //! checked against the memory that device reported when it was paired (total, not free); a plain
 //! remote server reports nothing, and the check is skipped, with a note.
 
-use aiw_core::api::{DeviceProfile, InferenceProfile, LocalModel, PeerDevice, RouteCandidate, RouteDecision, RouteExclusion, RuntimeInfo};
+use aiw_core::api::{
+    AdviserTask, ApprovalOutcome, ApprovalRequest, DeviceProfile, InferenceProfile, LocalModel, PeerDevice, RouteCandidate, RouteDecision,
+    RouteExclusion, RuntimeInfo,
+};
+use aiw_core::config::RoutingMode;
+use aiw_core::ids::new_id;
 use aiw_core::{Error, Result};
 use aiw_runtimes::ChatBackend;
 use std::collections::HashMap;
@@ -142,9 +147,9 @@ pub enum FailureKind {
     Missing,
     /// The runtime cannot read the model (format, architecture).
     Format,
-    /// The request exceeded the model's context window.
+    /// The request exceeded the runtime/model context window.
     ContextOverflow,
-    /// The model or runtime does not support a required capability (e.g. tools, vision).
+    /// The model or runtime does not support a required capability (vision, tools…).
     UnsupportedCapability,
     /// Anything else (a refused request…): never a reason to change runtime.
     Other,
@@ -169,6 +174,48 @@ impl FailureKind {
         ]) {
             Self::Memory
         } else if has(&[
+            "context length",
+            "context_length",
+            "context_length_exceeded",
+            "context window",
+            "context size",
+            "maximum context",
+            "exceeds the available context",
+            "exceeds context",
+            "too many tokens",
+            "token limit",
+            "n_ctx",
+            "prompt is too long",
+            "prompt too long",
+            "input is too long",
+            "contesto troppo lungo",
+            "prompt troppo lungo",
+            "supera il contesto",
+        ]) {
+            Self::ContextOverflow
+        } else if has(&[
+            "does not support vision",
+            "does not support image",
+            "does not support images",
+            "image input is not supported",
+            "image input not supported",
+            "images are not supported",
+            "vision is not supported",
+            "multimodal is not supported",
+            "mmproj",
+            "does not support tools",
+            "tool use is not supported",
+            "tools are not supported",
+            "function calling is not supported",
+            "does not support function",
+            "unsupported capability",
+            "capability not supported",
+            "non supporta le immagini",
+            "non supporta gli strumenti",
+            "non supporta la visione",
+        ]) {
+            Self::UnsupportedCapability
+        } else if has(&[
             "unknown model architecture",
             "unsupported model",
             "invalid magic",
@@ -177,41 +224,6 @@ impl FailureKind {
             "unsupported format",
         ]) {
             Self::Format
-        } else if has(&[
-            "context length",
-            "context size",
-            "context window",
-            "context_length_exceeded",
-            "maximum context",
-            "prompt is too long",
-            "prompt too long",
-            "prompt troppo lungo",
-            "exceeds the available context",
-            "exceeds context",
-            "too many tokens",
-            "token limit",
-            "n_ctx",
-        ]) {
-            Self::ContextOverflow
-        } else if has(&[
-            "does not support tools",
-            "tools are not supported",
-            "tool use is not supported",
-            "function calling is not supported",
-            "does not support function",
-            "does not support vision",
-            "does not support image",
-            "vision is not supported",
-            "image input is not supported",
-            "image input not supported",
-            "images are not supported",
-            "multimodal is not supported",
-            "unsupported capability",
-            "capability not supported",
-            "non supporta le immagini",
-            "non supporta gli strumenti",
-        ]) {
-            Self::UnsupportedCapability
         } else if has(&[
             "impossibile avviare",
             "no such file",
@@ -231,7 +243,7 @@ impl FailureKind {
         }
     }
 
-    /// Whether the next candidate should be tried after this failure.
+    /// Whether this failure indicates the runtime could not load/start the model (recorded in `FailureMemory`).
     pub fn is_load_error(self) -> bool {
         matches!(self, Self::Start | Self::Health | Self::Memory | Self::Missing | Self::Format)
     }
@@ -239,6 +251,12 @@ impl FailureKind {
     /// Whether this request-level failure can switch to an explicit fallback profile step.
     pub fn allows_profile_fallback(self) -> bool {
         matches!(self, Self::ContextOverflow | Self::UnsupportedCapability)
+    }
+
+    /// Whether the next candidate should be tried after this failure (load errors, context overflow,
+    /// or unsupported capability).
+    pub fn should_fallback(self) -> bool {
+        !matches!(self, Self::Other)
     }
 }
 
@@ -306,6 +324,8 @@ pub struct RouteInput<'a> {
     pub runtimes: &'a [RuntimeInfo],
     pub peers: &'a [RemotePeer],
     pub allow_remote: bool,
+    /// Optional adviser task (`auto:<task>`) used to select task-mapped remote cloud models.
+    pub task: Option<AdviserTask>,
     pub skips: &'a [Skip],
     /// Accelerators the in-process engine was compiled with.
     pub embedded_accelerators: &'a [&'a str],
@@ -645,11 +665,37 @@ fn candidate(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: 
     }
 }
 
+/// Resolves the target cloud model identifier for `remote-openai` from its task-specific mapping,
+/// `default_model`, or probed `loaded_models`. Returns `None` when no valid cloud model identifier
+/// is configured or discovered, so raw local GGUF stems are never forwarded to a remote endpoint.
+pub(crate) fn resolve_remote_openai_model(r: &RuntimeInfo, task: Option<AdviserTask>, spec: &ModelSpec) -> Option<String> {
+    let setting = |key: &str| r.settings.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let task_key = match task {
+        Some(AdviserTask::Chat) => Some("chat_model"),
+        Some(AdviserTask::Agent) => Some("agent_model"),
+        Some(AdviserTask::Reasoning) => Some("reasoning_model"),
+        Some(AdviserTask::Vision) => Some("vision_model"),
+        Some(AdviserTask::Embeddings) | None => None,
+    };
+    if let Some(m) = task_key.and_then(setting) {
+        return Some(m);
+    }
+    if let Some(m) = setting("default_model") {
+        return Some(m);
+    }
+    if !spec.id.is_empty() && !crate::defaults::looks_like_embedding_model(&spec.id) && r.loaded_models.iter().any(|m| m.trim() == spec.id)
+    {
+        return Some(spec.id.clone());
+    }
+    r.loaded_models.iter().map(|m| m.trim()).find(|m| !m.is_empty() && !crate::defaults::looks_like_embedding_model(m)).map(str::to_string)
+}
+
 fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
     let spec = input.model;
     let want = input.want_context;
     let (need, kv, est) = need_mb(spec, want);
     let reason;
+    let mut model = String::new();
     let mut checked = false;
     if r.id == "aiw-peer" {
         let peers: Vec<&RemotePeer> =
@@ -674,6 +720,12 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
                 gb(best)
             ));
         }
+    } else if r.id == "remote-openai" {
+        let Some(cloud_model) = resolve_remote_openai_model(r, input.task, spec) else {
+            return Eval::Out("nessun modello remoto configurato o rilevato sull'endpoint".into());
+        };
+        reason = format!("modello remoto «{cloud_model}»; nessun dato sulla sua memoria: stima non fatta");
+        model = cloud_model;
     } else {
         reason = "server remoto; nessun dato sulla sua memoria: stima non fatta".into();
     }
@@ -681,7 +733,7 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         rank: 0,
         runtime_id: r.id.clone(),
         runtime_name: r.name.clone(),
-        model: String::new(),
+        model,
         accelerator: "remoto".into(),
         offload: "all".into(),
         gpu_layers: None,
@@ -746,8 +798,10 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
 #[derive(Debug, Clone)]
 pub struct RoutePlan {
     pub decision: RouteDecision,
-    /// Up to `1 + MAX_FALLBACKS` steps, in order: runtime, model and context.
+    /// Up to `1 + MAX_FALLBACKS` local steps, plus up to 1 reserved remote escalation step at the end.
     pub steps: Vec<RouteStep>,
+    /// Why the initial route escalated directly to a remote cloud model, when applicable.
+    pub escalation_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -773,26 +827,60 @@ impl RoutePlan {
         extra: Vec<RouteStep>,
         fallback: Option<RouteStep>,
     ) -> Option<Self> {
-        let mut steps: Vec<RouteStep> = decision
+        let mut all_steps: Vec<RouteStep> = decision
             .candidates
             .iter()
-            .map(|c| RouteStep {
-                runtime_id: c.runtime_id.clone(),
-                runtime_name: c.runtime_name.clone(),
-                model: if c.model.is_empty() { model.to_string() } else { c.model.clone() },
-                context: c.context,
-                remote: c.remote,
-                fallback_profile: false,
+            .filter_map(|c| {
+                // Never forward a raw local GGUF stem to a remote OpenAI endpoint.
+                if c.runtime_id == "remote-openai" && c.model.trim().is_empty() {
+                    return None;
+                }
+                Some(RouteStep {
+                    runtime_id: c.runtime_id.clone(),
+                    runtime_name: c.runtime_name.clone(),
+                    model: if c.model.is_empty() { model.to_string() } else { c.model.clone() },
+                    context: c.context,
+                    remote: c.remote,
+                    fallback_profile: false,
+                })
             })
             .collect();
-        steps.extend(extra);
-        steps.truncate(1 + MAX_FALLBACKS);
+        all_steps.extend(extra);
+        let (mut local_steps, mut remote_steps): (Vec<RouteStep>, Vec<RouteStep>) = all_steps.into_iter().partition(|s| !s.remote);
+        let mut steps = if !local_steps.is_empty() {
+            local_steps.truncate(1 + MAX_FALLBACKS);
+            if let Some(remote_escalation) = remote_steps.into_iter().next() {
+                local_steps.push(remote_escalation);
+            }
+            local_steps
+        } else {
+            remote_steps.truncate(1 + MAX_FALLBACKS);
+            remote_steps
+        };
         if let Some(fb) = fallback {
-            if !steps.iter().any(|s| s.runtime_id == fb.runtime_id && s.model == fb.model) {
+            if let Some(existing) = steps.iter_mut().find(|s| s.runtime_id == fb.runtime_id && s.model == fb.model) {
+                existing.fallback_profile = true;
+            } else {
                 steps.push(fb);
             }
         }
-        (!steps.is_empty()).then_some(Self { decision, steps })
+        let escalation_reason = if steps.first().is_some_and(|s| s.remote) {
+            let local_excluded: Vec<String> = decision
+                .excluded
+                .iter()
+                .filter(|e| !matches!(e.runtime_id.as_str(), "remote-openai" | "aiw-peer"))
+                .take(3)
+                .map(|e| format!("{}: {}", e.runtime_name, e.reason))
+                .collect();
+            if local_excluded.is_empty() {
+                None
+            } else {
+                Some(format!("nessun runtime locale utilizzabile ({})", local_excluded.join("; ")))
+            }
+        } else {
+            None
+        };
+        (!steps.is_empty()).then_some(Self { decision, steps, escalation_reason })
     }
 }
 
@@ -804,8 +892,8 @@ pub fn fallback_note(from: &str, kind: FailureKind, to: &str) -> String {
         FailureKind::Memory => "non ha abbastanza memoria",
         FailureKind::Missing => "non è disponibile",
         FailureKind::Format => "non legge questo modello",
-        FailureKind::ContextOverflow => "ha superato la finestra di contesto",
-        FailureKind::UnsupportedCapability => "non supporta questa funzionalità",
+        FailureKind::ContextOverflow => "ha superato il limite di contesto",
+        FailureKind::UnsupportedCapability => "non supporta questa capacità",
         FailureKind::Other => "non ha funzionato",
     };
     format!("{from} {what}: uso {to}")
@@ -832,18 +920,57 @@ impl crate::Engine {
         }
     }
 
+    /// Effective hybrid routing policy for this workspace (`defaults → global → device → workspace`).
+    pub fn routing_mode(&self) -> RoutingMode {
+        self.0.config.get_str("routing.mode").as_deref().map(RoutingMode::parse).unwrap_or_default()
+    }
+
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
-        self.route_spec(&spec, context, allow_remote)
+        self.route_spec(&spec, context, allow_remote, None)
     }
 
-    pub(crate) fn route_spec(&self, spec: &ModelSpec, context: Option<u32>, allow_remote: bool) -> RouteDecision {
+    /// Whether remote cloud runtimes (`kind == "remote"`) are allowed by `privacy.allow_cloud_models`.
+    pub(crate) fn allow_cloud_models(&self) -> bool {
+        self.0.config.get("privacy.allow_cloud_models").and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    /// True when `runtime_id` refers to a runtime whose manifest/info declares `kind == "remote"`.
+    pub(crate) fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+        self.0
+            .runtimes
+            .info(runtime_id)
+            .map(|r| r.kind == "remote")
+            .unwrap_or_else(|_| self.0.runtimes.manifest(runtime_id).map(|m| m.kind == "remote").unwrap_or(false))
+    }
+
+    /// Clear localized error returned when `privacy.allow_cloud_models` blocks a remote runtime.
+    pub(crate) fn cloud_egress_blocked_error(&self, runtime_id: &str) -> Error {
+        if self.0.config.get_str("ui.language").as_deref() == Some("en") {
+            Error::Denied(format!(
+                "Remote cloud models are blocked (Local only is on): runtime \"{runtime_id}\" would send this conversation off your device. Switch to a local model or allow cloud models in Settings → Privacy and control."
+            ))
+        } else {
+            Error::Denied(format!(
+                "I modelli remoti sono bloccati («Solo locale» attivo): il runtime «{runtime_id}» invierebbe la conversazione fuori dal dispositivo. Passa a un modello locale oppure consenti i modelli remoti in Impostazioni → Privacy e controllo."
+            ))
+        }
+    }
+
+    pub(crate) fn route_spec(
+        &self,
+        spec: &ModelSpec,
+        context: Option<u32>,
+        allow_remote: bool,
+        task: Option<AdviserTask>,
+    ) -> RouteDecision {
         let want =
             context.filter(|c| *c > 0).unwrap_or(8192).min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
+        let allow_remote = allow_remote && self.allow_cloud_models();
         rank(&RouteInput {
             model: spec,
             want_context: want,
@@ -851,6 +978,7 @@ impl crate::Engine {
             runtimes: &self.0.runtimes.list(),
             peers: &peers,
             allow_remote,
+            task,
             skips: &skips,
             embedded_accelerators: &compiled,
         })
@@ -890,9 +1018,13 @@ impl crate::Engine {
     /// Resolves a profile whose runtime is `auto`, or builds a fallback plan when an explicit
     /// profile links to a `fallback_profile_id`. Other profiles come back as they are, with no plan.
     pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        let allow_cloud = self.allow_cloud_models();
         let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
-            if let Some(fb) = fallback_step {
+            if !allow_cloud && self.is_remote_runtime(&p.runtime_id) {
+                return Err(self.cloud_egress_blocked_error(&p.runtime_id));
+            }
+            if let Some(fb) = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id))) {
                 let primary = self.route_step_for_profile(&p, false);
                 if primary.runtime_id != fb.runtime_id || primary.model != fb.model {
                     let decision = RouteDecision {
@@ -902,7 +1034,7 @@ impl crate::Engine {
                         excluded: vec![],
                         notes: vec![],
                     };
-                    return Ok((p, Some(RoutePlan { decision, steps: vec![primary, fb] })));
+                    return Ok((p, Some(RoutePlan { decision, steps: vec![primary, fb], escalation_reason: None })));
                 }
             }
             return Ok((p, None));
@@ -913,8 +1045,12 @@ impl crate::Engine {
                 p.name
             )));
         }
+        let task = crate::adviser::parse_auto_profile(&p.id);
+        let mode = self.routing_mode();
+        let allow_remote = if task.is_some() { mode.allows_remote() } else { p.params.allow_remote || mode.allows_remote() };
+        p.params.allow_remote = allow_remote;
         let spec = self.model_spec(&p.model);
-        let decision = self.route_spec(&spec, p.params.context, p.params.allow_remote);
+        let decision = self.route_spec(&spec, p.params.context, allow_remote, task);
         let mut extra = Vec::new();
         // A system model that fails continues on the smallest local model.
         if spec.system_runtime.is_some() {
@@ -930,7 +1066,13 @@ impl crate::Engine {
                 }));
             }
         }
-        let Some(plan) = RoutePlan::from_decision_with_fallback(decision.clone(), &p.model, extra, fallback_step) else {
+        let fallback_step = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id)));
+        let Some(mut plan) = RoutePlan::from_decision_with_fallback(decision.clone(), &p.model, extra, fallback_step) else {
+            if !allow_cloud && p.params.allow_remote {
+                if let Some(blocked) = decision.excluded.iter().find(|e| self.is_remote_runtime(&e.runtime_id)) {
+                    return Err(self.cloud_egress_blocked_error(&blocked.runtime_id));
+                }
+            }
             let why = decision.excluded.iter().take(4).map(|e| format!("{}: {}", e.runtime_name, e.reason)).collect::<Vec<_>>().join("; ");
             return Err(Error::Conflict(format!(
                 "Nessun runtime può eseguire «{}» su questo dispositivo{}",
@@ -938,7 +1080,17 @@ impl crate::Engine {
                 if why.is_empty() { ".".to_string() } else { format!(": {why}.") }
             )));
         };
+        if plan.steps[0].remote && plan.escalation_reason.is_none() {
+            plan.escalation_reason = Some(match task {
+                Some(AdviserTask::Vision) => "nessun modello locale installato supporta le immagini; escalation al modello remoto".into(),
+                Some(t) => format!("nessun modello locale adatto per {} su questo dispositivo; escalation al modello remoto", t.as_str()),
+                None => "nessun runtime locale disponibile; escalation al modello remoto".into(),
+            });
+        }
         let first = &plan.steps[0];
+        if !allow_cloud && (first.remote || self.is_remote_runtime(&first.runtime_id)) {
+            return Err(self.cloud_egress_blocked_error(&first.runtime_id));
+        }
         p.runtime_id = first.runtime_id.clone();
         p.model = first.model.clone();
         p.params.context = Some(first.context);
@@ -957,12 +1109,20 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
         None => (&plan.steps[0], None, None),
     };
     let reason = plan.decision.candidates.iter().find(|c| c.runtime_id == step.runtime_id).map(|c| c.reason.clone()).unwrap_or_default();
+    let escalation_reason = if step.remote {
+        note.map(str::to_string).or_else(|| plan.escalation_reason.clone()).or_else(|| (!reason.is_empty()).then(|| reason.clone()))
+    } else {
+        None
+    };
     json!({
         "requested": "auto",
         "runtime": step.runtime_id,
         "name": step.runtime_name,
         "model": step.model,
         "context": step.context,
+        "remote": step.remote,
+        "escalated": step.remote,
+        "escalation_reason": escalation_reason,
         "reason": reason,
         "alternatives": plan.decision.candidates.iter().filter(|c| c.runtime_id != step.runtime_id)
             .map(|c| json!({"runtime": c.runtime_id, "name": c.runtime_name, "reason": c.reason})).collect::<Vec<_>>(),
@@ -973,6 +1133,7 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
 
 type Starter = Box<dyn Fn(&RouteStep, u32) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> + Send + Sync>;
 type Notifier = Box<dyn Fn(&RouteStep, &str, &str) + Send + Sync>;
+type RemoteConfirmer = Box<dyn Fn(&RouteStep, &str) -> futures::future::BoxFuture<'static, Result<()>> + Send + Sync>;
 
 /// What the start of a plan needs from the outside, so that it can be scripted in tests.
 pub(crate) struct RouteEnv {
@@ -981,6 +1142,8 @@ pub(crate) struct RouteEnv {
     pub memory: Arc<FailureMemory>,
     /// Tells the person (run event): the step now used, who failed, and the note.
     pub notify: Notifier,
+    /// Optional confirmation gate before invoking a remote step (`routing.mode == "hybrid_ask"`).
+    pub confirm_remote: Option<RemoteConfirmer>,
 }
 
 /// Starts the first step of `plan`, from `from` on, that works. A step that fails is remembered (so
@@ -994,6 +1157,15 @@ pub(crate) async fn start_chain(
 ) -> Result<(usize, Arc<dyn ChatBackend>)> {
     let mut last = Error::Runtime("nessun runtime disponibile".into());
     for (i, step) in plan.steps.iter().enumerate().skip(from) {
+        if step.remote {
+            if let Some(confirm) = &env.confirm_remote {
+                let reason = match &failed {
+                    Some((name, kind)) => fallback_note(name, *kind, &step.runtime_name),
+                    None => plan.escalation_reason.clone().unwrap_or_else(|| "escalation al modello remoto".into()),
+                };
+                confirm(step, &reason).await?;
+            }
+        }
         let mut ctx = step.context;
         let mut ctx_retry = false;
         loop {
@@ -1011,7 +1183,9 @@ pub(crate) async fn start_chain(
                     let text = e.to_string();
                     let kind = FailureKind::classify(&text);
                     tracing::warn!("runtime {} non è utilizzabile per {}: {text}", step.runtime_id, step.model);
-                    env.memory.record(&step.runtime_id, &step.model, kind, Some(ctx), &text);
+                    if kind.is_load_error() {
+                        env.memory.record(&step.runtime_id, &step.model, kind, Some(ctx), &text);
+                    }
                     if kind == FailureKind::Memory && !ctx_retry && ctx / 2 >= MIN_CONTEXT {
                         ctx_retry = true;
                         ctx /= 2;
@@ -1032,9 +1206,9 @@ pub(crate) async fn start_chain(
 }
 
 /// The backend of a run whose runtime was chosen by the router: the first candidate that starts,
-/// and, if it fails on the first request with a load error, the next ones (at most [`MAX_FALLBACKS`]
-/// in all, never once the reply has started, and never a remote device unless the profile allows
-/// it: the plan has none then).
+/// and, if it fails on the first request with a load, context-overflow, or unsupported-capability
+/// error, the next ones (up to the remaining steps in the plan, never once the reply has started,
+/// and never a remote device unless hybrid routing / profile policy allows it).
 pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result<Arc<dyn ChatBackend>> {
     let (index, backend) = start_chain(plan, 0, None, &env).await?;
     if index + 1 >= plan.steps.len() {
@@ -1049,13 +1223,23 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
             let (plan, env, cursor) = (plan.clone(), env.clone(), cursor.clone());
             Box::pin(async move {
                 let kind = FailureKind::classify(&attempt.error);
+                if !kind.should_fallback() {
+                    return None;
+                }
                 let current = cursor.load(Ordering::SeqCst);
                 let step = plan.steps.get(current)?;
                 let next_from = if kind.is_load_error() {
                     env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), &attempt.error);
                     current + 1
                 } else if kind.allows_profile_fallback() {
-                    plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.fallback_profile).map(|(i, _)| i)?
+                    plan.steps
+                        .iter()
+                        .enumerate()
+                        .skip(current + 1)
+                        .find(|(_, s)| s.fallback_profile)
+                        .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote))
+                        .map(|(i, _)| i)
+                        .unwrap_or(current + 1)
                 } else {
                     return None;
                 };
@@ -1075,6 +1259,9 @@ impl crate::Engine {
         plan: &RoutePlan,
         params: &aiw_core::api::InferenceParams,
         run_id: &str,
+        session_id: Option<String>,
+        deny_approvals: bool,
+        approval_timeout: Option<Duration>,
     ) -> Result<Arc<dyn ChatBackend>> {
         let adapters = params.adapters.clone();
         let engine = self.clone();
@@ -1083,6 +1270,9 @@ impl crate::Engine {
             Box::new(move |step: &RouteStep, ctx: u32| -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
                 let (engine, step, adapters) = (engine.clone(), step.clone(), adapters.clone());
                 Box::pin(async move {
+                    if !engine.allow_cloud_models() && (step.remote || engine.is_remote_runtime(&step.runtime_id)) {
+                        return Err(engine.cloud_egress_blocked_error(&step.runtime_id));
+                    }
                     let model = (!step.model.is_empty()).then_some(step.model.as_str());
                     let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
                     engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), step_adapters).await
@@ -1090,12 +1280,57 @@ impl crate::Engine {
             })
         };
         let (plan2, rid) = (plan.clone(), run_id.to_string());
-        let notify = Box::new(move |to: &RouteStep, from: &str, note: &str| {
-            engine.emit(
-                &rid,
-                aiw_core::events::AgEvent::Custom { name: RUNTIME_EVENT.into(), value: runtime_event(&plan2, Some((to, note, from))) },
-            );
-        });
-        build_routed(plan, Arc::new(RouteEnv { starter, memory: self.0.route_failures.clone(), notify })).await
+        let notify = {
+            let engine = engine.clone();
+            Box::new(move |to: &RouteStep, from: &str, note: &str| {
+                engine.emit(
+                    &rid,
+                    aiw_core::events::AgEvent::Custom { name: RUNTIME_EVENT.into(), value: runtime_event(&plan2, Some((to, note, from))) },
+                );
+            })
+        };
+        let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode().requires_confirmation() {
+            let engine = engine.clone();
+            let rid = run_id.to_string();
+            Some(Box::new(move |step: &RouteStep, reason: &str| {
+                let (engine, rid, session_id) = (engine.clone(), rid.clone(), session_id.clone());
+                let (step, reason) = (step.clone(), reason.to_string());
+                Box::pin(async move {
+                    if deny_approvals {
+                        return Err(Error::Denied("conferma per l'escalation verso il cloud non disponibile in questo run".into()));
+                    }
+                    let req = ApprovalRequest {
+                        id: new_id("apr"),
+                        run_id: rid.clone(),
+                        tool: "cloud_escalation".into(),
+                        args: serde_json::json!({
+                            "runtime": step.runtime_id,
+                            "runtime_name": step.runtime_name,
+                            "model": step.model,
+                            "reason": reason,
+                        }),
+                        reason: format!("Invio della richiesta al modello remoto «{}» ({}): {}", step.model, step.runtime_name, reason),
+                        risk: "medium".into(),
+                    };
+                    let req_id = req.id.clone();
+                    engine.emit(&rid, aiw_core::events::AgEvent::approval_request(&req));
+                    let outcome =
+                        engine.wait_approval_outcome(req, session_id, approval_timeout.or_else(|| engine.approval_timeout())).await;
+                    let allowed = outcome == ApprovalOutcome::Allowed;
+                    engine.emit(&rid, aiw_core::events::AgEvent::approval_resolved(&req_id, allowed));
+                    match outcome {
+                        ApprovalOutcome::Allowed => Ok(()),
+                        ApprovalOutcome::Denied => Err(Error::Denied("escalation verso il modello remoto rifiutata dall'utente".into())),
+                        ApprovalOutcome::TimedOut => Err(Error::Denied(
+                            "nessuna risposta entro il tempo limite (approvals.timeout_s): escalation verso il modello remoto rifiutata"
+                                .into(),
+                        )),
+                    }
+                })
+            }))
+        } else {
+            None
+        };
+        build_routed(plan, Arc::new(RouteEnv { starter, memory: self.0.route_failures.clone(), notify, confirm_remote })).await
     }
 }
