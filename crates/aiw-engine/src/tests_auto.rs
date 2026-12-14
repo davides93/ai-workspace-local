@@ -161,7 +161,7 @@ async fn profile_routed_steps_down_to_next_fitting_installed_model_before_confli
     assert_eq!(e.profile_routed("auto:agent").unwrap().0.model, "qwen3-8b-q4_k_m");
 
     // Simulate the top candidate failing on llama-embedded so router::rank excludes it.
-    e.0.route_failures.record("llama-embedded", "qwen3-8b-q4_k_m", router::FailureKind::Format, None, "unsupported model");
+    e.0.route_failures.record("llama-embedded", "qwen3-8b-q4_k_m", router::FailureKind::Format, None, None, "unsupported model");
 
     // Engine::profile_routed must step down to the next fitting installed model instead of Error::Conflict.
     let (picked, plan) = e.profile_routed("auto:agent").unwrap();
