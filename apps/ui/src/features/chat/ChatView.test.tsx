@@ -92,6 +92,58 @@ describe("chat, simple interface", () => {
     expect(await within(log()).findByText(/Ok, non sposto nulla/, {}, { timeout: SLOW })).toBeInTheDocument();
     expect(within(screen.getAllByRole("article", { name: "shell" }).at(-1)!).getByText("Negato")).toBeInTheDocument();
   }, 60_000);
+
+  it("shows the proactive strip and rail badge, opens the drawer to review briefing and proposals, and hides the strip when calm", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const strip = await screen.findByRole("region", { name: "Aggiornamenti dall'assistente" });
+    expect(within(strip).getByText("Riepilogo del mattino pronto")).toBeInTheDocument();
+    expect(within(strip).getByText("2 proposte in attesa")).toBeInTheDocument();
+    const rail = screen.getByRole("navigation", { name: "Sezioni" });
+    expect(within(rail).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
+
+    await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
+    const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
+    expect(within(drawer).getByRole("button", { name: "Controlla adesso" })).toBeInTheDocument();
+    expect(within(drawer).getByText(/Proattivo: Propone/)).toBeInTheDocument();
+    expect(within(drawer).getByText("Il riepilogo di oggi")).toBeInTheDocument();
+    expect(within(drawer).getByText("Riordinare le fatture in Scaricati")).toBeInTheDocument();
+
+    // Dismiss the briefing and both proposals: the strip disappears completely.
+    await user.click(within(drawer).getByRole("button", { name: "Fatto" }));
+    await waitFor(() => expect(within(drawer).queryByText("Il riepilogo di oggi")).toBeNull());
+    while (within(drawer).queryAllByRole("button", { name: "Scarta" }).length > 0) {
+      await user.click(within(drawer).getAllByRole("button", { name: "Scarta" })[0]);
+      await waitFor(() => expect(within(drawer).queryAllByRole("button", { name: "Scarta" }).length).toBeLessThan(2));
+    }
+    await waitFor(() => expect(within(drawer).getByText("Nessuna proposta per ora")).toBeInTheDocument());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Aggiornamenti dall'assistente" })).toBeNull());
+  });
+
+  it("manages proactive level and Kill Switch recovery from MoreSheet and offers one-click opt-in on empty chat when off", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const rail = screen.getByRole("navigation", { name: "Sezioni" });
+    await user.click(within(rail).getByRole("button", { name: /^Altro/ }));
+    const menu = await screen.findByRole("dialog", { name: "Altro" });
+    const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
+    expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
+
+    // Trigger Kill Switch: halted banner appears in MoreSheet and ProactiveStrip, and Resume clears it.
+    await user.click(within(menu).getByRole("button", { name: /Kill switch/ }));
+    expect(await within(menu).findByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
+    await user.click(within(menu).getByRole("button", { name: "Riprendi" }));
+    await waitFor(() => expect(within(menu).queryByText("Assistente proattivo fermato dal Kill switch")).toBeNull());
+
+    // Turn proactive off, then open a new empty chat to see the dismissible opt-in card.
+    await user.click(within(proactiveGroup).getByRole("button", { name: "Spento" }));
+    await waitFor(() => expect(within(proactiveGroup).getByRole("button", { name: "Spento" })).toHaveAttribute("aria-pressed", "true"));
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Nuova" }));
+    const optin = await screen.findByRole("region", { name: "Vuoi il riepilogo del mattino?" });
+    await user.click(within(optin).getByRole("button", { name: "Attiva «Propone»" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Vuoi il riepilogo del mattino?" })).toBeNull());
+  });
 });
 
 describe("chat, Developer interface", () => {

@@ -765,7 +765,7 @@ impl AgentRunner {
                         }),
                     });
                     picked = routing.base().clone();
-                } else if input.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask") {
+                } else if picked.role.is_some() && input.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask") {
                     let req = ApprovalRequest {
                         id: new_id("apr"),
                         run_id: input.run_id.clone(),

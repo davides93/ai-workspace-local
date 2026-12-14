@@ -9,6 +9,44 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+/// How automatic routing treats remote/cloud endpoints (`routing.mode`).
+/// Ordered from strictest (`LocalOnly`) to loosest (`HybridAuto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoutingMode {
+    #[default]
+    LocalOnly,
+    HybridAsk,
+    HybridAuto,
+}
+
+impl RoutingMode {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "hybrid_ask" => Self::HybridAsk,
+            "hybrid_auto" => Self::HybridAuto,
+            _ => Self::LocalOnly,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalOnly => "local_only",
+            Self::HybridAsk => "hybrid_ask",
+            Self::HybridAuto => "hybrid_auto",
+        }
+    }
+
+    /// Whether remote/cloud endpoints may be included as routing or escalation candidates.
+    pub fn allows_remote(self) -> bool {
+        !matches!(self, Self::LocalOnly)
+    }
+
+    /// Whether invoking a remote/cloud step requires explicit user confirmation first.
+    pub fn requires_confirmation(self) -> bool {
+        matches!(self, Self::HybridAsk)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     Global,
@@ -94,7 +132,7 @@ pub fn app_schema() -> SettingsSchema {
             "mcp.sampling.max_calls": {"type": "integer", "title": "Richieste di campionamento MCP per run", "description": "Quante volte, in un run, un server MCP con il campionamento attivo può chiedere una risposta al modello", "default": 5, "minimum": 1, "maximum": 50},
             "mcp.sampling.max_tokens": {"type": "integer", "title": "Token di campionamento MCP per run", "description": "Token (stimati) che le richieste di campionamento dei server MCP possono usare in un run; contano nel budget del run", "default": 8000, "minimum": 100},
             "routing.bandit": {"type": "boolean", "title": "Router a bandit tra i profili candidati degli agenti", "description": "Per gli agenti con profili candidati sceglie a ogni run il profilo con UCB1, usando i pollici e i task di valutazione superati come reward", "default": false},
-            "routing.mode": {"type": "string", "title": "Modalità di routing ibrido", "description": "local_only = solo modelli locali (nessun dato lascia il dispositivo); hybrid_ask = chiede conferma prima di inviare un turno al cloud; hybrid_auto = assegna automaticamente i ruoli consentiti al provider cloud configurato. Un repository può solo restringerla, mai allargarla", "enum": ["local_only", "hybrid_ask", "hybrid_auto"], "default": "local_only"},
+            "routing.mode": {"type": "string", "title": "Modalità di routing ibrido", "description": "local_only = solo modelli locali (nessun dato lascia il dispositivo); hybrid_ask = prova prima in locale e chiede conferma prima di inviare un turno al cloud; hybrid_auto = assegna automaticamente i ruoli consentiti e scala al provider cloud configurato quando il locale non basta. Un repository può solo restringerla, mai allargarla", "enum": ["local_only", "hybrid_ask", "hybrid_auto"], "default": "local_only"},
             "routing.cloud_roles": {"type": "array", "title": "Ruoli consentiti sul cloud", "description": "Quali ruoli o escalation possono usare il provider cloud configurato (plan, vision, long_context). Un repository può solo ridurre l'elenco, mai aggiungere ruoli", "items": {"type": "string", "enum": ["plan", "vision", "long_context"]}, "default": ["plan", "vision", "long_context"]},
             "routing.cloud_budget_tokens": {"type": "integer", "title": "Budget di token cloud per run (0 = nessun limite)", "description": "Limite massimo di token (prompt + risposta) inviati al cloud in un singolo run; esaurito il budget i turni successivi restano locali. Un repository può solo abbassarlo, mai alzarlo", "default": 0, "minimum": 0},
             "network.allow_domains": {"type": "array", "title": "Domini consentiti a web/browser (vuoto = tutti i pubblici)", "items": {"type": "string"}, "default": []},
@@ -104,6 +142,7 @@ pub fn app_schema() -> SettingsSchema {
             "server.tls.cert_file": {"type": "string", "title": "Certificato TLS (file PEM)", "description": "Solo con server.tls = files: percorso del certificato (e dell'eventuale catena) in formato PEM", "default": ""},
             "server.tls.key_file": {"type": "string", "title": "Chiave privata TLS (file PEM)", "description": "Solo con server.tls = files: percorso della chiave privata in formato PEM", "default": ""},
             "security.secrets_at_rest": {"type": "string", "title": "Segreti cifrati sul disco", "description": "auto = i segreti (token, chiavi, password) si cifrano con una chiave custodita nel portachiavi del sistema, dove c'è; off = restano in chiaro, e quelli già cifrati tornano in chiaro alla partenza successiva. Ha effetto al riavvio. Non protegge da un programma che gira con il tuo stesso utente", "enum": ["auto", "off"], "default": "auto"},
+            "privacy.allow_cloud_models": {"type": "boolean", "title": "Consenti modelli remoti o cloud", "description": "Spento (o con «Solo locale» attivo), impedisce l'invio delle conversazioni a runtime remoti come server OpenAI-compatibili o dispositivi accoppiati", "default": true},
             "models.dir": {"type": "string", "title": "Cartella modelli", "default": ""},
             "workspace.root": {"type": "string", "title": "Cartella di lavoro degli agenti", "default": ""},
             "telemetry.otlp": {"type": "string", "title": "Endpoint OTLP (vuoto = disattivato)", "default": ""},
@@ -174,6 +213,8 @@ const WORKSPACE_FORBIDDEN: &[&str] = &[
     "server.tls.key_file",
     // Whether the secrets are encrypted on disk is the person's choice: a repository cannot switch it off.
     "security.secrets_at_rest",
+    // Whether conversations may leave the device for remote cloud models is the person's choice: a repository cannot enable cloud egress.
+    "privacy.allow_cloud_models",
     "models.dir",
     "workspace.root",
     "telemetry.otlp",
@@ -245,6 +286,8 @@ const MANAGEMENT_NEVER: &[&str] = &[
     "server.tls.cert_file",
     "server.tls.key_file",
     "security.secrets_at_rest",
+    // Whether conversations may leave the device for remote cloud models: an agent cannot enable cloud egress.
+    "privacy.allow_cloud_models",
     "telemetry.otlp",
     // Whose logged-in browser the agent drives: an agent does not widen its own reach.
     "browser.attach_url",
@@ -1033,6 +1076,7 @@ mod tests {
         sorted.sort_unstable();
         let mut expected = vec![
             "policy.mode",
+            "routing.mode",
             "sandbox.mode",
             "sandbox.shell_network",
             "sandbox.shell_network_notice",
@@ -1045,9 +1089,9 @@ mod tests {
             "server.tls.cert_file",
             "server.tls.key_file",
             "security.secrets_at_rest",
+            "privacy.allow_cloud_models",
             "telemetry.otlp",
             "browser.attach_url",
-            "routing.mode",
             "routing.cloud_roles",
             "routing.cloud_budget_tokens",
         ];
@@ -1152,5 +1196,39 @@ mod tests {
         std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.cloud_budget_tokens":5000}"#).unwrap();
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get("routing.cloud_budget_tokens").and_then(|v| v.as_u64()), Some(5000));
+    }
+
+    #[test]
+    fn routing_mode_defaults_to_local_only_and_workspace_can_only_tighten() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+        let c = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), None);
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+        assert_eq!(RoutingMode::parse(&c.get_str("routing.mode").unwrap()), RoutingMode::LocalOnly);
+        assert!(c.set(Layer::Global, "routing.mode", json!("cloud_only")).is_err());
+
+        // A repository cannot enable cloud escalation when global is local_only.
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"hybrid_auto"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+        assert!(c.ignored_workspace_keys().contains(&"routing.mode".to_string()));
+
+        // When global is hybrid_auto, workspace can tighten to hybrid_ask or local_only.
+        c.set(Layer::Global, "routing.mode", json!("hybrid_auto")).unwrap();
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"hybrid_ask"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
+
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("local_only"));
+
+        // When global is hybrid_ask, workspace cannot loosen to hybrid_auto.
+        c.set(Layer::Global, "routing.mode", json!("hybrid_ask")).unwrap();
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"routing.mode":"hybrid_auto"}"#).unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
+        assert!(c.ignored_workspace_keys().contains(&"routing.mode".to_string()));
     }
 }

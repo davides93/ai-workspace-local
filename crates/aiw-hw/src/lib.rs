@@ -64,6 +64,31 @@ struct BaseInfo {
     cores: u32,
 }
 
+/// Reads current available system RAM in MiB without running CPU, GPU, or NPU probes
+/// or spawning external binaries.
+pub fn available_memory_mb() -> u64 {
+    #[cfg(not(target_os = "ios"))]
+    {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        sys.available_memory() / (1024 * 1024)
+    }
+    #[cfg(target_os = "ios")]
+    {
+        // iOS does not expose free memory to apps; assume roughly half is usable.
+        sysctl_u64("hw.memsize").unwrap_or(0) / (1024 * 1024) / 2
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn sysctl_u64(name: &str) -> Option<u64> {
+    let c = std::ffi::CString::new(name).ok()?;
+    let mut v: u64 = 0;
+    let mut len = std::mem::size_of::<u64>() as libc::size_t;
+    let ok = unsafe { libc::sysctlbyname(c.as_ptr(), &mut v as *mut u64 as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0) } == 0;
+    ok.then_some(v)
+}
+
 #[cfg(not(target_os = "ios"))]
 fn base_info() -> BaseInfo {
     let mut sys = sysinfo::System::new();
@@ -96,13 +121,6 @@ fn base_info() -> BaseInfo {
             }
             Some(String::from_utf8_lossy(&buf[..len.saturating_sub(1)]).into_owned())
         }
-    }
-    fn sysctl_u64(name: &str) -> Option<u64> {
-        let c = std::ffi::CString::new(name).ok()?;
-        let mut v: u64 = 0;
-        let mut len = std::mem::size_of::<u64>() as libc::size_t;
-        let ok = unsafe { libc::sysctlbyname(c.as_ptr(), &mut v as *mut u64 as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0) } == 0;
-        ok.then_some(v)
     }
     let threads = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1);
     let memory_mb = sysctl_u64("hw.memsize").unwrap_or(0) / (1024 * 1024);
@@ -332,6 +350,15 @@ mod tests {
         assert_eq!(p.accelerators[0].kind, "cpu");
         assert!(["xs", "s", "m", "l", "xl"].contains(&p.tier.as_str()));
         assert!(p.id.starts_with("dev_"));
+    }
+
+    #[test]
+    fn available_memory_mb_is_fast_and_positive() {
+        let start = std::time::Instant::now();
+        let avail = available_memory_mb();
+        let elapsed = start.elapsed();
+        assert!(avail > 0);
+        assert!(elapsed < Duration::from_millis(50), "available_memory_mb took {elapsed:?}");
     }
 
     fn profile(os: &str, arch: &str, ram_gb: u64, accelerators: Vec<Accelerator>) -> DeviceProfile {

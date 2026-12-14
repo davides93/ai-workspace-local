@@ -18,14 +18,9 @@ fn name_reasons(model: &str) -> bool {
 }
 
 impl Engine {
-    /// Effective hybrid routing mode (`local_only` | `hybrid_ask` | `hybrid_auto`).
-    pub(crate) fn routing_mode(&self) -> String {
-        self.0.config.get_str("routing.mode").unwrap_or_else(|| "local_only".into())
-    }
-
-    /// True when hybrid policy allows remote/cloud routing (`hybrid_auto` or `hybrid_ask`).
+    /// True when hybrid policy and global cloud egress gate allow remote/cloud routing.
     pub(crate) fn routing_allows_remote(&self) -> bool {
-        matches!(self.routing_mode().as_str(), "hybrid_auto" | "hybrid_ask")
+        self.routing_mode().allows_remote() && self.allow_cloud_models()
     }
 
     /// Cloud roles/triggers allowed by the effective configuration.
@@ -50,7 +45,7 @@ impl Engine {
         }
         let model = router::cloud_model_for(&info, Some(task_hint))?;
         let ctx = router::remote_max_context(&info).unwrap_or(128_000);
-        let mut p = defaults::profile_with_remote(format!("{} ({task_hint})", info.name), "remote-openai", &model, ctx, true);
+        let mut p = defaults::profile(format!("{} ({task_hint})", info.name), "remote-openai", &model, ctx, true);
         p.id = format!("cloud:{task_hint}");
         p.name = format!("Cloud: {model}");
         Some(p)
@@ -60,7 +55,7 @@ impl Engine {
     /// checks and cloud budget enforcement.
     pub(crate) fn hybrid_config(&self, base_profile: &InferenceProfile) -> Option<HybridConfig> {
         let mode = self.routing_mode();
-        if mode == "local_only" {
+        if !mode.allows_remote() || !self.allow_cloud_models() {
             return None;
         }
         let cloud_roles = self.routing_cloud_roles();
@@ -69,7 +64,7 @@ impl Engine {
         let vision_profile = if cloud_roles.iter().any(|r| r == "vision") { self.cloud_model_profile("vision") } else { None };
         let long_context_profile =
             if cloud_roles.iter().any(|r| r == "long_context") { self.cloud_model_profile("long_context") } else { None };
-        Some(HybridConfig { mode, cloud_roles, local_supports_vision, vision_profile, long_context_profile })
+        Some(HybridConfig { mode: mode.as_str().to_string(), cloud_roles, local_supports_vision, vision_profile, long_context_profile })
     }
 
     /// The model plan of a run of `agent` whose own model is `base`; `None` when the agent has no
@@ -137,7 +132,7 @@ impl Engine {
     }
 
     fn role_model(&self, p: &RolePick) -> RoleModel {
-        let mut profile = defaults::profile(p.name.clone(), &p.runtime_id, &p.model, p.context);
+        let mut profile = defaults::profile(p.name.clone(), &p.runtime_id, &p.model, p.context, p.cloud || p.peer);
         profile.id = format!("role:{}", p.model);
         profile.name = p.name.clone();
         let can_reason = self.can_reason(&profile);
