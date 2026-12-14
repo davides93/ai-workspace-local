@@ -885,8 +885,10 @@ async fn cloud_egress_gate_blocks_remote_runtimes_in_router_and_host_backend() {
     // Default routing is local_only, even when privacy still allows cloud models: no remote path.
     assert!(e.allow_cloud_models());
     assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
-    assert!(e.resolve_runtime(remote_openai.clone()).is_err());
-    assert!(e.resolve_runtime(remote_peer.clone()).is_err());
+    // `local_only` governs automatic routing only: a remote runtime chosen explicitly stays allowed.
+    assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
+    assert!(e.resolve_runtime(remote_peer.clone()).is_ok());
+    assert!(e.resolve_runtime(auto_remote.clone()).is_err());
     assert!(e.route("gpt-4.1-mini", Some(8192), true).candidates.iter().all(|c| c.runtime_id != "remote-openai"));
 
     // hybrid_auto is the explicit choice that may use a remote profile.
@@ -1771,4 +1773,30 @@ async fn remembered_cloud_approval_does_not_bypass_deny_approvals() {
     let backend = allowed.unwrap();
     let _ = backend.chat(ChatRequest { model: "gpt-4o".into(), ..Default::default() }, CancellationToken::new()).await.unwrap();
     assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o"]);
+}
+
+#[tokio::test]
+async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+    let remote = InferenceProfile {
+        id: "cloud-openai".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: InferenceParams::default(),
+    };
+    // Default `local_only`: the explicit remote profile is allowed and runs without a plan or a prompt.
+    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
+    assert!(plan.is_none());
+    // `hybrid_ask`: the same profile gets a one-step remote plan, so the run asks before sending.
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
+    let plan = plan.expect("hybrid_ask needs a plan to confirm the remote step");
+    assert!(plan.steps[0].remote && plan.steps[0].runtime_id == "remote-openai");
+    // Remote models switched off: refused with the message that names the switch that unblocks it.
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = e.resolve_runtime(remote).unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "{err}");
 }

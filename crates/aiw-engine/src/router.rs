@@ -1170,8 +1170,31 @@ impl crate::Engine {
         let allow_cloud = mode.allows_remote() && self.allow_cloud_models();
         let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
-            if !allow_cloud && self.is_remote_runtime(&p.runtime_id) {
+            // The routing mode governs automatic routing and escalation only. A remote runtime the
+            // person chose explicitly stays allowed while `privacy.allow_cloud_models` allows remote
+            // models; in `hybrid_ask` it still needs a confirmation before the request leaves the device.
+            let explicit_remote = self.is_remote_runtime(&p.runtime_id);
+            if explicit_remote && !self.allow_cloud_models() {
                 return Err(self.cloud_egress_blocked_error(&p.runtime_id));
+            }
+            if explicit_remote && mode.requires_confirmation() {
+                let mut primary = self.route_step_for_profile(&p, false);
+                primary.remote = true;
+                let decision = RouteDecision {
+                    model: p.model.clone(),
+                    wanted_context: primary.context,
+                    candidates: vec![],
+                    excluded: vec![],
+                    notes: vec![],
+                };
+                let mut steps = vec![primary];
+                if let Some(fb) = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id))) {
+                    if fb.runtime_id != steps[0].runtime_id || fb.model != steps[0].model {
+                        steps.push(fb);
+                    }
+                }
+                let reason = Some("profilo remoto scelto esplicitamente".to_string());
+                return Ok((p, Some(RoutePlan { decision, steps, block_count: None, escalation_reason: reason })));
             }
             if let Some(fb) = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id))) {
                 let primary = self.route_step_for_profile(&p, false);

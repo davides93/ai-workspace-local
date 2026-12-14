@@ -821,6 +821,24 @@ impl RuntimeRegistry {
         self.backend_for(id, model, ctx, &[], None).await
     }
 
+    /// Caps a routed GPU layer count (`-1` = full offload) at the runtime's own `gpu_layers` setting.
+    /// Runtimes without that setting, or without a readable one, keep the routed value.
+    pub fn cap_gpu_layers(&self, id: &str, routed: i32) -> i32 {
+        let Ok(settings) = self.settings(id) else { return routed };
+        let Some(manual) = settings.get("gpu_layers").and_then(|v| v.as_u64()) else { return routed };
+        let manual = manual.min(i32::MAX as u64) as i32;
+        let resolved = match self.manifest(id).ok().and_then(|m| m.resolve_gpu_layers(routed)) {
+            Some(r) => r.min(i32::MAX as u32) as i32,
+            None if routed < 0 => i32::MAX,
+            None => routed,
+        };
+        if manual < resolved {
+            manual
+        } else {
+            routed
+        }
+    }
+
     /// [`backend_with`](Self::backend_with) for a profile that names LoRA adapters and optional
     /// routed `gpu_layers`: a sidecar started now loads them, one that runs with other adapters or
     /// offload count is restarted (when idle for offload/context-only changes), and a runtime that
@@ -833,6 +851,9 @@ impl RuntimeRegistry {
         adapters: &[AdapterRef],
         gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
+        // A routed offload never exceeds the runtime's own `gpu_layers` setting: someone who limits
+        // the GPU by hand (to save memory) keeps that limit when the router picks the runtime.
+        let gpu_layers = gpu_layers.map(|g| self.cap_gpu_layers(id, g));
         let bridge = self.bridges.read().unwrap().get(id).cloned();
         if let Some(b) = bridge {
             let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
@@ -1200,6 +1221,22 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         format!("http://127.0.0.1:{port}/v1")
+    }
+
+    #[test]
+    fn routed_gpu_layers_never_exceed_the_manual_setting() {
+        let (reg, _dir) = registry("linux");
+        // Default setting (999): full offload and explicit counts pass through unchanged.
+        assert_eq!(reg.cap_gpu_layers("llama-server", -1), -1);
+        assert_eq!(reg.cap_gpu_layers("llama-server", 16), 16);
+        reg.update_settings("llama-server", json!({"gpu_layers": 10}).as_object().unwrap().clone()).unwrap();
+        // Full offload is capped at the manual 10, a smaller routed count and CPU-only are kept.
+        assert_eq!(reg.cap_gpu_layers("llama-server", -1), 10);
+        assert_eq!(reg.cap_gpu_layers("llama-server", 32), 10);
+        assert_eq!(reg.cap_gpu_layers("llama-server", 8), 8);
+        assert_eq!(reg.cap_gpu_layers("llama-server", 0), 0);
+        // A runtime with no gpu_layers setting is untouched.
+        assert_eq!(reg.cap_gpu_layers("ollama", -1), -1);
     }
 
     #[tokio::test]
