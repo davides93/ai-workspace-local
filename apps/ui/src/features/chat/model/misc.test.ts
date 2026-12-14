@@ -195,23 +195,14 @@ describe("notes in the simple interface: nothing leads to a hidden section", () 
   it("has no link at all in simple mode, only actions", () => {
     for (const n of notes(true)) expect(n.link, n.title).toBeUndefined();
   });
-  it("offers an action wherever developer mode offers a link", () => {
-    const dev = notes(false);
-    const simple = notes(true);
-    dev.forEach((n, i) => {
-      if (n.link) expect(simple[i].actions?.length, n.title).toBeGreaterThan(0);
-      else expect(simple[i].actions, n.title).toBeUndefined();
-    });
-  });
-  it("asks the assistant with a sentence, or shows every section and opens the page that helps", () => {
+  it("offers an ask-the-assistant action in simple mode without any developer escape hatch", () => {
     expect(describeRunError("runtime", true).actions).toEqual([
       { kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("controlla perché il motore non funziona") },
-      { kind: "developer", label: "Mostra tutte le sezioni", to: "/runtimes" },
     ]);
-    // A hook is a protection the assistant cannot change: only the developer view can.
-    expect(describeRunError("hook_blocked", true).actions).toEqual([{ kind: "developer", label: "Mostra tutte le sezioni", to: "/security/hooks" }]);
+    // A hook block cannot be resolved by the assistant; simple mode does not offer a developer-mode jump.
+    expect(describeRunError("hook_blocked", true).actions).toBeUndefined();
     expect(attachmentsNotice(true).actions).toEqual([{ kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("immagini") }]);
-    expect(lastRunNotice("failed", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["ask", "developer"]);
+    expect(lastRunNotice("failed", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["ask"]);
   });
   it("keeps the links of developer mode exactly as they were, and no actions", () => {
     expect(describeRunError("runtime")).toMatchObject({ link: { to: "/runtimes", label: "Apri i runtime" } });
@@ -220,11 +211,11 @@ describe("notes in the simple interface: nothing leads to a hidden section", () 
     expect(lastRunNotice("failed", failed, false)).toMatchObject({ link: { to: "/runtimes" } });
     for (const n of notes(false)) expect(n.actions, n.title).toBeUndefined();
   });
-  it("points every action at an address the simple interface can leave to developer mode, and never a link in the text", () => {
+  it("keeps every simple-mode action as a plain assistant prompt", () => {
     for (const n of notes(true)) {
       for (const a of n.actions ?? []) {
-        if (a.kind === "developer") expect(a.to).toMatch(/^\/(runtimes|security\/hooks)$/);
-        else expect(a.text.length).toBeGreaterThan(10);
+        expect(a.kind).toBe("ask");
+        expect(a.text.length).toBeGreaterThan(10);
       }
     }
   });

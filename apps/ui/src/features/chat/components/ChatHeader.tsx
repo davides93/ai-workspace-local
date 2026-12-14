@@ -58,7 +58,7 @@ export function ChatHeader({ session, agent, profile, role, routing, running, si
   /** Simple interface: opens the menu (shown on phones only, where there is no rail). */
   onOpenMenu?: () => void;
 }) {
-  const mode = modeInfo(agent?.mode);
+  const mode = modeInfo(session?.mode ?? agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
   const openProposals = useOpenProposalCount();
   const menuLabel = openProposals > 0

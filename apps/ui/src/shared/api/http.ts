@@ -11,7 +11,7 @@ import type {
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
-  CommandAnalysis, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
 } from "./types";
 
 export class ApiError extends Error {
@@ -158,10 +158,12 @@ export class HttpTransport implements Transport {
   createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
-  patchSession = (id: string, patch: { title?: string; profile?: string | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) =>
+  setSessionMode = (id: string, mode: PolicyMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
+  patchSession = (id: string, patch: { title?: string; profile?: string | null; mode?: PolicyMode | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) =>
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
       ...patch,
       ...(patch.profile !== undefined ? { profile: patch.profile ?? "" } : {}),
+      ...(patch.mode !== undefined ? { mode: patch.mode ?? "" } : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
     });
   branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>

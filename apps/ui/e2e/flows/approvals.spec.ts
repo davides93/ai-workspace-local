@@ -33,9 +33,11 @@ test("approvals: one request approved, one denied", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Ferma" })).toBeHidden();
 
   // Both decisions are in the activity log.
-  await page.getByRole("navigation", { name: "Sezioni" }).getByRole("button", { name: "Altro" }).click();
-  await page.getByRole("dialog", { name: "Altro" }).getByRole("button", { name: "Sviluppatore" }).click();
-  await page.keyboard.press("Escape");
+  await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro" }).click();
+  const menu = page.getByRole("dialog", { name: "Altro" });
+  await menu.getByText("Avanzate").click();
+  await menu.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).click();
+  await expect(menu).toBeHidden();
   await page.getByRole("link", { name: "Attività" }).click();
   const audit = page.getByRole("table", { name: "Audit trail" });
   await expect(audit.getByRole("row", { name: /Utente approval:shell Approvato/ })).toHaveCount(1);

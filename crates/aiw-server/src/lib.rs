@@ -897,6 +897,8 @@ struct SessionPatch {
     title: Option<String>,
     /// Model of this conversation: a profile id, or an empty string to go back to the agent's own.
     profile: Option<String>,
+    /// Approval mode of this conversation: `plan` | `ask` | `auto-edit` | `auto` | `yolo`, or an empty string to go back to the agent's own.
+    mode: Option<String>,
     pinned: Option<bool>,
     archived: Option<bool>,
     topic: Option<String>,
@@ -905,6 +907,7 @@ struct SessionPatch {
 async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
     if b.title.is_none()
         && b.profile.is_none()
+        && b.mode.is_none()
         && b.pinned.is_none()
         && b.archived.is_none()
         && b.topic.is_none()
@@ -918,6 +921,9 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     }
     if let Some(p) = &b.profile {
         out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
+    }
+    if let Some(m) = &b.mode {
+        out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
     }
     if let Some(pinned) = b.pinned {
         out = Some(s.engine.set_session_pinned(&id, pinned)?);

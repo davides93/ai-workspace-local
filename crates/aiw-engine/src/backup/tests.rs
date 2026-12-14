@@ -40,6 +40,7 @@ fn populate(dirs: &DataDirs, marker: &str) {
         worktree: None,
         channel: None,
         profile: None,
+        mode: None,
     })
     .unwrap();
     drop(s);

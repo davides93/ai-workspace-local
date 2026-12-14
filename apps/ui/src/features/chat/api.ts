@@ -3,7 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, Feedback, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
@@ -95,6 +95,19 @@ export function useBranchSession() {
       api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title }),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+/** Overrides the approval mode of an open conversation (`null`: back to the agent's own); the next runs use it. */
+export function useSetSessionMode() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; mode: PolicyMode | null }) => api.setSessionMode(v.id, v.mode),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, mode: s.mode } : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });

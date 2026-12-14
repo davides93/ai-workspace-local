@@ -1,16 +1,27 @@
-import { Icon, Select, Sheet } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, ThinkingMode } from "../../../shared/api/types";
+import { useState, type FormEvent } from "react";
+import { Button, Icon, IconButton, Select, Sheet } from "../../../shared/ui";
+import type { AgentProfile, InferenceProfile, PolicyMode, Session, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
-import { modeInfo } from "../model/labels";
+import { PrivacyPanel } from "../../settings/components/PrivacyPanel";
+import { useRenameSession } from "../api";
+import { MODE_INFO, modeInfo } from "../model/labels";
+import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
+import { DeleteSessionDialog } from "./DeleteSessionDialog";
 
 import { t } from "../../../shared/i18n";
+
+const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
+
 /**
- * Simple interface: everything about how this conversation works, in one place behind the model button of the header,
- * so the chat itself carries one control, not a row of chips: the model, the approval mode, the reasoning (when the
- * model can reason) and the voice conversation (when the device can do it).
+ * Simple interface: everything about how this conversation works, in one place behind the header options pill:
+ * the model, editable approval mode, reasoning, voice conversation, privacy controls, and active-thread
+ * rename and delete actions.
  */
-export function ConversationOptions({ profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, onClose }: {
+export function ConversationOptions({
+  session, profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, onDeleted, onClose,
+}: {
+  session?: Session | null;
   profile: InferenceProfile | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
@@ -22,59 +33,149 @@ export function ConversationOptions({ profile, role, agent, thinking, voice, mod
   /** Profile chosen for this conversation (absent: the agent's own) and what to do when another is picked (`null`: back to the agent's). */
   chosenProfile?: string;
   onChooseProfile?: (id: string | null) => void;
+  /** Approval mode override for this conversation (absent: the agent's own). */
+  chosenMode?: PolicyMode;
+  onChooseMode?: (mode: PolicyMode | null) => void;
+  onDeleted?: (id: string) => void;
   onClose: () => void;
 }) {
-  const mode = modeInfo(agent?.mode);
+  const effectiveMode = chosenMode ?? agent?.mode;
+  const mode = modeInfo(effectiveMode);
   const converse = !!voice && voice.convo !== "off";
-  return (
-    <Sheet title={t("chat.opzioni_conversazione")} onClose={onClose}>
-      <div className="stack stack-lg ws-options">
-        {profile && (
-          <div className="stack stack-sm">
-            <span className="eyebrow">{t("chat.opz_modello")}</span>
-            <div className="ws-option-row">
-              <Icon name="cube" size={16} />
-              <b>{role ?? profile.name}</b>
-              {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
-            </div>
-            {models && models.length > 1 && onChooseProfile && (
-              <>
-                <label className="eyebrow" htmlFor="ws-opt-model">{t("chat.opz_modello_cambia")}</label>
-                <Select id="ws-opt-model" value={chosenProfile ?? ""} onChange={(e) => onChooseProfile(e.target.value || null)}>
-                  <option value="">{t("chat.opz_modello_default")}</option>
-                  {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </Select>
-                <span className="muted text-sm">{t("chat.opz_modello_cambia_hint")}</span>
-              </>
-            )}
-            <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
-          </div>
-        )}
-        <div className="stack stack-sm">
-          <span className="eyebrow">{t("chat.approvazione")}</span>
-          <div className="ws-option-row"><Icon name="shield" size={16} /><b>{mode.label}</b></div>
-          <span className="muted text-sm">{mode.hint || t("chat.opz_approvazione_hint")}</span>
+  const rename = useRenameSession();
+  const [renaming, setRenaming] = useState(false);
+  const [title, setTitle] = useState(session?.title ?? "");
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const startRename = () => {
+    if (!session) return;
+    setTitle(session.title);
+    setRenameError(null);
+    setRenaming(true);
+  };
+  const submitRename = (e: FormEvent) => {
+    e.preventDefault();
+    if (!session) return;
+    const v = validateTitle(title);
+    if (!v.ok) return setRenameError(v.error);
+    if (v.title === session.title) {
+      setRenaming(false);
+      return;
+    }
+    rename.mutate({ id: session.id, title: v.title }, { onSuccess: () => setRenaming(false) });
+  };
+
+  const footer = session ? (
+    renaming ? (
+      <form className="ws-options-rename" onSubmit={submitRename}>
+        <div className="ws-rename-row">
+          <input
+            className="input"
+            aria-label={t("chat.nuovo_titolo_della_sessione")}
+            aria-invalid={renameError ? true : undefined}
+            value={title}
+            maxLength={MAX_TITLE}
+            disabled={rename.isPending}
+            autoFocus
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setRenameError(null);
+            }}
+          />
+          <IconButton type="submit" aria-label={t("chat.salva_il_titolo")} icon="check" size={16} disabled={rename.isPending} />
+          <IconButton aria-label={t("chat.annulla_la_modifica")} icon="close" size={16} onClick={() => setRenaming(false)} />
         </div>
-        {thinking && (
-          <div className="stack stack-sm">
-            <label className="eyebrow" htmlFor="ws-opt-thinking">{t("chat.ragionamento")}</label>
-            <Select id="ws-opt-thinking" value={thinking.value} onChange={(e) => isThinkingMode(e.target.value) && thinking.onChange(e.target.value)}>
-              {THINKING_MODES.map((m) => <option key={m} value={m}>{THINKING_LABEL[m]}</option>)}
-            </Select>
-            <span className="muted text-sm">{THINKING_HINT[thinking.value]}</span>
-          </div>
-        )}
-        {voice && voice.supported && (
-          <div className="stack stack-sm">
-            <span className="eyebrow">{t("chat.opz_voce")}</span>
-            <button type="button" className="btn" aria-pressed={converse} disabled={voice.dictation !== "off"} onClick={() => { voice.toggleConvo(); if (!converse) onClose(); }}>
-              <Icon name="wave" size={16} />
-              {converse ? t("chat.opz_voce_ferma") : t("chat.opz_voce_avvia")}
-            </button>
-            <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
-          </div>
-        )}
+        {renameError && <span className="field-error" role="alert">{renameError}</span>}
+      </form>
+    ) : (
+      <div className="ws-options-actions">
+        <Button icon="edit" onClick={startRename}>{t("chat.rinomina")}</Button>
+        {onDeleted && <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>{t("chat.elimina_chat")}</Button>}
       </div>
-    </Sheet>
+    )
+  ) : undefined;
+
+  return (
+    <>
+      <Sheet title={t("chat.opzioni_conversazione")} onClose={onClose} footer={footer}>
+        <div className="stack stack-lg ws-options">
+          {profile && (
+            <div className="stack stack-sm">
+              <span className="eyebrow">{t("chat.opz_modello")}</span>
+              <div className="ws-option-row">
+                <Icon name="cube" size={16} />
+                <b>{role ?? profile.name}</b>
+                {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
+              </div>
+              {models && models.length > 1 && onChooseProfile && (
+                <>
+                  <label className="eyebrow" htmlFor="ws-opt-model">{t("chat.opz_modello_cambia")}</label>
+                  <Select id="ws-opt-model" value={chosenProfile ?? ""} onChange={(e) => onChooseProfile(e.target.value || null)}>
+                    <option value="">{t("chat.opz_modello_default")}</option>
+                    {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  </Select>
+                  <span className="muted text-sm">{t("chat.opz_modello_cambia_hint")}</span>
+                </>
+              )}
+              <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
+            </div>
+          )}
+          <div className="stack stack-sm">
+            <label className="eyebrow" htmlFor="ws-opt-mode">{t("chat.approvazione")}</label>
+            {onChooseMode ? (
+              <Select
+                id="ws-opt-mode"
+                value={chosenMode ?? ""}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  onChooseMode(v === "" ? null : (v as PolicyMode));
+                }}
+              >
+                <option value="">
+                  {agent?.mode ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})` : t("chat.opz_approvazione_default")}
+                </option>
+                {APPROVAL_MODES.map((m) => (
+                  <option key={m} value={m}>{MODE_INFO[m].label}</option>
+                ))}
+              </Select>
+            ) : (
+              <div className="ws-option-row"><Icon name="shield" size={16} /><b>{mode.label}</b></div>
+            )}
+            <span className="muted text-sm">{mode.hint || t("chat.opz_approvazione_hint")}</span>
+          </div>
+          {thinking && (
+            <div className="stack stack-sm">
+              <label className="eyebrow" htmlFor="ws-opt-thinking">{t("chat.ragionamento")}</label>
+              <Select id="ws-opt-thinking" value={thinking.value} onChange={(e) => isThinkingMode(e.target.value) && thinking.onChange(e.target.value)}>
+                {THINKING_MODES.map((m) => <option key={m} value={m}>{THINKING_LABEL[m]}</option>)}
+              </Select>
+              <span className="muted text-sm">{THINKING_HINT[thinking.value]}</span>
+            </div>
+          )}
+          {voice && voice.supported && (
+            <div className="stack stack-sm">
+              <span className="eyebrow">{t("chat.opz_voce")}</span>
+              <button type="button" className="btn" aria-pressed={converse} disabled={voice.dictation !== "off"} onClick={() => { voice.toggleConvo(); if (!converse) onClose(); }}>
+                <Icon name="wave" size={16} />
+                {converse ? t("chat.opz_voce_ferma") : t("chat.opz_voce_avvia")}
+              </button>
+              <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
+            </div>
+          )}
+          <PrivacyPanel />
+        </div>
+      </Sheet>
+      {deleting && session && onDeleted && (
+        <DeleteSessionDialog
+          session={session}
+          onClose={() => setDeleting(false)}
+          onDeleted={(id) => {
+            onDeleted(id);
+            onClose();
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { openPalette } from "../../../app/palette/openPalette";
+import { openMenu } from "../../../app/shell/openMenu";
+import { UpdateDialog } from "../../../app/shell/UpdateDialog";
+import { useUpdateStatus } from "../../settings/updateApi";
+import { useSystem } from "../../../shared/query/system";
 import { Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
 import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
 import { useReflect } from "../../learning/api";
+import { useOpenProposalCount } from "../../inbox/api";
+import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { teamAgentId } from "../../teams/model/teams";
 import { groupSessions } from "../model/sessions";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
@@ -17,7 +24,8 @@ export interface NewSessionInput {
 /**
  * The sessions column: new session (agent, optional git worktree), search, and the sessions grouped
  * by day with rename and delete. The search box filters by title and agent name.
- * In the simple interface «Nuova» starts a session with `defaultAgent` (the Assistente): no agent to choose, no worktree.
+ * In the simple interface this is the unified left sidebar: brand header, «Nuova», search with Ctrl K,
+ * grouped chats, and a compact footer with Menu and the update trigger.
  */
 export function SessionList({
   sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating,
@@ -29,7 +37,7 @@ export function SessionList({
   /** Teams are chosen like agents; their session agent id is `team:<id>`. */
   teams?: TeamDef[];
   defaultAgent: string;
-  /** The simple interface: a single «Nuova» button. */
+  /** The simple interface: unified left sidebar with brand, «Nuova», Ctrl K, and Menu footer. */
   simple?: boolean;
   activeId: string | null;
   creating: boolean;
@@ -50,7 +58,15 @@ export function SessionList({
   const [isolated, setIsolated] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
+  const [updating, setUpdating] = useState(false);
   const reflect = useReflect();
+  const { data: system } = useSystem();
+  const update = useUpdateStatus().data?.available;
+  const openProposals = useOpenProposalCount();
+  const menuLabel = openProposals > 0
+    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
+    : t("shell.menu");
+  const updateLabel = update ? t("shell.aggiornamento_disponibile_versione", { version: update.version }) : "";
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
@@ -69,20 +85,42 @@ export function SessionList({
 
   return (
     <div className="ws-sessions-in">
-      <div className="ws-sessions-head">
-        <h2 className="grow">{tr("chat.sessioni")}</h2>
-        {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
-        <button
-          type="button"
-          className={`ws-archived-toggle${showArchived ? " is-on" : ""}`}
-          aria-pressed={showArchived}
-          title={tr("chat.mostra_archiviate")}
-          onClick={onToggleArchived}
-        >
-          {tr("chat.archiviate")}
-        </button>
-        {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
-      </div>
+      {simple ? (
+        <div className="ws-sessions-brand">
+          <div className="brand">
+            <div className="brand-mark"><Icon name="bolt" size={18} /></div>
+            <div className="brand-text">
+              <div className="brand-name">{t("shell.ai_workspace")}</div>
+              <div className="brand-sub">{t("shell.locale", { p: system?.version ?? "…" })}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`ws-archived-toggle${showArchived ? " is-on" : ""}`}
+            aria-pressed={showArchived}
+            title={tr("chat.mostra_archiviate")}
+            onClick={onToggleArchived}
+          >
+            {tr("chat.archiviate")}
+          </button>
+          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+        </div>
+      ) : (
+        <div className="ws-sessions-head">
+          <h2 className="grow">{tr("chat.sessioni")}</h2>
+          {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
+          <button
+            type="button"
+            className={`ws-archived-toggle${showArchived ? " is-on" : ""}`}
+            aria-pressed={showArchived}
+            title={tr("chat.mostra_archiviate")}
+            onClick={onToggleArchived}
+          >
+            {tr("chat.archiviate")}
+          </button>
+          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+        </div>
+      )}
 
       <div className="ws-new">
         <div className="ws-new-row">
@@ -123,6 +161,17 @@ export function SessionList({
             }
           }}
         />
+        {simple && (
+          <button
+            type="button"
+            className="ws-search-kbd"
+            onClick={() => { onClose?.(); openPalette(); }}
+            title={t("shell.cerca_e_comandi_ctrl_k")}
+            aria-label={t("shell.cerca_nome_accessibile")}
+          >
+            <kbd>Ctrl K</kbd>
+          </button>
+        )}
       </div>
 
       <div className="ws-sessions-scroll">
@@ -173,7 +222,39 @@ export function SessionList({
           }
         </QueryState>
       </div>
+      {simple && (
+        <div className="ws-sessions-foot">
+          <div className="ws-foot-menu-wrap">
+            <button
+              type="button"
+              className="ws-foot-btn"
+              aria-haspopup="dialog"
+              onClick={() => { onClose?.(); openMenu(); }}
+              title={menuLabel}
+              aria-label={t("shell.menu")}
+            >
+              <Icon name="more" size={16} />
+              <span>{t("shell.menu")}</span>
+            </button>
+            <InboxBadge />
+          </div>
+          {update && (
+            <button
+              type="button"
+              className="ws-foot-update"
+              aria-haspopup="dialog"
+              onClick={() => setUpdating(true)}
+              title={t("shell.disponibile_la_versione", { version: update.version })}
+              aria-label={updateLabel}
+            >
+              <Icon name="download" size={15} />
+              <span>{t("shell.aggiornamento", { version: update.version })}</span>
+            </button>
+          )}
+        </div>
+      )}
       {deleting && <DeleteSessionDialog session={deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
+      {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </div>
   );
 }

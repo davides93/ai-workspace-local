@@ -18,7 +18,7 @@ describe("chat, simple interface", () => {
     expect(within(log()).getByText(/Quanti PDF ci sono in Downloads/)).toBeInTheDocument();
     expect(box()).toBeEnabled();
     expect(screen.getByRole("button", { name: "Invia" })).toBeInTheDocument();
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).queryAllByRole("link")).toHaveLength(0);
+    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).toBeInTheDocument();
     // Nothing technical to choose: no agent, no engine, no «Prompt MCP».
     expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();
@@ -100,8 +100,8 @@ describe("chat, simple interface", () => {
     const strip = await screen.findByRole("region", { name: "Aggiornamenti dall'assistente" });
     expect(within(strip).getByText("Riepilogo del mattino pronto")).toBeInTheDocument();
     expect(within(strip).getByText("2 proposte in attesa")).toBeInTheDocument();
-    const rail = screen.getByRole("navigation", { name: "Sezioni" });
-    expect(within(rail).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
+    const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
+    expect(within(sidebar).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
 
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
@@ -124,8 +124,8 @@ describe("chat, simple interface", () => {
 
   it("manages proactive level and Kill Switch recovery from MoreSheet and offers one-click opt-in on empty chat when off", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
-    const rail = screen.getByRole("navigation", { name: "Sezioni" });
-    await user.click(within(rail).getByRole("button", { name: /^Altro/ }));
+    const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro/ }));
     const menu = await screen.findByRole("dialog", { name: "Altro" });
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");

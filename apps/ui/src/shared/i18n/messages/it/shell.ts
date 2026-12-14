@@ -72,4 +72,7 @@ export const shellIt = {
   "shell.menu": "Altro",
   "shell.aggiornamento_disponibile_titolo": "Aggiornamento disponibile",
   "shell.cmd_download_model_prompt": "Scarica un modello adatto a questo computer",
+  "shell.avanzate": "Avanzate",
+  "shell.avanzate_sviluppatore_hint": "Mostra tutte le sezioni tecniche (agenti, runtime, sicurezza e impostazioni).",
+  "shell.passa_a_sviluppatore": "Passa alla modalità Sviluppatore",
 } as const;

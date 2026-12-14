@@ -58,6 +58,23 @@ describe("HttpTransport", () => {
     expect(JSON.parse(calls[6].body!)).toEqual({ action: "accept", content: { n: 1 } });
   });
 
+  it("calls setSessionMode with PATCH /sessions/:id", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url, body: init.body as string | undefined });
+      return new Response("{}", { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.setSessionMode("ses 1", "auto");
+    await t.setSessionMode("ses 1", null);
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
+      "PATCH /sessions/ses%201",
+      "PATCH /sessions/ses%201",
+    ]);
+    expect(JSON.parse(calls[0].body!)).toEqual({ mode: "auto" });
+    expect(JSON.parse(calls[1].body!)).toEqual({ mode: "" });
+  });
+
   it("calls the question and secret-request paths with the bodies of the contract", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {

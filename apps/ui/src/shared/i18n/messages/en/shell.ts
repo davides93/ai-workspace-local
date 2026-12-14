@@ -74,4 +74,7 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.menu": "More",
   "shell.aggiornamento_disponibile_titolo": "Update available",
   "shell.cmd_download_model_prompt": "Download a model that suits this computer",
+  "shell.avanzate": "Advanced",
+  "shell.avanzate_sviluppatore_hint": "Show every technical section (agents, runtimes, security and settings).",
+  "shell.passa_a_sviluppatore": "Switch to Developer mode",
 };

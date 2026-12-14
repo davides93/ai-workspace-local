@@ -17,7 +17,7 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, disabled, placeholder, modelLabel, routing, localOnly, onOpenPrivacy, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
+export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, localOnly, onOpenPrivacy, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -25,6 +25,8 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   onBranchSend?: () => void;
   onStop: () => void;
   running: boolean;
+  /** Active run is paused on an open interactive prompt (`aiw.question` or `aiw.secret_request`): composer stays unlocked. */
+  waitingPrompt?: boolean;
   /** No session to write to. */
   disabled: boolean;
   placeholder: string;
@@ -79,8 +81,8 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   const converse = !!voice && voice.convo !== "off";
   const hasFiles = (attachments?.items.length ?? 0) > 0;
   const hasPayload = value.trim() !== "" || hasFiles;
-  const canSend = !disabled && !running && hasPayload;
-  const canBranchSend = !disabled && !!onBranchSend && hasPayload;
+  const canSend = !disabled && (!running || waitingPrompt) && hasPayload;
+  const canBranchSend = !disabled && !!onBranchSend && running && !waitingPrompt && hasPayload;
 
   const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const onDragOver = (e: DragEvent) => {
@@ -103,7 +105,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   };
   return (
     <div
-      className={`ws-composer${simple ? " is-simple" : ""}${dragging ? " is-dragging" : ""}`} ref={root}
+      className={`ws-composer${simple ? " is-simple" : ""}${waitingPrompt ? " is-prompt" : ""}${dragging ? " is-dragging" : ""}`} ref={root}
       onDragOver={onDragOver} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}
     >
       {attachments && <PendingAttachments items={attachments.items} onRemove={attachments.onRemove} />}
@@ -199,9 +201,10 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
             <span className="ws-branch-send-label">{t("chat.chiedi_in_nuovo_branch")}</span>
           </Button>
         )}
-        {running ? (
+        {running && (
           <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">{t("chat.ferma")}</Button>
-        ) : (
+        )}
+        {(!running || waitingPrompt) && (
           <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
         )}
       </div>
