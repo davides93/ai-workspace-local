@@ -37,6 +37,7 @@ describe("Settings view", () => {
     expect(within(panel).getByText(/Non blocca: il download dei modelli/)).toBeInTheDocument();
     await user.click(within(panel).getByRole("switch", { name: "Solo locale" }));
     await waitFor(() => expect(save).toHaveBeenCalledWith("global", "update.auto_download", false));
+    expect(save).toHaveBeenCalledWith("global", "privacy.allow_cloud_models", false);
     expect(save).toHaveBeenCalledWith("global", "search.provider", "off");
     expect(save).toHaveBeenCalledWith("global", "update.auto_check", false);
     await waitFor(() => expect(within(screen.getByTestId("privacy-panel")).getByText("Solo locale: attivo")).toBeInTheDocument());

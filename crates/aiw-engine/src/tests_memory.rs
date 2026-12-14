@@ -527,3 +527,26 @@ async fn teacher_agent_is_seeded_and_restored_when_missing() {
     assert!(e.agents().unwrap().iter().any(|a| a.id == "teacher"));
     assert!(e.agents().unwrap().iter().any(|a| a.id == "operator"));
 }
+
+#[tokio::test]
+async fn clean_text_redacts_full_known_secrets_and_no_privacy_table_is_persisted() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let runtime_secret = "remote-cloud-secret-987654321";
+    e.update_runtime_settings("remote-openai", serde_json::json!({ "api_key": runtime_secret }).as_object().unwrap().clone()).unwrap();
+    // `Engine::clean_text` must redact runtime/vault secrets from `known_secrets`, not only MCP secrets.
+    let m = e
+        .memory_create(MemoryCreate {
+            text: format!("Chiave da non salvare: {runtime_secret} per alice@example.com"),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!m.text.contains(runtime_secret), "memory leaked runtime secret: {}", m.text);
+    assert!(m.text.contains(crate::traces::REDACTED), "expected [SEGRETO] in: {}", m.text);
+
+    // Ephemeral privacy mappings must never create a SQLite table.
+    let tables = e.0.store.table_counts().unwrap();
+    assert!(
+        tables.iter().all(|(k, _)| !k.contains("privacy") && !k.contains("placeholder") && !k.contains("mask")),
+        "unexpected privacy table persisted in SQLite: {tables:?}"
+    );
+}

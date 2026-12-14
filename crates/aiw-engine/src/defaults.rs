@@ -196,6 +196,8 @@ pub fn is_builtin_agent(id: &str) -> bool {
     agents().iter().any(|a| a.id == id)
 }
 
+use std::collections::BTreeMap;
+
 /// What this device can run right now, as seen by the first-run seeding (derived from the
 /// runtime registry, so the profile always points at something that is really registered).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -206,15 +208,19 @@ pub struct Availability {
     pub llama_embedded: bool,
     /// Models of a running Ollama server (empty: not running, or nothing installed).
     pub ollama_models: Vec<String>,
+    /// Byte sizes reported by Ollama `GET /api/tags`, keyed by model name.
+    pub ollama_model_sizes: BTreeMap<String, u64>,
 }
 
 impl Availability {
     pub fn from_runtimes(list: &[RuntimeInfo]) -> Self {
         let find = |id: &str| list.iter().find(|r| r.id == id);
+        let ollama = find("ollama").filter(|r| r.status == "running");
         Self {
             llama_server: find("llama-server").is_some_and(|r| matches!(r.status.as_str(), "available" | "running")),
             llama_embedded: find("llama-embedded").is_some_and(|r| r.status == "running"),
-            ollama_models: find("ollama").filter(|r| r.status == "running").map(|r| r.loaded_models.clone()).unwrap_or_default(),
+            ollama_models: ollama.map(|r| r.loaded_models.clone()).unwrap_or_default(),
+            ollama_model_sizes: ollama.map(|r| r.loaded_model_sizes.clone()).unwrap_or_default(),
         }
     }
 
@@ -273,7 +279,7 @@ fn pick_local<'a>(models: &'a [LocalModel], device: &DeviceProfile) -> Option<(&
     })
 }
 
-pub(crate) fn profile(description: String, runtime_id: &str, model: &str, ctx: u32) -> InferenceProfile {
+pub(crate) fn profile(description: String, runtime_id: &str, model: &str, ctx: u32, allow_remote: bool) -> InferenceProfile {
     InferenceProfile {
         id: "default".into(),
         name: "Predefinito".into(),
@@ -289,7 +295,7 @@ pub(crate) fn profile(description: String, runtime_id: &str, model: &str, ctx: u
             thinking: None,
             thinking_budget: None,
             adapters: vec![],
-            allow_remote: false,
+            allow_remote,
         },
     }
 }
@@ -303,20 +309,20 @@ pub fn default_profile(models: &[LocalModel], device: &DeviceProfile, avail: &Av
     let gguf_rt = avail.gguf_runtime();
     let ollama = avail.ollama_chat_model();
     let phone = matches!(device.os.as_str(), "android" | "ios");
-    let ollama_profile = |model: &str| profile(format!("{model} su Ollama"), "ollama", model, 8192);
+    let ollama_profile = |model: &str| profile(format!("{model} su Ollama"), "ollama", model, 8192, false);
     let local = pick_local(models, device);
 
     match (gguf_rt, local) {
         (Some(rt), Some((m, fit))) => {
             let place = if rt == "llama-embedded" { "llama.cpp (in-process)" } else { "llama.cpp" };
-            return profile(format!("{} su {place}", m.name), rt, &m.id, context_for(m.context_length, fit));
+            return profile(format!("{} su {place}", m.name), rt, &m.id, context_for(m.context_length, fit), false);
         }
         // A local model, but no engine for it yet: an Ollama that is up wins, otherwise keep the
         // pairing with llama-server, which the user is told to install on first use.
         (None, Some((m, fit))) => {
             return match ollama {
                 Some(o) => ollama_profile(o),
-                None => profile(format!("{} su llama.cpp", m.name), "llama-server", &m.id, context_for(m.context_length, fit)),
+                None => profile(format!("{} su llama.cpp", m.name), "llama-server", &m.id, context_for(m.context_length, fit), false),
             };
         }
         (_, None) => {}
@@ -326,7 +332,7 @@ pub fn default_profile(models: &[LocalModel], device: &DeviceProfile, avail: &Av
     }
     // Nothing fits and nothing else runs. A model that is too large is worse than a placeholder.
     let runtime = gguf_rt.unwrap_or(if phone { "llama-embedded" } else { "llama-server" });
-    profile("Scarica un modello da Modelli per iniziare".into(), runtime, "", 8192)
+    profile("Scarica un modello da Modelli per iniziare".into(), runtime, "", 8192, false)
 }
 
 /// The example suite (`docs/evals/esempio.yaml`), stored on first run.
@@ -452,7 +458,12 @@ mod tests {
     }
 
     fn avail(server: bool, embedded: bool, ollama: &[&str]) -> Availability {
-        Availability { llama_server: server, llama_embedded: embedded, ollama_models: ollama.iter().map(|s| s.to_string()).collect() }
+        Availability {
+            llama_server: server,
+            llama_embedded: embedded,
+            ollama_models: ollama.iter().map(|s| s.to_string()).collect(),
+            ollama_model_sizes: Default::default(),
+        }
     }
 
     const TOOLS: &[&str] = &["chat", "tools"];
