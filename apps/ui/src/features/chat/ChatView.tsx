@@ -26,6 +26,8 @@ import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useTeams } from "../teams/api";
 import { teamAsAgent, teamIdOf } from "../teams/model/teams";
 import { useConfig } from "../settings/api";
+import { isLocalOnly } from "../settings/model/privacy";
+import { useRuntimes } from "../runtimes/api";
 import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
@@ -37,7 +39,10 @@ import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
 import { Composer } from "./components/Composer";
 import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
+import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
+import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
+import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import { useAttachments } from "./useAttachments";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
@@ -73,6 +78,7 @@ export function ChatView() {
   const agents = useAgents();
   const teams = useTeams();
   const profiles = useProfiles();
+  const runtimes = useRuntimes();
   const config = useConfig();
   const createSession = useCreateSession();
   const setSessionProfile = useSetSessionProfile();
@@ -153,6 +159,7 @@ export function ChatView() {
   const [promptPicker, setPromptPicker] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
   const [showLessons, setShowLessons] = useState(false);
+  const [showProactive, setShowProactive] = useState(false);
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
@@ -233,6 +240,7 @@ export function ChatView() {
 
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
+  useEffect(() => (simple ? onOpenProactiveDrawer(() => setShowProactive(true)) : undefined), [simple]);
   useEffect(() => {
     if (!openId) return;
     const seed = takeComposerSeed();
@@ -352,6 +360,10 @@ export function ChatView() {
   const pick = (text: string) => { setInput(text); setFocusTick((n) => n + 1); };
   const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
+  const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
+  const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
+  const routing: "local" | "cloud" | undefined = profile ? (activeRuntime?.kind === "remote" ? "cloud" : "local") : undefined;
+  const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
   const inspector = (
     <InspectorBody
       runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
@@ -368,7 +380,7 @@ export function ChatView() {
 
       <section className="ws-main" aria-label={tr("chat.workspace")}>
         <ChatHeader
-          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined} running={conv.running} simple={simple}
+          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined} routing={routing} running={conv.running} simple={simple}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={browser ? { open: browserShown, onToggle: toggleBrowser, status: shortStatus(browser), attention: browser.handover !== null && !browserShown, overlay: mode !== "inline" } : undefined}
@@ -408,12 +420,14 @@ export function ChatView() {
         )}
         {simple && !noSessions && <DownloadsStrip />}
         {simple && !noSessions && <DraftsStrip />}
+        {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
         {/* Simple interface only. The protected field is a tool (`aiw_secret_request`): the button that asks for it is shown only when the
             agent of this session has it (an old session of the Coder or the Operatore has not, and the button would ask for something
             it cannot do); the warning is shown anyway. */}
         {simple && (
           <SecretWarning
             text={input}
+            remote={routing === "cloud"}
             onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
           />
         )}
@@ -423,6 +437,7 @@ export function ChatView() {
           onStop={conv.stop} running={conv.running} disabled={(!openId && (!defaultAgent || createSession.isPending)) || logState.status !== "ready"}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          routing={routing} localOnly={localOnly} onOpenPrivacy={simple ? openMenu : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
           placeholder={
             logState.status === "loading"
@@ -464,6 +479,7 @@ export function ChatView() {
           </Suspense>
         </Drawer>
       )}
+      {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
     </div>
     </BrowserUiContext.Provider>
     </ChatActionsContext.Provider>
