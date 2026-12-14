@@ -24,9 +24,10 @@ export function Dialog({ title, onClose, children, footer, size = "md" }: {
 }
 
 /** Side panel (details, long forms). Same behaviour as Dialog: focus trap, Esc, focus restore, aria-modal. */
-export function Drawer({ title, subtitle, onClose, children, footer }: {
+export function Drawer({ title, subtitle, actions, onClose, children, footer }: {
   title: string;
   subtitle?: string;
+  actions?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
@@ -38,6 +39,7 @@ export function Drawer({ title, subtitle, onClose, children, footer }: {
           <h2>{title}</h2>
           {subtitle && <div className="muted text-sm">{subtitle}</div>}
         </div>
+        {actions}
         <IconButton aria-label={t("ui.chiudi")} icon="close" onClick={onClose} />
       </div>
       <div className="overlay-body">{children}</div>

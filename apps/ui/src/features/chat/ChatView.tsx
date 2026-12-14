@@ -39,7 +39,10 @@ import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
 import { Composer } from "./components/Composer";
 import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
+import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
+import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
+import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import { useAttachments } from "./useAttachments";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
@@ -154,6 +157,7 @@ export function ChatView() {
   const [promptPicker, setPromptPicker] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
   const [showLessons, setShowLessons] = useState(false);
+  const [showProactive, setShowProactive] = useState(false);
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
@@ -217,6 +221,7 @@ export function ChatView() {
 
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
+  useEffect(() => (simple ? onOpenProactiveDrawer(() => setShowProactive(true)) : undefined), [simple]);
   useEffect(() => {
     if (!openId) return;
     const seed = takeComposerSeed();
@@ -361,6 +366,7 @@ export function ChatView() {
         )}
         {simple && !noSessions && <DownloadsStrip />}
         {simple && !noSessions && <DraftsStrip />}
+        {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
         {/* Simple interface only. The protected field is a tool (`aiw_secret_request`): the button that asks for it is shown only when the
             agent of this session has it (an old session of the Coder or the Operatore has not, and the button would ask for something
             it cannot do); the warning is shown anyway. */}
@@ -412,6 +418,7 @@ export function ChatView() {
           </Suspense>
         </Drawer>
       )}
+      {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
     </div>
     </BrowserUiContext.Provider>
     </ChatActionsContext.Provider>

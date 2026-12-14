@@ -189,6 +189,7 @@ export class MockTransport implements Transport {
   async kill() {
     for (const [, p] of this.pendingApprovals) p.resolve(false);
     this.taskStore.killSwitch();
+    proactiveState.killed = true;
     this.ask.cancelRun();
     this.browser.endHandover();
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
@@ -837,7 +838,7 @@ export class MockTransport implements Transport {
     return {
       level, last_tick: proactiveState.lastTick, next_wake: level === "off" ? undefined : new Date(Date.now() + 30 * 60_000).toISOString(),
       budget_used_minutes: 2.5, budget_minutes: 15, open_proposals: proposals.filter((p) => p.kind === "proposal" && p.status === "open").length,
-      stopped_by_kill_switch: false,
+      stopped_by_kill_switch: proactiveState.killed,
     };
   }
   async proactiveTick(): Promise<TickResult> {
@@ -1833,6 +1834,7 @@ export class MockTransport implements Transport {
     // `null` removes the key from the layer, as the real config does.
     if (value === null) delete l.values[key];
     else l.values[key] = value;
+    if (key === "proactive.level") proactiveState.killed = false;
     return this.config();
   }
   async audit() { return structuredClone(audit); }
