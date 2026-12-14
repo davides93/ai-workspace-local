@@ -26,6 +26,19 @@ export function isRoutingModeBlocked(mode: RoutingMode, ceiling: RoutingMode | n
   return ceiling !== null && routingRank(mode) > routingRank(ceiling);
 }
 
+/**
+ * Ceiling for the per-chat routing control. A chat can only tighten the effective mode.
+ * A workspace value looser than that effective mode does not raise the ceiling: the raw
+ * workspace key is not a permission to go wider than what the engine will actually allow.
+ * `null` means every mode is allowed (`hybrid_auto`).
+ */
+export function chatRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
+  const effective = parseRoutingMode(config?.effective["routing.mode"]);
+  const ws = workspaceRoutingCeiling(config);
+  const cap = ws !== null && routingRank(ws) < routingRank(effective) ? ws : effective;
+  return cap === "hybrid_auto" ? null : cap;
+}
+
 /** Effective routing mode for a conversation. A per-chat override can only tighten the effective
  * mode (global, then workspace): it never loosens `local_only`. */
 export function effectiveRoutingMode(config: ConfigView | undefined, sessionOverride?: RoutingMode): RoutingMode {

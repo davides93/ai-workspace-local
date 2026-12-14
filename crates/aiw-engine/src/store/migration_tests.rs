@@ -442,6 +442,22 @@ fn a_step_that_fails_leaves_the_previous_version_and_none_of_its_tables() {
     assert_eq!(count(&conn, "sessions"), 1, "the data is intact");
 }
 
+/// The messages FTS setup used to swallow its error and still stamp the schema, so a failed
+/// index was never retried. Dropping `messages` makes the trigger fail: the step must roll back
+/// and leave the previous version.
+#[test]
+fn a_failed_messages_fts_setup_does_not_stamp_the_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aiw.db");
+    build(&path, 6, 6);
+    Connection::open(&path).unwrap().execute_batch("DROP TABLE messages;").unwrap();
+    let err = Store::open(&path).err().expect("the fts triggers need the messages table").to_string();
+    assert!(err.contains("versione 7"), "{err}");
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(user_version(&conn).unwrap(), 6, "a failed fts setup must not advance the schema");
+    assert!(!schema_objects(&conn).iter().any(|(_, name)| name == "messages_fts"), "the partial fts objects were rolled back");
+}
+
 #[test]
 fn an_empty_or_new_file_gets_the_whole_schema() {
     let dir = tempfile::tempdir().unwrap();

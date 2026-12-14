@@ -26,7 +26,7 @@ import { RememberCard } from "../learning/components/RememberCard";
 import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useTeams } from "../teams/api";
 import { teamAsAgent, teamIdOf } from "../teams/model/teams";
-import { effectiveRoutingMode, parseRoutingMode, workspaceRoutingCeiling } from "../../shared/lib/routing";
+import { chatRoutingCeiling, effectiveRoutingMode, parseRoutingMode } from "../../shared/lib/routing";
 import { useConfig } from "../settings/api";
 import { isLocalOnly } from "../settings/model/privacy";
 import { useRuntimes } from "../runtimes/api";
@@ -60,6 +60,7 @@ import { getDraft, setDraft } from "./model/drafts";
 import { forgetThinkingChoice } from "./model/thinkingChoice";
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
+import { resolveOpenSession } from "./model/sessions";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { useThinking } from "./useThinking";
@@ -123,12 +124,12 @@ export function ChatView() {
 
   // The open session lives in the URL (#/chat/:sessionId): back/forward, links and view switches keep it.
   const urlId = useParams().sessionId ?? null;
+  const qc = useQueryClient();
   const list = sessions.data;
-  const activeFromList = list?.find((s) => s.id === urlId) ?? null;
   const lastActiveRef = useRef<Session | null>(null);
-  if (activeFromList) lastActiveRef.current = activeFromList;
+  const active = resolveOpenSession(urlId, list, qc.getQueryData<Session[]>(qk.sessions.list()), lastActiveRef.current);
+  if (active) lastActiveRef.current = active;
   else if (!urlId) lastActiveRef.current = null;
-  const active = activeFromList ?? (urlId && lastActiveRef.current?.id === urlId ? lastActiveRef.current : null);
   const openId = active?.id ?? null;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
@@ -159,7 +160,6 @@ export function ChatView() {
   }, [openId]);
 
   // The open session was deleted from another client (404): forget it, go back to the list and say so.
-  const qc = useQueryClient();
   const gone = useCallback(
     (id: string) => {
       forgetSessionImages(id);
@@ -329,6 +329,8 @@ export function ChatView() {
         await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined);
         qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        setSearchQuery("");
+        setDebouncedQuery("");
         navigate(chatPath(child.id));
       } catch (e) {
         setInput(text);
@@ -345,6 +347,8 @@ export function ChatView() {
       { id: sessionId, fork_message_id: forkMessageId, title },
       {
         onSuccess: (child) => {
+          setSearchQuery("");
+          setDebouncedQuery("");
           navigate(chatPath(child.id));
           setShowSessions(false);
           setFocusTick((n) => n + 1);
@@ -356,6 +360,8 @@ export function ChatView() {
   const create = (input: NewSessionInput) =>
     createSession.mutate(input, {
       onSuccess: (s) => {
+        setSearchQuery("");
+        setDebouncedQuery("");
         navigate(chatPath(s.id));
         setShowSessions(false);
       },
@@ -423,7 +429,7 @@ export function ChatView() {
   const routing: "local" | "cloud" | undefined = profile ? (activeRuntime?.kind === "remote" ? "cloud" : "local") : undefined;
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
   const workspaceRoutingDefault = parseRoutingMode(config.data?.effective["routing.mode"]);
-  const routingCeiling = workspaceRoutingCeiling(config.data) ?? (workspaceRoutingDefault === "hybrid_auto" ? null : workspaceRoutingDefault);
+  const routingCeiling = chatRoutingCeiling(config.data);
   const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
   const inspector = !simple ? (
     <InspectorBody

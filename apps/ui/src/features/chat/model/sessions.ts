@@ -60,22 +60,38 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
   const archived = sorted.filter((s) => !!s.archived_at);
 
   const activeIds = new Set(active.map((s) => s.id));
+  const byId = new Map(active.map((s) => [s.id, s]));
+  // Walking up to a node already on the path means the parent links loop. That chat stays a root
+  // so a cycle cannot drop every participant out of the list.
+  const cycles = (id: string, parentId: string): boolean => {
+    const seen = new Set<string>([id]);
+    let cur: string | undefined = parentId;
+    while (cur) {
+      if (seen.has(cur)) return true;
+      seen.add(cur);
+      const node = byId.get(cur);
+      if (!node || node.pinned_at || !node.parent_id || !byId.has(node.parent_id)) return false;
+      cur = node.parent_id;
+    }
+    return false;
+  };
   const childrenByParent = new Map<string, Session[]>();
   const nestedIds = new Set<string>();
   for (const s of active) {
-    if (s.parent_id && activeIds.has(s.parent_id) && !s.pinned_at) {
+    if (s.parent_id && activeIds.has(s.parent_id) && !s.pinned_at && !cycles(s.id, s.parent_id)) {
       childrenByParent.set(s.parent_id, [...(childrenByParent.get(s.parent_id) ?? []), s]);
       nestedIds.add(s.id);
     }
   }
 
-  const expand = (roots: Session[]): SessionGroupEntry[] => {
+  const expand = (roots: Session[], trail: Set<string> = new Set()): SessionGroupEntry[] => {
     const out: SessionGroupEntry[] = [];
     for (const root of roots) {
-      out.push({ session: root, nested: false });
-      for (const child of childrenByParent.get(root.id) ?? []) {
-        out.push({ session: child, nested: true });
-      }
+      if (trail.has(root.id)) continue;
+      trail.add(root.id);
+      out.push({ session: root, nested: trail.size > 1 });
+      out.push(...expand(childrenByParent.get(root.id) ?? [], trail));
+      trail.delete(root.id);
     }
     return out;
   };
@@ -107,6 +123,23 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
   }
 
   return result;
+}
+
+/**
+ * The session named by the URL. A sidebar search hides threads that do not match, but the open
+ * chat is still the one in the unfiltered cache: otherwise the log stays on the loading state
+ * and the composer treats the missing id as "no session" and starts a different chat.
+ */
+export function resolveOpenSession(
+  urlId: string | null,
+  visible: readonly Session[] | null | undefined,
+  cached: readonly Session[] | null | undefined,
+  remembered: Session | null,
+): Session | null {
+  if (!urlId) return null;
+  return visible?.find((s) => s.id === urlId)
+    ?? cached?.find((s) => s.id === urlId)
+    ?? (remembered?.id === urlId ? remembered : null);
 }
 
 /** Sessions whose title, topic, or agent name contains every word of the query. */

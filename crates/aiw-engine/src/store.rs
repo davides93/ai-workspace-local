@@ -164,29 +164,31 @@ fn migrate_v7(conn: &Connection) -> Result<()> {
         .optional()
         .map_err(db)?
         .unwrap_or(false);
-    let fts_ok = conn
-        .execute_batch(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                session_id UNINDEXED,
-                message_id UNINDEXED,
-                content,
-                tokenize='unicode61 remove_diacritics 2'
-             );
-             CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-                INSERT INTO messages_fts(session_id, message_id, content)
-                VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
-             END;
-             CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-                DELETE FROM messages_fts WHERE message_id = old.id;
-             END;
-             CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF json ON messages BEGIN
-                DELETE FROM messages_fts WHERE message_id = old.id;
-                INSERT INTO messages_fts(session_id, message_id, content)
-                VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
-             END;",
-        )
-        .is_ok();
-    if fts_ok && !fts_existed {
+    // A failed FTS setup must fail the step. The caller stamps the schema version only after
+    // this returns, and each step is one transaction, so the next start retries instead of
+    // leaving search without an index forever.
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+            session_id UNINDEXED,
+            message_id UNINDEXED,
+            content,
+            tokenize='unicode61 remove_diacritics 2'
+         );
+         CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+            INSERT INTO messages_fts(session_id, message_id, content)
+            VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+         END;
+         CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+            DELETE FROM messages_fts WHERE message_id = old.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF json ON messages BEGIN
+            DELETE FROM messages_fts WHERE message_id = old.id;
+            INSERT INTO messages_fts(session_id, message_id, content)
+            VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+         END;",
+    )
+    .map_err(db)?;
+    if !fts_existed {
         conn.execute(
             "INSERT INTO messages_fts(session_id, message_id, content)
              SELECT session_id, id, COALESCE(json_extract(json, '$.content'), '') FROM messages",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "../../../shared/api/types";
-import { dayGroup, filterSessions, groupSessions, validateTitle } from "./sessions";
+import { dayGroup, filterSessions, groupSessions, resolveOpenSession, validateTitle } from "./sessions";
 
 // Wednesday 4 November 2026, 15:00 local time.
 const now = new Date(2026, 10, 4, 15, 0, 0);
@@ -55,6 +55,37 @@ describe("groupSessions", () => {
     ]);
     expect(groups[1].sessions.map((s) => s.id)).toEqual(["r"]);
     expect(groups[2].sessions.map((s) => s.id)).toEqual(["z"]);
+  });
+  it("keeps a branch of a branch under its parent, and a cycle stays visible", () => {
+    const parent = session("p", "Parent", at(-3));
+    const child: Session = { ...session("c", "Child", at(0, 12)), parent_id: "p" };
+    const grandchild: Session = { ...session("g", "Grandchild", at(0, 13)), parent_id: "c" };
+    const groups = groupSessions([grandchild, child, parent], now);
+    const entries = groups.flatMap((g) => g.entries.map((e) => [e.session.id, e.nested]));
+    expect(entries).toEqual([
+      ["p", false],
+      ["c", true],
+      ["g", true],
+    ]);
+
+    const loopA: Session = { ...session("a", "Loop A", at(0, 10)), parent_id: "b" };
+    const loopB: Session = { ...session("b", "Loop B", at(0, 11)), parent_id: "a" };
+    const loopIds = groupSessions([loopA, loopB], now).flatMap((g) => g.sessions.map((s) => s.id));
+    expect(loopIds.sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("resolveOpenSession", () => {
+  const parent = session("p", "Parent", at(0));
+  const child = session("c", "Branch", at(0, 12));
+  it("opens a branch the sidebar search filtered out, from the unfiltered cache", () => {
+    expect(resolveOpenSession("c", [parent], [parent, child], parent)).toMatchObject({ id: "c" });
+  });
+  it("does not reuse the parent when the url names another chat that is not cached", () => {
+    expect(resolveOpenSession("c", [parent], [parent], parent)).toBeNull();
+  });
+  it("returns null when the url has no session", () => {
+    expect(resolveOpenSession(null, [parent], [parent], parent)).toBeNull();
   });
 });
 

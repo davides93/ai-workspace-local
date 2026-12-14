@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigView, RuntimeInfo } from "../api/types";
 import {
+  chatRoutingCeiling,
   effectiveRoutingMode,
   isRemoteOpenAiConfigured,
   isRoutingModeBlocked,
@@ -43,6 +44,18 @@ describe("routing helpers", () => {
     const local = makeConfig("local_only");
     expect(effectiveRoutingMode(local, "hybrid_auto")).toBe("local_only");
     expect(effectiveRoutingMode(local, "hybrid_ask")).toBe("local_only");
+  });
+
+  it("does not let a looser workspace value raise the per-chat ceiling", () => {
+    const local = makeConfig("local_only");
+    const workspace = local.layers.find((l) => l.name === "workspace");
+    if (workspace) workspace.values["routing.mode"] = "hybrid_auto";
+    expect(local.effective["routing.mode"]).toBe("local_only");
+    expect(chatRoutingCeiling(local)).toBe("local_only");
+    expect(isRoutingModeBlocked("hybrid_ask", chatRoutingCeiling(local))).toBe(true);
+    expect(isRoutingModeBlocked("hybrid_auto", chatRoutingCeiling(local))).toBe(true);
+    expect(chatRoutingCeiling(makeConfig("hybrid_auto"))).toBeNull();
+    expect(chatRoutingCeiling(makeConfig("hybrid_auto", "hybrid_ask"))).toBe("hybrid_ask");
   });
 
   it("detects whether remote-openai is configured and reachable", () => {
