@@ -20,6 +20,15 @@ pub struct RunRow {
     pub finished_at: Option<String>,
 }
 
+/// Latest persisted compaction checkpoint for a session (`compaction_checkpoints`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionCheckpoint {
+    pub session_id: String,
+    pub up_to_seq: i64,
+    pub summary: String,
+    pub created_at: String,
+}
+
 mod memory;
 pub use memory::MemoryFilter;
 mod kb;
@@ -69,13 +78,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 8] = [
+const MIGRATIONS: [(i64, &str, Step); 9] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -87,6 +96,7 @@ const MIGRATIONS: [(i64, &str, Step); 8] = [
     (6, "token di accesso", tokens::migrate),
     (7, "metadati thread (kind, parent, fork, topic, pin, archivio) e indice FTS5 dei messaggi", migrate_v7),
     (8, "riassunto del thread e embedding locale per il routing della inbox", migrate_v8),
+    (9, "checkpoint di compattazione delle sessioni", migrate_v9),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -250,6 +260,18 @@ fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         profile: None,
         mode: None,
     })
+}
+
+fn migrate_v9(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS compaction_checkpoints (
+             session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+             up_to_seq INTEGER NOT NULL,
+             summary TEXT NOT NULL,
+             created_at TEXT NOT NULL
+         );",
+    )
+    .map_err(db)
 }
 
 fn user_version(conn: &Connection) -> Result<i64> {
@@ -839,6 +861,56 @@ impl Store {
             out.push(serde_json::from_str(&r.map_err(db)?)?);
         }
         Ok(out)
+    }
+    /// Stored messages of a session with `seq > after_seq`, together with their sequence numbers.
+    pub fn messages_with_seq(&self, session_id: &str, after_seq: i64) -> Result<Vec<(i64, ChatMessage)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT seq, json FROM messages WHERE session_id=?1 AND seq > ?2 ORDER BY seq").map_err(db)?;
+        let rows = st.query_map(params![session_id, after_seq], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r.map_err(db)?;
+            out.push((seq, serde_json::from_str(&json)?));
+        }
+        Ok(out)
+    }
+    /// Highest `seq` currently stored in `messages` for `session_id` (`0` if empty).
+    pub fn max_message_seq(&self, session_id: &str) -> Result<i64> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id=?1", params![session_id], |r| r.get(0))
+            .map_err(db)
+    }
+    /// Latest compaction checkpoint for `session_id`, if any.
+    pub fn compaction_checkpoint(&self, session_id: &str) -> Result<Option<CompactionCheckpoint>> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT session_id, up_to_seq, summary, created_at FROM compaction_checkpoints WHERE session_id=?1",
+                params![session_id],
+                |r| Ok(CompactionCheckpoint { session_id: r.get(0)?, up_to_seq: r.get(1)?, summary: r.get(2)?, created_at: r.get(3)? }),
+            )
+            .optional()
+            .map_err(db)
+    }
+    /// Persists or advances the compaction checkpoint for `session_id`.
+    pub fn upsert_compaction_checkpoint(&self, session_id: &str, up_to_seq: i64, summary: &str) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO compaction_checkpoints(session_id, up_to_seq, summary, created_at) VALUES(?1, ?2, ?3, ?4)
+                 ON CONFLICT(session_id) DO UPDATE SET
+                     up_to_seq=excluded.up_to_seq,
+                     summary=excluded.summary,
+                     created_at=excluded.created_at
+                 WHERE excluded.up_to_seq >= compaction_checkpoints.up_to_seq",
+                params![session_id, up_to_seq, summary, aiw_core::now_rfc3339()],
+            )
+            .map_err(db)?;
+        Ok(())
     }
 
     // ---------------- feedback
