@@ -168,6 +168,12 @@ pub struct HybridConfig {
     pub long_context_profile: Option<InferenceProfile>,
 }
 
+/// Runtimes that send the prompt off the device. Budget, confirmation and the fail-closed
+/// hybrid gate apply to both the configured cloud endpoint and a paired peer.
+fn is_cloud_runtime(runtime_id: &str) -> bool {
+    matches!(runtime_id, "remote-openai" | "aiw-peer")
+}
+
 impl HybridConfig {
     pub fn allows_cloud(&self) -> bool {
         matches!(self.mode.as_str(), "hybrid_auto" | "hybrid_ask")
@@ -783,12 +789,14 @@ impl AgentRunner {
             let mut escalation_reason: Option<&'static str> = None;
 
             // Pre-turn hybrid escalation & cloud budget enforcement.
-            let is_cloud = |p: &roles::Picked| p.profile.runtime_id == "remote-openai";
+            let is_cloud = |p: &roles::Picked| is_cloud_runtime(&p.profile.runtime_id);
             let local_ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
             let est_prompt_tokens = estimate_tokens(&messages);
 
             if is_cloud(&picked) {
-                let allowed = input.hybrid.as_ref().is_none_or(|h| h.allows_cloud());
+                // Missing hybrid config fails closed: a cloud turn is not allowed unless the run
+                // was explicitly opened in hybrid_ask or hybrid_auto.
+                let allowed = input.hybrid.as_ref().is_some_and(|h| h.allows_cloud());
                 if !allowed {
                     picked = routing.base().clone();
                 } else if input.budget.cloud_budget_exceeded() {
@@ -1381,10 +1389,35 @@ impl AgentRunner {
         answer: &str,
     ) -> Option<String> {
         let mut picked = routing.pick(ModelRole::Check, host).await;
-        if picked.profile.runtime_id == "remote-openai" && input.budget.cloud_budget_exceeded() {
-            picked = routing.base().clone();
+        if is_cloud_runtime(&picked.profile.runtime_id) {
+            let allowed = input.hybrid.as_ref().is_some_and(|h| h.allows_cloud());
+            let over_budget = input.budget.cloud_budget_exceeded();
+            let needs_confirm = input.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask");
+            let approved = if !allowed || over_budget {
+                false
+            } else if needs_confirm {
+                let req = ApprovalRequest {
+                    id: new_id("apr"),
+                    run_id: input.run_id.clone(),
+                    tool: "cloud_escalation".into(),
+                    args: json!({"role": "check", "model": picked.profile.model, "runtime": picked.profile.runtime_id}),
+                    risk: "medium".into(),
+                    reason: format!("Invia il controllo al modello cloud `{}`?", picked.profile.model),
+                };
+                host.approve(req).await
+            } else {
+                true
+            };
+            if !approved {
+                let local = routing.base().clone();
+                if is_cloud_runtime(&local.profile.runtime_id) {
+                    tracing::info!("check pass skipped: cloud review is not allowed");
+                    return None;
+                }
+                picked = local;
+            }
         }
-        let check_is_cloud = picked.profile.runtime_id == "remote-openai";
+        let check_is_cloud = is_cloud_runtime(&picked.profile.runtime_id);
         Self::announce(ev, &picked, None, None);
         let req = ChatRequest {
             model: picked.profile.model.clone(),

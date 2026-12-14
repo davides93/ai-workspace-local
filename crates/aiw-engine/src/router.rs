@@ -1149,7 +1149,7 @@ impl crate::Engine {
     /// Resolves a profile whose runtime is `auto`, or builds a fallback plan when an explicit
     /// profile links to a `fallback_profile_id`. Other profiles come back as they are, with no plan.
     pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
-        let allow_cloud = self.allow_cloud_models();
+        let allow_cloud = self.routing_mode().allows_remote() && self.allow_cloud_models();
         let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
             if !allow_cloud && self.is_remote_runtime(&p.runtime_id) {
@@ -1395,10 +1395,10 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                 if kind.is_load_error() {
                     env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), step.gpu_layers, &attempt.error);
                 }
-                // A capability or context-length error on a local runtime jumps to the reserved
-                // fallback profile, or else the next remote step. Another local runtime of the
-                // same model has the same limitation, so it is not tried.
-                let next_from = if !step.remote && capability {
+                // A missing capability (vision, tools) is a property of the model, so another
+                // local runtime of the same model is skipped. A context overflow is not: the next
+                // local candidate may have a larger window and must be tried before any cloud step.
+                let next_from = if !step.remote && matches!(kind, FailureKind::UnsupportedCapability) {
                     plan.steps
                         .iter()
                         .enumerate()
@@ -1406,7 +1406,7 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                         .find(|(_, s)| s.fallback_profile)
                         .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote))
                         .map(|(i, _)| i)?
-                } else if kind.should_fallback() {
+                } else if kind.should_fallback() || capability {
                     current + 1
                 } else {
                     return None;

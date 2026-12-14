@@ -1346,17 +1346,17 @@ async fn build_routed_switches_to_fallback_profile_on_context_overflow_and_unsup
     let p = RoutePlan::from_decision_with_fallback(plan(&["a", "b", "c"]).decision, "local-qwen", vec![], Some(fb_step)).unwrap();
     assert_eq!(p.steps.len(), 4);
 
-    // Context overflow jumps directly from `a` to the cloud fallback profile (skipping local `b` and `c`).
+    // Context overflow tries the next local candidate before the reserved cloud profile.
     let (env, starts, notes) = scripted(vec![
         ("a", Behaviour::FailsOnFirstRequest("HTTP 400: request exceeds the available context size")),
-        ("b", Behaviour::Serves("should not be called")),
+        ("b", Behaviour::Serves("dal locale")),
         ("c", Behaviour::Serves("should not be called")),
-        ("remote-openai", Behaviour::Serves("dal cloud")),
+        ("remote-openai", Behaviour::Serves("should not be called")),
     ]);
     let b = build_routed(&p, env).await.unwrap();
-    assert_eq!(said(&b).await.unwrap(), "dal cloud");
-    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
-    assert!(notes.lock().unwrap()[0].contains("ha superato il limite di contesto: uso Cloud"), "{:?}", notes.lock().unwrap());
+    assert_eq!(said(&b).await.unwrap(), "dal locale");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    assert!(notes.lock().unwrap()[0].contains("ha superato il limite di contesto: uso b"), "{:?}", notes.lock().unwrap());
 
     // Unsupported capability also jumps directly to the cloud fallback profile.
     let (env, starts, notes) = scripted(vec![
@@ -1432,14 +1432,19 @@ async fn save_profile_validates_fallback_profile_id_chains_and_references() {
 async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_end_to_end() {
     let (e, _d, _w) = engine_on(cpu_only()).await;
     // Register 3 local runtimes plus the remote-openai runtime echoing the exact requested model.
-    e.register_native_runtime("llama-embedded", Arc::new(Failing("HTTP 400: prompt exceeds the available context size".into())));
-    e.register_native_runtime("koboldcpp", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("kobold")])));
-    e.register_native_runtime("llamafile", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("llamafile")])));
+    let overflow = "HTTP 400: prompt exceeds the available context size";
+    e.register_native_runtime("llama-embedded", Arc::new(Failing(overflow.into())));
+    e.register_native_runtime("koboldcpp", Arc::new(Failing(overflow.into())));
+    e.register_native_runtime("llamafile", Arc::new(Failing(overflow.into())));
     e.register_native_runtime("remote-openai", Arc::new(ModelEchoBackend));
     *e.0.models.write().unwrap() = vec![local("qwen3-4b-q4_k_m", 2.5)];
 
     e.save_profile(cloud_profile("my-cloud", "gpt-4o-mini")).unwrap();
     e.set_config("global", "routing.cloud_fallback_profile", json!("my-cloud")).unwrap();
+    // Default routing.mode is local_only: the configured cloud profile must not enter the plan.
+    let (_p, locked) = e.profile_routed("auto:agent").unwrap();
+    assert!(locked.unwrap().steps.iter().all(|s| !s.remote), "local_only must ignore routing.cloud_fallback_profile");
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
 
     // RoutePlan for `auto:agent` keeps all 3 local runtimes AND appends the cloud fallback as the 4th step.
     let (_p, plan) = e.profile_routed("auto:agent").unwrap();
@@ -1463,11 +1468,12 @@ async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_en
             _ => None,
         })
         .collect();
-    assert_eq!(events.len(), 2, "{events:?}");
-    assert_eq!(events[0]["runtime"], "llama-embedded");
-    assert_eq!(events[1]["runtime"], "remote-openai");
-    assert_eq!(events[1]["model"], "gpt-4o-mini");
-    assert!(events[1]["fallback"]["note"].as_str().unwrap().contains("ha superato il limite di contesto"));
+    assert!(events.iter().any(|ev| ev["runtime"] == "llama-embedded"), "{events:?}");
+    assert!(events.iter().any(|ev| ev["runtime"] == "koboldcpp"), "context overflow must try the next local runtime: {events:?}");
+    let last = events.last().unwrap();
+    assert_eq!(last["runtime"], "remote-openai");
+    assert_eq!(last["model"], "gpt-4o-mini");
+    assert!(last["fallback"]["note"].as_str().unwrap_or("").contains("ha superato il limite di contesto"), "{last}");
     let answer = e.messages(&s.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
     assert_eq!(answer, "model:gpt-4o-mini");
 
@@ -1541,11 +1547,84 @@ async fn capability_error_skips_other_local_runtimes_directly_to_remote() {
     )
     .unwrap();
     let (env, starts, _notes) = scripted(vec![
-        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: maximum context length exceeded")),
+        ("a", Behaviour::FailsOnFirstRequest("this model does not support vision")),
         ("b", Behaviour::Serves("should not be called")),
         ("remote-openai", Behaviour::Serves("risposta cloud")),
     ]);
     let b = build_routed(&cap_plan, env).await.unwrap();
     assert_eq!(said(&b).await.unwrap(), "risposta cloud");
     assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
+}
+
+#[tokio::test]
+async fn context_overflow_tries_the_next_local_candidate_before_cloud() {
+    let plan = RoutePlan::from_decision(
+        aiw_core::api::RouteDecision {
+            model: "local-gguf".into(),
+            wanted_context: 8192,
+            candidates: vec![
+                aiw_core::api::RouteCandidate {
+                    rank: 1,
+                    runtime_id: "a".into(),
+                    runtime_name: "a".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 4096,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 2,
+                    runtime_id: "b".into(),
+                    runtime_name: "b".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale più ampio".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 3,
+                    runtime_id: "remote-openai".into(),
+                    runtime_name: "Endpoint remoto".into(),
+                    model: "gpt-4o".into(),
+                    accelerator: "remote".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 128_000,
+                    need_mb: 0,
+                    kv_mb: 0,
+                    kv_estimated: false,
+                    remote: true,
+                    ready: true,
+                    reason: "cloud".into(),
+                },
+            ],
+            excluded: vec![],
+            notes: vec![],
+        },
+        "local-gguf",
+        vec![],
+    )
+    .unwrap();
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: maximum context length exceeded")),
+        ("b", Behaviour::Serves("risposta locale")),
+        ("remote-openai", Behaviour::Serves("non dovevo")),
+    ]);
+    let b = build_routed(&plan, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "risposta locale");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "b"]);
 }

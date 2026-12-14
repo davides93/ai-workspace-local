@@ -985,7 +985,7 @@ impl Engine {
             let p = self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?;
             return self.resolve_runtime(p);
         };
-        let allow_remote = self.routing_mode().allows_remote();
+        let allow_remote = self.routing_mode().allows_remote() && self.allow_cloud_models();
         let device = self.device();
         let local = self.live_local_models();
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
@@ -1009,14 +1009,14 @@ impl Engine {
                 }
             }
         }
-        if let Some(fallback) = self.cloud_fallback_profile()? {
-            match self.resolve_runtime(fallback) {
-                Ok(routed) => return Ok(routed),
-                Err(e) if last_err.is_none() => last_err = Some(e),
-                Err(_) => {}
-            }
-        }
         if allow_remote {
+            if let Some(fallback) = self.cloud_fallback_profile()? {
+                match self.resolve_runtime(fallback) {
+                    Ok(routed) => return Ok(routed),
+                    Err(e) if last_err.is_none() => last_err = Some(e),
+                    Err(_) => {}
+                }
+            }
             if let Some(p) = self.cloud_escalation_profile(task) {
                 match self.resolve_runtime(p) {
                     Ok(routed) => return Ok(routed),
@@ -1113,14 +1113,16 @@ impl Engine {
             return Ok(p);
         }
         if task != AdviserTask::Vision {
-            if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
+            if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| {
+                !p.model.is_empty() && (allow_remote || !self.is_remote_runtime(&p.runtime_id))
+            }) {
                 return Ok(p);
             }
         }
-        if let Some(fallback) = self.cloud_fallback_profile()? {
-            return Ok(fallback);
-        }
         if allow_remote {
+            if let Some(fallback) = self.cloud_fallback_profile()? {
+                return Ok(fallback);
+            }
             if let Some(p) = self.cloud_escalation_profile(task) {
                 return Ok(p);
             }
@@ -2911,6 +2913,20 @@ impl Engine {
                 inputs.insert("payload".into(), Value::String(String::from_utf8_lossy(body).chars().take(100_000).collect()));
             }
         }
+        let now = aiw_core::datetime::Local::now();
+        if let Some(block) = self.automation_gate().evaluate(now, false) {
+            let _ = self.0.store.add_audit(&AuditEntry {
+                id: new_id("aud"),
+                ts: now_rfc3339(),
+                run_id: None,
+                actor: "webhook".into(),
+                action: "workflow.skipped".into(),
+                tool: None,
+                decision: Some(block.reason.into()),
+                detail: format!("{}: {}", wf.name, block.text),
+            });
+            return Err(Error::Conflict(block.text));
+        }
         self.run_workflow(id, inputs, "webhook").await
     }
     pub fn delete_workflow(&self, id: &str) -> Result<bool> {
@@ -2984,7 +3000,8 @@ impl Engine {
         let wf: WorkflowDef = self.0.store.get_doc("workflow", id)?.ok_or_else(|| Error::NotFound(format!("workflow {id} non trovato")))?;
         let state = aiw_workflow::WorkflowState::new(&wf, inputs);
         let run_id = state.run.id.clone();
-        let charge_budget = actor == "workflow" || matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. });
+        let charge_budget = matches!(actor, "workflow" | "webhook")
+            || matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. } | WorkflowTrigger::Webhook { .. });
         let _ = self.0.store.add_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),

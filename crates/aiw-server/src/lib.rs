@@ -1799,9 +1799,17 @@ struct RunWf {
     #[serde(default)]
     confirm_kill_switch: bool,
 }
-async fn run_workflow(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<RunWf>>) -> ApiResult<WorkflowRun> {
+async fn run_workflow(
+    State(s): State<AppState>,
+    IsOwner(owner): IsOwner,
+    Path(id): Path<String>,
+    body: Option<Json<RunWf>>,
+) -> ApiResult<WorkflowRun> {
     let body = body.map(|b| b.0).unwrap_or_default();
-    ok(s.engine.run_workflow_with_confirm(&id, body.inputs, "user", body.confirm_kill_switch).await?)
+    // The kill switch is a hard stop. Only the owner of this computer can confirm a one-off run;
+    // a paired device, a webhook, or the assistant cannot set the flag and slip past it.
+    let confirm = owner && body.confirm_kill_switch;
+    ok(s.engine.run_workflow_with_confirm(&id, body.inputs, "user", confirm).await?)
 }
 #[derive(Deserialize, Default)]
 struct ResumeWf {

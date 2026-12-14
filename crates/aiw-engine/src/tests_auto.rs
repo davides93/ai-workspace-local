@@ -122,8 +122,14 @@ async fn resolve_auto_profile_uses_cloud_fallback_when_no_local_model_fits() {
     assert!(matches!(e.resolve_auto_profile(AdviserTask::Agent), Err(Error::Conflict(_))));
     assert!(matches!(e.resolve_auto_profile(AdviserTask::Vision), Err(Error::Conflict(_))));
 
-    // Configured cloud fallback resolves instead of returning Conflict.
+    // The default mode is local_only: a configured cloud profile must not resolve.
     e.set_config("global", "routing.cloud_fallback_profile", json!("cloud")).unwrap();
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Agent), Err(Error::Conflict(_))));
+    assert!(matches!(e.resolve_auto_profile(AdviserTask::Vision), Err(Error::Conflict(_))));
+    assert!(matches!(e.profile_routed("auto:agent"), Err(Error::Conflict(_))));
+
+    // hybrid_auto is the explicit choice that may leave the device.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     let agent_p = e.resolve_auto_profile(AdviserTask::Agent).unwrap();
     assert_eq!((agent_p.id.as_str(), agent_p.runtime_id.as_str(), agent_p.model.as_str()), ("cloud", "remote-openai", "gpt-4o"));
     let vision_p = e.resolve_auto_profile(AdviserTask::Vision).unwrap();

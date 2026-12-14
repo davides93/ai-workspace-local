@@ -412,6 +412,57 @@ async fn rewind_restores_originals_deletes_created_files_and_refuses_a_running_r
     assert!(matches!(engine.rewind("run_rw"), Err(Error::NotFound(_))));
 }
 
+fn webhook_workflow(id: &str) -> WorkflowDef {
+    serde_json::from_value(json!({
+        "id": id,
+        "name": format!("Webhook {id}"),
+        "enabled": true,
+        "trigger": {"kind": "webhook", "secret": "0123456789abcdef"},
+        "inputs": {},
+        "steps": [
+            {"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "."}}
+        ]
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn webhook_triggers_honor_quiet_hours_battery_budget_and_the_kill_switch() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    e.save_workflow(webhook_workflow("hook_gate")).unwrap();
+    let wf = e.workflows().unwrap().into_iter().find(|w| w.id == "hook_gate").unwrap();
+    let aiw_core::api::WorkflowTrigger::Webhook { secret } = wf.trigger else { panic!("trigger") };
+
+    let now = aiw_core::datetime::Local::now();
+    let h = now.time().hour();
+    let quiet_spec = if h == 23 { "23:00-00:00".to_string() } else { format!("{h:02}:00-{:02}:00", h + 1) };
+    e.set_config("global", "proactive.quiet_hours", json!(quiet_spec)).unwrap();
+    let quiet = e.trigger_webhook("hook_gate", Some(secret.as_str()), None, b"{}").await;
+    assert!(matches!(quiet, Err(Error::Conflict(_))), "{quiet:?}");
+    assert!(e.audit().iter().any(|a| a.action == "workflow.skipped" && a.decision.as_deref() == Some("quiet_hours")));
+
+    e.set_config("global", "proactive.quiet_hours", json!("")).unwrap();
+    e.set_config("global", "proactive.only_on_power", json!(true)).unwrap();
+    e.set_on_power(Some(false));
+    let battery = e.trigger_webhook("hook_gate", Some(secret.as_str()), None, b"{}").await;
+    assert!(matches!(battery, Err(Error::Conflict(_))), "{battery:?}");
+    assert!(e.audit().iter().any(|a| a.decision.as_deref() == Some("battery")));
+
+    e.set_on_power(Some(true));
+    e.set_config("global", "proactive.daily_budget_minutes", json!(0)).unwrap();
+    let budget = e.trigger_webhook("hook_gate", Some(secret.as_str()), None, b"{}").await;
+    assert!(matches!(budget, Err(Error::Conflict(_))), "{budget:?}");
+    assert!(e.audit().iter().any(|a| a.decision.as_deref() == Some("daily_budget")));
+
+    e.set_config("global", "proactive.daily_budget_minutes", json!(15)).unwrap();
+    e.kill().await;
+    let killed = e.trigger_webhook("hook_gate", Some(secret.as_str()), None, b"{}").await;
+    assert!(matches!(killed, Err(Error::Conflict(_))), "{killed:?}");
+    assert!(e.workflow_runs().iter().all(|r| r.workflow_id != "hook_gate"));
+}
+
 fn scheduled_workflow(id: &str) -> WorkflowDef {
     serde_json::from_value(json!({
         "id": id,
@@ -464,7 +515,9 @@ async fn kill_switch_cancels_active_workflows_and_blocks_scheduled_triggers_unti
     assert!(e.audit().iter().any(|a| a.action == "workflow.skipped" && a.decision.as_deref() == Some("kill_switch")));
 
     // Manual run is refused without explicit confirmation, allowed with confirmation.
+    // A non-user actor cannot flip the same flag and walk past the kill switch.
     assert!(matches!(e.run_workflow("durable", Map::new(), "user").await, Err(Error::Conflict(_))));
+    assert!(matches!(e.run_workflow_with_confirm("sched_kill", Map::new(), "webhook", true).await, Err(Error::Conflict(_))));
     let manual = e.run_workflow_with_confirm("sched_kill", Map::new(), "user", true).await.unwrap();
     wait_until("manual succeeded", || e.workflow_runs().iter().any(|r| r.id == manual.id && r.status == "succeeded")).await;
 

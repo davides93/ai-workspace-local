@@ -332,6 +332,13 @@ async fn cloud_budget_exhaustion_falls_back_to_local_and_emits_event() {
     rp.plan = cp.clone();
     rp.act = cp; // also remote, so turn 2 would try cloud if budget were not exceeded
     let mut i = with_roles(dir.path(), rp);
+    i.hybrid = Some(crate::runner::HybridConfig {
+        mode: "hybrid_auto".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
     i.budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(50)));
 
     let out = AgentRunner::run(i, host.clone()).await.unwrap();
@@ -343,6 +350,84 @@ async fn cloud_budget_exhaustion_falls_back_to_local_and_emits_event() {
     assert_eq!(budget_events[0]["fallback"], "local");
     assert_eq!(budget_events[0]["used"], 60);
     assert_eq!(budget_events[0]["limit"], 50);
+}
+
+#[tokio::test]
+async fn missing_hybrid_config_refuses_cloud_and_peer_turns() {
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Resto locale.")], true);
+    let cloud = give(&host, "cloud-plan", vec![ScriptedBackend::text_turn("non dovevo")]);
+    let mut rp = RolePlan::default();
+    rp.plan = Some(RoleModel { profile: cloud_prof("cloud-plan"), can_reason: true });
+    let i = with_roles(dir.path(), rp);
+    assert!(i.hybrid.is_none());
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Resto locale.");
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0, "missing hybrid config must not call the cloud");
+    assert!(!host.backend.requests.lock().unwrap().is_empty());
+
+    // The plan role itself is the paired peer: the first call must stay local.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Resto locale.")], true);
+    let peer_be = give(&host, "peer-model", vec![ScriptedBackend::text_turn("non dovevo")]);
+    let mut peer = cloud_prof("peer-model");
+    peer.runtime_id = "aiw-peer".into();
+    let mut rp = RolePlan::default();
+    rp.plan = Some(RoleModel { profile: peer, can_reason: false });
+    let i = with_roles(dir.path(), rp);
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Resto locale.");
+    assert_eq!(peer_be.requests.lock().unwrap().len(), 0, "missing hybrid config must not call a paired peer");
+}
+
+#[tokio::test]
+async fn peer_budget_exhaustion_falls_back_to_local() {
+    use crate::runner::CLOUD_BUDGET_EVENT;
+
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback locale.")], true);
+    let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    let mut peer = cloud_prof("peer-plan");
+    peer.runtime_id = "aiw-peer".into();
+    let peer_be = give(&host, "peer-plan", vec![turn1]);
+    let mut rp = RolePlan::default();
+    rp.plan = Some(RoleModel { profile: peer.clone(), can_reason: true });
+    rp.act = Some(RoleModel { profile: peer, can_reason: false });
+    let mut i = with_roles(dir.path(), rp);
+    i.hybrid = Some(crate::runner::HybridConfig {
+        mode: "hybrid_auto".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    i.budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(50)));
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Fallback locale.");
+    assert_eq!(peer_be.requests.lock().unwrap().len(), 1, "only the first turn may use the peer");
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1, "the next turn stays local once the budget is spent");
+    assert_eq!(custom_events(&host, CLOUD_BUDGET_EVENT).len(), 1);
+}
+
+#[tokio::test]
+async fn check_pass_does_not_escalate_to_cloud_without_confirmation() {
+    let (host, dir) = setup(vec![], false);
+    give(&host, "big", vec![write_call()]);
+    give(&host, "fast", vec![ScriptedBackend::text_turn("Fatto.")]);
+    let cloud = give(&host, "cloud-check", vec![ScriptedBackend::text_turn("PASS")]);
+    let mut rp = plan(false);
+    rp.check = Some(RoleModel { profile: cloud_prof("cloud-check"), can_reason: false });
+    rp.check_enabled = true;
+    let mut i = with_roles(dir.path(), rp);
+    i.policy.mode = "auto".into();
+    i.hybrid = Some(crate::runner::HybridConfig {
+        mode: "hybrid_ask".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Fatto.");
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0, "a check pass must not call the cloud when confirmation is refused");
 }
 
 #[allow(dead_code)]
