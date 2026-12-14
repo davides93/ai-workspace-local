@@ -896,6 +896,19 @@ impl crate::Engine {
         self.0.config.get_str("routing.mode").as_deref().map(RoutingMode::parse).unwrap_or_default()
     }
 
+    /// Effective hybrid routing policy for a session: applies the per-session override if set,
+    /// while clamping against any stricter workspace ceiling (`WORKSPACE_TIGHTEN_ONLY`).
+    pub fn routing_mode_for_session(&self, session_id: Option<&str>) -> RoutingMode {
+        let mut mode = session_id
+            .and_then(|id| self.session_routing_mode(id))
+            .and_then(|s| RoutingMode::parse_strict(&s))
+            .unwrap_or_else(|| self.routing_mode());
+        if let Some(ceiling) = self.0.config.workspace_routing_ceiling() {
+            mode = mode.min(ceiling);
+        }
+        mode
+    }
+
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
@@ -927,8 +940,13 @@ impl crate::Engine {
         })
     }
 
-    /// Resolves a profile whose runtime is `auto`. Other profiles come back as they are, with no plan.
-    pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+    /// Resolves a profile whose runtime is `auto`, using an explicit effective [`RoutingMode`] (e.g. per-session override).
+    /// Other profiles come back as they are, with no plan.
+    pub(crate) fn resolve_runtime_with_mode(
+        &self,
+        mut p: InferenceProfile,
+        mode: RoutingMode,
+    ) -> Result<(InferenceProfile, Option<RoutePlan>)> {
         if p.runtime_id != "auto" {
             return Ok((p, None));
         }
@@ -939,7 +957,6 @@ impl crate::Engine {
             )));
         }
         let task = crate::adviser::parse_auto_profile(&p.id);
-        let mode = self.routing_mode();
         let allow_remote = if task.is_some() { mode.allows_remote() } else { p.params.allow_remote || mode.allows_remote() };
         p.params.allow_remote = allow_remote;
         let spec = self.model_spec(&p.model);
@@ -1156,13 +1173,18 @@ impl crate::Engine {
                 );
             })
         };
-        let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode().requires_confirmation() {
+        let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode_for_session(session_id.as_deref()).requires_confirmation() {
             let engine = engine.clone();
             let rid = run_id.to_string();
             Some(Box::new(move |step: &RouteStep, reason: &str| {
                 let (engine, rid, session_id) = (engine.clone(), rid.clone(), session_id.clone());
                 let (step, reason) = (step.clone(), reason.to_string());
                 Box::pin(async move {
+                    if let Some(sid) = session_id.as_deref() {
+                        if engine.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
+                            return Ok(());
+                        }
+                    }
                     if deny_approvals {
                         return Err(Error::Denied("conferma per l'escalation verso il cloud non disponibile in questo run".into()));
                     }

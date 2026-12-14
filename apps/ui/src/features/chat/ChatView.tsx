@@ -25,12 +25,13 @@ import { RememberCard } from "../learning/components/RememberCard";
 import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useTeams } from "../teams/api";
 import { teamAsAgent, teamIdOf } from "../teams/model/teams";
+import { effectiveRoutingMode, parseRoutingMode, workspaceRoutingCeiling } from "../../shared/lib/routing";
 import { useConfig } from "../settings/api";
 import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
-import { useCreateSession, useSessions, useSetSessionProfile } from "./api";
+import { useCreateSession, useSessions, useSetSessionProfile, useSetSessionRoutingMode } from "./api";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
@@ -76,6 +77,7 @@ export function ChatView() {
   const config = useConfig();
   const createSession = useCreateSession();
   const setSessionProfile = useSetSessionProfile();
+  const setSessionRoutingMode = useSetSessionRoutingMode();
   // Mobile and Mac App Store: bring back the agent's native browser after the user closes it.
   const api = useApi();
   const system = useSystem();
@@ -298,6 +300,9 @@ export function ChatView() {
   const pick = (text: string) => { setInput(text); setFocusTick((n) => n + 1); };
   const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
+  const workspaceRoutingDefault = parseRoutingMode(config.data?.effective["routing.mode"]);
+  const routingCeiling = workspaceRoutingCeiling(config.data);
+  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
   const inspector = (
     <InspectorBody
       runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
@@ -314,7 +319,9 @@ export function ChatView() {
 
       <section className="ws-main" aria-label={tr("chat.workspace")}>
         <ChatHeader
-          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined} running={conv.running} simple={simple}
+          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
+          routing={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
+          running={conv.running} simple={simple}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={browser ? { open: browserShown, onToggle: toggleBrowser, status: shortStatus(browser), attention: browser.handover !== null && !browserShown, overlay: mode !== "inline" } : undefined}
@@ -394,7 +401,23 @@ export function ChatView() {
         </ModalShell>
       )}
       {simple && showOptions && (
-        <ConversationOptions profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data} chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })} onClose={() => setShowOptions(false)} />
+        <ConversationOptions
+          profile={profile}
+          role={profileRoleLabel(profile, models.data ?? [])}
+          agent={agent}
+          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          voice={voice}
+          models={profiles.data}
+          chosenProfile={active?.profile}
+          onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
+          routing={{
+            override: active?.routing_mode,
+            workspaceDefault: workspaceRoutingDefault,
+            ceiling: routingCeiling,
+            onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
+          }}
+          onClose={() => setShowOptions(false)}
+        />
       )}
       {simple && showLessons && (
         <Drawer title={tr("learning.lezioni_da_rivedere")} onClose={() => setShowLessons(false)}>

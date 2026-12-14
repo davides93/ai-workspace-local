@@ -792,6 +792,9 @@ export const TEAM_PREFIX = "team:";
 /** Prefix of the id of a remote agent in a team. */
 export const REMOTE_PREFIX = "remote:";
 
+/** How automatic routing treats remote/cloud endpoints (`routing.mode`). */
+export type RoutingMode = "local_only" | "hybrid_ask" | "hybrid_auto";
+
 // ---------- Sessions, messages, runs ----------
 export interface Session {
   id: string;
@@ -806,6 +809,8 @@ export interface Session {
   channel?: ChannelKind | "shared";
   /** Inference profile chosen for this conversation only (the model switched from the chat); absent: the agent's own. */
   profile?: string;
+  /** Hybrid routing override for this conversation only; absent: inherits the workspace default. */
+  routing_mode?: RoutingMode;
 }
 
 export interface WorktreeInfo {

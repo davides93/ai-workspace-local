@@ -493,6 +493,7 @@ export const configSchema: SettingsSchema = {
     "agents.budget.max_turns": { type: "integer", title: "Budget di turni per run (0 = nessun limite)", default: 0, minimum: 0 },
     "agents.budget.max_seconds": { type: "integer", title: "Tempo massimo per run, in secondi (0 = nessun limite)", default: 0, minimum: 0 },
     "context.compact_at": { type: "number", title: "Compatta il contesto al", default: 0.8, minimum: 0.3, maximum: 0.95, step: 0.05 },
+    "routing.mode": { type: "string", title: "Modalità di routing ibrido", description: "local_only = solo modelli locali (nessun dato esce dal dispositivo); hybrid_ask = prova prima in locale e chiede conferma prima di inviare al cloud; hybrid_auto = prova prima in locale e scala al modello cloud configurato quando il locale non basta. Un repository può solo restringerla, mai aprirla", enum: ["local_only", "hybrid_ask", "hybrid_auto"], default: "local_only" },
     "network.allow_domains": { type: "array", title: "Domini consentiti a web/browser (vuoto = tutti i pubblici)", items: { type: "string" }, default: [] },
     "server.lan": { type: "boolean", title: "Accesso dalla LAN (richiede pairing)", default: false },
     "server.port": { type: "integer", title: "Porta API", default: 7777, minimum: 1024, maximum: 65535 },

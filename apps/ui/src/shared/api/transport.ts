@@ -3,7 +3,7 @@ import { isUiMode } from "../lib/uiMode";
 import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
   AgEvent, AgentProfile, BrowserViewRequests, BrowserViewStatus, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
+  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
@@ -136,6 +136,8 @@ export interface Transport {
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
+  /** Sets or clears the hybrid routing override of a conversation; `null` inherits the workspace default. */
+  setSessionRoutingMode(id: string, mode: RoutingMode | null): Promise<Session>;
   deleteSession(id: string): Promise<void>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;

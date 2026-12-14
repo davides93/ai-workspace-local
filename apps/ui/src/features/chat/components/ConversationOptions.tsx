@@ -1,16 +1,17 @@
 import { Icon, Select, Sheet } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, ThinkingMode } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, RoutingMode, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
 import { modeInfo } from "../model/labels";
 import type { VoiceController } from "../useVoice";
 
 import { t } from "../../../shared/i18n";
 /**
  * Simple interface: everything about how this conversation works, in one place behind the model button of the header,
- * so the chat itself carries one control, not a row of chips: the model, the approval mode, the reasoning (when the
- * model can reason) and the voice conversation (when the device can do it).
+ * so the chat itself carries one control, not a row of chips: the model, the approval mode, the routing override,
+ * the reasoning (when the model can reason) and the voice conversation (when the device can do it).
  */
-export function ConversationOptions({ profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, onClose }: {
+export function ConversationOptions({ profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, routing, onClose }: {
   profile: InferenceProfile | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
@@ -22,10 +23,18 @@ export function ConversationOptions({ profile, role, agent, thinking, voice, mod
   /** Profile chosen for this conversation (absent: the agent's own) and what to do when another is picked (`null`: back to the agent's). */
   chosenProfile?: string;
   onChooseProfile?: (id: string | null) => void;
+  /** Per-conversation hybrid routing override, workspace default, workspace ceiling, and setter. */
+  routing?: {
+    override?: RoutingMode;
+    workspaceDefault: RoutingMode;
+    ceiling: RoutingMode | null;
+    onChange: (mode: RoutingMode | null) => void;
+  };
   onClose: () => void;
 }) {
   const mode = modeInfo(agent?.mode);
   const converse = !!voice && voice.convo !== "off";
+  const routingRestricted = routing?.ceiling !== null && routing?.ceiling !== undefined && routing.ceiling !== "hybrid_auto";
   return (
     <Sheet title={t("chat.opzioni_conversazione")} onClose={onClose}>
       <div className="stack stack-lg ws-options">
@@ -48,6 +57,34 @@ export function ConversationOptions({ profile, role, agent, thinking, voice, mod
               </>
             )}
             <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
+          </div>
+        )}
+        {routing && (
+          <div className="stack stack-sm" data-testid="conv-routing-section">
+            <label className="eyebrow" htmlFor="ws-opt-routing">{t("chat.opz_routing")}</label>
+            <Select
+              id="ws-opt-routing"
+              value={routing.override ?? ""}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "") routing.onChange(null);
+                else if (isRoutingMode(v)) routing.onChange(v);
+              }}
+            >
+              <option value="">{t("chat.opz_routing_inherit", { mode: routingModeLabel(routing.workspaceDefault) })}</option>
+              {ROUTING_MODES.map((m) => (
+                <option key={m} value={m} disabled={isRoutingModeBlocked(m, routing.ceiling)}>
+                  {routingModeLabel(m)}
+                </option>
+              ))}
+            </Select>
+            <span className="muted text-sm">{routingModeHint(routing.override ?? routing.workspaceDefault)}</span>
+            {routingRestricted && routing.ceiling && (
+              <div className="ws-note ws-note-warn" role="status">
+                <Icon name="lock" size={15} />
+                <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(routing.ceiling) })}</span>
+              </div>
+            )}
           </div>
         )}
         <div className="stack stack-sm">

@@ -346,4 +346,13 @@ export const chatIt = {
   "chat.opz_modello_default": "Come impostato per l'assistente",
   "chat.opz_modello_cambia": "Cambia modello",
   "chat.opz_modello_cambia_hint": "Vale da questa conversazione in poi; il modello deve essere già disponibile.",
+  "chat.opz_routing": "Routing ibrido",
+  "chat.opz_routing_inherit": "Eredita predefinito ({mode})",
+  "chat.opz_routing_hint": "Sovrascrive la politica di escalation cloud solo per questa conversazione.",
+  "chat.routing_pill_label": "Routing ibrido",
+  "chat.routing_pill_local": "Solo locale",
+  "chat.routing_pill_ask": "Ibrido: Chiedi",
+  "chat.routing_pill_auto": "Ibrido: Auto",
+  "chat.cloud_escalated_with_model": "Escalation su {provider} ({model})",
+  "chat.cloud_escalated": "Escalation su {provider}",
 } as const;

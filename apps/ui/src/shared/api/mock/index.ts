@@ -584,6 +584,25 @@ export class MockTransport implements Transport {
     s.updated_at = now();
     return structuredClone(s);
   }
+  async setSessionRoutingMode(id: string, mode: import("../types").RoutingMode | null) {
+    const s = sessions.find((x) => x.id === id);
+    if (!s) throw new Error("Sessione non trovata");
+    const order = ["local_only", "hybrid_ask", "hybrid_auto"] as const;
+    if (mode !== null) {
+      if (!order.includes(mode)) throw new Error(`Modalità di routing sconosciuta \`${mode}\``);
+      const wsMode = configLayers.find((l) => l.name === "workspace")?.values["routing.mode"];
+      if (typeof wsMode === "string" && order.includes(wsMode as typeof order[number])) {
+        if (order.indexOf(mode) > order.indexOf(wsMode as typeof order[number])) {
+          throw new Error(`La configurazione del workspace limita routing.mode a \`${wsMode}\``);
+        }
+      }
+      s.routing_mode = mode;
+    } else {
+      delete s.routing_mode;
+    }
+    s.updated_at = now();
+    return structuredClone(s);
+  }
   async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
     const id = nid("ses");
     const short = Math.random().toString(16).slice(2, 10);

@@ -2,7 +2,8 @@ import { Link } from "../../../app/router";
 import type { ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, Session } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
+import { routingModeHint, routingPillLabel } from "../../../shared/lib/routing";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -28,12 +29,14 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({ session, agent, profile, role, routing, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
   /** Simple interface: the role of the model («Intelligente»), shown before the model's own name; absent when unknown. */
   role?: string;
+  /** Effective hybrid routing state for this chat; shown as a compact pill when hybrid is enabled or overridden. */
+  routing?: { effective: RoutingMode; overridden: boolean };
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
@@ -102,6 +105,28 @@ export function ChatHeader({ session, agent, profile, role, running, simple = fa
                 : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}
               {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
             </Meta>
+          )}
+          {routing && (routing.effective !== "local_only" || routing.overridden) && (
+            simple && onOpenOptions ? (
+              <li>
+                <button
+                  type="button"
+                  className="pill neutral pill-btn ws-routing-btn"
+                  aria-haspopup="dialog"
+                  onClick={onOpenOptions}
+                  title={routingModeHint(routing.effective)}
+                  data-testid="chat-routing-pill"
+                >
+                  <Icon name="cloud" size={13} />
+                  <span className="sr-only">{t("chat.routing_pill_label")}: </span>
+                  <span>{routingPillLabel(routing.effective)}</span>
+                </button>
+              </li>
+            ) : (
+              <Meta icon="cloud" label={t("chat.routing_pill_label")} title={routingModeHint(routing.effective)}>
+                <span data-testid="chat-routing-pill">{routingPillLabel(routing.effective)}</span>
+              </Meta>
+            )
           )}
           {!(simple && onOpenOptions) && <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>{mode.label}</Meta>}
           {!simple && <Meta icon="lock" label={t("chat.sandbox")} tone={sandbox.tone} title={`${sandbox.label}: ${sandbox.hint}`}>{sandbox.label}</Meta>}

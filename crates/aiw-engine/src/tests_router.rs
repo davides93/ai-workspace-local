@@ -1063,3 +1063,85 @@ async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalatio
     let answer = e.messages(&s2.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
     assert!(answer.contains("confermato cloud"), "{answer}");
 }
+
+#[tokio::test]
+async fn hybrid_ask_remember_for_session_skips_repeat_cloud_escalation_prompts() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "ok cloud".into() }));
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"vision_model": "gpt-4o-vision"})).unwrap()).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-ask-session".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+    let s = e.create_session("vision-ask-session", None).unwrap();
+
+    // First run: prompts, user approves with remember=true ("Allow for this chat").
+    let run1 = e.start_run(&s.id, "prima immagine".into()).await.unwrap();
+    let req1 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run1) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first approval request");
+    assert_eq!(req1.tool, "cloud_escalation");
+    e.respond_approval(&req1.id, true, true).unwrap();
+    wait_finished(&e, &run1).await;
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision"]);
+
+    // Second run in the same session: skips confirmation and succeeds directly.
+    let run2 = e.start_run(&s.id, "seconda immagine".into()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), wait_finished(&e, &run2)).await.expect("second run finishes without waiting for approval");
+    assert!(e.approvals().into_iter().all(|a| a.run_id != run2));
+    assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision", "gpt-4o-vision"]);
+}
+
+#[tokio::test]
+async fn session_routing_mode_override_applies_and_respects_workspace_tightening() {
+    let (e, _d, ws) = engine_on(cpu_only()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(RecordingBackend { models_seen: seen.clone(), reply: "cloud".into() }));
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"vision_model": "gpt-4o-vision"})).unwrap()).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-override".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+    let s = e.create_session("vision-override", None).unwrap();
+    assert_eq!(s.routing_mode, None);
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::HybridAuto);
+
+    // Invalid mode is rejected.
+    assert!(e.set_session_routing_mode(&s.id, Some("bogus")).is_err());
+
+    // Override this sensitive chat to local_only -> auto:vision fails with Conflict (no cloud escalation).
+    let s = e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
+    assert_eq!(s.routing_mode.as_deref(), Some("local_only"));
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::LocalOnly);
+    assert!(matches!(e.profile_routed_for_session("auto:vision", Some(&s.id)), Err(Error::Conflict(_))));
+
+    // Clear override -> inherits hybrid_auto again.
+    let s = e.set_session_routing_mode(&s.id, None).unwrap();
+    assert_eq!(s.routing_mode, None);
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::HybridAuto);
+
+    // Set session override to hybrid_auto, then tighten workspace config to local_only.
+    let s = e.set_session_routing_mode(&s.id, Some("hybrid_auto")).unwrap();
+    assert_eq!(s.routing_mode.as_deref(), Some("hybrid_auto"));
+    std::fs::create_dir_all(ws.path().join(".aiw")).unwrap();
+    std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+
+    // Runtime clamps the existing override to local_only, and new looser overrides are rejected.
+    assert_eq!(e.routing_mode_for_session(Some(&s.id)), aiw_core::config::RoutingMode::LocalOnly);
+    assert!(e.set_session_routing_mode(&s.id, Some("hybrid_ask")).is_err());
+    assert!(e.set_session_routing_mode(&s.id, Some("hybrid_auto")).is_err());
+    assert!(e.set_session_routing_mode(&s.id, Some("local_only")).is_ok());
+}

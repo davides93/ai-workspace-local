@@ -1028,6 +1028,9 @@ pub struct Session {
     /// Inference profile chosen for this conversation only (the model switched from the chat). Absent: the agent's own profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Hybrid routing override for this conversation only (`local_only` | `hybrid_ask` | `hybrid_auto`). Absent: inherits the workspace default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_mode: Option<String>,
 }
 
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the

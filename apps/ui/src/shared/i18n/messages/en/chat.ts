@@ -348,4 +348,13 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.opz_modello_default": "As set for the assistant",
   "chat.opz_modello_cambia": "Change model",
   "chat.opz_modello_cambia_hint": "It applies from this conversation on; the model has to be available already.",
+  "chat.opz_routing": "Hybrid routing",
+  "chat.opz_routing_inherit": "Inherit default ({mode})",
+  "chat.opz_routing_hint": "Overrides the cloud escalation policy for this conversation only.",
+  "chat.routing_pill_label": "Hybrid routing",
+  "chat.routing_pill_local": "Local only",
+  "chat.routing_pill_ask": "Hybrid: Ask",
+  "chat.routing_pill_auto": "Hybrid: Auto",
+  "chat.cloud_escalated_with_model": "Escalated to {provider} ({model})",
+  "chat.cloud_escalated": "Escalated to {provider}",
 };
