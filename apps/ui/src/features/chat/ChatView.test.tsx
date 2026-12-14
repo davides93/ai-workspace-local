@@ -196,25 +196,25 @@ describe("chat, Developer interface", () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
     const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
     const pdfRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
-    await user.click(within(pdfRow).getByRole("button", { name: "Fissa la sessione" }));
+    await user.click(within(pdfRow).getByRole("button", { name: "Fissa in alto" }));
     const pinnedHeading = await within(nav).findByRole("heading", { name: "Fissate" });
     expect(pinnedHeading).toBeInTheDocument();
 
     const pinnedRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
-    await user.click(within(pinnedRow).getByRole("button", { name: "Archivia la sessione" }));
+    await user.click(within(pinnedRow).getByRole("button", { name: "Archivia la chat" }));
     await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeNull());
 
     await user.click(screen.getByRole("button", { name: "Archiviate" }));
     expect(await within(nav).findByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeInTheDocument();
   });
 
-  it("sends a drafted message in a new chat while a run is active", async () => {
+  it("sends a drafted message in a linked branch while a run is active", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
     await user.type(box(), "Ordina i PDF in Downloads{Enter}");
     expect(await screen.findByRole("button", { name: "Ferma" }, { timeout: SLOW })).toBeInTheDocument();
     expect(box()).toBeEnabled();
     await user.type(box(), "Quante fatture ci sono in Documenti?");
-    const sendNew = screen.getByRole("button", { name: "Invia in nuova chat" });
+    const sendNew = screen.getByRole("button", { name: "Chiedi in un nuovo branch" });
     expect(sendNew).toBeEnabled();
     const prevHash = location.hash;
     await user.click(sendNew);
