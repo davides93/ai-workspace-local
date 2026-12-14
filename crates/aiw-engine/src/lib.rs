@@ -426,6 +426,11 @@ impl Engine {
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
         }));
+        let weak_engine = Arc::downgrade(&engine.0);
+        engine
+            .0
+            .runtimes
+            .set_secrets_provider(Arc::new(move || weak_engine.upgrade().map(|inner| Engine(inner).known_secrets()).unwrap_or_default()));
         if !opts.offline {
             engine.0.runtimes.refresh().await;
         }

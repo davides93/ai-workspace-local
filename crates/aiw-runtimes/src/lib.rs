@@ -11,6 +11,7 @@ pub mod ollama;
 pub mod openai;
 #[cfg(not(target_os = "ios"))]
 pub mod ortgenai;
+pub mod privacy;
 pub mod registry;
 pub mod scripted;
 pub mod stt;
@@ -24,6 +25,7 @@ pub use fallback::{Fallback, FallbackAttempt, FallbackBackend, FallbackResolver}
 pub use manifest::RuntimeManifest;
 pub use ollama::OllamaBackend;
 pub use openai::OpenAiBackend;
+pub use privacy::{EmbedPolicy, ImagePolicy, PrivacyConfig, PrivacyMaskingBackend, PrivacyMode, SecretsProvider};
 pub use registry::{ModelResolver, RuntimeRegistry};
 pub use scripted::ScriptedBackend;
 pub use types::*;
