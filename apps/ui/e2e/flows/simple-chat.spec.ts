@@ -416,16 +416,19 @@ test.describe("proactive assistant in simple chat", () => {
     await drawer.getByRole("button", { name: "Fatto" }).click();
     await expect(drawer.getByText("Il riepilogo di oggi")).toBeHidden();
 
-    // Edit and approve one proposal, dismiss the other: the strip disappears when calm.
+    // Edit and approve one proposal, dismiss the other: Background tasks and Done stay visible with chat links.
     const firstCard = drawer.locator("article.ib-card").first();
     await firstCard.getByRole("button", { name: "Modifica" }).click();
     await firstCard.getByRole("button", { name: "Approva" }).click();
     await expect(drawer.locator("article.ib-card")).toHaveCount(1);
     await drawer.locator("article.ib-card").first().getByRole("button", { name: "Scarta" }).click();
-    await expect(drawer.getByText("Nessuna proposta per ora")).toBeVisible();
+    await expect(drawer.locator("article.ib-card")).toHaveCount(0);
+    await expect(drawer.getByRole("region", { name: "Lavori in background" })).toBeVisible();
+    await expect(drawer.getByRole("region", { name: "Fatte" })).toBeVisible();
+    await expect(drawer.getByRole("region", { name: "Fatte" }).getByRole("link", { name: "Apri la chat" }).first()).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
-    await expect(strip).toHaveCount(0);
+    await expect(strip).toContainText("1 lavoro in corso");
     await expect(page).toHaveURL(CHAT_URL);
   });
 

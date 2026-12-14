@@ -24,6 +24,11 @@
 .ib-halted-body { display: flex; flex-direction: column; gap: 2px; flex: 1 1 16ch; min-width: 0; }
 .ib-controls .segmented { width: 100%; }
 .ib-budget { margin: 0; }
+.ib-drawer-section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.ib-drawer-heading { display: flex; align-items: center; gap: var(--space-1); margin: 0; font-size: var(--fs-xs); font-weight: 650; color: var(--fg); }
+.ib-drawer-heading > svg { flex: none; color: var(--warn); }
+.ib-drawer-heading-muted { color: var(--fg-muted); }
+.ib-drawer-done-list .ib-done { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
 
 /* Lavori in background */
 .tk { min-width: 0; }
@@ -74,5 +79,5 @@
 @media (max-width: 600px), (pointer: coarse) {
   .tk-actions .btn, .tk-say-row .btn, .tk-card .apv-actions .btn { min-height: 44px; }
   .tk-notes summary, .tk-more summary { display: flex; align-items: center; min-height: 44px; }
-  .tk-chat { display: inline-flex; align-items: center; min-height: 44px; }
+  .tk-chat, .tk-done-chat, .ib-done-chat { display: inline-flex; align-items: center; min-height: 44px; }
 }

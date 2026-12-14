@@ -108,16 +108,21 @@ describe("chat, simple interface", () => {
     expect(within(drawer).getByText("Il riepilogo di oggi")).toBeInTheDocument();
     expect(within(drawer).getByText("Riordinare le fatture in Scaricati")).toBeInTheDocument();
 
-    // Dismiss the briefing and both proposals: the strip disappears completely.
+    // Dismiss the briefing and both proposals: active demo tasks and decided proposals stay visible in the drawer
+    // instead of an empty state, and the strip keeps surfacing the running background task.
     await user.click(within(drawer).getByRole("button", { name: "Fatto" }));
     await waitFor(() => expect(within(drawer).queryByText("Il riepilogo di oggi")).toBeNull());
     while (within(drawer).queryAllByRole("button", { name: "Scarta" }).length > 0) {
       await user.click(within(drawer).getAllByRole("button", { name: "Scarta" })[0]);
       await waitFor(() => expect(within(drawer).queryAllByRole("button", { name: "Scarta" }).length).toBeLessThan(2));
     }
-    await waitFor(() => expect(within(drawer).getByText("Nessuna proposta per ora")).toBeInTheDocument());
+    await waitFor(() => expect(within(drawer).queryByRole("button", { name: "Scarta" })).toBeNull());
+    expect(within(drawer).queryByText("Nessuna proposta per ora")).toBeNull();
+    expect(within(drawer).getByRole("region", { name: "Lavori in background" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("region", { name: "Fatte" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Aggiornamenti dall'assistente" })).toBeNull());
+    const runningStrip = await screen.findByRole("region", { name: "Aggiornamenti dall'assistente" });
+    expect(within(runningStrip).getByText("1 lavoro in corso")).toBeInTheDocument();
   });
 
   it("manages proactive level and Kill Switch recovery from MoreSheet and offers one-click opt-in on empty chat when off", async () => {

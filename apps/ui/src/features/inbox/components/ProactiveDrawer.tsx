@@ -1,21 +1,26 @@
 import { openMenu } from "../../../app/shell/openMenu";
 import { t } from "../../../shared/i18n";
+import { isNotFound } from "../../../shared/lib/errors";
 import { formatNumber, relTime } from "../../../shared/lib/format";
 import { Button, Drawer, EmptyState, Icon, QueryState } from "../../../shared/ui";
-import { useApproveProposal, useDismissProposal, useProactiveStatus, useProactiveTick, useProposals } from "../api";
-import { latestBriefing, waiting } from "../model/proposals";
+import { useApproveProposal, useDismissProposal, useProactiveStatus, useProactiveTick, useProposals, useTasks } from "../api";
+import { decided, latestBriefing, waiting } from "../model/proposals";
+import { finishedTasks, openTasks } from "../model/tasks";
 import { useSetProactiveLevel } from "../useSetProactiveLevel";
 import { proactiveLevelLabel } from "./ProactiveControls";
-import { ProposalCard } from "./ProposalCard";
+import { DoneRow, ProposalCard } from "./ProposalCard";
+import { TasksPanel } from "./TasksPanel";
 import "../inbox.css";
 
 /**
  * Slide-over drawer mounted over Simple chat: shows the proactive status bar, morning briefing,
- * open proposal cards (approve, edit, dismiss), and a manual Check now trigger without leaving `/chat`.
+ * open proposal cards (approve, edit, dismiss), active/recent background tasks, recent decisions,
+ * and a manual Check now trigger without leaving `/chat`.
  */
 export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const proposals = useProposals();
   const status = useProactiveStatus();
+  const tasks = useTasks();
   const approve = useApproveProposal();
   const dismiss = useDismissProposal();
   const tick = useProactiveTick();
@@ -25,6 +30,10 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const level = status.data?.level ?? "off";
   const off = level === "off";
   const killed = status.data?.stopped_by_kill_switch === true;
+  const taskList = tasks.data;
+  const hasTasks = !!taskList && (openTasks(taskList).length > 0 || finishedTasks(taskList).length > 0);
+  const tasksLoading = !taskList && tasks.isPending;
+  const tasksError = !taskList && tasks.isError && !isNotFound(tasks.error);
 
   const statusText = !status.data
     ? null
@@ -80,17 +89,23 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           {(list) => {
             const briefing = latestBriefing(list);
             const open = waiting(list);
-            if (!briefing && open.length === 0) {
+            const done = decided(list);
+            if (!briefing && open.length === 0 && done.length === 0 && !hasTasks && !tasksLoading && !tasksError) {
               return (
                 <EmptyState
                   icon="check"
                   title={t("inbox.nessuna_proposta_per_ora")}
-                  description={off ? t("inbox.accendi_l_assistente_proattivo_dalle") : t("inbox.quando_l_assistente_nota_qualcosa")}
+                  description={off ? t("inbox.proactive_drawer_off_description") : t("inbox.quando_l_assistente_nota_qualcosa")}
+                  action={off ? (
+                    <Button size="sm" variant="primary" onClick={openSettings}>
+                      {t("inbox.proactive_open_menu")}
+                    </Button>
+                  ) : undefined}
                 />
               );
             }
             return (
-              <div className="stack">
+              <div className="stack stack-lg">
                 {briefing && (
                   <article className="ib-briefing-card" aria-label={briefing.title}>
                     <header className="ib-head">
@@ -118,6 +133,19 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
                       />
                     ))}
                   </div>
+                )}
+
+                <TasksPanel compact hideWhenEmpty onNavigate={onClose} />
+
+                {done.length > 0 && (
+                  <section className="ib-drawer-section" aria-label={t("inbox.fatte")}>
+                    <h3 className="ib-drawer-heading ib-drawer-heading-muted">{t("inbox.fatte")}</h3>
+                    <ul className="ib-done-list ib-drawer-done-list">
+                      {done.slice(0, 10).map((p) => (
+                        <DoneRow key={p.id} proposal={p} onNavigate={onClose} />
+                      ))}
+                    </ul>
+                  </section>
                 )}
               </div>
             );
