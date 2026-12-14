@@ -1032,14 +1032,26 @@ impl Engine {
     }
     fn cloud_escalation_profile(&self, task: aiw_core::api::AdviserTask) -> Option<InferenceProfile> {
         use aiw_core::api::AdviserTask;
+        let role_ok = match task {
+            AdviserTask::Vision => self.routing_cloud_roles().iter().any(|r| r == "vision"),
+            AdviserTask::Reasoning => self.routing_cloud_roles().iter().any(|r| r == "plan"),
+            _ => true,
+        };
+        if !role_ok || !self.allow_cloud_models() {
+            return None;
+        }
         let empty_spec = router::ModelSpec::default();
-        let cloud_model = self
+        let (cloud_model, ctx) = self
             .0
             .runtimes
             .list()
             .iter()
             .find(|r| r.id == "remote-openai" && matches!(r.status.as_str(), "running" | "available" | "starting"))
-            .and_then(|r| router::resolve_remote_openai_model(r, Some(task), &empty_spec))?;
+            .and_then(|r| {
+                let model = router::resolve_remote_openai_model(r, Some(task), &empty_spec)?;
+                let ctx = router::remote_max_context(r).unwrap_or(32768);
+                Some((model, ctx))
+            })?;
         let label = match task {
             AdviserTask::Chat => "chat",
             AdviserTask::Agent => "agente",
@@ -1047,7 +1059,7 @@ impl Engine {
             AdviserTask::Vision => "immagini",
             AdviserTask::Embeddings => "ricerca",
         };
-        let mut p = defaults::profile(format!("{cloud_model} (escalation cloud per {label})"), "auto", &cloud_model, 32768, true);
+        let mut p = defaults::profile(format!("{cloud_model} (escalation cloud per {label})"), "auto", &cloud_model, ctx, true);
         p.id = adviser::auto_profile_id(task);
         p.name = format!("Automatico: {label}");
         Some(p)
@@ -1093,7 +1105,7 @@ impl Engine {
     pub fn resolve_auto_profile(&self, task: aiw_core::api::AdviserTask) -> Result<InferenceProfile> {
         use aiw_core::api::AdviserTask;
         let mode = self.routing_mode();
-        let allow_remote = mode.allows_remote();
+        let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
         if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
             return Ok(p);
@@ -2024,6 +2036,7 @@ impl Engine {
         }
         // Models by role: only for the run the person started, never for a sub-agent.
         let roles = if depth == 0 { self.resolve_roles(&agent, &profile) } else { None };
+        let hybrid = if depth == 0 { self.hybrid_config(&profile) } else { None };
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
@@ -2052,6 +2065,7 @@ impl Engine {
             root_run: run_id.into(),
             thinking,
             roles,
+            hybrid,
         }
     }
 
@@ -2072,6 +2086,7 @@ impl Engine {
             own.max_turns.or_else(|| setting("agents.budget.max_turns").map(|n| n.min(u32::MAX as u64) as u32)),
             own.max_seconds.or_else(|| setting("agents.budget.max_seconds")).map(|s| cap_seconds.map_or(s, |c| s.min(c))).or(cap_seconds),
         )
+        .with_cloud_budget(setting("routing.cloud_budget_tokens"))
     }
 
     /// The skills of the user (`<data>/skills`, read as they are) and those the workspace brings (`<workspace>/.aiw/skills`, which

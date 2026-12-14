@@ -631,6 +631,16 @@ pub struct PeerPlanner {
     pub model: String,
 }
 
+/// A configured cloud provider that may take the `plan` role when local hardware is below tier `l`
+/// and hybrid routing policy allows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloudPlanner {
+    pub runtime_id: String,
+    pub name: String,
+    pub model: String,
+    pub context: u32,
+}
+
 /// What `roles: "auto"` assigns to a role instead of the agent's own model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RolePick {
@@ -640,6 +650,8 @@ pub struct RolePick {
     pub context: u32,
     /// The model is on a paired device, not here.
     pub peer: bool,
+    /// The model is on a configured cloud provider (`remote-openai`).
+    pub cloud: bool,
 }
 
 /// The decision of `roles: "auto"` for a device class. A role left `None` runs on the agent's own
@@ -693,6 +705,7 @@ fn role_pick(c: &Candidate, task: AdviserTask) -> RolePick {
             _ => context_for(c.context, c.fit),
         },
         peer: false,
+        cloud: false,
     }
 }
 
@@ -715,6 +728,7 @@ pub fn plan_auto_roles(
     avail: &Availability,
     main: &MainModel,
     peer: Option<&PeerPlanner>,
+    cloud: Option<&CloudPlanner>,
 ) -> AutoRolePicks {
     let rec = advise(device, local, catalog, avail);
     let tier = rec.tier.clone();
@@ -727,9 +741,25 @@ pub fn plan_auto_roles(
         .or_else(|| installed.iter().find(|c| c.id == main.model));
 
     if let Some(p) = peer.filter(|p| tier_rank(&p.tier) > tier_rank(&tier) && tier_rank(&p.tier) >= tier_rank("l")) {
-        out.plan =
-            Some(RolePick { runtime_id: "aiw-peer".into(), model: p.model.clone(), name: p.name.clone(), context: 8192, peer: true });
+        out.plan = Some(RolePick {
+            runtime_id: "aiw-peer".into(),
+            model: p.model.clone(),
+            name: p.name.clone(),
+            context: 8192,
+            peer: true,
+            cloud: false,
+        });
         out.notes.push(format!("Il piano lo fa «{}», il dispositivo collegato più potente.", p.name));
+    } else if let Some(c) = cloud.filter(|_| tier_rank(&tier) < tier_rank("l")) {
+        out.plan = Some(RolePick {
+            runtime_id: c.runtime_id.clone(),
+            model: c.model.clone(),
+            name: c.name.clone(),
+            context: c.context,
+            peer: false,
+            cloud: true,
+        });
+        out.notes.push(format!("Il piano lo fa il modello cloud «{}» ({}).", c.model, c.name));
     }
     let mut resident: Vec<&Candidate> = main_c.into_iter().collect();
 
@@ -777,9 +807,13 @@ pub fn plan_auto_roles(
         }
         "l" | "xl" => {}
         "m" => {}
-        _ => out
-            .notes
-            .push("Questo dispositivo regge un solo modello alla volta: i ruoli cambiano solo il ragionamento e il compito.".into()),
+        _ => {
+            if out.plan.is_none() {
+                out.notes.push(
+                    "Questo dispositivo regge un solo modello alla volta: i ruoli cambiano solo il ragionamento e il compito.".into(),
+                );
+            }
+        }
     }
 
     if matches!(tier.as_str(), "m" | "l" | "xl") {
@@ -1085,7 +1119,7 @@ mod tests {
     /// `main` is a catalog id; the model id it gets once installed is used for the agent's own model.
     fn picks(d: &DeviceProfile, local: &[&str], main: &str, peer: Option<&PeerPlanner>) -> AutoRolePicks {
         let local: Vec<LocalModel> = local.iter().map(|c| installed(c)).collect();
-        plan_auto_roles(d, &local, &catalog(), &avail(), &main_model(&installed(main).id), peer)
+        plan_auto_roles(d, &local, &catalog(), &avail(), &main_model(&installed(main).id), peer, None)
     }
 
     fn id_of(p: &Option<RolePick>) -> Option<&str> {
@@ -1174,6 +1208,38 @@ mod tests {
     }
 
     #[test]
+    fn cloud_planner_takes_plan_below_tier_l_while_act_and_summarize_stay_local() {
+        let cloud =
+            CloudPlanner { runtime_id: "remote-openai".into(), name: "Endpoint remoto".into(), model: "gpt-4o".into(), context: 128_000 };
+        for (tier, d) in classes() {
+            let local = vec![installed("qwen3-8b"), installed("qwen3-0.6b"), installed("llama-3.2-3b")];
+            let main = main_model(&installed("llama-3.2-3b").id);
+            let p = plan_auto_roles(&d, &local, &catalog(), &avail(), &main, None, Some(&cloud));
+            if matches!(tier, "xs" | "s" | "m") {
+                let plan = p.plan.as_ref().unwrap_or_else(|| panic!("{tier}: expected cloud plan"));
+                assert!(plan.cloud && !plan.peer, "{tier}: {plan:?}");
+                assert_eq!((plan.runtime_id.as_str(), plan.model.as_str()), ("remote-openai", "gpt-4o"));
+                assert!(p.act.is_none(), "{tier}: act must stay local");
+                if tier == "m" {
+                    // Smaller chat model can still be picked locally for summarize.
+                    assert!(p.summarize.as_ref().is_none_or(|s| !s.cloud));
+                }
+            } else {
+                // l and xl keep planning local.
+                assert!(p.plan.as_ref().is_none_or(|pl| !pl.cloud), "{tier}: {:?}", p.plan);
+            }
+        }
+        // A stronger paired LAN peer takes precedence over cloud on small devices.
+        let peer = PeerPlanner { name: "Studio".into(), tier: "xl".into(), model: "gpt-oss-120b".into() };
+        let s = device("linux", 8, None);
+        let local = vec![installed("llama-3.2-3b")];
+        let main = main_model(&installed("llama-3.2-3b").id);
+        let p = plan_auto_roles(&s, &local, &catalog(), &avail(), &main, Some(&peer), Some(&cloud));
+        let plan = p.plan.unwrap();
+        assert!(plan.peer && !plan.cloud);
+    }
+
+    #[test]
     fn borderline_gguf_exceeding_free_ram_with_kv_is_not_chosen_over_smaller_fitting_model() {
         // 16 GB laptop (8 GB static budget) with 6.6 GB live free RAM.
         // qwen3-8b (~5.0 GB): weights-only need is ~6330 MB (fits 6.6 GB!),
@@ -1202,7 +1268,7 @@ mod tests {
             ollama_model_sizes: sizes,
         };
         let main = MainModel { runtime_id: "ollama".into(), model: "qwen3:8b".into() };
-        let roles = plan_auto_roles(&d, &[], &catalog(), &ollama_avail, &main, None);
+        let roles = plan_auto_roles(&d, &[], &catalog(), &ollama_avail, &main, None, None);
         assert!(roles.summarize.is_none(), "oversized Ollama pair must not be packed together: {roles:?}");
         assert!(roles.notes.iter().any(|n| n.contains("non sta in memoria")), "{:?}", roles.notes);
 
@@ -1217,7 +1283,7 @@ mod tests {
             ollama_models: vec!["qwen3:8b".into(), "qwen3:0.6b".into()],
             ollama_model_sizes: sizes_ok,
         };
-        let roles_ok = plan_auto_roles(&d_big, &[], &catalog(), &ollama_ok, &main, None);
+        let roles_ok = plan_auto_roles(&d_big, &[], &catalog(), &ollama_ok, &main, None, None);
         assert_eq!(id_of(&roles_ok.summarize), Some("qwen3:0.6b"));
 
         // Parameter-based fallback when `/api/tags` size is missing: a 70B tag must not fit a 16 GB laptop.

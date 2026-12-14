@@ -1476,3 +1476,76 @@ async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_en
     let (_p, local_only_plan) = e.profile_routed("auto:agent").unwrap();
     assert!(local_only_plan.unwrap().steps.iter().all(|s| !s.remote));
 }
+
+#[tokio::test]
+async fn capability_error_skips_other_local_runtimes_directly_to_remote() {
+    let cap_plan = RoutePlan::from_decision(
+        aiw_core::api::RouteDecision {
+            model: "local-gguf".into(),
+            wanted_context: 8192,
+            candidates: vec![
+                aiw_core::api::RouteCandidate {
+                    rank: 1,
+                    runtime_id: "a".into(),
+                    runtime_name: "a".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 2,
+                    runtime_id: "b".into(),
+                    runtime_name: "b".into(),
+                    model: "local-gguf".into(),
+                    accelerator: "cpu".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 8192,
+                    need_mb: 1000,
+                    kv_mb: 100,
+                    kv_estimated: false,
+                    remote: false,
+                    ready: true,
+                    reason: "locale".into(),
+                },
+                aiw_core::api::RouteCandidate {
+                    rank: 3,
+                    runtime_id: "remote-openai".into(),
+                    runtime_name: "Endpoint remoto".into(),
+                    model: "gpt-4o".into(),
+                    accelerator: "remote".into(),
+                    offload: "none".into(),
+                    gpu_layers: None,
+                    context: 128_000,
+                    need_mb: 0,
+                    kv_mb: 0,
+                    kv_estimated: false,
+                    remote: true,
+                    ready: true,
+                    reason: "cloud".into(),
+                },
+            ],
+            excluded: vec![],
+            notes: vec![],
+        },
+        "local-gguf",
+        vec![],
+    )
+    .unwrap();
+    let (env, starts, _notes) = scripted(vec![
+        ("a", Behaviour::FailsOnFirstRequest("HTTP 400: maximum context length exceeded")),
+        ("b", Behaviour::Serves("should not be called")),
+        ("remote-openai", Behaviour::Serves("risposta cloud")),
+    ]);
+    let b = build_routed(&cap_plan, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "risposta cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "remote-openai"]);
+}

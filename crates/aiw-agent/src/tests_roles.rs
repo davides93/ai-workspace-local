@@ -224,6 +224,127 @@ fn write_call_turn() -> Vec<aiw_runtimes::ChatDelta> {
     write_call()
 }
 
+fn cloud_prof(model: &str) -> InferenceProfile {
+    InferenceProfile {
+        id: model.into(),
+        name: model.into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: model.into(),
+        params: InferenceParams { context: Some(128_000), ..Default::default() },
+    }
+}
+
+#[tokio::test]
+async fn vision_and_long_context_escalations_switch_only_the_needing_turn() {
+    use crate::runner::{HybridConfig, CLOUD_BUDGET_EVENT, ESCALATION_EVENT};
+
+    // Vision escalation: turn 1 has an image -> cloud vision; turn 2 is text-only -> local.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Risposta locale.")], true);
+    let cloud_vis = give(&host, "cloud-vis", vec![ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}))]);
+    let mut i = input(dir.path(), "auto");
+    i.user_extra.images = vec!["data:image/png;base64,AA==".into()];
+    i.hybrid = Some(HybridConfig {
+        mode: "hybrid_auto".into(),
+        cloud_roles: vec!["vision".into(), "long_context".into()],
+        local_supports_vision: false,
+        vision_profile: Some(cloud_prof("cloud-vis")),
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Risposta locale.");
+    assert_eq!(cloud_vis.requests.lock().unwrap().len(), 1);
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1);
+    let esc = custom_events(&host, ESCALATION_EVENT);
+    assert_eq!(esc.len(), 1);
+    assert_eq!(esc[0]["reason"], "vision");
+    assert_eq!(esc[0]["model"], "cloud-vis");
+
+    // Long context escalation: local context is tiny (50), prompt exceeds it -> cloud long_context.
+    let (host, dir) = setup(vec![], true);
+    let cloud_long = give(&host, "cloud-long", vec![ScriptedBackend::text_turn("Gestito in cloud.")]);
+    let mut i = input(dir.path(), "auto");
+    i.profile.params.context = Some(50);
+    i.compact_at = 10.0; // avoid compaction shrinking before escalation check
+    i.user_input = "parola ".repeat(120);
+    i.hybrid = Some(HybridConfig {
+        mode: "hybrid_auto".into(),
+        cloud_roles: vec!["long_context".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: Some(cloud_prof("cloud-long")),
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Gestito in cloud.");
+    assert_eq!(cloud_long.requests.lock().unwrap().len(), 1);
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 0);
+    let esc = custom_events(&host, ESCALATION_EVENT);
+    assert_eq!(esc.len(), 1);
+    assert_eq!(esc[0]["reason"], "long_context");
+    assert!(custom_events(&host, CLOUD_BUDGET_EVENT).is_empty());
+
+    // local_only never escalates even when vision_profile is present.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Solo locale.")], true);
+    let cloud_vis = give(&host, "cloud-vis", vec![]);
+    let mut i = input(dir.path(), "auto");
+    i.user_extra.images = vec!["data:image/png;base64,AA==".into()];
+    i.hybrid = Some(HybridConfig {
+        mode: "local_only".into(),
+        cloud_roles: vec!["vision".into()],
+        local_supports_vision: false,
+        vision_profile: Some(cloud_prof("cloud-vis")),
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Solo locale.");
+    assert_eq!(cloud_vis.requests.lock().unwrap().len(), 0);
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1);
+
+    // hybrid_ask denies escalation when host.approve returns false.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Negato, resto locale.")], false);
+    let cloud_vis = give(&host, "cloud-vis", vec![]);
+    let mut i = input(dir.path(), "auto");
+    i.user_extra.images = vec!["data:image/png;base64,AA==".into()];
+    i.hybrid = Some(HybridConfig {
+        mode: "hybrid_ask".into(),
+        cloud_roles: vec!["vision".into()],
+        local_supports_vision: false,
+        vision_profile: Some(cloud_prof("cloud-vis")),
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Negato, resto locale.");
+    assert_eq!(cloud_vis.requests.lock().unwrap().len(), 0);
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cloud_budget_exhaustion_falls_back_to_local_and_emits_event() {
+    use crate::runner::CLOUD_BUDGET_EVENT;
+
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback locale.")], true);
+    // Cloud plan turn uses 60 tokens (exceeding the 50-token cloud budget).
+    let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    let cloud_plan = give(&host, "cloud-plan", vec![turn1]);
+    let mut rp = RolePlan::default();
+    let cp = Some(RoleModel { profile: cloud_prof("cloud-plan"), can_reason: true });
+    rp.plan = cp.clone();
+    rp.act = cp; // also remote, so turn 2 would try cloud if budget were not exceeded
+    let mut i = with_roles(dir.path(), rp);
+    i.budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(50)));
+
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Fallback locale.");
+    assert_eq!(cloud_plan.requests.lock().unwrap().len(), 1, "only turn 1 used cloud");
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1, "turn 2 fell back to local");
+    let budget_events = custom_events(&host, CLOUD_BUDGET_EVENT);
+    assert_eq!(budget_events.len(), 1);
+    assert_eq!(budget_events[0]["fallback"], "local");
+    assert_eq!(budget_events[0]["used"], 60);
+    assert_eq!(budget_events[0]["limit"], 50);
+}
+
 #[allow(dead_code)]
 fn _assert_host_is_run_host(h: &TestHost) -> &dyn RunHost {
     h

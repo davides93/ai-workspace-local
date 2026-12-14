@@ -723,19 +723,67 @@ fn candidate(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: 
     }
 }
 
+/// Whether a request error indicates the local model lacks a required capability (vision) or
+/// exceeded its context window — a reason to fall back to a remote/cloud step if one is in the plan.
+pub fn is_capability_or_context_error(error: &str) -> bool {
+    let e = error.to_lowercase();
+    [
+        "vision",
+        "image input",
+        "does not support image",
+        "images are not supported",
+        "multimodal",
+        "mmproj",
+        "context length",
+        "context window",
+        "context size",
+        "maximum context",
+        "too many tokens",
+        "prompt troppo lungo",
+        "prompt is too long",
+    ]
+    .iter()
+    .any(|n| e.contains(n))
+}
+
+/// Resolves the configured cloud model id for a remote OpenAI-compatible runtime from its settings
+/// (`plan_model`, `reasoning_model`, `vision_model`, `long_context_model`, `default_model`) or
+/// advertised `loaded_models`. Never returns a local GGUF model id.
+pub fn cloud_model_for(r: &RuntimeInfo, task_hint: Option<&str>) -> Option<String> {
+    let setting = |key: &str| r.settings.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let task_keys: &[&str] = match task_hint {
+        Some("plan" | "reasoning") => &["plan_model", "reasoning_model"],
+        Some("vision") => &["vision_model"],
+        Some("long_context") => &["long_context_model"],
+        Some("chat") => &["chat_model"],
+        Some("agent") => &["agent_model"],
+        _ => &[],
+    };
+    task_keys
+        .iter()
+        .find_map(|k| setting(k))
+        .or_else(|| setting("default_model"))
+        .or_else(|| r.loaded_models.iter().find(|m| !m.trim().is_empty() && !crate::defaults::looks_like_embedding_model(m)).cloned())
+}
+
+/// Maximum context window declared for a remote runtime (from settings or manifest metadata).
+pub fn remote_max_context(r: &RuntimeInfo) -> Option<u32> {
+    r.settings.get("max_context").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).or(r.max_context)
+}
+
 /// Resolves the target cloud model identifier for `remote-openai` from its task-specific mapping,
 /// `default_model`, or probed `loaded_models`. Returns `None` when no valid cloud model identifier
 /// is configured or discovered, so raw local GGUF stems are never forwarded to a remote endpoint.
 pub(crate) fn resolve_remote_openai_model(r: &RuntimeInfo, task: Option<AdviserTask>, spec: &ModelSpec) -> Option<String> {
     let setting = |key: &str| r.settings.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let task_key = match task {
-        Some(AdviserTask::Chat) => Some("chat_model"),
-        Some(AdviserTask::Agent) => Some("agent_model"),
-        Some(AdviserTask::Reasoning) => Some("reasoning_model"),
-        Some(AdviserTask::Vision) => Some("vision_model"),
-        Some(AdviserTask::Embeddings) | None => None,
+    let task_keys: &[&str] = match task {
+        Some(AdviserTask::Chat) => &["chat_model"],
+        Some(AdviserTask::Agent) => &["agent_model"],
+        Some(AdviserTask::Reasoning) => &["reasoning_model", "plan_model"],
+        Some(AdviserTask::Vision) => &["vision_model"],
+        Some(AdviserTask::Embeddings) | None => &[],
     };
-    if let Some(m) = task_key.and_then(setting) {
+    if let Some(m) = task_keys.iter().find_map(|k| setting(k)) {
         return Some(m);
     }
     if let Some(m) = setting("default_model") {
@@ -755,6 +803,7 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
     let reason;
     let mut model = String::new();
     let mut checked = false;
+    let mut ctx = want;
     if r.id == "aiw-peer" {
         let peers: Vec<&RemotePeer> =
             input.peers.iter().filter(|p| p.models.is_empty() || p.models.iter().any(|m| m == &spec.id)).collect();
@@ -782,10 +831,23 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         let Some(cloud_model) = resolve_remote_openai_model(r, input.task, spec) else {
             return Eval::Out("nessun modello remoto configurato o rilevato sull'endpoint".into());
         };
+        if let Some(max_ctx) = remote_max_context(r) {
+            ctx = want.min(max_ctx);
+        }
         reason = format!("modello remoto «{cloud_model}»; nessun dato sulla sua memoria: stima non fatta");
         model = cloud_model;
     } else {
-        reason = "server remoto; nessun dato sulla sua memoria: stima non fatta".into();
+        if let Some(m) = cloud_model_for(r, None) {
+            model = m;
+        }
+        if let Some(max_ctx) = remote_max_context(r) {
+            ctx = want.min(max_ctx);
+        }
+        reason = if model.is_empty() {
+            "server remoto; nessun dato sulla sua memoria: stima non fatta".into()
+        } else {
+            format!("server remoto (modello «{model}»); nessun dato sulla sua memoria: stima non fatta")
+        };
     }
     let c = RouteCandidate {
         rank: 0,
@@ -795,7 +857,7 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         accelerator: "remoto".into(),
         offload: "all".into(),
         gpu_layers: None,
-        context: want,
+        context: ctx,
         need_mb: need,
         kv_mb: kv,
         kv_estimated: est,
@@ -1322,23 +1384,30 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
             let (plan, env, cursor, current_step) = (plan.clone(), env.clone(), cursor.clone(), current_step.clone());
             Box::pin(async move {
                 let kind = FailureKind::classify(&attempt.error);
-                if !kind.should_fallback() {
+                let cap_or_ctx = matches!(kind, FailureKind::ContextOverflow | FailureKind::UnsupportedCapability)
+                    || is_capability_or_context_error(&attempt.error);
+                if !kind.should_fallback() && !cap_or_ctx {
                     return None;
                 }
                 let current = cursor.load(Ordering::SeqCst);
                 let step = current_step.lock().unwrap().clone();
-                let next_from = if kind.is_load_error() {
+                let capability = kind.allows_profile_fallback() || cap_or_ctx;
+                if kind.is_load_error() {
                     env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), step.gpu_layers, &attempt.error);
-                    current + 1
-                } else if kind.allows_profile_fallback() {
+                }
+                // A capability or context-length error on a local runtime jumps to the reserved
+                // fallback profile, or else the next remote step. Another local runtime of the
+                // same model has the same limitation, so it is not tried.
+                let next_from = if !step.remote && capability {
                     plan.steps
                         .iter()
                         .enumerate()
                         .skip(current + 1)
                         .find(|(_, s)| s.fallback_profile)
                         .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote))
-                        .map(|(i, _)| i)
-                        .unwrap_or(current + 1)
+                        .map(|(i, _)| i)?
+                } else if kind.should_fallback() {
+                    current + 1
                 } else {
                     return None;
                 };
