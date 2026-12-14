@@ -7,6 +7,7 @@ import { hasNavigation, navGroups, routeLabel } from "../navigation";
 import { GROUPS, ROUTES, routeHref, type RouteId } from "../routes";
 import { useUiMode } from "../useUiMode";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
+import { useOpenProposalCount } from "../../features/inbox/api";
 import { DeviceChip } from "./DeviceChip";
 import { KillSwitch } from "./KillSwitch";
 import { UpdateDialog } from "./UpdateDialog";
@@ -24,6 +25,10 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
   const [mode] = useUiMode();
   const [updating, setUpdating] = useState(false);
   const simple = mode === "simple";
+  const openProposals = useOpenProposalCount();
+  const menuLabel = openProposals > 0
+    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
+    : t("shell.menu");
   const updateLabel = update ? t("shell.aggiornamento_disponibile_versione", { version: update.version }) : "";
   return (
     <nav className="rail" aria-label={t("shell.sezioni")}>
@@ -52,10 +57,13 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
         <kbd className="nav-text">Ctrl K</kbd>
       </button>
       {simple && (
-        <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={onOpenMenu} title={t("shell.menu")} aria-label={t("shell.menu")}>
-          <Icon name="more" size={16} />
-          <span className="nav-text">{t("shell.menu")}</span>
-        </button>
+        <div className="rail-menu-wrap">
+          <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={onOpenMenu} title={menuLabel}>
+            <Icon name="more" size={16} />
+            <span className="nav-text">{t("shell.menu")}</span>
+          </button>
+          <InboxBadge />
+        </div>
       )}
       {hasNavigation(ROUTES, mode) && navGroups(GROUPS, ROUTES, mode).map(({ group, label, routes }) => (
         <div className="nav-group" key={group.id}>

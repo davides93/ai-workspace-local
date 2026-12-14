@@ -10,6 +10,21 @@
 .ib-done { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .ib-done-title { flex: 1; min-width: 10ch; overflow-wrap: anywhere; }
 
+/* Proactive drawer and inline controls (Simple mode) */
+.ib-drawer { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.ib-drawer-status { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-xs); color: var(--fg-muted); }
+.ib-drawer-settings { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent-ink); cursor: pointer; }
+.ib-drawer-settings:hover { text-decoration: underline; }
+.ib-drawer-settings:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
+.ib-briefing-card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); min-width: 0; }
+.ib-briefing-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ib-briefing-actions { display: flex; justify-content: flex-end; }
+.ib-halted { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); border: 1px solid color-mix(in srgb, var(--crit) 40%, transparent); border-radius: var(--r-md); background: var(--crit-soft); font-size: var(--fs-xs); }
+.ib-halted > svg { flex: none; color: var(--crit); }
+.ib-halted-body { display: flex; flex-direction: column; gap: 2px; flex: 1 1 16ch; min-width: 0; }
+.ib-controls .segmented { width: 100%; }
+.ib-budget { margin: 0; }
+
 /* Lavori in background */
 .tk { min-width: 0; }
 .tk-hint { margin: 0; }

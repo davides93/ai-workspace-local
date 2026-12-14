@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Modalità Semplice: striscia proattiva, pannello laterale, badge e controlli nella chat.** La chat semplice mostra una striscia discreta sopra il campo del messaggio quando c'è un riepilogo del mattino non visto, una proposta aperta o un arresto da Kill switch (sparisce completamente quando non c'è nulla), apre un pannello laterale «Dal tuo assistente» sopra `/chat` con riepilogo, schede `ProposalCard` (Approva, Modifica, Scarta) e «Controlla adesso», mostra il contatore `InboxBadge` sul pulsante «Altro» della barra laterale e dell'intestazione mobile, aggiunge il selettore `ProactiveControls` (Spento / Propone / Propone e legge, budget giornaliero e pulsante «Riprendi» dopo Kill switch) dentro il menu e una scheda di attivazione chiudibile nella chat vuota quando `proactive.level` è spento. Il confine di `aiw_inspect` (nessun testo del riepilogo nel contesto del modello) resta invariato. Provato con test unitari, e2e e accessibilità sulla demo; **non provato su dispositivo reale né con un motore attivo**.
 - **Android: un errore nativo non ferma più l'app.** Il plugin nativo risponde sempre all'avvio (AICore assente, libreria che non si carica, memoria), cattura anche gli `Error` e le coroutine non hanno più eccezioni senza gestore; le regole R8 non rinominano più il ponte JNI dei controlli in background. **Non provato su un telefono; la causa del crash segnalato sulla build 5015 non è ancora confermata (servono i report degli store).**
 
 ## 0.5.0-beta.13 - pre-release

@@ -781,7 +781,7 @@ fn pinned_profile(e: &Engine, m: &LocalModel) -> Result<(aiw_core::api::Inferenc
     let context = crate::adviser::context_for(m.context_length, fit);
     // `defaults::profile` makes the profile called `default`: the id and the name are this model's, so
     // the global default (the fallback of every `auto:*` agent) is never touched.
-    let mut profile = crate::defaults::profile(format!("Modello scelto con l'Assistente: {}", m.name), "auto", &m.id, context);
+    let mut profile = crate::defaults::profile(format!("Modello scelto con l'Assistente: {}", m.name), "auto", &m.id, context, false);
     profile.id = id;
     profile.name = m.name.clone();
     Ok((profile, true))

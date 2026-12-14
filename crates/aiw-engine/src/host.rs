@@ -203,11 +203,17 @@ impl RunHost for EngineHost {
     }
 
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
+        if !self.engine.allow_cloud_models() && self.engine.is_remote_runtime(&profile.runtime_id) {
+            return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
+        }
         // The model the router chose for this run (not the models of the roles, or of a sub-agent).
         if let (Some(plan), Some(run_id)) = (&self.route, &self.run_id) {
             let first = &plan.steps[0];
             if profile.runtime_id == first.runtime_id && profile.model == first.model {
-                return self.engine.routed_backend(plan, &profile.params, run_id).await;
+                return self
+                    .engine
+                    .routed_backend(plan, &profile.params, run_id, self.session_id.clone(), self.deny_approvals, self.approval_timeout)
+                    .await;
             }
         }
         // The profile's context window goes to the runtime (launch argument of a sidecar, or the
