@@ -84,4 +84,20 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Richiesta arrivata dopo la lettura di contenuti esterni.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Consenti per la sessione" })).toBeNull();
   });
+
+  it("renders cloud_image_consent with one-click Allow image once and Keep stripped actions", async () => {
+    const { user, onRespond } = show({
+      request: request({
+        tool: "cloud_image_consent",
+        args: { runtime: "remote-openai", runtime_name: "OpenAI", model: "gpt-4o", image_count: 1 },
+        reason: "1 attached image held",
+      }),
+    });
+    expect(screen.getByText("Privacy cloud · Immagine in attesa")).toBeInTheDocument();
+    expect(screen.getByText(/OpenAI \(gpt-4o\)/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Consenti per la sessione" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Consenti immagine una volta" }));
+    await user.click(screen.getByRole("button", { name: "Mantieni rimossa" }));
+    expect(onRespond.mock.calls).toEqual([["allow"], ["deny"]]);
+  });
 });

@@ -19,4 +19,21 @@ describe("Composer dictation", () => {
     expect(screen.queryByRole("button", { name: "Detta" })).toBeNull();
     expect(screen.getByRole("button", { name: "Detta il messaggio" })).toBeInTheDocument();
   });
+
+  it("shows Cloud · Masked badge and clickable privacy summary in simple mode", () => {
+    const onOpenPrivacy = vi.fn();
+    render(
+      <Composer
+        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
+        placeholder="" focusKey={null} voice={voice} simple
+        routing="cloud" cloudMasked localOnly={false}
+        privacySummary="Privacy: Maschera · Immagini: Chiedi"
+        onOpenPrivacy={onOpenPrivacy}
+      />,
+    );
+    expect(screen.getByText("Cloud · Mascherato")).toBeInTheDocument();
+    const btn = screen.getByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
+    btn.click();
+    expect(onOpenPrivacy).toHaveBeenCalledTimes(1);
+  });
 });

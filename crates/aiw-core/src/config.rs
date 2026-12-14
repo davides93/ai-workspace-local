@@ -141,6 +141,8 @@ pub fn app_schema() -> SettingsSchema {
             "server.tls.key_file": {"type": "string", "title": "Chiave privata TLS (file PEM)", "description": "Solo con server.tls = files: percorso della chiave privata in formato PEM", "default": ""},
             "security.secrets_at_rest": {"type": "string", "title": "Segreti cifrati sul disco", "description": "auto = i segreti (token, chiavi, password) si cifrano con una chiave custodita nel portachiavi del sistema, dove c'è; off = restano in chiaro, e quelli già cifrati tornano in chiaro alla partenza successiva. Ha effetto al riavvio. Non protegge da un programma che gira con il tuo stesso utente", "enum": ["auto", "off"], "default": "auto"},
             "privacy.allow_cloud_models": {"type": "boolean", "title": "Consenti modelli remoti o cloud", "description": "Spento (o con «Solo locale» attivo), impedisce l'invio delle conversazioni a runtime remoti come server OpenAI-compatibili o dispositivi accoppiati", "default": true},
+            "privacy.cloud_masking_mode": {"type": "string", "title": "Mascheramento privacy per il cloud", "description": "Valore predefinito per tutti gli endpoint non locali (inclusi i sidecar esterni) se non sovrascritto nel singolo runtime: mask maschera segreti e dati personali; strict li redige in modo irreversibile; off disattiva il mascheramento. Un repository può solo renderlo più restrittivo", "enum": ["mask", "strict", "off"], "default": "mask"},
+            "privacy.cloud_image_policy": {"type": "string", "title": "Immagini verso modelli cloud", "description": "Come trattare immagini e screenshot inviati a endpoint non locali se non sovrascritto nel singolo runtime: ask chiede conferma prima di inviare l'immagine; strip la rimuove e continua con il solo testo; allow la invia; block rifiuta la richiesta. Un repository può solo renderla più restrittiva", "enum": ["ask", "strip", "allow", "block"], "default": "ask"},
             "models.dir": {"type": "string", "title": "Cartella modelli", "default": ""},
             "workspace.root": {"type": "string", "title": "Cartella di lavoro degli agenti", "default": ""},
             "telemetry.otlp": {"type": "string", "title": "Endpoint OTLP (vuoto = disattivato)", "default": ""},
@@ -192,6 +194,9 @@ const WORKSPACE_TIGHTEN_ONLY: &[(&str, &[&str])] = &[
     ("sandbox.shell_network", &["off", "on"]),
     // A repository may restrict cloud escalation, never enable or loosen it.
     ("routing.mode", &["local_only", "hybrid_ask", "hybrid_auto"]),
+    // A repository may tighten cloud privacy defaults, never loosen them.
+    ("privacy.cloud_masking_mode", &["strict", "mask", "off"]),
+    ("privacy.cloud_image_policy", &["block", "strip", "ask", "allow"]),
 ];
 
 /// Machine-level keys the workspace layer cannot set: network reach, the listener, where models
@@ -1035,6 +1040,8 @@ mod tests {
             "server.tls.key_file",
             "security.secrets_at_rest",
             "privacy.allow_cloud_models",
+            "privacy.cloud_masking_mode",
+            "privacy.cloud_image_policy",
             "telemetry.otlp",
             "browser.attach_url",
         ];
@@ -1116,5 +1123,29 @@ mod tests {
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
         assert!(c.ignored_workspace_keys().contains(&"routing.mode".to_string()));
+    }
+
+    #[test]
+    fn cloud_privacy_defaults_and_workspace_can_only_tighten() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+        let c = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), None);
+        assert_eq!(c.get_str("privacy.cloud_masking_mode").as_deref(), Some("mask"));
+        assert_eq!(c.get_str("privacy.cloud_image_policy").as_deref(), Some("ask"));
+
+        // Workspace cannot loosen mask -> off or ask -> allow.
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"privacy.cloud_masking_mode":"off","privacy.cloud_image_policy":"allow"}"#)
+            .unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("privacy.cloud_masking_mode").as_deref(), Some("mask"));
+        assert_eq!(c.get_str("privacy.cloud_image_policy").as_deref(), Some("ask"));
+
+        // Workspace can tighten mask -> strict and ask -> strip/block.
+        std::fs::write(ws.join(".aiw/config.json"), r#"{"privacy.cloud_masking_mode":"strict","privacy.cloud_image_policy":"block"}"#)
+            .unwrap();
+        c.set_workspace_root(Some(&ws));
+        assert_eq!(c.get_str("privacy.cloud_masking_mode").as_deref(), Some("strict"));
+        assert_eq!(c.get_str("privacy.cloud_image_policy").as_deref(), Some("block"));
     }
 }

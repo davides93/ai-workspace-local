@@ -7,6 +7,7 @@ import { chatPathForRun } from "../../../shared/lib/runIndex";
 import { Button, CodeBlock, Icon, Pill } from "../../../shared/ui";
 import type { ApprovalRequest } from "../../../shared/api/types";
 import { isManagementTool } from "../../ask/model";
+import { CLOUD_IMAGE_CONSENT_TOOL } from "../../chat/model/items";
 import "../approvals.css";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -42,9 +43,51 @@ export function ApprovalCard({ request, resolved, variant = "full", pending, onR
   const id = useId();
   const decided = resolved !== undefined;
   const compact = variant === "compact";
+  const size = compact ? "sm" : "md";
+
+  if (request.tool === CLOUD_IMAGE_CONSENT_TOOL) {
+    const args = (request.args && typeof request.args === "object" ? request.args : {}) as Record<string, unknown>;
+    const imageCount = typeof args.image_count === "number" && args.image_count > 0 ? Math.floor(args.image_count) : 1;
+    const runtime = typeof args.runtime_name === "string" && args.runtime_name
+      ? args.runtime_name
+      : (typeof args.runtime === "string" && args.runtime ? args.runtime : "cloud");
+    const model = typeof args.model === "string" && args.model ? args.model : "";
+    const target = model ? `${runtime} (${model})` : runtime;
+    return (
+      <article
+        className={cx("apv", `apv-${variant}`, "apv-risk-medium", "apv-privacy", decided ? "is-decided" : "is-open", onSelect && "is-selectable", selected && "is-selected")}
+        aria-labelledby={`${id}-tool`}
+        aria-current={selected || undefined}
+        onFocusCapture={onSelect}
+        onClick={onSelect}
+      >
+        <header className="apv-head">
+          <Icon name="shield" size={16} />
+          <b id={`${id}-tool`} className="apv-tool">{t("chat.privacy_image_consent_title")}</b>
+          {decided && (
+            <Pill tone={resolved ? "ok" : "neutral"}>
+              <Icon name={resolved ? "check" : "shield"} size={12} />
+              {resolved ? t("chat.privacy_image_allowed") : t("chat.privacy_image_kept_stripped")}
+            </Pill>
+          )}
+        </header>
+        <p className="apv-reason">{t("chat.privacy_image_consent_body", { n: imageCount, target })}</p>
+        {!decided && onRespond && (
+          <div className="apv-actions">
+            <Button variant="primary" size={size} icon="check" disabled={pending} aria-keyshortcuts={showShortcuts ? "A" : undefined} onClick={() => onRespond("allow")}>
+              {t("chat.privacy_allow_image_once")}{showShortcuts && <kbd aria-hidden="true">A</kbd>}
+            </Button>
+            <Button size={size} disabled={pending} aria-keyshortcuts={showShortcuts ? "N" : undefined} onClick={() => onRespond("deny")}>
+              {t("chat.privacy_keep_stripped")}{showShortcuts && <kbd aria-hidden="true">N</kbd>}
+            </Button>
+          </div>
+        )}
+      </article>
+    );
+  }
+
   const summary = summarizeArgs(request.args, 400);
   const chatPath = chatPathForRun(request.run_id);
-  const size = compact ? "sm" : "md";
   return (
     <article
       className={cx("apv", `apv-${variant}`, `apv-risk-${request.risk}`, decided ? "is-decided" : "is-open", onSelect && "is-selectable", selected && "is-selected")}

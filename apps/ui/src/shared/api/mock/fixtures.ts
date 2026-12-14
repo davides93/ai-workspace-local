@@ -495,6 +495,8 @@ export const configSchema: SettingsSchema = {
     "context.compact_at": { type: "number", title: "Compatta il contesto al", default: 0.8, minimum: 0.3, maximum: 0.95, step: 0.05 },
     "network.allow_domains": { type: "array", title: "Domini consentiti a web/browser (vuoto = tutti i pubblici)", items: { type: "string" }, default: [] },
     "privacy.allow_cloud_models": { type: "boolean", title: "Consenti modelli remoti o cloud", description: "Spento (o con «Solo locale» attivo), impedisce l'invio delle conversazioni a runtime remoti come server OpenAI-compatibili o dispositivi accoppiati", default: true },
+    "privacy.cloud_masking_mode": { type: "string", title: "Mascheramento predefinito per i modelli cloud", description: "Valore predefinito per i runtime remoti e i server non locali (salvo sovrascrittura del singolo runtime): mask = oscura segreti e dati personali; strict = maschera tutto e blocca le immagini; off = nessun mascheramento", enum: ["mask", "strict", "off"], default: "mask" },
+    "privacy.cloud_image_policy": { type: "string", title: "Immagini verso i modelli cloud", description: "Valore predefinito per gli allegati immagine inviati a runtime remoti o non locali: ask = chiedi conferma una volta; strip = rimuovi le immagini; allow = invia sempre; block = blocca la richiesta", enum: ["ask", "strip", "allow", "block"], default: "ask" },
     "server.lan": { type: "boolean", title: "Accesso dalla LAN (richiede pairing)", default: false },
     "server.port": { type: "integer", title: "Porta API", default: 7777, minimum: 1024, maximum: 65535 },
     "models.dir": { type: "string", title: "Cartella modelli", default: "~/.aiw/models" },

@@ -26,7 +26,7 @@ import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useTeams } from "../teams/api";
 import { teamAsAgent, teamIdOf } from "../teams/model/teams";
 import { useConfig } from "../settings/api";
-import { isLocalOnly } from "../settings/model/privacy";
+import { cloudPrivacySummary, isExternalRuntime, isLocalOnly, isMaskingActiveForRuntime } from "../settings/model/privacy";
 import { useRuntimes } from "../runtimes/api";
 import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
@@ -308,8 +308,10 @@ export function ChatView() {
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
-  const routing: "local" | "cloud" | undefined = profile ? (activeRuntime?.kind === "remote" ? "cloud" : "local") : undefined;
+  const routing: "local" | "cloud" | undefined = profile ? (activeRuntime && isExternalRuntime(activeRuntime) ? "cloud" : "local") : undefined;
+  const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
+  const privacySummary = config.data?.effective ? cloudPrivacySummary(config.data.effective) : undefined;
   const inspector = (
     <InspectorBody
       runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
@@ -326,7 +328,7 @@ export function ChatView() {
 
       <section className="ws-main" aria-label={tr("chat.workspace")}>
         <ChatHeader
-          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined} routing={routing} running={conv.running} simple={simple}
+          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined} routing={routing} cloudMasked={cloudMasked} running={conv.running} simple={simple}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={browser ? { open: browserShown, onToggle: toggleBrowser, status: shortStatus(browser), attention: browser.handover !== null && !browserShown, overlay: mode !== "inline" } : undefined}
@@ -374,6 +376,7 @@ export function ChatView() {
           <SecretWarning
             text={input}
             remote={routing === "cloud"}
+            maskingActive={cloudMasked}
             onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
           />
         )}
@@ -382,7 +385,7 @@ export function ChatView() {
           value={input} onChange={setInput} onSend={send} onStop={conv.stop} running={conv.running} disabled={!openId || logState.status !== "ready"}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
-          routing={routing} localOnly={localOnly} onOpenPrivacy={simple ? openMenu : undefined}
+          routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? openMenu : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
           placeholder={!openId ? tr("chat.crea_una_sessione_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
         />

@@ -30,7 +30,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -38,6 +38,8 @@ export function ChatHeader({ session, agent, profile, role, routing, running, si
   role?: string;
   /** Whether the active runtime runs locally on this device or sends prompts to a remote cloud runtime. */
   routing?: "local" | "cloud";
+  /** Whether local privacy masking is active for the remote runtime. */
+  cloudMasked?: boolean;
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
@@ -120,12 +122,16 @@ export function ChatHeader({ session, agent, profile, role, routing, running, si
           )}
           {profile && routing && (
             <Meta
-              icon={routing === "cloud" ? "cloud" : "device"}
+              icon={routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : "device"}
               label={t("chat.destinazione_modello")}
               tone={routing === "cloud" ? "warn" : "ok"}
-              title={t(routing === "cloud" ? "chat.badge_cloud_hint" : "chat.badge_locale_hint")}
+              title={t(
+                routing === "cloud"
+                  ? (cloudMasked ? "chat.badge_cloud_masked_hint" : "chat.badge_cloud_hint")
+                  : "chat.badge_locale_hint",
+              )}
             >
-              {t(routing === "cloud" ? "chat.badge_cloud" : "chat.badge_locale")}
+              {t(routing === "cloud" ? (cloudMasked ? "chat.badge_cloud_masked" : "chat.badge_cloud") : "chat.badge_locale")}
             </Meta>
           )}
           {!(simple && onOpenOptions) && <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>{mode.label}</Meta>}

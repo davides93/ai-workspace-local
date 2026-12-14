@@ -6,7 +6,7 @@ import { QuestionCard } from "../../ask/QuestionCard";
 import { SecretPrompt } from "../../ask/SecretPrompt";
 import { A2uiSurface, type A2uiAction } from "../a2ui";
 import type { ApprovalRequest, Feedback } from "../../../shared/api/types";
-import { reasoningLabel, type Item } from "../model/items";
+import { privacyNoticeText, reasoningLabel, type Item } from "../model/items";
 import { attachmentsNotice, describeRunError, errorDetail } from "../model/runNotice";
 import { MessageAttachments } from "./Attachments";
 import { MessageActions } from "./MessageActions";
@@ -117,6 +117,17 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       return <RouteRow it={it} />;
     case "note":
       return <div className="ws-msg ws-assistant"><div className="ws-loopnote"><Icon name="refresh" size={14} /> {it.text}</div></div>;
+    case "privacy":
+      return (
+        <div className="ws-msg ws-assistant">
+          <div className="ws-privacy-notice" role="status">
+            <Icon name="shield" size={14} />
+            <b>{t("chat.privacy_notice_title")}</b>
+            <span className="ws-privacy-sep" aria-hidden="true">·</span>
+            <span>{privacyNoticeText(it.notice)}</span>
+          </div>
+        </div>
+      );
     case "warning":
       return <NoticeRow><WarningNote /></NoticeRow>;
     case "error":

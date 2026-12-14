@@ -1011,6 +1011,9 @@ impl crate::Engine {
 /// Run event that says which runtime the router chose (and, later, when it moved on).
 pub const RUNTIME_EVENT: &str = "aiw.runtime";
 
+/// Run event carrying count-only cloud privacy telemetry (masked PII, redacted secrets, image counts).
+pub const PRIVACY_EVENT: &str = "aiw.privacy";
+
 /// Payload of [`RUNTIME_EVENT`]. `switch`: the note of a fallback (`from`, `to`, `note`).
 pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>) -> serde_json::Value {
     use serde_json::json;
@@ -1151,6 +1154,85 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
 }
 
 impl crate::Engine {
+    /// Layered workspace/global cloud privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
+    pub(crate) fn privacy_defaults(&self) -> aiw_runtimes::PrivacyDefaults {
+        let mode = self
+            .0
+            .config
+            .get("privacy.cloud_masking_mode")
+            .and_then(|v| v.as_str().and_then(aiw_runtimes::PrivacyMode::parse))
+            .unwrap_or(aiw_runtimes::PrivacyMode::Mask);
+        let image_policy = self
+            .0
+            .config
+            .get("privacy.cloud_image_policy")
+            .and_then(|v| v.as_str().and_then(aiw_runtimes::ImagePolicy::parse))
+            .unwrap_or(aiw_runtimes::ImagePolicy::Ask);
+        aiw_runtimes::PrivacyDefaults { mode, image_policy }
+    }
+
+    /// Builds per-run privacy hooks that emit structured `aiw.privacy` telemetry events and, under
+    /// `image_policy == "ask"`, pause for one-click user confirmation (`cloud_image_consent`) before
+    /// sending attached images to a non-loopback endpoint.
+    pub(crate) fn privacy_hooks(
+        &self,
+        run_id: &str,
+        session_id: Option<String>,
+        deny_approvals: bool,
+        approval_timeout: Option<Duration>,
+    ) -> aiw_runtimes::PrivacyHooks {
+        let engine_ev = self.clone();
+        let rid_ev = run_id.to_string();
+        let event_sink: aiw_runtimes::PrivacyEventSink = Arc::new(move |ev: aiw_runtimes::PrivacyEvent| {
+            let value = serde_json::to_value(ev).unwrap_or(serde_json::Value::Null);
+            engine_ev.emit(&rid_ev, aiw_core::events::AgEvent::Custom { name: PRIVACY_EVENT.into(), value });
+        });
+
+        let engine_img = self.clone();
+        let rid_img = run_id.to_string();
+        let image_consent: aiw_runtimes::ImageConsentHandler = Arc::new(move |consent_req: aiw_runtimes::ImageConsentRequest| {
+            let (engine, rid, session_id) = (engine_img.clone(), rid_img.clone(), session_id.clone());
+            Box::pin(async move {
+                if deny_approvals {
+                    return Ok(false);
+                }
+                let runtime_name =
+                    engine.0.runtimes.manifest(&consent_req.runtime_id).map(|m| m.name).unwrap_or_else(|_| consent_req.runtime_id.clone());
+                let req = ApprovalRequest {
+                    id: new_id("apr"),
+                    run_id: rid.clone(),
+                    tool: "cloud_image_consent".into(),
+                    args: serde_json::json!({
+                        "runtime": consent_req.runtime_id,
+                        "runtime_name": runtime_name,
+                        "model": consent_req.model,
+                        "image_count": consent_req.image_count,
+                    }),
+                    reason: if consent_req.image_count == 1 {
+                        format!(
+                            "1 immagine allegata trattenuta dalla policy privacy cloud prima dell'invio a {} ({})",
+                            consent_req.runtime_id, consent_req.model
+                        )
+                    } else {
+                        format!(
+                            "{} immagini allegate trattenute dalla policy privacy cloud prima dell'invio a {} ({})",
+                            consent_req.image_count, consent_req.runtime_id, consent_req.model
+                        )
+                    },
+                    risk: "medium".into(),
+                };
+                let req_id = req.id.clone();
+                engine.emit(&rid, aiw_core::events::AgEvent::approval_request(&req));
+                let outcome = engine.wait_approval_outcome(req, session_id, approval_timeout.or_else(|| engine.approval_timeout())).await;
+                let allowed = outcome == ApprovalOutcome::Allowed;
+                engine.emit(&rid, aiw_core::events::AgEvent::approval_resolved(&req_id, allowed));
+                Ok(allowed)
+            })
+        });
+
+        aiw_runtimes::PrivacyHooks { event_sink: Some(event_sink), image_consent: Some(image_consent) }
+    }
+
     /// The backend of a run on `auto`, with the real runtime registry (see [`build_routed`]).
     pub(crate) async fn routed_backend(
         &self,
@@ -1163,16 +1245,18 @@ impl crate::Engine {
     ) -> Result<Arc<dyn ChatBackend>> {
         let adapters = params.adapters.clone();
         let engine = self.clone();
+        let hooks = self.privacy_hooks(run_id, session_id.clone(), deny_approvals, approval_timeout);
         let starter = {
             let engine = engine.clone();
+            let hooks = hooks.clone();
             Box::new(move |step: &RouteStep, ctx: u32| -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
-                let (engine, step, adapters) = (engine.clone(), step.clone(), adapters.clone());
+                let (engine, step, adapters, hooks) = (engine.clone(), step.clone(), adapters.clone(), hooks.clone());
                 Box::pin(async move {
                     if !engine.allow_cloud_models() && (step.remote || engine.is_remote_runtime(&step.runtime_id)) {
                         return Err(engine.cloud_egress_blocked_error(&step.runtime_id));
                     }
                     let model = (!step.model.is_empty()).then_some(step.model.as_str());
-                    engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), &adapters).await
+                    engine.0.runtimes.backend_for_with_privacy(&step.runtime_id, model, Some(ctx), &adapters, hooks).await
                 })
             })
         };

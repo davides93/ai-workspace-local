@@ -17,6 +17,18 @@ export interface ToolImage {
  */
 export type UserAttachment = Attachment & { data?: string };
 
+/** Count-only privacy telemetry emitted by `aiw.privacy` before a cloud/non-loopback request. */
+export interface PrivacyNotice {
+  mode: string;
+  image_policy: string;
+  redacted_secrets: number;
+  masked_pii: number;
+  stripped_images: number;
+  sent_images: number;
+  runtime?: string;
+  model?: string;
+}
+
 /** One row of the conversation, built from stored messages (`history.ts`) or live AG-UI events (`reduce.ts`). */
 export type Item =
   | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
@@ -34,6 +46,8 @@ export type Item =
   | { kind: "secret"; id: string; callId?: string; req: SecretRequest; outcome?: SecretOutcome }
   | { kind: "subagent"; id: string; name: string; /** Run of the sub-agent, when the backend named it: its events are its trace. */ runId?: string; result?: string; interrupted?: boolean }
   | { kind: "note"; id: string; text: string }
+  /** Count-only cloud privacy telemetry (`aiw.privacy`): secrets redacted, PII masked, images stripped/sent. */
+  | { kind: "privacy"; id: string; notice: PrivacyNotice }
   /** A small warning about the attachments of the run (`aiw.attachments`): the model cannot see images. */
   | { kind: "warning"; id: string; text: string }
   /** Which model handled the calls that follow (runs with model roles only): a small label. */
@@ -84,6 +98,22 @@ export const FORMAT_CHECK = "aiw.format_check";
 
 /** `name` of the custom event about the attachments of a run (`warning`: the model cannot see images). */
 export const ATTACHMENTS_EVENT = "aiw.attachments";
+
+/** `name` of the custom event reporting count-only cloud privacy telemetry. */
+export const PRIVACY_EVENT = "aiw.privacy";
+
+/** Tool identifier used for inline cloud image consent approvals (`image_policy: "ask"`). */
+export const CLOUD_IMAGE_CONSENT_TOOL = "cloud_image_consent";
+
+/** Human-readable count-only summary of a `PrivacyNotice` (never contains raw secrets, PII, or image bytes). */
+export function privacyNoticeText(n: PrivacyNotice): string {
+  const parts: string[] = [];
+  if (n.redacted_secrets > 0) parts.push(t("chat.privacy_secrets_redacted", { n: n.redacted_secrets }));
+  if (n.masked_pii > 0) parts.push(t("chat.privacy_pii_masked", { n: n.masked_pii }));
+  if (n.stripped_images > 0) parts.push(t("chat.privacy_images_stripped", { n: n.stripped_images }));
+  if (n.sent_images > 0) parts.push(t("chat.privacy_images_sent", { n: n.sent_images }));
+  return t("chat.privacy_before_sending", { summary: parts.join(" · ") });
+}
 
 /** `name` of the stored messages written by a handoff to another agent (api.rs `HANDOFF_MESSAGE`). */
 export const HANDOFF = "aiw.handoff";
