@@ -793,6 +793,31 @@ export const TEAM_PREFIX = "team:";
 export const REMOTE_PREFIX = "remote:";
 
 // ---------- Sessions, messages, runs ----------
+export interface TopicSuggestion {
+  topic: string;
+  message_id: string;
+  reason?: string;
+}
+
+export interface SessionsQuery {
+  q?: string;
+  include_archived?: boolean;
+}
+
+export interface SessionPatchInput {
+  title?: string;
+  profile?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  topic?: string | null;
+  dismiss_topic_suggestion?: boolean;
+}
+
+export interface BranchSessionInput {
+  fork_message_id?: string;
+  title?: string;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -800,6 +825,20 @@ export interface Session {
   created_at: string;
   updated_at: string;
   last_status?: RunStatus;
+  /** Thread visibility kind: `user` (default) or `internal` (e.g. proactive proposal runs). */
+  kind?: "user" | "internal";
+  /** Parent thread id when this session was branched from another thread. */
+  parent_id?: string;
+  /** Message id in the parent thread where this branch forked. */
+  fork_message_id?: string;
+  /** Lightweight topic label inferred for this thread. */
+  topic?: string;
+  /** Timestamp when the thread was pinned to the top of the sidebar. */
+  pinned_at?: string;
+  /** Timestamp when the thread was archived. */
+  archived_at?: string;
+  /** Optional non-blocking suggestion to split a shifted topic into a linked child thread. */
+  topic_suggestion?: TopicSuggestion;
   /** Present when the session works in its own git worktree (branch `aiw/<id>`). */
   worktree?: WorktreeInfo;
   /** Present when the conversation comes from a channel: `telegram` | `slack` | `email`, or `shared` (a shared context). */

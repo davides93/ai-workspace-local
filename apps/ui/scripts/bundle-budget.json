@@ -1,7 +1,7 @@
 {
-  "_comment": "Reference build of 2026-11-13: dist 1940196 B on disk / 531126 B gzip, dist-mockup 1982603 B / 720174 B. Dist total raised to 2260000 on 2026-12-02 (chat model switch + simple-mode options sheet) and to 2280000 on 2026-12-13 (unified automation safety bar + scheduled routines hub merged with simple-mode proactive UI and privacy masking). Budgets = reference + about 15 %, rounded up to 10 kB. Raise a number in the same commit that needs it and say why.",
+  "_comment": "Reference build of 2026-11-13: dist 1940196 B on disk / 531126 B gzip, dist-mockup 1982603 B / 720174 B. Dist total raised to 2260000 on 2026-12-02 (chat model switch + simple-mode options sheet). Raised dist total to 2310000 and dist-mockup total to 2360000 on 2026-12-14 (automation safety hub from #176 together with thread metadata, branching, FTS5 search, and topic routing from #177). Budgets = reference + about 15 %, rounded up to 10 kB. Raise a number in the same commit that needs it and say why.",
   "builds": {
-    "dist": { "total": 2280000, "gzip": 620000 },
-    "dist-mockup": { "total": 2330000, "gzip": 830000 }
+    "dist": { "total": 2310000, "gzip": 620000 },
+    "dist-mockup": { "total": 2360000, "gzip": 830000 }
   }
 }

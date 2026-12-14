@@ -146,7 +146,36 @@ CREATE INDEX api_tokens_prefix ON api_tokens(prefix);
 CREATE INDEX api_tokens_device ON api_tokens(device_id);
 ";
 
-const STAGES: [&str; 6] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6];
+const STAGE_7: &str = "
+ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE sessions ADD COLUMN parent_id TEXT;
+ALTER TABLE sessions ADD COLUMN fork_message_id TEXT;
+ALTER TABLE sessions ADD COLUMN topic TEXT;
+ALTER TABLE sessions ADD COLUMN pinned_at TEXT;
+ALTER TABLE sessions ADD COLUMN archived_at TEXT;
+CREATE INDEX sessions_kind_updated ON sessions(kind, updated_at);
+CREATE INDEX sessions_parent ON sessions(parent_id);
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+    session_id UNINDEXED,
+    message_id UNINDEXED,
+    content,
+    tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(session_id, message_id, content)
+    VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+    DELETE FROM messages_fts WHERE message_id = old.id;
+END;
+CREATE TRIGGER messages_au AFTER UPDATE OF json ON messages BEGIN
+    DELETE FROM messages_fts WHERE message_id = old.id;
+    INSERT INTO messages_fts(session_id, message_id, content)
+    VALUES (new.session_id, new.id, COALESCE(json_extract(new.json, '$.content'), ''));
+END;
+";
+
+const STAGES: [&str; 7] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -154,7 +183,7 @@ fn data_for(stage: usize) -> &'static str {
         1 => {
             "INSERT INTO documents VALUES ('agent', 'operator', '{\"id\":\"operator\",\"name\":\"Operatore\"}', '2026-11-02T10:00:00Z');
              INSERT INTO documents VALUES ('policy', 'default', '{\"rules\":[]}', '2026-11-02T10:00:01Z');
-             INSERT INTO sessions VALUES ('ses_1', 'Riassunto del contratto', 'operator', '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z', 'completed');
+             INSERT INTO sessions (id, title, agent_id, created_at, updated_at, last_status) VALUES ('ses_1', 'Riassunto del contratto', 'operator', '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z', 'completed');
              INSERT INTO runs VALUES ('run_1', 'ses_1', 'completed', '2026-11-02T10:00:10Z', '2026-11-02T10:00:40Z');
              INSERT INTO audit VALUES ('aud_1', '2026-11-02T10:00:11Z', '{\"id\":\"aud_1\",\"ts\":\"2026-11-02T10:00:11Z\",\"run_id\":\"run_1\",\"actor\":\"agent\",\"action\":\"fs.read\",\"detail\":\"README.md\"}');
              INSERT INTO workflow_runs VALUES ('wfr_1', 'wf_daily', '2026-11-02T11:00:00Z', '{\"id\":\"wfr_1\"}');"
@@ -277,6 +306,12 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             // The data of every table the stage had is still there, readable through the store's own API.
             assert_eq!(s.list_docs::<serde_json::Value>("agent").unwrap()[0]["name"], "Operatore", "{ctx}");
             assert_eq!(s.sessions().unwrap()[0].title, "Riassunto del contratto", "{ctx}");
+            assert_eq!(s.sessions().unwrap()[0].kind, "user", "{ctx}: existing sessions migrate as kind='user'");
+            assert_eq!(
+                s.sessions_query(Some("canone"), false, false).unwrap().iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+                ["ses_1"],
+                "{ctx}: messages_fts indexes existing message content"
+            );
             let msgs = s.messages("ses_1").unwrap();
             assert_eq!(msgs.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg_1", "msg_2"], "{ctx}");
             assert_eq!(s.events("run_1").unwrap().len(), 1, "{ctx}");

@@ -152,11 +152,20 @@ export class HttpTransport implements Transport {
   saveTeam = (t: TeamDef) => this.req<TeamDef>("PUT", `/teams/${enc(t.id)}`, t);
   deleteTeam = (id: string) => this.req<void>("DELETE", `/teams/${enc(id)}`);
 
-  sessions = () => this.req<Session[]>("GET", "/sessions");
+  sessions = (query?: { q?: string; include_archived?: boolean }) =>
+    this.req<Session[]>("GET", `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`);
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
   createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
+  patchSession = (id: string, patch: { title?: string; profile?: string | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) =>
+    this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
+      ...patch,
+      ...(patch.profile !== undefined ? { profile: patch.profile ?? "" } : {}),
+      ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
+    });
+  branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>
+    this.req<Session>("POST", `/sessions/${enc(id)}/branch`, input);
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
   mesh = () => this.req<MeshState>("GET", "/mesh");
   pairPeer = (address: string, code: string, fingerprint?: string) => this.req<PeerDevice>("POST", "/mesh/pair", { address, code, fingerprint });

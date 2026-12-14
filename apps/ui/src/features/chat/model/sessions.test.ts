@@ -42,6 +42,20 @@ describe("groupSessions", () => {
     expect(groupSessions([], now)).toEqual([]);
     expect(list[0].id).toBe("a");
   });
+  it("places pinned sessions first, archived sessions last, and nests child branches under their parent", () => {
+    const parent: Session = { ...session("p", "Parent", at(-3)), pinned_at: at(0, 12) };
+    const child: Session = { ...session("c", "Child branch", at(0, 13)), parent_id: "p" };
+    const arch: Session = { ...session("z", "Archived", at(0, 14)), archived_at: at(0, 14) };
+    const regular: Session = session("r", "Regular", at(0, 11));
+    const groups = groupSessions([regular, arch, child, parent], now);
+    expect(groups.map((g) => g.id)).toEqual(["pinned", "today", "archived"]);
+    expect(groups[0].entries.map((e) => [e.session.id, e.nested])).toEqual([
+      ["p", false],
+      ["c", true],
+    ]);
+    expect(groups[1].sessions.map((s) => s.id)).toEqual(["r"]);
+    expect(groups[2].sessions.map((s) => s.id)).toEqual(["z"]);
+  });
 });
 
 describe("filterSessions", () => {

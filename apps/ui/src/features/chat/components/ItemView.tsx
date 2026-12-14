@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import { Icon, Led, Markdown } from "../../../shared/ui";
+import { Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import { QuestionCard } from "../../ask/QuestionCard";
@@ -31,6 +31,7 @@ interface Props {
   ratePending?: boolean;
   onRate?: (messageId: string, rating: 1 | -1, note?: string) => void;
   onClear?: (messageId: string) => void;
+  onBranch?: (messageId: string) => void;
   /** Far from the end when the conversation opened: its text is not laid out until it comes near the screen (chat.css). */
   cold?: boolean;
 }
@@ -43,7 +44,7 @@ const contextText = (ctx: Record<string, unknown>) => Object.entries(ctx).map(([
  * One row of the conversation. Memoized: the reducer keeps the identity of rows that did not
  * change, so while one message streams every other row is skipped.
  */
-export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, cold }: Props) {
+export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, onBranch, cold }: Props) {
   switch (it.kind) {
     case "surface":
       return <div className="ws-msg ws-assistant"><A2uiSurface surface={it.surface} onAction={onAction} disabled={busy} /></div>;
@@ -56,13 +57,20 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
           </div>
         </div>
       );
-    case "user":
+    case "user": {
+      const canBranchUser = !!onBranch && !!it.id && !it.id.startsWith("u-");
       return (
         <div className="ws-msg ws-user">
           {it.attachments && it.attachments.length > 0 && <MessageAttachments items={it.attachments} sessionId={sessionId} />}
           {it.text && <div className="ws-bubble-user">{it.text}</div>}
+          {canBranchUser && (
+            <div className="ws-msg-tools ws-msg-tools-user">
+              <IconButton icon="branch" size={14} aria-label={t("chat.branch_da_qui")} title={t("chat.branch_da_qui")} onClick={() => onBranch(it.id)} />
+            </div>
+          )}
         </div>
       );
+    }
     case "text":
       return (
         <div className="ws-msg ws-assistant">
@@ -71,6 +79,7 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
             <MessageActions
               messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
               onRate={onRate ?? noop} onClear={onClear ?? noop}
+              onBranch={onBranch && it.id && !it.id.startsWith("m-") ? onBranch : undefined}
             />
           )}
         </div>
