@@ -180,6 +180,7 @@ impl FailureKind {
         } else if has(&[
             "context length",
             "context_length",
+            "context_length_exceeded",
             "context window",
             "context size",
             "maximum context",
@@ -200,6 +201,7 @@ impl FailureKind {
             "does not support vision",
             "does not support image",
             "does not support images",
+            "image input is not supported",
             "image input not supported",
             "images are not supported",
             "vision is not supported",
@@ -209,7 +211,9 @@ impl FailureKind {
             "tool use is not supported",
             "tools are not supported",
             "function calling is not supported",
+            "does not support function",
             "unsupported capability",
+            "capability not supported",
             "non supporta le immagini",
             "non supporta gli strumenti",
             "non supporta la visione",
@@ -246,6 +250,11 @@ impl FailureKind {
     /// Whether this failure indicates the runtime could not load/start the model (recorded in `FailureMemory`).
     pub fn is_load_error(self) -> bool {
         matches!(self, Self::Start | Self::Health | Self::Memory | Self::Missing | Self::Format)
+    }
+
+    /// Whether this request-level failure can switch to an explicit fallback profile step.
+    pub fn allows_profile_fallback(self) -> bool {
+        matches!(self, Self::ContextOverflow | Self::UnsupportedCapability)
     }
 
     /// Whether the next candidate should be tried after this failure (load errors, context overflow,
@@ -863,10 +872,22 @@ pub struct RouteStep {
     pub context: u32,
     pub gpu_layers: Option<i32>,
     pub remote: bool,
+    /// True when this step was appended from an explicit fallback profile (`fallback_profile_id`
+    /// or `routing.cloud_fallback_profile`), preserved outside the `MAX_FALLBACKS` local cap.
+    pub fallback_profile: bool,
 }
 
 impl RoutePlan {
     pub fn from_decision(decision: RouteDecision, model: &str, extra: Vec<RouteStep>) -> Option<Self> {
+        Self::from_decision_with_fallback(decision, model, extra, None)
+    }
+
+    pub fn from_decision_with_fallback(
+        decision: RouteDecision,
+        model: &str,
+        extra: Vec<RouteStep>,
+        fallback: Option<RouteStep>,
+    ) -> Option<Self> {
         let mut all_steps: Vec<RouteStep> = decision
             .candidates
             .iter()
@@ -882,12 +903,13 @@ impl RoutePlan {
                     context: c.context,
                     gpu_layers: c.gpu_layers,
                     remote: c.remote,
+                    fallback_profile: false,
                 })
             })
             .collect();
         all_steps.extend(extra);
         let (mut local_steps, mut remote_steps): (Vec<RouteStep>, Vec<RouteStep>) = all_steps.into_iter().partition(|s| !s.remote);
-        let steps = if !local_steps.is_empty() {
+        let mut steps = if !local_steps.is_empty() {
             local_steps.truncate(1 + MAX_FALLBACKS);
             if let Some(remote_escalation) = remote_steps.into_iter().next() {
                 local_steps.push(remote_escalation);
@@ -897,6 +919,13 @@ impl RoutePlan {
             remote_steps.truncate(1 + MAX_FALLBACKS);
             remote_steps
         };
+        if let Some(fb) = fallback {
+            if let Some(existing) = steps.iter_mut().find(|s| s.runtime_id == fb.runtime_id && s.model == fb.model) {
+                existing.fallback_profile = true;
+            } else {
+                steps.push(fb);
+            }
+        }
         let escalation_reason = if steps.first().is_some_and(|s| s.remote) {
             let local_excluded: Vec<String> = decision
                 .excluded
@@ -1023,12 +1052,59 @@ impl crate::Engine {
         })
     }
 
-    /// Resolves a profile whose runtime is `auto`. Other profiles come back as they are, with no plan.
+    fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
+        let (runtime_name, remote) = match self.0.runtimes.manifest(&p.runtime_id) {
+            Ok(m) => (m.name, m.kind == "remote"),
+            Err(_) => (p.runtime_id.clone(), false),
+        };
+        RouteStep {
+            runtime_id: p.runtime_id.clone(),
+            runtime_name,
+            model: p.model.clone(),
+            context: p.params.context.filter(|c| *c > 0).unwrap_or(8192),
+            gpu_layers: p.params.gpu_layers,
+            remote,
+            fallback_profile,
+        }
+    }
+
+    fn resolve_fallback_step(&self, profile: &InferenceProfile) -> Result<Option<RouteStep>> {
+        let explicit = profile.params.fallback_profile_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let target = if let Some(fb_id) = explicit {
+            if fb_id == profile.id || crate::adviser::parse_auto_profile(fb_id).is_some() {
+                None
+            } else {
+                self.0.store.get_doc::<InferenceProfile>("profile", fb_id)?.filter(|p| p.runtime_id != "auto")
+            }
+        } else if profile.runtime_id == "auto" {
+            self.cloud_fallback_profile()?.filter(|fb| fb.id != profile.id)
+        } else {
+            None
+        };
+        Ok(target.map(|fb| self.route_step_for_profile(&fb, true)))
+    }
+
+    /// Resolves a profile whose runtime is `auto`, or builds a fallback plan when an explicit
+    /// profile links to a `fallback_profile_id`. Other profiles come back as they are, with no plan.
     pub(crate) fn resolve_runtime(&self, mut p: InferenceProfile) -> Result<(InferenceProfile, Option<RoutePlan>)> {
         let allow_cloud = self.allow_cloud_models();
+        let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
             if !allow_cloud && self.is_remote_runtime(&p.runtime_id) {
                 return Err(self.cloud_egress_blocked_error(&p.runtime_id));
+            }
+            if let Some(fb) = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id))) {
+                let primary = self.route_step_for_profile(&p, false);
+                if primary.runtime_id != fb.runtime_id || primary.model != fb.model {
+                    let decision = RouteDecision {
+                        model: p.model.clone(),
+                        wanted_context: primary.context,
+                        candidates: vec![],
+                        excluded: vec![],
+                        notes: vec![],
+                    };
+                    return Ok((p, Some(RoutePlan { decision, steps: vec![primary, fb], block_count: None, escalation_reason: None })));
+                }
             }
             return Ok((p, None));
         }
@@ -1056,10 +1132,13 @@ impl crate::Engine {
                     context: c.context,
                     gpu_layers: c.gpu_layers,
                     remote: false,
+                    fallback_profile: false,
                 }));
             }
         }
-        let Some(mut plan) = RoutePlan::from_decision(decision.clone(), &p.model, extra).map(|pl| pl.with_block_count(spec.block_count))
+        let fallback_step = fallback_step.filter(|fb| allow_cloud || !(fb.remote || self.is_remote_runtime(&fb.runtime_id)));
+        let Some(mut plan) = RoutePlan::from_decision_with_fallback(decision.clone(), &p.model, extra, fallback_step)
+            .map(|pl| pl.with_block_count(spec.block_count))
         else {
             if !allow_cloud && p.params.allow_remote {
                 if let Some(blocked) = decision.excluded.iter().find(|e| self.is_remote_runtime(&e.runtime_id)) {
@@ -1236,7 +1315,7 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
     let cursor = Arc::new(AtomicUsize::new(index));
     let current_step = Arc::new(Mutex::new(active_step));
     let plan = Arc::new(plan.clone());
-    let left = plan.steps.len().saturating_sub(1 + index);
+    let left = plan.steps.len().saturating_sub(index + 1);
     let resolver: aiw_runtimes::FallbackResolver = {
         let (plan, env) = (plan.clone(), env.clone());
         Arc::new(move |attempt| {
@@ -1248,10 +1327,22 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                 }
                 let current = cursor.load(Ordering::SeqCst);
                 let step = current_step.lock().unwrap().clone();
-                if kind.is_load_error() {
+                let next_from = if kind.is_load_error() {
                     env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), step.gpu_layers, &attempt.error);
-                }
-                let (i, next_step, backend) = start_chain(&plan, current + 1, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
+                    current + 1
+                } else if kind.allows_profile_fallback() {
+                    plan.steps
+                        .iter()
+                        .enumerate()
+                        .skip(current + 1)
+                        .find(|(_, s)| s.fallback_profile)
+                        .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote))
+                        .map(|(i, _)| i)
+                        .unwrap_or(current + 1)
+                } else {
+                    return None;
+                };
+                let (i, next_step, backend) = start_chain(&plan, next_from, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
                 cursor.store(i, Ordering::SeqCst);
                 *current_step.lock().unwrap() = next_step;
                 Some(aiw_runtimes::Fallback { backend, model: plan.steps[i].model.clone(), prefix: None })
@@ -1287,7 +1378,8 @@ impl crate::Engine {
                             return Err(engine.cloud_egress_blocked_error(&step.runtime_id));
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
-                        engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), &adapters, gpu_layers).await
+                        let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
+                        engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers).await
                     })
                 },
             )

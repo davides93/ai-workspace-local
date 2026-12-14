@@ -1007,6 +1007,13 @@ impl Engine {
                 }
             }
         }
+        if let Some(fallback) = self.cloud_fallback_profile()? {
+            match self.resolve_runtime(fallback) {
+                Ok(routed) => return Ok(routed),
+                Err(e) if last_err.is_none() => last_err = Some(e),
+                Err(_) => {}
+            }
+        }
         if allow_remote {
             if let Some(p) = self.cloud_escalation_profile(task) {
                 match self.resolve_runtime(p) {
@@ -1065,13 +1072,24 @@ impl Engine {
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         adviser::advise(&self.device(), &local, &self.catalog_entries(), &avail)
     }
+    pub(crate) fn cloud_fallback_profile(&self) -> Result<Option<InferenceProfile>> {
+        let Some(raw) = self.0.config.get_str("routing.cloud_fallback_profile") else {
+            return Ok(None);
+        };
+        let id = raw.trim();
+        if id.is_empty() || adviser::parse_auto_profile(id).is_some() {
+            return Ok(None);
+        }
+        Ok(self.0.store.get_doc::<InferenceProfile>("profile", id)?.filter(|p| p.runtime_id != "auto"))
+    }
     /// What `auto:<task>` stands for right now. Looks at the models already known (no disk scan:
     /// this runs at the start of every run) and the runtimes' current state.
     ///
     /// When the adviser finds nothing installed for chat, agent or reasoning but the `default`
     /// profile points at a model, that profile is used, so installs that picked their model by
-    /// hand (an Ollama or remote model the adviser cannot see) keep working. Nothing usable is a
-    /// conflict the person can fix, like a profile without a model.
+    /// hand (an Ollama or remote model the adviser cannot see) keep working. When no local model
+    /// fits or supports the task and `routing.cloud_fallback_profile` is configured, that profile
+    /// is returned. Otherwise nothing usable is a conflict the person can fix.
     pub fn resolve_auto_profile(&self, task: aiw_core::api::AdviserTask) -> Result<InferenceProfile> {
         use aiw_core::api::AdviserTask;
         let mode = self.routing_mode();
@@ -1085,6 +1103,9 @@ impl Engine {
                 return Ok(p);
             }
         }
+        if let Some(fallback) = self.cloud_fallback_profile()? {
+            return Ok(fallback);
+        }
         if allow_remote {
             if let Some(p) = self.cloud_escalation_profile(task) {
                 return Ok(p);
@@ -1095,7 +1116,7 @@ impl Engine {
             _ => "Non c'è ancora un modello adatto a questo dispositivo: scaricane uno da Modelli e riprova.".into(),
         }))
     }
-    pub fn save_profile(&self, p: InferenceProfile) -> Result<InferenceProfile> {
+    pub fn save_profile(&self, mut p: InferenceProfile) -> Result<InferenceProfile> {
         if p.id.trim().is_empty() || p.runtime_id.trim().is_empty() {
             return Err(Error::Invalid("profilo senza id o runtime".into()));
         }
@@ -1115,6 +1136,35 @@ impl Engine {
             let manifest = self.0.runtimes.manifest(&p.runtime_id)?;
             // A runtime that cannot load an adapter says so now, not at the first message.
             aiw_runtimes::adapters::validate(&manifest, &p.params.adapters)?;
+        }
+        p.params.fallback_profile_id = p.params.fallback_profile_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        if let Some(fb_id) = p.params.fallback_profile_id.as_deref() {
+            if fb_id == p.id {
+                return Err(Error::Invalid("un profilo non può avere se stesso come fallback".into()));
+            }
+            if fb_id.starts_with("auto:") {
+                return Err(Error::Invalid("il profilo di fallback non può essere un profilo automatico".into()));
+            }
+            let Some(target) = self.0.store.get_doc::<InferenceProfile>("profile", fb_id)? else {
+                return Err(Error::Invalid(format!("il profilo di fallback `{fb_id}` non esiste")));
+            };
+            if target.params.fallback_profile_id.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                return Err(Error::Invalid(format!(
+                    "il profilo di fallback `{fb_id}` ha già un proprio fallback: è consentito un solo salto"
+                )));
+            }
+            let referenced_by_other = self
+                .0
+                .store
+                .list_docs::<InferenceProfile>("profile")?
+                .into_iter()
+                .any(|other| other.id != p.id && other.params.fallback_profile_id.as_deref() == Some(p.id.as_str()));
+            if referenced_by_other {
+                return Err(Error::Invalid(format!(
+                    "il profilo `{}` è già usato come fallback da un altro profilo: non può avere un ulteriore fallback",
+                    p.id
+                )));
+            }
         }
         self.0.store.put_doc("profile", &p.id, &p)?;
         Ok(p)
