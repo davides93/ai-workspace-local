@@ -48,12 +48,16 @@ export function ProposalCard({ proposal, busy, onApprove, onDismiss }: {
 }
 
 /** A line of the "Fatte" list. */
-export function DoneRow({ proposal }: { proposal: Proposal }) {
+export function DoneRow({ proposal, onNavigate }: { proposal: Proposal; onNavigate?: () => void }) {
   return (
     <li className="ib-done">
       <Pill tone={STATUS_TONE[proposal.status]}>{STATUS_LABEL[proposal.status]}</Pill>
       <span className="ib-done-title">{proposal.title}</span>
-      {proposal.session_id && <Link to={`/chat/${encodeURIComponent(proposal.session_id)}`} className="text-sm">{t("inbox.apri_la_chat")}</Link>}
+      {proposal.session_id && (
+        <Link to={`/chat/${encodeURIComponent(proposal.session_id)}`} className="text-sm ib-done-chat" onClick={onNavigate}>
+          {t("inbox.apri_la_chat")}
+        </Link>
+      )}
       <time className="faint text-xs" dateTime={proposal.decided_at ?? proposal.created_at}>{relTime(proposal.decided_at ?? proposal.created_at)}</time>
     </li>
   );
