@@ -2431,7 +2431,7 @@
   "name": "Endpoint compatibile OpenAI",
   "vendor": "Personalizzato",
   "kind": "remote",
-  "description": "Qualsiasi server OpenAI-compatibile nella tua rete (vLLM su un server, LocalAI, un altro PC…).",
+  "description": "Qualsiasi server OpenAI-compatibile nella tua rete o nel cloud (vLLM, OpenAI, Anthropic-compat, OpenRouter…).",
   "platforms": [
    "windows",
    "macos",
@@ -2445,8 +2445,12 @@
    "chat",
    "tools",
    "vision",
+   "reasoning",
    "stt"
   ],
+  "max_context": 128000,
+  "privacy": "cloud_standard",
+  "cost_tier": "medium",
   "settings": {
    "type": "object",
    "properties": {
@@ -2454,7 +2458,7 @@
      "type": "string",
      "title": "Endpoint (OpenAI /v1)",
      "default": "",
-     "placeholder": "http://192.168.1.10:8000/v1"
+     "placeholder": "https://api.openai.com/v1"
     },
     "api_key": {
      "type": "string",
@@ -2464,8 +2468,8 @@
     },
     "default_model": {
      "type": "string",
-     "title": "Modello predefinito",
-     "description": "Modello remoto usato come fallback generico quando non è configurato un modello specifico per il task.",
+     "title": "Modello cloud predefinito",
+     "description": "Modello remoto usato come fallback generico quando non è configurato un modello specifico per il ruolo o il task.",
      "default": "",
      "placeholder": "gpt-4o-mini"
     },
@@ -2490,12 +2494,59 @@
      "default": "",
      "placeholder": "o3-mini"
     },
+    "plan_model": {
+     "type": "string",
+     "title": "Modello per pianificazione e ragionamento (plan)",
+     "description": "Modello remoto assegnato al ruolo plan nel routing ibrido; vuoto = modello cloud predefinito",
+     "default": "",
+     "placeholder": "o3-mini"
+    },
     "vision_model": {
      "type": "string",
      "title": "Modello per immagini (vision)",
-     "description": "Modello remoto per il profilo auto:vision (vuoto = usa il modello predefinito).",
+     "description": "Modello remoto per auto:vision o quando il turno contiene immagini e il modello locale non supporta la visione; vuoto = modello cloud predefinito",
      "default": "",
      "placeholder": "gpt-4o"
+    },
+    "long_context_model": {
+     "type": "string",
+     "title": "Modello per contesto lungo (long_context)",
+     "description": "Modello remoto usato quando il prompt supera la finestra di contesto del modello locale; vuoto = modello cloud predefinito",
+     "default": "",
+     "placeholder": "gpt-4.1"
+    },
+    "max_context": {
+     "type": "integer",
+     "title": "Finestra di contesto massima (token)",
+     "description": "Contesto massimo supportato dal modello cloud configurato",
+     "default": 128000,
+     "minimum": 4096,
+     "maximum": 2000000,
+     "advanced": true
+    },
+    "privacy": {
+     "type": "string",
+     "title": "Classificazione privacy",
+     "description": "private_lan = server sulla tua rete; cloud_zero_retention = provider cloud senza conservazione dati; cloud_standard = provider cloud standard",
+     "enum": [
+      "private_lan",
+      "cloud_zero_retention",
+      "cloud_standard"
+     ],
+     "default": "cloud_standard",
+     "advanced": true
+    },
+    "cost_tier": {
+     "type": "string",
+     "title": "Fascia di costo",
+     "enum": [
+      "free",
+      "low",
+      "medium",
+      "high"
+     ],
+     "default": "medium",
+     "advanced": true
     },
     "privacy_notice": {
      "type": "boolean",
@@ -2573,6 +2624,8 @@
    "vision",
    "stt"
   ],
+  "privacy": "private_lan",
+  "cost_tier": "free",
   "settings": {
    "type": "object",
    "properties": {

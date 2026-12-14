@@ -3,16 +3,16 @@ import { isUiMode } from "../lib/uiMode";
 import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
   AgEvent, AgentProfile, BrowserViewRequests, BrowserViewStatus, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
+  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, ToolInfo,
+  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
   WorkflowDef, WorkflowRun, ApprovalRequest, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
-  PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
 } from "./types";
 
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
@@ -130,12 +130,18 @@ export interface Transport {
   /** A team can always be deleted; the sessions that use it can no longer continue. */
   deleteTeam(id: string): Promise<void>;
 
-  sessions(): Promise<Session[]>;
+  sessions(query?: SessionsQuery): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
   createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }): Promise<Session>;
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
+  /** Overrides the approval mode of a conversation; `null` goes back to the agent's own mode. */
+  setSessionMode(id: string, mode: PolicyMode | null): Promise<Session>;
+  /** Sets or clears the hybrid routing override; `null` inherits the effective mode. A chat can only tighten it. */
+  setSessionRoutingMode(id: string, mode: RoutingMode | null): Promise<Session>;
+  patchSession(id: string, patch: SessionPatchInput): Promise<Session>;
+  branchSession(id: string, input?: BranchSessionInput): Promise<Session>;
   deleteSession(id: string): Promise<void>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;
@@ -301,8 +307,10 @@ export interface Transport {
   workflows(): Promise<WorkflowDef[]>;
   saveWorkflow(w: WorkflowDef): Promise<WorkflowDef>;
   deleteWorkflow(id: string): Promise<void>;
-  runWorkflow(id: string, inputs?: Record<string, unknown>): Promise<WorkflowRun>;
+  runWorkflow(id: string, inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }): Promise<WorkflowRun>;
   workflowRuns(): Promise<WorkflowRun[]>;
+  resumeWorkflowRun(id: string, opts?: { force?: boolean }): Promise<WorkflowRun>;
+  cancelWorkflowRun(id: string): Promise<WorkflowRun>;
 
   evalSuites(): Promise<EvalSuite[]>;
   /** The server checks the suite (tasks, graders, agents and profiles named) and refuses it with the reason. */

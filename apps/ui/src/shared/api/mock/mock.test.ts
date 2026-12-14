@@ -287,6 +287,14 @@ describe("other v0.4 methods", () => {
     expect((await api.setSessionProfile("ses_pdf", null)).profile).toBeUndefined();
     await expect(api.setSessionProfile("ses_pdf", "non-esiste")).rejects.toThrow();
 
+    // Pinned and archived timestamps roundtrip and clear cleanly.
+    expect((await api.patchSession("ses_pdf", { pinned: true })).pinned_at).toBeTruthy();
+    expect((await api.getSession("ses_pdf")).pinned_at).toBeTruthy();
+    expect((await api.patchSession("ses_pdf", { archived: true })).archived_at).toBeTruthy();
+    const clearedFlags = await api.patchSession("ses_pdf", { pinned: false, archived: false });
+    expect(clearedFlags.pinned_at).toBeUndefined();
+    expect(clearedFlags.archived_at).toBeUndefined();
+
     await api.saveProfile({ id: "p-tmp", name: "Temporaneo", runtime_id: "llama-server", model: "gemma-4-e4b-q4_k_m", params: {} });
     await api.saveAgent({ id: "a-tmp", name: "Tmp", description: "", inference_profile: "p-tmp", system_prompt: "", tools: [], mode: "ask", sandbox: "read-only", max_turns: 5 });
     await expect(api.deleteProfile("p-tmp")).rejects.toThrow(/Tmp/);

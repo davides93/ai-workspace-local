@@ -495,6 +495,54 @@ impl Engine {
         }
         counts
     }
+
+    /// True when `run_id` is paused on an open `ask_user` question or non-busy `aiw_secret_request`.
+    pub(crate) fn has_open_interaction(&self, run_id: &str) -> bool {
+        let q = self.0.questions.lock().unwrap().values().any(|p| p.question.run_id == run_id);
+        if q {
+            return true;
+        }
+        self.0.secret_requests.lock().unwrap().values().any(|p| p.request.run_id == run_id && !p.busy)
+    }
+
+    /// Declines every open question and non-busy secret request belonging to `run_id` so the paused run
+    /// can be superseded cleanly without leaking secret values into chat history.
+    pub(crate) fn decline_interactions_for_run(&self, run_id: &str) -> (usize, usize) {
+        let q_ids: Vec<String> = {
+            let all = self.0.questions.lock().unwrap();
+            all.iter().filter(|(_, p)| p.question.run_id == run_id).map(|(k, _)| k.clone()).collect()
+        };
+        let mut questions = Vec::with_capacity(q_ids.len());
+        {
+            let mut all = self.0.questions.lock().unwrap();
+            for id in q_ids {
+                if let Some(p) = all.remove(&id) {
+                    questions.push(p);
+                }
+            }
+        }
+        let s_ids: Vec<String> = {
+            let all = self.0.secret_requests.lock().unwrap();
+            all.iter().filter(|(_, p)| p.request.run_id == run_id && !p.busy).map(|(k, _)| k.clone()).collect()
+        };
+        let mut secrets = Vec::with_capacity(s_ids.len());
+        {
+            let mut all = self.0.secret_requests.lock().unwrap();
+            for id in s_ids {
+                if let Some(p) = all.remove(&id) {
+                    secrets.push(p);
+                }
+            }
+        }
+        let counts = (questions.len(), secrets.len());
+        for q in questions {
+            let _ = q.tx.send((QuestionOutcome::Declined, None));
+        }
+        for s in secrets {
+            let _ = s.tx.send((SecretOutcome::Declined, None));
+        }
+        counts
+    }
 }
 
 // ------------------------------------------------------------------ the destination of a secret

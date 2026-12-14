@@ -148,3 +148,93 @@ async fn which_runtimes_hold_one_model() {
     assert!(!one("ollama"), "loads models on demand");
     assert!(!one("remote-openai") && !one("aiw-peer"), "remote endpoints");
 }
+
+#[tokio::test]
+async fn hybrid_auto_on_small_device_plans_in_cloud_and_acts_locally() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let small_dev = aiw_core::api::DeviceProfile {
+        id: "dev_small".into(),
+        name: "small".into(),
+        os: "linux".into(),
+        os_version: String::new(),
+        arch: "x86_64".into(),
+        form_factor: "laptop".into(),
+        cpu: aiw_core::api::CpuInfo { brand: "cpu".into(), cores: 4, threads: 8, features: vec![] },
+        memory_mb: 8 * 1024,
+        available_memory_mb: 8 * 1024,
+        accelerators: vec![aiw_core::api::Accelerator {
+            kind: "cpu".into(),
+            name: "cpu".into(),
+            vendor: None,
+            memory_mb: None,
+            driver: None,
+            details: None,
+        }],
+        tier: String::new(),
+    };
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        device: Some(small_dev),
+        extra_bin_dirs: vec![],
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let local = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Eseguito in locale.")]);
+    let cloud = ScriptedBackend::new(vec![ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}))]);
+    e.register_native_runtime("llama-embedded", Arc::new(local.clone()));
+    e.register_native_runtime("remote-openai", Arc::new(cloud.clone()));
+    e.update_runtime_settings(
+        "remote-openai",
+        json!({
+            "base_url": "https://api.example.com/v1",
+            "api_key": "sk-test",
+            "plan_model": "gpt-4o",
+            "default_model": "gpt-4o-mini"
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    )
+    .unwrap();
+
+    e.save_profile(profile("default", "llama-embedded", "scripted")).unwrap();
+    let mut a = e.agent("operator").unwrap();
+    a.id = "ibrido".into();
+    a.inference_profile = "default".into();
+    a.roles = Some(AgentRoles::Auto(AutoRoles::Auto));
+    a.mode = "auto".into();
+    e.save_agent(a).unwrap();
+
+    // In default local_only mode, cloud is never called.
+    let s1 = e.create_session("ibrido", None).unwrap();
+    let r1 = e.start_run(&s1.id, "elenca i file".into()).await.unwrap();
+    wait_finished(&e, &r1).await;
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0);
+    assert_eq!(local.requests.lock().unwrap().len(), 1);
+
+    // Enable hybrid_auto: turn 1 (plan) goes to remote-openai with gpt-4o, tool runs locally,
+    // turn 2 (act) runs locally on llama-embedded.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let local2 = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Fatto in locale.")]);
+    e.register_native_runtime("llama-embedded", Arc::new(local2.clone()));
+
+    let s2 = e.create_session("ibrido", None).unwrap();
+    let r2 = e.start_run(&s2.id, "elenca i file".into()).await.unwrap();
+    wait_finished(&e, &r2).await;
+
+    let cloud_reqs = cloud.requests.lock().unwrap();
+    let local_reqs = local2.requests.lock().unwrap();
+    assert_eq!(cloud_reqs.len(), 1, "plan turn must run in cloud");
+    assert_eq!(cloud_reqs[0].model, "gpt-4o");
+    assert_eq!(local_reqs.len(), 1, "act turn must run locally");
+    let announced = custom_events(&e, &r2, "aiw.roles");
+    assert_eq!(announced.len(), 1);
+    assert_eq!(announced[0]["plan"]["runtime"], "remote-openai");
+    assert_eq!(announced[0]["plan"]["model"], "gpt-4o");
+}

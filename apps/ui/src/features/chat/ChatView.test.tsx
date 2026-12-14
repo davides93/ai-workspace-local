@@ -1,5 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { MockTransport } from "../../shared/api/mock";
+import type { Session } from "../../shared/api/types";
 import { renderApp } from "../../test-utils/render";
 
 // The chat view inside the whole shell, against the demo transport, in both interface modes. What the browser does with the layout
@@ -16,7 +18,7 @@ describe("chat, simple interface", () => {
     expect(within(log()).getByText(/Quanti PDF ci sono in Downloads/)).toBeInTheDocument();
     expect(box()).toBeEnabled();
     expect(screen.getByRole("button", { name: "Invia" })).toBeInTheDocument();
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).queryAllByRole("link")).toHaveLength(0);
+    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).toBeInTheDocument();
     // Nothing technical to choose: no agent, no engine, no «Prompt MCP».
     expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();
@@ -98,8 +100,8 @@ describe("chat, simple interface", () => {
     const strip = await screen.findByRole("region", { name: "Aggiornamenti dall'assistente" });
     expect(within(strip).getByText("Riepilogo del mattino pronto")).toBeInTheDocument();
     expect(within(strip).getByText("2 proposte in attesa")).toBeInTheDocument();
-    const rail = screen.getByRole("navigation", { name: "Sezioni" });
-    expect(within(rail).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
+    const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
+    expect(within(sidebar).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
 
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
@@ -108,22 +110,27 @@ describe("chat, simple interface", () => {
     expect(within(drawer).getByText("Il riepilogo di oggi")).toBeInTheDocument();
     expect(within(drawer).getByText("Riordinare le fatture in Scaricati")).toBeInTheDocument();
 
-    // Dismiss the briefing and both proposals: the strip disappears completely.
+    // Dismiss the briefing and both proposals: active demo tasks and decided proposals stay visible in the drawer
+    // instead of an empty state, and the strip keeps surfacing the running background task.
     await user.click(within(drawer).getByRole("button", { name: "Fatto" }));
     await waitFor(() => expect(within(drawer).queryByText("Il riepilogo di oggi")).toBeNull());
     while (within(drawer).queryAllByRole("button", { name: "Scarta" }).length > 0) {
       await user.click(within(drawer).getAllByRole("button", { name: "Scarta" })[0]);
       await waitFor(() => expect(within(drawer).queryAllByRole("button", { name: "Scarta" }).length).toBeLessThan(2));
     }
-    await waitFor(() => expect(within(drawer).getByText("Nessuna proposta per ora")).toBeInTheDocument());
+    await waitFor(() => expect(within(drawer).queryByRole("button", { name: "Scarta" })).toBeNull());
+    expect(within(drawer).queryByText("Nessuna proposta per ora")).toBeNull();
+    expect(within(drawer).getByRole("region", { name: "Lavori in background" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("region", { name: "Fatte" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Aggiornamenti dall'assistente" })).toBeNull());
+    const runningStrip = await screen.findByRole("region", { name: "Aggiornamenti dall'assistente" });
+    expect(within(runningStrip).getByText("1 lavoro in corso")).toBeInTheDocument();
   });
 
   it("manages proactive level and Kill Switch recovery from MoreSheet and offers one-click opt-in on empty chat when off", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
-    const rail = screen.getByRole("navigation", { name: "Sezioni" });
-    await user.click(within(rail).getByRole("button", { name: /^Altro/ }));
+    const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro/ }));
     const menu = await screen.findByRole("dialog", { name: "Altro" });
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
@@ -170,5 +177,53 @@ describe("chat, Developer interface", () => {
     await user.click(within(card).getByRole("button", { name: "Consenti per la sessione" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
     expect(within(log()).getByText("Consentito")).toBeInTheDocument();
+  }, 60_000);
+
+  it("allows typing and sending immediately when zero sessions exist", async () => {
+    class EmptySessionsMock extends MockTransport {
+      private created: Session[] = [];
+      override async sessions() { return structuredClone(this.created); }
+      override async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
+        const s = await super.createSession(input);
+        this.created.unshift(s);
+        return s;
+      }
+    }
+    const { user } = await renderApp({ route: "/chat", mode: "simple", api: new EmptySessionsMock() });
+    await screen.findByRole("button", { name: "Inizia una chat" });
+    expect(box()).toBeEnabled();
+    await user.type(box(), "Ciao dal workspace vuoto{Enter}");
+    await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
+    expect(await within(log()).findByText("Ciao dal workspace vuoto", {}, { timeout: SLOW })).toBeInTheDocument();
+  }, 60_000);
+
+  it("pins a chat into the top Pinned group and hides archived chats behind the Archived toggle", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
+    const pdfRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
+    await user.click(within(pdfRow).getByRole("button", { name: "Fissa in alto" }));
+    const pinnedHeading = await within(nav).findByRole("heading", { name: "Fissate" });
+    expect(pinnedHeading).toBeInTheDocument();
+
+    const pinnedRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
+    await user.click(within(pinnedRow).getByRole("button", { name: "Archivia la chat" }));
+    await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Archiviate" }));
+    expect(await within(nav).findByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeInTheDocument();
+  });
+
+  it("sends a drafted message in a linked branch while a run is active", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    await user.type(box(), "Ordina i PDF in Downloads{Enter}");
+    expect(await screen.findByRole("button", { name: "Ferma" }, { timeout: SLOW })).toBeInTheDocument();
+    expect(box()).toBeEnabled();
+    await user.type(box(), "Quante fatture ci sono in Documenti?");
+    const sendNew = screen.getByRole("button", { name: "Chiedi in un nuovo branch" });
+    expect(sendNew).toBeEnabled();
+    const prevHash = location.hash;
+    await user.click(sendNew);
+    await waitFor(() => expect(location.hash).not.toBe(prevHash));
+    expect(await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW })).toBeInTheDocument();
   }, 60_000);
 });

@@ -54,6 +54,55 @@ pub fn probe() -> DeviceProfile {
     profile
 }
 
+/// Free RAM in MiB. On macOS `sysinfo` counts only the truly free pages and under-reports badly
+/// (0–2 GB on a machine with plenty to give back), because the system keeps file cache and
+/// speculative pages around and hands them back on demand: those count as available here too.
+#[cfg(not(target_os = "ios"))]
+fn system_available_mb(sys: &sysinfo::System) -> u64 {
+    let reported = sys.available_memory() / (1024 * 1024);
+    #[cfg(target_os = "macos")]
+    {
+        let total = sys.total_memory() / (1024 * 1024);
+        if let Some(mac) = macos_available_mb() {
+            return reported.max(mac).min(total.max(reported));
+        }
+    }
+    reported
+}
+
+/// Reclaimable memory in MiB from the pages counted by the kernel: free + speculative + purgeable
+/// + file-backed (cache), the same idea as "Memory available" in Activity Monitor.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn reclaimable_mb(page_size: u64, free: u64, speculative: u64, purgeable: u64, file_backed: u64) -> u64 {
+    page_size * (free + speculative + purgeable + file_backed) / (1024 * 1024)
+}
+
+#[cfg(target_os = "macos")]
+fn sysctl_u64_named(name: &str) -> Option<u64> {
+    let c = std::ffi::CString::new(name).ok()?;
+    let mut buf = [0u8; 8];
+    let mut len: libc::size_t = buf.len();
+    let ok = unsafe { libc::sysctlbyname(c.as_ptr(), buf.as_mut_ptr() as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0) } == 0;
+    if !ok {
+        return None;
+    }
+    match len {
+        4 => Some(u32::from_ne_bytes(buf[..4].try_into().ok()?) as u64),
+        8 => Some(u64::from_ne_bytes(buf)),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_available_mb() -> Option<u64> {
+    let page = sysctl_u64_named("hw.pagesize").filter(|p| *p > 0)?;
+    let free = sysctl_u64_named("vm.page_free_count")?;
+    let spec = sysctl_u64_named("vm.page_speculative_count").unwrap_or(0);
+    let purgeable = sysctl_u64_named("vm.page_purgeable_count").unwrap_or(0);
+    let external = sysctl_u64_named("vm.page_pageable_external_count").unwrap_or(0);
+    Some(reclaimable_mb(page, free, spec, purgeable, external))
+}
+
 struct BaseInfo {
     name: String,
     os_version: String,
@@ -71,7 +120,7 @@ pub fn available_memory_mb() -> u64 {
     {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
-        sys.available_memory() / (1024 * 1024)
+        system_available_mb(&sys)
     }
     #[cfg(target_os = "ios")]
     {
@@ -99,7 +148,7 @@ fn base_info() -> BaseInfo {
         name: sysinfo::System::host_name().unwrap_or_else(|| "this-device".into()),
         os_version: sysinfo::System::long_os_version().or_else(sysinfo::System::os_version).unwrap_or_default(),
         memory_mb: sys.total_memory() / (1024 * 1024),
-        available_mb: sys.available_memory() / (1024 * 1024),
+        available_mb: system_available_mb(&sys),
         brand: sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
         threads,
         cores: sysinfo::System::physical_core_count().map(|c| c as u32).unwrap_or(threads),
@@ -350,6 +399,13 @@ mod tests {
         assert_eq!(p.accelerators[0].kind, "cpu");
         assert!(["xs", "s", "m", "l", "xl"].contains(&p.tier.as_str()));
         assert!(p.id.starts_with("dev_"));
+    }
+
+    #[test]
+    fn reclaimable_memory_counts_cache_and_speculative_pages() {
+        // 16 KiB pages: 100k free + 50k speculative + 10k purgeable + 300k cached = 460k pages ≈ 7187 MiB.
+        assert_eq!(reclaimable_mb(16384, 100_000, 50_000, 10_000, 300_000), 7187);
+        assert_eq!(reclaimable_mb(4096, 0, 0, 0, 0), 0);
     }
 
     #[test]

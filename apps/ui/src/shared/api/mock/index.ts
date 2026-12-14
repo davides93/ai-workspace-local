@@ -10,7 +10,7 @@ import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
 import type { BrowserViewRequests, BrowserViewStatus } from "../types";
 import type {
   AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
-  ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
+  ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
@@ -190,6 +190,14 @@ export class MockTransport implements Transport {
     for (const [, p] of this.pendingApprovals) p.resolve(false);
     this.taskStore.killSwitch();
     proactiveState.killed = true;
+    for (const r of workflowRuns) {
+      if (r.status === "running" || r.status === "waiting_approval") {
+        r.status = "cancelled";
+        r.pause_reason = "kill_switch";
+        r.pause_text = "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        r.finished_at = now();
+      }
+    }
     this.ask.cancelRun();
     this.browser.endHandover();
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
@@ -561,27 +569,124 @@ export class MockTransport implements Transport {
     if (i >= 0) agents.splice(i, 1);
   }
 
-  async sessions() { return structuredClone(sessions); }
+  async sessions(query?: { q?: string; include_archived?: boolean }) {
+    const q = query?.q?.trim().toLowerCase() ?? "";
+    const words = q ? q.split(/\s+/).filter(Boolean) : [];
+    const filtered = sessions.filter((s) => {
+      if (s.kind === "internal") return false;
+      if (!query?.include_archived && s.archived_at) return false;
+      if (words.length === 0) return true;
+      const agentName = agents.find((a) => a.id === s.agent_id)?.name ?? s.agent_id;
+      const msgText = (sessionMessages[s.id] ?? []).map((m) => m.content).join(" ");
+      const hay = `${s.title} ${s.topic ?? ""} ${agentName} ${msgText}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    filtered.sort((a, b) => {
+      if (a.pinned_at && !b.pinned_at) return -1;
+      if (!a.pinned_at && b.pinned_at) return 1;
+      return b.updated_at.localeCompare(a.updated_at);
+    });
+    return structuredClone(filtered);
+  }
   async getSession(id: string) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new Error("Sessione non trovata");
     return structuredClone(s);
   }
   async renameSession(id: string, title: string) {
+    return this.patchSession(id, { title });
+  }
+  async setSessionProfile(id: string, profile: string | null) {
+    return this.patchSession(id, { profile });
+  }
+  async patchSession(id: string, patch: { title?: string; profile?: string | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) {
+    const s = sessions.find((x) => x.id === id);
+    if (!s) throw new ApiError(404, "Sessione non trovata");
+    if (patch.title !== undefined) {
+      const t = patch.title.trim();
+      if (!t) throw new Error("Il titolo non può essere vuoto");
+      s.title = t;
+    }
+    if (patch.profile !== undefined) {
+      if (patch.profile !== null && !profiles.some((p) => p.id === patch.profile)) throw new Error(`Il profilo di inferenza \`${patch.profile}\` non esiste`);
+      if (patch.profile === null) delete s.profile;
+      else s.profile = patch.profile;
+    }
+    if (patch.pinned !== undefined) {
+      if (patch.pinned) s.pinned_at = now();
+      else delete s.pinned_at;
+    }
+    if (patch.archived !== undefined) {
+      if (patch.archived) s.archived_at = now();
+      else delete s.archived_at;
+    }
+    if (patch.topic !== undefined) {
+      const t = patch.topic?.trim();
+      if (t) s.topic = t;
+      else delete s.topic;
+    }
+    if (patch.dismiss_topic_suggestion) {
+      delete s.topic_suggestion;
+    }
+    return structuredClone(s);
+  }
+  async branchSession(id: string, input: { fork_message_id?: string; title?: string } = {}) {
+    const parent = sessions.find((x) => x.id === id);
+    if (!parent) throw new ApiError(404, "Sessione non trovata");
+    const history = sessionMessages[id] ?? [];
+    let copied = history;
+    let forkId = history.length > 0 ? history[history.length - 1].id : undefined;
+    if (input.fork_message_id) {
+      const idx = history.findIndex((m) => m.id === input.fork_message_id);
+      if (idx >= 0) {
+        copied = history.slice(0, idx + 1);
+        forkId = input.fork_message_id;
+      }
+    }
+    const childId = nid("ses");
+    const ts = now();
+    const child: Session = {
+      id: childId,
+      title: input.title?.trim() || `${parent.title} (branch)`,
+      agent_id: parent.agent_id,
+      created_at: ts,
+      updated_at: ts,
+      kind: "user",
+      parent_id: parent.id,
+      fork_message_id: forkId,
+      topic: parent.topic,
+      profile: parent.profile,
+    };
+    sessions.unshift(child);
+    sessionMessages[childId] = copied.map((m) => ({ ...structuredClone(m), id: nid("msg") }));
+    delete parent.topic_suggestion;
+    return structuredClone(child);
+  }
+  async setSessionMode(id: string, mode: PolicyMode | null) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new Error("Sessione non trovata");
-    const t = title.trim();
-    if (!t) throw new Error("Il titolo non può essere vuoto");
-    s.title = t;
+    if (mode !== null && !["plan", "ask", "auto-edit", "auto", "yolo"].includes(mode)) throw new Error(`Modalità di approvazione \`${mode}\` non valida`);
+    if (mode === null) delete s.mode;
+    else s.mode = mode;
     s.updated_at = now();
     return structuredClone(s);
   }
-  async setSessionProfile(id: string, profile: string | null) {
+  async setSessionRoutingMode(id: string, mode: import("../types").RoutingMode | null) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new Error("Sessione non trovata");
-    if (profile !== null && !profiles.some((p) => p.id === profile)) throw new Error(`Il profilo di inferenza \`${profile}\` non esiste`);
-    if (profile === null) delete s.profile;
-    else s.profile = profile;
+    const order = ["local_only", "hybrid_ask", "hybrid_auto"] as const;
+    if (mode !== null) {
+      if (!order.includes(mode)) throw new Error(`Modalità di routing sconosciuta \`${mode}\``);
+      const wsMode = configLayers.find((l) => l.name === "workspace")?.values["routing.mode"];
+      if (typeof wsMode === "string" && order.includes(wsMode as typeof order[number])) {
+        if (order.indexOf(mode) > order.indexOf(wsMode as typeof order[number])) {
+          throw new Error(`La configurazione del workspace limita routing.mode a \`${wsMode}\``);
+        }
+      }
+      s.routing_mode = mode;
+    } else {
+      delete s.routing_mode;
+    }
     s.updated_at = now();
     return structuredClone(s);
   }
@@ -589,7 +694,7 @@ export class MockTransport implements Transport {
     const id = nid("ses");
     const short = Math.random().toString(16).slice(2, 10);
     const s: Session = {
-      id, title: input.title ?? "Nuova sessione", agent_id: input.agent_id, created_at: now(), updated_at: now(),
+      id, title: input.title ?? "Nuova sessione", agent_id: input.agent_id, created_at: now(), updated_at: now(), kind: "user",
       worktree: input.isolation === "worktree"
         ? { path: `~/.aiw/worktrees/progetto-${short}`, root: `~/.aiw/worktrees/progetto-${short}`, branch: `aiw/${short}`, base: "9c39159", repo: "~/progetto" }
         : undefined,
@@ -834,11 +939,19 @@ export class MockTransport implements Transport {
     return structuredClone(p);
   }
   async proactiveStatus(): Promise<ProactiveStatus> {
-    const level = String(effective()["proactive.level"] ?? proactiveState.level) as ProactiveStatus["level"];
+    const eff = effective();
+    const level = String(eff["proactive.level"] ?? proactiveState.level) as ProactiveStatus["level"];
+    const quiet = String(eff["proactive.quiet_hours"] ?? "22:00-07:00").trim();
+    const onlyOnPower = eff["proactive.only_on_power"] === undefined ? true : Boolean(eff["proactive.only_on_power"]);
+    const budgetMinutes = Number(eff["proactive.daily_budget_minutes"] ?? 15);
     return {
-      level, last_tick: proactiveState.lastTick, next_wake: level === "off" ? undefined : new Date(Date.now() + 30 * 60_000).toISOString(),
-      budget_used_minutes: 2.5, budget_minutes: 15, open_proposals: proposals.filter((p) => p.kind === "proposal" && p.status === "open").length,
+      level, last_tick: proactiveState.lastTick, next_wake: level === "off" || proactiveState.killed ? undefined : new Date(Date.now() + 30 * 60_000).toISOString(),
+      budget_used_minutes: 4, budget_minutes: Number.isFinite(budgetMinutes) ? budgetMinutes : 15, open_proposals: proposals.filter((p) => p.kind === "proposal" && p.status === "open").length,
       stopped_by_kill_switch: proactiveState.killed,
+      on_power: true,
+      quiet_hours: quiet || undefined,
+      in_quiet_hours: false,
+      only_on_power: onlyOnPower,
     };
   }
   async proactiveTick(): Promise<TickResult> {
@@ -1444,7 +1557,52 @@ export class MockTransport implements Transport {
     if (i >= 0) workflows.splice(i, 1);
   }
   async workflowRuns() { return structuredClone(workflowRuns); }
-  async runWorkflow(id: string) {
+  async resumeWorkflowRun(id: string) {
+    if (proactiveState.killed) throw new ApiError(409, "Fermato dal pulsante di emergenza: riparte solo quando scegli di nuovo il livello nelle impostazioni.");
+    const run = workflowRuns.find((r) => r.id === id);
+    if (!run) throw new ApiError(404, `esecuzione workflow ${id} non trovata`);
+    if (run.status !== "paused") throw new ApiError(409, `l'esecuzione ${id} non è in pausa`);
+    run.status = "running";
+    run.pause_reason = undefined;
+    run.pause_text = undefined;
+    void (async () => {
+      for (const st of run.steps) {
+        if (st.status === "done" || st.status === "skipped") continue;
+        st.status = "running";
+        await sleep(600);
+        if (run.status !== "running") return;
+        st.status = "done";
+        st.output = "ok";
+      }
+      if (run.status === "running") {
+        run.status = "succeeded";
+        run.finished_at = now();
+      }
+    })();
+    return structuredClone(run);
+  }
+  async cancelWorkflowRun(id: string) {
+    const run = workflowRuns.find((r) => r.id === id);
+    if (!run) throw new ApiError(404, `esecuzione workflow ${id} non trovata`);
+    if (run.status !== "running" && run.status !== "waiting_approval" && run.status !== "paused") {
+      throw new ApiError(409, `l'esecuzione ${id} è già terminata`);
+    }
+    for (const st of run.steps) {
+      if (st.status === "running" || st.status === "waiting") {
+        st.status = "failed";
+        st.error = "annullato dall'utente";
+      }
+    }
+    run.status = "cancelled";
+    run.pause_reason = undefined;
+    run.pause_text = undefined;
+    run.finished_at = now();
+    return structuredClone(run);
+  }
+  async runWorkflow(id: string, _inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }) {
+    if (proactiveState.killed && !opts?.confirm_kill_switch) {
+      throw new ApiError(409, "Fermato dal pulsante di emergenza: riattiva l'automazione nelle impostazioni o conferma esplicitamente l'avvio.");
+    }
     const w = workflows.find((x) => x.id === id)!;
     const run: WorkflowRun = { id: nid("wfr"), workflow_id: id, status: "running", started_at: now(), steps: w.steps.map((s) => ({ id: s.id, status: "pending" })) };
     workflowRuns.unshift(run);

@@ -2,7 +2,7 @@ import { safeStorage, serverOrigin, storeToken } from "./tokens";
 import type { Transport, TransportCapabilities } from "./transport";
 import type {
   AgEvent, AgentProfile, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingStats, TeamDef, ApprovalRequest, AuditEntry, CatalogModel, ChatMessage, ConfigView, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
+  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, ApprovalRequest, AuditEntry, CatalogModel, ChatMessage, ConfigView, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
   BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
   ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
@@ -11,7 +11,7 @@ import type {
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
-  CommandAnalysis, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
 } from "./types";
 
 export class ApiError extends Error {
@@ -152,11 +152,24 @@ export class HttpTransport implements Transport {
   saveTeam = (t: TeamDef) => this.req<TeamDef>("PUT", `/teams/${enc(t.id)}`, t);
   deleteTeam = (id: string) => this.req<void>("DELETE", `/teams/${enc(id)}`);
 
-  sessions = () => this.req<Session[]>("GET", "/sessions");
+  sessions = (query?: { q?: string; include_archived?: boolean }) =>
+    this.req<Session[]>("GET", `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`);
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
   createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
+  setSessionMode = (id: string, mode: PolicyMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
+  setSessionRoutingMode = (id: string, mode: RoutingMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { routing_mode: mode ?? "" });
+  patchSession = (id: string, patch: { title?: string; profile?: string | null; mode?: PolicyMode | null; routing_mode?: RoutingMode | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) =>
+    this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
+      ...patch,
+      ...(patch.profile !== undefined ? { profile: patch.profile ?? "" } : {}),
+      ...(patch.mode !== undefined ? { mode: patch.mode ?? "" } : {}),
+      ...(patch.routing_mode !== undefined ? { routing_mode: patch.routing_mode ?? "" } : {}),
+      ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
+    });
+  branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>
+    this.req<Session>("POST", `/sessions/${enc(id)}/branch`, input);
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
   mesh = () => this.req<MeshState>("GET", "/mesh");
   pairPeer = (address: string, code: string, fingerprint?: string) => this.req<PeerDevice>("POST", "/mesh/pair", { address, code, fingerprint });
@@ -299,9 +312,13 @@ export class HttpTransport implements Transport {
   workflows = () => this.req<WorkflowDef[]>("GET", "/workflows");
   saveWorkflow = (w: WorkflowDef) => this.req<WorkflowDef>("PUT", `/workflows/${enc(w.id)}`, w);
   deleteWorkflow = (id: string) => this.req<void>("DELETE", `/workflows/${enc(id)}`);
-  runWorkflow = (id: string, inputs?: Record<string, unknown>) =>
-    this.req<WorkflowRun>("POST", `/workflows/${enc(id)}/run`, { inputs: inputs ?? {} });
+  runWorkflow = (id: string, inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }) =>
+    this.req<WorkflowRun>("POST", `/workflows/${enc(id)}/run`, { inputs: inputs ?? {}, ...(opts?.confirm_kill_switch ? { confirm_kill_switch: true } : {}) });
   workflowRuns = () => this.req<WorkflowRun[]>("GET", "/workflows/runs");
+  resumeWorkflowRun = (id: string, opts?: { force?: boolean }) =>
+    this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/resume`, opts ?? {});
+  cancelWorkflowRun = (id: string) =>
+    this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/cancel`, {});
 
   lessons = (status?: LessonStatus) => this.req<Lesson[]>("GET", status ? `/lessons?status=${enc(status)}` : "/lessons");
   approveLesson = (id: string, edit?: { title?: string; content?: string }) => this.req<Lesson>("POST", `/lessons/${enc(id)}/approve`, edit ?? {});
