@@ -54,3 +54,47 @@ async fn a_team_session_refuses_a_model_of_its_own() {
         assert!(e.set_session_profile(&s.id, Some("grande")).is_err());
     }
 }
+
+#[tokio::test]
+async fn pinned_and_archived_timestamps_roundtrip() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let s = e.create_session("operator", Some("Importante".into())).unwrap();
+    assert_eq!(s.pinned_at, None);
+    assert_eq!(s.archived_at, None);
+
+    let s = e.set_session_pinned(&s.id, true).unwrap();
+    assert!(s.pinned_at.is_some());
+    assert_eq!(s.archived_at, None);
+    let listed = e.sessions().unwrap();
+    assert!(listed.iter().find(|x| x.id == s.id).unwrap().pinned_at.is_some());
+
+    let s = e.set_session_archived(&s.id, true).unwrap();
+    assert!(s.pinned_at.is_some());
+    assert!(s.archived_at.is_some());
+    assert!(!e.sessions().unwrap().iter().any(|x| x.id == s.id));
+    assert!(e.sessions_filtered(None, true).unwrap().iter().any(|x| x.id == s.id));
+
+    let s = e.set_session_pinned(&s.id, false).unwrap();
+    assert_eq!(s.pinned_at, None);
+    assert!(s.archived_at.is_some());
+    let s = e.set_session_archived(&s.id, false).unwrap();
+    assert_eq!(s.archived_at, None);
+
+    assert!(matches!(e.set_session_pinned("ses_missing", true), Err(Error::NotFound(_))));
+    assert!(matches!(e.set_session_archived("ses_missing", true), Err(Error::NotFound(_))));
+}
+
+#[tokio::test]
+async fn engine_sessions_hides_proactive_sessions_by_default() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let normal = e.create_session("operator", Some("Normale".into())).unwrap();
+    let proactive = e.create_session(&format!("{}operator", proactive::PROACTIVE_PREFIX), Some("Proposta".into())).unwrap();
+
+    let visible = e.sessions().unwrap();
+    assert!(visible.iter().any(|x| x.id == normal.id));
+    assert!(!visible.iter().any(|x| x.id == proactive.id));
+
+    let exported = e.0.store.all_sessions().unwrap();
+    assert!(exported.iter().any(|x| x.id == normal.id));
+    assert!(exported.iter().any(|x| x.id == proactive.id));
+}

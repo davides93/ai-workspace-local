@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer";
 import type { VoiceController } from "../useVoice";
@@ -18,5 +18,31 @@ describe("Composer dictation", () => {
     mount(false);
     expect(screen.queryByRole("button", { name: "Detta" })).toBeNull();
     expect(screen.getByRole("button", { name: "Detta il messaggio" })).toBeInTheDocument();
+  });
+});
+
+describe("Composer active run parallel action", () => {
+  it("keeps the textarea editable while running and enables «Invia in nuova chat» when text is present", () => {
+    const onSendInNewChat = vi.fn();
+    const { rerender } = render(
+      <Composer
+        value="" onChange={() => {}} onSend={() => {}} onSendInNewChat={onSendInNewChat} onStop={() => {}}
+        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Ferma" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invia in nuova chat" })).toBeDisabled();
+
+    rerender(
+      <Composer
+        value="Quante fatture ci sono?" onChange={() => {}} onSend={() => {}} onSendInNewChat={onSendInNewChat} onStop={() => {}}
+        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "Invia in nuova chat" });
+    expect(btn).toBeEnabled();
+    fireEvent.click(btn);
+    expect(onSendInNewChat).toHaveBeenCalledTimes(1);
   });
 });

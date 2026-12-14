@@ -469,4 +469,16 @@ describe("HttpTransport channels and mail accounts", () => {
     expect(`${calls[0].method} ${calls[0].url}`).toBe("POST /voice/speak");
     expect(JSON.parse(calls[0].body!)).toEqual({ text: "Ciao.", language: "it" });
   });
+
+  it("patches pinned and archived flags via PATCH /sessions/{id}", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      return new Response(JSON.stringify({ id: "s/1", pinned_at: "2026-12-14T10:00:00Z" }), { status: 200 });
+    });
+    const out = await new HttpTransport("http://h", "tok").patchSession("s/1", { pinned: true, archived: false });
+    expect(out.pinned_at).toBe("2026-12-14T10:00:00Z");
+    expect(`${calls[0].method} ${calls[0].url}`).toBe("PATCH /sessions/s%2F1");
+    expect(JSON.parse(calls[0].body!)).toEqual({ pinned: true, archived: false });
+  });
 });
