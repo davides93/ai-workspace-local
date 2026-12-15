@@ -93,6 +93,8 @@
   /* Layout */
   --rail-w: 232px;
   --inspector-w: 312px;
+  --target-min: 24px;
+  --target-coarse: 40px;
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
 }
 

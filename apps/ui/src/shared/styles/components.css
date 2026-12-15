@@ -143,8 +143,8 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 .icon-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-sm); border: 1px solid transparent; background: transparent; color: var(--fg-muted); cursor: pointer; flex: none; }
 .icon-btn:hover { background: var(--surface-2); color: var(--fg); }
 @media (pointer: coarse) {
-  .btn, .icon-btn, .nav-item { min-height: 40px; }
-  .icon-btn { width: 40px; }
+  .btn, .icon-btn, .nav-item { min-height: var(--target-coarse); }
+  .icon-btn { width: var(--target-coarse); min-width: var(--target-coarse); }
   .btn.sm { min-height: 36px; }
 }
 
@@ -241,21 +241,31 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .input-num { width: 110px; }
 .input-search { max-width: 360px; }
 .range-row { display: flex; align-items: center; gap: 10px; }
-.range-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+.range-row input[type="range"] { flex: 1; min-height: var(--target-min); accent-color: var(--accent); }
+.choice-list, .tr-sources { display: flex; flex-direction: column; gap: var(--space-2); border: 0; margin: 0; padding: 0; }
+.choice-list legend, .tr-sources legend { padding: 0; margin-bottom: var(--space-1); font-weight: 600; }
+.choice-list label, .tr-sources label { display: flex; gap: var(--space-2); align-items: center; min-height: var(--target-min); cursor: pointer; }
+.choice-list input[type="checkbox"], .choice-list input[type="radio"],
+.tr-sources input[type="checkbox"], .tr-sources input[type="radio"] {
+  width: var(--target-min); height: var(--target-min); margin: 0; flex: none; accent-color: var(--accent); cursor: pointer;
+}
 .form-grid { display: grid; gap: 14px; }
 .form-inline { align-items: flex-end; }
 .filters { align-items: flex-end; }
 .filters .field { min-width: 140px; }
 
 .switch {
-  position: relative; width: 38px; height: 22px; flex: none; padding: 0; border-radius: var(--r-pill); border: 1px solid var(--line-strong);
+  position: relative; width: 42px; height: var(--target-min); min-height: var(--target-min); flex: none; padding: 0; border-radius: var(--r-pill); border: 1px solid var(--line-strong);
   background: var(--surface-3); cursor: pointer; transition: background var(--dur-fast) var(--ease);
 }
-.switch::after { content: ""; position: absolute; inset: -9px -4px; }
+.switch::after { content: ""; position: absolute; inset: -8px -4px; }
 .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
 .switch:disabled { opacity: 0.5; cursor: not-allowed; }
-.switch-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform var(--dur-fast) var(--ease); }
-.switch[aria-checked="true"] .switch-thumb { transform: translateX(16px); }
+.switch-thumb { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform var(--dur-fast) var(--ease); }
+.switch[aria-checked="true"] .switch-thumb { transform: translateX(18px); }
+@media (pointer: coarse) {
+  .range-row input[type="range"] { min-height: var(--target-coarse); }
+}
 
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); max-width: 100%; }
 .seg button { border: 0; background: transparent; padding: 5px 11px; font-size: var(--fs-sm); color: var(--fg-muted); cursor: pointer; border-right: 1px solid var(--line); }
@@ -440,7 +450,8 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .a2ui-body .md > :last-child { margin-bottom: 0; }
 .a2ui-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .a2ui-field label { font-size: var(--fs-xs); font-weight: 600; color: var(--fg-muted); }
-.a2ui-field input[type=range] { accent-color: var(--accent); }
+.a2ui-field input[type=range] { min-height: var(--target-min); accent-color: var(--accent); }
+@media (pointer: coarse) { .a2ui-field input[type=range] { min-height: var(--target-coarse); } }
 .a2ui-check { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
 .a2ui-check input { accent-color: var(--accent); }
 .a2ui-choice { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
