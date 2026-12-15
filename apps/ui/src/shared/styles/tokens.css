@@ -93,7 +93,13 @@
   /* Layout */
   --rail-w: 232px;
   --inspector-w: 312px;
+
+  /* Focus (WCAG 2.2 SC 2.4.7 / 1.4.11; Techniques C40, G195) */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-offset-inset: -2px;
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
+  --focus-ring-inset: inset 0 0 0 3px var(--surface);
 }
 
 :root[data-theme="dark"] {

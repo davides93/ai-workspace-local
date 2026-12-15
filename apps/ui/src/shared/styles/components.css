@@ -262,6 +262,7 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .seg button:last-child { border-right: 0; }
 .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); font-weight: 600; }
 .seg button:disabled { opacity: 0.45; cursor: not-allowed; }
+.seg button:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
 .seg-wrap { flex-wrap: wrap; }
 .seg-wrap button { flex: 1 1 auto; text-align: center; }
 
@@ -269,15 +270,19 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--fg-muted); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap; margin-bottom: -1px; }
 .tab:hover { color: var(--fg); }
 .tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.tab:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
 .tab-count { font-size: var(--fs-xs); padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-3); color: var(--fg-muted); }
-.tabpanel:focus { outline: none; }
+.tabpanel:focus:not(:focus-visible) { outline: none; }
+.tabpanel:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); border-radius: var(--r-sm); }
 .tabpanel > * + * { margin-top: var(--space-4); }
 
 .copyfield-row { display: flex; gap: var(--space-2); align-items: center; }
 .codeblock { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--code-bg); overflow: hidden; min-width: 0; }
 .codeblock-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .codeblock-title { font-size: var(--fs-xs); color: var(--fg-faint); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+.codeblock-head .btn:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
 .codeblock pre { margin: 0; padding: 10px 12px; overflow-x: auto; font-size: 0.78rem; line-height: 1.5; }
+.codeblock pre:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
 /* Syntax colors (shared/ui/highlight): colour only, never the sole carrier of meaning (a diff line also starts with its + or -). */
 .codeblock .tok-com { color: var(--tok-com); }
 .codeblock .tok-str { color: var(--tok-str); }
@@ -328,6 +333,7 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } }
 
 .palette-input { display: flex; align-items: center; gap: var(--space-3); padding: 14px 16px; border-bottom: 1px solid var(--line); color: var(--fg-muted); }
+.palette-input:focus-within { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring); border-radius: var(--r-lg) var(--r-lg) 0 0; }
 .palette-input input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: var(--fs-md); color: var(--fg); }
 .palette-list { overflow-y: auto; padding: var(--space-2); }
 .palette-group { padding: var(--space-2) var(--space-3) var(--space-1); }
@@ -461,6 +467,7 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .a2ui-tablist { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--line); margin-bottom: 10px; overflow-x: auto; }
 .a2ui-tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; font: inherit; font-size: var(--fs-sm); color: var(--fg-muted); cursor: pointer; white-space: nowrap; }
 .a2ui-tab.on { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.a2ui-tab:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
 .a2ui-modal-trigger { display: inline-flex; }
 .a2ui-missing { font-size: var(--fs-xs); color: var(--warn); }
 

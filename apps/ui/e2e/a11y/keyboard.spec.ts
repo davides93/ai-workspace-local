@@ -141,6 +141,145 @@ test.describe("keyboard", () => {
     await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeVisible();
   });
 
+  test("inset focus-visible indicators stay visible across Tabs, TabPanel, Segmented, CodeBlock, and CommandPalette", async ({ page }) => {
+    await openApp(page, "/integrations", { mode: "developer", theme: "light" });
+
+    // 1. Tab & TabPanel: focus a tab via keyboard, then Tab into its TabPanel.
+    const firstTab = page.locator('.tabs [role="tab"][aria-selected="true"]').first();
+    await firstTab.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    const tabStyle = await firstTab.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineWidth: cs.outlineWidth,
+        outlineStyle: cs.outlineStyle,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(tabStyle.focusVisible).toBe(true);
+    expect(tabStyle.outlineStyle).toBe("solid");
+    expect(tabStyle.outlineWidth).toBe("2px");
+    expect(tabStyle.outlineOffset).toBe("-2px");
+    expect(tabStyle.boxShadow).not.toBe("none");
+
+    // Tab moves focus into TabPanel, which shows a keyboard focus ring.
+    await page.keyboard.press("Tab");
+    const panel = page.locator(".tabpanel").first();
+    await expect(panel).toBeFocused();
+    const panelKeyStyle = await panel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { focusVisible: el.matches(":focus-visible"), outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth };
+    });
+    expect(panelKeyStyle.focusVisible).toBe(true);
+    expect(panelKeyStyle.outlineStyle).toBe("solid");
+    expect(panelKeyStyle.outlineWidth).toBe("2px");
+
+    // Clicking inside TabPanel after blurring does not show a focus ring.
+    await page.locator("h1").click();
+    await panel.click({ position: { x: 8, y: 8 } });
+    const panelClickStyle = await panel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { focusVisible: el.matches(":focus-visible"), outlineStyle: cs.outlineStyle };
+    });
+    expect(panelClickStyle.focusVisible).toBe(false);
+    expect(panelClickStyle.outlineStyle).toBe("none");
+
+    // 2. Segmented control (including pressed button): inset two-color focus ring.
+    const pressedSeg = page.locator('.seg button[aria-pressed="true"]').first();
+    await pressedSeg.scrollIntoViewIfNeeded();
+    await pressedSeg.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    const segStyle = await pressedSeg.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(segStyle.focusVisible).toBe(true);
+    expect(segStyle.outlineStyle).toBe("solid");
+    expect(segStyle.outlineWidth).toBe("2px");
+    expect(segStyle.outlineOffset).toBe("-2px");
+    expect(segStyle.boxShadow).not.toBe("none");
+
+    // 3. CodeBlock copy button and scrollable <pre tabIndex={0}>: inset two-color focus ring.
+    const copyBtn = page.locator(".codeblock-head .btn").first();
+    await copyBtn.scrollIntoViewIfNeeded();
+    await copyBtn.focus();
+    await page.keyboard.press("Tab");
+    const codePre = page.locator(".codeblock pre[tabindex='0']").first();
+    await expect(codePre).toBeFocused();
+    const preStyle = await codePre.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(preStyle.focusVisible).toBe(true);
+    expect(preStyle.outlineStyle).toBe("solid");
+    expect(preStyle.outlineWidth).toBe("2px");
+    expect(preStyle.outlineOffset).toBe("-2px");
+    expect(preStyle.boxShadow).not.toBe("none");
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(copyBtn).toBeFocused();
+    const copyStyle = await copyBtn.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(copyStyle.focusVisible).toBe(true);
+    expect(copyStyle.outlineStyle).toBe("solid");
+    expect(copyStyle.outlineWidth).toBe("2px");
+    expect(copyStyle.outlineOffset).toBe("-2px");
+    expect(copyStyle.boxShadow).not.toBe("none");
+
+    // 4. CommandPalette wrapper: real CSS outline on .palette-input:focus-within (preserved in forced-colors).
+    await page.keyboard.press("Control+k");
+    const paletteInputRow = page.locator(".palette-input");
+    await expect(paletteInputRow).toBeVisible();
+    const paletteStyle = await paletteInputRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusWithin: el.matches(":focus-within"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(paletteStyle.focusWithin).toBe(true);
+    expect(paletteStyle.outlineStyle).toBe("solid");
+    expect(paletteStyle.outlineWidth).toBe("2px");
+    expect(paletteStyle.outlineOffset).toBe("-2px");
+    expect(paletteStyle.boxShadow).not.toBe("none");
+
+    await page.emulateMedia({ forcedColors: "active" });
+    const forcedStyle = await paletteInputRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth };
+    });
+    expect(forcedStyle.outlineStyle).toBe("solid");
+    expect(forcedStyle.outlineWidth).toBe("2px");
+    await page.keyboard.press("Escape");
+  });
+
   test.describe("simple interface", () => {
     test("desktop: the skip link, the menu and the message box are reachable with Tab, in that order of use", async ({ page }) => {
       await openApp(page, "/chat");

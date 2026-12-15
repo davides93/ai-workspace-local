@@ -28,15 +28,30 @@ const contrast = (a: string, b: string) => {
 
 const themes = { chiaro: block(":root"), scuro: block(':root[data-theme="dark"]') };
 // On touch screens the dark theme uses true black (oled.css): the code block gets darker, the syntax colors must still read.
-const oledCodeBg = /--code-bg:\s*(#[0-9a-fA-F]{6})/.exec(oled)?.[1] ?? "";
+const oledHex = (name: string) => new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(oled)?.[1] ?? "";
+const oledCodeBg = oledHex("code-bg");
+const oledSurface = oledHex("surface");
+const oledBg = oledHex("bg");
 
 describe("tokens.css", () => {
   it("has a single dark block keyed on data-theme", () => {
     expect(css.match(/data-theme="dark"\]\s*\{/g)?.length).toBe(1);
     expect(css).not.toMatch(/prefers-color-scheme:\s*dark\)\s*\{\s*:root:not/);
   });
-  it("defines the spacing, z-index and duration scales", () => {
-    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow"]) expect(css).toContain(v);
+  it("defines the spacing, z-index, duration and focus scales", () => {
+    for (const v of [
+      "--space-1",
+      "--space-8",
+      "--z-overlay",
+      "--z-toast",
+      "--dur-fast",
+      "--dur-slow",
+      "--focus-width",
+      "--focus-offset",
+      "--focus-offset-inset",
+      "--focus-ring",
+      "--focus-ring-inset",
+    ]) expect(css).toContain(v);
   });
   for (const [name, t] of Object.entries(themes)) {
     describe(`tema ${name}`, () => {
@@ -69,6 +84,26 @@ describe("tokens.css", () => {
       it("keeps button text readable", () => {
         expect(contrast(t["on-accent"], t.accent)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(t["on-crit"], t.crit)).toBeGreaterThanOrEqual(4.5);
+      });
+      it("keeps focus indicators at >= 3:1 contrast across surfaces and two-color inset rings (WCAG 2.2 SC 1.4.11)", () => {
+        const surfaces = [
+          t.bg,
+          t.surface,
+          t["surface-2"],
+          t["surface-3"],
+          t["code-bg"],
+          ...(name === "scuro" ? [oledBg, oledSurface, oledCodeBg] : []),
+        ];
+        expect(surfaces.every((b) => /^#[0-9a-f]{6}$/i.test(b))).toBe(true);
+        for (const bg of surfaces) {
+          expect(contrast(t.accent, bg), `accent su ${bg}`).toBeGreaterThanOrEqual(3);
+        }
+        // Two-color inset ring (Technique C40): outer --accent outline + inner --surface halo on pressed --fg controls.
+        const insetHalos = [t.surface, ...(name === "scuro" ? [oledSurface] : [])];
+        for (const halo of insetHalos) {
+          expect(contrast(t.accent, halo), `accent vs inset halo ${halo}`).toBeGreaterThanOrEqual(3);
+          expect(contrast(halo, t.fg), `inset halo ${halo} vs pressed fg`).toBeGreaterThanOrEqual(3);
+        }
       });
     });
   }
