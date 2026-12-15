@@ -4,10 +4,10 @@ import oled from "./oled.css?raw";
 
 // WCAG 2.1 contrast of the design tokens, computed from tokens.css itself.
 
-function block(selector: string): Record<string, string> {
-  const start = css.indexOf(`${selector} {`);
+function block(selector: string, source = css): Record<string, string> {
+  const start = source.indexOf(`${selector} {`);
   if (start < 0) throw new Error(`blocco ${selector} non trovato`);
-  const body = css.slice(css.indexOf("{", start) + 1, css.indexOf("\n}", start));
+  const body = source.slice(source.indexOf("{", start) + 1, source.indexOf("}", start));
   const vars: Record<string, string> = {};
   for (const m of body.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) vars[m[1]] = m[2];
   return vars;
@@ -27,16 +27,31 @@ const contrast = (a: string, b: string) => {
 };
 
 const themes = { chiaro: block(":root"), scuro: block(':root[data-theme="dark"]') };
-// On touch screens the dark theme uses true black (oled.css): the code block gets darker, the syntax colors must still read.
-const oledCodeBg = /--code-bg:\s*(#[0-9a-fA-F]{6})/.exec(oled)?.[1] ?? "";
+// On touch screens the dark theme uses true black (oled.css): parse every OLED override on top of dark.
+const oledOverrides = block(':root[data-theme="dark"]', oled);
+const oledCodeBg = oledOverrides["code-bg"] ?? "";
+const allThemes = {
+  chiaro: themes.chiaro,
+  scuro: themes.scuro,
+  oled: { ...themes.scuro, ...oledOverrides },
+};
 
 describe("tokens.css", () => {
   it("has a single dark block keyed on data-theme", () => {
     expect(css.match(/data-theme="dark"\]\s*\{/g)?.length).toBe(1);
     expect(css).not.toMatch(/prefers-color-scheme:\s*dark\)\s*\{\s*:root:not/);
   });
-  it("defines the spacing, z-index and duration scales", () => {
-    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow"]) expect(css).toContain(v);
+  it("defines the spacing, z-index, duration, and focus outline scales", () => {
+    for (const v of [
+      "--space-1",
+      "--space-8",
+      "--z-overlay",
+      "--z-toast",
+      "--dur-fast",
+      "--dur-slow",
+      "--focus-outline",
+      "--focus-outline-offset",
+    ]) expect(css).toContain(v);
   });
   for (const [name, t] of Object.entries(themes)) {
     describe(`tema ${name}`, () => {
@@ -69,6 +84,36 @@ describe("tokens.css", () => {
       it("keeps button text readable", () => {
         expect(contrast(t["on-accent"], t.accent)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(t["on-crit"], t.crit)).toBeGreaterThanOrEqual(4.5);
+      });
+    });
+  }
+  for (const [name, t] of Object.entries(allThemes)) {
+    describe(`non-text contrast (${name})`, () => {
+      it("defines semantic interactive control tokens", () => {
+        for (const k of ["control-border", "track-bg", "surface-3"]) expect(t[k], k).toBeDefined();
+      });
+      it("keeps --control-border at >= 3.0:1 against surface, bg, and surface-2", () => {
+        for (const bg of ["surface", "bg", "surface-2"]) {
+          expect(contrast(t["control-border"], t[bg]), `control-border on ${bg}`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("keeps --track-bg at >= 3.0:1 against surface and bg", () => {
+        for (const bg of ["surface", "bg"]) {
+          expect(contrast(t["track-bg"], t[bg]), `track-bg on ${bg}`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("keeps --accent focus outline at >= 3.0:1 against surface, bg, and surface-2", () => {
+        for (const bg of ["surface", "bg", "surface-2"]) {
+          expect(contrast(t.accent, t[bg]), `accent on ${bg}`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("keeps .meter status fills at >= 3.0:1 against --surface-3", () => {
+        for (const fill of ["accent", "ok", "warn", "crit"]) {
+          expect(contrast(t[fill], t["surface-3"]), `${fill} on surface-3`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("preserves >= 4.5:1 badge text contrast (--fg-muted on --surface-3)", () => {
+        expect(contrast(t["fg-muted"], t["surface-3"]), "fg-muted on surface-3").toBeGreaterThanOrEqual(4.5);
       });
     });
   }

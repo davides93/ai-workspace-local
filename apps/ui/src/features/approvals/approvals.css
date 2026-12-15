@@ -11,8 +11,8 @@
 .apv.is-open { background: color-mix(in srgb, var(--accent-soft) 26%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .apv.is-decided { background: var(--surface-2); }
 /* In a list the highlight tells which request the keys act on; the others stay quiet. */
-.apv.is-selectable.is-open { border-color: var(--line-strong); }
-.apv.is-selected { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.apv.is-selectable.is-open { border-color: var(--control-border); }
+.apv.is-selected { border-color: var(--accent); outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .apv-compact { padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4); gap: var(--space-1); }
 
 .apv-eyebrow { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-ink); }
