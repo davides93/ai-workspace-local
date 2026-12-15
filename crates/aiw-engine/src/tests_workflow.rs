@@ -431,8 +431,7 @@ async fn webhook_triggers_honor_quiet_hours_battery_budget_and_the_kill_switch()
     let data = tempfile::tempdir().unwrap();
     let ws = tempfile::tempdir().unwrap();
     let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
-    e.save_workflow(webhook_workflow("hook_gate")).unwrap();
-    let wf = e.workflows().unwrap().into_iter().find(|w| w.id == "hook_gate").unwrap();
+    let wf = e.save_workflow(webhook_workflow("hook_gate")).unwrap();
     let aiw_core::api::WorkflowTrigger::Webhook { secret } = wf.trigger else { panic!("trigger") };
 
     let now = aiw_core::datetime::Local::now();
@@ -590,4 +589,57 @@ async fn paused_workflow_run_can_be_cancelled_explicitly() {
     assert!(cancelled.finished_at.is_some());
     assert!(e2.0.store.workflow_states().unwrap().is_empty());
     assert!(e2.audit().iter().any(|a| a.action == "workflow.cancel" && a.run_id.as_deref() == Some(first.id.as_str())));
+}
+
+#[tokio::test]
+async fn webhook_secrets_are_masked_on_list_preserved_on_resave_and_known_to_diagnostics() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
+
+    // 1. Creation with an explicit secret returns it once in plaintext.
+    let canary = "inert-webhook-canary-123456";
+    let mut def = webhook_workflow("wf-canary");
+    def.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() };
+    let created = e.save_workflow(def).unwrap();
+    assert_eq!(created.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() });
+
+    // 2. Listing workflows masks the secret with SECRET_MASK.
+    let listed = e.workflows().unwrap().into_iter().find(|w| w.id == "wf-canary").unwrap();
+    assert_eq!(listed.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() });
+
+    // 3. Engine::known_secrets includes the stored webhook secret for diagnostics/trace redaction.
+    assert!(e.known_secrets().iter().any(|s| s == canary), "known_secrets should contain the webhook secret");
+
+    // 4. Re-saving with SECRET_MASK preserves the stored secret and returns SECRET_MASK (does not re-expose).
+    let mut edited = listed.clone();
+    edited.name = "Webhook Canary Renamed".into();
+    let resaved = e.save_workflow(edited).unwrap();
+    assert_eq!(resaved.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() });
+    let stored: WorkflowDef = e.0.store.get_doc("workflow", "wf-canary").unwrap().unwrap();
+    assert_eq!(stored.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() });
+
+    // 5. Re-saving an existing webhook workflow with an empty secret also preserves the stored secret.
+    let mut empty_edit = listed.clone();
+    empty_edit.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: String::new() };
+    let resaved_empty = e.save_workflow(empty_edit).unwrap();
+    assert_eq!(resaved_empty.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() });
+    let stored_after_empty: WorkflowDef = e.0.store.get_doc("workflow", "wf-canary").unwrap().unwrap();
+    assert_eq!(stored_after_empty.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() });
+
+    // 6. Explicit rotation with a new secret stores and returns the new secret once.
+    let rotated_secret = "rotated-webhook-secret-987654";
+    let mut rotated_def = listed;
+    rotated_def.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: rotated_secret.into() };
+    let rotated = e.save_workflow(rotated_def).unwrap();
+    assert_eq!(rotated.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: rotated_secret.into() });
+    assert!(e.known_secrets().iter().any(|s| s == rotated_secret));
+    assert!(!e.known_secrets().iter().any(|s| s == canary));
+
+    // 7. Creating a brand-new webhook workflow with empty or SECRET_MASK generates a fresh random secret.
+    let mut fresh = webhook_workflow("wf-fresh");
+    fresh.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() };
+    let created_fresh = e.save_workflow(fresh).unwrap();
+    let aiw_core::api::WorkflowTrigger::Webhook { secret: gen_secret } = created_fresh.trigger else { panic!("trigger") };
+    assert!(gen_secret.len() >= 32 && gen_secret != aiw_core::api::SECRET_MASK, "unexpected generated secret: {gen_secret}");
 }

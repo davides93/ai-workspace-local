@@ -17,8 +17,10 @@ use serde_json::Value;
 pub const WHOLE_KINDS: [&str; 3] = ["secret", "peer_token", "mcp_oauth"];
 
 /// Documents that carry a secret among other things (MCP servers, channels, model providers, remote agents, runtime settings, the
-/// credentials of one agent: who owns it, its name and the hosts it may be sent to stay readable, the `secret` is sealed).
-pub const BY_NAME_KINDS: [&str; 6] = ["mcp", "channel", "model_provider", "remote_agent", "runtime_settings", "agent_credential"];
+/// credentials of one agent: who owns it, its name and the hosts it may be sent to stay readable, the `secret` is sealed; and
+/// workflows, whose webhook `trigger.secret` is sealed).
+pub const BY_NAME_KINDS: [&str; 7] =
+    ["mcp", "channel", "model_provider", "remote_agent", "runtime_settings", "agent_credential", "workflow"];
 
 /// Documents of the vault itself (which keychain item holds the key): never in a backup, never sealed.
 pub const INTERNAL_KINDS: [&str; 1] = ["vault"];
@@ -174,7 +176,21 @@ mod tests {
         }
         assert_eq!(rule_for("secret"), Some(Rule::Whole));
         assert_eq!(rule_for("mcp"), Some(Rule::ByName));
+        assert_eq!(rule_for("workflow"), Some(Rule::ByName));
         assert_eq!(rule_for("vault"), None);
         assert_eq!(secret_kinds().count(), WHOLE_KINDS.len() + BY_NAME_KINDS.len());
+    }
+
+    #[test]
+    fn workflow_webhook_secret_is_visited_and_plain_fields_stay_untouched() {
+        let doc = json!({
+            "id": "wf-hook",
+            "name": "Webhook",
+            "enabled": true,
+            "trigger": {"kind": "webhook", "secret": "inert-webhook-canary-123456"},
+            "inputs": {"folder": "~/Downloads"},
+            "steps": [{"id": "s1", "kind": "tool", "tool": "list_dir", "args": {"path": "."}}]
+        });
+        assert_eq!(picked("workflow", doc), ["inert-webhook-canary-123456"]);
     }
 }

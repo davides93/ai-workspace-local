@@ -593,3 +593,89 @@ async fn the_reward_endpoint_needs_the_token_from_another_machine() {
     let (st, ..) = send(&app, req("POST", "/api/evals/s/reward", Some(LOOPBACK), &[("host", "evil.example")], body())).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn workflow_webhook_secrets_are_masked_for_all_tokens_and_preserved_on_resave() {
+    let (app, e, _d, ws) = fixture(vec![]).await;
+    std::fs::write(ws.path().join("canary.txt"), "ok").unwrap();
+    let owner = format!("Bearer {}", e.token());
+    let device_tok = e.create_api_token("dev-canary", "device", None, None, None).unwrap().token;
+    let device = format!("Bearer {device_tok}");
+    let canary = "inert-webhook-canary-123456";
+
+    // 1. Owner creates a webhook workflow with an explicit secret via PUT /api/workflows/{id}.
+    let mut create_req = req(
+        "PUT",
+        "/api/workflows/wf-canary",
+        Some(LAN),
+        &[("host", "192.168.1.5:7777"), ("authorization", owner.as_str())],
+        Some(json!({
+            "id": "wf-canary",
+            "name": "Webhook Canary",
+            "enabled": true,
+            "trigger": {"kind": "webhook", "secret": canary},
+            "inputs": {},
+            "steps": [{"id": "s1", "kind": "tool", "tool": "glob", "args": {"pattern": "canary.txt"}}]
+        })),
+    );
+    create_req.extensions_mut().insert(security::TlsConn);
+    let (st, _, created) = send(&app, create_req).await;
+    assert_eq!(st, StatusCode::OK, "{created}");
+    assert_eq!(created["trigger"]["secret"], canary, "creation returns the secret once");
+
+    // 2. Both Device and Full (owner) tokens see SECRET_MASK on GET /api/workflows.
+    for (label, auth, tls) in [("device", device.as_str(), false), ("owner", owner.as_str(), true)] {
+        let mut list_req = req("GET", "/api/workflows", Some(LAN), &[("host", "192.168.1.5:7777"), ("authorization", auth)], None);
+        if tls {
+            list_req.extensions_mut().insert(security::TlsConn);
+        }
+        let (st, _, list) = send(&app, list_req).await;
+        assert_eq!(st, StatusCode::OK, "{label}: {list}");
+        let wf = list.as_array().unwrap().iter().find(|w| w["id"] == "wf-canary").unwrap();
+        assert_eq!(wf["trigger"]["secret"], aiw_core::api::SECRET_MASK, "{label} must see masked secret");
+        assert!(!list.to_string().contains(canary), "{label} response leaked plaintext secret");
+    }
+
+    // 3. Re-saving the workflow with SECRET_MASK preserves the stored secret for POST /hooks/{id}.
+    let mut edit_req = req(
+        "PUT",
+        "/api/workflows/wf-canary",
+        Some(LAN),
+        &[("host", "192.168.1.5:7777"), ("authorization", owner.as_str())],
+        Some(json!({
+            "id": "wf-canary",
+            "name": "Webhook Canary Edited",
+            "enabled": true,
+            "trigger": {"kind": "webhook", "secret": aiw_core::api::SECRET_MASK},
+            "inputs": {},
+            "steps": [{"id": "s1", "kind": "tool", "tool": "glob", "args": {"pattern": "canary.txt"}}]
+        })),
+    );
+    edit_req.extensions_mut().insert(security::TlsConn);
+    let (st, _, edited) = send(&app, edit_req).await;
+    assert_eq!(st, StatusCode::OK, "{edited}");
+    assert_eq!(edited["trigger"]["secret"], aiw_core::api::SECRET_MASK);
+
+    // Original secret still works on POST /hooks/wf-canary, while SECRET_MASK is rejected.
+    let (st, _, body) = send(&app, req("POST", "/hooks/wf-canary", Some(LAN), &[("x-aiw-secret", canary)], Some(json!({})))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(body["run_id"].is_string());
+
+    let (st, _, _) =
+        send(&app, req("POST", "/hooks/wf-canary", Some(LAN), &[("x-aiw-secret", aiw_core::api::SECRET_MASK)], Some(json!({})))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // 4. Device tokens can still trigger manual runs via POST /api/workflows/{id}/run.
+    let (st, _, run_body) = send(
+        &app,
+        req(
+            "POST",
+            "/api/workflows/wf-canary/run",
+            Some(LAN),
+            &[("host", "192.168.1.5:7777"), ("authorization", device.as_str())],
+            Some(json!({"inputs": {}})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{run_body}");
+}

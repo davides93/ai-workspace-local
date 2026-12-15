@@ -4,7 +4,7 @@ import { Button, EmptyState, Icon, Panel, QueryState, Skeleton, TabPanel, Tabs, 
 import { useDraft } from "../../../shared/lib/useDraft";
 import { slugify, uniqueSlug } from "../../../shared/lib/slug";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
-import type { WorkflowDef } from "../../../shared/api/types";
+import { SECRET_MASK, type WorkflowDef } from "../../../shared/api/types";
 import {
   useAgentChoices, useDeleteWorkflow, useProfileChoices, useRunWorkflow, useSaveWorkflow, useTeamChoices, useToolChoices, useWorkflowRuns, useWorkflows,
 } from "../api";
@@ -47,6 +47,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const isNew = workflowId === NEW_WORKFLOW;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
+  const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
   const list = useMemo(() => wfs.data ?? [], [wfs.data]);
   const tab: DetailTab = isNew ? (query.tab === "advanced" ? "advanced" : "editor") : query.tab === "runs" || query.tab === "advanced" ? query.tab : "editor";
 
@@ -83,6 +84,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   );
 
   const secret = saved?.trigger.kind === "webhook" ? saved.trigger.secret ?? "" : "";
+  const shownSecret = revealedSecret && saved && revealedSecret.id === saved.id ? revealedSecret.secret : secret;
   const wfRuns = useMemo(() => (runs.data ?? []).filter((r) => r.workflow_id === workflowId), [runs.data, workflowId]);
   const openRun = wfRuns.find((r) => r.id === query.run);
 
@@ -94,6 +96,9 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
     const id = isNew ? liveId : saved.id;
     try {
       const out = await save.mutateAsync(defFromPlain({ ...plain, id, enabled: isNew ? false : saved.enabled }, secret));
+      if (out.trigger.kind === "webhook" && out.trigger.secret && out.trigger.secret !== SECRET_MASK) {
+        setRevealedSecret({ id: out.id, secret: out.trigger.secret });
+      }
       if (isNew) guard.go(`/workflows/${encodeURIComponent(out.id)}`);
       return true;
     } catch {
@@ -139,7 +144,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
         />
         <TabPanel idPrefix="wfd" id={tab}>
           {tab === "editor" && (
-            <EditorTab draft={draft} setDraft={setDraft} issues={shown} catalog={catalog} workflowId={isNew ? "" : saved.id} savedSecret={secret} enabled={saved.enabled} lastRun={wfRuns[0]} json={previewJson({ ...plain, id: liveId })} />
+            <EditorTab draft={draft} setDraft={setDraft} issues={shown} catalog={catalog} workflowId={isNew ? "" : saved.id} savedSecret={shownSecret} enabled={saved.enabled} lastRun={wfRuns[0]} json={previewJson({ ...plain, id: liveId })} />
           )}
           {tab === "runs" && (
             <RunsPanel runs={wfRuns} selectedId={openRun?.id} onOpen={(id) => setQuery({ run: id }, { replace: false })} onRun={runNow} runDisabled={dirty || run.isPending} />

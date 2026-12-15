@@ -2930,16 +2930,42 @@ impl Engine {
 
     // ------------------------------------------------------------------ workflows
     pub fn workflows(&self) -> Result<Vec<WorkflowDef>> {
-        self.0.store.list_docs("workflow")
+        let mut list: Vec<WorkflowDef> = self.0.store.list_docs("workflow")?;
+        for w in &mut list {
+            if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
+                if !secret.is_empty() {
+                    *secret = aiw_core::api::SECRET_MASK.into();
+                }
+            }
+        }
+        Ok(list)
     }
     pub fn save_workflow(&self, mut w: WorkflowDef) -> Result<WorkflowDef> {
         aiw_workflow::validate(&w)?;
+        let mut preserved_secret = false;
         if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
-            if secret.trim().len() < 16 {
+            let existing = self.0.store.get_doc::<WorkflowDef>("workflow", &w.id)?.and_then(|prev| match prev.trigger {
+                WorkflowTrigger::Webhook { secret } if !secret.is_empty() => Some(secret),
+                _ => None,
+            });
+            let trimmed = secret.trim();
+            if secret == aiw_core::api::SECRET_MASK || trimmed.is_empty() {
+                if let Some(prev) = existing {
+                    *secret = prev;
+                    preserved_secret = true;
+                } else {
+                    *secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+                }
+            } else if trimmed.len() < 16 {
                 *secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
             }
         }
         self.0.store.put_doc("workflow", &w.id, &w)?;
+        if preserved_secret {
+            if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
+                *secret = aiw_core::api::SECRET_MASK.into();
+            }
+        }
         Ok(w)
     }
 

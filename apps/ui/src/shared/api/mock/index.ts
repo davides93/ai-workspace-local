@@ -1546,11 +1546,34 @@ export class MockTransport implements Transport {
     }
   }
 
-  async workflows() { return structuredClone(workflows); }
+  async workflows() {
+    return structuredClone(workflows).map((w) =>
+      w.trigger.kind === "webhook" && w.trigger.secret ? { ...w, trigger: { kind: "webhook" as const, secret: SECRET_MASK } } : w,
+    );
+  }
   async saveWorkflow(w: WorkflowDef) {
     const i = workflows.findIndex((x) => x.id === w.id);
-    if (i >= 0) workflows[i] = w; else workflows.push(w);
-    return w;
+    const prev = i >= 0 ? workflows[i] : undefined;
+    const saved = structuredClone(w);
+    let preserved = false;
+    if (saved.trigger.kind === "webhook") {
+      const existing = prev?.trigger.kind === "webhook" && prev.trigger.secret ? prev.trigger.secret : "";
+      const incoming = (saved.trigger.secret ?? "").trim();
+      if (saved.trigger.secret === SECRET_MASK || incoming === "") {
+        if (existing) {
+          saved.trigger.secret = existing;
+          preserved = true;
+        } else {
+          saved.trigger.secret = `${nid("wh")}${nid("sec")}`;
+        }
+      } else if (incoming.length < 16) {
+        saved.trigger.secret = `${nid("wh")}${nid("sec")}`;
+      }
+    }
+    if (i >= 0) workflows[i] = saved; else workflows.push(saved);
+    const out = structuredClone(saved);
+    if (preserved && out.trigger.kind === "webhook") out.trigger.secret = SECRET_MASK;
+    return out;
   }
   async deleteWorkflow(id: string) {
     const i = workflows.findIndex((w) => w.id === id);
