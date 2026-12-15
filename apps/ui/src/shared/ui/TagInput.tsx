@@ -1,6 +1,7 @@
-import { useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type AriaAttributes, type ClipboardEvent, type KeyboardEvent } from "react";
 import { cx } from "../lib/cx";
 import { splitList } from "../lib/tokens";
+import { mergeDescribedBy, useFieldIds } from "./Field";
 import { Icon } from "./Icon";
 import "./TagInput.css";
 
@@ -11,7 +12,7 @@ import { t as tr } from "../i18n";
  * the last one, pasting several values adds them all. `parse` decides how a line splits: the
  * default splits on whitespace and commas; pass `splitShellWords` to keep spaces inside quotes.
  */
-export function TagInput({ id, label, value, onChange, parse = splitList, liveSplit = false, unique = false, placeholder, mono = true, disabled, describedBy }: {
+export function TagInput({ id, label, value, onChange, parse = splitList, liveSplit = false, unique = false, placeholder, mono = true, disabled, describedBy, "aria-invalid": ariaInvalid }: {
   /** Id of the text field, so a `<label htmlFor>` can name it. */
   id?: string;
   /** Accessible name of the whole group. */
@@ -27,7 +28,9 @@ export function TagInput({ id, label, value, onChange, parse = splitList, liveSp
   mono?: boolean;
   disabled?: boolean;
   describedBy?: string;
+  "aria-invalid"?: AriaAttributes["aria-invalid"];
 }) {
+  const field = useFieldIds();
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -76,14 +79,15 @@ export function TagInput({ id, label, value, onChange, parse = splitList, liveSp
       ))}
       <input
         ref={inputRef}
-        id={id}
+        id={id ?? field.controlId}
         // The placeholder goes away with the first tag, so the field needs a name of its own.
         aria-label={label}
         className="taginput-field"
         value={draft}
         placeholder={value.length === 0 ? placeholder : undefined}
         disabled={disabled}
-        aria-describedby={describedBy}
+        aria-describedby={mergeDescribedBy(field.errorId, describedBy, field.hintId)}
+        aria-invalid={ariaInvalid !== undefined ? ariaInvalid : field.invalid ? true : undefined}
         autoComplete="off"
         spellCheck={false}
         onChange={(e) => {

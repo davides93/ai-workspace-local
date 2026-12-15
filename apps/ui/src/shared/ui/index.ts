@@ -7,7 +7,7 @@ export { Meter } from "./Meter";
 export { Toggle } from "./Toggle";
 export { Segmented, type SegmentedOption } from "./Segmented";
 export { Tabs, TabPanel, tabId, panelId, type TabItem } from "./Tabs";
-export { Field, Input, Select, Textarea } from "./Field";
+export { Field, Input, Select, Textarea, useFieldIds, type FieldIds } from "./Field";
 export { Dialog, Drawer, Sheet } from "./Dialog";
 export { ModalShell, useModal } from "./modal";
 export { PageHeader, Page, Panel, Section, MasterDetail, KeyValue } from "./layout";
