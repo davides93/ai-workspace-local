@@ -3480,7 +3480,6 @@ impl Engine {
             if let Some(p) = self.0.config.get_str("workspace.root") {
                 let root = aiw_core::paths::expand_home(&p);
                 std::fs::create_dir_all(&root)?;
-                let root = root.canonicalize().unwrap_or(root);
                 *self.0.workspace_root.write().unwrap() = root.clone();
                 self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
             }
