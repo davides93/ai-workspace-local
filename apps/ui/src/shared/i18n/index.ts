@@ -1,2 +1,17 @@
 export * from "./locale";
-export { t, tNode, useT, labelMap, tFields, tList, formatMessage, type MessageKey, type Params, type TFunction } from "./t";
+export {
+  ensureLocale,
+  formatMessage,
+  isLocaleLoaded,
+  labelMap,
+  registerCatalog,
+  t,
+  tFields,
+  tList,
+  tNode,
+  useT,
+  type Catalog,
+  type MessageKey,
+  type Params,
+  type TFunction,
+} from "./t";
