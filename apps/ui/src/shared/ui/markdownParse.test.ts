@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBlocks, parseInline, parseMarkdown, safeHref, stableCut, type Block, type Inline } from "./markdownParse";
+import { markdownCacheSize, parseBlocks, parseInline, parseMarkdown, safeHref, stableCut, type Block, type Inline } from "./markdownParse";
 
 const text = (v: string): Inline => ({ t: "text", v });
 
@@ -194,5 +194,84 @@ describe("caching and streaming", () => {
     const list = `${"x".repeat(80)}\n\n- a\n\n- b\n\n- c`;
     expect(stableCut(list)).toBe(0);
     expect(parseMarkdown(list)).toEqual(parseBlocks(list));
+  });
+  it("does not evict a pre-cached completed message when streaming 400 incremental prefixes", () => {
+    const completed = "Messaggio storico completato da preservare nella cache LRU globale.";
+    const cachedBlocks = parseMarkdown(completed);
+    expect(parseMarkdown(completed)).toBe(cachedBlocks);
+
+    const longDoc = [
+      "## Intestazione", "",
+      "Paragrafo iniziale con **testo in grassetto** e `codice inline`.", "",
+      "```ts", "const value = 42;", "", "export const double = (n: number) => n * 2;", "```", "",
+      "- elemento uno", "  - sotto-elemento A", "  - sotto-elemento B", "- elemento due", "",
+      "> Citazione con nota finale.", "",
+      "| Col A | Col B |", "|:---|---:|", "| 1 | 2 |", "| 3 | 4 |", "",
+      "Paragrafo conclusivo ".repeat(20),
+    ].join("\n");
+
+    const steps = 400;
+    for (let i = 1; i <= steps; i++) {
+      const end = Math.max(1, Math.floor((longDoc.length * i) / steps));
+      parseMarkdown(longDoc.slice(0, end), { streaming: true });
+    }
+    // Completed message must still be in the 300-entry LRU cache (same array reference).
+    expect(parseMarkdown(completed)).toBe(cachedBlocks);
+    expect(markdownCacheSize()).toBeLessThan(300);
+
+    // Once streaming finishes, the full message is cached.
+    const finalBlocks = parseMarkdown(longDoc, { streaming: false });
+    expect(parseMarkdown(longDoc)).toBe(finalBlocks);
+  });
+  it("matches parseBlocks for every prefix with streaming: true and preserves stable head block identity", () => {
+    const richDoc = [
+      "# Titolo principale", "",
+      "Primo paragrafo lungo abbastanza da superare la soglia dei duecento caratteri per attivare il taglio incrementale durante lo streaming dei token. ".repeat(2), "",
+      "```ts", "function sum(a: number, b: number) {", "", "  return a + b;", "}", "```", "",
+      "~~~bash", "echo 'tilde fence'", "", "ls -la", "~~~", "",
+      "````md", "```", "nested fence", "```", "````", "",
+      "- primo", "  - annidato 1", "  - annidato 2", "- secondo", "",
+      "> Citazione", "> su due righe", "",
+      "| Chiave | Valore |", "|:---|---:|", "| uno | 1 |", "| due | 2 |", "",
+      "Ultimo paragrafo in streaming.",
+    ].join("\n");
+
+    let prevStableBlocks: Block[] = [];
+    let prevCut = 0;
+    for (let n = 1; n <= richDoc.length; n += 5) {
+      const part = richDoc.slice(0, n);
+      const blocks = parseMarkdown(part, { streaming: true });
+      expect(blocks).toEqual(parseBlocks(part));
+      const cut = part.length > 200 ? stableCut(part) : 0;
+      if (cut > 0 && cut === prevCut && prevStableBlocks.length > 0) {
+        for (let i = 0; i < prevStableBlocks.length; i++) {
+          expect(blocks[i]).toBe(prevStableBlocks[i]);
+        }
+      }
+      if (cut > 0) {
+        prevCut = cut;
+        prevStableBlocks = parseMarkdown(part.slice(0, cut));
+      }
+    }
+  });
+  it("handles incremental fence scanning edge cases (indented closers, tilde fences, longer fences)", () => {
+    const fenced = [
+      "Paragrafo uno", "",
+      "````md",
+      "```",
+      "    ````", // 4 spaces is NOT a closing fence
+      "   ````  \t", // 3 spaces + trailing spaces/tab IS a closing fence
+      "",
+      "Paragrafo dopo",
+    ].join("\n");
+    for (let i = 1; i <= fenced.length; i++) {
+      const prefix = fenced.slice(0, i);
+      const inc = stableCut(prefix);
+      // Force fresh scan by passing an unrelated string first
+      stableCut("reset");
+      const fresh = stableCut(prefix);
+      expect(inc).toBe(fresh);
+    }
+    expect(stableCut(fenced)).toBe(fenced.indexOf("Paragrafo dopo"));
   });
 });
