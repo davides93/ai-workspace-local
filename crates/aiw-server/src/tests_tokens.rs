@@ -70,6 +70,7 @@ async fn the_scope_matrix_over_the_real_router() {
         ("POST", "/api/sessions", Some(json!({"agent_id": "planner"})), [true, true, false, false, true]),
         ("GET", "/api/approvals", None, [true, true, false, false, true]),
         ("GET", "/api/models", None, [true, true, false, false, true]),
+        ("GET", "/api/models/remote?provider=url&model=ftp%3A%2F%2Fx%2Fy.gguf", None, [true, false, false, false, false]),
         ("GET", "/api/voice", None, [true, true, false, false, true]),
         ("GET", "/api/tasks", None, [true, true, false, false, true]),
         ("POST", "/api/tasks/nessuno/pause", None, [true, true, false, false, true]),

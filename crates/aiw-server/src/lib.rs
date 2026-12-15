@@ -763,10 +763,19 @@ struct RemoteParams {
     model: Option<String>,
     revision: Option<String>,
 }
-async fn remote_model(State(s): State<AppState>, Query(p): Query<RemoteParams>) -> ApiResult<RemoteModelDetail> {
+async fn remote_model(
+    State(s): State<AppState>,
+    axum::Extension(ctx): axum::Extension<AuthContext>,
+    Query(p): Query<RemoteParams>,
+) -> ApiResult<RemoteModelDetail> {
     let (Some(provider), Some(model)) = (p.provider.filter(|x| !x.is_empty()), p.model.filter(|x| !x.is_empty())) else {
         return Err(ApiError(Error::Invalid("servono i parametri `provider` e `model`".into())));
     };
+    if provider == "url" && !ctx.full {
+        return Err(ApiError(Error::Denied(
+            "questo token non ha il permesso per ispezionare URL diretti: serve l'accesso completo di questo computer".into(),
+        )));
+    }
     ok(s.engine.remote_model(&provider, &model, p.revision.as_deref()).await?)
 }
 async fn pull(State(s): State<AppState>, Json(v): Json<Value>) -> ApiResult<DownloadProgress> {
