@@ -366,6 +366,29 @@ impl Store {
         user_version(&self.conn.lock().unwrap())
     }
 
+    /// Installs (or clears when `None`) a SQLite `trace_v2` statement hook for regression tests.
+    #[cfg(test)]
+    pub(crate) fn trace_sql(&self, log: Option<Arc<Mutex<Vec<String>>>>) {
+        let mut conn = self.conn.lock().unwrap();
+        match log {
+            Some(log) => {
+                conn.trace_v2(
+                    rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(move |ev: rusqlite::trace::TraceEvent<'_>| {
+                        if let rusqlite::trace::TraceEvent::Stmt(_, sql) = ev {
+                            log.lock().unwrap().push(sql.to_string());
+                        }
+                    }),
+                )
+                .expect("trace_v2");
+            }
+            None => {
+                conn.trace_v2(rusqlite::trace::TraceEventCodes::empty(), None::<fn(rusqlite::trace::TraceEvent<'_>)>)
+                    .expect("clear trace_v2");
+            }
+        }
+    }
+
     /// Row counts of the tables that hold data (the index shadow tables of FTS5 are left out), by name.
     pub fn table_counts(&self) -> Result<Vec<(String, u64)>> {
         let c = self.conn.lock().unwrap();
