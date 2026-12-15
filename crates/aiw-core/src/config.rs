@@ -458,6 +458,8 @@ pub struct LayeredConfig {
     global_path: PathBuf,
     device_path: PathBuf,
     workspace_path: RwLock<Option<PathBuf>>,
+    workspace_root: RwLock<Option<PathBuf>>,
+    hidden_paths: RwLock<Vec<PathBuf>>,
     global: RwLock<Map<String, Value>>,
     device: RwLock<Map<String, Value>>,
     workspace: RwLock<Map<String, Value>>,
@@ -465,6 +467,9 @@ pub struct LayeredConfig {
     /// The maps in memory hold the plain value; a value the codec cannot open stays sealed there and is written back as is.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
 }
+
+/// Maximum size of a workspace `.aiw/config.json` read through `confined::read_text_within`.
+const WORKSPACE_CONFIG_MAX_CHARS: usize = 1_048_576;
 
 fn read_layer(p: &Path) -> Map<String, Value> {
     match std::fs::read_to_string(p) {
@@ -477,6 +482,99 @@ fn read_layer(p: &Path) -> Map<String, Value> {
         },
         Err(_) => Map::new(),
     }
+}
+
+fn workspace_root_from_path(workspace_path: &Path) -> Option<PathBuf> {
+    if workspace_path.file_name().is_some_and(|n| n == "config.json")
+        && workspace_path.parent().and_then(|p| p.file_name()).is_some_and(|n| n == ".aiw")
+    {
+        workspace_path.parent().and_then(|p| p.parent()).map(Path::to_path_buf)
+    } else {
+        workspace_path.parent().map(Path::to_path_buf)
+    }
+}
+
+fn read_workspace_layer(root: &Path, hidden: &[PathBuf], p: &Path) -> Map<String, Value> {
+    match crate::confined::read_text_within(root, hidden, p, WORKSPACE_CONFIG_MAX_CHARS) {
+        Some(s) => match serde_json::from_str::<Value>(&s) {
+            Ok(Value::Object(m)) => m,
+            _ => {
+                tracing::warn!(path = %p.display(), "config layer is not a JSON object; ignoring");
+                Map::new()
+            }
+        },
+        None => Map::new(),
+    }
+}
+
+/// Ensures writing the workspace layer at `path` (and its `.aiw` parent and `.json.tmp` staging file) stays inside `root`
+/// and outside `hidden`.
+fn validate_workspace_write_target(root: &Path, hidden: &[PathBuf], path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {}
+    }
+    let canon_root = std::fs::canonicalize(root)?;
+    if let Some(dir) = path.parent() {
+        match std::fs::symlink_metadata(dir) {
+            Ok(_) => {
+                let Some(canon_dir) = crate::confined::resolve_within(root, hidden, dir) else {
+                    return Err(Error::Invalid(
+                        "impossibile scrivere la configurazione del workspace: `.aiw` punta fuori dal workspace o in un percorso nascosto"
+                            .into(),
+                    ));
+                };
+                if !canon_dir.is_dir() {
+                    return Err(Error::Invalid("impossibile scrivere la configurazione del workspace: `.aiw` non è una cartella".into()));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let candidate = dir.strip_prefix(root).map(|rel| canon_root.join(rel)).unwrap_or_else(|_| dir.to_path_buf());
+                if !candidate.starts_with(&canon_root) || crate::confined::is_hidden(&candidate, &canon_root, hidden) {
+                    return Err(Error::Invalid(
+                        "impossibile scrivere la configurazione del workspace: `.aiw` è fuori dal workspace o in un percorso nascosto"
+                            .into(),
+                    ));
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let Some(canon_path) = crate::confined::resolve_within(root, hidden, path) else {
+                return Err(Error::Invalid(
+                    "impossibile scrivere la configurazione del workspace: `.aiw/config.json` punta fuori dal workspace o in un percorso nascosto"
+                        .into(),
+                ));
+            };
+            if meta.file_type().is_symlink() {
+                if !canon_path.is_file() {
+                    return Err(Error::Invalid(
+                        "impossibile scrivere la configurazione del workspace: `.aiw/config.json` non è un file regolare".into(),
+                    ));
+                }
+            } else if !meta.is_file() {
+                return Err(Error::Invalid(
+                    "impossibile scrivere la configurazione del workspace: `.aiw/config.json` non è un file regolare".into(),
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let tmp = path.with_extension("json.tmp");
+    match std::fs::symlink_metadata(&tmp) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || crate::confined::resolve_within(root, hidden, &tmp).is_none() || !meta.is_file() {
+                return Err(Error::Invalid("impossibile scrivere la configurazione del workspace: il file temporaneo non è sicuro".into()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
 }
 
 fn write_layer(p: &Path, m: &Map<String, Value>) -> Result<()> {
@@ -493,12 +591,18 @@ impl LayeredConfig {
     pub fn load(schema: SettingsSchema, global_path: PathBuf, device_path: PathBuf, workspace_path: Option<PathBuf>) -> Self {
         let global = read_layer(&global_path);
         let device = read_layer(&device_path);
-        let workspace = workspace_path.as_deref().map(read_layer).unwrap_or_default();
+        let workspace_root = workspace_path.as_deref().and_then(workspace_root_from_path);
+        let workspace = match (workspace_root.as_deref(), workspace_path.as_deref()) {
+            (Some(root), Some(p)) => read_workspace_layer(root, &[], p),
+            _ => Map::new(),
+        };
         Self {
             schema,
             global_path,
             device_path,
             workspace_path: RwLock::new(workspace_path),
+            workspace_root: RwLock::new(workspace_root),
+            hidden_paths: RwLock::new(Vec::new()),
             global: RwLock::new(global),
             device: RwLock::new(device),
             workspace: RwLock::new(workspace),
@@ -623,15 +727,28 @@ impl LayeredConfig {
     /// said about what it holds, and a caller that is about to remove a key must assume the worst.
     pub fn secrets_on_disk_checked(&self) -> Option<Vec<String>> {
         let mut out = vec![];
-        let paths = [Some(self.global_path.clone()), Some(self.device_path.clone()), self.workspace_path.read().unwrap().clone()];
-        for p in paths.into_iter().flatten() {
-            let text = match std::fs::read_to_string(&p) {
+        for p in [&self.global_path, &self.device_path] {
+            let text = match std::fs::read_to_string(p) {
                 Ok(t) => t,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(_) => return None,
             };
             let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&text) else { return None };
             out.extend(self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string));
+        }
+        // The workspace layer is repository content (and `WORKSPACE_FORBIDDEN` already excludes machine secrets from it):
+        // read it confined and never treat a missing or refused file as an unreadable user secret file blocking vault maintenance.
+        let ws_path = self.workspace_path.read().unwrap().clone();
+        let ws_root = self.workspace_root.read().unwrap().clone();
+        let hidden = self.hidden_paths.read().unwrap().clone();
+        if let (Some(root), Some(p)) = (ws_root, ws_path) {
+            if let Some(text) = crate::confined::read_text_within(&root, &hidden, &p, WORKSPACE_CONFIG_MAX_CHARS) {
+                if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&text) {
+                    out.extend(
+                        self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string),
+                    );
+                }
+            }
         }
         Some(out)
     }
@@ -640,9 +757,15 @@ impl LayeredConfig {
     /// counts as sealed, plain or unreadable.
     pub fn secrets_on_disk(&self) -> Vec<String> {
         let mut out = vec![];
-        let paths = [Some(self.global_path.clone()), Some(self.device_path.clone()), self.workspace_path.read().unwrap().clone()];
-        for p in paths.into_iter().flatten() {
-            let m = read_layer(&p);
+        for p in [&self.global_path, &self.device_path] {
+            let m = read_layer(p);
+            out.extend(self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string));
+        }
+        let ws_path = self.workspace_path.read().unwrap().clone();
+        let ws_root = self.workspace_root.read().unwrap().clone();
+        let hidden = self.hidden_paths.read().unwrap().clone();
+        if let (Some(root), Some(p)) = (ws_root, ws_path) {
+            let m = read_workspace_layer(&root, &hidden, &p);
             out.extend(self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string));
         }
         out
@@ -652,13 +775,25 @@ impl LayeredConfig {
         &self.schema
     }
 
-    /// Points the workspace layer at `<root>/.aiw/config.json` and reloads it.
+    /// Points the workspace layer at `<root>/.aiw/config.json` and reloads it, preserving any configured hidden paths.
     pub fn set_workspace_root(&self, root: Option<&Path>) {
+        let hidden = self.hidden_paths.read().unwrap().clone();
+        self.set_workspace_root_with_hidden(root, hidden);
+    }
+
+    /// Points the workspace layer at `<root>/.aiw/config.json`, updates the hidden paths excluded from confined reads/writes,
+    /// and reloads the workspace layer.
+    pub fn set_workspace_root_with_hidden(&self, root: Option<&Path>, hidden: Vec<PathBuf>) {
         let p = root.map(|r| r.join(".aiw").join("config.json"));
-        let mut layer = p.as_deref().map(read_layer).unwrap_or_default();
+        let mut layer = match (root, p.as_deref()) {
+            (Some(r), Some(path)) => read_workspace_layer(r, &hidden, path),
+            _ => Map::new(),
+        };
         self.open_secrets(&mut layer);
         *self.workspace.write().unwrap() = layer;
         *self.workspace_path.write().unwrap() = p;
+        *self.workspace_root.write().unwrap() = root.map(Path::to_path_buf);
+        *self.hidden_paths.write().unwrap() = hidden;
     }
 
     pub fn effective(&self) -> Map<String, Value> {
@@ -815,6 +950,17 @@ impl LayeredConfig {
             Layer::Workspace => (&self.workspace, self.workspace_path.read().unwrap().clone()),
         };
         let path = path.ok_or_else(|| Error::Invalid("nessuna cartella di lavoro aperta".into()))?;
+        if layer == Layer::Workspace {
+            let root = self
+                .workspace_root
+                .read()
+                .unwrap()
+                .clone()
+                .or_else(|| workspace_root_from_path(&path))
+                .ok_or_else(|| Error::Invalid("nessuna cartella di lavoro aperta".into()))?;
+            let hidden = self.hidden_paths.read().unwrap().clone();
+            validate_workspace_write_target(&root, &hidden, &path)?;
+        }
         let mut m = lock.write().unwrap();
         if value.is_null() {
             m.remove(key);
@@ -1261,5 +1407,157 @@ mod tests {
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
         assert!(c.ignored_workspace_keys().contains(&"routing.mode".to_string()));
+    }
+
+    #[test]
+    fn missing_workspace_config_or_dot_aiw_dir_loads_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let cfg =
+            LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), Some(ws.join(".aiw/config.json")));
+        assert!(cfg.view().layers[3].values.is_empty());
+        assert_eq!(cfg.secrets_on_disk_checked(), Some(vec![]));
+        cfg.set_workspace_root_with_hidden(Some(&ws), vec![dir.path().join("data")]);
+        assert!(cfg.view().layers[3].values.is_empty());
+        assert_eq!(cfg.secrets_on_disk_checked(), Some(vec![]));
+    }
+
+    #[cfg(unix)]
+    mod unix_confined {
+        use super::*;
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+
+        #[test]
+        fn workspace_config_reads_are_confined_to_regular_single_link_in_workspace_files() {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path().join("ws");
+            let outside = dir.path().join("outside");
+            let hidden_dir = ws.join(".secret_dir");
+            std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::create_dir_all(&hidden_dir).unwrap();
+
+            let outside_json = outside.join("canary.json");
+            std::fs::write(&outside_json, r#"{"canary_key":"outside-secret","search.brave_api_key":"sealed:outside"}"#).unwrap();
+            let hidden_json = hidden_dir.join("hidden.json");
+            std::fs::write(&hidden_json, r#"{"canary_key":"hidden-secret","search.brave_api_key":"sealed:hidden"}"#).unwrap();
+            let ws_target = ws.join("shared-config.json");
+            std::fs::write(&ws_target, r#"{"ui.theme":"dark","custom_key":"in-ws"}"#).unwrap();
+
+            // 1. Symlink outside workspace is refused by LayeredConfig::load, set_workspace_root_with_hidden, and secrets_on_disk*.
+            let ws_cfg = ws.join(".aiw/config.json");
+            symlink(&outside_json, &ws_cfg).unwrap();
+            let loaded = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), Some(ws_cfg.clone()));
+            assert!(loaded.view().layers[3].values.is_empty(), "load must ignore symlink outside workspace");
+            assert_eq!(loaded.secrets_on_disk(), Vec::<String>::new());
+            assert_eq!(
+                loaded.secrets_on_disk_checked(),
+                Some(vec![]),
+                "refused symlinked workspace config must not block vault maintenance"
+            );
+
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty());
+            assert_eq!(loaded.secrets_on_disk_checked(), Some(vec![]));
+
+            // 2. Symlink into a hidden path inside workspace is refused.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            symlink(&hidden_json, &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "symlink into hidden path must be ignored");
+            assert_eq!(loaded.secrets_on_disk(), Vec::<String>::new());
+            assert_eq!(loaded.secrets_on_disk_checked(), Some(vec![]));
+
+            // 3. Hardlink (to outside or in-workspace file) is refused.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            std::fs::hard_link(&outside_json, &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "hardlink to outside file must be ignored");
+
+            std::fs::remove_file(&ws_cfg).unwrap();
+            std::fs::hard_link(&ws_target, &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "hardlink inside workspace must be ignored");
+
+            // 4. FIFO is ignored without blocking.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            let cpath = CString::new(ws_cfg.as_os_str().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "FIFO must be ignored without hanging");
+            assert_eq!(loaded.secrets_on_disk_checked(), Some(vec![]));
+
+            // 5. In-workspace symlink to a regular single-link file still loads.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            symlink("../shared-config.json", &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert_eq!(loaded.view().layers[3].values.get("custom_key"), Some(&json!("in-ws")));
+            assert_eq!(loaded.get_str("ui.theme").as_deref(), Some("dark"));
+
+            // 6. Regular file still loads.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            std::fs::write(&ws_cfg, r#"{"ui.theme":"light","custom_key":"regular"}"#).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir]);
+            assert_eq!(loaded.view().layers[3].values.get("custom_key"), Some(&json!("regular")));
+            assert_eq!(loaded.get_str("ui.theme").as_deref(), Some("light"));
+        }
+
+        #[test]
+        fn workspace_config_writes_reject_escaping_or_hidden_targets() {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path().join("ws");
+            let outside = dir.path().join("outside");
+            let hidden_dir = ws.join(".hidden_data");
+            std::fs::create_dir_all(&ws).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::create_dir_all(&hidden_dir).unwrap();
+
+            let outside_file = outside.join("victim.json");
+            std::fs::write(&outside_file, r#"{"untouched":true}"#).unwrap();
+
+            let cfg = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), None);
+            cfg.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+
+            // 1. `.aiw` symlinked outside workspace -> rejected.
+            symlink(&outside, ws.join(".aiw")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(cfg.view().layers[3].values.get("ui.theme"), None);
+            assert!(!outside.join("config.json").exists());
+
+            // 2. `.aiw` symlinked into hidden path -> rejected.
+            std::fs::remove_file(ws.join(".aiw")).unwrap();
+            symlink(&hidden_dir, ws.join(".aiw")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert!(!hidden_dir.join("config.json").exists());
+
+            // 3. `.aiw/config.json` symlinked outside workspace -> rejected.
+            std::fs::remove_file(ws.join(".aiw")).unwrap();
+            std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+            symlink(&outside_file, ws.join(".aiw/config.json")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), r#"{"untouched":true}"#);
+
+            // 4. `.aiw/config.json` symlinked into hidden path -> rejected.
+            std::fs::remove_file(ws.join(".aiw/config.json")).unwrap();
+            let hidden_file = hidden_dir.join("secret.json");
+            std::fs::write(&hidden_file, r#"{"secret":true}"#).unwrap();
+            symlink(&hidden_file, ws.join(".aiw/config.json")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(std::fs::read_to_string(&hidden_file).unwrap(), r#"{"secret":true}"#);
+
+            // 5. `.aiw/config.json.tmp` symlinked outside workspace -> rejected.
+            std::fs::remove_file(ws.join(".aiw/config.json")).unwrap();
+            symlink(&outside_file, ws.join(".aiw/config.json.tmp")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), r#"{"untouched":true}"#);
+
+            // 6. Regular write inside workspace succeeds.
+            std::fs::remove_file(ws.join(".aiw/config.json.tmp")).unwrap();
+            cfg.set(Layer::Workspace, "ui.theme", json!("dark")).unwrap();
+            assert_eq!(cfg.get_str("ui.theme").as_deref(), Some("dark"));
+        }
     }
 }

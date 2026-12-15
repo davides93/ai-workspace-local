@@ -312,6 +312,19 @@ fn random_digits(n: usize) -> String {
     format!("{:0width$}", u % 10u128.pow(n as u32), width = n)
 }
 
+/// Paths hidden from workspace reads/writes and sandboxed commands: the app's data folder plus `sandbox.deny_read`.
+fn hidden_paths(dirs: &DataDirs, cfg: &LayeredConfig, bridge_home: Option<&Path>) -> Vec<PathBuf> {
+    let mut hidden = vec![aiw_core::paths::normalize(&dirs.root)];
+    let deny: Vec<String> = cfg.get("sandbox.deny_read").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    hidden.extend(aiw_tools::sandbox::expand_hidden(&deny));
+    // A sandboxed app's `~` is its container: the secret locations also have to be hidden at the real home,
+    // which a folder granted by the person can reach.
+    if let Some(home) = bridge_home {
+        hidden.extend(deny.iter().filter_map(|e| e.trim().strip_prefix("~/")).map(|rest| aiw_core::paths::normalize(&home.join(rest))));
+    }
+    hidden
+}
+
 impl Engine {
     pub async fn new(opts: EngineOptions) -> Result<Self> {
         let dirs = opts.data_dir.clone().map(DataDirs::at).unwrap_or_else(DataDirs::resolve);
@@ -337,7 +350,8 @@ impl Engine {
             .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("AIW-Workspace"));
         std::fs::create_dir_all(&workspace_root)?;
         let workspace_root = workspace_root.canonicalize().unwrap_or(workspace_root);
-        config.set_workspace_root(Some(&workspace_root));
+        let hidden = hidden_paths(&dirs, &config, None);
+        config.set_workspace_root_with_hidden(Some(&workspace_root), hidden);
         let models_dir = config.get_str("models.dir").map(|s| aiw_core::paths::expand_home(&s)).unwrap_or_else(|| dirs.models());
         std::fs::create_dir_all(&models_dir)?;
         let mut bin_dirs = vec![dirs.root.join("bin")];
@@ -607,14 +621,7 @@ impl Engine {
     pub(crate) fn shell_sandbox(&self) -> aiw_tools::ShellSandbox {
         let cfg = &self.0.config;
         let list = |key: &str| -> Vec<String> { cfg.get(key).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default() };
-        let mut hidden = vec![aiw_core::paths::normalize(&self.0.dirs.root)];
-        let deny = list("sandbox.deny_read");
-        hidden.extend(aiw_tools::sandbox::expand_hidden(&deny));
-        // A sandboxed app's `~` is its container: the secret locations also have to be hidden at the real home,
-        // which a folder granted by the person can reach.
-        if let Some(home) = self.folder_bridge_home() {
-            hidden.extend(deny.iter().filter_map(|e| e.trim().strip_prefix("~/")).map(|rest| aiw_core::paths::normalize(&home.join(rest))));
-        }
+        let hidden = hidden_paths(&self.0.dirs, cfg, self.folder_bridge_home().as_deref());
         aiw_tools::ShellSandbox {
             network: cfg.get_str("sandbox.shell_network").as_deref() == Some("on"),
             hidden,
@@ -3473,9 +3480,14 @@ impl Engine {
             if let Some(p) = self.0.config.get_str("workspace.root") {
                 let root = aiw_core::paths::expand_home(&p);
                 std::fs::create_dir_all(&root)?;
+                let root = root.canonicalize().unwrap_or(root);
                 *self.0.workspace_root.write().unwrap() = root.clone();
-                self.0.config.set_workspace_root(Some(&root));
+                self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
             }
+        }
+        if key == "sandbox.deny_read" {
+            let root = self.workspace_root();
+            self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
         }
         self.audit_user("config.set", &format!("{layer}:{key}"));
         Ok(self.config())
