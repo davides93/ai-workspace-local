@@ -36,7 +36,7 @@ mod kb;
 mod migration_tests;
 mod proposals;
 mod tokens;
-pub use kb::{KbChunkRow, KbFilter};
+pub use kb::{KbChunkRow, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 pub use tokens::TokenRow;
 
 pub struct Store {
@@ -50,6 +50,8 @@ pub struct Store {
     /// Seals and opens the secrets of the documents of the kinds in `vault::rules` (see [`Store::set_codec`]). Without one,
     /// documents are stored exactly as they are given.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
+    #[cfg(test)]
+    kb_batch_commits: std::sync::atomic::AtomicUsize,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -78,13 +80,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 9] = [
+const MIGRATIONS: [(i64, &str, Step); 10] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -97,6 +99,7 @@ const MIGRATIONS: [(i64, &str, Step); 9] = [
     (7, "metadati thread (kind, parent, fork, topic, pin, archivio) e indice FTS5 dei messaggi", migrate_v7),
     (8, "riassunto del thread e embedding locale per il routing della inbox", migrate_v8),
     (9, "checkpoint di compattazione delle sessioni", migrate_v9),
+    (10, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -343,7 +346,7 @@ impl Store {
         if found > SCHEMA_VERSION {
             return Err(newer_schema_error(found));
         }
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;").map_err(db)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;").map_err(db)?;
         // Each step and its stamp are one transaction: a step that fails leaves the database at the previous version.
         for (version, what, step) in MIGRATIONS {
             if found >= version {
@@ -358,7 +361,15 @@ impl Store {
         let fts = memory::has_fts(&conn)?;
         let kb_fts = kb::start(&conn)?;
         let msg_fts = has_messages_fts(&conn)?;
-        Ok(Self { conn: Mutex::new(conn), fts, kb_fts, msg_fts, codec: RwLock::new(None) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            fts,
+            kb_fts,
+            msg_fts,
+            codec: RwLock::new(None),
+            #[cfg(test)]
+            kb_batch_commits: std::sync::atomic::AtomicUsize::new(0),
+        })
     }
 
     /// The schema version of this database (always [`SCHEMA_VERSION`] once it is open).

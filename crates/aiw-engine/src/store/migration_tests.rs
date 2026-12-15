@@ -14,6 +14,7 @@
 //! 7. Thread metadata (`kind`, `parent_id`, `fork_message_id`, `topic`, pin, archive) and `messages_fts`.
 //! 8. Rolling thread summary and a cached local embedding for single-stream routing.
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
+//! 10. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -193,7 +194,12 @@ CREATE TABLE compaction_checkpoints (
 );
 ";
 
-const STAGES: [&str; 9] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9];
+const STAGE_10: &str = "
+CREATE INDEX kb_documents_collection_sha256 ON kb_documents(collection_id, sha256);
+CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, source);
+";
+
+const STAGES: [&str; 10] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -383,6 +389,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             .unwrap_or_else(|e| panic!("{ctx}: the tables of the later stages work: {e}"));
             conn.execute_batch("DELETE FROM proposals WHERE id='zz'; DELETE FROM kb_collections WHERE id='zz'; DELETE FROM api_tokens WHERE id='zz'; DELETE FROM memories WHERE id='zz';").unwrap();
             assert_eq!(schema_objects(&conn), fresh, "{ctx}: the migrated schema is the one of a new database");
+            assert!(
+                schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_sha256".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into())),
+                "{ctx}: composite kb_documents dedup indexes exist after migration"
+            );
             let before: Vec<i64> = ["documents", "sessions", "messages", "audit", "runs"].iter().map(|t| count(&conn, t)).collect();
             drop(conn);
 
