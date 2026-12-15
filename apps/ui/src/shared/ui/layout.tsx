@@ -30,20 +30,25 @@ export function Page({ children, className }: { children: ReactNode; className?:
 }
 
 /** Bordered surface with an optional header row. */
-export function Panel({ title, icon, actions, children, padded = true, className }: {
+export function Panel({ title, icon, backAction, actions, children, padded = true, className, headingLevel = 2 }: {
   title?: ReactNode;
   icon?: string;
+  /** Optional navigation link (e.g. phone back link) rendered as a sibling before the heading. */
+  backAction?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   padded?: boolean;
   className?: string;
+  headingLevel?: 1 | 2 | 3;
 }) {
+  const Heading = `h${headingLevel}` as const;
   return (
     <div className={cx("panel", className)}>
-      {(title || actions) && (
+      {(title || backAction || actions) && (
         <div className="panel-head">
+          {backAction}
           {icon && <Icon name={icon} />}
-          <h2 className="grow">{title}</h2>
+          {title ? <Heading className="grow">{title}</Heading> : <div className="grow" />}
           {actions}
         </div>
       )}
