@@ -3057,6 +3057,9 @@ impl Engine {
             ));
         }
         let wf: WorkflowDef = self.0.store.get_doc("workflow", id)?.ok_or_else(|| Error::NotFound(format!("workflow {id} non trovato")))?;
+        if !wf.enabled {
+            return Err(Error::Denied("workflow disattivato".into()));
+        }
         let state = aiw_workflow::WorkflowState::new(&wf, inputs);
         let run_id = state.run.id.clone();
         let charge_budget = matches!(actor, "workflow" | "webhook")
