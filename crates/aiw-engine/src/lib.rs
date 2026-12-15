@@ -3539,7 +3539,13 @@ impl Engine {
     // ------------------------------------------------------------------ OpenAI-compatible gateway
     /// Model ids exposed on `/v1/models`: inference profiles, system models and local GGUF files.
     pub fn gateway_models(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.profiles().unwrap_or_default().into_iter().map(|p| p.id).collect();
+        let mut v: Vec<String> = self
+            .profiles()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| self.ensure_runtime_allowed(&p.runtime_id, false).is_ok())
+            .map(|p| p.id)
+            .collect();
         v.extend(self.0.models.read().unwrap().iter().filter(|m| m.format == "gguf").map(|m| m.id.clone()));
         v.extend(self.available_system_models().into_iter().map(|m| m.id));
         let mut seen = HashSet::new();
@@ -3587,40 +3593,55 @@ impl Engine {
 
     /// Resolves a gateway model name to a backend and the model to send to it.
     pub async fn gateway_backend(&self, model: &str) -> Result<(Arc<dyn ChatBackend>, String)> {
-        if let Ok(p) = self.profile(model) {
-            return Ok((
-                self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
-                p.model,
-            ));
+        match self.profile(model) {
+            Ok(p) => {
+                self.ensure_runtime_allowed(&p.runtime_id, false)?;
+                return Ok((
+                    self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
+                    p.model,
+                ));
+            }
+            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(_) => {}
         }
         if let Some(local) = self.available_system_models().into_iter().find(|m| m.id == model) {
             let runtime = &local.runtimes[0];
+            self.ensure_runtime_allowed(runtime, false)?;
             return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
         }
         if self.0.models.read().unwrap().iter().any(|m| m.id == model) {
             // A bare local GGUF: llama-server when it is there, else the in-process engine.
             let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
             let runtime = avail.gguf_runtime().unwrap_or("llama-server");
+            self.ensure_runtime_allowed(runtime, false)?;
             return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
         }
         if let Some((rt, m)) = model.split_once('/') {
             if self.0.runtimes.manifest(rt).is_ok() {
+                self.ensure_runtime_allowed(rt, false)?;
                 return Ok((self.0.runtimes.backend(rt, Some(m)).await?, m.to_string()));
             }
         }
         let p = self.fallback_profile()?;
+        self.ensure_runtime_allowed(&p.runtime_id, false)?;
         Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the
     /// default agent (`agent.default`), else the first profile (`default` may have been deleted).
     fn fallback_profile(&self) -> Result<InferenceProfile> {
-        if let Ok(p) = self.profile("default") {
-            return Ok(p);
+        match self.profile("default") {
+            Ok(p) => return Ok(p),
+            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(_) => {}
         }
         let agent = self.0.config.get_str("agent.default").unwrap_or_else(|| "operator".into());
-        if let Some(p) = self.agent(&agent).ok().and_then(|a| self.profile(&a.inference_profile).ok()) {
-            return Ok(p);
+        if let Ok(a) = self.agent(&agent) {
+            match self.profile(&a.inference_profile) {
+                Ok(p) => return Ok(p),
+                Err(e @ Error::Denied(_)) => return Err(e),
+                Err(_) => {}
+            }
         }
         self.profiles()?
             .into_iter()
