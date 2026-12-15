@@ -598,11 +598,20 @@ async fn the_reward_endpoint_needs_the_token_from_another_machine() {
 async fn starting_an_eval_run_requires_full_scope() {
     let (app, e, data, _w) = fixture(vec![ScriptedBackend::text_turn("ok")]).await;
     let marker = data.path().join("canary-eval-marker.txt");
-    let suite_yaml = format!(
-        "id: canary\nname: Canary\ntasks:\n  - id: t\n    prompt: ciao\n    graders:\n      - kind: command\n        run: \"printf CANARY_EVAL_RAN > '{}'\"\n",
-        marker.display()
-    );
-    e.save_eval_suite(aiw_eval::Suite::parse(&suite_yaml).unwrap()).unwrap();
+    // Build via JSON (valid YAML) so Windows TempDir backslashes are escaped properly.
+    let suite_json = json!({
+        "id": "canary",
+        "name": "Canary",
+        "tasks": [{
+            "id": "t",
+            "prompt": "ciao",
+            "graders": [{
+                "kind": "command",
+                "run": format!("echo CANARY_EVAL_RAN > '{}'", marker.display()),
+            }]
+        }]
+    });
+    e.save_eval_suite(aiw_eval::Suite::parse(&suite_json.to_string()).unwrap()).unwrap();
 
     // Create a Device-scoped token through the API (owner loopback).
     let (st, _, created) = send(
