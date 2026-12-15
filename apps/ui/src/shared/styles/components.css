@@ -54,7 +54,13 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .main:focus { outline: none; }
-.page { flex: 1; min-height: 0; overflow-y: auto; padding-block: 22px 40px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.page { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-top: var(--scroll-pad-top, 0px); scroll-padding-bottom: var(--scroll-pad-bottom, 0px); padding-block: 22px 40px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.shell:has(.view-bar) .page,
+.shell:has(.view-bar) .th-panel,
+.shell:has(.view-bar) .th { scroll-padding-bottom: calc(var(--scroll-pad-bottom, 0px) + var(--fixed-viewbar-clear)); }
+@supports not selector(:has(*)) {
+  .page { --scroll-pad-bottom: var(--sticky-savebar-clear); }
+}
 .page > * + * { margin-top: var(--space-4); }
 .page-center { display: grid; place-items: center; }
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; margin-bottom: 18px; }

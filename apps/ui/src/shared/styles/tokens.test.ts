@@ -38,6 +38,18 @@ describe("tokens.css", () => {
   it("defines the spacing, z-index and duration scales", () => {
     for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow"]) expect(css).toContain(v);
   });
+  it("defines scroll-padding clearance tokens in rem units", () => {
+    for (const v of [
+      "--scroll-pad-top",
+      "--scroll-pad-bottom",
+      "--sticky-savebar-clear",
+      "--sticky-setbar-clear",
+      "--sticky-undo-clear",
+      "--fixed-viewbar-clear",
+    ]) {
+      expect(css).toMatch(new RegExp(`${v}:\\s*[0-9.]+rem\\s*;`));
+    }
+  });
   for (const [name, t] of Object.entries(themes)) {
     describe(`tema ${name}`, () => {
       it("defines every color token used for text and surfaces", () => {
