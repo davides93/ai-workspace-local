@@ -98,7 +98,11 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
   :root { --rail-w: 64px; }
   .rail { align-items: center; padding-inline: 8px; }
   .brand { padding-inline: 0; }
-  .brand-text, .nav-text, .nav-label, .chip-text { display: none; }
+  .brand-text, .nav-label, .chip-text { display: none; }
+  .nav-text {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
   .nav-group + .nav-group { border-top: 1px solid var(--line); margin-top: var(--space-1); padding-top: var(--space-1); }
   .nav-label-spacer { display: none; }
   .nav-item { justify-content: center; padding: 10px; width: 100%; }
