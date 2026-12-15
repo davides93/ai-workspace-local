@@ -1,9 +1,11 @@
 use crate::{arg_str, Risk, Tool, ToolContext, ToolOutput};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
+use regex::Regex;
 use serde_json::{json, Value};
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -271,20 +273,23 @@ where
     Err(Error::Runtime(format!("troppi reindirizzamenti (più di {MAX_REDIRECTS})")))
 }
 
+static HTML_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
+static HTML_STRIP_BLOCK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</(script|style|noscript|svg|head)>").unwrap());
+static HTML_LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<a\s[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>"#).unwrap());
+static HTML_NEWLINE_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/section|/article|/header|/footer)[^>]*>").unwrap());
+static HTML_LI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<li[^>]*>").unwrap());
+static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]+>").unwrap());
+
 /// Very small HTML → text conversion: drops scripts/styles, keeps block structure and link targets.
 pub fn html_to_text(html: &str) -> (Option<String>, String) {
-    let title = regex::Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap().captures(html).map(|c| decode(c[1].trim()));
-    let mut s = regex::Regex::new(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</(script|style|noscript|svg|head)>")
-        .unwrap()
-        .replace_all(html, " ")
-        .to_string();
-    s = regex::Regex::new(r#"(?is)<a\s[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>"#).unwrap().replace_all(&s, "$2 ($1)").to_string();
-    s = regex::Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/section|/article|/header|/footer)[^>]*>")
-        .unwrap()
-        .replace_all(&s, "\n")
-        .to_string();
-    s = regex::Regex::new(r"(?i)<li[^>]*>").unwrap().replace_all(&s, "\n• ").to_string();
-    s = regex::Regex::new(r"(?s)<[^>]+>").unwrap().replace_all(&s, " ").to_string();
+    let title = HTML_TITLE_RE.captures(html).map(|c| decode(c[1].trim()));
+    let mut s = HTML_STRIP_BLOCK_RE.replace_all(html, " ").to_string();
+    s = HTML_LINK_RE.replace_all(&s, "$2 ($1)").to_string();
+    s = HTML_NEWLINE_TAG_RE.replace_all(&s, "\n").to_string();
+    s = HTML_LI_RE.replace_all(&s, "\n• ").to_string();
+    s = HTML_TAG_RE.replace_all(&s, " ").to_string();
     s = decode(&s);
     let lines: Vec<String> = s.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
     (title, lines.join("\n"))
