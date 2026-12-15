@@ -1869,7 +1869,15 @@ struct StartEval {
     repeat: Option<u32>,
 }
 /// Starts the suite in the background; the answer is the report as it is (`running`), to be polled at `/api/eval-runs/{id}`.
-async fn start_eval(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<StartEval>>) -> ApiResult<aiw_eval::EvalReport> {
+async fn start_eval(
+    State(s): State<AppState>,
+    axum::Extension(ctx): axum::Extension<AuthContext>,
+    Path(id): Path<String>,
+    body: Option<Json<StartEval>>,
+) -> ApiResult<aiw_eval::EvalReport> {
+    if !ctx.full {
+        return Err(ApiError(Error::Denied("solo il proprietario di questo computer può avviare una valutazione".into())));
+    }
     let b = body.map(|b| b.0).unwrap_or_default();
     let suite = s.engine.eval_suite(&id)?;
     let req = aiw_engine::eval::EvalRequest {

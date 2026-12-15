@@ -102,6 +102,7 @@ async fn the_scope_matrix_over_the_real_router() {
         ("POST", "/api/backup", Some(json!({"include_secrets": false})), [true, false, false, false, false]),
         ("POST", "/api/backup/inspect", Some(json!({"data": ""})), [true, false, false, false, false]),
         ("GET", "/api/diagnostics", None, [true, false, false, false, false]),
+        ("POST", "/api/evals/nessuna/runs", Some(json!({"repeat": 1})), [true, false, false, false, false]),
         ("GET", "/v1/models", None, [true, true, true, true, true]),
         ("POST", "/v1/chat/completions", Some(json!({"model": "x", "messages": []})), [true, true, true, true, true]),
         ("POST", "/mcp", Some(json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})), [true, true, false, true, true]),
