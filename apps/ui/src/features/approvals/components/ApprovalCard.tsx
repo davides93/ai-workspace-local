@@ -29,7 +29,7 @@ export interface ApprovalCardProps {
   afterExternal?: boolean;
   /** The request the drawer shortcuts act on. */
   selected?: boolean;
-  /** Shows the A / N key hints on the buttons. */
+  /** Shows the Alt+Shift+A / Alt+Shift+N key hints on the buttons. */
   showShortcuts?: boolean;
   onSelect?: () => void;
 }
@@ -80,15 +80,15 @@ export function ApprovalCard(props: ApprovalCardProps) {
       )}
       {!decided && onRespond && (
         <div className="apv-actions">
-          <Button variant="primary" size={size} icon="check" disabled={pending} aria-keyshortcuts={showShortcuts ? "A" : undefined} onClick={() => onRespond("allow")}>
-            {t("approvals.allow")}{showShortcuts && <kbd aria-hidden="true">A</kbd>}
+          <Button variant="primary" size={size} icon="check" disabled={pending} aria-keyshortcuts={showShortcuts ? "Alt+Shift+A" : undefined} onClick={() => onRespond("allow")}>
+            {t("approvals.allow")}{showShortcuts && <kbd aria-hidden="true">Alt+Shift+A</kbd>}
           </Button>
           {allowRemember && !isManagementTool(request.tool) && (
             <Button size={size} disabled={pending} onClick={() => onRespond("allow", true)} title={tr("approvals.non_chiedere_piu_conferma_per")}>
               {t("approvals.consenti_per_la_sessione")}</Button>
           )}
-          <Button variant="danger" size={size} disabled={pending} aria-keyshortcuts={showShortcuts ? "N" : undefined} onClick={() => onRespond("deny")}>
-            {t("approvals.deny")}{showShortcuts && <kbd aria-hidden="true">N</kbd>}
+          <Button variant="danger" size={size} disabled={pending} aria-keyshortcuts={showShortcuts ? "Alt+Shift+N" : undefined} onClick={() => onRespond("deny")}>
+            {t("approvals.deny")}{showShortcuts && <kbd aria-hidden="true">Alt+Shift+N</kbd>}
           </Button>
         </div>
       )}
