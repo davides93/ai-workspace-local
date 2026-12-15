@@ -296,7 +296,7 @@ export function openChatSession(hash: string): string | null {
 }
 
 /** Of the things waiting, those whose run is not in the open conversation (`sessionOf`: where the run belongs, when this tab knows). */
-export function waitingElsewhere<T extends { run_id: string }>(list: readonly T[] | undefined, open: string | null, sessionOf: (runId: string) => string | undefined): T[] {
+export function waitingElsewhere<T extends { run_id: string }>(list: readonly T[] | null | undefined, open: string | null, sessionOf: (runId: string) => string | undefined): T[] {
   return (list ?? []).filter((x) => open === null || sessionOf(x.run_id) !== open);
 }
 

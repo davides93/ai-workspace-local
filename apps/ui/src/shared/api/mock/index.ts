@@ -14,7 +14,7 @@ import type {
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
-  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
+  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -1222,12 +1222,29 @@ export class MockTransport implements Transport {
     }
   }
 
+  private workspaceListeners = new Set<(e: WorkspaceEvent) => void>();
+
   subscribeRun(runId: string, onEvent: (e: AgEvent) => void) {
     (this.runLog.get(runId) ?? []).forEach(onEvent);
     const set = this.runListeners.get(runId) ?? new Set();
     set.add(onEvent);
     this.runListeners.set(runId, set);
     return () => set.delete(onEvent);
+  }
+
+  subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void) {
+    this.workspaceListeners.add(onEvent);
+    onStatus?.(true);
+    return () => {
+      this.workspaceListeners.delete(onEvent);
+      onStatus?.(false);
+    };
+  }
+
+  /** Pushes a synthetic workspace invalidation event to all active subscribers (used in tests and demo flows). */
+  emitWorkspaceEvent(topic: WorkspaceTopic) {
+    const ev: WorkspaceEvent = { topic, ts: Date.now() };
+    this.workspaceListeners.forEach((fn) => fn(ev));
   }
   async cancelRun(runId: string) {
     this.ask.cancelRun(runId);

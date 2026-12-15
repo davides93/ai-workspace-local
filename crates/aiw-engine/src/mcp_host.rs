@@ -171,13 +171,16 @@ impl RunMcp for EngineRunMcp {
             schema: schema.clone(),
         };
         self.engine.0.elicitations.lock().unwrap().insert(id.clone(), (req.clone(), tx));
+        self.engine.notify(crate::WorkspaceTopic::McpElicitations);
         self.engine.emit(&self.run_id, AgEvent::Custom { name: "aiw.mcp_elicitation".into(), value: json!({"id": id, "server": server}) });
         let wait = self.engine.approval_timeout().unwrap_or(ELICITATION_TIMEOUT);
         let answer = tokio::select! {
             a = tokio::time::timeout(wait, rx) => a.ok().and_then(|r| r.ok()).unwrap_or(Elicited::Cancel),
             _ = self.cancel.cancelled() => Elicited::Cancel,
         };
-        self.engine.0.elicitations.lock().unwrap().remove(&id);
+        if self.engine.0.elicitations.lock().unwrap().remove(&id).is_some() {
+            self.engine.notify(crate::WorkspaceTopic::McpElicitations);
+        }
         answer
     }
 }
@@ -387,6 +390,7 @@ impl Engine {
             detail: format!("domanda del server {}", req.server),
         });
         let _ = tx.send(outcome);
+        self.notify(crate::WorkspaceTopic::McpElicitations);
         Ok(())
     }
 

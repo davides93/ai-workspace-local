@@ -164,6 +164,7 @@ impl Engine {
 
     /// Tells the run the browser was last used by that who drives it now (mode only: no address, no title).
     fn emit_browser(&self, run_id: Option<&str>) {
+        self.notify(crate::WorkspaceTopic::Browser);
         let Some(run_id) = run_id.map(String::from).or_else(|| self.0.browser.last_run()).map(|r| self.root_run(&r)) else { return };
         let live = self.0.runs.lock().unwrap().get(&run_id).is_some_and(|h| !h.done);
         if !live {

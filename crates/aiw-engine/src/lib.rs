@@ -212,6 +212,41 @@ impl DeviceState {
     }
 }
 
+/// Lightweight topic identifier emitted on the workspace invalidation stream.
+/// Events carry only the topic name and timestamp — never secret values, approval payloads,
+/// or browser page titles.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceTopic {
+    Approvals,
+    Questions,
+    SecretRequests,
+    McpElicitations,
+    Browser,
+    BrowserView,
+    EmailDrafts,
+    Channels,
+    Lessons,
+    System,
+    Proposals,
+    Tasks,
+    Update,
+}
+
+impl WorkspaceTopic {
+    /// Topics that require owner (`FULL`) access and must be filtered out for `DEVICE`-scoped streams.
+    pub fn is_owner_only(self) -> bool {
+        matches!(self, Self::Browser | Self::BrowserView | Self::Channels)
+    }
+}
+
+/// Lightweight invalidation event broadcast whenever workspace state changes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceEvent {
+    pub topic: WorkspaceTopic,
+    pub ts: u64,
+}
+
 pub(crate) struct Inner {
     pub mode: String,
     pub started: Instant,
@@ -270,6 +305,7 @@ pub(crate) struct Inner {
     /// Indexing jobs of the knowledge base (see `kb`).
     pub kb_jobs: Mutex<kb::Jobs>,
     pub bus: broadcast::Sender<RunEventMsg>,
+    pub workspace_bus: broadcast::Sender<WorkspaceEvent>,
     pub workflow_runs: Mutex<Vec<WorkflowRun>>,
     pub workflow_cancels: Mutex<HashMap<String, CancellationToken>>,
     pub scheduler: Mutex<aiw_workflow::Scheduler>,
@@ -399,6 +435,7 @@ impl Engine {
             }
         };
         let (bus, _) = broadcast::channel(8192);
+        let (workspace_bus, _) = broadcast::channel(1024);
         let (updater_os, updater_arch) = (device.os.clone(), device.arch.clone());
         let updates_dir = dirs.root.join("updates");
         let engine = Engine(Arc::new(Inner {
@@ -440,6 +477,7 @@ impl Engine {
             embedder_override: Default::default(),
             kb_jobs: Default::default(),
             bus,
+            workspace_bus,
             workflow_runs: Default::default(),
             workflow_cancels: Default::default(),
             scheduler: Default::default(),
@@ -462,6 +500,12 @@ impl Engine {
             .0
             .runtimes
             .set_secrets_provider(Arc::new(move || weak_engine.upgrade().map(|inner| Engine(inner).known_secrets()).unwrap_or_default()));
+        let weak_browser_engine = Arc::downgrade(&engine.0);
+        engine.0.browser.set_on_change(Arc::new(move || {
+            if let Some(inner) = weak_browser_engine.upgrade() {
+                Engine(inner).notify(WorkspaceTopic::Browser);
+            }
+        }));
         if !opts.offline {
             engine.0.runtimes.refresh().await;
         }
@@ -634,6 +678,13 @@ impl Engine {
     }
     pub fn subscribe(&self) -> broadcast::Receiver<RunEventMsg> {
         self.0.bus.subscribe()
+    }
+    pub fn subscribe_workspace(&self) -> broadcast::Receiver<WorkspaceEvent> {
+        self.0.workspace_bus.subscribe()
+    }
+    pub fn notify(&self, topic: WorkspaceTopic) {
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let _ = self.0.workspace_bus.send(WorkspaceEvent { topic, ts });
     }
     /// Docker/Podman on this computer: installed, running, with compose. Read-only (nothing is installed, started or
     /// pulled); the probe launches the engines' command line with timeouts, so it runs off the async threads.
@@ -842,6 +893,9 @@ impl Engine {
         for a in approvals {
             let _ = a.tx.send(false);
         }
+        if n_appr > 0 {
+            self.notify(WorkspaceTopic::Approvals);
+        }
         let training = self.0.train.running.lock().unwrap().values().cloned().collect::<Vec<_>>();
         for token in &training {
             token.cancel();
@@ -864,6 +918,7 @@ impl Engine {
             if browser { ", browser chiuso" } else { "" }
         );
         self.audit_system("kill", &detail);
+        self.notify(WorkspaceTopic::System);
         json!({"runs": runs.len(), "workflows": n_workflows, "approvals": n_appr, "questions": n_questions, "secret_requests": n_secrets, "training": training.len(), "channels": channels_stopped, "sidecars": sidecars, "browser": browser})
     }
 
@@ -2844,13 +2899,16 @@ impl Engine {
         struct Withdraw<'a>(&'a Engine, String);
         impl Drop for Withdraw<'_> {
             fn drop(&mut self) {
-                self.0 .0.approvals.lock().unwrap().remove(&self.1);
+                if self.0 .0.approvals.lock().unwrap().remove(&self.1).is_some() {
+                    self.0.notify(WorkspaceTopic::Approvals);
+                }
             }
         }
         let (tx, rx) = oneshot::channel();
         let _withdraw = Withdraw(self, req.id.clone());
         let (run_id, tool, reason) = (req.run_id.clone(), req.tool.clone(), req.reason.clone());
         self.0.approvals.lock().unwrap().insert(req.id.clone(), PendingApproval { req, tx, session_id });
+        self.notify(WorkspaceTopic::Approvals);
         let answer = match timeout {
             Some(limit) => match tokio::time::timeout(limit, rx).await {
                 Ok(a) => a,
@@ -2925,6 +2983,7 @@ impl Engine {
             detail: if remember && allow { "consentito per tutta la sessione".into() } else { p.req.reason.clone() },
         });
         let _ = p.tx.send(allow);
+        self.notify(WorkspaceTopic::Approvals);
         Ok(())
     }
 
@@ -3924,6 +3983,8 @@ mod tests_tts;
 mod tests_validation;
 #[cfg(test)]
 mod tests_workflow;
+#[cfg(test)]
+mod tests_workspace_events;
 
 fn sandbox_rank(s: &str) -> u8 {
     match s {
