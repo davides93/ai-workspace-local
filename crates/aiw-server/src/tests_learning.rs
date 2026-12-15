@@ -72,3 +72,83 @@ async fn a_lesson_is_proposed_listed_edited_approved_or_rejected() {
     let (_, left) = dispatch(app, "GET", "/api/lessons?status=pending", None).await;
     assert!(left.as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_device_token_cannot_approve_lessons_but_can_list_and_reject_them() {
+    use super::tests_security::{fixture, req, send, LAN, LOOPBACK};
+
+    let lesson = |kind: &str, title: &str| {
+        ScriptedBackend::text_turn(&json!({"kind": kind, "title": title, "content": "Contenuto iniziale.", "reason": "serve"}).to_string())
+    };
+    let (app, e, data, _w) =
+        fixture(vec![ScriptedBackend::text_turn("Fatto"), lesson("memory", "Nota di sistema"), lesson("skill", "Skill di prova")]).await;
+
+    let (_, ses) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "planner"}))).await;
+    let sid = ses["id"].as_str().unwrap().to_string();
+    let (_, run) = dispatch(app.clone(), "POST", &format!("/api/sessions/{sid}/runs"), Some(json!({"input": "Ciao"}))).await;
+    for _ in 0..200 {
+        if e.run_done(run["run_id"].as_str().unwrap()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let (st, mem) = dispatch(app.clone(), "POST", &format!("/api/sessions/{sid}/reflect"), None).await;
+    assert_eq!(st, 200, "{mem}");
+    let (st, sk) = dispatch(app.clone(), "POST", &format!("/api/sessions/{sid}/reflect"), None).await;
+    assert_eq!(st, 200, "{sk}");
+    let mem_id = mem["id"].as_str().unwrap().to_string();
+    let sk_id = sk["id"].as_str().unwrap().to_string();
+
+    let dev = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;
+    let auth = format!("Bearer {dev}");
+    let lan_headers = [("host", "192.168.1.5:7777"), ("authorization", auth.as_str())];
+    let loopback_headers = [("host", "127.0.0.1:7777"), ("authorization", auth.as_str())];
+
+    // A paired device can still list pending lessons.
+    let (st, _, listed) = send(&app, req("GET", "/api/lessons", Some(LAN), &lan_headers, None)).await;
+    assert_eq!(st, StatusCode::OK, "{listed}");
+    assert_eq!(listed.as_array().unwrap().len(), 2);
+
+    // Approving either a memory or a skill lesson with a Device token is rejected with 403
+    // (over LAN or loopback, and with or without a trailing slash) and writes nothing to disk.
+    let mem_payload = json!({"title": "Canary Memory Lesson", "content": "INERT_AGENTS_MD_CANARY"});
+    let (st, _, body) =
+        send(&app, req("POST", &format!("/api/lessons/{mem_id}/approve"), Some(LOOPBACK), &loopback_headers, Some(mem_payload.clone())))
+            .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+
+    let (st, _, body) =
+        send(&app, req("POST", &format!("/api/lessons/{mem_id}/approve/"), Some(LAN), &lan_headers, Some(mem_payload))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+
+    let sk_payload = json!({"title": "Canary Skill Lesson", "content": "INERT_SKILL_MD_CANARY"});
+    let (st, _, body) = send(&app, req("POST", &format!("/api/lessons/{sk_id}/approve"), Some(LAN), &lan_headers, Some(sk_payload))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+
+    let skills_empty = |root: &std::path::Path| {
+        let dir = root.join("skills");
+        !dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none()
+    };
+
+    assert!(!data.path().join("AGENTS.md").exists(), "AGENTS.md must not be created");
+    assert!(skills_empty(data.path()), "skills/ must remain empty");
+
+    // Rejecting a lesson with a Device token still succeeds and writes nothing to disk.
+    let (st, _, rejected) = send(&app, req("POST", &format!("/api/lessons/{sk_id}/reject"), Some(LAN), &lan_headers, None)).await;
+    assert_eq!(st, StatusCode::OK, "{rejected}");
+    assert_eq!(rejected["status"].as_str(), Some("rejected"));
+    assert!(!data.path().join("AGENTS.md").exists());
+    assert!(skills_empty(data.path()));
+
+    // An owner token over TLS can still approve the remaining pending lesson.
+    let owner_auth = format!("Bearer {}", e.token());
+    let owner_headers = [("host", "192.168.1.5:7777"), ("authorization", owner_auth.as_str())];
+    let mut r = req("POST", &format!("/api/lessons/{mem_id}/approve"), Some(LAN), &owner_headers, None);
+    r.extensions_mut().insert(security::TlsConn);
+    let (st, _, approved) = send(&app, r).await;
+    assert_eq!(st, StatusCode::OK, "{approved}");
+    assert_eq!(approved["status"].as_str(), Some("approved"));
+    assert!(data.path().join("AGENTS.md").exists());
+}

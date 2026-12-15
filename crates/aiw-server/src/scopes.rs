@@ -131,9 +131,13 @@ const RULES: &[(&str, &str, Required)] = &[
     // that start them. What they may do is bounded by the same confirmations as any run.
     ("*", "/api/tasks", DEVICE),
     ("*", "/api/tasks/**", DEVICE),
-    // Learning, memory, knowledge base (the handlers refuse path imports to anyone who is not local).
-    ("*", "/api/lessons", DEVICE),
-    ("*", "/api/lessons/**", DEVICE),
+    // Lessons: a paired device may list and reject pending lessons, but approving writes owner-trusted
+    // `AGENTS.md` and `skills/<slug>/SKILL.md` files in the data directory, so only the owner (`full`).
+    ("GET", "/api/lessons", DEVICE),
+    ("POST", "/api/lessons/*/reject", DEVICE),
+    ("*", "/api/lessons", FULL),
+    ("*", "/api/lessons/**", FULL),
+    // Memory and knowledge base (the handlers refuse path imports to anyone who is not local).
     ("*", "/api/memories", DEVICE),
     ("*", "/api/memories/**", DEVICE),
     ("*", "/api/kb/**", DEVICE),
@@ -266,6 +270,11 @@ mod tests {
         assert_eq!(required_scope("POST", "/mcp"), Some(MCP));
         assert_eq!(required_scope("POST", "/api/pair"), Some(Public));
         assert_eq!(required_scope("GET", "/api/tokens/"), Some(FULL), "a trailing slash does not change the decision");
+        assert_eq!(required_scope("GET", "/api/lessons"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/lessons/les_1/reject"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/lessons/les_1/approve"), Some(FULL));
+        assert_eq!(required_scope("POST", "/api/lessons/les_1/approve/"), Some(FULL));
+        assert_eq!(required_scope("POST", "/api/lessons"), Some(FULL));
         assert_eq!(required_scope("PATCH", "/api/nothing-here"), None);
     }
 
