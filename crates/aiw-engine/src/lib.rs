@@ -1566,14 +1566,19 @@ impl Engine {
     }
     pub fn sessions_filtered(&self, query: Option<&str>, include_archived: bool) -> Result<Vec<Session>> {
         let mut list = self.0.store.sessions_query(query, include_archived, false)?;
-        let channels = self.channel_session_kinds();
+        let mut channels = self.channel_session_kinds();
+        let mut worktrees = self.0.store.list_docs_map::<WorktreeInfo>("worktree").unwrap_or_default();
+        let mut profiles = self.0.store.list_docs_map::<String>("session_profile").unwrap_or_default();
+        let mut modes = self.0.store.list_docs_map::<String>("session_mode").unwrap_or_default();
+        let mut routing_modes = self.0.store.list_docs_map::<String>("session_routing_mode").unwrap_or_default();
+        let mut topic_suggestions = self.0.store.list_docs_map::<TopicSuggestion>("session_topic_suggestion").unwrap_or_default();
         for s in &mut list {
-            s.worktree = self.worktree_info(&s.id);
-            s.channel = channels.get(&s.id).cloned();
-            s.profile = self.session_profile(&s.id);
-            s.mode = self.session_mode(&s.id);
-            s.routing_mode = self.session_routing_mode(&s.id);
-            s.topic_suggestion = self.session_topic_suggestion(&s.id);
+            s.worktree = worktrees.remove(&s.id);
+            s.channel = channels.remove(&s.id);
+            s.profile = profiles.remove(&s.id);
+            s.mode = modes.remove(&s.id);
+            s.routing_mode = routing_modes.remove(&s.id);
+            s.topic_suggestion = topic_suggestions.remove(&s.id);
         }
         Ok(list)
     }
