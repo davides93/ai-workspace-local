@@ -9,6 +9,7 @@ use aiw_workflow::WorkflowState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// One row of the `runs` table.
@@ -50,6 +51,8 @@ pub struct Store {
     /// Seals and opens the secrets of the documents of the kinds in `vault::rules` (see [`Store::set_codec`]). Without one,
     /// documents are stored exactly as they are given.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
+    /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
+    a2a_get_count: AtomicU64,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -358,7 +361,7 @@ impl Store {
         let fts = memory::has_fts(&conn)?;
         let kb_fts = kb::start(&conn)?;
         let msg_fts = has_messages_fts(&conn)?;
-        Ok(Self { conn: Mutex::new(conn), fts, kb_fts, msg_fts, codec: RwLock::new(None) })
+        Ok(Self { conn: Mutex::new(conn), fts, kb_fts, msg_fts, codec: RwLock::new(None), a2a_get_count: AtomicU64::new(0) })
     }
 
     /// The schema version of this database (always [`SCHEMA_VERSION`] once it is open).
@@ -399,6 +402,7 @@ impl Store {
         Ok(())
     }
     pub fn a2a_get(&self, id: &str) -> Result<Option<(serde_json::Value, Option<String>)>> {
+        self.a2a_get_count.fetch_add(1, Ordering::Relaxed);
         let row: Option<(String, Option<String>)> = self
             .conn
             .lock()
@@ -407,6 +411,10 @@ impl Store {
             .optional()
             .map_err(db)?;
         row.map(|(j, s)| Ok((serde_json::from_str(&j)?, s))).transpose()
+    }
+    #[doc(hidden)]
+    pub fn a2a_get_count(&self) -> u64 {
+        self.a2a_get_count.load(Ordering::Relaxed)
     }
     /// Read-modify-write of one task under the connection lock, so that a cancellation and the end of the
     /// run cannot overwrite each other. Returns what `f` returned, or `None` when the task does not exist.

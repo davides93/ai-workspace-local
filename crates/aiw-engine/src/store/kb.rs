@@ -350,22 +350,41 @@ impl Store {
         Ok(())
     }
 
-    /// Calls `f(id, vector)` for every searchable passage with a vector of `model`, in a stable
-    /// order, one row at a time: a large collection is never loaded whole.
+    /// Calls `each(id, vector)` for every searchable passage with a vector of `model`, in a stable
+    /// order, reading keyset-paginated batches so the connection lock is released between batches
+    /// and decoding/scoring runs outside the mutex.
     pub fn kb_scan_vectors(&self, f: &KbFilter, model: &str, mut each: impl FnMut(&str, &[f32])) -> Result<()> {
-        let (cond, mut args) = where_of(f);
-        args.push(model.to_string());
+        const BATCH_SIZE: usize = 256;
+        let (cond, filter_args) = where_of(f);
         let sql = format!(
-            "SELECT c.id, c.vector FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
-             WHERE {cond} AND c.vector IS NOT NULL AND c.embedding_model = ? ORDER BY c.rid"
+            "SELECT c.rid, c.id, c.vector FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+             WHERE {cond} AND c.vector IS NOT NULL AND c.embedding_model = ? AND c.rid > ?
+             ORDER BY c.rid LIMIT ?"
         );
-        let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare(&sql).map_err(db)?;
-        let mut rows = st.query(params_from_iter(args.iter())).map_err(db)?;
-        while let Some(r) = rows.next().map_err(db)? {
-            let id: String = r.get(0).map_err(db)?;
-            let blob: Vec<u8> = r.get(1).map_err(db)?;
-            each(&id, &blob_to_f32(&blob));
+        let mut last_rid: i64 = i64::MIN;
+        loop {
+            let mut args: Vec<rusqlite::types::Value> = filter_args.iter().cloned().map(rusqlite::types::Value::Text).collect();
+            args.push(rusqlite::types::Value::Text(model.to_string()));
+            args.push(rusqlite::types::Value::Integer(last_rid));
+            args.push(rusqlite::types::Value::Integer(BATCH_SIZE as i64));
+
+            let batch: Vec<(i64, String, Vec<u8>)> = {
+                let conn = self.conn.lock().unwrap();
+                let mut st = conn.prepare(&sql).map_err(db)?;
+                let rows = st.query_map(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db)?;
+                rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?
+            };
+            let batch_len = batch.len();
+            if batch_len == 0 {
+                break;
+            }
+            last_rid = batch.last().unwrap().0;
+            for (_, id, blob) in batch {
+                each(&id, &blob_to_f32(&blob));
+            }
+            if batch_len < BATCH_SIZE {
+                break;
+            }
         }
         Ok(())
     }
@@ -389,6 +408,19 @@ impl Store {
         conn.execute("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1", params![id, f32_to_blob(vector), model])
             .map_err(db)?;
         Ok(())
+    }
+
+    /// Stores embedding vectors for multiple passages in a single transaction.
+    pub fn kb_set_embeddings(&self, model: &str, items: &[(String, Vec<f32>)]) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(db)?;
+        {
+            let mut st = tx.prepare("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1").map_err(db)?;
+            for (id, vector) in items {
+                st.execute(params![id, f32_to_blob(vector), model]).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
     }
 
     /// `(id, text)` of the passages of ready documents that still need a vector for `model`: no
@@ -562,5 +594,84 @@ mod tests {
         let mut n = 0;
         s.kb_scan_texts(&KbFilter::default(), |_, _| n += 1).unwrap();
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn kb_scan_vectors_preserves_order_and_all_rows_across_batch_boundaries() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Uno")).unwrap();
+        s.kb_collection_insert(&coll("c2", "Due")).unwrap();
+        s.kb_document_insert(&doc("d1", "c1", "a.txt")).unwrap();
+        s.kb_document_insert(&doc("d2", "c2", "b.txt")).unwrap();
+
+        // 600 chunks in d1 (> 2 batches of 256) and 10 chunks in d2 to test both exact boundaries and collection filtering.
+        let d1_chunks: Vec<(String, String)> = (0..600).map(|i| ch(&format!("p-{i:04}"), &format!("testo {i}"))).collect();
+        let d2_chunks: Vec<(String, String)> = (0..10).map(|i| ch(&format!("other-{i:02}"), &format!("altro {i}"))).collect();
+        s.kb_document_ready("d1", &d1_chunks).unwrap();
+        s.kb_document_ready("d2", &d2_chunks).unwrap();
+
+        // Bulk-populate embeddings in one transaction for test speed.
+        {
+            let mut conn = s.conn.lock().unwrap();
+            let tx = conn.transaction().unwrap();
+            {
+                let mut st = tx.prepare("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1").unwrap();
+                for i in 0..600 {
+                    let model = if i % 10 == 0 { "m2" } else { "m1" };
+                    let blob = f32_to_blob(&[i as f32, 1.0]);
+                    st.execute(params![format!("p-{i:04}"), blob, model]).unwrap();
+                }
+                for i in 0..10 {
+                    let blob = f32_to_blob(&[i as f32, 2.0]);
+                    st.execute(params![format!("other-{i:02}"), blob, "m1"]).unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+
+        // Exact-multiple boundary check: 512 chunks in c1 for m1? Here 540 chunks in c1 + 10 in c2 = 550 for m1 (> 2 batches).
+        let expected_c1: Vec<(String, Vec<f32>)> =
+            (0..600).filter(|i| i % 10 != 0).map(|i| (format!("p-{i:04}"), vec![i as f32, 1.0])).collect();
+        let mut seen_c1 = vec![];
+        s.kb_scan_vectors(&KbFilter { collections: vec!["c1".into()] }, "m1", |id, v| seen_c1.push((id.to_string(), v.to_vec()))).unwrap();
+        assert_eq!(seen_c1, expected_c1, "all rows across batch boundaries must stay in exact rid order without drops or duplicates");
+
+        // All collections for m1.
+        let mut seen_all = vec![];
+        s.kb_scan_vectors(&KbFilter::default(), "m1", |id, _| seen_all.push(id.to_string())).unwrap();
+        assert_eq!(seen_all.len(), expected_c1.len() + 10);
+        assert_eq!(&seen_all[..expected_c1.len()], expected_c1.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>().as_slice());
+        assert_eq!(seen_all.last().map(String::as_str), Some("other-09"));
+    }
+
+    #[test]
+    fn kb_scan_vectors_releases_store_lock_before_invoking_callback() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Uno")).unwrap();
+        s.kb_document_insert(&doc("d1", "c1", "a.txt")).unwrap();
+        let chunks: Vec<(String, String)> = (0..300).map(|i| ch(&format!("k-{i:03}"), "x")).collect();
+        s.kb_document_ready("d1", &chunks).unwrap();
+        {
+            let mut conn = s.conn.lock().unwrap();
+            let tx = conn.transaction().unwrap();
+            {
+                let mut st = tx.prepare("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1").unwrap();
+                for i in 0..300 {
+                    st.execute(params![format!("k-{i:03}"), f32_to_blob(&[1.0, i as f32]), "m1"]).unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+        // Acquiring `self.conn` inside the callback would deadlock if the mutex were held across decoding/callback.
+        let mut seen = 0usize;
+        s.kb_scan_vectors(&KbFilter::default(), "m1", |_id, v| {
+            assert_eq!(v.len(), 2);
+            if seen % 100 == 0 {
+                assert_eq!(s.kb_chunk_count().unwrap(), 300);
+            }
+            seen += 1;
+        })
+        .unwrap();
+        assert_eq!(seen, 300);
     }
 }

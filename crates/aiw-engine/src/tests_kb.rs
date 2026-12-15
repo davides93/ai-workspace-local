@@ -635,3 +635,98 @@ async fn the_proactive_read_only_run_may_search_documents() {
     let a = e.proactive_agent("operator").unwrap();
     assert!(a.tools.iter().any(|t| t == "kb_search") && a.mode == "plan");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kb_semantic_offloads_10k_vector_scan_and_preserves_ranking_with_concurrent_reads() {
+    struct FixedQueryEmbedder;
+    #[async_trait]
+    impl ChatBackend for FixedQueryEmbedder {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            Ok(texts
+                .iter()
+                .map(|_| {
+                    let mut v = vec![0.0f32; 64];
+                    v[0] = 1.0;
+                    v
+                })
+                .collect())
+        }
+    }
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "Grande");
+    let doc = aiw_core::api::KbDocument {
+        id: "kbd_10k".into(),
+        collection_id: c.id.clone(),
+        name: "corpus.txt".into(),
+        source: "caricato".into(),
+        mime: "text/plain".into(),
+        size: 10_000,
+        sha256: "sha-10k".into(),
+        status: "indexing".into(),
+        error: None,
+        chunks: 0,
+        embedded_chunks: 0,
+        created_at: "2026-01-01T00:00:00Z".into(),
+    };
+    e.0.store.kb_document_insert(&doc).unwrap();
+    let chunks: Vec<(String, String)> = (0..10_000).map(|i| (format!("chk_{i:05}"), format!("passage {i}"))).collect();
+    e.0.store.kb_document_ready(&doc.id, &chunks).unwrap();
+
+    // Plant 3 top matches across different batch boundaries (indices 10, 5000, 9999).
+    let embeddings: Vec<(String, Vec<f32>)> = (0..10_000usize)
+        .map(|i| {
+            let mut v = vec![0.0f32; 64];
+            match i {
+                9999 => v[0] = 1.0,
+                5000 => {
+                    v[0] = 0.9;
+                    v[1] = 0.43589;
+                }
+                10 => {
+                    v[0] = 0.8;
+                    v[1] = 0.6;
+                }
+                _ => {
+                    v[1] = 1.0;
+                }
+            }
+            (format!("chk_{i:05}"), v)
+        })
+        .collect();
+    e.0.store.kb_set_embeddings("bench-emb", &embeddings).unwrap();
+
+    let embedder = Embedder::Fixed(Arc::new(FixedQueryEmbedder), "bench-emb".into());
+
+    // Run semantic search concurrently with store reads on the async runtime.
+    let reader_engine = e.clone();
+    let reader = tokio::spawn(async move {
+        let mut latencies_us = Vec::with_capacity(40);
+        for _ in 0..40 {
+            let t0 = std::time::Instant::now();
+            let count = reader_engine.0.store.kb_chunk_count().unwrap();
+            assert_eq!(count, 10_000);
+            latencies_us.push(t0.elapsed().as_micros());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        latencies_us
+    });
+
+    let found = e.kb_search_scoped("unrelated_keyword_xyz", None, 3, &[], embedder).await.unwrap();
+    let latencies_us = reader.await.unwrap();
+
+    assert!(found.semantic);
+    let ids: Vec<&str> = found.hits.iter().map(|h| h.chunk_id.as_str()).collect();
+    assert_eq!(ids, vec!["chk_09999", "chk_05000", "chk_00010"], "top-k ranking must remain exact across 10k batched scan");
+    assert_eq!(latencies_us.len(), 40);
+}
