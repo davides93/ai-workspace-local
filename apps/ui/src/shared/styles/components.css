@@ -270,6 +270,11 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .tab:hover { color: var(--fg); }
 .tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
 .tab-count { font-size: var(--fs-xs); padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-3); color: var(--fg-muted); }
+@media (max-width: 700px) {
+  .tabs { flex-wrap: wrap; overflow-x: visible; row-gap: var(--space-1); padding-bottom: var(--space-2); }
+  .tab { white-space: normal; overflow-wrap: anywhere; text-align: left; padding: 6px 10px; margin-bottom: 0; border-radius: var(--r-sm) var(--r-sm) 0 0; }
+  .tab[aria-selected="true"] { background: var(--accent-soft); color: var(--fg); border-bottom-color: var(--accent); }
+}
 .tabpanel:focus { outline: none; }
 .tabpanel > * + * { margin-top: var(--space-4); }
 
@@ -461,6 +466,11 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .a2ui-tablist { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--line); margin-bottom: 10px; overflow-x: auto; }
 .a2ui-tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; font: inherit; font-size: var(--fs-sm); color: var(--fg-muted); cursor: pointer; white-space: nowrap; }
 .a2ui-tab.on { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+@media (max-width: 700px) {
+  .a2ui-tablist { flex-wrap: wrap; overflow-x: visible; row-gap: var(--space-1); padding-bottom: var(--space-2); }
+  .a2ui-tab { white-space: normal; overflow-wrap: anywhere; text-align: left; border-radius: var(--r-sm) var(--r-sm) 0 0; }
+  .a2ui-tab.on { background: var(--accent-soft); color: var(--fg); border-bottom-color: var(--accent); }
+}
 .a2ui-modal-trigger { display: inline-flex; }
 .a2ui-missing { font-size: var(--fs-xs); color: var(--warn); }
 
