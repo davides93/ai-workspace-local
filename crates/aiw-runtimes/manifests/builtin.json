@@ -3155,14 +3155,14 @@
     "image_policy": {
      "type": "string",
      "title": "Immagini verso endpoint remoto",
-     "description": "Come trattare immagini e screenshot nelle richieste remote (strip, block o allow).",
+     "description": "Come trattare immagini e screenshot nelle richieste remote (ask, strip, block o allow).",
      "enum": [
+      "ask",
       "strip",
       "block",
       "allow"
      ],
-     "default": "strip",
-     "advanced": true
+     "default": "ask"
     },
     "embed_policy": {
      "type": "string",
@@ -3238,7 +3238,7 @@
      },
      "image_policy": {
       "title": "Images to remote endpoint",
-      "description": "How to handle images and screenshots in remote requests (strip, block, or allow)."
+      "description": "How to handle images and screenshots in remote requests (ask, strip, block, or allow)."
      },
      "embed_policy": {
       "title": "Embeddings to remote endpoint",

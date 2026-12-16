@@ -71,6 +71,7 @@ zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-cr
 [dev-dependencies]
 # Benchmarks (`cargo bench`); the CI only compiles them. Without the default features criterion does not pull rayon or plotters.
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+rusqlite = { workspace = true, features = ["trace"] }
 tempfile = "3"
 aiw-tools = { workspace = true, features = ["testing"] }
 aiw-runtimes = { workspace = true, features = ["testing"] }

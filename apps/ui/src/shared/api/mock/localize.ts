@@ -47,6 +47,14 @@ const CONFIG_EN: Record<string, FieldText> = {
     title: "Allow remote or cloud models",
     description: "When off (or with \"Local only\" enabled), prevents sending conversations to remote runtimes such as OpenAI-compatible servers or paired devices",
   },
+  "privacy.cloud_masking_mode": {
+    title: "Cloud privacy masking",
+    description: "Default for remote runtimes and non-local servers (unless overridden per runtime): mask = hides secrets and personal data; strict = masks everything and blocks images; off = no masking",
+  },
+  "privacy.cloud_image_policy": {
+    title: "Images to cloud models",
+    description: "Default for image attachments sent to remote or non-local runtimes: ask = ask confirmation once; strip = remove images; allow = always send; block = block request",
+  },
   "server.lan": { title: "LAN access (requires pairing)" },
   "server.port": { title: "API port" },
   "models.dir": { title: "Models folder" },

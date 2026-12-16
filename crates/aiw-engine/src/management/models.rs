@@ -1387,6 +1387,14 @@ mod tests {
 
     /// An engine on a device of the given memory (so the fit of a model is the same everywhere the tests run).
     async fn engine_on(ram_gb: u64) -> (Engine, tempfile::TempDir, tempfile::TempDir) {
+        engine_on_with(ram_gb, false).await
+    }
+
+    async fn engine_on_allowing_loopback(ram_gb: u64) -> (Engine, tempfile::TempDir, tempfile::TempDir) {
+        engine_on_with(ram_gb, true).await
+    }
+
+    async fn engine_on_with(ram_gb: u64, allow_loopback_model_urls: bool) -> (Engine, tempfile::TempDir, tempfile::TempDir) {
         let device = serde_json::from_value(json!({
             "id": "d", "name": "d", "os": "linux", "os_version": "", "arch": "x86_64", "form_factor": "desktop",
             "cpu": {"brand": "cpu", "cores": 8, "threads": 16, "features": []},
@@ -1402,6 +1410,7 @@ mod tests {
             mode: "embedded".into(),
             device: Some(device),
             offline: true,
+            allow_loopback_model_urls,
             ..Default::default()
         })
         .await
@@ -1664,7 +1673,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_hub_model_and_a_plain_address_download_and_a_download_in_flight_can_be_cancelled_and_resumed() {
-        let (e, data, _w) = engine_on(16).await;
+        let (e, data, _w) = engine_on_allowing_loopback(16).await;
         let (base, fake) = fake_hf().await;
         e.0.hub.set_auth("hf", None, Some(base.clone())).unwrap();
         // A model of the Hub, by variant.

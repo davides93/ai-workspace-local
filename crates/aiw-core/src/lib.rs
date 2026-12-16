@@ -18,6 +18,7 @@ pub mod events;
 pub mod folders;
 pub mod ids;
 pub mod locale;
+pub mod net;
 pub mod paths;
 pub mod schema;
 pub mod sealed;

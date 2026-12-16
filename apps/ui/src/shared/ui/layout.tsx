@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "../../app/router";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
@@ -90,6 +91,23 @@ export function MasterDetail({ list, detail, detailOpen, ratio = "narrow", class
       <div className="md-list">{list}</div>
       <div className="md-detail">{detail}</div>
     </div>
+  );
+}
+
+/** Phone back link for master-detail editors; visible text stays at the start of the accessible name. */
+export function BackLink({ to, label, srSuffix, className }: {
+  to: string;
+  /** Short visible label shown next to the back arrow. */
+  label: string;
+  /** Extra destination context announced after `label` by assistive technology. */
+  srSuffix?: string;
+  className?: string;
+}) {
+  return (
+    <Link to={to} className={cx("md-back only-phone", className)}>
+      <Icon name="back" size={16} /> {label}
+      {srSuffix && <>{" "}<span className="sr-only">{`— ${srSuffix}`}</span></>}
+    </Link>
   );
 }
 
