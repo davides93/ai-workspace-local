@@ -8,6 +8,7 @@ import { useDownloadsWatcher } from "../features/models/api";
 import { rememberChatSession } from "../shared/lib/navMemory";
 import { useHotkey } from "../shared/lib/useHotkey";
 import { useConnection } from "../shared/query/system";
+import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
 import { EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
 import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
@@ -29,6 +30,7 @@ import { useLanguage } from "./useLanguage";
 export function App() {
   const resolved = useRoute(ROUTES);
   const { needsPairing } = useConnection();
+  useWorkspaceEvents(!needsPairing);
   const [mode, , configMode] = useUiMode();
   const locale = useLocale();
   useLanguage();
