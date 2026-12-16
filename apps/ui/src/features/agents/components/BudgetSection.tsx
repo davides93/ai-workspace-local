@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Field, Input } from "../../../shared/ui";
 import type { BudgetLimits } from "../../../shared/api/types";
 
@@ -19,6 +20,7 @@ export function BudgetSection({ agent, issues, onChange }: {
   issues: { field: string; level: string; message: string }[];
   onChange: (patch: HasBudget) => void;
 }) {
+  const budgetErrorId = `${useId()}-error`;
   const error = issues.find((i) => i.field === "budget" && i.level === "error")?.message;
   const set = (key: keyof BudgetLimits, raw: string) => {
     const next: BudgetLimits = { ...agent.budget };
@@ -31,10 +33,10 @@ export function BudgetSection({ agent, issues, onChange }: {
       <p className="faint text-sm">{t("agents.facoltativo_quando_un_limite_si")}</p>
       <div className="cols-2">
         {FIELDS.map((f, i) => (
-          <Field key={f.key} label={f.label} htmlFor={f.id} hint={f.hint} error={i === 0 ? error : undefined}>
+          <Field key={f.key} label={f.label} htmlFor={f.id} hint={f.hint} error={i === 0 ? error : undefined} errorId={i === 0 ? budgetErrorId : undefined}>
             <Input
               id={f.id} className="num" type="number" min={1} step={1} inputMode="numeric" placeholder={t("agents.nessun_limite")}
-              value={agent.budget?.[f.key] ?? ""} aria-invalid={!!error} onChange={(e) => set(f.key, e.target.value)}
+              value={agent.budget?.[f.key] ?? ""} aria-invalid={!!error} aria-describedby={error ? budgetErrorId : undefined} onChange={(e) => set(f.key, e.target.value)}
             />
           </Field>
         ))}

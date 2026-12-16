@@ -1,10 +1,11 @@
 import type { ProactiveLevel } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { formatNumber } from "../../../shared/lib/format";
-import { Button, Icon, Segmented } from "../../../shared/ui";
+import { Segmented } from "../../../shared/ui";
 import { useConfig } from "../../settings/api";
 import { useProactiveStatus } from "../api";
 import { useSetProactiveLevel } from "../useSetProactiveLevel";
+import { ProactiveHaltedBanner } from "./ProactiveHaltedBanner";
 import "../inbox.css";
 
 const LEVELS: readonly ProactiveLevel[] = ["off", "propose", "act_readonly"];
@@ -39,16 +40,7 @@ export function ProactiveControls() {
         options={LEVELS.map((id) => ({ id, label: proactiveLevelLabel(id) }))}
       />
       {killed ? (
-        <div className="ib-halted" role="status">
-          <Icon name="alert" size={16} />
-          <div className="ib-halted-body">
-            <b>{t("inbox.proactive_halted_title")}</b>
-            <span className="text-xs muted">{t("inbox.proactive_halted_hint")}</span>
-          </div>
-          <Button size="sm" variant="primary" disabled={isPending} onClick={() => resume(level)}>
-            {t("inbox.proactive_resume")}
-          </Button>
-        </div>
+        <ProactiveHaltedBanner disabled={isPending} onResume={() => resume(level)} />
       ) : (
         status.data && level !== "off" && (
           <p className="muted text-xs ib-budget">
