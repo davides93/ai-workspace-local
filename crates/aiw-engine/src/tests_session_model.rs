@@ -190,3 +190,89 @@ async fn starting_a_new_run_declines_open_secret_request_before_starting_normal_
         "paused secret request must be resolved as declined"
     );
 }
+
+#[tokio::test]
+async fn sessions_batches_metadata_with_single_session_parity_and_ignores_orphans() {
+    let (e, _d, _w) = engine(vec![]).await;
+    e.save_profile(profile("grande", "llama-embedded", "grande")).unwrap();
+    let s1 = e.create_session("operator", Some("Con metadati".into())).unwrap();
+    let s2 = e.create_session("operator", Some("Senza metadati".into())).unwrap();
+
+    let wt = WorktreeInfo {
+        path: "/tmp/wt".into(),
+        root: "/tmp/wt/sub".into(),
+        branch: "aiw/test".into(),
+        base: "abc1234".into(),
+        repo: "/tmp/repo".into(),
+    };
+    let suggestion = TopicSuggestion { topic: "Nuovo tema".into(), message_id: "msg_1".into(), reason: Some("cambio argomento".into()) };
+
+    e.0.store.put_doc("worktree", &s1.id, &wt).unwrap();
+    e.set_session_profile(&s1.id, Some("grande")).unwrap();
+    e.set_session_mode(&s1.id, Some("plan")).unwrap();
+    e.0.store.put_doc("session_routing_mode", &s1.id, &"local_only".to_string()).unwrap();
+    e.0.store.put_doc("session_topic_suggestion", &s1.id, &suggestion).unwrap();
+
+    // Orphaned metadata documents must be ignored gracefully without affecting returned sessions.
+    e.0.store.put_doc("worktree", "ses_orphan", &wt).unwrap();
+    e.0.store.put_doc("session_profile", "ses_orphan", &"grande".to_string()).unwrap();
+    e.0.store.put_doc("session_mode", "ses_orphan", &"plan".to_string()).unwrap();
+    e.0.store.put_doc("session_routing_mode", "ses_orphan", &"local_only".to_string()).unwrap();
+    e.0.store.put_doc("session_topic_suggestion", "ses_orphan", &suggestion).unwrap();
+
+    let listed = e.sessions().unwrap();
+    let got1 = listed.iter().find(|s| s.id == s1.id).unwrap();
+    let got2 = listed.iter().find(|s| s.id == s2.id).unwrap();
+    assert_eq!(got1, &e.session(&s1.id).unwrap());
+    assert_eq!(got2, &e.session(&s2.id).unwrap());
+    assert_eq!(got1.worktree.as_ref(), Some(&wt));
+    assert_eq!(got1.profile.as_deref(), Some("grande"));
+    assert_eq!(got1.mode.as_deref(), Some("plan"));
+    assert_eq!(got1.routing_mode.as_deref(), Some("local_only"));
+    assert_eq!(got1.topic_suggestion.as_ref(), Some(&suggestion));
+    assert_eq!(got2.worktree, None);
+    assert_eq!(got2.profile, None);
+    assert_eq!(got2.mode, None);
+    assert_eq!(got2.routing_mode, None);
+    assert_eq!(got2.topic_suggestion, None);
+}
+
+#[tokio::test]
+async fn sessions_uses_constant_query_count_across_varying_session_counts() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let attach_metadata = |id: &str| {
+        let wt = WorktreeInfo {
+            path: format!("/tmp/wt/{id}"),
+            root: format!("/tmp/wt/{id}"),
+            branch: format!("aiw/{id}"),
+            base: "abc1234".into(),
+            repo: "/tmp/repo".into(),
+        };
+        let suggestion = TopicSuggestion { topic: format!("Topic {id}"), message_id: "msg_1".into(), reason: None };
+        e.0.store.put_doc("worktree", id, &wt).unwrap();
+        e.0.store.put_doc("session_profile", id, &"default".to_string()).unwrap();
+        e.0.store.put_doc("session_mode", id, &"plan".to_string()).unwrap();
+        e.0.store.put_doc("session_routing_mode", id, &"local_only".to_string()).unwrap();
+        e.0.store.put_doc("session_topic_suggestion", id, &suggestion).unwrap();
+    };
+
+    let first = e.create_session("operator", Some("Session 0".into())).unwrap();
+    attach_metadata(&first.id);
+
+    e.0.store.reset_query_count();
+    let list_1 = e.sessions().unwrap();
+    let queries_for_1 = e.0.store.query_count();
+    assert_eq!(list_1.len(), 1);
+    assert!(queries_for_1 > 0);
+
+    for i in 1..15 {
+        let s = e.create_session("operator", Some(format!("Session {i}"))).unwrap();
+        attach_metadata(&s.id);
+    }
+
+    e.0.store.reset_query_count();
+    let list_15 = e.sessions().unwrap();
+    let queries_for_15 = e.0.store.query_count();
+    assert_eq!(list_15.len(), 15);
+    assert_eq!(queries_for_15, queries_for_1, "Engine::sessions must run a constant number of SQLite queries regardless of session count");
+}
