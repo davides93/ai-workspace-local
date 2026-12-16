@@ -169,7 +169,7 @@ pub(super) fn migrate(conn: &Connection) -> Result<bool> {
     Ok(fts)
 }
 
-/// Adds composite deduplication indexes on `kb_documents` (schema version 10).
+/// Adds composite deduplication indexes on `kb_documents` (schema version 11).
 pub(super) fn migrate_dedup_indexes(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS kb_documents_collection_sha256 ON kb_documents(collection_id, sha256);

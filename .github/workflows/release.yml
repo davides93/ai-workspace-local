@@ -597,10 +597,10 @@ jobs:
     name: Publish release
     # A pushed tag, or a manual run with a tag name: the release action then creates the tag on
     # the commit that was built (useful where pushing tags is not possible).
-    # `desktop` must not have failed (it is skipped when only other targets were selected); the
-    # optional jobs cannot fail the release.
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.desktop.result != 'failure' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'v'))) }}
-    needs: [select, desktop, daemon-arm64, cuda, vulkan]
+    # `desktop` and `core-tests` must not have failed or been cancelled (either can be skipped when
+    # only non-default targets were selected); the optional jobs cannot fail the release.
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.desktop.result != 'failure' && needs.desktop.result != 'cancelled' && needs.core-tests.result != 'failure' && needs.core-tests.result != 'cancelled' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'v'))) }}
+    needs: [select, desktop, core-tests, daemon-arm64, cuda, vulkan]
     env:
       RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
     runs-on: ubuntu-latest
@@ -652,3 +652,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.release.outputs.id }}
         run: gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false
+
+  # Dopo la release, le immagini su GHCR (daemon aiw + UI, computer dell'agente): vedi docker.yml.
+  # Non blocca niente: se fallisce la release resta pubblicata e si rilancia docker.yml da solo.
+  images:
+    name: Immagini GHCR
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}

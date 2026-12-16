@@ -14,7 +14,8 @@
 //! 7. Thread metadata (`kind`, `parent_id`, `fork_message_id`, `topic`, pin, archive) and `messages_fts`.
 //! 8. Rolling thread summary and a cached local embedding for single-stream routing.
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
-//! 10. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
+//! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
+//! 11. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -195,11 +196,17 @@ CREATE TABLE compaction_checkpoints (
 ";
 
 const STAGE_10: &str = "
+CREATE INDEX sessions_updated ON sessions(updated_at DESC);
+CREATE INDEX runs_session_started ON runs(session_id, started_at);
+CREATE INDEX audit_ts ON audit(ts);
+";
+
+const STAGE_11: &str = "
 CREATE INDEX kb_documents_collection_sha256 ON kb_documents(collection_id, sha256);
 CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, source);
 ";
 
-const STAGES: [&str; 10] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10];
+const STAGES: [&str; 11] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {

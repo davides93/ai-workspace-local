@@ -281,7 +281,7 @@ impl EvalHost for Engine {
         );
         input.policy.mode = "auto".into();
         // A rule that asks would wait for somebody who is not there.
-        input.policy.rules.retain(|r| r.action != "ask");
+        input.policy.retain_rules(|r| r.action != "ask");
         input.tool_ctx.sandbox = SandboxMode::WorkspaceWrite;
         input.budget = Arc::new(self.run_budget(&own_budget, Some(req.timeout.as_secs().max(1))));
         let budget = input.budget.clone();

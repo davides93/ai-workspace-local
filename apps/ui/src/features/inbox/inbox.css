@@ -43,6 +43,7 @@
 .tk-pause, .tk-refusal { margin: 0; display: flex; align-items: flex-start; gap: var(--space-2); overflow-wrap: anywhere; min-width: 0; }
 .tk-pause svg, .tk-refusal svg { flex: none; margin-top: 2px; }
 .tk-refusal { color: var(--crit); }
+.tk-refusal-live:empty { position: absolute; width: 0; height: 0; overflow: hidden; }
 .tk-progress, .tk-said { margin: 0; overflow-wrap: anywhere; }
 .tk-ask { min-width: 0; }
 .tk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

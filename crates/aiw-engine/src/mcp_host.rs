@@ -9,6 +9,7 @@ use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use aiw_runtimes::Msg;
 use aiw_tools::mcp::{Elicited, McpChange, McpClient, McpEvents, McpState, McpTool, RunMcp, SamplingReply, SamplingRequest};
 use async_trait::async_trait;
+use futures::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -22,6 +23,8 @@ const SAMPLING_MAX_TOKENS: u64 = 8000;
 /// Largest answer to a single sampling request.
 const SAMPLING_ANSWER_TOKENS: u64 = 2048;
 const ELICITATION_TIMEOUT: Duration = Duration::from_secs(300);
+const MCP_PROMPTS_CONCURRENCY: usize = 8;
+const MCP_PROMPTS_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) struct EngineMcpEvents(pub(crate) Weak<Inner>);
 
@@ -304,28 +307,39 @@ impl Engine {
 
     /// The prompts of the connected servers that have them. A server that does not answer is skipped.
     pub async fn mcp_prompts(&self) -> Vec<McpPromptInfo> {
-        let clients: Vec<Arc<McpClient>> = self.0.mcp.lock().unwrap().values().cloned().collect();
-        let mut out = Vec::new();
-        for c in clients {
-            if c.state() != McpState::Connected || !c.capabilities().prompts {
-                continue;
-            }
-            if let Ok(Ok(list)) = tokio::time::timeout(Duration::from_secs(10), c.list_prompts()).await {
-                out.extend(list.into_iter().map(|p| {
-                    McpPromptInfo {
-                        server_id: c.id.clone(),
-                        server: c.name.clone(),
-                        name: p.name,
-                        description: p.description,
-                        arguments: p
-                            .arguments
-                            .into_iter()
-                            .map(|(name, description, required)| McpPromptArgument { name, description, required })
-                            .collect(),
-                    }
-                }));
-            }
+        let clients: Vec<Arc<McpClient>> = {
+            let guard = self.0.mcp.lock().unwrap();
+            guard.values().cloned().collect::<Vec<_>>()
         }
+        .into_iter()
+        .filter(|c| c.state() == McpState::Connected && c.capabilities().prompts)
+        .collect();
+        let mut out: Vec<McpPromptInfo> = stream::iter(clients)
+            .map(|c| async move {
+                match tokio::time::timeout(MCP_PROMPTS_TIMEOUT, c.list_prompts()).await {
+                    Ok(Ok(list)) => list
+                        .into_iter()
+                        .map(|p| McpPromptInfo {
+                            server_id: c.id.clone(),
+                            server: c.name.clone(),
+                            name: p.name,
+                            description: p.description,
+                            arguments: p
+                                .arguments
+                                .into_iter()
+                                .map(|(name, description, required)| McpPromptArgument { name, description, required })
+                                .collect(),
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            })
+            .buffer_unordered(MCP_PROMPTS_CONCURRENCY)
+            .collect::<Vec<Vec<McpPromptInfo>>>()
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
         out.sort_by(|a, b| (&a.server, &a.name).cmp(&(&b.server, &b.name)));
         out
     }
