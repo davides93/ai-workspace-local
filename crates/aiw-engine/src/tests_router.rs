@@ -1951,3 +1951,148 @@ async fn workspace_tightened_local_only_blocks_remote_profiles_auto_and_host() {
     let text = host.complete("run-3", "cloud-openai", "ping").await.unwrap();
     assert_eq!(text, "cloud ok");
 }
+
+#[tokio::test]
+async fn auto_vision_image_triggers_consent_under_ask_and_privacy_notice_under_strip() {
+    use aiw_core::api::AttachmentUpload;
+    use aiw_runtimes::privacy::IMAGE_STRIPPED_NOTICE;
+    use aiw_runtimes::{ContentPart, MsgContent};
+    use base64::Engine as _;
+    use futures::StreamExt as _;
+
+    // Minimal valid 1x1 PNG bytes.
+    const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63,
+        0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+
+    struct CapturingCloudBackend {
+        requests: Arc<Mutex<Vec<aiw_runtimes::ChatRequest>>>,
+    }
+    #[async_trait::async_trait]
+    impl ChatBackend for CapturingCloudBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["gpt-4o-vision".into()])
+        }
+        async fn chat(&self, req: aiw_runtimes::ChatRequest, _: CancellationToken) -> Result<aiw_runtimes::DeltaStream> {
+            self.requests.lock().unwrap().push(req);
+            Ok(futures::stream::iter(vec![
+                Ok(aiw_runtimes::ChatDelta::Text("fatto".into())),
+                Ok(aiw_runtimes::ChatDelta::Done { finish_reason: Some("stop".into()) }),
+            ])
+            .boxed())
+        }
+    }
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(CapturingCloudBackend { requests: captured.clone() }));
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({"default_model": "gpt-4o-mini", "vision_model": "gpt-4o-vision"})).unwrap(),
+    )
+    .unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-consent".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+
+    let img_upload = || AttachmentUpload {
+        name: "screen.png".into(),
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(PNG_1X1),
+    };
+
+    // 1. Default `ask` policy: triggers `cloud_image_consent`; allowing once sends the image.
+    let s1 = e.create_session("vision-consent", None).unwrap();
+    let run1 =
+        e.start_run_attach(&s1.id, "Analizza lo screenshot per alice@example.com".into(), None, None, vec![img_upload()]).await.unwrap();
+    let req1 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run1) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cloud_image_consent approval under ask policy");
+    assert_eq!(req1.tool, "cloud_image_consent");
+    assert_eq!(req1.args["image_count"], 1);
+    e.respond_approval(&req1.id, true, false).unwrap();
+    wait_finished(&e, &run1).await;
+
+    let sent1 = captured.lock().unwrap().pop().expect("request sent after allow once");
+    let has_img1 = sent1
+        .messages
+        .iter()
+        .any(|m| matches!(&m.content, Some(MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, ContentPart::ImageUrl { .. }))));
+    assert!(has_img1, "image should be sent when user clicks Allow image once");
+    let priv1: Vec<serde_json::Value> = e
+        .run_events(&run1)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == PRIVACY_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(priv1.len(), 1);
+    assert_eq!(priv1[0]["sent_images"], 1);
+    assert_eq!(priv1[0]["stripped_images"], 0);
+    // At least the e-mail in the prompt; on Windows the count is 2 (something else in the request also matches), so no exact value.
+    assert!(priv1[0]["masked_pii"].as_u64().unwrap_or(0) >= 1, "{}", priv1[0]);
+    assert!(!serde_json::to_string(&priv1[0]).unwrap().contains("alice@example.com"));
+
+    // 2. Under `ask` policy, denying ("Keep stripped") strips the image and emits aiw.privacy with stripped_images = 1.
+    let s2 = e.create_session("vision-consent", None).unwrap();
+    let run2 = e.start_run_attach(&s2.id, "Descrivi la schermata".into(), None, None, vec![img_upload()]).await.unwrap();
+    let req2 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run2) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cloud_image_consent approval");
+    e.respond_approval(&req2.id, false, false).unwrap();
+    wait_finished(&e, &run2).await;
+
+    let sent2 = captured.lock().unwrap().pop().expect("request sent with stripped image");
+    let sent2_str = serde_json::to_string(&sent2).unwrap();
+    assert!(sent2_str.contains(IMAGE_STRIPPED_NOTICE));
+    assert!(!sent2_str.contains("data:image/png"));
+    let priv2: Vec<serde_json::Value> = e
+        .run_events(&run2)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == PRIVACY_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(priv2[0]["stripped_images"], 1);
+    assert_eq!(priv2[0]["sent_images"], 0);
+
+    // 3. Under `strip` policy: no consent prompt, strips image and emits aiw.privacy notice.
+    e.set_config("global", "privacy.cloud_image_policy", json!("strip")).unwrap();
+    let s3 = e.create_session("vision-consent", None).unwrap();
+    let run3 = e.start_run_attach(&s3.id, "Guarda questa immagine".into(), None, None, vec![img_upload()]).await.unwrap();
+    wait_finished(&e, &run3).await;
+    assert!(e.approvals().into_iter().all(|a| a.run_id != run3));
+    let priv3: Vec<serde_json::Value> = e
+        .run_events(&run3)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == PRIVACY_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(priv3.len(), 1);
+    assert_eq!(priv3[0]["image_policy"], "strip");
+    assert_eq!(priv3[0]["stripped_images"], 1);
+    assert_eq!(priv3[0]["sent_images"], 0);
+}

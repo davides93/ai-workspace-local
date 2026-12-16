@@ -218,15 +218,20 @@ impl RunHost for EngineHost {
         self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, mode, false)?;
         // The profile's context window goes to the runtime (launch argument of a sidecar, or the
         // in-process engine), not only to the compaction threshold of the runner.
+        let hooks = match &self.run_id {
+            Some(rid) => self.engine.privacy_hooks(rid, self.session_id.clone(), self.deny_approvals, self.approval_timeout),
+            None => aiw_runtimes::PrivacyHooks::default(),
+        };
         self.engine
             .0
             .runtimes
-            .backend_for(
+            .backend_for_with_privacy(
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
                 profile.params.context,
                 &profile.params.adapters,
                 None,
+                hooks,
             )
             .await
     }
