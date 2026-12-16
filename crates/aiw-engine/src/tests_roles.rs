@@ -456,3 +456,61 @@ async fn hybrid_ask_session_prompts_once_for_remote_role_and_blocks_remote_subag
     let err = aiw_agent::RunHost::subagent(&host, &built, "remote:srv", "lavoro", "sub-ask").await.unwrap_err();
     assert!(matches!(err, Error::Denied(_)), "hybrid_ask remote subagent must require confirmation: {err}");
 }
+
+#[tokio::test]
+async fn explicit_remote_team_member_obeys_privacy_switch_session_local_only_and_depth() {
+    let (e, _d, _w) = small_hybrid_engine().await;
+    // Default workspace mode: local_only with privacy.allow_cloud_models = true.
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    e.save_profile(profile("default", "llama-embedded", "scripted")).unwrap();
+    e.save_remote_agent(RemoteAgent {
+        id: "srv".into(),
+        name: "RemoteSrv".into(),
+        url: "http://127.0.0.1:9".into(),
+        description: "agente remoto".into(),
+        token: String::new(),
+        skill: None,
+        paired: false,
+    })
+    .unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+    let agent = e.agent("operator").unwrap();
+    let base_prof = e.profile("default").unwrap();
+    let mut team_input = e.build_input_at(
+        "run-team",
+        &s.id,
+        agent,
+        base_prof,
+        vec![],
+        "lavoro".into(),
+        CancellationToken::new(),
+        0,
+        Default::default(),
+        None,
+    );
+    team_input.in_team = true;
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None);
+
+    // 1. Default local_only with allow_cloud_models=true and no session override:
+    //    explicit top-level team member passes the policy gate (fails only trying to reach 127.0.0.1:9).
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-1").await.unwrap_err();
+    assert!(!matches!(err, Error::Denied(_)), "explicit top-level team member should pass policy gate: {err}");
+
+    // 2. Nested subagent inside a team (depth > 0) is still blocked in local_only.
+    team_input.depth = 1;
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-2").await.unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "nested team subagent must be blocked in local_only: {err}");
+    team_input.depth = 0;
+
+    // 3. Explicit per-session local_only override blocks even top-level team members.
+    e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-3").await.unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "explicit session local_only must block remote team member: {err}");
+
+    // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
+    e.set_session_routing_mode(&s.id, None).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-4").await.unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "privacy.allow_cloud_models=false must block remote team member: {err}");
+}

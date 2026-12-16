@@ -399,7 +399,14 @@ impl RunHost for EngineHost {
         let policy = self.engine.session_routing_policy(session_id);
         if agent_id.starts_with(crate::REMOTE_PREFIX) {
             let parent_forbids = parent.hybrid.as_ref().is_some_and(|h| !h.allows_cloud());
-            if !policy.allows_remote() || parent_forbids {
+            // Explicit team members configured directly by the user follow the same rule as
+            // explicit remote profiles (`router.rs`): workspace default `local_only` governs
+            // automatic routing and model-initiated delegation only, so an explicit top-level
+            // team member stays allowed while `privacy.allow_cloud_models` is enabled and the
+            // session was not explicitly tightened to `local_only`.
+            let explicit_team_member =
+                parent.in_team && parent.depth == 0 && policy.allow_cloud_models && !self.engine.session_explicitly_local_only(session_id);
+            if (!policy.allows_remote() && !explicit_team_member) || parent_forbids {
                 return Err(self.engine.cloud_egress_blocked_error(agent_id));
             }
             let needs_confirm = policy.requires_confirmation() || parent.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask");

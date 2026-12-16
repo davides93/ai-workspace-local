@@ -443,8 +443,7 @@ async fn compaction_respects_local_only_hybrid_ask_and_cloud_budget_with_local_a
     // 1. Missing HybridConfig (local_only): cloud summarizer is skipped and local base summarizes.
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Riassunto locale."), ScriptedBackend::text_turn("Risposta finale.")], true);
     let cloud_summ = give(&host, "cloud-summ", vec![ScriptedBackend::text_turn("non dovevo")]);
-    let mut rp = RolePlan::default();
-    rp.summarize = Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false });
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
     let mut i = with_roles(dir.path(), rp);
     i.compact_at = 0.0001;
     i.history = long_history();
@@ -458,8 +457,7 @@ async fn compaction_respects_local_only_hybrid_ask_and_cloud_budget_with_local_a
     let (host, dir) =
         setup(vec![ScriptedBackend::text_turn("Riassunto locale dopo rifiuto."), ScriptedBackend::text_turn("Fatto locale.")], false);
     let cloud_summ = give(&host, "cloud-summ", vec![ScriptedBackend::text_turn("non dovevo")]);
-    let mut rp = RolePlan::default();
-    rp.summarize = Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false });
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
     let mut i = with_roles(dir.path(), rp);
     i.compact_at = 0.0001;
     i.history = long_history();
@@ -479,8 +477,7 @@ async fn compaction_respects_local_only_hybrid_ask_and_cloud_budget_with_local_a
     // skips cloud summarizer and completes via deterministic_trim without calling any remote summarizer.
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Risposta dopo trim.")], true);
     let cloud_summ = give(&host, "cloud-summ", vec![ScriptedBackend::text_turn("non dovevo")]);
-    let mut rp = RolePlan::default();
-    rp.summarize = Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false });
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
     let mut i = with_roles(dir.path(), rp);
     i.profile.runtime_id = "remote-openai".into();
     i.compact_at = 0.0001;
@@ -517,8 +514,7 @@ async fn compaction_records_total_and_cloud_token_usage_into_run_budget() {
         aiw_runtimes::ChatDelta::Done { finish_reason: None },
     ];
     let cloud_summ = give(&host, "cloud-summ", vec![summ_turn]);
-    let mut rp = RolePlan::default();
-    rp.summarize = Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false });
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
     let mut i = with_roles(dir.path(), rp);
     i.compact_at = 0.0001;
     i.history = long_history.clone();
