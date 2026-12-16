@@ -564,12 +564,29 @@ impl Engine {
                 }
             }
         }
-        if let Ok(rd) = std::fs::read_dir(self.workspace_root().join(".aiw").join("workflows")) {
-            for e in rd.flatten() {
-                if let Ok(wf) = aiw_workflow::load_file(&e.path()) {
-                    let stored: Option<WorkflowDef> = s.get_doc("workflow", &wf.id)?;
-                    let wf = workspace_workflow(wf, stored.as_ref());
-                    s.put_doc("workflow", &wf.id, &wf)?;
+        let workspace = self.workspace_root();
+        let hidden = self.shell_sandbox().hidden;
+        let wf_dir = workspace.join(".aiw").join("workflows");
+        if let Some(resolved_dir) = aiw_core::confined::resolve_within(&workspace, &hidden, &wf_dir) {
+            if let Ok(rd) = std::fs::read_dir(&resolved_dir) {
+                for e in rd.flatten() {
+                    let path = e.path();
+                    // Read one character past the limit so oversized workflow files are cleanly rejected
+                    // instead of silently truncated into partial YAML/JSON.
+                    let Some(text) = aiw_core::confined::read_text_within(&workspace, &hidden, &path, MAX_WORKSPACE_WORKFLOW_CHARS + 1)
+                    else {
+                        continue;
+                    };
+                    if text.chars().count() > MAX_WORKSPACE_WORKFLOW_CHARS {
+                        tracing::warn!("workflow del workspace {} ignorato: supera il limite di dimensione", path.display());
+                        continue;
+                    }
+                    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("");
+                    if let Ok(wf) = aiw_workflow::parse_str(&text, ext, &path.display().to_string()) {
+                        let stored: Option<WorkflowDef> = s.get_doc("workflow", &wf.id)?;
+                        let wf = workspace_workflow(wf, stored.as_ref());
+                        s.put_doc("workflow", &wf.id, &wf)?;
+                    }
                 }
             }
         }
@@ -3819,6 +3836,9 @@ fn validate_mcp(cfg: &McpServerConfig) -> Result<()> {
 fn session_title(input: &str) -> String {
     input.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(60).collect()).unwrap_or_else(|| "Sessione".into())
 }
+
+/// Maximum size in characters of a workflow file read from `<workspace>/.aiw/workflows`.
+const MAX_WORKSPACE_WORKFLOW_CHARS: usize = 256 * 1024;
 
 /// A workflow file inside the working folder is repository content: whoever wrote the repository
 /// could schedule commands with it. It is imported disabled; once the user enables it from the
