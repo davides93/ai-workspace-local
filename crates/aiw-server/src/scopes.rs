@@ -185,8 +185,9 @@ const RULES: &[(&str, &str, Required)] = &[
     // Evaluation, optimisation, training.
     ("GET", "/api/evals", DEVICE),
     ("GET", "/api/evals/*", DEVICE),
-    ("POST", "/api/evals/*/runs", DEVICE),
     ("POST", "/api/evals/*/reward", DEVICE),
+    // Starting an eval run (`POST /api/evals/*/runs`) can execute unsandboxed `command` graders
+    // and `auto`-mode agent runs, so it stays `FULL` along with suite edits and optimisation.
     ("*", "/api/evals/**", FULL),
     ("GET", "/api/prompt-optimizations", DEVICE),
     ("GET", "/api/prompt-optimizations/*", DEVICE),
@@ -289,5 +290,20 @@ mod tests {
         // A device may see the list, not change it.
         assert_eq!(required_scope("GET", "/api/mcp/servers"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/api/policy/analyze"), Some(DEVICE));
+    }
+
+    /// Starting an evaluation run can execute unsandboxed `command` graders and `auto`-mode agents,
+    /// so it requires the owner (`FULL`) scope while read-only routes and answer-only reward stay `DEVICE`.
+    #[test]
+    fn starting_eval_runs_requires_full_scope() {
+        assert_eq!(required_scope("POST", "/api/evals/canary/runs"), Some(FULL));
+        assert_eq!(required_scope("PUT", "/api/evals/canary"), Some(FULL));
+        assert_eq!(required_scope("DELETE", "/api/evals/canary"), Some(FULL));
+        assert_eq!(required_scope("POST", "/api/evals/canary/optimize"), Some(FULL));
+        assert_eq!(required_scope("GET", "/api/evals"), Some(DEVICE));
+        assert_eq!(required_scope("GET", "/api/evals/canary"), Some(DEVICE));
+        assert_eq!(required_scope("GET", "/api/eval-runs"), Some(DEVICE));
+        assert_eq!(required_scope("GET", "/api/eval-runs/evr_1"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/evals/canary/reward"), Some(DEVICE));
     }
 }
