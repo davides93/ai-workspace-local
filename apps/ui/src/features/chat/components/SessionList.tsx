@@ -66,7 +66,6 @@ export const SessionList = memo(function SessionList({
   const menuLabel = openProposals > 0
     ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
     : t("shell.menu");
-  const updateLabel = update ? t("shell.aggiornamento_disponibile_versione", { version: update.version }) : "";
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
@@ -245,10 +244,10 @@ export const SessionList = memo(function SessionList({
               aria-haspopup="dialog"
               onClick={() => setUpdating(true)}
               title={t("shell.disponibile_la_versione", { version: update.version })}
-              aria-label={updateLabel}
             >
               <Icon name="download" size={15} />
-              <span>{t("shell.aggiornamento", { version: update.version })}</span>
+              <span>{t("shell.aggiornamento", { version: update.version })}</span>{" "}
+              <span className="sr-only">{`— ${t("shell.disponibile")}`}</span>
             </button>
           )}
         </div>

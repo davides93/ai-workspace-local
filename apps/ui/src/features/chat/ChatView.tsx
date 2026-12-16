@@ -17,6 +17,7 @@ import type { AgentProfile, Session, TeamDef } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
+import { memoryFitNotice } from "./model/memoryFit";
 import { useModels, useRecommend } from "../models/api";
 import { profileRoleLabel } from "../../shared/lib/modelRole";
 import { autoProfileFromAdvice } from "../models/model/adviser";
@@ -639,6 +640,7 @@ export function ChatView() {
       {simple && showOptions && (
         <ConversationOptions
           session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
+          memoryFit={memoryFitNotice(models.data?.find((m) => m.id === profile?.model))}
           thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
           chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
           chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
