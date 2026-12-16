@@ -3665,14 +3665,19 @@ impl Engine {
         if !reg.is_enabled(tool) {
             return Err(Error::Denied(format!("il tool {tool} è disattivato")));
         }
-        if let Err(why) = t.available() {
-            return Err(Error::Unsupported(why));
-        }
         // A management tool works only in a chat run the server started for a person. From here
         // (a workflow, an MCP client) it never does, so nobody is asked to confirm it either. The
         // agent loop asks the same question before its own confirmation (`RunHost::refuse_tool`).
         if let Some(why) = management::refusal(self, run_id, tool) {
             return Err(Error::Denied(why));
+        }
+        // Tools marked `explicit_grant()` are never covered by wildcards and are refused on direct
+        // execution paths (`/mcp`, workflow tool steps) before policy evaluation or approval requests.
+        if t.explicit_grant() {
+            return Err(Error::Denied(format!("il tool {tool} richiede una concessione esplicita e non può essere eseguito direttamente")));
+        }
+        if let Err(why) = t.available() {
+            return Err(Error::Unsupported(why));
         }
         let mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
         let policy = Policy { mode, rules: self.run_rules(), sandbox_available: aiw_tools::shell::sandbox_backend().is_some() };
