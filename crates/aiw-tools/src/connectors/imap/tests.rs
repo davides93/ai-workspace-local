@@ -224,3 +224,109 @@ async fn the_test_button_counts_recent_messages() {
     bad.password = "no".into();
     assert_eq!(test_account(&bad, std::slice::from_ref(&srv.cert)).await.unwrap_err(), imap::ImapError::Auth);
 }
+
+#[tokio::test]
+async fn imap_accounts_are_fetched_concurrently() {
+    let delay = std::time::Duration::from_millis(250);
+    let srv1 = FakeImap::start(
+        ImapOptions::new(Security::Implicit, &[("INBOX", vec![imap_message(1, &today(), "a@example.org", "Uno", "messaggio uno")])])
+            .with_delay(delay),
+    )
+    .await;
+    let srv2 = FakeImap::start(
+        ImapOptions::new(Security::Implicit, &[("INBOX", vec![imap_message(2, &today(), "b@example.org", "Due", "messaggio due")])])
+            .with_delay(delay),
+    )
+    .await;
+    let srv3 = FakeImap::start(
+        ImapOptions::new(Security::Implicit, &[("INBOX", vec![imap_message(3, &today(), "c@example.org", "Tre", "messaggio tre")])])
+            .with_delay(delay),
+    )
+    .await;
+    let mut a1 = account(&srv1, Security::Implicit);
+    a1.id = "acct1".into();
+    let mut a2 = account(&srv2, Security::Implicit);
+    a2.id = "acct2".into();
+    let mut a3 = account(&srv3, Security::Implicit);
+    a3.id = "acct3".into();
+
+    let shared = ConnectorSettings::new(Config {
+        mail_enabled: true,
+        imap: vec![a1, a2, a3],
+        extra_roots: vec![srv1.cert.clone(), srv2.cert.clone(), srv3.cert.clone()],
+        ..Default::default()
+    });
+
+    let start = std::time::Instant::now();
+    let (mails, notes) = shared.mail_search("messaggio").await;
+    let elapsed = start.elapsed();
+
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(mails.len(), 3);
+    assert!(elapsed < std::time::Duration::from_millis(650), "expected concurrent IMAP fetch (~250ms), got {elapsed:?}");
+}
+
+#[tokio::test]
+async fn imap_per_account_error_does_not_poison_other_accounts_cache_and_uses_stale_fallback() {
+    let srv_bad = FakeImap::start(ImapOptions::new(Security::Implicit, &[("INBOX", vec![])])).await;
+    let srv_empty = FakeImap::start(ImapOptions::new(Security::Implicit, &[("INBOX", vec![])])).await;
+    let srv_stale = FakeImap::start(ImapOptions::new(
+        Security::Implicit,
+        &[("INBOX", vec![imap_message(1, &today(), "s@example.org", "Stale OK", "vecchio ma buono")])],
+    ))
+    .await;
+
+    let mut bad_acct = account(&srv_bad, Security::Implicit);
+    bad_acct.id = "errore".into();
+    bad_acct.password = "sbagliata".into();
+
+    let mut empty_acct = account(&srv_empty, Security::Implicit);
+    empty_acct.id = "vuoto".into();
+
+    let mut stale_acct = account(&srv_stale, Security::Implicit);
+    stale_acct.id = "cache".into();
+
+    let shared = ConnectorSettings::new(Config {
+        mail_enabled: true,
+        imap: vec![bad_acct.clone(), empty_acct.clone(), stale_acct.clone()],
+        extra_roots: vec![srv_bad.cert.clone(), srv_empty.cert.clone(), srv_stale.cert.clone()],
+        ..Default::default()
+    });
+
+    let (mails, notes) = shared.mail_search("buono").await;
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].subject, "Stale OK");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("account «errore»"), "{notes:?}");
+    assert_eq!(srv_empty.commands().iter().filter(|c| c.starts_with("LOGIN")).count(), 1);
+
+    // Second call: `vuoto` had zero errors and must be served from cache despite `errore`'s note.
+    let (_mails2, _notes2) = shared.mail_search("buono").await;
+    assert_eq!(
+        srv_empty.commands().iter().filter(|c| c.starts_with("LOGIN")).count(),
+        1,
+        "account «vuoto» should have been cached even though account «errore» failed"
+    );
+
+    // Now expire `cache`'s entry and break its auth (same cache key, different server response):
+    // mutate `imap_cache` timestamp to be stale, and replace `srv_stale`'s password check via a
+    // closed port or expired cache entry with a failing server. Since key includes host/port/user/folders,
+    // we can simply seed a stale cache entry for `errore`'s key and verify stale fallback returns it.
+    let err_key = format!("{}|{}|{}|{}|{}", bad_acct.id, bad_acct.host, bad_acct.port, bad_acct.username, bad_acct.folders.join(","));
+    let fallback_mail = Mail {
+        date: Local::now(),
+        from: "stale@example.org".into(),
+        subject: "Copia precedente".into(),
+        snippet: "fallback".into(),
+        body: "fallback".into(),
+    };
+    shared
+        .imap_cache
+        .lock()
+        .unwrap()
+        .insert(err_key, (std::time::Instant::now() - std::time::Duration::from_secs(IMAP_CACHE_TTL_S + 10), vec![fallback_mail]));
+    let (mails3, notes3) = shared.mail_search("fallback").await;
+    assert_eq!(mails3.len(), 1, "stale fallback mail should be returned when account fails");
+    assert_eq!(mails3[0].subject, "Copia precedente");
+    assert!(notes3.iter().any(|n| n.contains("account «errore»")), "{notes3:?}");
+}

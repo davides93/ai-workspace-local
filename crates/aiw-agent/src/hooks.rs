@@ -2,7 +2,7 @@
 //! stdin. Exit code 2 (or `{"decision":"block","reason":…}` on stdout) blocks the action;
 //! `{"updatedInput":{…}}` rewrites tool arguments; `{"additionalContext":"…"}` adds context.
 
-use globset::Glob;
+use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
@@ -59,45 +59,82 @@ pub struct HookOutcome {
     pub context: Vec<String>,
 }
 
-pub async fn run_hooks(hooks: &[HookConfig], event: &str, tool: Option<&str>, payload: &Value) -> HookOutcome {
-    let mut out = HookOutcome::default();
-    for h in hooks.iter().filter(|h| h.event == event) {
-        if let (Some(m), Some(t)) = (&h.matcher, tool) {
-            if !Glob::new(m).map(|g| g.compile_matcher().is_match(t)).unwrap_or(m == t) {
-                continue;
-            }
-        }
-        match run_one(h, payload).await {
-            Ok((code, stdout, stderr)) => {
-                let parsed = serde_json::from_str::<Value>(stdout.trim()).ok();
-                if code == 2 {
-                    out.block = Some(if stderr.trim().is_empty() {
-                        format!("bloccato dall'hook {}", h.command)
-                    } else {
-                        stderr.trim().to_string()
-                    });
-                }
-                if let Some(v) = parsed {
-                    if v["decision"] == "block" {
-                        out.block = Some(v["reason"].as_str().unwrap_or("bloccato da un hook").to_string());
-                    }
-                    if let Some(u) = v.get("updatedInput") {
-                        out.updated_input = Some(u.clone());
-                    }
-                    if let Some(c) = v["additionalContext"].as_str() {
-                        out.context.push(c.to_string());
-                    }
-                } else if code == 0 && !stdout.trim().is_empty() && matches!(event, "UserPromptSubmit" | "SessionStart") {
-                    out.context.push(stdout.trim().to_string());
-                }
-                if out.block.is_some() {
-                    break;
-                }
-            }
-            Err(e) => tracing::warn!(hook = %h.command, "hook failed: {e}"),
+#[derive(Debug, Clone)]
+struct CompiledHook {
+    config: HookConfig,
+    matcher: Option<GlobMatcher>,
+}
+
+impl CompiledHook {
+    fn new(config: HookConfig) -> Self {
+        let matcher = config.matcher.as_deref().and_then(|m| Glob::new(m).ok()).map(|g| g.compile_matcher());
+        Self { config, matcher }
+    }
+
+    fn matches_tool(&self, tool: Option<&str>) -> bool {
+        match (&self.config.matcher, tool) {
+            (Some(raw), Some(t)) => match &self.matcher {
+                Some(m) => m.is_match(t),
+                None => raw == t,
+            },
+            _ => true,
         }
     }
-    out
+}
+
+/// Precompiled hook set so glob matchers are built once per run instead of on every event.
+#[derive(Debug, Clone, Default)]
+pub struct CompiledHooks {
+    hooks: Vec<CompiledHook>,
+}
+
+impl CompiledHooks {
+    pub fn new(hooks: &[HookConfig]) -> Self {
+        Self { hooks: hooks.iter().cloned().map(CompiledHook::new).collect() }
+    }
+
+    pub async fn run(&self, event: &str, tool: Option<&str>, payload: &Value) -> HookOutcome {
+        let mut out = HookOutcome::default();
+        for h in self.hooks.iter().filter(|h| h.config.event == event) {
+            if !h.matches_tool(tool) {
+                continue;
+            }
+            match run_one(&h.config, payload).await {
+                Ok((code, stdout, stderr)) => {
+                    let parsed = serde_json::from_str::<Value>(stdout.trim()).ok();
+                    if code == 2 {
+                        out.block = Some(if stderr.trim().is_empty() {
+                            format!("bloccato dall'hook {}", h.config.command)
+                        } else {
+                            stderr.trim().to_string()
+                        });
+                    }
+                    if let Some(v) = parsed {
+                        if v["decision"] == "block" {
+                            out.block = Some(v["reason"].as_str().unwrap_or("bloccato da un hook").to_string());
+                        }
+                        if let Some(u) = v.get("updatedInput") {
+                            out.updated_input = Some(u.clone());
+                        }
+                        if let Some(c) = v["additionalContext"].as_str() {
+                            out.context.push(c.to_string());
+                        }
+                    } else if code == 0 && !stdout.trim().is_empty() && matches!(event, "UserPromptSubmit" | "SessionStart") {
+                        out.context.push(stdout.trim().to_string());
+                    }
+                    if out.block.is_some() {
+                        break;
+                    }
+                }
+                Err(e) => tracing::warn!(hook = %h.config.command, "hook failed: {e}"),
+            }
+        }
+        out
+    }
+}
+
+pub async fn run_hooks(hooks: &[HookConfig], event: &str, tool: Option<&str>, payload: &Value) -> HookOutcome {
+    CompiledHooks::new(hooks).run(event, tool, payload).await
 }
 
 async fn run_one(h: &HookConfig, payload: &Value) -> std::io::Result<(i32, String, String)> {
@@ -182,5 +219,38 @@ mod tests {
         assert_eq!(o.updated_input.unwrap()["path"], "safe.txt");
         let o = run_hooks(&hooks, "UserPromptSubmit", None, &json!({"prompt":"ciao"})).await;
         assert_eq!(o.context, vec!["Oggi è festivo".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn compiled_hooks_dispatches_and_falls_back_on_invalid_glob() {
+        let hooks = vec![
+            HookConfig {
+                event: "PreToolUse".into(),
+                matcher: Some("write_*".into()),
+                command: "echo '{\"additionalContext\":\"matched-glob\"}'".into(),
+                timeout_s: 5,
+            },
+            HookConfig {
+                event: "PreToolUse".into(),
+                matcher: Some("bad[glob".into()),
+                command: "echo '{\"decision\":\"block\",\"reason\":\"literal-fallback\"}'".into(),
+                timeout_s: 5,
+            },
+        ];
+        let compiled = CompiledHooks::new(&hooks);
+
+        let o = compiled.run("PreToolUse", Some("write_file"), &json!({})).await;
+        assert_eq!(o.context, vec!["matched-glob".to_string()]);
+        assert!(o.block.is_none());
+
+        let o = compiled.run("PreToolUse", Some("read_file"), &json!({})).await;
+        assert!(o.context.is_empty());
+        assert!(o.block.is_none());
+
+        // Invalid glob matcher falls back to exact literal equality without panicking.
+        let o = compiled.run("PreToolUse", Some("bad[glob"), &json!({})).await;
+        assert_eq!(o.block.as_deref(), Some("literal-fallback"));
+        let o = compiled.run("PreToolUse", Some("badglob"), &json!({})).await;
+        assert!(o.block.is_none());
     }
 }

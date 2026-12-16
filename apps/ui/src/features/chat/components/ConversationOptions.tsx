@@ -6,6 +6,7 @@ import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, ro
 import { PrivacyPanel } from "../../settings/components/PrivacyPanel";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
+import type { MemoryFitNotice } from "../model/memoryFit";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
@@ -19,12 +20,14 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
  * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
+  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
+  /** Set when the model will not run comfortably on this device (not enough free memory). */
+  memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
   voice?: VoiceController;
@@ -118,6 +121,12 @@ export function ConversationOptions({
                 <b>{role ?? profile.name}</b>
                 {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
               </div>
+              {memoryFit && (
+                <p className={`text-sm ${memoryFit.fit === "no" ? "field-error" : "muted"}`} role="status" data-testid="conv-memory-fit">
+                  <Icon name="alert" size={14} /> <b>{memoryFit.title}</b>{memoryFit.detail ? ` ${memoryFit.detail}` : ""}{" "}
+                  {t("chat.opz_memoria_consiglio")}
+                </p>
+              )}
               {models && models.length > 1 && onChooseProfile && (
                 <>
                   <label className="eyebrow" htmlFor="ws-opt-model">{t("chat.opz_modello_cambia")}</label>
