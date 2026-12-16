@@ -1809,7 +1809,8 @@ async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
     // Remote models switched off: refused with the message that names the switch that unblocks it.
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = e.resolve_runtime(remote).unwrap_err();
-    assert!(matches!(err, Error::Denied(_)), "{err}");
+    assert_eq!(err.status(), 403, "{err}");
+    assert_eq!(err.code(), Some("cloud_egress_blocked"), "{err}");
 }
 
 #[tokio::test]
