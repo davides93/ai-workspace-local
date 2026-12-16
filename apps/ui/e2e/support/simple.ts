@@ -29,8 +29,10 @@ export async function goSimpleWithPalette(page: Page): Promise<void> {
   const palette = page.getByRole("dialog", { name: "Cerca e comandi" });
   await palette.getByRole("combobox", { name: "Cerca una sezione o un comando" }).fill("semplice");
   await page.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(page.locator("nav.rail button.nav-group-toggle")).toHaveCount(0);
+  await expect(page.locator("nav.rail a.nav-item")).toHaveCount(5);
   const nav = page.getByRole("navigation", { name: "Sezioni" });
-  await expect(nav.locator("a.nav-item")).toHaveCount(5);
   await nav.getByRole("link", { name: "Chat" }).click();
   await expect(page).toHaveURL(/#\/chat/);
 }
