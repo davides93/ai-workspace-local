@@ -13,17 +13,22 @@ use aiw_core::api::{StepOptions, WorkflowDef, WorkflowStep, MAX_FOREACH_PARALLEL
 use aiw_core::{Error, Result};
 use std::path::Path;
 
+/// Parses and validates a workflow from text (`.json`, `.yaml` or `.yml`).
+pub fn parse_str(text: &str, ext: &str, label: &str) -> Result<WorkflowDef> {
+    let wf: WorkflowDef = if ext == "json" {
+        serde_json::from_str(text)?
+    } else {
+        serde_yaml::from_str(text).map_err(|e| Error::Invalid(format!("{label}: {e}")))?
+    };
+    validate(&wf)?;
+    Ok(wf)
+}
+
 /// Loads a workflow from a `.json`, `.yaml` or `.yml` file.
 pub fn load_file(path: &Path) -> Result<WorkflowDef> {
     let text = std::fs::read_to_string(path)?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let wf: WorkflowDef = if ext == "json" {
-        serde_json::from_str(&text)?
-    } else {
-        serde_yaml::from_str(&text).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?
-    };
-    validate(&wf)?;
-    Ok(wf)
+    parse_str(&text, ext, &path.display().to_string())
 }
 
 pub fn validate(wf: &WorkflowDef) -> Result<()> {
@@ -154,6 +159,18 @@ steps:
         let wf = load_file(&p).unwrap();
         assert_eq!(wf.steps.len(), 3);
         assert!(validate(&wf).is_ok());
+    }
+
+    #[test]
+    fn parses_yaml_and_json_from_str() {
+        let yaml = "id: y\nname: YAML\ntrigger: { kind: manual }\nsteps:\n  - { id: a, kind: tool, tool: list_dir }\n";
+        let wf = parse_str(yaml, "yaml", "test.yaml").unwrap();
+        assert_eq!(wf.id, "y");
+        let json = r#"{"id":"j","name":"JSON","trigger":{"kind":"manual"},"steps":[{"id":"a","kind":"tool","tool":"list_dir"}]}"#;
+        let wf = parse_str(json, "json", "test.json").unwrap();
+        assert_eq!(wf.id, "j");
+        let err = parse_str("id: [broken", "yaml", "bad.yaml").unwrap_err().to_string();
+        assert!(err.contains("bad.yaml"), "{err}");
     }
 
     #[test]

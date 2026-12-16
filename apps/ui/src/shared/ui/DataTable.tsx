@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { cx } from "../lib/cx";
 
 import { t } from "../i18n";
@@ -11,18 +11,32 @@ export interface Column<T> {
   nowrap?: boolean;
 }
 
+const INTERACTIVE_SELECTOR = "a, button, input, select, textarea, [role='button'], [role='link']";
+
 /** Data table inside a horizontally scrollable wrapper (it never widens the page on phones). */
-export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, label, className }: {
+export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable, rowActionLabel, empty, label, className }: {
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string;
   onRowClick?: (row: T) => void;
+  /** Restricts row clickability to a subset of rows when `onRowClick` is set. */
+  isRowClickable?: (row: T) => boolean;
+  /** Optional accessible label for the row action button when column 0 text alone is not enough. */
+  rowActionLabel?: (row: T) => string;
   /** Shown in place of the body when there are no rows. */
   empty?: ReactNode;
   /** Accessible name of the table. */
   label: string;
   className?: string;
 }) {
+  const handleRowClick = (e: MouseEvent<HTMLTableRowElement>, row: T) => {
+    if (!onRowClick) return;
+    const target = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+    if (target?.closest(INTERACTIVE_SELECTOR)) return;
+    if (window.getSelection()?.toString()) return;
+    onRowClick(row);
+  };
+
   // The wrapper scrolls sideways, so it takes the focus: the keyboard can scroll it too.
   return (
     <div className={cx("table-wrap", className)} tabIndex={0} role="region" aria-label={label}>
@@ -33,15 +47,31 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, label, 
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
-            <tr
-              key={rowKey(row)}
-              className={onRowClick ? "clickable" : undefined}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
-            >
-              {columns.map((c) => <td key={c.key} className={cx(c.className, c.nowrap && "nowrap")}>{c.render(row)}</td>)}
-            </tr>
-          ))}
+          {rows.map((row) => {
+            const clickable = Boolean(onRowClick) && (isRowClickable ? isRowClickable(row) : true);
+            return (
+              <tr
+                key={rowKey(row)}
+                className={clickable ? "clickable" : undefined}
+                onClick={clickable ? (e) => handleRowClick(e, row) : undefined}
+              >
+                {columns.map((c, idx) => (
+                  <td key={c.key} className={cx(c.className, c.nowrap && "nowrap")}>
+                    {clickable && idx === 0 ? (
+                      <button
+                        type="button"
+                        className="table-row-action"
+                        aria-label={rowActionLabel?.(row)}
+                        onClick={() => onRowClick!(row)}
+                      >
+                        {c.render(row)}
+                      </button>
+                    ) : c.render(row)}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
           {rows.length === 0 && (
             <tr>
               <td colSpan={columns.length} className="table-empty">{empty ?? t("ui.nessun_dato")}</td>

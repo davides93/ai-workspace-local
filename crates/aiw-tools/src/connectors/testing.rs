@@ -56,6 +56,8 @@ pub struct ImapOptions {
     pub password: String,
     /// Folder name → messages.
     pub folders: Arc<Mutex<BTreeMap<String, Vec<ImapMessage>>>>,
+    /// Optional artificial delay per session (for concurrency tests).
+    pub delay: std::time::Duration,
 }
 
 impl ImapOptions {
@@ -65,7 +67,13 @@ impl ImapOptions {
             user: "mario".into(),
             password: "segreto".into(),
             folders: Arc::new(Mutex::new(folders.iter().map(|(n, m)| (n.to_string(), m.clone())).collect())),
+            delay: std::time::Duration::ZERO,
         }
+    }
+
+    pub fn with_delay(mut self, delay: std::time::Duration) -> Self {
+        self.delay = delay;
+        self
     }
 }
 
@@ -140,6 +148,9 @@ async fn imap_session(
     seen: Arc<Mutex<HashSet<u32>>>,
 ) -> std::io::Result<()> {
     let first: Boxed = if opts.security == Security::Implicit { Box::new(acceptor.accept(tcp).await?) } else { Box::new(tcp) };
+    if !opts.delay.is_zero() {
+        tokio::time::sleep(opts.delay).await;
+    }
     let mut io = BufReader::new(first);
     io.get_mut().write_all(b"* OK fake imap ready\r\n").await?;
     let mut folder: Option<String> = None;

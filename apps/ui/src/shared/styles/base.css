@@ -12,6 +12,7 @@ body {
 }
 #root { height: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
+details > summary { display: list-item; min-height: var(--target-min); padding-block: 2px; }
 :focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
 h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
 h1 { font-size: var(--fs-xl); font-weight: 750; }

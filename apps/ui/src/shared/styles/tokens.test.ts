@@ -38,7 +38,7 @@ describe("tokens.css", () => {
     expect(css.match(/data-theme="dark"\]\s*\{/g)?.length).toBe(1);
     expect(css).not.toMatch(/prefers-color-scheme:\s*dark\)\s*\{\s*:root:not/);
   });
-  it("defines the spacing, z-index, duration and focus scales", () => {
+  it("defines the spacing, z-index, duration, target-size and focus scales", () => {
     for (const v of [
       "--space-1",
       "--space-8",
@@ -46,12 +46,26 @@ describe("tokens.css", () => {
       "--z-toast",
       "--dur-fast",
       "--dur-slow",
+      "--target-min",
+      "--target-coarse",
       "--focus-width",
       "--focus-offset",
       "--focus-offset-inset",
       "--focus-ring",
       "--focus-ring-inset",
     ]) expect(css).toContain(v);
+  });
+  it("defines scroll-padding clearance tokens in rem units", () => {
+    for (const v of [
+      "--scroll-pad-top",
+      "--scroll-pad-bottom",
+      "--sticky-savebar-clear",
+      "--sticky-setbar-clear",
+      "--sticky-undo-clear",
+      "--fixed-viewbar-clear",
+    ]) {
+      expect(css).toMatch(new RegExp(`${v}:\\s*[0-9.]+rem\\s*;`));
+    }
   });
   for (const [name, t] of Object.entries(themes)) {
     describe(`tema ${name}`, () => {
