@@ -590,3 +590,28 @@ async fn paused_workflow_run_can_be_cancelled_explicitly() {
     assert!(e2.0.store.workflow_states().unwrap().is_empty());
     assert!(e2.audit().iter().any(|a| a.action == "workflow.cancel" && a.run_id.as_deref() == Some(first.id.as_str())));
 }
+
+#[tokio::test]
+async fn execute_tool_refuses_explicit_grant_tools_without_approval_or_allow_audit() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    // Even in auto mode, explicit_grant() tools must be refused before policy evaluation.
+    e.set_config("global", "policy.mode", json!("auto")).unwrap();
+
+    for (tool, args) in [
+        ("delete_file", json!({"path": "nonexistent.txt"})),
+        ("channel_send", json!({"channel": "inert", "text": "hello"})),
+        ("browser_eval", json!({"expression": "1+1"})),
+        ("web_fetch_auth", json!({"url": "https://example.com", "credential": "x"})),
+        ("training_harness", json!({"action": "status"})),
+    ] {
+        let err = e.execute_tool("wfr_explicit", "workflow", "Workflow Test", tool, args).await.unwrap_err();
+        assert!(matches!(err, aiw_core::Error::Denied(_)), "{tool}: expected Denied, got {err:?}");
+        assert!(
+            !e.audit().iter().any(|a| a.tool.as_deref() == Some(tool) && a.decision.as_deref() == Some("allow")),
+            "{tool}: must not write an allow audit entry"
+        );
+    }
+    assert!(e.approvals().is_empty(), "refused explicit_grant tools must not create approval requests");
+}

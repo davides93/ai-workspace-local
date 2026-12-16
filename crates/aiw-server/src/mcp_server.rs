@@ -3,15 +3,20 @@
 //! agents. Every call goes through the workspace policy, the approval inbox and the audit trail.
 
 use crate::extract::Json;
-use crate::AppState;
+use crate::{AppState, AuthContext};
 use aiw_core::Error;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::Extension;
 use serde_json::{json, Value};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const AGENT_TOOL: &str = "aiw_agent_run";
+
+fn is_browser_tool(name: &str) -> bool {
+    name.starts_with("browser_")
+}
 
 fn rpc_result(id: &Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
@@ -21,14 +26,23 @@ fn rpc_error(id: &Value, code: i64, message: impl Into<String>) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message.into()}})
 }
 
-fn tools_list(s: &AppState) -> Value {
+fn tools_list(s: &AppState, full: bool) -> Value {
+    let reg = s.engine.tool_registry();
     let mut tools: Vec<Value> = s
         .engine
         .tools()
         .into_iter()
-        // The management tools of the Assistant are not offered to other agents (and a call by name is refused
-        // anyway: they work only in a chat run). `aiw_agent_run` below is this server's own tool, not one of them.
-        .filter(|t| t.enabled && t.available && t.source == "builtin" && !aiw_engine::management::is_management(&t.name))
+        // The management tools of the Assistant and any `explicit_grant()` tool are not offered to
+        // MCP clients (and a call by name is refused anyway). `browser_*` tools require `Full` scope.
+        // `aiw_agent_run` below is this server's own tool, not one of them.
+        .filter(|t| {
+            t.enabled
+                && t.available
+                && t.source == "builtin"
+                && !aiw_engine::management::is_management(&t.name)
+                && !reg.get(&t.name).is_some_and(|tool| tool.explicit_grant())
+                && (full || !is_browser_tool(&t.name))
+        })
         .map(|t| {
             json!({
                 "name": t.name,
@@ -48,7 +62,7 @@ fn tools_list(s: &AppState) -> Value {
     json!({ "tools": tools })
 }
 
-async fn tools_call(s: &AppState, params: &Value, client: &str) -> Result<Value, Error> {
+async fn tools_call(s: &AppState, params: &Value, client: &str, full: bool) -> Result<Value, Error> {
     let name = params["name"].as_str().ok_or_else(|| Error::Invalid("`name` mancante".into()))?;
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let run_id = aiw_core::ids::new_id("mcp");
@@ -57,6 +71,12 @@ async fn tools_call(s: &AppState, params: &Value, client: &str) -> Result<Value,
         let task = args["task"].as_str().ok_or_else(|| Error::Invalid("`task` mancante".into()))?;
         let (text, session) = s.engine.run_agent_task(agent, task, None, &format!("MCP · {client}")).await?;
         return Ok(json!({"content": [{"type": "text", "text": text}], "structuredContent": {"session_id": session}, "isError": false}));
+    }
+    if !full && is_browser_tool(name) {
+        return Err(Error::Denied("gli strumenti del browser richiedono l'accesso completo di questo computer".into()));
+    }
+    if !aiw_engine::management::is_management(name) && s.engine.tool_registry().get(name).is_some_and(|t| t.explicit_grant()) {
+        return Err(Error::Denied(format!("il tool {name} richiede una concessione esplicita e non è disponibile via MCP")));
     }
     let out = s.engine.execute_tool(&run_id, "agent", &format!("Client MCP {client}"), name, args).await?;
     let mut content = vec![json!({"type": "text", "text": out.content})];
@@ -69,7 +89,12 @@ async fn tools_call(s: &AppState, params: &Value, client: &str) -> Result<Value,
 }
 
 /// Handles one JSON-RPC message (or a batch).
-pub async fn handle(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+pub async fn handle(
+    State(s): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     let client = headers.get("user-agent").and_then(|h| h.to_str().ok()).unwrap_or("client").chars().take(40).collect::<String>();
     let msgs: Vec<Value> = if let Value::Array(a) = &body { a.clone() } else { vec![body.clone()] };
     let mut replies = Vec::new();
@@ -90,8 +115,8 @@ pub async fn handle(State(s): State<AppState>, headers: HeaderMap, Json(body): J
                 }),
             ),
             "ping" => rpc_result(&id, json!({})),
-            "tools/list" => rpc_result(&id, tools_list(&s)),
-            "tools/call" => match tools_call(&s, &m["params"], &client).await {
+            "tools/list" => rpc_result(&id, tools_list(&s, auth.full)),
+            "tools/call" => match tools_call(&s, &m["params"], &client, auth.full).await {
                 Ok(r) => rpc_result(&id, r),
                 // Tool-level failures are results with isError, so the calling model can react.
                 Err(e @ (Error::Denied(_) | Error::Runtime(_) | Error::Unsupported(_) | Error::Invalid(_))) => {

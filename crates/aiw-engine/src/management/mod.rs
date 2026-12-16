@@ -472,11 +472,7 @@ mod tests {
     #[test]
     fn builtin_rules_ask_in_every_mode_and_after_session_allow_but_the_persons_own_rules_still_win() {
         let rules = builtin_rules();
-        let policy = |mode: &str, extra: Vec<PolicyRule>| Policy {
-            mode: mode.into(),
-            rules: extra.into_iter().chain(rules.clone()).collect(),
-            sandbox_available: true,
-        };
+        let policy = |mode: &str, extra: Vec<PolicyRule>| Policy::new(mode, extra.into_iter().chain(rules.clone()).collect(), true);
         for name in MODIFYING.iter().chain(STRONG.iter()) {
             for mode in ["ask", "auto-edit", "auto", "yolo"] {
                 for session_allowed in [false, true] {
@@ -526,7 +522,7 @@ mod tests {
             0,
             Default::default(),
         );
-        assert_eq!(input.policy.rules, e.run_rules());
+        assert_eq!(input.policy.rules(), e.run_rules());
     }
 
     #[tokio::test]

@@ -181,12 +181,21 @@ async fn fake_hf() -> (String, Hf, Vec<u8>, Vec<u8>) {
 }
 
 async fn app() -> (Router, Engine, tempfile::TempDir) {
+    app_with_loopback(false).await
+}
+
+async fn app_allowing_loopback() -> (Router, Engine, tempfile::TempDir) {
+    app_with_loopback(true).await
+}
+
+async fn app_with_loopback(allow_loopback_model_urls: bool) -> (Router, Engine, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
     let e = Engine::new(EngineOptions {
         data_dir: Some(data.path().into()),
         workspace_root: Some(data.path().join("ws")),
         mode: "daemon".into(),
         offline: true,
+        allow_loopback_model_urls,
         ..Default::default()
     })
     .await
@@ -384,7 +393,7 @@ async fn pull_download_list_and_delete_a_hub_model() {
 
 #[tokio::test]
 async fn v03_pull_shapes_keep_working_and_bad_ones_are_rejected() {
-    let (app, e, data) = app().await;
+    let (app, e, data) = app_allowing_loopback().await;
     let (base, _fake, _q4, q8) = fake_hf().await;
     dispatch(app.clone(), "PUT", "/api/models/providers/hf/auth", Some(json!({"endpoint": base.clone()}))).await;
     // {repo, file}
@@ -428,7 +437,7 @@ async fn v03_pull_shapes_keep_working_and_bad_ones_are_rejected() {
 
 #[tokio::test]
 async fn two_direct_urls_of_the_same_host_are_two_models_deleted_independently() {
-    let (app, e, data) = app().await;
+    let (app, e, data) = app_allowing_loopback().await;
     let (base, _fake, q4, q8) = fake_hf().await;
     // Both files are served by the same host and port: the layout used to be one folder per host
     // and one record per variant name (`file`), so the second download replaced the first and
@@ -654,7 +663,7 @@ async fn an_incomplete_shard_set_is_not_listed_as_a_model() {
 
 #[tokio::test]
 async fn a_url_that_serves_a_web_page_is_refused() {
-    let (app, _e, _data) = app().await;
+    let (app, _e, _data) = app_allowing_loopback().await;
     let page_app = Router::new().route(
         "/blob/Qwen3-4B-Q4_K_M.gguf",
         ax_get(|| async { ([("content-type", "text/html")], "<!doctype html><html><body>Sign in</body></html>") }),
@@ -666,4 +675,61 @@ async fn a_url_that_serves_a_web_page_is_refused() {
     let (st, body) = dispatch(app, "POST", "/api/models/pull", Some(json!({"url": url}))).await;
     assert_eq!(st, 400, "{body}");
     assert!(body.to_string().contains("pagina web"), "{body}");
+}
+
+#[tokio::test]
+async fn remote_model_url_requires_owner_scope_and_blocks_loopback() {
+    use super::tests_security::{req, send, LOOPBACK};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (app, e, _data) = app().await;
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let canary = Router::new().route(
+        "/canary.gguf",
+        axum::routing::head(move || {
+            let h = h.clone();
+            async move {
+                h.fetch_add(1, Ordering::SeqCst);
+                ([("content-length", "10")], "")
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let canary_addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, canary).await.unwrap() });
+
+    let device = e.create_api_token("test-device", "device", None, None, None).unwrap().token;
+    let bearer = format!("Bearer {device}");
+    let target = format!("http%3A%2F%2F127.0.0.1%3A{}%2Fcanary.gguf", canary_addr.port());
+    let uri = format!("/api/models/remote?provider=url&model={target}");
+
+    // A Device-scoped token is refused with 403 on provider=url before any outbound request.
+    let (st, _, v) = send(&app, req("GET", &uri, Some(LOOPBACK), &[("host", "127.0.0.1:7777"), ("authorization", &bearer)], None)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "canary must receive no request for device token");
+
+    // Even the owner (Full scope) is refused on loopback/private URLs in both remote_model and pull.
+    let (st, v) = dispatch(app.clone(), "GET", &uri, None).await;
+    assert_eq!(st, 403, "{v}");
+    let (st, v) =
+        dispatch(app.clone(), "POST", "/api/models/pull", Some(json!({"url": format!("http://{canary_addr}/canary.gguf")}))).await;
+    assert_eq!(st, 403, "{v}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "canary must receive no request for owner token either");
+
+    // Device-scoped tokens still work for non-url providers (e.g. hf).
+    let (base, _fake, _, _) = fake_hf().await;
+    dispatch(app.clone(), "PUT", "/api/models/providers/hf/auth", Some(json!({"endpoint": base}))).await;
+    let (st, _, v) = send(
+        &app,
+        req(
+            "GET",
+            "/api/models/remote?provider=hf&model=acme/tiny-GGUF",
+            Some(LOOPBACK),
+            &[("host", "127.0.0.1:7777"), ("authorization", &bearer)],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
 }

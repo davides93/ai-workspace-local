@@ -2,7 +2,13 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { en } from "../shared/i18n/en";
+import { it } from "../shared/i18n/it";
 import { forceLocale } from "../shared/i18n/locale";
+import { registerCatalog } from "../shared/i18n/t";
+
+registerCatalog("it", it);
+registerCatalog("en", en);
 
 // React wants to know that updates happen inside a test (act); Testing Library sets it too, but only when it is imported first.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,6 +43,8 @@ beforeEach(() => {
   // Every test starts as a new device: nothing stored, the Italian wording the tests assert, the address at the root.
   localStorage.clear();
   sessionStorage.clear();
+  registerCatalog("it", it);
+  registerCatalog("en", en);
   forceLocale("it");
   document.documentElement.removeAttribute("data-theme");
   location.hash = "";
