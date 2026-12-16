@@ -39,7 +39,7 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Tab");
     expect((await focused(page))?.name).toBe("Vai al contenuto");
 
-    const wanted = ["#/", "#/chat", "#/agents", "#/models", "#/settings"];
+    const wanted = ["#/", "#/settings"];
     const seen = new Set<string>();
     const stops = await tabUntil(page, (f) => {
       if (f.href) seen.add(f.href);
@@ -48,6 +48,13 @@ test.describe("keyboard", () => {
     for (const h of wanted) expect(seen, `the link ${h} was reached`).toContain(h);
     const invisible = stops.filter((s) => !s.visible);
     expect(invisible.map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
+
+    // Collapsed accordion header opens with Enter/Space and reveals its links.
+    const inferenceBtn = page.getByRole("navigation", { name: "Sezioni" }).getByRole("button", { name: /^Inferenza/ });
+    await inferenceBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(inferenceBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Modelli" })).toBeVisible();
 
     // Enter follows the focused link.
     await page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Impostazioni" }).focus();
@@ -187,16 +194,18 @@ test.describe("keyboard", () => {
         expect([...seen].sort()).toEqual([...wanted].sort());
         expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
 
-        // Expand Advanced and switch to Developer view with the keyboard: the section list appears.
+        // Expand Advanced and switch to Developer view with the keyboard: the developer rail/tabbar appears.
         await dialog.locator("summary").focus();
         await page.keyboard.press("Enter");
         await dialog.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).focus();
         await page.keyboard.press("Enter");
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
-        const sections = page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Runtime" });
-        const bar = page.getByRole("navigation", { name: "Sezioni principali" }).getByRole("link", { name: "Runtime" });
-        await expect(size.width < 701 ? bar : sections).toBeVisible();
+        if (size.width < 701) {
+          await expect(page.getByRole("navigation", { name: "Sezioni principali" }).getByRole("link", { name: "Runtime" })).toBeVisible();
+        } else {
+          await expect(page.getByRole("navigation", { name: "Sezioni" }).getByRole("button", { name: /^Inferenza/ })).toBeVisible();
+        }
       });
     }
 
@@ -210,14 +219,15 @@ test.describe("keyboard", () => {
       expect(seen.has("Altro")).toBe(true);
     });
 
-    test("the command palette offers the chat, a new session and the download of a model, and the last types the request in the message box", async ({ page }) => {
+    test("the command palette offers the five simple sections, a new session and the download of a model", async ({ page }) => {
       await openApp(page, "/chat");
       await page.keyboard.press("Control+k");
       const palette = page.getByRole("dialog", { name: "Cerca e comandi" });
       await expect(palette).toBeVisible();
       const options = palette.getByRole("option");
-      await expect(options.filter({ hasText: "Impostazioni" })).toHaveCount(0);
-      await expect(options.filter({ hasText: "Modelli" })).toHaveCount(0);
+      await expect(options.filter({ hasText: "Impostazioni" })).toHaveCount(1);
+      await expect(options.filter({ hasText: "Modelli" })).toHaveCount(1);
+      await expect(options.filter({ hasText: "Runtime" })).toHaveCount(0);
       await expect(options.filter({ hasText: "Nuova sessione" })).toHaveCount(1);
       await palette.getByRole("combobox", { name: "Cerca una sezione o un comando" }).fill("scarica");
       await page.keyboard.press("Enter");
