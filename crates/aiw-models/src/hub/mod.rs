@@ -29,6 +29,9 @@ pub struct HubConfig {
     pub modelscope_endpoint: String,
     /// `AIW_OLLAMA_REGISTRY`, default `https://registry.ollama.ai`.
     pub ollama_registry: String,
+    /// Tests only: allow `UrlProvider` to contact loopback addresses (never set from env or production).
+    #[doc(hidden)]
+    pub allow_loopback_urls: bool,
 }
 
 impl Default for HubConfig {
@@ -37,6 +40,7 @@ impl Default for HubConfig {
             hf_endpoint: "https://huggingface.co".into(),
             modelscope_endpoint: "https://www.modelscope.cn".into(),
             ollama_registry: "https://registry.ollama.ai".into(),
+            allow_loopback_urls: false,
         }
     }
 }
@@ -196,7 +200,7 @@ impl Hub {
         let hf = Arc::new(hf::HfProvider::new(&cfg.hf_endpoint));
         let ms = Arc::new(modelscope::ModelScopeProvider::new(&cfg.modelscope_endpoint));
         let ol = Arc::new(ollama::OllamaProvider::new(&cfg.ollama_registry));
-        let url = Arc::new(url::UrlProvider::new());
+        let url = Arc::new(url::UrlProvider::with_allow_loopback(cfg.allow_loopback_urls));
         let catalog = Arc::new(catalog::CatalogProvider::new(hf.clone()));
         let providers: Vec<Arc<dyn ModelProvider>> = vec![catalog.clone(), hf.clone(), ms, ol, url.clone()];
         Self { providers, hf, url, catalog }

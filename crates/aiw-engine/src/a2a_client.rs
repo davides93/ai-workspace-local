@@ -163,6 +163,7 @@ impl Engine {
         all
     }
     fn mask_remote(mut r: RemoteAgent) -> RemoteAgent {
+        r.url = crate::secrets::scrub_url(&r.url);
         if !r.token.is_empty() {
             r.token = SECRET_MASK.into();
         }
@@ -192,12 +193,18 @@ impl Engine {
         r.url = http_url(&r.url)?.to_string();
         r.skill = r.skill.take().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         r.paired = false;
+        let stored = self.0.store.get_doc::<RemoteAgent>("remote_agent", &r.id)?;
+        if let Some(old) = stored.as_ref() {
+            if r.url == crate::secrets::scrub_url(&old.url) {
+                r.url = old.url.clone();
+            }
+        }
         if r.token == SECRET_MASK {
             // The mask means "keep what is stored"; with nothing stored it is not a token.
-            r.token = self.0.store.get_doc::<RemoteAgent>("remote_agent", &r.id)?.map(|old| old.token).unwrap_or_default();
+            r.token = stored.map(|old| old.token).unwrap_or_default();
         }
         self.0.store.put_doc("remote_agent", &r.id, &r)?;
-        self.audit_user("remote_agent.save", &format!("{} ({})", r.name, r.url));
+        self.audit_user("remote_agent.save", &format!("{} ({})", r.name, crate::secrets::scrub_url(&r.url)));
         Ok(Self::mask_remote(r))
     }
     pub fn delete_remote_agent(&self, id: &str) -> Result<()> {
@@ -263,7 +270,7 @@ impl Engine {
                 detail,
             });
         };
-        audit("a2a.delegate", format!("{} ({}) · {short}", remote.name, remote.url));
+        audit("a2a.delegate", format!("{} ({}) · {short}", remote.name, crate::secrets::scrub_url(&remote.url)));
         // What the remote agent reports while it works (the tool it uses) goes to the trace of the run that delegated.
         let progress = |note: String| {
             if let Some(r) = run_id {
@@ -279,7 +286,7 @@ impl Engine {
         let out = A2aClient::new(&remote, Duration::from_secs(secs))?.run(task, cancel, &progress).await;
         match &out {
             Ok(_) => audit("a2a.result", format!("{}: completato", remote.name)),
-            Err(e) => audit("a2a.result", format!("{}: {e}", remote.name)),
+            Err(e) => audit("a2a.result", crate::secrets::scrub_url(&format!("{}: {e}", remote.name))),
         }
         out
     }
@@ -511,5 +518,75 @@ mod tests {
         assert_eq!(answer_of(&t), "a\n\nb");
         let t = json!({"history": [{"role": "ROLE_USER", "parts": [{"text": "q"}]}, {"role": "agent", "parts": [{"text": "r"}]}]});
         assert_eq!(answer_of(&t), "r");
+    }
+
+    #[tokio::test]
+    async fn remote_agent_urls_are_scrubbed_in_api_and_audit_and_preserved_on_edit() {
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let e = Engine::new(crate::EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        let raw_url = "https://canaryuser:pass-7733@a2a.example.invalid/a2a?version=2&api_key=key-6644&token=tok-1122";
+        let scrubbed_url = "https://a2a.example.invalid/a2a?version=2&api_key=&token=";
+
+        let saved = e
+            .save_remote_agent(RemoteAgent {
+                id: "canary-a2a".into(),
+                name: "Canary Remote".into(),
+                url: raw_url.into(),
+                token: "bearer-secret".into(),
+                skill: None,
+                description: "first".into(),
+                paired: false,
+            })
+            .unwrap();
+        assert_eq!(saved.url, scrubbed_url);
+        assert_eq!(saved.token, SECRET_MASK);
+
+        let listed = e.remote_agents();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].url, scrubbed_url);
+        assert_eq!(listed[0].token, SECRET_MASK);
+
+        // Editing an unrelated field while sending back the scrubbed URL keeps the stored credentials.
+        let mut edited = listed[0].clone();
+        edited.description = "second".into();
+        let resaved = e.save_remote_agent(edited).unwrap();
+        assert_eq!(resaved.url, scrubbed_url);
+        assert_eq!(resaved.token, SECRET_MASK);
+
+        let raw_stored = e.remote_agent("canary-a2a").unwrap();
+        assert_eq!(raw_stored.url, raw_url);
+        assert_eq!(raw_stored.token, "bearer-secret");
+        assert_eq!(raw_stored.description, "second");
+
+        // Delegation audit entries must also scrub URL credentials (even when the connection fails).
+        let cancel = CancellationToken::new();
+        let _ = e.delegate_remote("canary-a2a", "ping", &cancel, None).await;
+
+        let audit = e.audit();
+        let save_entry = audit.iter().find(|a| a.action == "remote_agent.save").expect("save audit");
+        let delegate_entry = audit.iter().find(|a| a.action == "a2a.delegate").expect("delegate audit");
+        assert!(save_entry.detail.contains(scrubbed_url), "{}", save_entry.detail);
+        assert!(delegate_entry.detail.contains(scrubbed_url), "{}", delegate_entry.detail);
+        for entry in &audit {
+            for marker in ["canaryuser", "pass-7733", "key-6644", "tok-1122", "bearer-secret"] {
+                assert!(!entry.detail.contains(marker), "audit leaked {marker}: {}", entry.detail);
+            }
+        }
+
+        // Changing the URL replaces the stored URL.
+        let mut moved = resaved;
+        moved.url = "https://other.example.invalid/a2a?version=3".into();
+        e.save_remote_agent(moved).unwrap();
+        assert_eq!(e.remote_agent("canary-a2a").unwrap().url, "https://other.example.invalid/a2a?version=3");
     }
 }

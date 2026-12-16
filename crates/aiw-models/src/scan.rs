@@ -702,11 +702,28 @@ fn ollama_model(root: &Path, host: &Path, ns: &Path, name: &Path, tag: &Path) ->
 fn scan_lmstudio(root: &Path, out: &mut Vec<LocalModel>) {
     fn go(root: &Path, dir: &Path, depth: usize, out: &mut Vec<LocalModel>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
+        let entries: Vec<_> = rd.flatten().collect();
+        let names = names_of(&entries);
+        let mut repo_found = false;
+        if depth > 0 && !has_part_files(dir, 0) {
+            if let Some(model) = repo_dir_model(dir, &names, None) {
+                let rel = to_logical(dir.strip_prefix(root).unwrap_or(dir));
+                let id = format!("lmstudio:{rel}");
+                out.push(external(model, id.clone(), "lmstudio", id));
+                if !names.iter().any(|n| {
+                    let lower = n.to_lowercase();
+                    lower.ends_with(".gguf") && !lower.contains("mmproj")
+                }) {
+                    return;
+                }
+                repo_found = true;
+            }
+        }
+        for e in entries {
             let p = e.path();
             let Ok(meta) = std::fs::metadata(&p) else { continue };
             if meta.is_dir() {
-                if depth < 4 {
+                if !repo_found && depth < 4 {
                     go(root, &p, depth + 1, out);
                 }
                 continue;
@@ -1097,6 +1114,16 @@ mod tests {
         write(&lm.join("lmstudio-community/Qwen3-4B-GGUF/mmproj-F16.gguf"), b"x");
         write(&lm.join("lmstudio-community/Big/Big-Q4_K_M-00001-of-00002.gguf"), &g);
         write(&lm.join("lmstudio-community/Big/Big-Q4_K_M-00002-of-00002.gguf"), &[0u8; 300]);
+        write(&lm.join("mlx-community/Qwen3-4B-4bit/config.json"), b"{\"model_type\":\"qwen3\"}");
+        write(&lm.join("mlx-community/Qwen3-4B-4bit/model.safetensors"), &safetensors(Some("mlx")));
+        write(&lm.join("acme/Plain-Safetensors/config.json"), b"{}");
+        write(&lm.join("acme/Plain-Safetensors/model.safetensors"), &safetensors(Some("pt")));
+        write(&lm.join("mlx-community/Incomplete-4bit/config.json"), b"{}");
+        write(&lm.join("mlx-community/Incomplete-4bit/model.safetensors"), &safetensors(Some("mlx")));
+        write(&lm.join("mlx-community/Incomplete-4bit/model.safetensors.part"), &[0u8; 10]);
+        write(&lm.join("mixed-org/Mixed-Model/config.json"), b"{}");
+        write(&lm.join("mixed-org/Mixed-Model/model.safetensors"), &safetensors(Some("mlx")));
+        write(&lm.join("mixed-org/Mixed-Model/Mixed-Q4_K_M.gguf"), &g);
         // HF cache: snapshots with files that are symlinks to blobs.
         let hf = home.path().join("hub");
         write(&hf.join("models--acme--tiny-GGUF/blobs/b1"), &g);
@@ -1132,6 +1159,23 @@ mod tests {
         assert_eq!(by_id("lmstudio:lmstudio-community/Big-Q4_K_M-00001-of-00002.gguf").size_bytes, g.len() as u64 + 300);
         assert_eq!(found.iter().filter(|m| m.id.contains("Big")).count(), 1, "second shard is not a model");
         assert!(found.iter().all(|m| !m.id.contains("mmproj")));
+        let lm_mlx = by_id("lmstudio:mlx-community/Qwen3-4B-4bit");
+        assert_eq!(
+            (lm_mlx.origin.as_str(), lm_mlx.removable, lm_mlx.format.as_str(), lm_mlx.source.as_deref()),
+            ("lmstudio", false, "mlx", Some("lmstudio:mlx-community/Qwen3-4B-4bit"))
+        );
+        assert_eq!(lm_mlx.runtimes, crate::runtimes_for_format("mlx").into_iter().map(String::from).collect::<Vec<_>>());
+        let lm_st = by_id("lmstudio:acme/Plain-Safetensors");
+        assert_eq!(
+            (lm_st.origin.as_str(), lm_st.removable, lm_st.format.as_str(), lm_st.source.as_deref()),
+            ("lmstudio", false, "safetensors", Some("lmstudio:acme/Plain-Safetensors"))
+        );
+        assert_eq!(lm_st.runtimes, crate::runtimes_for_format("safetensors").into_iter().map(String::from).collect::<Vec<_>>());
+        assert!(found.iter().all(|m| !m.id.contains("Incomplete")), "a folder with .part files is skipped");
+        let lm_mixed_dir = by_id("lmstudio:mixed-org/Mixed-Model");
+        assert_eq!((lm_mixed_dir.origin.as_str(), lm_mixed_dir.removable, lm_mixed_dir.format.as_str()), ("lmstudio", false, "mlx"));
+        let lm_mixed_gguf = by_id("lmstudio:mixed-org/Mixed-Q4_K_M.gguf");
+        assert_eq!((lm_mixed_gguf.origin.as_str(), lm_mixed_gguf.removable, lm_mixed_gguf.format.as_str()), ("lmstudio", false, "gguf"));
         let h = by_id("hf-cache:acme/tiny-GGUF/tiny-Q4_K_M.gguf");
         assert_eq!((h.origin.as_str(), h.source.as_deref()), ("hf-cache", Some("hf-cache:acme/tiny-GGUF@abc123def456")));
         let m = by_id("hf-cache:mlx-community/Qwen3-4B-4bit");
