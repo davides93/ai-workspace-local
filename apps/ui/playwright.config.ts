@@ -29,6 +29,7 @@ export default defineConfig({
   },
   projects: [
     { name: "e2e", testDir: path.join("e2e", "flows"), use: { viewport: { width: 1440, height: 900 }, locale: "it-IT" } },
-    { name: "a11y", testDir: path.join("e2e", "a11y"), use: { locale: "it-IT" } },
+    { name: "a11y", testDir: path.join("e2e", "a11y"), testIgnore: ["**/wcag22-matrix.spec.ts"], use: { locale: "it-IT" } },
+    { name: "a11y-wcag22", testDir: path.join("e2e", "a11y"), testMatch: ["**/wcag22-matrix.spec.ts"], use: { locale: "it-IT" } },
   ],
 });
