@@ -99,7 +99,8 @@ test("quiet hours: a plain resume is refused with the engine's sentence, resumin
   await expect(quiet.getByText("In pausa", { exact: true })).toBeVisible();
   await quiet.getByRole("button", { name: "Riprendi", exact: true }).click();
   // The sentence of the 409 is in a toast, and stays in the card where the decision is taken.
-  await expect(page.getByRole("alert").filter({ hasText: "Se vuoi che continui adesso usa «Riprendi comunque»" })).toBeVisible();
+  await expect(page.locator(".toasts").getByRole("alert").filter({ hasText: "Se vuoi che continui adesso usa «Riprendi comunque»" })).toBeVisible();
+  await expect(quiet.getByRole("alert").filter({ hasText: "È ancora l'orario di silenzio" })).toBeVisible();
   await expect(quiet.locator(".tk-refusal")).toContainText("È ancora l'orario di silenzio");
   await expect(quiet.getByText("In pausa", { exact: true })).toBeVisible();
   await quiet.getByRole("button", { name: "Riprendi comunque", exact: true }).click();
@@ -140,7 +141,7 @@ test("the instruction box counts the characters and refuses a text that is too l
   await expect(say).toHaveAttribute("aria-invalid", "true");
   await say.fill("a".repeat(4000));
   await expect(send).toBeEnabled();
-  await expect(run.getByRole("alert")).toHaveCount(0);
+  await expect(run.getByRole("alert").filter({ hasText: "L'istruzione supera i 4000 caratteri." })).toHaveCount(0);
 });
 
 test("the overview says how many tasks are at work and paused, and links to them", async ({ page }) => {

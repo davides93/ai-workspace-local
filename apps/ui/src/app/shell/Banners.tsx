@@ -20,12 +20,15 @@ export function DemoBanner() {
 /** The workspace stopped answering (any failure of the system poll except 401). */
 export function ConnectionBanner() {
   const { lost, retry, retrying } = useConnection();
-  if (!lost) return null;
   return (
-    <div className="banner banner-crit" role="alert">
-      <Icon name="alert" size={16} />
-      <span><b>{t("shell.connessione_al_workspace_persa")}</b> · {t("shell.connection_lost_text")}</span>
-      <Button size="sm" className="banner-cta" icon="refresh" onClick={retry} disabled={retrying}>{retrying ? t("shell.provo") : t("shell.riprova")}</Button>
+    <div role="alert" aria-live="assertive">
+      {lost && (
+        <div className="banner banner-crit">
+          <Icon name="alert" size={16} />
+          <span><b>{t("shell.connessione_al_workspace_persa")}</b> · {t("shell.connection_lost_text")}</span>
+          <Button size="sm" className="banner-cta" icon="refresh" onClick={retry} disabled={retrying}>{retrying ? t("shell.provo") : t("shell.riprova")}</Button>
+        </div>
+      )}
     </div>
   );
 }

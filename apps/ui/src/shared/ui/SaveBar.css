@@ -1,4 +1,5 @@
 /* Sticky save bar of editable forms (SaveBar.tsx). */
+.page:has(.savebar) { --scroll-pad-bottom: var(--sticky-savebar-clear); }
 .savebar {
   position: sticky; bottom: 0; z-index: 2;
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-4);
@@ -10,6 +11,8 @@
 .savebar.dirty .savebar-state { color: var(--fg); font-weight: 600; }
 .savebar-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-left: auto; }
 @media (max-width: 700px) {
+  .page:has(.savebar:not(.dirty)) { --scroll-pad-bottom: 0px; }
+  .page:has(.savebar.dirty) { --scroll-pad-bottom: calc(var(--sticky-savebar-clear) + 2rem); }
   .savebar:not(.dirty) { display: none; }
   .savebar { padding: var(--space-2); }
   .savebar-actions { width: 100%; }
