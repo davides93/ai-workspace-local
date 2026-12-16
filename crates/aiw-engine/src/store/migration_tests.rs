@@ -14,7 +14,8 @@
 //! 7. Thread metadata (`kind`, `parent_id`, `fork_message_id`, `topic`, pin, archive) and `messages_fts`.
 //! 8. Rolling thread summary and a cached local embedding for single-stream routing.
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
-//! 10. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
+//! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
+//! 11. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -195,6 +196,12 @@ CREATE TABLE compaction_checkpoints (
 ";
 
 const STAGE_10: &str = "
+CREATE INDEX sessions_updated ON sessions(updated_at DESC);
+CREATE INDEX runs_session_started ON runs(session_id, started_at);
+CREATE INDEX audit_ts ON audit(ts);
+";
+
+const STAGE_11: &str = "
 DROP TRIGGER IF EXISTS kb_chunks_ai;
 DROP TRIGGER IF EXISTS kb_chunks_ad;
 DROP TABLE IF EXISTS kb_chunks_fts;
@@ -207,7 +214,7 @@ CREATE TRIGGER kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN
 END;
 ";
 
-const STAGES: [&str; 10] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10];
+const STAGES: [&str; 11] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -372,7 +379,7 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(
                     s.kb_fts("\"can\"*", &KbFilter::default(), 5).unwrap().unwrap(),
                     ["chk_1"],
-                    "{ctx}: prefix query after v10 rebuild"
+                    "{ctx}: prefix query after v11 rebuild"
                 );
                 assert_eq!(s.kb_document("doc_2").unwrap().unwrap().status, "failed", "{ctx}: a document left indexing is failed at start");
             }

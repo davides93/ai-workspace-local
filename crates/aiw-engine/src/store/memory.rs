@@ -160,6 +160,25 @@ impl Store {
         conn.query_row(&format!("SELECT {COLUMNS} FROM memories WHERE id = ?1"), [id], row).optional().map_err(db)
     }
 
+    /// Loads all existing memories whose ids are in `ids` (order is unspecified).
+    pub fn memory_get_batch(&self, ids: &[String]) -> Result<Vec<Memory>> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        const CHUNK: usize = 500;
+        let conn = self.conn.lock().unwrap();
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(CHUNK) {
+            let sql = format!("SELECT {COLUMNS} FROM memories WHERE id IN ({})", vec!["?"; chunk.len()].join(","));
+            let mut st = conn.prepare(&sql).map_err(db)?;
+            let rows = st.query_map(params_from_iter(chunk.iter()), row).map_err(db)?;
+            for m in rows {
+                out.push(m.map_err(db)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Pinned first, then the most recently changed.
     pub fn memory_list(&self, f: &MemoryFilter) -> Result<Vec<Memory>> {
         let (cond, args) = where_of(f, "");
@@ -189,9 +208,26 @@ impl Store {
 
     /// Marks memories as used now (they show up first when pinned memories are cut to a budget).
     pub fn memory_touch(&self, ids: &[String], ts: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        for id in ids {
-            conn.execute("UPDATE memories SET last_used_at = ?2 WHERE id = ?1", params![id, ts]).map_err(db)?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        const CHUNK: usize = 500;
+        let mut conn = self.conn.lock().unwrap();
+        let exec_chunk = |c: &Connection, chunk: &[String]| -> Result<()> {
+            let placeholders = (0..chunk.len()).map(|i| format!("?{}", i + 2)).collect::<Vec<_>>().join(",");
+            let sql = format!("UPDATE memories SET last_used_at = ?1 WHERE id IN ({placeholders})");
+            let params = std::iter::once(ts).chain(chunk.iter().map(String::as_str));
+            c.execute(&sql, params_from_iter(params)).map_err(db)?;
+            Ok(())
+        };
+        if ids.len() <= CHUNK {
+            exec_chunk(&conn, ids)?;
+        } else {
+            let tx = conn.transaction().map_err(db)?;
+            for chunk in ids.chunks(CHUNK) {
+                exec_chunk(&tx, chunk)?;
+            }
+            tx.commit().map_err(db)?;
         }
         Ok(())
     }
@@ -225,6 +261,15 @@ impl Store {
             .map_err(db)?;
         let rows = st.query_map(params![model, limit as i64], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Is there at least one memory matching `f` with a vector of `model`?
+    pub fn memory_has_embeddings(&self, f: &MemoryFilter, model: &str) -> Result<bool> {
+        let (cond, mut args) = where_of(f, "");
+        args.push(model.to_string());
+        let sql = format!("SELECT 1 FROM memories WHERE {cond} AND embedding IS NOT NULL AND embedding_model = ? LIMIT 1");
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&sql, params_from_iter(args.iter()), |_| Ok(true)).optional().map_err(db).map(|v| v.unwrap_or(false))
     }
 
     /// The vectors of `model` for the memories the filter keeps, in a stable order.
@@ -348,5 +393,111 @@ mod tests {
         a.text = "due".into();
         s.memory_save(&a).unwrap();
         assert!(!s.memory_get("a").unwrap().unwrap().has_embedding);
+    }
+
+    #[test]
+    fn memory_has_embeddings_respects_filter_and_model() {
+        let s = Store::in_memory().unwrap();
+        let all = MemoryFilter::default();
+        assert!(!s.memory_has_embeddings(&all, "m1").unwrap());
+
+        let mut a = mem("a", "nota operatore");
+        a.scope = "operator".into();
+        a.kind = "preference".into();
+        a.pinned = true;
+        s.memory_insert(&a).unwrap();
+        assert!(!s.memory_has_embeddings(&all, "m1").unwrap(), "null embedding does not match");
+
+        s.memory_set_embedding("a", "m1", &[1.0, 0.0]).unwrap();
+        assert!(s.memory_has_embeddings(&all, "m1").unwrap());
+        assert!(!s.memory_has_embeddings(&all, "m2").unwrap(), "wrong model");
+        assert!(s.memory_has_embeddings(&MemoryFilter { agent: Some("operator".into()), ..Default::default() }, "m1").unwrap());
+        assert!(
+            !s.memory_has_embeddings(&MemoryFilter { agent: Some("coder".into()), ..Default::default() }, "m1").unwrap(),
+            "different agent scope"
+        );
+        assert!(
+            !s.memory_has_embeddings(&MemoryFilter { statuses: vec!["proposed".into()], ..Default::default() }, "m1").unwrap(),
+            "different status"
+        );
+        assert!(
+            !s.memory_has_embeddings(&MemoryFilter { kind: Some("fact".into()), ..Default::default() }, "m1").unwrap(),
+            "different kind"
+        );
+        assert!(
+            !s.memory_has_embeddings(&MemoryFilter { pinned: Some(false), ..Default::default() }, "m1").unwrap(),
+            "pinned filter mismatch"
+        );
+
+        a.text = "testo cambiato".into();
+        s.memory_save(&a).unwrap();
+        assert!(!s.memory_has_embeddings(&all, "m1").unwrap(), "text edit clears embedding");
+    }
+
+    #[test]
+    fn memory_get_batch_handles_empty_missing_and_chunked_inputs() {
+        use std::sync::{Arc, Mutex};
+        let s = Store::in_memory().unwrap();
+        for i in 0..520usize {
+            s.memory_insert(&mem(&format!("m_{i:04}"), &format!("testo {i}"))).unwrap();
+        }
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        s.trace_sql(Some(log.clone()));
+        assert!(s.memory_get_batch(&[]).unwrap().is_empty());
+        assert!(log.lock().unwrap().is_empty(), "empty input executes zero SQL statements");
+
+        let wanted = vec!["m_0010".into(), "missing".into(), "m_0002".into(), "m_0005".into()];
+        let got = s.memory_get_batch(&wanted).unwrap();
+        let stmts = log.lock().unwrap().clone();
+        assert_eq!(stmts.len(), 1, "expected 1 SQL statement, got {stmts:?}");
+        assert!(stmts[0].contains("WHERE id IN ("), "unexpected SQL: {}", stmts[0]);
+        let mut got_ids: Vec<String> = got.into_iter().map(|m| m.id).collect();
+        got_ids.sort();
+        assert_eq!(got_ids, vec!["m_0002", "m_0005", "m_0010"]);
+
+        let many: Vec<String> = (0..520usize).map(|i| format!("m_{i:04}")).collect();
+        assert_eq!(s.memory_get_batch(&many).unwrap().len(), 520);
+        s.trace_sql(None);
+    }
+
+    #[test]
+    fn memory_touch_is_noop_when_empty_and_batches_writes() {
+        use std::sync::{Arc, Mutex};
+        let s = Store::in_memory().unwrap();
+        for i in 0..520usize {
+            s.memory_insert(&mem(&format!("t_{i:04}"), &format!("nota {i}"))).unwrap();
+        }
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        s.trace_sql(Some(log.clone()));
+        s.memory_touch(&[], "2026-06-01T00:00:00Z").unwrap();
+        assert!(log.lock().unwrap().is_empty(), "empty slice performs zero writes");
+
+        let small: Vec<String> = (0..10usize).map(|i| format!("t_{i:04}")).collect();
+        s.memory_touch(&small, "2026-06-01T00:00:00Z").unwrap();
+        {
+            let stmts = log.lock().unwrap();
+            assert_eq!(stmts.len(), 1, "expected single UPDATE statement, got {stmts:?}");
+            assert!(stmts[0].starts_with("UPDATE memories SET last_used_at = ?1 WHERE id IN ("));
+        }
+        for i in 0..10usize {
+            assert_eq!(s.memory_get(&format!("t_{i:04}")).unwrap().unwrap().last_used_at.as_deref(), Some("2026-06-01T00:00:00Z"));
+        }
+        assert_eq!(s.memory_get("t_0010").unwrap().unwrap().last_used_at, None);
+
+        log.lock().unwrap().clear();
+        let all: Vec<String> = (0..520usize).map(|i| format!("t_{i:04}")).collect();
+        s.memory_touch(&all, "2026-06-02T00:00:00Z").unwrap();
+        {
+            let stmts = log.lock().unwrap();
+            let updates = stmts.iter().filter(|q| q.starts_with("UPDATE memories SET last_used_at = ?1 WHERE id IN (")).count();
+            let commits = stmts.iter().filter(|q| q.eq_ignore_ascii_case("COMMIT")).count();
+            assert_eq!(updates, 2, "520 IDs should chunk into 2 batches of <=500: {stmts:?}");
+            assert_eq!(commits, 1, "chunked batches must commit in a single transaction: {stmts:?}");
+        }
+        assert_eq!(s.memory_get("t_0000").unwrap().unwrap().last_used_at.as_deref(), Some("2026-06-02T00:00:00Z"));
+        assert_eq!(s.memory_get("t_0519").unwrap().unwrap().last_used_at.as_deref(), Some("2026-06-02T00:00:00Z"));
+        s.trace_sql(None);
     }
 }

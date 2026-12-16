@@ -250,3 +250,207 @@ async fn a_phone_looks_only_after_the_computer_says_yes_and_only_looks() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(as_token(&app, &dev, "GET", "/api/browser/view/frame", None).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn device_and_a2a_tokens_cannot_invoke_browser_tools_or_approve_browser_actions() {
+    use aiw_runtimes::ScriptedBackend;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let (app, e, _fake, _a, _b) = running().await;
+    let dev = token(&e, "device");
+    let a2a_scopes = vec!["a2a".to_string()];
+    let a2a = format!("Bearer {}", e.create_api_token("A2A client", "gateway", None, None, Some(&a2a_scopes)).unwrap().token);
+
+    // 1. Both Device and A2a tokens receive 403 on GET /api/browser.
+    assert_eq!(as_token(&app, &dev, "GET", "/api/browser", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(as_token(&app, &a2a, "GET", "/api/browser", None).await.0, StatusCode::FORBIDDEN);
+
+    // 2. Sessions route: POST /api/sessions + POST /api/sessions/{id}/runs with Device token.
+    let backend_ses =
+        ScriptedBackend::new(vec![ScriptedBackend::tool_turn("t1", "browser_tabs", json!({})), ScriptedBackend::text_turn("Fatto")]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend_ses.clone()));
+    let (st, ses) = as_token(&app, &dev, "POST", "/api/sessions", Some(json!({"agent_id": "browser"}))).await;
+    assert_eq!(st, StatusCode::OK, "{ses}");
+    let sid = ses["id"].as_str().unwrap().to_string();
+    let (st, run_v) = as_token(&app, &dev, "POST", &format!("/api/sessions/{sid}/runs"), Some(json!({"input": "Elenca le schede"}))).await;
+    assert_eq!(st, StatusCode::OK, "{run_v}");
+    let run_id = run_v["run_id"].as_str().unwrap().to_string();
+    for _ in 0..300 {
+        if e.run_done(&run_id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(e.run_done(&run_id));
+    {
+        let reqs = backend_ses.requests.lock().unwrap();
+        assert!(!reqs.is_empty());
+        assert!(
+            reqs[0].tools.iter().all(|t| !aiw_engine::is_browser_tool(&t.function.name)),
+            "session run with Device token exposed browser_* tools: {:?}",
+            reqs[0].tools.iter().map(|t| &t.function.name).collect::<Vec<_>>()
+        );
+    }
+
+    // 3. AG-UI route: POST /agui/browser with Device token.
+    let backend_agui =
+        ScriptedBackend::new(vec![ScriptedBackend::tool_turn("t2", "browser_tabs", json!({})), ScriptedBackend::text_turn("Fatto agui")]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend_agui.clone()));
+    let agui_body = json!({
+        "threadId": "thr-dev-browser",
+        "runId": "r-dev-browser",
+        "messages": [{"id": "m1", "role": "user", "content": "Elenca le schede"}]
+    });
+    let mut r = req("POST", "/agui/browser", Some(LAN), &[("host", "192.168.1.5:7777"), ("authorization", dev.as_str())], Some(agui_body));
+    r.extensions_mut().insert(crate::security::TlsConn);
+    let res = tower::ServiceExt::oneshot(app.clone(), r).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let _ = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    {
+        let reqs = backend_agui.requests.lock().unwrap();
+        assert!(!reqs.is_empty());
+        assert!(
+            reqs[0].tools.iter().all(|t| !aiw_engine::is_browser_tool(&t.function.name)),
+            "AG-UI run with Device token exposed browser_* tools: {:?}",
+            reqs[0].tools.iter().map(|t| &t.function.name).collect::<Vec<_>>()
+        );
+    }
+
+    // 4. A2A route: POST /a2a (SendMessage with metadata.agent = "browser") with A2a token.
+    let backend_a2a =
+        ScriptedBackend::new(vec![ScriptedBackend::tool_turn("t3", "browser_tabs", json!({})), ScriptedBackend::text_turn("Fatto a2a")]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend_a2a.clone()));
+    let a2a_body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "SendMessage",
+        "params": {
+            "message": {
+                "messageId": "m-a2a-1",
+                "role": "ROLE_USER",
+                "parts": [{"text": "Elenca le schede"}]
+            },
+            "metadata": {"agent": "browser"}
+        }
+    });
+    let (st, a2a_res) = as_token(&app, &a2a, "POST", "/a2a", Some(a2a_body)).await;
+    assert_eq!(st, StatusCode::OK, "{a2a_res}");
+    {
+        let reqs = backend_a2a.requests.lock().unwrap();
+        assert!(!reqs.is_empty());
+        assert!(
+            reqs[0].tools.iter().all(|t| !aiw_engine::is_browser_tool(&t.function.name)),
+            "A2A run exposed browser_* tools: {:?}",
+            reqs[0].tools.iter().map(|t| &t.function.name).collect::<Vec<_>>()
+        );
+    }
+
+    // Audit confirms browser_tabs was never allowed/executed.
+    let (st, audit_v) = dispatch(app.clone(), "GET", "/api/audit", None).await;
+    assert_eq!(st, StatusCode::OK);
+    let entries = audit_v.as_array().expect("audit array");
+    assert!(
+        entries.iter().all(|a| !(a["tool"].as_str() == Some("browser_tabs") && a["decision"].as_str() == Some("allow"))),
+        "browser_tabs must never be allowed in audit: {entries:?}"
+    );
+
+    // 5. POST /api/approvals/{id} with Device token on a pending `browser_click` approval returns 403.
+    let backend_click = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("c1", "browser_click", json!({"ref": "1"})),
+        ScriptedBackend::text_turn("Fatto click"),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend_click));
+    let (st, owner_ses) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "browser"}))).await;
+    assert_eq!(st, StatusCode::OK, "{owner_ses}");
+    let owner_sid = owner_ses["id"].as_str().unwrap().to_string();
+    let (st, owner_run_v) =
+        dispatch(app.clone(), "POST", &format!("/api/sessions/{owner_sid}/runs"), Some(json!({"input": "Clicca il pulsante"}))).await;
+    assert_eq!(st, StatusCode::OK, "{owner_run_v}");
+    let owner_run_id = owner_run_v["run_id"].as_str().unwrap().to_string();
+    let apr_id = {
+        let mut found = None;
+        for _ in 0..300 {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.tool == "browser_click") {
+                found = Some(a.id);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        found.expect("expected pending browser_click approval")
+    };
+    let (st, v) = as_token(&app, &dev, "POST", &format!("/api/approvals/{apr_id}"), Some(json!({"decision": "allow"}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "Device token must get 403 on browser_click approval: {v}");
+    assert_eq!(e.approvals().len(), 1, "approval must stay open after 403");
+
+    // Owner on loopback can approve it (200).
+    let (st, v) = dispatch(app.clone(), "POST", &format!("/api/approvals/{apr_id}"), Some(json!({"decision": "allow"}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    for _ in 0..300 {
+        if e.run_done(&owner_run_id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(e.run_done(&owner_run_id));
+}
+
+#[tokio::test]
+async fn agui_resume_with_device_token_returns_403_for_browser_click_approval() {
+    use aiw_runtimes::ScriptedBackend;
+    use std::sync::Arc;
+
+    let (app, e, _fake, _a, _b) = running().await;
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("c1", "browser_click", json!({"ref": "1"})),
+        ScriptedBackend::text_turn("Fatto"),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend));
+
+    // Owner starts an AG-UI run on `browser` with interrupts enabled; `browser_click` pauses for approval.
+    let start_body = json!({
+        "threadId": "thr-browser-resume",
+        "runId": "r1",
+        "messages": [{"id": "m1", "role": "user", "content": "Clicca il pulsante"}],
+        "forwardedProps": {"aiw": {"interactive": ["interrupts"]}}
+    });
+    let res = tower::ServiceExt::oneshot(app.clone(), req("POST", "/agui/browser", None, &[], Some(start_body))).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = String::from_utf8(axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+    let interrupt_id = body
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .find(|ev| ev["type"] == "RUN_FINISHED")
+        .and_then(|ev| ev["outcome"]["interrupts"][0]["id"].as_str().map(String::from))
+        .expect("expected RUN_FINISHED interrupt for browser_click");
+    assert_eq!(e.approvals().len(), 1);
+
+    // Paired device attempts AG-UI resume to approve `browser_click`: must return 403 and keep approval open.
+    let dev = token(&e, "device");
+    let resume_body = json!({
+        "threadId": "thr-browser-resume",
+        "runId": "r2",
+        "messages": [{"id": "m1", "role": "user", "content": "Clicca il pulsante"}],
+        "resume": [{"interruptId": interrupt_id, "status": "resolved", "payload": {"approved": true}}]
+    });
+    let mut r = req(
+        "POST",
+        "/agui/browser",
+        Some(LAN),
+        &[("host", "192.168.1.5:7777"), ("authorization", dev.as_str())],
+        Some(resume_body.clone()),
+    );
+    r.extensions_mut().insert(crate::security::TlsConn);
+    let res = tower::ServiceExt::oneshot(app.clone(), r).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN, "Device AG-UI resume on browser_click must return 403");
+    assert_eq!(e.approvals().len(), 1, "approval must remain open after 403");
+
+    // Owner denies via AG-UI resume to cleanly finish the run.
+    let mut owner_deny = resume_body;
+    owner_deny["resume"][0]["payload"] = json!({"approved": false});
+    let res = tower::ServiceExt::oneshot(app.clone(), req("POST", "/agui/browser", None, &[], Some(owner_deny))).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let _ = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    assert!(e.approvals().is_empty());
+}
