@@ -17,10 +17,10 @@ mod tls;
 mod tokens_api;
 
 use aiw_core::api::*;
-use aiw_core::Error;
+use aiw_core::{Error, Locale};
 use aiw_engine::{Engine, PairOutcome};
 use axum::body::Body;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -44,9 +44,42 @@ pub struct ApiError(pub Error);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let code = StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (code, Json(json!({ "error": self.0.to_string() }))).into_response()
+        let status = StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut body = Map::new();
+        body.insert("error".into(), Value::String(self.0.to_string()));
+        if let Some(code) = self.0.code() {
+            body.insert("code".into(), Value::String(code.to_string()));
+        }
+        if let Some(params) = self.0.params() {
+            if !params.is_empty() {
+                body.insert("params".into(), Value::Object(params.clone()));
+            }
+        }
+        (status, Json(Value::Object(body))).into_response()
     }
+}
+
+/// Effective locale negotiated for the current HTTP request from `Accept-Language` and `ui.language`.
+#[derive(Clone, Copy, Debug)]
+struct RequestLocale(Locale);
+
+impl FromRequestParts<AppState> for RequestLocale {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if let Some(&locale) = parts.extensions.get::<Locale>() {
+            return Ok(RequestLocale(locale));
+        }
+        let accept_lang = parts.headers.get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
+        Ok(RequestLocale(state.engine.resolve_locale(accept_lang)))
+    }
+}
+
+async fn request_locale_middleware(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
+    let accept_lang = req.headers().get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
+    let locale = st.engine.resolve_locale(accept_lang);
+    req.extensions_mut().insert(locale);
+    aiw_engine::with_request_locale(locale, next.run(req)).await
 }
 
 impl From<Error> for ApiError {
@@ -482,7 +515,8 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         None => app.fallback(|| async { unknown_route() }),
     };
     // Outermost: CORS answers preflights (which carry no credentials) before `auth` sees them.
-    app.layer(middleware::from_fn_with_state(st.clone(), auth))
+    app.layer(middleware::from_fn_with_state(st.clone(), request_locale_middleware))
+        .layer(middleware::from_fn_with_state(st.clone(), auth))
         .layer(middleware::from_fn_with_state(st, security::cors))
         .layer(middleware::from_fn(hardening_headers))
 }
@@ -642,11 +676,11 @@ async fn update_download(State(s): State<AppState>) -> ApiResult<aiw_engine::upd
 async fn update_install(State(s): State<AppState>) -> ApiResult<aiw_engine::update::UpdateStatus> {
     ok(s.engine.update_install()?)
 }
-async fn runtimes(State(s): State<AppState>) -> ApiResult<Vec<RuntimeInfo>> {
-    ok(s.engine.runtimes())
+async fn runtimes(State(s): State<AppState>, RequestLocale(locale): RequestLocale) -> ApiResult<Vec<RuntimeInfo>> {
+    ok(s.engine.runtimes_for(locale))
 }
-async fn runtimes_refresh(State(s): State<AppState>) -> ApiResult<Vec<RuntimeInfo>> {
-    ok(s.engine.refresh_runtimes().await)
+async fn runtimes_refresh(State(s): State<AppState>, RequestLocale(locale): RequestLocale) -> ApiResult<Vec<RuntimeInfo>> {
+    ok(s.engine.refresh_runtimes_for(locale).await)
 }
 #[derive(Deserialize, Default)]
 struct ModelOpt {
@@ -654,14 +688,20 @@ struct ModelOpt {
 }
 async fn runtime_action(
     State(s): State<AppState>,
+    RequestLocale(locale): RequestLocale,
     Path((id, action)): Path<(String, String)>,
     body: Option<Json<ModelOpt>>,
 ) -> ApiResult<RuntimeInfo> {
     let model = body.and_then(|b| b.0.model).filter(|m| !m.is_empty());
-    ok(s.engine.runtime_action(&id, &action, model).await?)
+    ok(s.engine.runtime_action_for(&id, &action, model, locale).await?)
 }
-async fn runtime_settings(State(s): State<AppState>, Path(id): Path<String>, Json(v): Json<Map<String, Value>>) -> ApiResult<RuntimeInfo> {
-    ok(s.engine.update_runtime_settings(&id, v)?)
+async fn runtime_settings(
+    State(s): State<AppState>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<String>,
+    Json(v): Json<Map<String, Value>>,
+) -> ApiResult<RuntimeInfo> {
+    ok(s.engine.update_runtime_settings_for(&id, v, locale)?)
 }
 async fn runtime_install_plan(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_runtimes::install::InstallPlan> {
     ok(s.engine.runtime_install_plan(&id).await?)
@@ -2066,14 +2106,22 @@ async fn mcp_oauth_signout(State(s): State<AppState>, Path(id): Path<String>) ->
     s.engine.mcp_oauth_signout(&id).await?;
     ok(json!({}))
 }
-fn oauth_page(ok: bool, text: &str) -> Response {
+fn oauth_page(ok: bool, locale: Locale, text: &str) -> Response {
     let esc = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let title = if ok { "Accesso completato" } else { "Accesso non riuscito" };
+    let title = match (ok, locale) {
+        (true, Locale::En) => "Sign-in complete",
+        (false, Locale::En) => "Sign-in failed",
+        (true, Locale::It) => "Accesso completato",
+        (false, Locale::It) => "Accesso non riuscito",
+    };
+    let lang = locale.as_str();
     let status = if ok { StatusCode::OK } else { StatusCode::BAD_REQUEST };
     (
         status,
         [("content-type", "text/html; charset=utf-8")],
-        format!("<!doctype html><meta charset=utf-8><title>{title}</title><body style=\"font-family:sans-serif;margin:3rem\"><h1>{title}</h1><p>{esc}</p></body>"),
+        format!(
+            "<!doctype html><html lang=\"{lang}\"><meta charset=utf-8><title>{title}</title><body style=\"font-family:sans-serif;margin:3rem\"><h1>{title}</h1><p>{esc}</p></body></html>"
+        ),
     )
         .into_response()
 }
@@ -2081,8 +2129,14 @@ fn oauth_page(ok: bool, text: &str) -> Response {
 /// token (a browser redirect cannot carry one) so it is strictly validated: only from this machine, and only
 /// with a `state` this engine issued a moment ago, used once.
 async fn mcp_oauth_callback(State(s): State<AppState>, req: Request) -> Response {
+    let accept_lang = req.headers().get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
+    let locale = req.extensions().get::<Locale>().copied().unwrap_or_else(|| s.engine.resolve_locale(accept_lang));
     if !is_local(&req) {
-        return oauth_page(false, "Il ritorno dall'accesso è accettato solo da questo dispositivo.");
+        let msg = match locale {
+            Locale::En => "Sign-in callback is only accepted from this device.",
+            Locale::It => "Il ritorno dall'accesso è accettato solo da questo dispositivo.",
+        };
+        return oauth_page(false, locale, msg);
     }
     let query: std::collections::HashMap<String, String> =
         reqwest::Url::parse(&format!("http://local{}", req.uri())).map(|u| u.query_pairs().into_owned().collect()).unwrap_or_default();
@@ -2096,9 +2150,13 @@ async fn mcp_oauth_callback(State(s): State<AppState>, req: Request) -> Response
         .await
     {
         Ok(name) => {
-            oauth_page(true, &format!("Hai effettuato l'accesso al server {name}. Puoi chiudere questa scheda e tornare ad AI Workspace."))
+            let msg = match locale {
+                Locale::En => format!("You have signed in to server {name}. You can close this tab and return to AI Workspace."),
+                Locale::It => format!("Hai effettuato l'accesso al server {name}. Puoi chiudere questa scheda e tornare ad AI Workspace."),
+            };
+            oauth_page(true, locale, &msg)
         }
-        Err(e) => oauth_page(false, &e.to_string()),
+        Err(e) => oauth_page(false, locale, &e.to_string()),
     }
 }
 async fn mcp_prompts(State(s): State<AppState>) -> ApiResult<Vec<McpPromptInfo>> {
@@ -2118,8 +2176,8 @@ async fn respond_mcp_elicitation(
     s.engine.respond_mcp_elicitation(&id, b)?;
     ok(json!({}))
 }
-async fn config(State(s): State<AppState>) -> ApiResult<ConfigView> {
-    ok(s.engine.config())
+async fn config(State(s): State<AppState>, RequestLocale(locale): RequestLocale) -> ApiResult<ConfigView> {
+    ok(s.engine.config_for(locale))
 }
 #[derive(Deserialize)]
 struct SetConfig {
@@ -2127,8 +2185,8 @@ struct SetConfig {
     key: String,
     value: Value,
 }
-async fn set_config(State(s): State<AppState>, Json(b): Json<SetConfig>) -> ApiResult<ConfigView> {
-    ok(s.engine.set_config(&b.layer, &b.key, b.value)?)
+async fn set_config(State(s): State<AppState>, RequestLocale(locale): RequestLocale, Json(b): Json<SetConfig>) -> ApiResult<ConfigView> {
+    ok(s.engine.set_config_for(&b.layer, &b.key, b.value, locale)?)
 }
 async fn audit(State(s): State<AppState>) -> ApiResult<Vec<AuditEntry>> {
     ok(s.engine.audit())
@@ -2136,8 +2194,22 @@ async fn audit(State(s): State<AppState>) -> ApiResult<Vec<AuditEntry>> {
 
 /// Dispatches one request through the router without a socket (used by the Tauri shell).
 pub async fn dispatch(app: Router, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    dispatch_with_locale(app, method, path, body, None).await
+}
+
+/// Like [`dispatch`], forwarding an optional `Accept-Language` header.
+pub async fn dispatch_with_locale(
+    app: Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    accept_language: Option<&str>,
+) -> (u16, Value) {
     use tower::ServiceExt;
     let mut builder = axum::http::Request::builder().method(method).uri(path);
+    if let Some(lang) = accept_language.filter(|s| !s.trim().is_empty()) {
+        builder = builder.header(axum::http::header::ACCEPT_LANGUAGE, lang);
+    }
     let body = match body {
         Some(v) if !v.is_null() => {
             builder = builder.header("content-type", "application/json");
@@ -2156,7 +2228,7 @@ pub async fn dispatch(app: Router, method: &str, path: &str, body: Option<Value>
             let v = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
             (status, v)
         }
-        Err(e) => (500, json!({"error": e.to_string()})),
+        Err(e) => match e {},
     }
 }
 

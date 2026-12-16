@@ -94,7 +94,7 @@ pub async fn handle(State(s): State<AppState>, headers: HeaderMap, Json(body): J
             "tools/call" => match tools_call(&s, &m["params"], &client).await {
                 Ok(r) => rpc_result(&id, r),
                 // Tool-level failures are results with isError, so the calling model can react.
-                Err(e @ (Error::Denied(_) | Error::Runtime(_) | Error::Unsupported(_) | Error::Invalid(_))) => {
+                Err(e @ (Error::Denied(_) | Error::Runtime(_) | Error::Unsupported(_) | Error::Invalid(_) | Error::Coded { .. })) => {
                     rpc_result(&id, json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true}))
                 }
                 Err(e @ Error::NotFound(_)) => rpc_error(&id, -32602, e.to_string()),

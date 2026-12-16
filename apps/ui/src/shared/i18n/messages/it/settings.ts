@@ -218,4 +218,8 @@ export const settingsIt = {
   "settings.privacy_proattivo_web": "Assistente proattivo: può consultare il web, in sola lettura.",
   "settings.privacy_proattivo_locale": "Assistente proattivo: non consulta il web.",
   "settings.privacy_non_blocca": "Non blocca: il download dei modelli quando lo chiedi, il browser dell'agente, i canali e i server MCP che hai collegato tu.",
+  "settings.layer_default": "default",
+  "settings.layer_global": "globale",
+  "settings.layer_device": "device",
+  "settings.layer_workspace": "workspace",
 } as const;

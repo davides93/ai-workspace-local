@@ -2,6 +2,7 @@
 //! Each layer is a flat JSON object of dotted keys stored in its own file; later layers win.
 
 use crate::api::{ConfigLayerView, ConfigView, SECRET_MASK};
+use crate::locale::Locale;
 use crate::schema::SettingsSchema;
 use crate::sealed::{is_sealed, SecretCodec, SecretRead};
 use crate::{Error, Result};
@@ -189,6 +190,102 @@ pub fn app_schema() -> SettingsSchema {
         }
     }))
     .expect("static schema")
+}
+
+/// English titles and descriptions for all 71 application settings in [`app_schema`].
+/// Organized as `(key, title, description)` so additional locale tables can be added alongside it.
+const APP_SCHEMA_EN: &[(&str, &str, Option<&str>)] = &[
+    ("ui.mode", "Interface mode", Some("Simple shows only everyday sections; Developer shows all of them")),
+    ("ui.theme", "Theme", None),
+    ("ui.language", "Language", Some("Automatic follows your device language; it also sets the language of assistants' replies in new conversations")),
+    ("app.close_to_tray", "Keep the app running when closing the window", Some("Desktop app only: the window hides and the app keeps running in the system tray; use \"Quit\" from its menu to exit completely")),
+    ("app.start_at_login", "Start the app at login", Some("Desktop app only (not in the App Store build): starts automatically in the system tray when you sign in")),
+    ("app.notifications", "Desktop notifications", Some("Desktop app only: alerts you when your confirmation is needed, when a task finishes, or when a download completes")),
+    ("agent.default", "Default agent", None),
+    ("approvals.timeout_s", "Maximum time to answer an approval request (seconds)", Some("0 = no limit. When time expires, the agent's request is rejected")),
+    ("policy.mode", "Approval mode (default)", None),
+    ("sandbox.mode", "Sandbox (default)", None),
+    ("sandbox.shell_network", "Shell network access", Some("off = shell commands have no network access (\"on\" is required to install packages or download files); on = open network. Applies on Linux and macOS: on Windows the sandbox cannot block network access. A repository can only restrict it, never open it")),
+    ("sandbox.shell_network_notice", "Show shell network notice", Some("Set to true by migration for existing installations (network stayed enabled); the UI shows it once and turns it off")),
+    ("sandbox.deny_read", "Folders and files hidden from commands", Some("Paths (~ is your home folder) that shell commands and isolated MCP servers cannot read or write, and that file tools refuse. AIW data folders are always hidden. Remove an entry if a workflow needs it (for example ~/.ssh for git over ssh). Has no effect on Windows")),
+    ("sandbox.env_allow", "Environment variables commands can inherit", Some("Shell commands do not inherit variables that look like secrets (*_TOKEN, *_KEY, *_SECRET, *PASSWORD*, AIW_*, cloud credentials). List names (or a prefix ending with *) to allow through")),
+    ("context.compact_at", "Compact context at", None),
+    ("agents.max_parallel_subagents", "Parallel subagents", None),
+    ("agents.budget.max_tokens", "Token budget per run (0 = no limit)", Some("Sum of prompt and completion tokens across all model calls, including subagents; applies if the agent has no limit of its own")),
+    ("agents.budget.max_turns", "Turn budget per run (0 = no limit)", Some("Total model calls across the run, including subagents; applies if the agent has no limit of its own")),
+    ("agents.budget.max_seconds", "Maximum time per run, in seconds (0 = no limit)", Some("Applies if the agent has no limit of its own")),
+    ("mcp.sampling.max_calls", "MCP sampling requests per run", Some("How many times in a run an MCP server with sampling enabled may request a model completion")),
+    ("mcp.sampling.max_tokens", "MCP sampling tokens per run", Some("Estimated tokens that MCP server sampling requests may use in a run; counted toward the run budget")),
+    ("routing.bandit", "Bandit router across agent candidate profiles", Some("For agents with candidate profiles, selects the profile on each run with UCB1 using thumbs feedback and passed evaluation tasks as reward")),
+    ("routing.cloud_fallback_profile", "Cloud fallback profile", Some("Inference profile (e.g. remote-openai) used as a last resort when no local model is suitable or the local runtime fails; empty = local only")),
+    ("routing.mode", "Hybrid routing mode", Some("local_only = local models only (no data leaves the device); hybrid_ask = try locally first and ask confirmation before sending a turn to the cloud; hybrid_auto = automatically assign allowed roles and escalate to the cloud fallback profile when local is not enough. A repository can only tighten it, never widen it")),
+    ("routing.cloud_roles", "Roles allowed on the cloud", Some("Which roles or escalations may use the configured cloud provider (plan, vision, long_context). A repository can only shrink this list, never add roles")),
+    ("routing.cloud_budget_tokens", "Cloud token budget per run (0 = no limit)", Some("Maximum tokens (prompt + completion) sent to the cloud in a single run; once exhausted, subsequent turns stay local. A repository can only lower it, never raise it")),
+    ("network.allow_domains", "Domains allowed for web/browser (empty = all public)", None),
+    ("server.lan", "LAN access (requires pairing)", None),
+    ("server.port", "API port", None),
+    ("server.tls", "Network encryption (TLS)", Some("When LAN access is enabled, encrypts traffic to other devices. off = plain HTTP; self_signed = certificate generated by AIW (pairing carries its fingerprint); files = your own certificate. Takes effect after restarting the service")),
+    ("server.tls.cert_file", "TLS certificate (PEM file)", Some("Only with server.tls = files: path to the certificate (and optional chain) in PEM format")),
+    ("server.tls.key_file", "TLS private key (PEM file)", Some("Only with server.tls = files: path to the private key in PEM format")),
+    ("security.secrets_at_rest", "Encrypted secrets on disk", Some("auto = secrets (tokens, keys, passwords) are encrypted with a key stored in the system keychain where available; off = stored in plaintext, and already-encrypted secrets are decrypted on next startup. Takes effect on restart. Does not protect against software running as your own user")),
+    ("privacy.allow_cloud_models", "Allow remote or cloud models", Some("When off (or with Local only active), blocks sending conversations to remote runtimes such as OpenAI-compatible servers or paired devices.")),
+    ("models.dir", "Models folder", None),
+    ("workspace.root", "Agents working folder", None),
+    ("telemetry.otlp", "OTLP endpoint (empty = disabled)", None),
+    ("update.channel", "Update channel", Some("auto follows the installed version (a beta stays on betas); stable = production; beta and alpha also receive more stable releases")),
+    ("update.auto_check", "Check for updates automatically", Some("At startup and every 6 hours, from releases of the public GitHub repository")),
+    ("update.auto_download", "Download updates automatically", Some("The installer is downloaded and verified (SHA-256) in advance; installation starts only when you confirm")),
+    ("learning.reflect", "Agent reflection", Some("When the agent proposes a lesson for approval: off = never; on_feedback = after a thumbs down; on_failure = also after a failed or budget-stopped run")),
+    ("learning.profile", "Profile for reflection and prompt optimization", Some("Inference profile that writes lessons and prompt variants; empty = the agent's own profile")),
+    ("memory.enabled", "Memory: the assistant remembers what you teach it", Some("Things you ask it to remember stay on your device and are recalled in future conversations. When off, the assistant neither uses nor saves memories")),
+    ("proactive.level", "Proactive assistant", Some("Off for now: you turn it on after trying it. With \"Suggests\", the assistant periodically checks what is new and leaves ready ideas in the Suggestions inbox; it never acts on its own, and each suggestion runs only if you approve it. With \"Suggests and reads\", it can also check the web, always read-only. A kill switch stops it immediately")),
+    ("proactive.interval_minutes", "Check every (minutes)", Some("How often the assistant checks what is new while the app is open")),
+    ("proactive.briefing_time", "Morning briefing at", Some("Time of day (HH:MM) when it prepares the briefing: reminders, open suggestions, yesterday, and watched folders")),
+    ("proactive.quiet_hours", "Quiet hours", Some("Time window (HH:MM-HH:MM, may cross midnight, e.g. 22:00-07:00) during which it neither checks nor alerts you. Empty = no quiet hours")),
+    ("proactive.daily_budget_minutes", "Maximum time per day (minutes)", Some("How much compute time per day the proactive assistant may use. Once used up, it waits until tomorrow")),
+    ("proactive.only_on_power", "Only when plugged into power", Some("Where the system reports battery state; where it does not, this choice has no effect")),
+    ("proactive.agent", "Assistant that prepares suggestions", None),
+    ("proactive.watch_folders", "Folders to watch", Some("New files in these folders are added to the items to check")),
+    ("connectors.calendar.enabled", "Calendar: the assistant can read your events", Some("Read-only: reads .ics files and calendars you choose, and the data stays on your device")),
+    ("connectors.calendar.sources", "Calendars to read", Some(".ics files, folders with .ics files, or subscription URLs (https:// or webcal://)")),
+    ("connectors.mail.enabled", "Mail: the assistant can read mail saved on this computer", Some("Read-only: never sends, deletes, or marks anything; reads only what you choose, and the data stays on your device")),
+    ("connectors.mail.sources", "Mail to read", Some("Maildir folders, .mbox or .eml files")),
+    ("connectors.mail.imap", "Mail accounts (IMAP)", Some("Read-only accounts, always over an encrypted connection: messages are never marked as read. Passwords are not stored here: enter them in the account editor and they stay in the secrets store. Gmail and Microsoft require an app password (OAuth sign-in is not supported)")),
+    ("connectors.mail.imap_days", "IMAP mail: how many days back", Some("How far back to read mail from IMAP servers")),
+    ("connectors.mail.imap_max_messages", "IMAP mail: messages per folder", Some("Maximum number of messages (most recent) read from each folder")),
+    ("search.provider", "Web search engine", Some("With \"Automatic\", uses SearXNG if you set an address, otherwise Brave if you entered a key, otherwise DuckDuckGo. Your search query is sent to the chosen engine. \"Off\" removes the search tool from agents")),
+    ("search.searxng_url", "SearXNG address", Some("A SearXNG instance, on this computer or your home network (for example http://localhost:8080). Must allow the json format")),
+    ("search.brave_api_key", "Brave Search API key", Some("Brave Search API key; stays on this device and is never shown in full")),
+    ("browser.attach_url", "Attach to an already-open Chrome", Some("Debug address of a Chrome instance you launched with --remote-debugging-port and --user-data-dir (for example http://127.0.0.1:9222). Local computer only. The agent opens its own tabs inside that Chrome without seeing yours, but acts with that profile's logins (cookies); downloads stay in Chrome. Left empty, uses its own separate browser. Takes effect on next browser launch")),
+    ("voice.language", "Voice language", Some("ISO 639-1 code (it, en…) or auto to detect it")),
+    ("voice.stt_runtime", "Transcription engine", Some("auto: whisper.cpp, then a local server that transcribes, then a paired device")),
+    ("voice.stt_model", "Whisper model", Some("Empty = the largest installed model that fits in memory")),
+    ("voice.tts_voice", "System voice for reading replies", Some("Name of a local system voice; empty = the first voice for the language")),
+    ("voice.tts.engine", "Voice engine", Some("auto: Piper if installed with a voice in the reply's language, then an OpenAI-compatible server if configured, otherwise system voices. \"System\" always uses operating system voices")),
+    ("voice.tts.voice", "Neural voice per language", Some("For each language (it, en…), the Piper or server voice; languages without a chosen voice use the first available")),
+    ("voice.tts.speed", "Voice speed", Some("1 = normal, 0.5 = half, 2 = double (neural voices only)")),
+    ("voice.tts.server_url", "Voice server (OpenAI-compatible)", Some("For example Kokoro-FastAPI on http://localhost:8880 or LocalAI: AIW calls /v1/audio/speech. The text to read aloud is sent to that server")),
+    ("voice.tts.server_model", "Voice server model", Some("Model name to request from the server (kokoro, tts-1…)")),
+];
+
+/// Application-level settings schema localized for `locale`.
+pub fn app_schema_for(locale: Locale) -> SettingsSchema {
+    let mut schema = app_schema();
+    let table: Option<&[(&str, &str, Option<&str>)]> = match locale {
+        Locale::It => None,
+        Locale::En => Some(APP_SCHEMA_EN),
+    };
+    if let Some(entries) = table {
+        for &(key, title, desc) in entries {
+            if let Some(field) = schema.properties.get_mut(key) {
+                field.title = Some(title.to_string());
+                if let Some(d) = desc {
+                    field.description = Some(d.to_string());
+                }
+            }
+        }
+    }
+    schema
 }
 
 /// Security keys that the workspace layer (repository content) may only make stricter. The
@@ -837,7 +934,21 @@ impl LayeredConfig {
     }
 
     pub fn view(&self) -> ConfigView {
+        self.view_for(Locale::It)
+    }
+
+    pub fn view_for(&self, locale: Locale) -> ConfigView {
         let defaults = self.schema.defaults();
+        let mut schema = self.schema.clone();
+        if locale != Locale::It {
+            let localized = app_schema_for(locale);
+            for (k, f) in &mut schema.properties {
+                if let Some(lf) = localized.properties.get(k) {
+                    f.title = lf.title.clone();
+                    f.description = lf.description.clone();
+                }
+            }
+        }
         ConfigView {
             layers: vec![
                 ConfigLayerView { name: "defaults".into(), path: None, values: defaults },
@@ -858,7 +969,7 @@ impl LayeredConfig {
                 },
             ],
             effective: self.masked(self.effective()),
-            schema: self.schema.clone(),
+            schema,
             ignored_workspace_keys: self.ignored_workspace_keys(),
         }
     }
@@ -1261,5 +1372,28 @@ mod tests {
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get_str("routing.mode").as_deref(), Some("hybrid_ask"));
         assert!(c.ignored_workspace_keys().contains(&"routing.mode".to_string()));
+    }
+
+    #[test]
+    fn app_schema_for_english_covers_every_setting() {
+        let it = app_schema_for(Locale::It);
+        let en = app_schema_for(Locale::En);
+        assert_eq!(it.properties.len(), 71);
+        assert_eq!(en.properties.len(), it.properties.len());
+        let en_keys: std::collections::BTreeSet<&str> = APP_SCHEMA_EN.iter().map(|(k, _, _)| *k).collect();
+        assert_eq!(en_keys.len(), APP_SCHEMA_EN.len(), "duplicate keys in APP_SCHEMA_EN");
+        for (key, it_field) in &it.properties {
+            assert!(en_keys.contains(key.as_str()), "missing English translation for setting `{key}`");
+            let en_field = &en.properties[key];
+            assert!(en_field.title.as_deref().is_some_and(|s| !s.is_empty()), "empty English title for `{key}`");
+            if key != "sandbox.mode" {
+                assert_ne!(en_field.title, it_field.title, "English title unchanged from Italian for `{key}`");
+            }
+            if it_field.description.is_some() {
+                assert!(en_field.description.as_deref().is_some_and(|s| !s.is_empty()), "missing English description for `{key}`");
+                assert_ne!(en_field.description, it_field.description, "English description unchanged from Italian for `{key}`");
+            }
+        }
+        assert_eq!(en.properties["privacy.allow_cloud_models"].title.as_deref(), Some("Allow remote or cloud models"));
     }
 }

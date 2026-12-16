@@ -114,7 +114,7 @@ export function ChatHeader({ session, agent, profile, role, routing, routingMode
             </li>
           )}
           {profile && !(simple && onOpenOptions) && (
-            <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || "nessun modello" })}>
+            <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || t("chat.nessun_modello") })}>
               {simple
                 ? <span className="ws-meta-text">{role ?? profile.name}</span>
                 : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}

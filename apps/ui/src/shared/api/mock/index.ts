@@ -20,6 +20,7 @@ import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
   folderGrants, remoteAgents, runtimes, sessionMessages, sessions, sleep, system, teams, tools, workflowRuns, workflows, MOCK_DIFF, GB, fitFor,
 } from "./fixtures";
+import { localizeMockConfigSchema, localizeMockRuntime } from "./localize";
 import { demoLesson, lessonProblem, lessons } from "./lessons";
 import * as mem from "./memories";
 import * as kb from "./kb";
@@ -203,11 +204,11 @@ export class MockTransport implements Transport {
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
   }
 
-  async runtimes() { return structuredClone(runtimes); }
+  async runtimes() { return runtimes.map(localizeMockRuntime); }
   async refreshRuntimes() {
     await sleep(700);
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "runtime.refresh", detail: "Rilevamento di tutti i runtime" });
-    return structuredClone(runtimes);
+    return runtimes.map(localizeMockRuntime);
   }
   async runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) {
     const r = runtimes.find((x) => x.id === id);
@@ -225,12 +226,12 @@ export class MockTransport implements Transport {
       r.loaded_models = [];
     }
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: `runtime.${action}`, detail: r.name });
-    return structuredClone(r);
+    return localizeMockRuntime(r);
   }
   async updateRuntimeSettings(id: string, settings: Record<string, unknown>) {
     const r = runtimes.find((x) => x.id === id)!;
     r.settings = { ...r.settings, ...settings };
-    return structuredClone(r);
+    return localizeMockRuntime(r);
   }
 
   async models() { return structuredClone(models); }
@@ -1983,7 +1984,7 @@ export class MockTransport implements Transport {
   async config() {
     // Secrets never leave as they are: the API shows the mask.
     const layers = structuredClone(configLayers).map((l) => ({ ...l, values: maskConfigSecrets(l.values ?? {}) }));
-    return { layers, effective: maskConfigSecrets(effective()), schema: configSchema };
+    return { layers, effective: maskConfigSecrets(effective()), schema: localizeMockConfigSchema(configSchema) };
   }
   async setConfig(layer: "global" | "device" | "workspace", key: string, value: unknown) {
     const l = configLayers.find((x) => x.name === layer)!;

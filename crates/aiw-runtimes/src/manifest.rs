@@ -1,10 +1,33 @@
 //! Declarative runtime manifests (ADR 0003).
 
 use crate::thinking::ThinkingControl;
+use aiw_core::locale::Locale;
 use aiw_core::schema::SettingsSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+
+/// Localized overrides for a single runtime manifest field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FieldLocale {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+}
+
+/// Localized overrides for a runtime manifest (keyed by BCP 47 subtag, e.g. `"en"`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ManifestLocale {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, FieldLocale>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeManifest {
@@ -73,6 +96,9 @@ pub struct RuntimeManifest {
     /// Relative cost tier of a remote provider (`free` | `low` | `medium` | `high`).
     #[serde(default)]
     pub cost_tier: Option<String>,
+    /// Optional per-locale overrides (`"en"`, etc.) for built-in manifests; user manifests omit it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub i18n: BTreeMap<String, ManifestLocale>,
 }
 
 /// Priority of a runtime whose manifest does not say.
@@ -249,6 +275,36 @@ impl RuntimeManifest {
     pub fn install_hint(&self, os: &str) -> Option<String> {
         self.install.get(os).or_else(|| self.install.get("any")).cloned()
     }
+
+    /// Returns a copy of this manifest with `name`, `description`, and `settings.properties`
+    /// localized for `locale` when an `i18n` entry exists. User manifests without `i18n` are
+    /// returned unchanged.
+    pub fn localized(&self, locale: Locale) -> Self {
+        let mut out = self.clone();
+        let Some(ov) = self.i18n.get(locale.as_str()) else {
+            return out;
+        };
+        if let Some(name) = &ov.name {
+            out.name = name.clone();
+        }
+        if let Some(desc) = &ov.description {
+            out.description = desc.clone();
+        }
+        for (key, field_ov) in &ov.settings {
+            if let Some(prop) = out.settings.properties.get_mut(key) {
+                if let Some(t) = &field_ov.title {
+                    prop.title = Some(t.clone());
+                }
+                if let Some(d) = &field_ov.description {
+                    prop.description = Some(d.clone());
+                }
+                if let Some(p) = &field_ov.placeholder {
+                    prop.placeholder = Some(p.clone());
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Expands placeholders in launch arguments.
@@ -404,5 +460,36 @@ mod tests {
         let peer = all.iter().find(|m| m.id == "aiw-peer").unwrap();
         assert_eq!(peer.privacy.as_deref(), Some("private_lan"));
         assert_eq!(peer.cost_tier.as_deref(), Some("free"));
+    }
+
+    #[test]
+    fn builtin_manifests_localize_to_english_and_preserve_custom_manifests() {
+        let all = builtin();
+        assert_eq!(all.len(), 34);
+        for m in &all {
+            let en = m.localized(Locale::En);
+            assert!(!en.description.is_empty(), "empty English description for {}", m.id);
+            assert_ne!(en.description, m.description, "English description unchanged from Italian for {}", m.id);
+            for (key, it_prop) in &m.settings.properties {
+                let en_prop = &en.settings.properties[key];
+                if it_prop.description.is_some() {
+                    assert_ne!(en_prop.description, it_prop.description, "English description unchanged for {}.{}", m.id, key);
+                }
+            }
+        }
+        let remote_en = all.iter().find(|m| m.id == "remote-openai").unwrap().localized(Locale::En);
+        assert_eq!(remote_en.name, "OpenAI-compatible endpoint");
+        assert_eq!(remote_en.settings.properties["api_key"].title.as_deref(), Some("API key (optional)"));
+        assert_eq!(remote_en.settings.properties["privacy_mode"].title.as_deref(), Some("Privacy mode"));
+
+        // A user manifest without an i18n block is returned verbatim.
+        let mut custom = all[0].clone();
+        custom.id = "custom-rt".into();
+        custom.name = "My Custom Runtime".into();
+        custom.description = "Custom raw description".into();
+        custom.i18n.clear();
+        let custom_en = custom.localized(Locale::En);
+        assert_eq!(custom_en.name, "My Custom Runtime");
+        assert_eq!(custom_en.description, "Custom raw description");
     }
 }

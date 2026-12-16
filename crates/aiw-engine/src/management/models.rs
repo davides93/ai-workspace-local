@@ -198,6 +198,7 @@ fn safe_error(e: &Engine, err: Error) -> Error {
         Error::Upstream(m) => Error::Upstream(clean(m)),
         Error::Other(m) => Error::Other(clean(m)),
         Error::Cancelled => Error::Cancelled,
+        Error::Coded { inner, code, params } => safe_error(e, *inner).with_code(code, params),
         // The text of these two comes from the system or a library, often in English: say it in Italian.
         Error::Io(x) => Error::Other(clean(format!("errore di lettura o scrittura sul disco ({x})"))),
         Error::Json(x) => Error::Other(clean(format!("risposta non leggibile ({x})"))),
@@ -227,6 +228,7 @@ fn explain(what: &str, err: Error) -> Error {
             Error::Upstream(with(m, "Il servizio non risponde adesso: si può riprovare più tardi o scegliere un modello dal catalogo."))
         }
         Error::Cancelled => Error::Cancelled,
+        Error::Coded { inner, code, params } => explain(what, *inner).with_code(code, params),
         Error::Io(x) => Error::Other(with(format!("errore di lettura o scrittura sul disco ({x})"), "")),
         Error::Json(x) => Error::Other(with(format!("risposta non leggibile ({x})"), "")),
     }

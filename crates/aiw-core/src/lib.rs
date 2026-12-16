@@ -17,12 +17,14 @@ pub mod error;
 pub mod events;
 pub mod folders;
 pub mod ids;
+pub mod locale;
 pub mod paths;
 pub mod schema;
 pub mod sealed;
 pub mod tlspin;
 
 pub use error::{Error, Result};
+pub use locale::Locale;
 
 /// Log directives that apply whatever `RUST_LOG` says (add them to the filter after reading it). The WebSocket library logs
 /// the frames it sends at `trace`, and the frames to the controlled browser carry what the person types in the live view
