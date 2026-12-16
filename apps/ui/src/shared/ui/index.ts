@@ -10,7 +10,7 @@ export { Tabs, TabPanel, tabId, panelId, type TabItem } from "./Tabs";
 export { Field, Input, Select, Textarea } from "./Field";
 export { Dialog, Drawer, Sheet } from "./Dialog";
 export { ModalShell, useModal } from "./modal";
-export { PageHeader, Page, Panel, Section, MasterDetail, KeyValue } from "./layout";
+export { PageHeader, Page, Panel, Section, MasterDetail, BackLink, KeyValue } from "./layout";
 export { DataTable, type Column } from "./DataTable";
 export { EmptyState, ErrorState, Skeleton, SkeletonLines, PageSkeleton, QueryState } from "./states";
 export { ToastHost } from "./Toast";
