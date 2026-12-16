@@ -2,6 +2,7 @@
 //! model orchestrating them, and the `supervisor` strategy gets its team section for the system
 //! prompt here. Members are started like sub-agents (hooks, events, audit, shared budget).
 
+use crate::hooks::CompiledHooks;
 use crate::runner::{delegate, RunHost, RunInput, RunOutcome};
 use aiw_core::api::{ChatMessage, RunState, TeamDef};
 use aiw_core::events::AgEvent;
@@ -133,9 +134,10 @@ async fn drive(input: &RunInput, team: &TeamDef, host: Arc<dyn RunHost>, outcome
     emit(host.as_ref(), input, AgEvent::StateSnapshot { snapshot: state });
     outcome.new_messages.push(message("user", input.user_input.clone()));
 
+    let hooks = CompiledHooks::new(&input.hooks);
     let result = match team.strategy.as_str() {
-        "parallel" => parallel(input, team, &host).await,
-        "pipeline" => pipeline(input, team, &host).await,
+        "parallel" => parallel(input, &hooks, team, &host).await,
+        "pipeline" => pipeline(input, &hooks, team, &host).await,
         other => Err(Error::Invalid(format!("strategia `{other}` non eseguibile senza un supervisore"))),
     };
     let mut text = match result {
@@ -198,7 +200,7 @@ fn budget_note(input: &RunInput, host: &Arc<dyn RunHost>, reason: &str) -> Strin
 
 /// All members on the same task (at most `max_parallel_subagents` at a time), then the aggregator
 /// merges the answers, or they are joined under one heading per role.
-async fn parallel(input: &RunInput, team: &TeamDef, host: &Arc<dyn RunHost>) -> Result<String> {
+async fn parallel(input: &RunInput, hooks: &CompiledHooks, team: &TeamDef, host: &Arc<dyn RunHost>) -> Result<String> {
     check_cancel(input)?;
     let task = if team.aggregator.is_some() { input.task_text() } else { format!("{}{}", input.task_text(), schema_note(team)) };
     let runs = (0..team.members.len()).map(|i| {
@@ -211,7 +213,7 @@ async fn parallel(input: &RunInput, team: &TeamDef, host: &Arc<dyn RunHost>) -> 
             if input.tool_ctx.cancel.is_cancelled() {
                 return (i, Err("annullato".into()));
             }
-            let out = delegate(input, &host, &team.members[i].agent, &task).await;
+            let out = delegate(input, hooks, &host, &team.members[i].agent, &task).await;
             (i, if out.is_error { Err(out.content) } else { Ok(out.content) })
         }
     });
@@ -243,7 +245,7 @@ async fn parallel(input: &RunInput, team: &TeamDef, host: &Arc<dyn RunHost>) -> 
         input.task_text(),
         schema_note(team)
     );
-    let out = delegate(input, host, aggregator, &prompt).await;
+    let out = delegate(input, hooks, host, aggregator, &prompt).await;
     if out.is_error {
         return Err(Error::Runtime(format!("l'aggregatore ha fallito: {}", out.content)));
     }
@@ -251,7 +253,7 @@ async fn parallel(input: &RunInput, team: &TeamDef, host: &Arc<dyn RunHost>) -> 
 }
 
 /// Members in order: each gets the original task and the output of the previous one.
-async fn pipeline(input: &RunInput, team: &TeamDef, host: &Arc<dyn RunHost>) -> Result<String> {
+async fn pipeline(input: &RunInput, hooks: &CompiledHooks, team: &TeamDef, host: &Arc<dyn RunHost>) -> Result<String> {
     let mut previous: Option<(usize, String)> = None;
     for i in 0..team.members.len() {
         check_cancel(input)?;
@@ -269,7 +271,7 @@ async fn pipeline(input: &RunInput, team: &TeamDef, host: &Arc<dyn RunHost>) -> 
         if i + 1 == team.members.len() {
             task.push_str(&schema_note(team));
         }
-        let out = delegate(input, host, &team.members[i].agent, &member_task(&task, team, i)).await;
+        let out = delegate(input, hooks, host, &team.members[i].agent, &member_task(&task, team, i)).await;
         check_cancel(input)?;
         if out.is_error {
             return Err(Error::Runtime(format!("il passo {} ({}) ha fallito: {}", i + 1, label(team, i), out.content)));

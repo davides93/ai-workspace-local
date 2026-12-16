@@ -101,7 +101,7 @@ fn visit_by_name(v: &mut Value, f: &mut dyn FnMut(&mut String)) {
 
 /// Does this address carry credentials (a password in the user part, a key or token in the query)?
 fn has_credentials(s: &str) -> bool {
-    s.contains("://") && crate::backup::scrub_url(s) != s
+    s.contains("://") && crate::secrets::scrub_url(s) != s
 }
 
 #[cfg(test)]
