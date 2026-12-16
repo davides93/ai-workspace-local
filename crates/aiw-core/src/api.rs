@@ -1226,6 +1226,27 @@ pub struct ChatMessage {
     pub created_at: String,
 }
 
+/// Summary of one saved or active turn version for a message anchor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnVersionSummary {
+    /// Snapshot identifier in `turn_versions`, or `"current"` when the live tail has not yet been archived.
+    pub id: String,
+    /// 1-based version number for display (`1`, `2`, ...).
+    pub index: usize,
+    pub created_at: String,
+    pub active: bool,
+}
+
+/// Version history for a turn anchored at a persisted user message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnVersionsResponse {
+    pub anchor_message_id: String,
+    /// 1-based index of the currently active version.
+    pub active_index: usize,
+    pub total: usize,
+    pub versions: Vec<TurnVersionSummary>,
+}
+
 /// Most attachments one message can carry.
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 8;
 /// Largest single attachment, in bytes.

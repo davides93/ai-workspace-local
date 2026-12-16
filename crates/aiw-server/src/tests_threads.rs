@@ -165,3 +165,229 @@ async fn background_topic_and_dismiss_suggestion_never_move_messages() {
     assert!(dismissed["topic_suggestion"].is_null());
     assert_eq!(e.messages(&ses.id).unwrap().len(), msg_count_before);
 }
+
+async fn wait_idle(e: &aiw_engine::Engine, session_id: &str) {
+    for _ in 0..80 {
+        if e.active_run(session_id).is_none() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test]
+async fn edit_regenerate_retry_and_version_switching_via_rest() {
+    let (app, e, _d, _w) = app().await;
+    let ses = e.create_session("operator", Some("Versioning test".into())).unwrap();
+
+    // Seed turn 1 (with attachment + feedback) and turn 2 directly so we have deterministic messages.
+    let u1 = aiw_core::api::ChatMessage {
+        id: "msg_u1".into(),
+        role: "user".into(),
+        content: "Prima domanda".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: Some(vec![aiw_core::api::Attachment {
+            id: "att_1".into(),
+            name: "nota.txt".into(),
+            mime: "text/plain".into(),
+            size: 12,
+            kind: aiw_core::api::AttachmentKind::Text,
+        }]),
+        created_at: "2026-11-12T10:00:00Z".into(),
+    };
+    let a1 = aiw_core::api::ChatMessage {
+        id: "msg_a1".into(),
+        role: "assistant".into(),
+        content: "Prima risposta v1".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: "2026-11-12T10:00:05Z".into(),
+    };
+    let u2 = aiw_core::api::ChatMessage {
+        id: "msg_u2".into(),
+        role: "user".into(),
+        content: "Seconda domanda originale".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: "2026-11-12T10:01:00Z".into(),
+    };
+    let a2 = aiw_core::api::ChatMessage {
+        id: "msg_a2".into(),
+        role: "assistant".into(),
+        content: "Seconda risposta v1".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: "2026-11-12T10:01:05Z".into(),
+    };
+    e.append_test_messages(&ses.id, &[u1, a1, u2, a2]);
+    // Rate turn 1 assistant reply and verify it stays intact when turn 2 is edited.
+    e.set_feedback(&ses.id, "msg_a1", 1, Some("Ottima".into())).unwrap();
+    // Add a compaction checkpoint covering seq 3 (msg_u2): editing msg_u2 must invalidate it.
+    e.upsert_test_compaction_checkpoint(&ses.id, 3, "Stale summary covering u2");
+    assert!(e.has_compaction_checkpoint(&ses.id));
+
+    // 1) Edit u2 in place: archives v1 tail, updates u2 content, truncates a2, starts a new run.
+    let (st, edited) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/messages/msg_u2/edit", ses.id),
+        Some(json!({"content": "Seconda domanda modificata"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{edited}");
+    assert!(edited["run_id"].is_string());
+    assert!(!e.has_compaction_checkpoint(&ses.id), "stale compaction checkpoint must be invalidated on edit");
+    wait_idle(&e, &ses.id).await;
+
+    let msgs = e.messages(&ses.id).unwrap();
+    assert_eq!(msgs[0].id, "msg_u1");
+    assert_eq!(msgs[0].attachments.as_ref().map(|a| a.len()), Some(1), "earlier user attachment preserved");
+    assert_eq!(msgs[1].id, "msg_a1");
+    assert_eq!(msgs[2].id, "msg_u2");
+    assert_eq!(msgs[2].content, "Seconda domanda modificata");
+    // No duplicate u2 user bubble.
+    assert_eq!(msgs.iter().filter(|m| m.role == "user").count(), 2);
+    // Earlier feedback on a1 is preserved.
+    let fb = e.session_feedback(&ses.id).unwrap();
+    assert_eq!(fb.len(), 1);
+    assert_eq!(fb[0].message_id, "msg_a1");
+
+    // 2) Versions for msg_u2 now has 2 versions (v1 archived + current v2).
+    let (st, vers) = dispatch(app.clone(), "GET", &format!("/api/sessions/{}/messages/msg_u2/versions", ses.id), None).await;
+    assert_eq!(st, 200, "{vers}");
+    assert_eq!(vers["total"].as_u64(), Some(2));
+    assert_eq!(vers["active_index"].as_u64(), Some(2));
+    let v1_id = vers["versions"][0]["id"].as_str().unwrap().to_string();
+
+    // 3) Activate v1: restores "Seconda domanda originale" and "Seconda risposta v1".
+    let (st, activated) =
+        dispatch(app.clone(), "POST", &format!("/api/sessions/{}/messages/msg_u2/versions/{v1_id}/activate", ses.id), None).await;
+    assert_eq!(st, 200, "{activated}");
+    assert_eq!(activated["active_index"].as_u64(), Some(1));
+    assert_eq!(activated["total"].as_u64(), Some(2));
+    let v2_id = activated["versions"][1]["id"].as_str().unwrap().to_string();
+
+    let restored = e.messages(&ses.id).unwrap();
+    assert_eq!(restored[2].content, "Seconda domanda originale");
+    assert_eq!(restored[3].id, "msg_a2");
+    assert_eq!(restored[3].content, "Seconda risposta v1");
+
+    // 4) Toggle back to v2.
+    let (st, back_to_v2) =
+        dispatch(app.clone(), "POST", &format!("/api/sessions/{}/messages/msg_u2/versions/{v2_id}/activate", ses.id), None).await;
+    assert_eq!(st, 200, "{back_to_v2}");
+    assert_eq!(back_to_v2["active_index"].as_u64(), Some(2));
+    assert_eq!(e.messages(&ses.id).unwrap()[2].content, "Seconda domanda modificata");
+
+    // 5) Restore v1 and test regenerate on msg_a2.
+    let (st, _) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/messages/msg_u2/versions/{v1_id}/activate", ses.id), None).await;
+    assert_eq!(st, 200);
+    let (st, regen) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/messages/msg_a2/regenerate", ses.id), Some(json!({}))).await;
+    assert_eq!(st, 200, "{regen}");
+    assert!(regen["run_id"].is_string());
+    wait_idle(&e, &ses.id).await;
+    let after_regen = e.messages(&ses.id).unwrap();
+    assert_eq!(after_regen.iter().filter(|m| m.role == "user").count(), 2, "regenerate must not duplicate user prompt");
+
+    // 6) Retry run removes trailing aiw.run_error and partial output, then re-runs last user prompt in place.
+    let partial = aiw_core::api::ChatMessage {
+        id: "msg_partial".into(),
+        role: "assistant".into(),
+        content: "Risposta incompleta...".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: "2026-11-12T10:02:00Z".into(),
+    };
+    let err_row = aiw_core::api::ChatMessage {
+        id: "msg_err".into(),
+        role: "system".into(),
+        content: "Errore del runtime: timeout".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: Some(aiw_core::api::RUN_ERROR_MESSAGE.into()),
+        attachments: None,
+        created_at: "2026-11-12T10:02:01Z".into(),
+    };
+    e.append_test_messages(&ses.id, &[partial, err_row]);
+
+    let (st, retried) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/runs/retry", ses.id), Some(json!({}))).await;
+    assert_eq!(st, 200, "{retried}");
+    assert!(retried["run_id"].is_string());
+    wait_idle(&e, &ses.id).await;
+
+    let after_retry = e.messages(&ses.id).unwrap();
+    assert!(!after_retry.iter().any(|m| m.id == "msg_partial"), "partial output cleared on retry");
+    assert!(!after_retry.iter().any(|m| m.id == "msg_err"), "trailing run_error cleared on retry");
+    assert_eq!(after_retry.iter().filter(|m| m.role == "user").count(), 2, "retry must not duplicate user prompt");
+}
+
+#[tokio::test]
+async fn edit_regenerate_retry_and_activate_return_409_during_active_run() {
+    let (app, e, _d, _w) = app().await;
+    let ses = e.create_session("operator", Some("Conflict test".into())).unwrap();
+    let u1 = aiw_core::api::ChatMessage {
+        id: "msg_cu1".into(),
+        role: "user".into(),
+        content: "Prompt iniziale".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: "2026-11-12T10:00:00Z".into(),
+    };
+    let a1 = aiw_core::api::ChatMessage {
+        id: "msg_ca1".into(),
+        role: "assistant".into(),
+        content: "Risposta iniziale".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: "2026-11-12T10:00:05Z".into(),
+    };
+    e.append_test_messages(&ses.id, &[u1, a1]);
+    let before = e.messages(&ses.id).unwrap();
+
+    // Register a synthetic active run on this session.
+    let active_rid = e.insert_test_active_run(&ses.id);
+
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/messages/msg_cu1/edit", ses.id),
+        Some(json!({"content": "Modificato durante run"})),
+    )
+    .await;
+    assert_eq!(st, 409);
+
+    let (st, _) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/messages/msg_ca1/regenerate", ses.id), Some(json!({}))).await;
+    assert_eq!(st, 409);
+
+    let (st, _) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/runs/retry", ses.id), Some(json!({}))).await;
+    assert_eq!(st, 409);
+
+    let (st, _) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/messages/msg_cu1/versions/ver_x/activate", ses.id), None).await;
+    assert_eq!(st, 409);
+
+    // Stored messages must be completely untouched.
+    assert_eq!(e.messages(&ses.id).unwrap(), before);
+    let _ = e.cancel_run(&active_rid);
+}

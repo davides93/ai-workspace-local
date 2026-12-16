@@ -105,6 +105,10 @@
 .ws-msg-tools-user { left: auto; right: 0; }
 .ws-user:hover .ws-msg-tools-user, .ws-user:focus-within .ws-msg-tools-user { opacity: 1; pointer-events: auto; }
 .ws-bubble-user { max-width: min(92%, 640px); padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft); color: var(--accent-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws-edit-card { width: min(100%, 560px); padding: 10px; border: 1.5px solid var(--accent); border-radius: var(--r-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: var(--space-2); box-sizing: border-box; }
+.ws-edit-input { width: 100%; box-sizing: border-box; resize: vertical; min-height: 52px; max-height: 220px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--r-md); background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: var(--fs-md); line-height: 1.5; }
+.ws-edit-input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+.ws-edit-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .ws-bubble { min-width: 0; max-width: 100%; padding: 2px 0; }
 /*
  * Long conversations. The text of a reply that is far from the end when the conversation opens (`data-cold`, set by ConversationLog: more
@@ -121,8 +125,14 @@
 }
 /* The copy button floats in the gap under a reply: it takes no room of its own. */
 .ws-assistant { position: relative; }
-.ws-msg-tools { position: absolute; left: -4px; top: 100%; margin-top: -4px; display: flex; height: 22px; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
+.ws-msg-tools { position: absolute; left: -4px; top: 100%; margin-top: -4px; display: flex; align-items: center; gap: 2px; height: 24px; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
 .ws-msg-tools .icon-btn { width: 26px; height: 22px; }
+.ws-regen-btn.has-versions { background: var(--accent-soft); color: var(--accent-ink); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.ws-version-switcher { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 4px; margin-inline: 2px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--fg-muted); font-size: var(--fs-xs); font-weight: 500; }
+.ws-ver-btn { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ws-ver-btn:hover:not(:disabled) { background: var(--surface); color: var(--fg); }
+.ws-ver-btn:disabled { opacity: 0.35; cursor: default; }
+.ws-ver-count { padding-inline: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ws-assistant:hover .ws-msg-tools, .ws-assistant:focus-within .ws-msg-tools { opacity: 1; pointer-events: auto; }
 @media (pointer: coarse) { .ws-msg-tools { opacity: 1; pointer-events: auto; } }
 /* A rated reply keeps its choice visible; with the note open the row joins the flow, above the note. */
@@ -199,15 +209,21 @@
 
 /* How a run ended */
 .ws-modelchip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--fg-muted); font-size: var(--fs-xs); }
-.ws-note { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-sm); }
-.ws-note > svg { flex: none; margin-top: 2px; color: var(--fg-muted); }
-.ws-note-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ws-note { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-sm); }
+.ws-note > svg { flex: none; align-self: flex-start; margin-top: 2px; color: var(--fg-muted); }
+.ws-note-body { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ws-note-msg { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-muted); overflow-wrap: anywhere; }
 .ws-note-hint { color: var(--fg-muted); }
-.ws-note-link { display: inline-flex; align-items: center; gap: 2px; margin-top: 2px; font-weight: 500; }
+.ws-note-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-left: auto; flex: none; max-width: 100%; }
+.ws-note-retry { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--fg); font: inherit; font-size: var(--fs-xs); font-weight: 500; cursor: pointer; transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.ws-note-retry:hover:not(:disabled) { background: var(--surface); border-color: var(--accent); }
+.ws-note-retry:disabled { opacity: 0.5; cursor: default; }
+.ws-note-crit .ws-note-retry { color: var(--crit); border-color: color-mix(in srgb, var(--crit) 45%, transparent); }
+.ws-note-crit .ws-note-retry:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 10%, var(--bg)); border-color: var(--crit); }
+.ws-note-link { display: inline-flex; align-items: center; gap: 2px; font-weight: 500; font-size: var(--fs-xs); }
 .ws-lesson { margin: 0 var(--space-4) var(--space-2); }
 /* In the simple interface a note's link is a button: ask the assistant, or show every section. */
-button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
+button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; font-size: var(--fs-xs); font-weight: 500; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
 .ws-note-actions { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .ws-note-warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 .ws-note-warn > svg { color: var(--warn); }
