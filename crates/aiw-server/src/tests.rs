@@ -205,6 +205,32 @@ async fn anthropic_messages_gateway() {
 }
 
 #[tokio::test]
+async fn gateway_endpoints_block_remote_models_when_cloud_egress_disabled() {
+    let (app, e, _d, _w) = app().await;
+    e.register_native_runtime("remote-openai", Arc::new(aiw_runtimes::ScriptedBackend::new(vec![])));
+    e.save_profile(aiw_core::api::InferenceProfile {
+        id: "cloud-remote".into(),
+        name: "Cloud Remote".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        params: Default::default(),
+    })
+    .unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+
+    for (path, body) in [
+        ("/v1/chat/completions", json!({"model": "cloud-remote", "messages": [{"role": "user", "content": "hi"}]})),
+        ("/v1/chat/completions", json!({"model": "remote-openai/gpt-4o", "messages": [{"role": "user", "content": "hi"}]})),
+        ("/v1/messages", json!({"model": "cloud-remote", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]})),
+        ("/v1/messages", json!({"model": "remote-openai/gpt-4o", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]})),
+    ] {
+        let (st, out) = dispatch(app.clone(), "POST", path, Some(body)).await;
+        assert_eq!(st, 403, "{path} should return 403 Forbidden when cloud egress is blocked, got {st}: {out}");
+    }
+}
+
+#[tokio::test]
 async fn mcp_server_works_with_our_mcp_client() {
     let (app, _e, _d, ws) = app().await;
     std::fs::write(ws.path().join("hello.txt"), "ciao").unwrap();

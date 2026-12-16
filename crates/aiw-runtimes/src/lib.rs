@@ -26,7 +26,7 @@ pub use manifest::RuntimeManifest;
 pub use ollama::OllamaBackend;
 pub use openai::OpenAiBackend;
 pub use privacy::{EmbedPolicy, ImagePolicy, PrivacyConfig, PrivacyMaskingBackend, PrivacyMode, SecretsProvider};
-pub use registry::{ModelResolver, RuntimeRegistry};
+pub use registry::{EgressGuard, ModelResolver, RuntimeRegistry};
 pub use scripted::ScriptedBackend;
 pub use types::*;
 

@@ -2,13 +2,14 @@ import { useState } from "react";
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import {
+  effectiveRoutingCeiling,
+  effectiveRoutingMode,
+  isCloudModelsBlocked,
   isRemoteOpenAiConfigured,
   isRoutingModeBlocked,
-  parseRoutingMode,
   ROUTING_MODES,
   routingModeHint,
   routingModeLabel,
-  workspaceRoutingCeiling,
 } from "../../shared/lib/routing";
 import type { RoutingMode } from "../../shared/api/types";
 import { Icon, Segmented, Sheet } from "../../shared/ui";
@@ -30,7 +31,7 @@ import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
 import { useSystem } from "../../shared/query/system";
 import { ContainerSetup } from "../../features/containers/ContainerSetup";
 
-import { t } from "../../shared/i18n";
+import { t, tNode } from "../../shared/i18n";
 /**
  * "Altro" sheet of the phone tab bar: every section, the current device, theme and the kill switch.
  * In the simple interface it is the menu of the chat (title «Menu», no grid of sections: there is one place to be):
@@ -43,15 +44,17 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
   const [collab, setCollab] = useState(false);
   const [containers, setContainers] = useState(false);
   const [watch, setWatch] = useState(false);
+  const [privacy, setPrivacy] = useState(false);
   // Talking to another computer (the phone paired with the desktop): it may ask to look at the agent's browser.
   const remote = useSystem().data?.mode === "daemon";
   const simple = mode === "simple";
   const cfg = useConfig();
   const setConfig = useSetConfig();
   const runtimes = useRuntimes();
-  const routingMode = parseRoutingMode(cfg.data?.effective["routing.mode"]);
-  const routingCeiling = workspaceRoutingCeiling(cfg.data);
-  const routingRestricted = routingCeiling !== null && routingCeiling !== "hybrid_auto";
+  const cloudBlocked = isCloudModelsBlocked(cfg.data);
+  const routingMode = effectiveRoutingMode(cfg.data);
+  const routingCeiling = effectiveRoutingCeiling(cfg.data);
+  const routingRestricted = !cloudBlocked && routingCeiling !== null && routingCeiling !== "hybrid_auto";
   const remoteConfigured = isRemoteOpenAiConfigured(runtimes.data);
   const setRoutingMode = (next: RoutingMode) => {
     if (isRoutingModeBlocked(next, routingCeiling) || next === routingMode) return;
@@ -122,13 +125,31 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
             }))}
           />
           <span className="muted text-sm">{routingModeHint(routingMode)}</span>
+          {cloudBlocked && (
+            <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-privacy-notice">
+              <Icon name="lock" size={15} />
+              <span>
+                {tNode("shell.routing_privacy_locked", {
+                  link: simple ? (
+                    <button type="button" className="ws-note-link" onClick={() => setPrivacy(true)}>
+                      {t("settings.privacy_e_controllo")}
+                    </button>
+                  ) : (
+                    <Link to="/settings" className="ws-note-link" onClick={onClose}>
+                      {t("settings.privacy_e_controllo")}
+                    </Link>
+                  ),
+                })}
+              </span>
+            </div>
+          )}
           {routingRestricted && (
             <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
               <Icon name="lock" size={15} />
               <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(routingCeiling) })}</span>
             </div>
           )}
-          {runtimes.data && !remoteConfigured && (
+          {!cloudBlocked && runtimes.data && !remoteConfigured && (
             <div className="ws-note" role="status" data-testid="more-routing-remote-notice">
               <Icon name="cloud" size={15} />
               <span>{t("shell.routing_remote_unconfigured")}</span>
@@ -167,6 +188,11 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
     {watch && <PhoneBrowserView onClose={() => setWatch(false)} />}
     {collab && <CollaboratorsSheet onClose={() => setCollab(false)} />}
     {containers && <ContainerSetup onClose={() => setContainers(false)} />}
+    {privacy && (
+      <Sheet title={t("settings.privacy_e_controllo")} onClose={() => setPrivacy(false)}>
+        <PrivacyPanel />
+      </Sheet>
+    )}
     </>
   );
 }

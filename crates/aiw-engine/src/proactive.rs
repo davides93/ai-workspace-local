@@ -1018,17 +1018,19 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
 
     /// The model that answers the filter question: the smallest suitable one on this device, else the model of a paired
     /// device that is online (named in the second value). `Err(reason)`, in Italian, when there is neither.
-    async fn proactive_filter_model(&self) -> std::result::Result<(InferenceProfile, Option<String>), String> {
+    pub(crate) async fn proactive_filter_model(&self) -> std::result::Result<(InferenceProfile, Option<String>), String> {
         let local = match self.proactive_filter_profile().await {
             Ok(p) => return Ok((p, None)),
             Err(e) => e,
         };
-        if let Some(peer) = self.peer_planner() {
-            let mut profile = defaults::profile(format!("peer:{}", peer.name), "aiw-peer", &peer.model, 8192, false);
-            profile.id = format!("role:{}", peer.model);
-            profile.params.max_tokens = Some(120);
-            profile.params.temperature = Some(0.0);
-            return Ok((profile, Some(peer.name)));
+        if self.routing_mode().allows_remote() && self.allow_cloud_models() {
+            if let Some(peer) = self.peer_planner() {
+                let mut profile = defaults::profile(format!("peer:{}", peer.name), "aiw-peer", &peer.model, 8192, false);
+                profile.id = format!("role:{}", peer.model);
+                profile.params.max_tokens = Some(120);
+                profile.params.temperature = Some(0.0);
+                return Ok((profile, Some(peer.name)));
+            }
         }
         tracing::info!("controllo proattivo senza modello: {local}");
         Err("Su questo dispositivo non c'è un modello pronto e nessun dispositivo accoppiato risponde: salto il filtro.".into())
@@ -1044,9 +1046,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
             p
         };
         let backend = self
-            .0
-            .runtimes
-            .backend_for(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
+            .open_backend(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),

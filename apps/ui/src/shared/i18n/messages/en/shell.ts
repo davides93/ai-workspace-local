@@ -85,5 +85,6 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.routing_hint_hybrid_ask": "Try local first and ask your confirmation before sending to a cloud model.",
   "shell.routing_hint_hybrid_auto": "Try local first and escalate automatically to the configured cloud model when needed.",
   "shell.routing_workspace_restricted": "The effective mode restricts routing to “{mode}”: looser options are disabled.",
+  "shell.routing_privacy_locked": "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
   "shell.routing_remote_unconfigured": "No cloud endpoint (remote-openai) is configured: cloud escalation is unavailable until you configure one.",
 } as const;

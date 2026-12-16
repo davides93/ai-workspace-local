@@ -1489,7 +1489,7 @@ impl crate::Engine {
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers).await
+                        engine.open_backend(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers).await
                     })
                 },
             )

@@ -15,10 +15,21 @@ export function routingRank(mode: RoutingMode): number {
   return ROUTING_MODES.indexOf(mode);
 }
 
+/** Whether `privacy.allow_cloud_models` is explicitly `false` (Solo locale / Local only privacy mode). */
+export function isCloudModelsBlocked(config: ConfigView | undefined): boolean {
+  return config?.effective["privacy.allow_cloud_models"] === false;
+}
+
 /** Strictest `routing.mode` set by the workspace config layer, if any (`WORKSPACE_TIGHTEN_ONLY`). */
 export function workspaceRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
   const ws = config?.layers.find((l) => l.name === "workspace")?.values["routing.mode"];
   return isRoutingMode(ws) ? ws : null;
+}
+
+/** Effective ceiling for global/shell routing controls: `local_only` when `privacy.allow_cloud_models` is false, else workspace ceiling. */
+export function effectiveRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
+  if (isCloudModelsBlocked(config)) return "local_only";
+  return workspaceRoutingCeiling(config);
 }
 
 /** Whether `mode` is forbidden by the workspace config ceiling (looser than the workspace allows). */
@@ -30,9 +41,11 @@ export function isRoutingModeBlocked(mode: RoutingMode, ceiling: RoutingMode | n
  * Ceiling for the per-chat routing control. A chat can only tighten the effective mode.
  * A workspace value looser than that effective mode does not raise the ceiling: the raw
  * workspace key is not a permission to go wider than what the engine will actually allow.
+ * `privacy.allow_cloud_models === false` clamps the ceiling to `local_only`.
  * `null` means every mode is allowed (`hybrid_auto`).
  */
 export function chatRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
+  if (isCloudModelsBlocked(config)) return "local_only";
   const effective = parseRoutingMode(config?.effective["routing.mode"]);
   const ws = workspaceRoutingCeiling(config);
   const cap = ws !== null && routingRank(ws) < routingRank(effective) ? ws : effective;
@@ -40,8 +53,9 @@ export function chatRoutingCeiling(config: ConfigView | undefined): RoutingMode 
 }
 
 /** Effective routing mode for a conversation. A per-chat override can only tighten the effective
- * mode (global, then workspace): it never loosens `local_only`. */
+ * mode (global, then workspace): it never loosens `local_only` or `privacy.allow_cloud_models === false`. */
 export function effectiveRoutingMode(config: ConfigView | undefined, sessionOverride?: RoutingMode): RoutingMode {
+  if (isCloudModelsBlocked(config)) return "local_only";
   const base = parseRoutingMode(config?.effective["routing.mode"]);
   const chosen = sessionOverride ?? base;
   return routingRank(chosen) > routingRank(base) ? base : chosen;

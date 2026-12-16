@@ -1800,3 +1800,134 @@ async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
     let err = e.resolve_runtime(remote).unwrap_err();
     assert!(matches!(err, Error::Denied(_)), "{err}");
 }
+
+#[tokio::test]
+async fn centralized_egress_guard_blocks_gateway_proactive_and_workflow_paths() {
+    use aiw_workflow::WorkflowHost;
+
+    struct HangingBackend;
+    #[async_trait::async_trait]
+    impl ChatBackend for HangingBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(&self, _req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
+            use futures::StreamExt;
+            Ok(futures::stream::once(async move {
+                cancel.cancelled().await;
+                Err(Error::Cancelled)
+            })
+            .boxed())
+        }
+    }
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("aiw-peer", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("llama-embedded", Arc::new(HangingBackend));
+
+    let remote_prof = InferenceProfile {
+        id: "cloud-gw".into(),
+        name: "Cloud GW".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        params: InferenceParams::default(),
+    };
+    let local_prof = InferenceProfile {
+        id: "local-gw".into(),
+        name: "Local GW".into(),
+        description: None,
+        runtime_id: "llama-embedded".into(),
+        model: "local-m".into(),
+        params: InferenceParams::default(),
+    };
+    e.save_profile(remote_prof.clone()).unwrap();
+    e.save_profile(local_prof).unwrap();
+    // Point `default` at the remote profile to verify fallback_profile skips it when blocked.
+    let mut default_remote = remote_prof.clone();
+    default_remote.id = "default".into();
+    e.save_profile(default_remote).unwrap();
+
+    // 1. With privacy.allow_cloud_models = false:
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+
+    // Gateway by remote profile id -> Error::Denied
+    let err = e.gateway_backend("cloud-gw").await.err().expect("remote profile must be blocked");
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+
+    // Gateway by `remote-openai/...` -> Error::Denied
+    let err = e.gateway_backend("remote-openai/gpt-4o").await.err().expect("remote-openai/... must be blocked");
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+
+    // Gateway fallback skips remote `default` and picks `local-gw`
+    let (_, fallback_model) = e.gateway_backend("unknown-model").await.expect("fallback must pick local profile");
+    assert_eq!(fallback_model, "local-m");
+
+    // Proactive ask_once -> Error::Denied
+    let err = e
+        .ask_once(&remote_prof, vec![aiw_runtimes::Msg::user("ping")], &CancellationToken::new())
+        .await
+        .expect_err("ask_once must block remote profile");
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+
+    // WorkflowHost::complete with remote profile -> Error::Denied
+    let wf_cancel = CancellationToken::new();
+    let host = crate::host::EngineHost::new(e.clone(), None, None).with_cancel(wf_cancel.clone());
+    let err = host.complete("run-1", "cloud-gw", "hello").await.expect_err("workflow complete must block remote");
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+
+    // WorkflowHost::complete with local profile cancels immediately when self.cancel fires (Kill Switch)
+    let cancel_trigger = wf_cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        cancel_trigger.cancel();
+    });
+    let res = tokio::time::timeout(Duration::from_secs(2), host.complete("run-2", "local-gw", "hello"))
+        .await
+        .expect("workflow complete must stop promptly on cancel");
+    assert!(matches!(res, Err(Error::Cancelled)), "{res:?}");
+
+    // 2. proactive_filter_model skips aiw-peer when allow_cloud_models = false or routing.mode = local_only.
+    let (e2, _d2, _w2) = engine_on(cpu_only()).await;
+    e2.0.store
+        .put_doc(
+            "peer",
+            "peer-1",
+            &aiw_core::api::PeerDevice {
+                id: "peer-1".into(),
+                name: "PeerBox".into(),
+                os: "linux".into(),
+                address: "http://192.0.2.1:7777".into(),
+                status: "online".into(),
+                shared_runtimes: vec!["qwen3-8b".into()],
+                hardware: Some(aiw_core::api::PeerHardware {
+                    arch: "x86_64".into(),
+                    tier: "xl".into(),
+                    memory_mb: 65536,
+                    vram_mb: 24576,
+                    accelerators: vec![],
+                    unified_memory: false,
+                }),
+            },
+        )
+        .unwrap();
+    let mut peer_settings = serde_json::Map::new();
+    peer_settings.insert("base_url".into(), json!("http://192.0.2.1:7777/v1"));
+    peer_settings.insert("api_key".into(), json!("x"));
+    e2.update_runtime_settings("aiw-peer", peer_settings).unwrap();
+    // allow_cloud_models = false, routing.mode = hybrid_auto -> skipped
+    e2.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e2.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    assert!(e2.proactive_filter_model().await.is_err());
+    // allow_cloud_models = true, routing.mode = local_only -> skipped
+    e2.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    e2.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    assert!(e2.proactive_filter_model().await.is_err());
+    // allow_cloud_models = true, routing.mode = hybrid_auto -> allowed
+    e2.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let (picked, peer_name) = e2.proactive_filter_model().await.expect("peer should be allowed when hybrid + cloud enabled");
+    assert_eq!(picked.runtime_id, "aiw-peer");
+    assert_eq!(peer_name.as_deref(), Some("PeerBox"));
+}

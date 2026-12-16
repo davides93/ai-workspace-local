@@ -26,7 +26,7 @@ import { RememberCard } from "../learning/components/RememberCard";
 import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useTeams } from "../teams/api";
 import { teamAsAgent, teamIdOf } from "../teams/model/teams";
-import { chatRoutingCeiling, effectiveRoutingMode, parseRoutingMode } from "../../shared/lib/routing";
+import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
 import { useConfig } from "../settings/api";
 import { isLocalOnly } from "../settings/model/privacy";
 import { useRuntimes } from "../runtimes/api";
@@ -428,7 +428,8 @@ export function ChatView() {
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
   const routing: "local" | "cloud" | undefined = profile ? (activeRuntime?.kind === "remote" ? "cloud" : "local") : undefined;
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
-  const workspaceRoutingDefault = parseRoutingMode(config.data?.effective["routing.mode"]);
+  const cloudBlocked = isCloudModelsBlocked(config.data);
+  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
   const routingCeiling = chatRoutingCeiling(config.data);
   const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
   const inspector = !simple ? (
@@ -449,7 +450,7 @@ export function ChatView() {
         <ChatHeader
           session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
           routing={routing}
-          routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
+          routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined, locked: cloudBlocked }}
           running={conv.running} simple={simple}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
@@ -566,6 +567,7 @@ export function ChatView() {
             override: active?.routing_mode,
             workspaceDefault: workspaceRoutingDefault,
             ceiling: routingCeiling,
+            privacyLocked: cloudBlocked,
             onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
           }}
           onDeleted={onDeleted} onClose={() => setShowOptions(false)}

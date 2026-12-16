@@ -83,5 +83,6 @@ export const shellIt = {
   "shell.routing_hint_hybrid_ask": "Prova prima in locale e chiede la tua conferma prima di inviare al cloud.",
   "shell.routing_hint_hybrid_auto": "Prova prima in locale e scala automaticamente al cloud quando il locale non basta.",
   "shell.routing_workspace_restricted": "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
+  "shell.routing_privacy_locked": "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
   "shell.routing_remote_unconfigured": "Nessun endpoint cloud (remote-openai) è configurato: l'escalation verso il cloud non è disponibile finché non lo imposti.",
 } as const;
