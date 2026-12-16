@@ -462,6 +462,10 @@ impl Engine {
             .0
             .runtimes
             .set_secrets_provider(Arc::new(move || weak_engine.upgrade().map(|inner| Engine(inner).known_secrets()).unwrap_or_default()));
+        let weak_engine_privacy = Arc::downgrade(&engine.0);
+        engine.0.runtimes.set_privacy_defaults_provider(Arc::new(move || {
+            weak_engine_privacy.upgrade().map(|inner| Engine(inner).privacy_defaults()).unwrap_or_default()
+        }));
         if !opts.offline {
             engine.0.runtimes.refresh().await;
         }

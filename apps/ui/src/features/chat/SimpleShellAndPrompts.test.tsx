@@ -25,7 +25,7 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
 
     // Clicking the composer footer privacy button opens MoreSheet with the unified Privacy and cloud card.
-    const privacyBtn = await screen.findByRole("button", { name: "Offline rigorosa: spenta" });
+    const privacyBtn = await screen.findByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
     await user.click(privacyBtn);
     const more = await screen.findByRole("dialog", { name: "Altro" });
     const privacyCard = within(more).getByTestId("privacy-panel");
