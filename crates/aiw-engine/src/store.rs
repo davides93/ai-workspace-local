@@ -8,7 +8,10 @@ use aiw_core::{Error, Result};
 use aiw_workflow::WorkflowState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// One row of the `runs` table.
@@ -50,6 +53,8 @@ pub struct Store {
     /// Seals and opens the secrets of the documents of the kinds in `vault::rules` (see [`Store::set_codec`]). Without one,
     /// documents are stored exactly as they are given.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
+    #[cfg(test)]
+    query_count: AtomicUsize,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -78,13 +83,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 9] = [
+const MIGRATIONS: [(i64, &str, Step); 10] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -97,6 +102,7 @@ const MIGRATIONS: [(i64, &str, Step); 9] = [
     (7, "metadati thread (kind, parent, fork, topic, pin, archivio) e indice FTS5 dei messaggi", migrate_v7),
     (8, "riassunto del thread e embedding locale per il routing della inbox", migrate_v8),
     (9, "checkpoint di compattazione delle sessioni", migrate_v9),
+    (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -277,6 +283,15 @@ fn migrate_v9(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
+fn migrate_v10(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(updated_at DESC);
+         CREATE INDEX IF NOT EXISTS runs_session_started ON runs(session_id, started_at);
+         CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);",
+    )
+    .map_err(db)
+}
+
 fn user_version(conn: &Connection) -> Result<i64> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db)
 }
@@ -358,12 +373,58 @@ impl Store {
         let fts = memory::has_fts(&conn)?;
         let kb_fts = kb::start(&conn)?;
         let msg_fts = has_messages_fts(&conn)?;
-        Ok(Self { conn: Mutex::new(conn), fts, kb_fts, msg_fts, codec: RwLock::new(None) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            fts,
+            kb_fts,
+            msg_fts,
+            codec: RwLock::new(None),
+            #[cfg(test)]
+            query_count: AtomicUsize::new(0),
+        })
+    }
+
+    #[cfg(test)]
+    fn count_query(&self) {
+        self.query_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_query_count(&self) {
+        self.query_count.store(0, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn query_count(&self) -> usize {
+        self.query_count.load(Ordering::Relaxed)
     }
 
     /// The schema version of this database (always [`SCHEMA_VERSION`] once it is open).
     pub fn schema_version(&self) -> Result<i64> {
         user_version(&self.conn.lock().unwrap())
+    }
+
+    /// Installs (or clears when `None`) a SQLite `trace_v2` statement hook for regression tests.
+    #[cfg(test)]
+    pub(crate) fn trace_sql(&self, log: Option<Arc<Mutex<Vec<String>>>>) {
+        let mut conn = self.conn.lock().unwrap();
+        match log {
+            Some(log) => {
+                conn.trace_v2(
+                    rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(move |ev: rusqlite::trace::TraceEvent<'_>| {
+                        if let rusqlite::trace::TraceEvent::Stmt(_, sql) = ev {
+                            log.lock().unwrap().push(sql.to_string());
+                        }
+                    }),
+                )
+                .expect("trace_v2");
+            }
+            None => {
+                conn.trace_v2(rusqlite::trace::TraceEventCodes::empty(), None::<fn(rusqlite::trace::TraceEvent<'_>)>)
+                    .expect("clear trace_v2");
+            }
+        }
     }
 
     /// Row counts of the tables that hold data (the index shadow tables of FTS5 are left out), by name.
@@ -509,6 +570,8 @@ impl Store {
         Ok(())
     }
     pub fn get_doc<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
+        #[cfg(test)]
+        self.count_query();
         let s: Option<String> = self
             .conn
             .lock()
@@ -519,6 +582,8 @@ impl Store {
         s.map(|s| self.parse_doc(kind, &s)).transpose()
     }
     pub fn list_docs<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
+        #[cfg(test)]
+        self.count_query();
         let texts: Vec<String> = {
             let c = self.conn.lock().unwrap();
             let mut st = c.prepare("SELECT json FROM documents WHERE kind=?1 ORDER BY rowid").map_err(db)?;
@@ -530,6 +595,26 @@ impl Store {
             match self.parse_doc(kind, &text) {
                 Ok(v) => out.push(v),
                 Err(e) => tracing::warn!(kind, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+    pub fn list_docs_map<T: DeserializeOwned>(&self, kind: &str) -> Result<HashMap<String, T>> {
+        #[cfg(test)]
+        self.count_query();
+        let rows: Vec<(String, String)> = {
+            let c = self.conn.lock().unwrap();
+            let mut st = c.prepare("SELECT id, json FROM documents WHERE kind=?1 ORDER BY rowid").map_err(db)?;
+            let rows = st.query_map(params![kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+            rows.collect::<std::result::Result<_, _>>().map_err(db)?
+        };
+        let mut out = HashMap::with_capacity(rows.len());
+        for (id, text) in rows {
+            match self.parse_doc(kind, &text) {
+                Ok(v) => {
+                    out.insert(id, v);
+                }
+                Err(e) => tracing::warn!(kind, id, "skipping invalid document: {e}"),
             }
         }
         Ok(out)
@@ -723,6 +808,8 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
     pub fn session(&self, id: &str) -> Result<Session> {
+        #[cfg(test)]
+        self.count_query();
         self.conn
             .lock()
             .unwrap()
@@ -738,6 +825,8 @@ impl Store {
     /// Query sessions with optional full-text search (titles, topics, and FTS5 message contents),
     /// archived visibility, and internal visibility.
     pub fn sessions_query(&self, query: Option<&str>, include_archived: bool, include_internal: bool) -> Result<Vec<Session>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
         let mut conds: Vec<String> = Vec::new();
@@ -800,6 +889,8 @@ impl Store {
     }
     /// Every session, most recently active first (no cap, includes internal and archived): for exports and diagnostics.
     pub fn all_sessions(&self) -> Result<Vec<Session>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(&format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC")).map_err(db)?;
         let rows = st.query_map([], session_row).map_err(db)?;
@@ -1279,5 +1370,57 @@ mod tests {
         assert_eq!(s.events("r").unwrap().len(), 1);
         s.delete_session("ses").unwrap();
         assert!(s.messages("ses").unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_docs_map_keys_by_id_and_skips_malformed_json() {
+        let s = Store::in_memory().unwrap();
+        s.put_doc("session_profile", "ses_1", &"profile_a".to_string()).unwrap();
+        s.put_doc("session_profile", "ses_2", &"profile_b".to_string()).unwrap();
+        // Inject a malformed JSON row directly to verify graceful skipping.
+        s.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO documents(kind, id, json, updated_at) VALUES('session_profile', 'ses_bad', '{not-json', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        // Also insert an unrelated kind to ensure kind filtering works.
+        s.put_doc("session_mode", "ses_1", &"plan".to_string()).unwrap();
+
+        let map = s.list_docs_map::<String>("session_profile").unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("ses_1").map(String::as_str), Some("profile_a"));
+        assert_eq!(map.get("ses_2").map(String::as_str), Some("profile_b"));
+        assert!(!map.contains_key("ses_bad"));
+        assert!(s.list_docs_map::<String>("worktree").unwrap().is_empty());
+    }
+
+    #[test]
+    fn sort_indexes_avoid_temp_btrees_in_query_plans() {
+        let s = Store::in_memory().unwrap();
+        let explain = |sql: &str| -> String {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+
+        let all_sessions_plan = explain(&format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC"));
+        assert!(all_sessions_plan.contains("sessions_updated"), "expected sessions_updated index: {all_sessions_plan}");
+        assert!(!all_sessions_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {all_sessions_plan}");
+
+        let run_ids_plan = explain("SELECT id FROM runs WHERE session_id='ses_1' ORDER BY started_at DESC");
+        assert!(run_ids_plan.contains("runs_session_started"), "expected runs_session_started index: {run_ids_plan}");
+        assert!(!run_ids_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {run_ids_plan}");
+
+        let runs_plan = explain("SELECT id,status,started_at,finished_at FROM runs WHERE session_id='ses_1' ORDER BY started_at, rowid");
+        assert!(runs_plan.contains("runs_session_started"), "expected runs_session_started index: {runs_plan}");
+        assert!(!runs_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {runs_plan}");
+
+        let audit_plan = explain("SELECT json FROM audit ORDER BY ts DESC, rowid DESC LIMIT 50");
+        assert!(audit_plan.contains("audit_ts"), "expected audit_ts index: {audit_plan}");
+        assert!(!audit_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_plan}");
     }
 }

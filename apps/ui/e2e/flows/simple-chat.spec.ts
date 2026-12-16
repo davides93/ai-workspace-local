@@ -370,12 +370,12 @@ test.describe("update notice", () => {
     await openApp(page, "/settings", { mode: "developer" });
     await page.getByRole("button", { name: "Controlla ora" }).click();
     const rail = page.getByRole("navigation", { name: "Sezioni" });
-    await expect(rail.getByRole("link", { name: /^Aggiornamento disponibile/ })).toHaveAttribute("href", "#/settings");
+    await expect(rail.getByRole("link", { name: /^Aggiornamento .*disponibile/ })).toHaveAttribute("href", "#/settings");
 
     await goSimpleWithPalette(page);
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
-    const notice = sidebar.getByRole("button", { name: /^Aggiornamento disponibile/ });
-    await expect(sidebar.getByRole("link", { name: /^Aggiornamento disponibile/ })).toHaveCount(0);
+    const notice = sidebar.getByRole("button", { name: /^Aggiornamento .*disponibile/ });
+    await expect(sidebar.getByRole("link", { name: /^Aggiornamento .*disponibile/ })).toHaveCount(0);
     await notice.click();
     const dialog = page.getByRole("dialog", { name: "Aggiornamento disponibile" });
     await expect(dialog.getByText("Versione 0.5.0-beta.3")).toBeVisible();

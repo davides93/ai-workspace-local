@@ -213,3 +213,118 @@ async fn oauth_callback_is_exempt_from_the_token_but_nothing_else_is() {
     let (st, _) = dispatch(app, "POST", "/api/mcp/servers/none/oauth/start", None).await;
     assert_eq!(st, 404);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_enforces_browser_scope_and_explicit_grant_for_mcp_and_device_tokens() {
+    use super::tests_security::{fixture, req, send, LAN};
+    use aiw_tools::browser::fake::{FakeCdp, Reply};
+
+    let (app, e, _d, _w) = fixture(vec![]).await;
+    // Attach a fake browser so browser_* tools report available() == Ok(()) and would otherwise be listed.
+    let fake = FakeCdp::start(|req, _| match req.method.as_str() {
+        "Page.getLayoutMetrics" => {
+            Some(Reply::ok(json!({"cssVisualViewport": {"clientWidth": 800.0, "clientHeight": 600.0, "pageX": 0.0, "pageY": 0.0}})))
+        }
+        _ => None,
+    })
+    .await;
+    e.browser().set_attach(Some(fake.url.clone()));
+
+    let mcp_tok = e.create_api_token("MCP app", "gateway", None, None, Some(&["mcp".to_string()])).unwrap().token;
+    let dev_tok = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;
+
+    let call_with = |tok: String, method: &'static str, uri: &'static str, body: Option<Value>| {
+        let app = app.clone();
+        async move {
+            let auth = format!("Bearer {tok}");
+            let (st, _, v) = send(&app, req(method, uri, Some(LAN), &[("host", "192.168.1.5:7777"), ("authorization", &auth)], body)).await;
+            (st, v)
+        }
+    };
+
+    let reg = e.tool_registry();
+    let explicit_tools: Vec<String> = reg.all().into_iter().filter(|t| t.explicit_grant()).map(|t| t.name().to_string()).collect();
+    assert!(explicit_tools.iter().any(|n| n == "browser_eval"), "{explicit_tools:?}");
+    assert!(explicit_tools.iter().any(|n| n == "delete_file"), "{explicit_tools:?}");
+    assert!(explicit_tools.iter().any(|n| n == "channel_send"), "{explicit_tools:?}");
+
+    for (label, tok) in [("mcp", mcp_tok), ("device", dev_tok)] {
+        // Baseline: /api/browser is forbidden for both mcp and device tokens.
+        let (st, _) = call_with(tok.clone(), "GET", "/api/browser", None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{label}: GET /api/browser");
+
+        // tools/list omits all browser_* and all explicit_grant() tools, while keeping standard tools and aiw_agent_run.
+        let (st, listed) = call_with(tok.clone(), "POST", "/mcp", Some(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))).await;
+        assert_eq!(st, StatusCode::OK, "{label}: {listed}");
+        let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(!names.iter().any(|n| n.starts_with("browser_")), "{label}: browser_* leaked in tools/list: {names:?}");
+        for ex in &explicit_tools {
+            assert!(!names.contains(&ex.as_str()), "{label}: explicit_grant tool {ex} leaked in tools/list");
+        }
+        assert!(names.contains(&"read_file") && names.contains(&"list_dir") && names.contains(&"web_fetch"), "{label}: {names:?}");
+        assert!(names.contains(&"aiw_agent_run"), "{label}: {names:?}");
+
+        // tools/call refuses browser_tabs, browser_eval, delete_file, and channel_send without approvals or allow audit entries.
+        let calls = [
+            ("browser_tabs", json!({})),
+            ("browser_eval", json!({"expression": "1+1"})),
+            ("delete_file", json!({"path": "nonexistent.txt"})),
+            ("channel_send", json!({"channel": "inert-nonexistent-channel", "text": "inert-marker"})),
+        ];
+        for (tool, args) in calls {
+            let (st, res) = call_with(
+                tok.clone(),
+                "POST",
+                "/mcp",
+                Some(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args}})),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{label}/{tool}: {res}");
+            assert_eq!(res["result"]["isError"], true, "{label}/{tool} must be denied: {res}");
+        }
+
+        // Standard read tool still works.
+        let (st, ok_res) = call_with(
+            tok.clone(),
+            "POST",
+            "/mcp",
+            Some(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_dir", "arguments": {}}})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{label}/list_dir: {ok_res}");
+        assert_eq!(ok_res["result"]["isError"], false, "{label}/list_dir: {ok_res}");
+    }
+
+    assert!(e.approvals().is_empty(), "denied MCP calls must not create approval requests");
+    for restricted in ["browser_tabs", "browser_eval", "delete_file", "channel_send"] {
+        assert!(
+            !e.audit().iter().any(|a| a.tool.as_deref() == Some(restricted) && a.decision.as_deref() == Some("allow")),
+            "restricted tool {restricted} must never have an allow audit entry"
+        );
+    }
+
+    // Full (owner/local) caller still sees non-explicit-grant browser_* tools when available,
+    // while explicit_grant() tools stay omitted and refused.
+    let (st, owner_listed) = dispatch(app.clone(), "POST", "/mcp", Some(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}))).await;
+    assert_eq!(st, 200, "{owner_listed}");
+    let owner_names: Vec<&str> = owner_listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(owner_names.contains(&"browser_tabs"), "full caller should see non-explicit-grant browser tools: {owner_names:?}");
+    for ex in &explicit_tools {
+        assert!(!owner_names.contains(&ex.as_str()), "explicit_grant tool {ex} must not be listed even for full caller");
+    }
+    for (tool, args) in [
+        ("browser_eval", json!({"expression": "1+1"})),
+        ("delete_file", json!({"path": "nonexistent.txt"})),
+        ("channel_send", json!({"channel": "inert-nonexistent-channel", "text": "inert-marker"})),
+    ] {
+        let (_, res) = dispatch(
+            app.clone(),
+            "POST",
+            "/mcp",
+            Some(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": tool, "arguments": args}})),
+        )
+        .await;
+        assert_eq!(res["result"]["isError"], true, "full caller must still be denied explicit_grant tool {tool}: {res}");
+    }
+    assert!(e.approvals().is_empty());
+}

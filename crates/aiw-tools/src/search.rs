@@ -11,7 +11,7 @@ use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
 /// Time budget of one search.
@@ -302,25 +302,31 @@ fn hits_from(results: &[Value], title: &str, url: &str, snippet: &str, n: usize)
         .collect()
 }
 
+static DDG_TITLE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)<a\b([^>]*\bclass\s*=\s*["'][^"']*\bresult__a\b[^"']*["'][^>]*)>(.*?)</a>"#).unwrap());
+static DDG_SNIPPET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<(?:a|div|td|span)\b[^>]*\bclass\s*=\s*["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>(.*?)</(?:a|div|td|span)>"#)
+        .unwrap()
+});
+static DDG_HREF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
+static HTML_TAGS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
+static HTML_ENTITY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);").unwrap());
+
 /// Reads the results page of `html.duckduckgo.com`: each result is a link with class `result__a`
 /// (title, and a redirect `//duckduckgo.com/l/?uddg=<target>` as href) followed by an element with
 /// class `result__snippet`. Tolerant on purpose: attribute order, extra classes and quoting vary.
 pub fn parse_duckduckgo(html: &str, n: usize) -> Vec<Hit> {
-    let title_re = Regex::new(r#"(?is)<a\b([^>]*\bclass\s*=\s*["'][^"']*\bresult__a\b[^"']*["'][^>]*)>(.*?)</a>"#).unwrap();
-    let snippet_re =
-        Regex::new(r#"(?is)<(?:a|div|td|span)\b[^>]*\bclass\s*=\s*["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>(.*?)</(?:a|div|td|span)>"#)
-            .unwrap();
-    let href_re = Regex::new(r#"(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap();
-    let anchors: Vec<_> = title_re.captures_iter(html).collect();
+    let anchors: Vec<_> = DDG_TITLE_RE.captures_iter(html).collect();
     let mut hits = vec![];
     for (i, c) in anchors.iter().enumerate() {
         let whole = c.get(0).unwrap();
-        let Some(href) = href_re.captures(&c[1]).and_then(|h| h.get(1).or_else(|| h.get(2))).map(|m| decode_entities(m.as_str())) else {
+        let Some(href) = DDG_HREF_RE.captures(&c[1]).and_then(|h| h.get(1).or_else(|| h.get(2))).map(|m| decode_entities(m.as_str()))
+        else {
             continue;
         };
         let Some(url) = real_url(&href) else { continue };
         let end = anchors.get(i + 1).map_or(html.len(), |next| next.get(0).unwrap().start());
-        let snippet = snippet_re.captures(&html[whole.end()..end]).map(|s| clip(&clean_text(&s[1]), SNIPPET_CHARS)).unwrap_or_default();
+        let snippet = DDG_SNIPPET_RE.captures(&html[whole.end()..end]).map(|s| clip(&clean_text(&s[1]), SNIPPET_CHARS)).unwrap_or_default();
         let title = clean_text(&c[2]);
         hits.push(Hit { title: if title.is_empty() { url.clone() } else { title }, url, snippet });
         if hits.len() >= n {
@@ -354,13 +360,12 @@ fn real_url(href: &str) -> Option<String> {
 
 /// Plain text of an HTML fragment: tags dropped, entities decoded, white space collapsed.
 fn clean_text(s: &str) -> String {
-    let no_tags = Regex::new(r"(?s)<[^>]*>").unwrap().replace_all(s, "");
+    let no_tags = HTML_TAGS_RE.replace_all(s, "");
     decode_entities(&no_tags).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn decode_entities(s: &str) -> String {
-    Regex::new(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);")
-        .unwrap()
+    HTML_ENTITY_RE
         .replace_all(s, |c: &regex::Captures| {
             let e = &c[1];
             let decoded = if let Some(num) = e.strip_prefix('#') {

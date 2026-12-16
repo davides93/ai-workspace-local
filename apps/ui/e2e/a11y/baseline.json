@@ -27,13 +27,6 @@
       }
     }
   },
-  "/chat/ses_bug": {
-    "320x568": {
-      "light": {
-        "target-size": 1
-      }
-    }
-  },
   "/chat/ses_bug [simple, dialog:Lezioni da rivedere]": {
     "1440x900": {
       "dark": {

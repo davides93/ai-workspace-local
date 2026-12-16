@@ -69,7 +69,7 @@ describe("QuestionCard markup", () => {
       kind: "form", options: [],
       fields: [{ name: "nome", label: "Nome", type: "string", required: true }, { name: "lingua", label: "Lingua", type: "enum", options: ["it", "en"] }, { name: "ok", label: "Va bene", type: "boolean" }],
     });
-    expect(html).toMatch(/<label for="[^"]+-f-nome">Nome \*<\/label>/);
+    expect(html).toMatch(/<label[^>]* for="[^"]+-f-nome"[^>]*>Nome \*<\/label>/);
     expect(html).toContain('autoComplete="off"');
     expect(html).toContain("<select");
     expect(html).toContain('type="checkbox"');
