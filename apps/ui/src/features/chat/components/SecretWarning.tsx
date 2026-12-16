@@ -10,12 +10,15 @@ import { t } from "../../../shared/i18n";
  * The button that takes the text out and asks for the protected field is there only when `onAskProtectedField` is given: the
  * session's agent has to be able to ask for it (`canRequestSecret`); the warning is always shown.
  */
-export function SecretWarning({ text, remote = false, onAskProtectedField }: { text: string; remote?: boolean; onAskProtectedField?: () => void }) {
+export function SecretWarning({ text, remote = false, maskingActive = false, onAskProtectedField }: { text: string; remote?: boolean; maskingActive?: boolean; onAskProtectedField?: () => void }) {
   const on = looksLikeSecret(text);
+  const message = remote
+    ? (maskingActive ? t("chat.segreto_avviso_cloud_masked") : t("chat.segreto_avviso_cloud"))
+    : t("chat.segreto_avviso");
   return (
-    <div className="ws-secret" data-on={on ? "" : undefined} data-remote={remote ? "" : undefined}>
-      {on && <Icon name="alert" size={15} className="ws-secret-icon" />}
-      <p role="status" className="ws-secret-text">{on ? t(remote ? "chat.segreto_avviso_cloud" : "chat.segreto_avviso") : ""}</p>
+    <div className="ws-secret" data-on={on ? "" : undefined} data-remote={remote ? "" : undefined} data-masked={remote && maskingActive ? "" : undefined}>
+      {on && <Icon name={remote && maskingActive ? "shield" : "alert"} size={15} className="ws-secret-icon" />}
+      <p role="status" className="ws-secret-text">{on ? message : ""}</p>
       {on && onAskProtectedField && <button type="button" className="btn sm" onClick={onAskProtectedField}>{t("chat.segreto_chiedi_il_campo")}</button>}
     </div>
   );
