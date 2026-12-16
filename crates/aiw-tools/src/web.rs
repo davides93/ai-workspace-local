@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
