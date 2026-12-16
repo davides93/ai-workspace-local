@@ -1,5 +1,9 @@
 # Changelog
 
+## Non rilasciato
+
+- **Modalità Semplice: pannello laterale «Documenti», selettore di raccolte nel composer (`#`) e `PrivacyPanel` nel menu.** In modalità Semplice `/chat` resta l'unica schermata: un pannello laterale `DocumentsDrawer` caricato su richiesta permette di creare raccolte, caricare o rimuovere file (senza il campo cartella da percorso riservato alla modalità Sviluppatore), seguire l'indicizzazione e provare una ricerca, con un pulsante che chiude il pannello e prepara la richiesta all'assistente per scaricare un modello di embedding (nessun collegamento a `/models`). Accanto alla graffetta del composer compare il pulsante per allegare raccolte di documenti (attivabile anche digitando `#`), con chip rimovibili sopra il campo di testo e contesto esplicito delle raccolte nel messaggio inviato a `startRun`. Nella chat vuota, «Cerca nei miei documenti» apre `DocumentsDrawer` quando l'archivio è vuoto e prepara il composer con il selettore aperto quando esistono documenti. Il menu «Altro» include la voce «Documenti» e mostra sempre `PrivacyPanel` (anche dal link «Solo locale» nel piè di pagina del composer). Provato con test unitari, di integrazione, smoke ed E2E sulla demo; **non provato su dispositivo reale né con un motore attivo**.
+
 ## 0.5.0-beta.14 - pre-release
 
 - **Attenzione: l'aggiornamento del database non si può annullare. Fai un backup prima di aggiornare.** Questa versione porta il database dei dati allo schema v9 (compattazione persistente, indice di ricerca delle chat, rami). Una versione precedente (anche la 0.5.0-beta.13) rifiuta di aprire un database già aggiornato, e dice di aggiornare l'app o ripristinare un backup più vecchio. Prima di installare copia la cartella dei dati dell'app.

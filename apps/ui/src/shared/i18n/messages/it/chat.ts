@@ -381,4 +381,12 @@ export const chatIt = {
   "chat.routing_pill_auto": "Ibrido: Auto",
   "chat.cloud_escalated_with_model": "Escalation su {provider} ({model})",
   "chat.cloud_escalated": "Escalation su {provider}",
+  "chat.allega_conoscenza": "Allega documenti",
+  "chat.allega_conoscenza_hint": "Scegli una raccolta di documenti (o digita #)",
+  "chat.raccolte_selezionate": "Raccolte selezionate",
+  "chat.rimuovi_raccolta": "Rimuovi la raccolta {name}",
+  "chat.scegli_raccolta": "Scegli una raccolta",
+  "chat.nessuna_raccolta_trovata": "Nessuna raccolta salvata.",
+  "chat.gestisci_documenti": "Gestisci documenti",
+  "chat.contesto_raccolte_prefisso": "[Documenti: {names}]",
 } as const;

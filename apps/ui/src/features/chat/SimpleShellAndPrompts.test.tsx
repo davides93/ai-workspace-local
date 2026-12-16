@@ -17,17 +17,18 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     expect(await screen.findByRole("dialog", { name: "Cerca e comandi" })).toBeInTheDocument();
   });
 
-  it("edits approval mode, shows PrivacyPanel, and exposes Rename / Delete inside ConversationOptions (not MoreSheet)", async () => {
+  it("edits approval mode, shows PrivacyPanel in MoreSheet and ConversationOptions, and exposes Rename / Delete inside ConversationOptions", async () => {
     const api = new MockTransport();
     const setMode = vi.spyOn(api, "setSessionMode");
     const rename = vi.spyOn(api, "renameSession");
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
 
-    // MoreSheet in Simple mode no longer hosts PrivacyPanel and keeps Developer mode collapsed under Advanced.
+    // MoreSheet in Simple mode hosts PrivacyPanel and Documents, while keeping Developer mode collapsed under Advanced.
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
     const more = await screen.findByRole("dialog", { name: "Altro" });
-    expect(within(more).queryByTestId("privacy-panel")).toBeNull();
+    expect(within(more).getByTestId("privacy-panel")).toBeInTheDocument();
+    expect(within(more).getByRole("button", { name: "Documenti" })).toBeInTheDocument();
     expect(within(more).getByText("Avanzate").closest("details")).not.toHaveAttribute("open");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());

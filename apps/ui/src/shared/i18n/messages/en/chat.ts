@@ -383,4 +383,12 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.routing_pill_auto": "Hybrid: Auto",
   "chat.cloud_escalated_with_model": "Escalated to {provider} ({model})",
   "chat.cloud_escalated": "Escalated to {provider}",
+  "chat.allega_conoscenza": "Attach knowledge",
+  "chat.allega_conoscenza_hint": "Attach a document collection (or type #)",
+  "chat.raccolte_selezionate": "Selected collections",
+  "chat.rimuovi_raccolta": "Remove {name} collection",
+  "chat.scegli_raccolta": "Choose a collection",
+  "chat.nessuna_raccolta_trovata": "No saved collections yet.",
+  "chat.gestisci_documenti": "Manage documents",
+  "chat.contesto_raccolte_prefisso": "[Documents: {names}]",
 } as const;

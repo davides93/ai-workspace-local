@@ -19,6 +19,7 @@ import { useUiMode } from "../useUiMode";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
 import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
+import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { LanguageSelect } from "../LanguageSelect";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { PrivacyPanel } from "../../features/settings/components/PrivacyPanel";
@@ -69,6 +70,12 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
             <InboxBadge />
           </button>
         )}
+        {simple && (
+          <button type="button" className="rail-search" aria-haspopup="dialog" onClick={() => { onClose(); openDocumentsDrawer(); }}>
+            <Icon name="folder" size={16} />
+            <span>{t("documents.documenti")}</span>
+          </button>
+        )}
         {mode === "simple" && remote && (
           <button type="button" className="rail-search" onClick={() => setWatch(true)}>
             <Icon name="globe" size={16} />
@@ -106,7 +113,7 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
           </div>
         ))}
         {simple && <ProactiveControls />}
-        {!simple && <PrivacyPanel />}
+        <PrivacyPanel />
         <div className="stack stack-sm" data-testid="more-routing-section">
           <span className="eyebrow">{t("shell.routing_label")}</span>
           <Segmented
