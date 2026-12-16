@@ -1,10 +1,14 @@
 use crate::{arg_str, Risk, Tool, ToolContext, ToolOutput};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
+use regex::Regex;
 use serde_json::{json, Value};
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+
+pub use aiw_core::net::is_blocked_ip;
 
 #[derive(Default)]
 pub struct WebFetchTool;
@@ -154,56 +158,6 @@ where
     Ok(Vetted { url: u, addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect() })
 }
 
-/// Addresses a model-driven fetch must never reach: loopback, private ranges, link-local (cloud
-/// metadata at 169.254.169.254 included), CGNAT, unique-local IPv6, multicast, reserved and
-/// documentation ranges, and the IPv6 forms that embed an IPv4 address.
-pub fn is_blocked_ip(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => blocked_v4(*v),
-        IpAddr::V6(v) => blocked_v6(v),
-    }
-}
-
-fn blocked_v4(v: Ipv4Addr) -> bool {
-    let o = v.octets();
-    v.is_loopback() // 127.0.0.0/8
-        || v.is_private() // 10/8, 172.16/12, 192.168/16
-        || v.is_link_local() // 169.254/16
-        || v.is_multicast() // 224/4
-        || o[0] == 0 // 0.0.0.0/8 ("this network"; 0.0.0.0 reaches localhost on many systems)
-        || (o[0] == 100 && (o[1] & 0xc0) == 64) // 100.64/10 CGNAT
-        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24 IETF protocol assignments
-        || (o[0] == 192 && o[1] == 0 && o[2] == 2) // TEST-NET-1
-        || (o[0] == 198 && (o[1] & 0xfe) == 18) // 198.18/15 benchmarking
-        || (o[0] == 198 && o[1] == 51 && o[2] == 100) // TEST-NET-2
-        || (o[0] == 203 && o[1] == 0 && o[2] == 113) // TEST-NET-3
-        || o[0] >= 240 // 240/4 reserved and the broadcast address
-}
-
-fn blocked_v6(v: &Ipv6Addr) -> bool {
-    let s = v.segments();
-    let embedded = |hi: u16, lo: u16| Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
-    // ::/96 (unspecified, loopback, IPv4-compatible) and ::ffff:0:0/96 (IPv4-mapped): an IPv4
-    // address in disguise, never a legitimate public target.
-    if s[..5] == [0; 5] && (s[5] == 0 || s[5] == 0xffff) {
-        return true;
-    }
-    match s[0] {
-        // NAT64: the well-known prefix embeds an IPv4 address, the local-use one is internal.
-        0x0064 if s[1] == 0xff9b => s[2] == 1 || blocked_v4(embedded(s[6], s[7])),
-        // 100::/64 discard-only.
-        0x0100 => s[1] == 0 && s[2] == 0 && s[3] == 0,
-        // 6to4 embeds the IPv4 address in bits 16..48.
-        0x2002 => blocked_v4(embedded(s[1], s[2])),
-        // Teredo (2001::/32) and documentation (2001:db8::/32).
-        0x2001 => s[1] == 0 || s[1] == 0x0db8,
-        a if (a & 0xfe00) == 0xfc00 => true,                           // fc00::/7 unique local
-        a if (a & 0xffc0) == 0xfe80 || (a & 0xffc0) == 0xfec0 => true, // link-local and deprecated site-local
-        a if (a & 0xff00) == 0xff00 => true,                           // multicast
-        _ => false,
-    }
-}
-
 /// GET `start` following redirects by hand (at most [`MAX_REDIRECTS`]): every hop goes through
 /// `vet` again, so a public page cannot bounce the request to `http://127.0.0.1:…` or to the cloud
 /// metadata address, and the connection goes to the addresses `vet` checked. Returns the final
@@ -271,20 +225,23 @@ where
     Err(Error::Runtime(format!("troppi reindirizzamenti (più di {MAX_REDIRECTS})")))
 }
 
+static HTML_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
+static HTML_STRIP_BLOCK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</(script|style|noscript|svg|head)>").unwrap());
+static HTML_LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<a\s[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>"#).unwrap());
+static HTML_NEWLINE_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/section|/article|/header|/footer)[^>]*>").unwrap());
+static HTML_LI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<li[^>]*>").unwrap());
+static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]+>").unwrap());
+
 /// Very small HTML → text conversion: drops scripts/styles, keeps block structure and link targets.
 pub fn html_to_text(html: &str) -> (Option<String>, String) {
-    let title = regex::Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap().captures(html).map(|c| decode(c[1].trim()));
-    let mut s = regex::Regex::new(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</(script|style|noscript|svg|head)>")
-        .unwrap()
-        .replace_all(html, " ")
-        .to_string();
-    s = regex::Regex::new(r#"(?is)<a\s[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>"#).unwrap().replace_all(&s, "$2 ($1)").to_string();
-    s = regex::Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/section|/article|/header|/footer)[^>]*>")
-        .unwrap()
-        .replace_all(&s, "\n")
-        .to_string();
-    s = regex::Regex::new(r"(?i)<li[^>]*>").unwrap().replace_all(&s, "\n• ").to_string();
-    s = regex::Regex::new(r"(?s)<[^>]+>").unwrap().replace_all(&s, " ").to_string();
+    let title = HTML_TITLE_RE.captures(html).map(|c| decode(c[1].trim()));
+    let mut s = HTML_STRIP_BLOCK_RE.replace_all(html, " ").to_string();
+    s = HTML_LINK_RE.replace_all(&s, "$2 ($1)").to_string();
+    s = HTML_NEWLINE_TAG_RE.replace_all(&s, "\n").to_string();
+    s = HTML_LI_RE.replace_all(&s, "\n• ").to_string();
+    s = HTML_TAG_RE.replace_all(&s, " ").to_string();
     s = decode(&s);
     let lines: Vec<String> = s.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
     (title, lines.join("\n"))

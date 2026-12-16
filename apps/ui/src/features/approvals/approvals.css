@@ -9,6 +9,8 @@
 .apv-risk-medium::before { background: var(--warn); }
 .apv-risk-high::before { background: var(--crit); }
 .apv.is-open { background: color-mix(in srgb, var(--accent-soft) 26%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.apv-privacy.is-open { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+.apv-privacy .apv-head > svg { color: var(--warn); }
 .apv.is-decided { background: var(--surface-2); }
 /* In a list the highlight tells which request the keys act on; the others stay quiet. */
 .apv.is-selectable.is-open { border-color: var(--line-strong); }

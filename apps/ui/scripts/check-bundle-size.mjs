@@ -27,11 +27,12 @@ function measure(dir) {
   const abs = path.join(root, dir);
   if (!existsSync(abs)) return undefined;
   const files = walk(abs);
+  const relFiles = files.map((f) => path.relative(abs, f));
   const total = files.reduce((n, f) => n + statSync(f).size, 0);
   const code = files.filter((f) => /\.(js|css|html)$/.test(f));
   const gzip = code.reduce((n, f) => n + gzipSync(readFileSync(f), { level: 9 }).length, 0);
   const biggest = files.map((f) => ({ f: path.relative(abs, f), size: statSync(f).size })).sort((a, b) => b.size - a.size)[0];
-  return { total, gzip, files: files.length, biggest };
+  return { total, gzip, files: files.length, relFiles, biggest };
 }
 
 const problems = [];
@@ -47,6 +48,12 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
   if (reportOnly) continue;
   if (m.total > budget.total) problems.push(`${dir}: ${m.total} bytes on disk, over the budget of ${budget.total} (+${m.total - budget.total})`);
   if (m.gzip > budget.gzip) problems.push(`${dir}: ${m.gzip} bytes gzip, over the budget of ${budget.gzip} (+${m.gzip - budget.gzip})`);
+  if (dir === "dist") {
+    const leaked = m.relFiles.filter((f) => /^(mock|scenario)([-_.].*)?\.js$/i.test(path.basename(f)));
+    if (leaked.length > 0) {
+      problems.push(`${dir}: unexpected mock/scenario chunk(s) emitted in production build: ${leaked.join(", ")}`);
+    }
+  }
 }
 if (problems.length > 0) {
   console.error(`\nBundle budget:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
