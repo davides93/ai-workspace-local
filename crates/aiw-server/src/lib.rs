@@ -887,7 +887,11 @@ struct NewSession {
     isolation: Option<String>,
 }
 async fn create_session(State(s): State<AppState>, Json(b): Json<NewSession>) -> ApiResult<Session> {
-    ok(s.engine.create_session_with(&b.agent_id, b.title, b.isolation.as_deref())?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.create_session_with(&b.agent_id, b.title, b.isolation.as_deref()))
+        .await
+        .map_err(Error::other)??;
+    ok(out)
 }
 async fn get_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
     ok(s.engine.session(&id)?)
@@ -971,13 +975,18 @@ async fn split_session(
     ok(s.engine.split_session(&id, body.map(|b| b.0).unwrap_or_default(), Some(origin)).await?)
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
-    ok(s.engine.worktree_status(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.worktree_status(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn worktree_apply(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
-    ok(s.engine.worktree_apply(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.worktree_apply(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn worktree_discard(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.worktree_discard(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.worktree_discard(&id)).await.map_err(Error::other)??;
     ok(json!({}))
 }
 async fn session_checkpoints(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::CheckpointInfo>> {
@@ -990,7 +999,8 @@ async fn run_rewind(State(s): State<AppState>, Path(id): Path<String>) -> ApiRes
     ok(s.engine.rewind(&id)?)
 }
 async fn delete_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.delete_session(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.delete_session(&id)).await.map_err(Error::other)??;
     ok(json!({}))
 }
 async fn messages(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<ChatMessage>> {
