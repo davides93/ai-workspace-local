@@ -652,3 +652,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.release.outputs.id }}
         run: gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false
+
+  # Dopo la release, le immagini su GHCR (daemon aiw + UI, computer dell'agente): vedi docker.yml.
+  # Non blocca niente: se fallisce la release resta pubblicata e si rilancia docker.yml da solo.
+  images:
+    name: Immagini GHCR
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
