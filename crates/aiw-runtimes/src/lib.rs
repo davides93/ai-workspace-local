@@ -25,7 +25,10 @@ pub use fallback::{Fallback, FallbackAttempt, FallbackBackend, FallbackResolver}
 pub use manifest::RuntimeManifest;
 pub use ollama::OllamaBackend;
 pub use openai::OpenAiBackend;
-pub use privacy::{EmbedPolicy, ImagePolicy, PrivacyConfig, PrivacyMaskingBackend, PrivacyMode, SecretsProvider};
+pub use privacy::{
+    is_loopback_endpoint, EmbedPolicy, ImageConsentHandler, ImageConsentRequest, ImagePolicy, PrivacyConfig, PrivacyDefaults,
+    PrivacyDefaultsProvider, PrivacyEvent, PrivacyEventSink, PrivacyHooks, PrivacyMaskingBackend, PrivacyMode, SecretsProvider,
+};
 pub use registry::{ModelResolver, RuntimeRegistry};
 pub use scripted::ScriptedBackend;
 pub use types::*;

@@ -10,8 +10,8 @@ const FAKE_HF = ["hf", "9aK2xLmQp7vR4sT8wN1zB"].join("_");
 const BUTTON = "Togli il testo e chiedi il campo protetto";
 const WARNING = "Sembra una chiave o un token";
 
-const render = (text: string, onAskProtectedField?: () => void, remote?: boolean) =>
-  renderToStaticMarkup(createElement(SecretWarning, { text, onAskProtectedField, remote }));
+const render = (text: string, onAskProtectedField?: () => void, remote?: boolean, maskingActive?: boolean) =>
+  renderToStaticMarkup(createElement(SecretWarning, { text, onAskProtectedField, remote, maskingActive }));
 
 describe("SecretWarning", () => {
   it("a secret: the warning and, when the agent can ask for the protected field, the button", () => {
@@ -19,9 +19,15 @@ describe("SecretWarning", () => {
     expect(html).toContain(WARNING);
     expect(html).toContain(BUTTON);
   });
-  it("a secret targeting a remote cloud model: warns that it will be sent to a cloud model", () => {
+  it("a secret targeting a remote cloud model with masking off: warns that it will be sent to a cloud model", () => {
     const html = render(`Usa ${FAKE_HF}`, () => {}, true);
     expect(html).toContain("modello cloud remoto");
+    expect(html).toContain(BUTTON);
+  });
+  it("a secret targeting a remote cloud model with masking active: explains local privacy masking will redact it", () => {
+    const html = render(`Usa ${FAKE_HF}`, () => {}, true, true);
+    expect(html).toContain("mascheramento locale lo oscurerà prima dell&#x27;invio al cloud");
+    expect(html).toContain('data-masked=""');
     expect(html).toContain(BUTTON);
   });
   it("a secret and an agent that cannot ask for the field: the warning stays, the button does not come", () => {
