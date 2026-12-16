@@ -40,12 +40,13 @@ describe("Solo locale", () => {
     expect(isLocalOnly({ ...local, "proactive.level": "off" })).toBe(true);
   });
 
-  it("turning it on writes the four settings, and lowers a proactive assistant that reads the web", () => {
+  it("turning it on writes the five settings including routing.mode, and lowers a proactive assistant that reads the web", () => {
     expect(localOnlyWrites(true, { "proactive.level": "propose" })).toEqual([
       ["privacy.allow_cloud_models", false],
       ["search.provider", "off"],
       ["update.auto_check", false],
       ["update.auto_download", false],
+      ["routing.mode", "local_only"],
     ]);
     expect(localOnlyWrites(true, { "proactive.level": "act_readonly" })).toContainEqual(["proactive.level", "propose"]);
   });

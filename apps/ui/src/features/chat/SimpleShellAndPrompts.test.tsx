@@ -17,22 +17,42 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     expect(await screen.findByRole("dialog", { name: "Cerca e comandi" })).toBeInTheDocument();
   });
 
-  it("edits approval mode, shows PrivacyPanel, and exposes Rename / Delete inside ConversationOptions (not MoreSheet)", async () => {
+  it("unifies Privacy and cloud in MoreSheet from the composer footer, syncs routing, and keeps ConversationOptions focused on per-chat options", async () => {
     const api = new MockTransport();
+    const setConfig = vi.spyOn(api, "setConfig");
     const setMode = vi.spyOn(api, "setSessionMode");
     const rename = vi.spyOn(api, "renameSession");
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
 
-    // MoreSheet in Simple mode no longer hosts PrivacyPanel and keeps Developer mode collapsed under Advanced.
-    const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    // Clicking the composer footer privacy button opens MoreSheet with the unified Privacy and cloud card.
+    const privacyBtn = await screen.findByRole("button", { name: "Offline rigorosa: spenta" });
+    await user.click(privacyBtn);
     const more = await screen.findByRole("dialog", { name: "Altro" });
-    expect(within(more).queryByTestId("privacy-panel")).toBeNull();
+    const privacyCard = within(more).getByTestId("privacy-panel");
+    expect(privacyCard).toBeInTheDocument();
     expect(within(more).getByText("Avanzate").closest("details")).not.toHaveAttribute("open");
+    // No raw runtime identifier in Simple mode notice.
+    expect(within(more).getByTestId("more-routing-remote-notice").textContent).not.toContain("remote-openai");
+
+    // Toggling Strict offline mode on writes all 5 keys, disables cloud routing options, and updates the composer footer.
+    await user.click(within(privacyCard).getByRole("switch", { name: "Modalità offline rigorosa" }));
+    await waitFor(() => expect(setConfig).toHaveBeenCalledWith("global", "routing.mode", "local_only"));
+    expect(setConfig).toHaveBeenCalledWith("global", "privacy.allow_cloud_models", false);
+    expect(setConfig).toHaveBeenCalledWith("global", "search.provider", "off");
+    expect(setConfig).toHaveBeenCalledWith("global", "update.auto_check", false);
+    expect(setConfig).toHaveBeenCalledWith("global", "update.auto_download", false);
+
+    const routingGroup = within(privacyCard).getByRole("group", { name: "Routing modelli cloud" });
+    await waitFor(() => {
+      expect(within(routingGroup).getByRole("button", { name: "Chiedi prima" })).toBeDisabled();
+      expect(within(routingGroup).getByRole("button", { name: "Automatico" })).toBeDisabled();
+    });
+
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());
+    expect(await screen.findByRole("button", { name: "Offline rigorosa: attiva" })).toBeInTheDocument();
 
-    // ConversationOptions consolidates approval mode, PrivacyPanel, Rename, and Delete chat.
+    // ConversationOptions keeps per-chat routing + approval mode + Rename/Delete and omits global PrivacyPanel.
     const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
     await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
     const options = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
@@ -42,8 +62,9 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     await user.selectOptions(approval, "auto");
     await waitFor(() => expect(setMode).toHaveBeenCalledWith("ses_pdf", "auto"));
 
-    // Embedded PrivacyPanel
-    expect(within(options).getByTestId("privacy-panel")).toBeInTheDocument();
+    // No global PrivacyPanel inside ConversationOptions; per-chat routing explains global privacy ceiling.
+    expect(within(options).queryByTestId("privacy-panel")).toBeNull();
+    expect(within(options).getByTestId("conv-routing-privacy-notice")).toBeInTheDocument();
 
     // Active-thread Rename & Delete actions
     expect(within(options).getByRole("button", { name: "Elimina chat" })).toBeInTheDocument();

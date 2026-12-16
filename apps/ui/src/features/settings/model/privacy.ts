@@ -1,12 +1,13 @@
 import type { RuntimeInfo } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 
-/** What «Solo locale» changes, in the configuration. */
+/** What «Strict offline mode» changes, in the configuration. */
 export const LOCAL_ONLY_ON: ReadonlyArray<readonly [key: string, value: unknown]> = [
   ["privacy.allow_cloud_models", false],
   ["search.provider", "off"],
   ["update.auto_check", false],
   ["update.auto_download", false],
+  ["routing.mode", "local_only"],
 ];
 
 /** What switching it off gives back: the defaults of those settings (the level of the proactive assistant is left as it is). */
