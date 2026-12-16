@@ -5,12 +5,20 @@ use super::http::{net_error, status_error, USER_AGENT};
 use super::{FileJob, ModelProvider, SearchQuery};
 use crate::relpath::native_rel;
 use aiw_core::api::{ModelProviderInfo, ModelVariant, RemoteFile, RemoteModel, RemoteModelDetail, SearchPage};
+use aiw_core::net::{is_blocked_ip, is_localhost_name, is_loopback_ip};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
+use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Maximum redirect hops followed during `HEAD` inspection; every hop is vetted again.
+const MAX_REDIRECTS: usize = 5;
+/// Total time budget for `HEAD` inspection, redirects included.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Extension → model format of a single downloadable file.
 pub fn format_of_file(name: &str) -> Option<&'static str> {
@@ -23,6 +31,7 @@ pub fn format_of_file(name: &str) -> Option<&'static str> {
 
 pub struct UrlProvider {
     client: reqwest::Client,
+    allow_loopback: bool,
 }
 
 impl Default for UrlProvider {
@@ -63,15 +72,119 @@ fn disposition_name(h: &str) -> Option<String> {
     part("filename=").map(|v| v.trim_matches('"').to_string())
 }
 
+/// A model URL that passed SSRF vetting, together with the resolved socket addresses to pin the
+/// connection to (empty for IP literals).
+#[derive(Debug, Clone)]
+struct VettedModelUrl {
+    url: Url,
+    addrs: Vec<SocketAddr>,
+}
+
+async fn system_resolve(host: String, port: u16) -> std::io::Result<Vec<IpAddr>> {
+    let found = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), port)))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout DNS"))??;
+    Ok(found.map(|s| s.ip()).collect())
+}
+
+async fn vet_model_url(url: Url, allow_loopback: bool) -> Result<VettedModelUrl> {
+    vet_model_url_with(url, allow_loopback, system_resolve).await
+}
+
+async fn vet_model_url_with<R, F>(url: Url, allow_loopback: bool, resolve: R) -> Result<VettedModelUrl>
+where
+    R: Fn(String, u16) -> F,
+    F: Future<Output = std::io::Result<Vec<IpAddr>>>,
+{
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(Error::Invalid("serve un URL http o https".into()));
+    }
+    let host = url.host_str().ok_or_else(|| Error::Invalid("serve un URL http o https".into()))?.to_ascii_lowercase();
+    let blocked = |ip: &IpAddr| is_blocked_ip(ip) && !(allow_loopback && is_loopback_ip(ip));
+    let denied = || Error::Denied(format!("{host} è un indirizzo locale o privato non consentito"));
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<IpAddr>() {
+        return if blocked(&ip) { Err(denied()) } else { Ok(VettedModelUrl { url, addrs: vec![] }) };
+    }
+    let name = bare.trim_end_matches('.');
+    if is_localhost_name(name) && !allow_loopback {
+        return Err(denied());
+    }
+    let port = url.port_or_known_default().unwrap_or(80);
+    let ips = match resolve(name.to_string(), port).await {
+        Ok(ips) if !ips.is_empty() => ips,
+        Ok(_) => return Err(Error::Upstream(format!("impossibile risolvere {host}"))),
+        Err(e) => return Err(Error::Upstream(format!("impossibile risolvere {host}: {e}"))),
+    };
+    // Every resolved address counts: a hostname returning both public and private records is rejected.
+    if ips.iter().any(blocked) {
+        return Err(denied());
+    }
+    Ok(VettedModelUrl { url, addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect() })
+}
+
 impl UrlProvider {
     pub fn new() -> Self {
+        Self::with_allow_loopback(false)
+    }
+
+    #[doc(hidden)]
+    pub fn with_allow_loopback(allow_loopback: bool) -> Self {
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(30))
+            .timeout(HEAD_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("http client");
-        Self { client }
+        Self { client, allow_loopback }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_allowing_loopback() -> Self {
+        Self::with_allow_loopback(true)
+    }
+
+    /// Send a `HEAD` request following up to [`MAX_REDIRECTS`] redirects by hand, vetting every hop
+    /// and pinning DNS-resolved hosts to their vetted addresses.
+    async fn head_following_with<V, F>(&self, start: &Url, vet: V) -> Result<(reqwest::Response, Url)>
+    where
+        V: Fn(Url) -> F,
+        F: Future<Output = Result<VettedModelUrl>>,
+    {
+        let deadline = Instant::now() + HEAD_TIMEOUT;
+        let mut current = start.clone();
+        for _ in 0..=MAX_REDIRECTS {
+            let VettedModelUrl { url, addrs } = vet(current).await?;
+            let hop_host = url.host_str().unwrap_or_default().to_string();
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::Upstream(format!("impossibile contattare {hop_host}: tempo scaduto")));
+            }
+            let req = if let (Some(host), false) = (url.host_str(), addrs.is_empty()) {
+                let client = reqwest::Client::builder()
+                    .user_agent(USER_AGENT)
+                    .connect_timeout(Duration::from_secs(15).min(left))
+                    .timeout(left)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .resolve_to_addrs(host, &addrs)
+                    .build()
+                    .map_err(Error::other)?;
+                client.head(url.clone())
+            } else {
+                self.client.head(url.clone()).timeout(left)
+            };
+            let r = req.send().await.map_err(|e| net_error(&hop_host, &e))?;
+            if !r.status().is_redirection() {
+                return Ok((r, url));
+            }
+            let Some(location) = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) else {
+                return Ok((r, url));
+            };
+            current = url.join(location).map_err(|e| Error::Invalid(format!("reindirizzamento non valido: {e}")))?;
+        }
+        let host = start.host_str().unwrap_or_default();
+        Err(Error::Upstream(format!("troppi reindirizzamenti (più di {MAX_REDIRECTS}) da {host}")))
     }
 
     /// `HEAD` for size and file name; `file_name` and `sha256` come from the user when known.
@@ -86,27 +199,27 @@ impl UrlProvider {
             }
         }
         let host = parsed.host_str().unwrap_or_default();
+        let allow_loopback = self.allow_loopback;
         let mut size = 0u64;
         let mut disp = None;
-        match self.client.head(parsed.clone()).send().await {
-            Ok(r) if r.status().is_success() => {
-                let ctype = r.headers().get("content-type").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
-                if ctype.as_deref().is_some_and(|c| c.starts_with("text/html") || c.starts_with("application/xhtml")) {
-                    return Err(Error::Invalid(
-                        "l'indirizzo punta a una pagina web (text/html), non a un file di modello: usa il link diretto al file \
-                         (su Hugging Face `resolve/` al posto di `blob/`)"
-                            .into(),
-                    ));
-                }
-                // `Response::content_length` is always 0 for HEAD: read the header itself.
-                size = r.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-                disp = r.headers().get("content-disposition").and_then(|v| v.to_str().ok()).and_then(disposition_name);
+        let (r, final_url) = self.head_following_with(&parsed, |u| vet_model_url(u, allow_loopback)).await?;
+        let final_host = final_url.host_str().unwrap_or(host);
+        if r.status().is_success() {
+            let ctype = r.headers().get("content-type").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
+            if ctype.as_deref().is_some_and(|c| c.starts_with("text/html") || c.starts_with("application/xhtml")) {
+                return Err(Error::Invalid(
+                    "l'indirizzo punta a una pagina web (text/html), non a un file di modello: usa il link diretto al file \
+                     (su Hugging Face `resolve/` al posto di `blob/`)"
+                        .into(),
+                ));
             }
-            Ok(r) if matches!(r.status().as_u16(), 401 | 403 | 404 | 500..=599) => return Err(status_error(host, "il file", r.status())),
-            // Some servers refuse HEAD: the size stays unknown and the download goes on.
-            Ok(_) => {}
-            Err(e) => return Err(net_error(host, &e)),
+            // `Response::content_length` is always 0 for HEAD: read the header itself.
+            size = r.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            disp = r.headers().get("content-disposition").and_then(|v| v.to_str().ok()).and_then(disposition_name);
+        } else if matches!(r.status().as_u16(), 401 | 403 | 404 | 500..=599) {
+            return Err(status_error(final_host, "il file", r.status()));
         }
+        // Some servers refuse HEAD (e.g. 405): the size stays unknown and the download goes on.
         let from_url = parsed.path_segments().and_then(|mut s| s.rfind(|x| !x.is_empty()).map(percent_decode));
         let name = [file_name.map(String::from), disp, from_url]
             .into_iter()
@@ -306,7 +419,7 @@ mod tests {
     #[tokio::test]
     async fn a_web_page_is_refused_as_a_model_url() {
         let base = server().await;
-        let e = UrlProvider::new().detail_with(&format!("{base}/blob/x.gguf"), None, None).await.unwrap_err();
+        let e = UrlProvider::new_allowing_loopback().detail_with(&format!("{base}/blob/x.gguf"), None, None).await.unwrap_err();
         assert!(matches!(e, Error::Invalid(_)), "{e:?}");
         assert!(e.to_string().contains("pagina web"), "{e}");
     }
@@ -314,7 +427,7 @@ mod tests {
     #[tokio::test]
     async fn heads_for_size_and_names_the_file() {
         let base = server().await;
-        let p = UrlProvider::new();
+        let p = UrlProvider::new_allowing_loopback();
         let d = p.detail_with(&format!("{base}/m/tiny-Q4_K_M.gguf"), None, Some(&"a".repeat(64))).await.unwrap();
         assert_eq!(d.variants[0].files[0].path, "tiny-Q4_K_M.gguf");
         assert_eq!(d.variants[0].size_bytes, 1234);
@@ -345,5 +458,136 @@ mod tests {
         assert!(p.detail_with("file:///etc/passwd", None, None).await.is_err());
         assert!(p.detail_with(&format!("{base}/doc.txt"), None, None).await.is_err());
         assert!(p.detail_with(&format!("{base}/m/tiny-Q4_K_M.gguf"), None, Some("zz")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn default_provider_rejects_loopback_private_and_metadata_addresses() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let canary = Router::new().route(
+            "/canary.gguf",
+            head(move || {
+                let h = h.clone();
+                async move {
+                    h.fetch_add(1, Ordering::SeqCst);
+                    ([("content-length", "10")], "")
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, canary).await.unwrap() });
+
+        let p = UrlProvider::new();
+        for url in [
+            format!("http://{addr}/canary.gguf"),
+            format!("http://localhost:{}/canary.gguf", addr.port()),
+            "http://[::1]:9/canary.gguf".to_string(),
+            "http://[::ffff:127.0.0.1]:9/canary.gguf".to_string(),
+            "http://169.254.169.254/latest/meta-data/model.gguf".to_string(),
+            "http://10.0.0.1/model.gguf".to_string(),
+            "http://192.168.1.1/model.gguf".to_string(),
+            "http://100.64.0.1/model.gguf".to_string(),
+        ] {
+            let err = p.detail_with(&url, None, None).await.unwrap_err();
+            assert!(matches!(err, Error::Denied(_)), "{url}: {err:?}");
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "canary must never be contacted");
+    }
+
+    #[tokio::test]
+    async fn redirects_to_loopback_or_private_addresses_are_refused_at_the_hop() {
+        use std::pin::Pin;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let secret_hits = Arc::new(AtomicUsize::new(0));
+        let sh = secret_hits.clone();
+        let secret_app = Router::new().route(
+            "/secret.gguf",
+            head(move || {
+                let sh = sh.clone();
+                async move {
+                    sh.fetch_add(1, Ordering::SeqCst);
+                    ([("content-length", "42")], "")
+                }
+            }),
+        );
+        let secret_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let secret_addr = secret_listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(secret_listener, secret_app).await.unwrap() });
+
+        let to_secret = format!("http://{secret_addr}/secret.gguf");
+        let public_app = Router::new()
+            .route(
+                "/to-loopback",
+                head(move || {
+                    let to = to_secret.clone();
+                    async move { (StatusCode::FOUND, [("location", to)]) }
+                }),
+            )
+            .route("/to-metadata", head(|| async { (StatusCode::FOUND, [("location", "http://169.254.169.254/meta.gguf")]) }))
+            .route("/to-v6-loopback", head(|| async { (StatusCode::FOUND, [("location", "http://[::1]:9/x.gguf")]) }))
+            .route("/to-mapped", head(|| async { (StatusCode::FOUND, [("location", "http://[::ffff:127.0.0.1]:9/x.gguf")]) }))
+            .route("/to-file", head(|| async { (StatusCode::FOUND, [("location", "file:///etc/passwd")]) }))
+            .route("/relative", head(|| async { (StatusCode::FOUND, [("location", "/final.gguf")]) }))
+            .route("/final.gguf", head(|| async { ([("content-length", "777")], "") }))
+            .route("/loop", head(|| async { (StatusCode::FOUND, [("location", "/loop")]) }));
+        let public_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let public_port = public_listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(public_listener, public_app).await.unwrap() });
+
+        // Stand-in for a public origin: only `public_port` is treated as public; every other hop
+        // goes through the real `vet_model_url(..., false)`.
+        let stand_in = move |u: Url| -> Pin<Box<dyn Future<Output = Result<VettedModelUrl>>>> {
+            Box::pin(async move {
+                if u.host_str() == Some("127.0.0.1") && u.port() == Some(public_port) {
+                    return Ok(VettedModelUrl { url: u, addrs: vec![] });
+                }
+                vet_model_url(u, false).await
+            })
+        };
+
+        let p = UrlProvider::new();
+        let base = format!("http://127.0.0.1:{public_port}");
+        for path in ["/to-loopback", "/to-metadata", "/to-v6-loopback", "/to-mapped"] {
+            let start = Url::parse(&format!("{base}{path}")).unwrap();
+            let err = p.head_following_with(&start, stand_in).await.unwrap_err();
+            assert!(matches!(err, Error::Denied(_)), "{path}: {err:?}");
+        }
+        let file_err = p.head_following_with(&Url::parse(&format!("{base}/to-file")).unwrap(), stand_in).await.unwrap_err();
+        assert!(matches!(file_err, Error::Invalid(_)), "{file_err:?}");
+        assert_eq!(secret_hits.load(Ordering::SeqCst), 0, "redirect target on loopback must never be contacted");
+
+        // Relative redirects resolve against the current hop URL and succeed when vetted.
+        let (res, final_url) = p.head_following_with(&Url::parse(&format!("{base}/relative")).unwrap(), stand_in).await.unwrap();
+        assert!(res.status().is_success());
+        assert_eq!(final_url.path(), "/final.gguf");
+
+        // Redirect loops stop after MAX_REDIRECTS hops.
+        let loop_err = p.head_following_with(&Url::parse(&format!("{base}/loop")).unwrap(), stand_in).await.unwrap_err();
+        assert!(matches!(loop_err, Error::Upstream(_)), "{loop_err:?}");
+        assert!(loop_err.to_string().contains("troppi reindirizzamenti"), "{loop_err}");
+    }
+
+    #[tokio::test]
+    async fn mixed_public_and_private_dns_records_are_rejected_and_public_ones_are_pinned() {
+        let answer = |ips: Vec<&'static str>| {
+            move |_h: String, _p: u16| {
+                let parsed: Vec<IpAddr> = ips.iter().map(|s| s.parse().unwrap()).collect();
+                async move { Ok(parsed) }
+            }
+        };
+
+        let u = Url::parse("https://models.example/a.gguf").unwrap();
+        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["93.184.216.34", "10.0.0.5"])).await, Err(Error::Denied(_))));
+        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["127.0.0.1", "93.184.216.34"])).await, Err(Error::Denied(_))));
+        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["169.254.169.254"])).await, Err(Error::Denied(_))));
+
+        let ok = vet_model_url_with(u, false, answer(vec!["93.184.216.34"])).await.unwrap();
+        assert_eq!(ok.addrs, vec![SocketAddr::new("93.184.216.34".parse().unwrap(), 443)]);
     }
 }

@@ -7,8 +7,8 @@ import { ApprovalCard } from "./ApprovalCard";
 
 import { t, tNode } from "../../../shared/i18n";
 /**
- * Side drawer with every pending confirmation. A allows and N denies the highlighted request
- * (the first one to begin with), ↑/↓ change it, so a queue is cleared from the keyboard.
+ * Side drawer with every pending confirmation. Alt+Shift+A allows and Alt+Shift+N denies the
+ * highlighted request (the first one to begin with), ↑/↓ change it, so a queue is cleared from the keyboard.
  */
 export function ApprovalDrawer({ items, onClose }: { items: ApprovalRequest[]; onClose: () => void }) {
   const respond = useRespondApproval();

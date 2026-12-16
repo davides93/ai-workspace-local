@@ -63,12 +63,14 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Negato")).toBeInTheDocument();
   });
 
-  it("the shortcut hints (A, N) show only when asked, and are not read out as part of the name", () => {
+  it("the shortcut hints (Alt+Shift+A, Alt+Shift+N) show only when asked, and are not read out as part of the name", () => {
     show({ showShortcuts: true });
     const allow = screen.getByRole("button", { name: "Consenti" });
-    expect(allow).toHaveAttribute("aria-keyshortcuts", "A");
-    expect(within(allow).getByText("A")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByRole("button", { name: "Nega" })).toHaveAttribute("aria-keyshortcuts", "N");
+    expect(allow).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+A");
+    expect(within(allow).getByText("Alt+Shift+A")).toHaveAttribute("aria-hidden", "true");
+    const deny = screen.getByRole("button", { name: "Nega" });
+    expect(deny).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+N");
+    expect(within(deny).getByText("Alt+Shift+N")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("a selectable card reports being selected when it is clicked or focused", async () => {

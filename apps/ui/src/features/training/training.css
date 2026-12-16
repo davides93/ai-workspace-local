@@ -14,6 +14,3 @@
 .tr-log { max-height: 16rem; overflow: auto; margin: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); font-size: 0.78rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tr-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .tr-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-3); }
-.tr-sources { display: flex; flex-direction: column; gap: var(--space-2); border: 0; margin: 0; padding: 0; }
-.tr-sources legend { padding: 0; margin-bottom: var(--space-1); font-weight: 600; }
-.tr-sources label { display: flex; gap: var(--space-2); align-items: center; }

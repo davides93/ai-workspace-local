@@ -55,6 +55,7 @@ export function OptimizationDetail({ id, list, suiteName }: { id: string; list: 
       <Panel title={t("evals.prompt_a_confronto")} icon="list">
         <DataTable
           className="ev-opt-table" label={t("evals.punteggio_del_prompt_attuale_e")} columns={columns} rows={rows} rowKey={(r) => String(r.key)}
+          isRowClickable={(r) => r.key !== "base"}
           onRowClick={(r) => r.key !== "base" && setPicked(r.key)}
         />
       </Panel>
