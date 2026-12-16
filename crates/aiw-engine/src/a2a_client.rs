@@ -27,7 +27,10 @@ fn http_url(raw: &str) -> Result<reqwest::Url> {
 }
 
 fn same_origin(a: &reqwest::Url, b: &reqwest::Url) -> bool {
-    a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+    aiw_core::net::same_origin_parts(
+        (a.scheme(), a.host_str(), a.port_or_known_default()),
+        (b.scheme(), b.host_str(), b.port_or_known_default()),
+    )
 }
 
 /// The Agent Card URL for a registered URL: itself when it names a JSON document, else the well-known path.

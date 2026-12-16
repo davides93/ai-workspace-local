@@ -355,10 +355,7 @@ async fn render_response(res: reqwest::Response, url: reqwest::Url, max: usize, 
 
 /// Is the host of `u` the local machine: `localhost`, `*.localhost` or a loopback address.
 pub fn is_loopback_host(u: &reqwest::Url) -> bool {
-    let Some(host) = u.host_str() else { return false };
-    let host = host.to_ascii_lowercase();
-    let bare = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
-    bare == "localhost" || bare.ends_with(".localhost") || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    u.host_str().is_some_and(|host| aiw_core::net::is_loopback_host(host, true))
 }
 
 /// What replaces a credential in what a server sends back.

@@ -349,9 +349,7 @@ pub fn is_loopback_endpoint(text: &str) -> bool {
         }
     };
     let port_ok = port.is_some_and(|p| p.parse::<u16>().is_ok_and(|n| n > 0));
-    let host_ok = host == "localhost"
-        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
-        || host.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| ip.is_loopback());
+    let host_ok = crate::net::is_loopback_host(host, false);
     host_ok && port_ok
 }
 
