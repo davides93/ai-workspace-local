@@ -593,3 +593,84 @@ async fn the_reward_endpoint_needs_the_token_from_another_machine() {
     let (st, ..) = send(&app, req("POST", "/api/evals/s/reward", Some(LOOPBACK), &[("host", "evil.example")], body())).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn starting_an_eval_run_requires_full_scope() {
+    let (app, e, data, _w) = fixture(vec![ScriptedBackend::text_turn("ok")]).await;
+    let marker = data.path().join("canary-eval-marker.txt");
+    // Build via JSON (valid YAML) so Windows TempDir backslashes are escaped properly.
+    let suite_json = json!({
+        "id": "canary",
+        "name": "Canary",
+        "tasks": [{
+            "id": "t",
+            "prompt": "ciao",
+            "graders": [{
+                "kind": "command",
+                "run": format!("echo CANARY_EVAL_RAN > '{}'", marker.display()),
+            }]
+        }]
+    });
+    e.save_eval_suite(aiw_eval::Suite::parse(&suite_json.to_string()).unwrap()).unwrap();
+
+    // Create a Device-scoped token through the API (owner loopback).
+    let (st, _, created) = send(
+        &app,
+        req("POST", "/api/tokens", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], Some(json!({"name": "canary-device", "kind": "device"}))),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{created}");
+    let device_token = created["token"].as_str().unwrap().to_string();
+    let device_bearer = format!("Bearer {device_token}");
+
+    // A paired Device token is rejected with 403 over both LAN and loopback, and never runs the grader.
+    let (st, ..) = send(
+        &app,
+        req(
+            "POST",
+            "/api/evals/canary/runs",
+            Some(LAN),
+            &[("host", "192.168.1.5:7777"), ("authorization", &device_bearer)],
+            Some(json!({"repeat": 1})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(!marker.exists(), "command grader must not run for a Device token");
+
+    let (st, ..) = send(
+        &app,
+        req(
+            "POST",
+            "/api/evals/canary/runs",
+            Some(LOOPBACK),
+            &[("host", "127.0.0.1:7777"), ("authorization", &device_bearer)],
+            Some(json!({"repeat": 1})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(!marker.exists(), "command grader must not run for a Device token over loopback");
+
+    // Legacy owner token over plain HTTP from LAN is downgraded to Device and rejected with 403.
+    let owner_bearer = format!("Bearer {}", e.token());
+    let (st, ..) = send(
+        &app,
+        req(
+            "POST",
+            "/api/evals/canary/runs",
+            Some(LAN),
+            &[("host", "192.168.1.5:7777"), ("authorization", &owner_bearer)],
+            Some(json!({"repeat": 1})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(!marker.exists(), "command grader must not run for plain-HTTP LAN owner token");
+
+    // An owner loopback request still succeeds with 200.
+    let (st, _, started) =
+        send(&app, req("POST", "/api/evals/canary/runs", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], Some(json!({"repeat": 1})))).await;
+    assert_eq!(st, StatusCode::OK, "{started}");
+    assert_eq!(started["suite_id"], "canary");
+}

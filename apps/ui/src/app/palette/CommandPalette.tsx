@@ -75,6 +75,8 @@ export function CommandPalette({ commands, onClose }: { commands: Command[]; onC
             })}
           </div>
         ))}
+      </div>
+      <div role="status" aria-live="polite" aria-atomic="true">
         {results.length === 0 && <div className="palette-empty muted">{t("shell.nessun_risultato_per", { query })}</div>}
       </div>
     </ModalShell>
