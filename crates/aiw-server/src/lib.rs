@@ -1643,22 +1643,32 @@ struct VoiceQuery {
 
 /// `POST /api/voice/transcribe`: the raw audio (`Content-Type: audio/wav`…), or JSON
 /// `{"audio": base64, "mime"?, "language"?}` for the app's IPC bridge, which carries JSON only.
-async fn voice_transcribe(State(s): State<AppState>, Query(q): Query<VoiceQuery>, req: Request) -> Result<Json<Transcript>, Response> {
+async fn voice_transcribe(State(s): State<AppState>, Query(q): Query<VoiceQuery>, req: Request) -> Response {
     use base64::Engine as _;
     let ct = req.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("audio/wav").to_string();
-    let body = axum::body::to_bytes(req.into_body(), VOICE_BODY_LIMIT).await.map_err(|_| audio_too_large())?;
+    let Ok(body) = axum::body::to_bytes(req.into_body(), VOICE_BODY_LIMIT).await else {
+        return audio_too_large();
+    };
     let invalid = |m: String| ApiError(Error::Invalid(m)).into_response();
     let (audio, mime, language) = if ct.starts_with("application/json") {
-        let v: Value =
-            serde_json::from_slice(&body).map_err(|e| invalid(format!("JSON non valido: {}", extract::localize(&e.to_string()))))?;
-        let b64 = v["audio"].as_str().ok_or_else(|| invalid("manca il campo audio (base64)".into()))?;
-        let audio =
-            base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| invalid("l'audio non è base64 valido".into()))?;
+        let v: Value = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(e) => return invalid(format!("JSON non valido: {}", extract::localize(&e.to_string()))),
+        };
+        let Some(b64) = v["audio"].as_str() else {
+            return invalid("manca il campo audio (base64)".into());
+        };
+        let Ok(audio) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else {
+            return invalid("l'audio non è base64 valido".into());
+        };
         (audio, v["mime"].as_str().unwrap_or("audio/wav").to_string(), v["language"].as_str().map(String::from).or(q.language))
     } else {
         (body.to_vec(), ct, q.language)
     };
-    s.engine.transcribe(&audio, &mime, language.as_deref()).await.map(Json).map_err(|e| ApiError(e).into_response())
+    match s.engine.transcribe(&audio, &mime, language.as_deref()).await {
+        Ok(t) => Json(t).into_response(),
+        Err(e) => ApiError(e).into_response(),
+    }
 }
 
 /// What the speech routes accept: the app's own shape and OpenAI's (`input`, `model`).
