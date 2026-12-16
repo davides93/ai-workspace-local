@@ -259,6 +259,52 @@ describe("aiw.attachments", () => {
   });
 });
 
+describe("aiw.privacy", () => {
+  it("becomes a count-only privacy notice row when any redaction/masking/image count is positive", () => {
+    const items = fold([
+      {
+        type: "CUSTOM",
+        name: "aiw.privacy",
+        value: {
+          mode: "mask",
+          image_policy: "strip",
+          redacted_secrets: 1,
+          masked_pii: 2,
+          stripped_images: 1,
+          sent_images: 0,
+          runtime: "remote-openai",
+          model: "gpt-4o",
+        },
+      },
+    ]);
+    expect(items).toEqual([
+      {
+        kind: "privacy",
+        id: "pv-0",
+        notice: {
+          mode: "mask",
+          image_policy: "strip",
+          redacted_secrets: 1,
+          masked_pii: 2,
+          stripped_images: 1,
+          sent_images: 0,
+          runtime: "remote-openai",
+          model: "gpt-4o",
+        },
+      },
+    ]);
+  });
+
+  it("ignores events with all zero counts or invalid payloads", () => {
+    expect(
+      fold([
+        { type: "CUSTOM", name: "aiw.privacy", value: { mode: "mask", redacted_secrets: 0, masked_pii: 0, stripped_images: 0, sent_images: 0 } },
+        { type: "CUSTOM", name: "aiw.privacy", value: null },
+      ]),
+    ).toEqual([]);
+  });
+});
+
 describe("historyToItems", () => {
   const at = "2026-11-02T10:00:00Z";
   it("keeps the attachments of a user message, and leaves the key out without any", () => {

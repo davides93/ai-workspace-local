@@ -1,7 +1,7 @@
 import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
 import { applyA2ui, type A2uiMessage } from "../a2ui";
 import { asQuestionOutcome, asSecretOutcome, parseQuestion, parseQuestionResult, parseSecret, parseSecretResult, QUESTION_EVENT, QUESTION_RESOLVED_EVENT, SECRET_EVENT, SECRET_RESOLVED_EVENT, SECRET_TOOL, toAnswer, toolOfQuestion } from "../../ask/model";
-import { ATTACHMENTS_EVENT, CHECK, checkText, FORMAT_CHECK, formatCheckText, HANDOFF, modelLabel, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type ToolImage } from "./items";
+import { ATTACHMENTS_EVENT, CHECK, checkText, FORMAT_CHECK, formatCheckText, HANDOFF, modelLabel, PRIVACY_EVENT, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type PrivacyNotice, type ToolImage } from "./items";
 import { resultStatus } from "./tools";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -48,6 +48,28 @@ function updateInState<K extends "text" | "reasoning" | "tool" | "subagent">(
   const cur = state.items[i] as Of<K>;
   const next = fn(cur);
   if (next !== cur) replaceAt(state, i, next);
+}
+
+/** A well-formed `aiw.privacy` custom event (count-only telemetry, never raw secrets/PII/image bytes). */
+export function parsePrivacyEvent(value: unknown): PrivacyNotice | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  const num = (k: string) => (typeof v[k] === "number" && Number.isFinite(v[k]) && v[k] > 0 ? Math.floor(v[k]) : 0);
+  const redacted_secrets = num("redacted_secrets");
+  const masked_pii = num("masked_pii");
+  const stripped_images = num("stripped_images");
+  const sent_images = num("sent_images");
+  if (redacted_secrets === 0 && masked_pii === 0 && stripped_images === 0 && sent_images === 0) return null;
+  return {
+    mode: typeof v.mode === "string" ? v.mode : "mask",
+    image_policy: typeof v.image_policy === "string" ? v.image_policy : "ask",
+    redacted_secrets,
+    masked_pii,
+    stripped_images,
+    sent_images,
+    ...(typeof v.runtime === "string" && v.runtime ? { runtime: v.runtime } : {}),
+    ...(typeof v.model === "string" && v.model ? { model: v.model } : {}),
+  };
 }
 
 /** A well-formed `aiw.image` custom event: `{ toolCallId, mime, data }` with `data` as base64 (no `data:` prefix). */
@@ -330,6 +352,12 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case ATTACHMENTS_EVENT: {
       const warning = (value as { warning?: unknown } | null)?.warning;
       if (typeof warning === "string" && warning) append(state, { kind: "warning", id: `aw-${items.length}`, text: warning });
+      return;
+    }
+    case PRIVACY_EVENT: {
+      const notice = parsePrivacyEvent(value);
+      if (!notice) return;
+      append(state, { kind: "privacy", id: `pv-${items.length}`, notice });
       return;
     }
     case "aiw.format_error":
