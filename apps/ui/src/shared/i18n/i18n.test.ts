@@ -1,12 +1,18 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { en } from "./en";
 import { it as itCatalog } from "./it";
-import { forceLocale, localeFromBrowser, resolveLocale } from "./locale";
-import { formatMessage, labelMap, t, tFields, tNode } from "./t";
+import { forceLocale, getLanguageSetting, getLocale, localeFromBrowser, resolveLocale, setLanguageSetting } from "./locale";
+import { __resetCatalogsForTest, ensureLocale, formatMessage, isLocaleLoaded, labelMap, registerCatalog, t, tFields, tNode } from "./t";
 import { formatBytes, formatDuration, formatNumber, relTime } from "../lib/format";
 import smokeScript from "../../../scripts/smoke.mjs?raw";
+import tSource from "./t.ts?raw";
 
-afterEach(() => forceLocale("it"));
+afterEach(() => {
+  __resetCatalogsForTest();
+  registerCatalog("it", itCatalog);
+  registerCatalog("en", en);
+  forceLocale("it");
+});
 
 const placeholders = (s: string): string[] => {
   // parameter names and plural selectors: {name} and {n, plural, ...}
@@ -137,5 +143,124 @@ describe("formatting follows the active language", () => {
     expect(relTime(Date.now() - 5000)).toBe("now");
     expect(relTime(Date.now() - 5 * 60_000)).toMatch(/5 min/);
     expect(formatDuration(3 * 86400)).toBe("3 d");
+  });
+});
+
+describe("lazy catalog loading", () => {
+  it("t.ts does not statically import ./it or ./en catalogs", () => {
+    expect(tSource).not.toMatch(/^\s*import\s+(?!type\b)[^;]*?from\s+["']\.\/(?:it|en)["']/m);
+    expect(tSource).not.toMatch(/^\s*import\s+["']\.\/(?:it|en)["']/m);
+    expect(tSource).toMatch(/import\s+type\s+\{[^}]*\bMessageKey\b[^}]*\}\s+from\s+["']\.\/it["']/);
+    expect(tSource).toMatch(/import\(["']\.\/it["']\)/);
+    expect(tSource).toMatch(/import\(["']\.\/en["']\)/);
+  });
+
+  it("resolves boot messages in both languages before catalogs are loaded", () => {
+    __resetCatalogsForTest();
+    expect(isLocaleLoaded("it")).toBe(false);
+    expect(isLocaleLoaded("en")).toBe(false);
+
+    forceLocale("it");
+    expect(t("shell.avvio_del_workspace")).toBe(itCatalog["shell.avvio_del_workspace"]);
+    expect(t("shell.non_riesco_ad_avviare_il")).toBe(itCatalog["shell.non_riesco_ad_avviare_il"]);
+    expect(t("shell.riprova")).toBe(itCatalog["shell.riprova"]);
+
+    forceLocale("en");
+    expect(t("shell.avvio_del_workspace")).toBe(en["shell.avvio_del_workspace"]);
+    expect(t("shell.non_riesco_ad_avviare_il")).toBe(en["shell.non_riesco_ad_avviare_il"]);
+    expect(t("shell.riprova")).toBe(en["shell.riprova"]);
+  });
+
+  it("ensureLocale dynamically loads only the requested catalog and caches it", async () => {
+    __resetCatalogsForTest();
+    await ensureLocale("en");
+    expect(isLocaleLoaded("en")).toBe(true);
+    expect(isLocaleLoaded("it")).toBe(false);
+    forceLocale("en");
+    expect(t("common.language")).toBe("Language");
+
+    const enLoader = vi.fn(async () => en);
+    __resetCatalogsForTest({ en: enLoader });
+    await ensureLocale("en");
+    await ensureLocale("en");
+    expect(enLoader).toHaveBeenCalledTimes(1);
+  });
+
+  it("ensureLocale deduplicates concurrent calls and retries after a failure", async () => {
+    let resolveLoad!: (c: typeof en) => void;
+    const enLoader = vi.fn(() => new Promise<typeof en>((resolve) => { resolveLoad = resolve; }));
+    __resetCatalogsForTest({ en: enLoader });
+
+    const first = ensureLocale("en");
+    const second = ensureLocale("en");
+    expect(first).toBe(second);
+    expect(enLoader).toHaveBeenCalledTimes(1);
+
+    resolveLoad(en);
+    await Promise.all([first, second]);
+    expect(isLocaleLoaded("en")).toBe(true);
+
+    let shouldFail = true;
+    const flakyLoader = vi.fn(async () => {
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error("network error");
+      }
+      return en;
+    });
+    __resetCatalogsForTest({ en: flakyLoader });
+
+    await expect(ensureLocale("en")).rejects.toThrow("network error");
+    expect(isLocaleLoaded("en")).toBe(false);
+    await ensureLocale("en");
+    expect(isLocaleLoaded("en")).toBe(true);
+    expect(flakyLoader).toHaveBeenCalledTimes(2);
+  });
+
+  it("setLanguageSetting waits for catalog load and prevents out-of-order switches", async () => {
+    let resolveEn!: (c: typeof en) => void;
+    let resolveIt!: (c: typeof itCatalog) => void;
+    const enLoader = vi.fn(() => new Promise<typeof en>((resolve) => { resolveEn = resolve; }));
+    const itLoader = vi.fn(() => new Promise<typeof itCatalog>((resolve) => { resolveIt = resolve; }));
+    __resetCatalogsForTest({ en: enLoader, it: itLoader });
+
+    // Start on Italian with only `it` loaded.
+    const init = ensureLocale("it");
+    resolveIt(itCatalog);
+    await init;
+    forceLocale("it");
+    expect(getLocale()).toBe("it");
+
+    // Trigger a slow switch to English, then immediately switch back to Italian.
+    const slowEn = setLanguageSetting("en");
+    expect(getLocale()).toBe("it");
+    await setLanguageSetting("it");
+    expect(getLocale()).toBe("it");
+
+    // When the stale English load finishes, it must not overwrite the newer Italian selection.
+    resolveEn(en);
+    await slowEn;
+    expect(getLocale()).toBe("it");
+    expect(getLanguageSetting()).toBe("it");
+
+    // Also verify two concurrent async switches when neither catalog is loaded yet.
+    let resolveEn2!: (c: typeof en) => void;
+    let resolveIt2!: (c: typeof itCatalog) => void;
+    __resetCatalogsForTest({
+      en: () => new Promise<typeof en>((resolve) => { resolveEn2 = resolve; }),
+      it: () => new Promise<typeof itCatalog>((resolve) => { resolveIt2 = resolve; }),
+    });
+
+    const firstSwitch = setLanguageSetting("en");
+    const secondSwitch = setLanguageSetting("it");
+    resolveIt2(itCatalog);
+    await secondSwitch;
+    expect(getLocale()).toBe("it");
+
+    resolveEn2(en);
+    await firstSwitch;
+    expect(getLocale()).toBe("it");
+    expect(getLanguageSetting()).toBe("it");
+    expect(t("common.language")).toBe("Lingua");
   });
 });

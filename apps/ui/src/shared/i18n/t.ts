@@ -1,12 +1,71 @@
 import { createElement, Fragment, useCallback, type ReactNode } from "react";
 import { getLocale, intlTag, useLocale, type Locale } from "./locale";
-import { en } from "./en";
-import { it, type MessageKey } from "./it";
+import type { MessageKey } from "./it";
 
 export type { MessageKey } from "./it";
 export type Params = Record<string, string | number>;
+export type Catalog = Record<MessageKey, string>;
 
-const catalogs: Record<Locale, Record<MessageKey, string>> = { it, en };
+/** Inline translations for the three keys rendered by Boot/BootError before the locale catalog finishes loading. */
+const BOOT_MESSAGES: Record<Locale, Partial<Catalog>> = {
+  it: {
+    "shell.avvio_del_workspace": "Avvio del workspace…",
+    "shell.non_riesco_ad_avviare_il": "Non riesco ad avviare il workspace",
+    "shell.riprova": "Riprova",
+  },
+  en: {
+    "shell.avvio_del_workspace": "Starting the workspace…",
+    "shell.non_riesco_ad_avviare_il": "I couldn't start the workspace",
+    "shell.riprova": "Try again",
+  },
+};
+
+const defaultLoaders: Record<Locale, () => Promise<Catalog>> = {
+  it: () => import("./it").then((m) => m.it),
+  en: () => import("./en").then((m) => m.en),
+};
+
+let catalogLoaders: Record<Locale, () => Promise<Catalog>> = defaultLoaders;
+const catalogs: Partial<Record<Locale, Catalog>> = {};
+const pending = new Map<Locale, Promise<void>>();
+
+/** Whether the catalog for `locale` is already loaded in memory. */
+export function isLocaleLoaded(locale: Locale): boolean {
+  return catalogs[locale] !== undefined;
+}
+
+/** Registers a preloaded catalog in memory (used by synchronous test setups). */
+export function registerCatalog(locale: Locale, catalog: Catalog): void {
+  catalogs[locale] = catalog;
+}
+
+/** Dynamically imports and caches the catalog for `locale`, deduplicating concurrent loads. */
+export function ensureLocale(locale: Locale): Promise<void> {
+  if (catalogs[locale]) return Promise.resolve();
+  const existing = pending.get(locale);
+  if (existing) return existing;
+  const promise = catalogLoaders[locale]()
+    .then((catalog) => {
+      catalogs[locale] = catalog;
+    })
+    .finally(() => {
+      pending.delete(locale);
+    });
+  pending.set(locale, promise);
+  return promise;
+}
+
+/** Test-only helper to clear cached catalogs and optionally override dynamic loaders. */
+export function __resetCatalogsForTest(loaders?: Partial<Record<Locale, () => Promise<Catalog>>>): void {
+  delete catalogs.it;
+  delete catalogs.en;
+  pending.clear();
+  catalogLoaders = loaders ? { ...defaultLoaders, ...loaders } : defaultLoaders;
+}
+
+function resolveRawMessage(key: MessageKey, locale: Locale): string {
+  return catalogs[locale]?.[key] ?? BOOT_MESSAGES[locale][key] ?? catalogs.it?.[key] ?? key;
+}
 
 /**
  * Message syntax (a small subset of ICU MessageFormat):
@@ -80,7 +139,7 @@ export function formatMessage(message: string, params: Params | undefined, local
 /** Translates `key` into the active language. Usable anywhere; React components should prefer `useT()` so they re-render on a language change. */
 export function t(key: MessageKey, params?: Params): string {
   const locale = getLocale();
-  return formatMessage(catalogs[locale][key] ?? it[key] ?? key, params, locale);
+  return formatMessage(resolveRawMessage(key, locale), params, locale);
 }
 
 export type TFunction = typeof t;
@@ -88,7 +147,7 @@ export type TFunction = typeof t;
 /** `t` bound to the active language; the component re-renders when the language changes. */
 export function useT(): TFunction {
   const locale = useLocale();
-  return useCallback<TFunction>((key, params) => formatMessage(catalogs[locale][key] ?? it[key] ?? key, params, locale), [locale]);
+  return useCallback<TFunction>((key, params) => formatMessage(resolveRawMessage(key, locale), params, locale), [locale]);
 }
 
 /**
