@@ -35,8 +35,8 @@ describe("tokens.css", () => {
     expect(css.match(/data-theme="dark"\]\s*\{/g)?.length).toBe(1);
     expect(css).not.toMatch(/prefers-color-scheme:\s*dark\)\s*\{\s*:root:not/);
   });
-  it("defines the spacing, z-index and duration scales", () => {
-    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow"]) expect(css).toContain(v);
+  it("defines the spacing, z-index, duration and target-size scales", () => {
+    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow", "--target-min", "--target-coarse"]) expect(css).toContain(v);
   });
   it("defines scroll-padding clearance tokens in rem units", () => {
     for (const v of [
