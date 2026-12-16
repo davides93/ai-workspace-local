@@ -108,6 +108,9 @@ pub struct EngineOptions {
     /// The vault is only read, never made, migrated or changed (see [`vault::start`]): for a one-shot command that may run while
     /// the app or the daemon has the same data open. The app and the daemon leave it false.
     pub secrets_read_only: bool,
+    /// Tests only: allow direct model URLs on loopback addresses (never set in production).
+    #[doc(hidden)]
+    pub allow_loopback_model_urls: bool,
 }
 
 /// One event on the global bus (Tauri forwards these as `aiw://run-event`).
@@ -366,7 +369,9 @@ impl Engine {
         }
         // Tests (`offline`) never look into the real home of the developer.
         let external_roots = if opts.offline { ExternalRoots::none() } else { ExternalRoots::detect() };
-        let hub = Hub::new(HubConfig::from_env());
+        let mut hub_cfg = HubConfig::from_env();
+        hub_cfg.allow_loopback_urls = opts.allow_loopback_model_urls;
+        let hub = Hub::new(hub_cfg);
         Engine::load_provider_settings(&hub, &store);
         let models = Arc::new(RwLock::new(aiw_models::scan_all(&models_dir, &external_roots)));
         let m2 = models.clone();
