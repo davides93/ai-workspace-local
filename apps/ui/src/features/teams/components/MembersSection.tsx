@@ -7,14 +7,15 @@ import { t } from "../../../shared/i18n";
 const issueOf = (issues: TeamIssue[], field: TeamIssue["field"]) => issues.find((i) => i.field === field && i.level === "error")?.message;
 
 /** One option list: the agents that are not taken yet, remote ones apart. */
-function AgentSelect({ id, value, options, taken, onChange, placeholder, label }: {
+function AgentSelect({ id, value, options, taken, onChange, placeholder, label, "aria-describedby": ariaDescribedBy, "aria-invalid": ariaInvalid }: {
   id: string; value: string; options: AgentOption[]; taken: readonly string[]; onChange: (id: string) => void; placeholder: string; label: string;
+  "aria-describedby"?: string; "aria-invalid"?: boolean;
 }) {
   const free = options.filter((o) => o.id === value || !taken.includes(o.id));
   const local = free.filter((o) => !o.remote);
   const remote = free.filter((o) => o.remote);
   return (
-    <Select id={id} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+    <Select id={id} aria-label={label} aria-describedby={ariaDescribedBy} aria-invalid={ariaInvalid} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{placeholder}</option>
       {value && !options.some((o) => o.id === value) && <option value={value}>{t("teams.non_trovato", { value })}</option>}
       {local.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -94,11 +95,13 @@ export function MembersSection({ team, options, issues, onChange }: {
             <AgentSelect
               id="tm-add" label={t("teams.aggiungi_un_membro")} value={adding} options={options} taken={[...memberIds, ...(team.supervisor ? [team.supervisor] : [])]}
               placeholder={t("teams.aggiungi_un_membro_2")} onChange={add}
+              aria-describedby={membersError ? "tm-members-error tm-members-hint" : "tm-members-hint"}
+              aria-invalid={membersError ? true : undefined}
             />
           </div>
         )}
-        {membersError && <span className="field-error" role="alert">{membersError}</span>}
-        <span className="hint">
+        {membersError && <span id="tm-members-error" className="field-error" role="alert">{membersError}</span>}
+        <span id="tm-members-hint" className="hint">
           {team.strategy === "pipeline" ? t("teams.members_hint_pipeline") : t("teams.members_hint_roles")}{" "}{t("teams.si_possono_usare_anche_agenti")}</span>
       </div>
 
