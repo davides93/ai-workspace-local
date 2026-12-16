@@ -63,12 +63,14 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Negato")).toBeInTheDocument();
   });
 
-  it("the shortcut hints (A, N) show only when asked, and are not read out as part of the name", () => {
+  it("the shortcut hints (Alt+Shift+A, Alt+Shift+N) show only when asked, and are not read out as part of the name", () => {
     show({ showShortcuts: true });
     const allow = screen.getByRole("button", { name: "Consenti" });
-    expect(allow).toHaveAttribute("aria-keyshortcuts", "A");
-    expect(within(allow).getByText("A")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByRole("button", { name: "Nega" })).toHaveAttribute("aria-keyshortcuts", "N");
+    expect(allow).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+A");
+    expect(within(allow).getByText("Alt+Shift+A")).toHaveAttribute("aria-hidden", "true");
+    const deny = screen.getByRole("button", { name: "Nega" });
+    expect(deny).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+N");
+    expect(within(deny).getByText("Alt+Shift+N")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("a selectable card reports being selected when it is clicked or focused", async () => {
@@ -83,6 +85,22 @@ describe("ApprovalCard", () => {
     show({ afterExternal: true, request: request({ tool: "aiw_model_download" }) });
     expect(screen.getByText("Richiesta arrivata dopo la lettura di contenuti esterni.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Consenti per la sessione" })).toBeNull();
+  });
+
+  it("renders cloud_image_consent with one-click Allow image once and Keep stripped actions", async () => {
+    const { user, onRespond } = show({
+      request: request({
+        tool: "cloud_image_consent",
+        args: { runtime: "remote-openai", runtime_name: "OpenAI", model: "gpt-4o", image_count: 1 },
+        reason: "1 attached image held",
+      }),
+    });
+    expect(screen.getByText("Privacy cloud · Immagine in attesa")).toBeInTheDocument();
+    expect(screen.getByText(/OpenAI \(gpt-4o\)/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Consenti per la sessione" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Consenti immagine una volta" }));
+    await user.click(screen.getByRole("button", { name: "Mantieni rimossa" }));
+    expect(onRespond.mock.calls).toEqual([["allow"], ["deny"]]);
   });
 
   it("renders a dedicated CloudEscalationCard for cloud_escalation with structured fields and no raw tool name", async () => {

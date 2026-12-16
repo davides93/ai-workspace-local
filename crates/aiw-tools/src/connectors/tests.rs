@@ -125,3 +125,75 @@ fn day_labels_are_in_italian() {
     let d = Local.from_local_datetime(&NaiveDate::from_ymd_opt(2030, 6, 10).unwrap().and_hms_opt(9, 0, 0).unwrap()).earliest().unwrap();
     assert_eq!(day_label(d), "lunedì 10 giugno");
 }
+
+#[tokio::test]
+async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
+    use axum::{routing::get, Router};
+
+    let d = day(0);
+    let body1 = ics_for(d, 10, "Remoto Beta");
+    let body2 = ics_for(d, 9, "Remoto Alfa");
+    let body3 = ics_for(d, 11, "Remoto Gamma");
+    let delay = std::time::Duration::from_millis(250);
+
+    let app = Router::new()
+        .route(
+            "/cal1.ics",
+            get(move || {
+                let b = body1.clone();
+                async move {
+                    tokio::time::sleep(delay).await;
+                    b
+                }
+            }),
+        )
+        .route(
+            "/cal2.ics",
+            get(move || {
+                let b = body2.clone();
+                async move {
+                    tokio::time::sleep(delay).await;
+                    b
+                }
+            }),
+        )
+        .route(
+            "/cal3.ics",
+            get(move || {
+                let b = body3.clone();
+                async move {
+                    tokio::time::sleep(delay).await;
+                    b
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let dir = tempfile::tempdir().unwrap();
+    let local_ics = dir.path().join("locale.ics");
+    std::fs::write(&local_ics, ics_for(d, 8, "Locale Zero")).unwrap();
+
+    let shared = ConnectorSettings::new(Config {
+        calendar_enabled: true,
+        calendar_sources: vec![
+            format!("http://{addr}/cal1.ics"),
+            format!("http://{addr}/cal2.ics"),
+            format!("http://{addr}/cal3.ics"),
+            local_ics.display().to_string(),
+        ],
+        ..Default::default()
+    });
+
+    let start_day = midnight(Local::now());
+    let t0 = std::time::Instant::now();
+    let (events, notes) = shared.calendar_events(start_day, start_day + Duration::days(1)).await;
+    let elapsed = t0.elapsed();
+
+    assert!(notes.is_empty(), "{notes:?}");
+    let summaries: Vec<&str> = events.iter().map(|e| e.summary.as_str()).collect();
+    assert_eq!(summaries, vec!["Locale Zero", "Remoto Alfa", "Remoto Beta", "Remoto Gamma"]);
+    assert!(elapsed < std::time::Duration::from_millis(650), "expected concurrent ICS fetch (~250ms), got {elapsed:?}");
+}

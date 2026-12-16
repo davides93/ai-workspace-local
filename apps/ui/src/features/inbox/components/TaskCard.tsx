@@ -111,7 +111,9 @@ export function TaskCard({ task, busy, answering, actions, onNavigate }: {
         <time className="faint text-xs" dateTime={task.updated_at}>{relTime(task.updated_at)}</time>
       </header>
       {sentence && <p className="tk-pause text-sm"><Icon name={task.stopping ? "pause" : "clock"} size={14} /><span>{sentence}</span></p>}
-      {refused && <p className="tk-refusal text-sm"><Icon name="alert" size={14} /><span>{refused}</span></p>}
+      <div role="alert" className="tk-refusal-live">
+        {refused && <p className="tk-refusal text-sm"><Icon name="alert" size={14} /><span>{refused}</span></p>}
+      </div>
       <p className="muted text-sm tk-progress">{progressLine(progress)}</p>
       {progress.last_text && <p className="text-sm tk-said"><span className="faint">{t("inbox.task_last_text")}{" "}</span>{progress.last_text}</p>}
       {task.waiting_approval && (

@@ -29,8 +29,8 @@ export function PairForm({ address, code, codeRef, pending, onAddress, onCode, o
         <Input id="peer-address" mono placeholder="192.168.1.20:7777" value={address} onChange={(e) => onAddress(e.target.value)} autoComplete="off" aria-invalid={!!errors.address} />
       </Field>
       <Field label={t("devices.codice")} htmlFor="peer-code" error={errors.code}>
-        <input
-          id="peer-code" ref={codeRef} className="input mono" inputMode="numeric" placeholder="123 456" maxLength={7} value={code}
+        <Input
+          id="peer-code" ref={codeRef} mono inputMode="numeric" placeholder="123 456" maxLength={7} value={code}
           onChange={(e) => onCode(e.target.value)} autoComplete="one-time-code" aria-invalid={!!errors.code}
         />
       </Field>

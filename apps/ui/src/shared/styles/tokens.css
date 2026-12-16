@@ -95,9 +95,17 @@
   /* Layout */
   --rail-w: 232px;
   --inspector-w: 312px;
+  --target-min: 24px;
+  --target-coarse: 40px;
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
   --focus-outline: 2px solid var(--accent);
   --focus-outline-offset: 2px;
+  --scroll-pad-top: 0rem;
+  --scroll-pad-bottom: 0rem;
+  --sticky-savebar-clear: 7rem;
+  --sticky-setbar-clear: 7.5rem;
+  --sticky-undo-clear: 5.5rem;
+  --fixed-viewbar-clear: 5.5rem;
 }
 
 :root[data-theme="dark"] {
