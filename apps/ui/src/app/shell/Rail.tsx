@@ -70,8 +70,6 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
   const menuLabel = openProposals > 0
     ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
     : t("shell.menu");
-  const updateLabel = update ? t("shell.aggiornamento_disponibile_versione", { version: update.version }) : "";
-
   const [expanded, setExpanded] = useState<ExpandedGroups>(() => {
     const initial: ExpandedGroups = { ...DEFAULT_EXPANDED, ...readStoredGroups() };
     const activeGroup = groupOfRoute(current);
@@ -93,7 +91,6 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
       return next;
     });
   };
-
   return (
     <nav className="rail" aria-label={t("shell.sezioni")}>
       <div className="rail-top">
@@ -105,9 +102,10 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
           </div>
         </div>
         {update && (
-          <Link to="/settings" className="rail-update" title={t("shell.disponibile_la_versione", { version: update.version })} aria-label={updateLabel}>
+          <Link to="/settings" className="rail-update" title={t("shell.disponibile_la_versione", { version: update.version })}>
             <Icon name="download" size={15} />
-            <span className="nav-text">{t("shell.aggiornamento", { version: update.version })}</span>
+            <span className="nav-text">{t("shell.aggiornamento", { version: update.version })}</span>{" "}
+            <span className="sr-only">{`— ${t("shell.disponibile")}`}</span>
           </Link>
         )}
         <DeviceChip />

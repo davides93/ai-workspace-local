@@ -179,7 +179,7 @@ for (const size of SIZES) {
 
     test.describe(`${size.name} · ${theme} · English`, () => {
       test.use({ viewport: size.viewport, colorScheme: theme, locale: "en-US" });
-      for (const route of ["/", "/chat/ses_pdf", "/models", "/settings", "/documents", "/devices", "/inbox"]) {
+      for (const route of ["/", "/chat/ses_pdf", "/models", "/settings", "/documents", "/devices", "/inbox", "/teams/revisione", "/workflows/inbox-digest", "/agents/coder", "/runtimes"]) {
         test(route, async ({ page }, info) => {
           await openApp(page, route, { theme, mode: "developer" });
           await expect(page.locator("html")).toHaveAttribute("lang", "en");
@@ -199,4 +199,79 @@ for (const size of SIZES) {
       });
     });
   }
+}
+
+const LABEL_IN_NAME_LOCALES = [
+  {
+    locale: "en-US",
+    lang: "en",
+    checkNow: "Check now",
+    railName: "Sections",
+    updatePrefix: /^Update \S+ — available$/,
+    startIdle: "Start LM Studio",
+    startBusy: "Starting… LM Studio",
+    backChecks: [
+      { route: "/teams/revisione", name: "Team — Back to teams" },
+      { route: "/workflows/inbox-digest", name: "Workflow — Back to workflows" },
+      { route: "/agents/coder", name: "Agents — Back to agents" },
+    ],
+  },
+  {
+    locale: "it-IT",
+    lang: "it",
+    checkNow: "Controlla ora",
+    railName: "Sezioni",
+    updatePrefix: /^Aggiornamento \S+ — disponibile$/,
+    startIdle: "Avvia LM Studio",
+    startBusy: "Avvio… LM Studio",
+    backChecks: [
+      { route: "/teams/revisione", name: "Team — Torna ai team" },
+      { route: "/workflows/inbox-digest", name: "Workflow — Torna ai workflow" },
+      { route: "/agents/coder", name: "Agenti — Torna agli agenti" },
+    ],
+  },
+] as const;
+
+for (const cfg of LABEL_IN_NAME_LOCALES) {
+  test.describe(`label-in-name · ${cfg.locale}`, () => {
+    test.use({ locale: cfg.locale, colorScheme: "light" });
+
+    test("mobile back links expose visible text at the start of the accessible name", async ({ page }, info) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      for (const item of cfg.backChecks) {
+        await openApp(page, item.route, { theme: "light", mode: "developer" });
+        await expect(page.locator("html")).toHaveAttribute("lang", cfg.lang);
+        await expect(page.getByRole("link", { name: item.name, exact: true })).toBeVisible();
+        await expectNoBlockingViolations(page, info);
+      }
+    });
+
+    test("runtimes busy state updates the accessible name with the visible label first", async ({ page }, info) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openApp(page, "/runtimes", { theme: "light", mode: "developer" });
+      await expect(page.locator("html")).toHaveAttribute("lang", cfg.lang);
+      const startBtn = page.getByRole("button", { name: cfg.startIdle, exact: true });
+      await expect(startBtn).toBeVisible();
+      await startBtn.click();
+      const busyBtn = page.getByRole("button", { name: cfg.startBusy, exact: true });
+      await expect(busyBtn).toBeVisible();
+      await expect(busyBtn).toBeDisabled();
+      await expectNoBlockingViolations(page, info);
+    });
+
+    for (const size of [
+      { name: "900", viewport: { width: 900, height: 900 } },
+      { name: "1440", viewport: { width: 1440, height: 900 } },
+    ] as const) {
+      test(`rail update control keeps full accessible name at ${size.name}px`, async ({ page }, info) => {
+        await page.setViewportSize(size.viewport);
+        await openApp(page, "/settings", { theme: "light", mode: "developer" });
+        await expect(page.locator("html")).toHaveAttribute("lang", cfg.lang);
+        await page.getByRole("button", { name: cfg.checkNow, exact: true }).click();
+        const rail = page.getByRole("navigation", { name: cfg.railName });
+        await expect(rail.getByRole("link", { name: cfg.updatePrefix })).toBeVisible();
+        await expectNoBlockingViolations(page, info);
+      });
+    }
+  });
 }
