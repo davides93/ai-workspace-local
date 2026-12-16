@@ -2284,11 +2284,7 @@ impl Engine {
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
-            policy: Policy {
-                mode: agent.mode.clone(),
-                rules: self.run_rules(),
-                sandbox_available: aiw_tools::shell::sandbox_backend().is_some(),
-            },
+            policy: Policy::new(agent.mode.clone(), self.run_rules(), aiw_tools::shell::sandbox_backend().is_some()),
             agent,
             profile,
             history,
@@ -2634,7 +2630,7 @@ impl Engine {
         let channel_kind = channels::agent_kind(&session.agent_id).map(|(k, _)| k);
         let read_only_run = proactive_run || channel_kind == Some(channels::RunKind::ReadOnly);
         if read_only_run {
-            run_input.policy.rules.retain(|r| r.action == "deny");
+            run_input.policy.retain_rules(|r| r.action == "deny");
         }
         if channel_kind == Some(channels::RunKind::Ask) && host::mode_rank(&run_input.policy.mode) > host::mode_rank("ask") {
             run_input.policy.mode = "ask".into();
@@ -3750,7 +3746,7 @@ impl Engine {
             return Err(Error::Unsupported(why));
         }
         let mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
-        let policy = Policy { mode, rules: self.run_rules(), sandbox_available: aiw_tools::shell::sandbox_backend().is_some() };
+        let policy = Policy::new(mode, self.run_rules(), aiw_tools::shell::sandbox_backend().is_some());
         let subject = t.subject(&args);
         let audit = |decision: &str| {
             let _ = self.0.store.add_audit(&AuditEntry {
