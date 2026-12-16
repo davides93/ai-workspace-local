@@ -879,9 +879,16 @@ impl Engine {
             }
         };
         let q = q.remove(0);
-        let mut top = TopK::new(CANDIDATES);
-        self.0.store.kb_scan_vectors(filter, &model, |id, v| top.push(id, crate::memory::cosine(&q, v))).ok()?;
-        Some(top.finish().into_iter().map(|(id, _)| id).collect())
+        let engine = self.clone();
+        let filter = filter.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut top = TopK::new(CANDIDATES);
+            engine.0.store.kb_scan_vectors(&filter, &model, |id, v| top.push(id, crate::memory::cosine(&q, v))).ok()?;
+            Some(top.finish().into_iter().map(|(id, _)| id).collect())
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     // ------------------------------------------------------------ agent

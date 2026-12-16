@@ -11,7 +11,8 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// One row of the `runs` table.
@@ -55,6 +56,8 @@ pub struct Store {
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
     #[cfg(test)]
     query_count: AtomicUsize,
+    /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
+    a2a_get_count: AtomicU64,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -381,6 +384,7 @@ impl Store {
             codec: RwLock::new(None),
             #[cfg(test)]
             query_count: AtomicUsize::new(0),
+            a2a_get_count: AtomicU64::new(0),
         })
     }
 
@@ -460,6 +464,7 @@ impl Store {
         Ok(())
     }
     pub fn a2a_get(&self, id: &str) -> Result<Option<(serde_json::Value, Option<String>)>> {
+        self.a2a_get_count.fetch_add(1, Ordering::Relaxed);
         let row: Option<(String, Option<String>)> = self
             .conn
             .lock()
@@ -468,6 +473,10 @@ impl Store {
             .optional()
             .map_err(db)?;
         row.map(|(j, s)| Ok((serde_json::from_str(&j)?, s))).transpose()
+    }
+    #[doc(hidden)]
+    pub fn a2a_get_count(&self) -> u64 {
+        self.a2a_get_count.load(Ordering::Relaxed)
     }
     /// Read-modify-write of one task under the connection lock, so that a cancellation and the end of the
     /// run cannot overwrite each other. Returns what `f` returned, or `None` when the task does not exist.
