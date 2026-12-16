@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "../../../app/router";
 import { useUiMode } from "../../../app/useUiMode";
-import { Button, EmptyState, Icon, Panel, Pill, QueryState, Skeleton, DecisionDialog, FormSection, FormSections, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
+import { BackLink, Button, EmptyState, Icon, Panel, Pill, QueryState, Skeleton, DecisionDialog, FormSection, FormSections, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
@@ -19,7 +19,7 @@ import { RoutingSection } from "./RoutingSection";
 import { SecuritySection } from "./SecuritySection";
 import { ToolPicker } from "./ToolPicker";
 
-import { t as tr, t, tNode as trNode } from "../../../shared/i18n";
+import { t as tr, tNode as trNode } from "../../../shared/i18n";
 /** The detail of `#/agents/:agentId`: a form in sections (identity, model, tools, response, security). */
 export function AgentEditor({ agentId, from }: { agentId: string; from?: string }) {
   const agents = useAgents();
@@ -97,7 +97,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
     <div className="stack stack-lg">
       <Panel
         headingLevel={isPhone ? 1 : 2}
-        backAction={<Link to="/agents" className="md-back only-phone" aria-label={t("agents.torna_agli_agenti")}><Icon name="back" size={16} /> {tr("agents.agenti")}</Link>}
+        backAction={<BackLink to="/agents" label={tr("agents.agenti")} srSuffix={tr("agents.torna_agli_agenti")} />}
         title={<span className="agent-title">{draft.name.trim() || (isNew ? tr("agents.nuovo_agente") : tr("agents.senza_nome"))}{builtin && <Pill tone="neutral">{tr("agents.integrato")}</Pill>}</span>}
         actions={!isNew && <div className="detail-actions">
           <Link to={`/agents/${NEW_AGENT}?from=${encodeURIComponent(agentId)}`} className="btn"><Icon name="copy" size={15} /> {tr("agents.duplica")}</Link>

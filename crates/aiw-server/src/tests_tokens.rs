@@ -70,11 +70,15 @@ async fn the_scope_matrix_over_the_real_router() {
         ("POST", "/api/sessions", Some(json!({"agent_id": "planner"})), [true, true, false, false, true]),
         ("GET", "/api/approvals", None, [true, true, false, false, true]),
         ("GET", "/api/models", None, [true, true, false, false, true]),
+        ("GET", "/api/models/remote?provider=url&model=ftp%3A%2F%2Fx%2Fy.gguf", None, [true, false, false, false, false]),
         ("GET", "/api/voice", None, [true, true, false, false, true]),
         ("GET", "/api/tasks", None, [true, true, false, false, true]),
         ("POST", "/api/tasks/nessuno/pause", None, [true, true, false, false, true]),
         ("POST", "/api/tasks/nessuno/instructions", Some(json!({"text": "x"})), [true, true, false, false, true]),
         ("GET", "/api/memories", None, [true, true, false, false, true]),
+        ("GET", "/api/lessons", None, [true, true, false, false, true]),
+        ("POST", "/api/lessons/nessuna/approve", None, [true, false, false, false, false]),
+        ("POST", "/api/lessons/nessuna/reject", None, [true, true, false, false, true]),
         ("GET", "/api/config", None, [true, true, false, false, true]),
         ("PUT", "/api/config", Some(json!({"layer": "global", "key": "ui.theme", "value": "dark"})), [true, false, false, false, false]),
         ("PUT", "/api/hooks", Some(json!({"hooks": []})), [true, false, false, false, false]),
@@ -102,6 +106,7 @@ async fn the_scope_matrix_over_the_real_router() {
         ("POST", "/api/backup", Some(json!({"include_secrets": false})), [true, false, false, false, false]),
         ("POST", "/api/backup/inspect", Some(json!({"data": ""})), [true, false, false, false, false]),
         ("GET", "/api/diagnostics", None, [true, false, false, false, false]),
+        ("POST", "/api/evals/nessuna/runs", Some(json!({"repeat": 1})), [true, false, false, false, false]),
         ("GET", "/v1/models", None, [true, true, true, true, true]),
         ("POST", "/v1/chat/completions", Some(json!({"model": "x", "messages": []})), [true, true, true, true, true]),
         ("POST", "/mcp", Some(json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})), [true, true, false, true, true]),
@@ -313,4 +318,94 @@ fn every_route_has_a_scope_decision() {
         }
     }
     assert!(seen > 150, "the route list was not read ({seen})");
+}
+
+#[tokio::test]
+async fn device_token_never_sees_url_credentials_in_mcp_remote_or_audit() {
+    let (app, e, data, _w) = fixture(vec![]).await;
+    let owner = e.token().to_string();
+    let device = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;
+
+    let mcp_url = "https://canaryuser:INERT-MCP-PASS-9911@mcp.example.invalid/mcp?version=2&api_key=INERT-MCP-KEY-8822";
+    let mcp_scrubbed = "https://mcp.example.invalid/mcp?version=2&api_key=";
+    let a2a_url = "https://canaryuser:INERT-A2A-PASS-7733@a2a.example.invalid/a2a?version=2&api_key=INERT-A2A-KEY-6644";
+    let a2a_scrubbed = "https://a2a.example.invalid/a2a?version=2&api_key=";
+
+    let (st, saved_mcp) = call(
+        &app,
+        "POST",
+        "/api/mcp/servers",
+        Some(&owner),
+        true,
+        Some(json!({
+            "id": "canary-mcp",
+            "name": "canary_mcp",
+            "transport": "http",
+            "url": mcp_url,
+            "enabled": false,
+            "sampling": false,
+            "sandbox": "off",
+            "sandbox_network": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{saved_mcp}");
+    assert_eq!(saved_mcp["url"], mcp_scrubbed);
+
+    let (st, saved_a2a) = call(
+        &app,
+        "PUT",
+        "/api/remote-agents/canary-a2a",
+        Some(&owner),
+        true,
+        Some(json!({
+            "id": "canary-a2a",
+            "name": "Canary Remote",
+            "url": a2a_url,
+            "token": "INERT-BEARER-TOKEN",
+            "description": "canary"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{saved_a2a}");
+    assert_eq!(saved_a2a["url"], a2a_scrubbed);
+
+    // Device token reads all three endpoints; none of the INERT-* markers may appear.
+    let (st, mcp_list) = call(&app, "GET", "/api/mcp/servers", Some(&device), false, None).await;
+    assert_eq!(st, StatusCode::OK, "{mcp_list}");
+    assert_eq!(mcp_list[0]["url"], mcp_scrubbed);
+
+    let (st, a2a_list) = call(&app, "GET", "/api/remote-agents", Some(&device), false, None).await;
+    assert_eq!(st, StatusCode::OK, "{a2a_list}");
+    assert_eq!(a2a_list[0]["url"], a2a_scrubbed);
+
+    let (st, audit_list) = call(&app, "GET", "/api/audit", Some(&device), false, None).await;
+    assert_eq!(st, StatusCode::OK, "{audit_list}");
+
+    for payload in [&saved_mcp, &saved_a2a, &mcp_list, &a2a_list, &audit_list] {
+        let s = payload.to_string();
+        for marker in
+            ["INERT-MCP-PASS-9911", "INERT-MCP-KEY-8822", "INERT-A2A-PASS-7733", "INERT-A2A-KEY-6644", "INERT-BEARER-TOKEN", "canaryuser"]
+        {
+            assert!(!s.contains(marker), "response leaked {marker}: {s}");
+        }
+    }
+
+    // Owner edits unrelated fields using the scrubbed URLs; stored records preserve full credentials.
+    let mut mcp_edit = mcp_list[0].clone();
+    mcp_edit["name"] = json!("canary_mcp_2");
+    let (st, _) = call(&app, "POST", "/api/mcp/servers", Some(&owner), true, Some(mcp_edit)).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let mut a2a_edit = a2a_list[0].clone();
+    a2a_edit["description"] = json!("canary edited");
+    let (st, _) = call(&app, "PUT", "/api/remote-agents/canary-a2a", Some(&owner), true, Some(a2a_edit)).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let store = aiw_engine::store::Store::open(&data.path().join("aiw.db")).unwrap();
+    let stored_mcp: aiw_core::api::McpServerConfig = store.get_doc("mcp", "canary-mcp").unwrap().unwrap();
+    assert_eq!(stored_mcp.url.as_deref(), Some(mcp_url));
+    let stored_a2a: aiw_core::api::RemoteAgent = store.get_doc("remote_agent", "canary-a2a").unwrap().unwrap();
+    assert_eq!(stored_a2a.url, a2a_url);
+    assert_eq!(stored_a2a.token, "INERT-BEARER-TOKEN");
 }

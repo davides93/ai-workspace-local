@@ -2,7 +2,7 @@
 
 use crate::shellparse::{analyze, Analysis, Flavor};
 use aiw_tools::Risk;
-use globset::{Glob, GlobBuilder};
+use globset::{Glob, GlobBuilder, GlobMatcher};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,32 +67,60 @@ impl PolicyRule {
         }
     }
 
-    /// `ci`: names are compared without regard to case (PowerShell commands).
-    fn matches_in(&self, tool: &str, subject: Option<&str>, ci: bool) -> bool {
-        let g = |p: &str, v: &str| match GlobBuilder::new(p).case_insensitive(ci).build() {
-            Ok(g) => g.compile_matcher().is_match(v),
-            Err(_) => p == v,
-        };
-        if !g(&self.tool, tool) {
-            return false;
-        }
-        match (&self.pattern, subject) {
-            (None, _) => true,
-            (Some(p), Some(s)) => g(p, s) || s.starts_with(p.trim_end_matches('*')) && p.ends_with('*'),
-            (Some(_), None) => false,
-        }
-    }
-
     /// A rule that names the command line (`shell(git *)`), not the tool as a whole (`shell`).
     fn is_command_rule(&self) -> bool {
         self.pattern.is_some()
     }
+}
 
-    fn tool_matches(&self, tool: &str, ci: bool) -> bool {
-        match GlobBuilder::new(&self.tool).case_insensitive(ci).build() {
-            Ok(g) => g.compile_matcher().is_match(tool),
-            Err(_) => self.tool == tool,
+#[derive(Debug, Clone)]
+struct CompiledGlob {
+    cs: Option<GlobMatcher>,
+    ci: Option<GlobMatcher>,
+}
+
+impl CompiledGlob {
+    fn compile(pattern: &str) -> Self {
+        let cs = GlobBuilder::new(pattern).case_insensitive(false).build().ok().map(|g| g.compile_matcher());
+        let ci = GlobBuilder::new(pattern).case_insensitive(true).build().ok().map(|g| g.compile_matcher());
+        Self { cs, ci }
+    }
+
+    fn is_match(&self, raw: &str, value: &str, ci: bool) -> bool {
+        let matcher = if ci { self.ci.as_ref() } else { self.cs.as_ref() };
+        match matcher {
+            Some(m) => m.is_match(value),
+            None => raw == value,
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CompiledRule {
+    tool: CompiledGlob,
+    pattern: Option<CompiledGlob>,
+}
+
+impl CompiledRule {
+    fn compile(rule: &PolicyRule) -> Self {
+        Self { tool: CompiledGlob::compile(&rule.tool), pattern: rule.pattern.as_deref().map(CompiledGlob::compile) }
+    }
+
+    /// `ci`: names are compared without regard to case (PowerShell commands).
+    fn matches_in(&self, rule: &PolicyRule, tool: &str, subject: Option<&str>, ci: bool) -> bool {
+        if !self.tool_matches(rule, tool, ci) {
+            return false;
+        }
+        match (&rule.pattern, &self.pattern, subject) {
+            (None, _, _) => true,
+            (Some(p), Some(m), Some(s)) => m.is_match(p, s, ci) || (p.ends_with('*') && s.starts_with(p.trim_end_matches('*'))),
+            (Some(_), _, None) => false,
+            (Some(p), None, Some(s)) => p == s || (p.ends_with('*') && s.starts_with(p.trim_end_matches('*'))),
+        }
+    }
+
+    fn tool_matches(&self, rule: &PolicyRule, tool: &str, ci: bool) -> bool {
+        self.tool.is_match(&rule.tool, tool, ci)
     }
 }
 
@@ -103,12 +131,37 @@ const SHELL_TOOL: &str = "shell";
 pub struct Policy {
     /// plan | ask | auto-edit | auto | yolo
     pub mode: String,
-    pub rules: Vec<PolicyRule>,
+    rules: Vec<PolicyRule>,
+    compiled: Vec<CompiledRule>,
     /// The OS sandbox can actually contain shell commands on this machine.
     pub sandbox_available: bool,
 }
 
 impl Policy {
+    pub fn new(mode: impl Into<String>, rules: Vec<PolicyRule>, sandbox_available: bool) -> Self {
+        let compiled = rules.iter().map(CompiledRule::compile).collect();
+        Self { mode: mode.into(), rules, compiled, sandbox_available }
+    }
+
+    pub fn rules(&self) -> &[PolicyRule] {
+        &self.rules
+    }
+
+    pub fn retain_rules(&mut self, mut f: impl FnMut(&PolicyRule) -> bool) {
+        let mut write = 0;
+        for read in 0..self.rules.len() {
+            if f(&self.rules[read]) {
+                if write != read {
+                    self.rules.swap(write, read);
+                    self.compiled.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        self.rules.truncate(write);
+        self.compiled.truncate(write);
+    }
+
     pub fn evaluate(&self, tool: &str, risk: Risk, subject: Option<&str>, session_allowed: bool) -> Decision {
         self.evaluate_as(tool, risk, subject, session_allowed, Flavor::native())
     }
@@ -126,30 +179,32 @@ impl Policy {
             _ => None,
         };
         let ci = analysis.is_some() && flavor == Flavor::PowerShell;
+        let pairs = || self.rules.iter().zip(self.compiled.iter());
         // Does `r` apply, for a deny or ask rule: to the raw subject or to any simple command.
-        let hits = |r: &PolicyRule| {
-            r.matches_in(tool, subject, ci)
+        let hits = |r: &PolicyRule, c: &CompiledRule| {
+            c.matches_in(r, tool, subject, ci)
                 || analysis.as_ref().is_some_and(|a| {
-                    r.is_command_rule() && r.tool_matches(tool, ci) && a.candidates().any(|c| r.matches_in(tool, Some(c), ci))
+                    r.is_command_rule() && c.tool_matches(r, tool, ci) && a.candidates().any(|cand| c.matches_in(r, tool, Some(cand), ci))
                 })
         };
-        if let Some(r) = self.rules.iter().find(|r| r.action == "deny" && hits(r)) {
+        if let Some((r, _)) = pairs().find(|(r, c)| r.action == "deny" && hits(r, c)) {
             return Decision::Deny(format!("regola: {}{}", r.tool, r.pattern.as_ref().map(|p| format!("({p})")).unwrap_or_default()));
         }
         let allow_hit = match &analysis {
-            None => self.rules.iter().any(|r| r.action == "allow" && r.matches_in(tool, subject, ci)),
+            None => pairs().any(|(r, c)| r.action == "allow" && c.matches_in(r, tool, subject, ci)),
             Some(a) => {
-                let allow_rules: Vec<&PolicyRule> = self.rules.iter().filter(|r| r.action == "allow" && r.tool_matches(tool, ci)).collect();
-                allow_rules.iter().any(|r| !r.is_command_rule())
+                let allow_rules: Vec<(&PolicyRule, &CompiledRule)> =
+                    pairs().filter(|(r, c)| r.action == "allow" && c.tool_matches(r, tool, ci)).collect();
+                allow_rules.iter().any(|(r, _)| !r.is_command_rule())
                     || (a.confident
                         && !a.commands.is_empty()
-                        && a.commands.iter().all(|c| allow_rules.iter().any(|r| r.matches_in(tool, Some(c), ci))))
+                        && a.commands.iter().all(|cmd| allow_rules.iter().any(|(r, c)| c.matches_in(r, tool, Some(cmd), ci))))
             }
         };
         if allow_hit {
             return Decision::Allow;
         }
-        if self.rules.iter().any(|r| r.action == "ask" && hits(r)) {
+        if pairs().any(|(r, c)| r.action == "ask" && hits(r, c)) {
             return Decision::Ask("regola di conferma".into());
         }
         if session_allowed {
@@ -182,7 +237,7 @@ impl Policy {
         // A compound or unparsable command line with allow rules that only cover part of it: say why
         // the person is asked.
         let partial = analysis.as_ref().is_some_and(|a| {
-            self.rules.iter().any(|r| r.action == "allow" && r.is_command_rule() && r.tool_matches(tool, ci))
+            pairs().any(|(r, c)| r.action == "allow" && r.is_command_rule() && c.tool_matches(r, tool, ci))
                 && (!a.confident || a.commands.len() > 1 || a.commands.is_empty())
         });
         match decision {
@@ -207,7 +262,7 @@ mod tests {
     use super::*;
 
     fn p(mode: &str, rules: Vec<PolicyRule>) -> Policy {
-        Policy { mode: mode.into(), rules, sandbox_available: true }
+        Policy::new(mode, rules, true)
     }
 
     #[test]
@@ -218,7 +273,7 @@ mod tests {
         assert_eq!(p("auto-edit", vec![]).evaluate("edit_file", Risk::Write, None, false), Decision::Allow);
         assert!(matches!(p("auto-edit", vec![]).evaluate("shell", Risk::Exec, None, false), Decision::Ask(_)));
         assert_eq!(p("auto", vec![]).evaluate("shell", Risk::Exec, None, false), Decision::Allow);
-        let no_sb = Policy { mode: "auto".into(), rules: vec![], sandbox_available: false };
+        let no_sb = Policy::new("auto", vec![], false);
         assert!(matches!(no_sb.evaluate("shell", Risk::Exec, None, false), Decision::Ask(_)));
         assert_eq!(p("yolo", vec![]).evaluate("computer_click", Risk::Computer, None, false), Decision::Allow);
         assert_eq!(p("ask", vec![]).evaluate("write_file", Risk::Write, None, true), Decision::Allow);
@@ -468,5 +523,49 @@ mod tests {
         for (line, want) in table {
             assert_eq!(judge(&pol, Flavor::PowerShell, line), *want, "{line:?}");
         }
+        // Same policy in POSIX mode remains case-sensitive.
+        assert_eq!(judge(&pol, Flavor::Posix, "GIT status"), "ask");
+        assert_eq!(judge(&pol, Flavor::Posix, "REMOVE-ITEM x"), "ask");
+    }
+
+    #[test]
+    fn retain_rules_keeps_compiled_matchers_in_sync() {
+        let rules = vec![
+            PolicyRule::parse("shell(git *)", "allow").unwrap(),
+            PolicyRule::parse("shell(git push*)", "ask").unwrap(),
+            PolicyRule::parse("shell(rm *)", "deny").unwrap(),
+            PolicyRule::parse("write_file(src/*)", "allow").unwrap(),
+        ];
+        let mut pol = Policy::new("auto", rules, true);
+        assert_eq!(pol.rules().len(), 4);
+
+        pol.retain_rules(|r| r.action == "deny");
+        assert_eq!(pol.rules().len(), 1);
+        assert_eq!(pol.rules()[0].pattern.as_deref(), Some("rm *"));
+        // The retained deny rule still matches with its compiled matcher.
+        assert_eq!(judge(&pol, Flavor::Posix, "rm -rf /"), "deny");
+        // Dropped rules no longer apply (mode is `auto`, so switch to `ask` to verify allow was dropped).
+        pol.mode = "ask".into();
+        assert_eq!(judge(&pol, Flavor::Posix, "git status"), "ask");
+        assert_eq!(kind(&pol.evaluate("write_file", Risk::Write, Some("src/main.rs"), false)), "ask");
+    }
+
+    #[test]
+    fn invalid_glob_falls_back_to_literal_equality() {
+        let rules = vec![
+            PolicyRule { tool: "bad[tool".into(), pattern: None, action: "deny".into() },
+            PolicyRule { tool: "read_file".into(), pattern: Some("{unclosed".into()), action: "deny".into() },
+            PolicyRule { tool: "write_file".into(), pattern: Some("bad[prefix*".into()), action: "allow".into() },
+        ];
+        let pol = Policy::new("ask", rules, true);
+        // Invalid tool glob matches literally, does not panic, does not match other tools.
+        assert_eq!(kind(&pol.evaluate("bad[tool", Risk::Read, None, false)), "deny");
+        assert_eq!(kind(&pol.evaluate("badtool", Risk::Read, None, false)), "allow");
+        // Invalid pattern glob matches literally.
+        assert_eq!(kind(&pol.evaluate("read_file", Risk::Read, Some("{unclosed"), false)), "deny");
+        assert_eq!(kind(&pol.evaluate("read_file", Risk::Read, Some("{other"), false)), "allow");
+        // Invalid pattern ending with `*` still preserves the prefix check.
+        assert_eq!(kind(&pol.evaluate("write_file", Risk::Write, Some("bad[prefix/foo"), false)), "allow");
+        assert_eq!(kind(&pol.evaluate("write_file", Risk::Write, Some("other/foo"), false)), "ask");
     }
 }

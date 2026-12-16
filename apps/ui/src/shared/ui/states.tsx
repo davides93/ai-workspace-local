@@ -55,8 +55,10 @@ export function Skeleton({ width, height = 14, className }: { width?: number | s
 
 /** Several skeleton lines of varying width. */
 export function SkeletonLines({ lines = 3 }: { lines?: number }) {
+  const label = t("ui.caricamento");
   return (
-    <div className="skeleton-lines" role="status" aria-label={t("ui.caricamento")}>
+    <div className="skeleton-lines" role="status" aria-label={label}>
+      <span className="sr-only">{label}</span>
       {Array.from({ length: lines }, (_, i) => <Skeleton key={i} width={`${92 - ((i * 17) % 40)}%`} />)}
     </div>
   );
@@ -64,8 +66,10 @@ export function SkeletonLines({ lines = 3 }: { lines?: number }) {
 
 /** Full page placeholder (route suspense fallback). */
 export function PageSkeleton() {
+  const label = t("ui.caricamento");
   return (
-    <div className="page" role="status" aria-label={t("ui.caricamento")}>
+    <div className="page" role="status" aria-label={label}>
+      <span className="sr-only">{label}</span>
       <div className="stack">
         <Skeleton width={90} height={11} />
         <Skeleton width="min(320px, 60%)" height={28} />

@@ -100,11 +100,11 @@ export function CloudEscalationCard({
             variant="primary"
             size={size}
             disabled={pending}
-            aria-keyshortcuts={showShortcuts ? "A" : undefined}
+            aria-keyshortcuts={showShortcuts ? "Alt+Shift+A" : undefined}
             onClick={() => onRespond("allow")}
           >
             {t("approvals.cloud_send_once")}
-            {showShortcuts && <kbd aria-hidden="true">A</kbd>}
+            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+A</kbd>}
           </Button>
           {allowRemember && (
             <Button
@@ -120,11 +120,11 @@ export function CloudEscalationCard({
             variant="ghost"
             size={size}
             disabled={pending}
-            aria-keyshortcuts={showShortcuts ? "N" : undefined}
+            aria-keyshortcuts={showShortcuts ? "Alt+Shift+N" : undefined}
             onClick={() => onRespond("deny")}
           >
             {t("approvals.cloud_keep_local")}
-            {showShortcuts && <kbd aria-hidden="true">N</kbd>}
+            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+N</kbd>}
           </Button>
         </div>
       )}

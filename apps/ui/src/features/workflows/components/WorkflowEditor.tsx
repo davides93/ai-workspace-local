@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, parseHash, setQuery, useQueryParams } from "../../../app/router";
-import { Button, EmptyState, Icon, Panel, QueryState, Skeleton, TabPanel, Tabs, Toggle, DecisionDialog, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
+import { BackLink, Button, EmptyState, Icon, Panel, QueryState, Skeleton, TabPanel, Tabs, Toggle, DecisionDialog, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { slugify, uniqueSlug } from "../../../shared/lib/slug";
@@ -121,7 +121,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
     <div className="stack stack-lg">
       <Panel
         headingLevel={isPhone ? 1 : 2}
-        backAction={<Link to="/workflows" className="md-back only-phone" aria-label={tr("workflows.back_to_workflows")}><Icon name="back" size={16} /> {tr("workflows.workflow")}</Link>}
+        backAction={<BackLink to="/workflows" label={tr("workflows.workflow")} srSuffix={tr("workflows.back_to_workflows")} />}
         title={<span className="wf-title">{plain.name.trim() || (isNew ? tr("workflows.nuovo_workflow") : tr("workflows.senza_nome"))}</span>}
         actions={!isNew && <div className="detail-actions">
           <label className="wf-enable check-inline text-sm">

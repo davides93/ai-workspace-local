@@ -62,8 +62,10 @@ artefatti restano scaricabili dalla pagina dell'esecuzione).
 2. **`desktop`** costruisce le app Tauri: per ogni target un `npx tauri build`, con la firma se i segreti ci sono.
 3. **`core-tests`** esegue `cargo test --no-fail-fast` su macOS e Windows (solo se è selezionato un target di default).
 4. **`daemon-arm64`**, **`cuda`** e **`vulkan`**: i lavori facoltativi, vedi sotto. Non fermano mai la release.
-5. **`publish`** (solo con un tag, o con *Run workflow* e un `tag`): scarica gli artefatti `aiw-*`, rinomina, calcola
-   `SHA256SUMS.txt`, crea la release **come bozza** con tutti i file e solo dopo la pubblica. Non parte se `desktop` è fallito.
+5. **`publish`** (solo con un tag, o con *Run workflow* e un `tag`): aspetta `desktop`, `core-tests` e i lavori
+   facoltativi, scarica gli artefatti `aiw-*`, rinomina, calcola `SHA256SUMS.txt`, crea la release **come bozza** con
+   tutti i file e solo dopo la pubblica. Non parte se `desktop` o `core-tests` sono falliti o annullati (può partire se
+   sono stati saltati, per esempio in un'esecuzione manuale con soli target non predefiniti).
 
 Il repository ha le **release immutabili**: i file si possono allegare solo mentre la release è una bozza, e pubblicarla
 blocca per sempre release e tag. Per questo la release nasce come bozza con tutti i file.

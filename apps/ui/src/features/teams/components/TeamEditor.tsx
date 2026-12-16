@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "../../../app/router";
-import { Button, CopyButton, DecisionDialog, EmptyState, Field, FormSection, FormSections, Icon, Input, Panel, QueryState, SaveBar, Skeleton, Textarea, UnsavedChangesDialog } from "../../../shared/ui";
+import { BackLink, Button, CopyButton, DecisionDialog, EmptyState, Field, FormSection, FormSections, Icon, Input, Panel, QueryState, SaveBar, Skeleton, Textarea, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
@@ -75,7 +75,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
     <div className="stack stack-lg">
       <Panel
         headingLevel={isPhone ? 1 : 2}
-        backAction={<Link to="/teams" className="md-back only-phone" aria-label={tr("teams.torna_ai_team")}><Icon name="back" size={16} /> {tr("teams.team")}</Link>}
+        backAction={<BackLink to="/teams" label={tr("teams.team")} srSuffix={tr("teams.torna_ai_team")} />}
         title={<span className="agent-title">{draft.name.trim() || (isNew ? tr("teams.nuovo_team") : tr("teams.senza_nome"))}</span>}
         actions={!isNew && <div className="detail-actions">
           <Link to={`/teams/${NEW_TEAM}?from=${encodeURIComponent(teamId)}`} className="btn"><Icon name="copy" size={15} /> {tr("teams.duplica")}</Link>
