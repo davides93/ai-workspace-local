@@ -113,10 +113,10 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     expect(await screen.findByRole("dialog", { name: "Documenti" })).toBeInTheDocument();
   });
 
-  it("clicking 'Solo locale: spento' in the Simple composer footer opens MoreSheet with visible, interactive PrivacyPanel", async () => {
+  it("clicking the privacy indicator in the Simple composer footer opens MoreSheet with visible, interactive PrivacyPanel", async () => {
     const api = new MockTransport();
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
-    const footerPrivacy = await screen.findByRole("button", { name: "Solo locale: spento" });
+    const footerPrivacy = await screen.findByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
     await user.click(footerPrivacy);
 
     const more = await screen.findByRole("dialog", { name: "Altro" });

@@ -18,7 +18,7 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, localOnly, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, simple }: {
+export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -35,8 +35,12 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   modelLabel?: string;
   /** Whether the active runtime runs locally or in the cloud. */
   routing?: "local" | "cloud";
+  /** Whether local privacy masking is active for the cloud runtime. */
+  cloudMasked?: boolean;
   /** Whether Local only mode is currently active (shown in the quiet Simple UI footer). */
   localOnly?: boolean;
+  /** Compact summary of workspace cloud privacy defaults (`Privacy: Mask · Ask images`). */
+  privacySummary?: string;
   /** Opens privacy settings from the Simple UI footer indicator. */
   onOpenPrivacy?: () => void;
   /** Changes when another conversation opens: the box is focused again. */
@@ -393,22 +397,27 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
               <Pill
                 tone={routing === "cloud" ? "warn" : "ok"}
                 className="ws-composer-badge"
-                title={t(routing === "cloud" ? "chat.badge_cloud_hint" : "chat.badge_locale_hint")}
+                title={t(
+                  routing === "cloud"
+                    ? (cloudMasked ? "chat.badge_cloud_masked_hint" : "chat.badge_cloud_hint")
+                    : "chat.badge_locale_hint",
+                )}
               >
-                {t(routing === "cloud" ? "chat.badge_cloud" : "chat.badge_locale")}
+                {routing === "cloud" && cloudMasked && <Icon name="shield" size={12} />}
+                {t(routing === "cloud" ? (cloudMasked ? "chat.badge_cloud_masked" : "chat.badge_cloud") : "chat.badge_locale")}
               </Pill>
             )}
             {modelLabel && <span className="mono ws-composer-model" title={t("chat.runtime_e_modello_della_sessione")}>{modelLabel}</span>}
           </span>
         )}
-        {simple && localOnly !== undefined && (
+        {simple && (localOnly !== undefined || privacySummary) && (
           onOpenPrivacy ? (
             <button type="button" className="ws-composer-privacy" onClick={onOpenPrivacy}>
-              {t(localOnly ? "settings.privacy_solo_locale_attivo" : "settings.privacy_solo_locale_spento")}
+              {localOnly ? t("settings.privacy_solo_locale_attivo") : (privacySummary ?? t("settings.privacy_solo_locale_spento"))}
             </button>
           ) : (
             <span className="ws-composer-privacy">
-              {t(localOnly ? "settings.privacy_solo_locale_attivo" : "settings.privacy_solo_locale_spento")}
+              {localOnly ? t("settings.privacy_solo_locale_attivo") : (privacySummary ?? t("settings.privacy_solo_locale_spento"))}
             </span>
           )
         )}
