@@ -39,8 +39,22 @@ fn restore(new: Map<String, Value>, stored: Option<&Map<String, Value>>) -> Map<
         .collect()
 }
 
+/// An address without the credentials that can ride in it: `https://user:pass@host/` loses `user:pass@`, and the value
+/// of `?api_key=…`, `&token=…` and the like is emptied.
+pub fn scrub_url(s: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\b[a-z][a-z0-9+.\-]*://)[^/\s?#@]*@").expect("static pattern"));
+    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)([?&](?:[a-z0-9_.\-]*(?:key|token|secret|passw(?:or)?d|auth|sig|signature|credential)[a-z0-9_.\-]*)=)[^&#\s]*")
+            .expect("static pattern")
+    });
+    QUERY.replace_all(&USERINFO.replace_all(s, "${1}"), "${1}").into_owned()
+}
+
 /// The configuration as the API shows it.
 pub fn masked(mut cfg: McpServerConfig) -> McpServerConfig {
+    cfg.url = cfg.url.as_deref().map(scrub_url);
     cfg.headers = cfg.headers.as_ref().map(mask);
     cfg.env = cfg.env.as_ref().map(mask);
     cfg
@@ -48,6 +62,11 @@ pub fn masked(mut cfg: McpServerConfig) -> McpServerConfig {
 
 /// The configuration a client sent, with the masks it sent back replaced by the stored secrets.
 pub fn unmasked(mut cfg: McpServerConfig, stored: Option<&McpServerConfig>) -> McpServerConfig {
+    if let (Some(incoming), Some(old)) = (cfg.url.as_deref(), stored.and_then(|s| s.url.as_deref())) {
+        if incoming == scrub_url(old) {
+            cfg.url = Some(old.to_string());
+        }
+    }
     cfg.headers = cfg.headers.take().map(|h| restore(h, stored.and_then(|s| s.headers.as_ref())));
     cfg.env = cfg.env.take().map(|e| restore(e, stored.and_then(|s| s.env.as_ref())));
     cfg
@@ -127,5 +146,51 @@ mod tests {
         // Without headers or env nothing appears.
         let bare = unmasked(McpServerConfig { headers: None, env: None, ..stored }, None);
         assert!(bare.headers.is_none() && bare.env.is_none());
+    }
+
+    #[test]
+    fn url_credentials_are_scrubbed_on_read_and_preserved_on_unrelated_edit() {
+        let raw_url = "https://user:pass123@mcp.example.invalid/mcp?version=2&api_key=k-secret&token=t-secret";
+        let scrubbed_url = "https://mcp.example.invalid/mcp?version=2&api_key=&token=";
+        assert_eq!(scrub_url(raw_url), scrubbed_url);
+        assert_eq!(scrub_url("https://mcp.example.invalid/mcp?version=2"), "https://mcp.example.invalid/mcp?version=2");
+
+        let stored = McpServerConfig {
+            id: "m".into(),
+            name: "m".into(),
+            transport: "http".into(),
+            command: None,
+            args: None,
+            url: Some(raw_url.into()),
+            env: None,
+            headers: None,
+            enabled: true,
+            sampling: false,
+            oauth_client_id: None,
+            sandbox: "off".into(),
+            sandbox_network: true,
+        };
+
+        // Masking strips userinfo and secret query values while keeping non-secret query params.
+        let mut shown = masked(stored.clone());
+        assert_eq!(shown.url.as_deref(), Some(scrubbed_url));
+
+        // Sending the scrubbed URL back with an unrelated field edit restores the stored URL.
+        shown.name = "m2".into();
+        let kept = unmasked(shown, Some(&stored));
+        assert_eq!(kept.url.as_deref(), Some(raw_url));
+
+        // Explicitly changing the URL replaces the stored URL.
+        let changed =
+            unmasked(McpServerConfig { url: Some("https://other.example.invalid/mcp?version=3".into()), ..stored.clone() }, Some(&stored));
+        assert_eq!(changed.url.as_deref(), Some("https://other.example.invalid/mcp?version=3"));
+
+        // Plain URL without credentials can be edited normally.
+        let plain_stored = McpServerConfig { url: Some("https://mcp.example.invalid/mcp?version=2".into()), ..stored };
+        let plain_changed = unmasked(
+            McpServerConfig { url: Some("https://mcp.example.invalid/mcp?version=3".into()), ..plain_stored.clone() },
+            Some(&plain_stored),
+        );
+        assert_eq!(plain_changed.url.as_deref(), Some("https://mcp.example.invalid/mcp?version=3"));
     }
 }

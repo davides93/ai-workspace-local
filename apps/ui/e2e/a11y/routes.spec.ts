@@ -54,3 +54,24 @@ for (const size of SIZES) {
     });
   }
 }
+
+const EN_DETAIL_ROUTES = ["/teams/revisione", "/workflows/inbox-digest", "/agents/coder", "/runtimes"] as const;
+const RESPONSIVE_SIZES = [
+  { name: "390", viewport: { width: 390, height: 844 } },
+  { name: "900", viewport: { width: 900, height: 900 } },
+  { name: "1440", viewport: { width: 1440, height: 900 } },
+] as const;
+
+for (const size of RESPONSIVE_SIZES) {
+  test.describe(`${size.name} · light · English · detail routes`, () => {
+    test.use({ viewport: size.viewport, colorScheme: "light", locale: "en-US" });
+    for (const route of EN_DETAIL_ROUTES) {
+      test(route, async ({ page }, info) => {
+        await openApp(page, route, { theme: "light", mode: "developer" });
+        await expect(page.locator("html")).toHaveAttribute("lang", "en");
+        await expectNoBlockingViolations(page, info);
+        await expectNoPlaceholderLeaks(page);
+      });
+    }
+  });
+}
