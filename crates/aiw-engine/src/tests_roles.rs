@@ -514,3 +514,38 @@ async fn explicit_remote_team_member_obeys_privacy_switch_session_local_only_and
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-4").await.unwrap_err();
     assert!(matches!(err, Error::Denied(_)), "privacy.allow_cloud_models=false must block remote team member: {err}");
 }
+
+#[tokio::test]
+async fn explicit_remote_primary_profile_allowed_under_default_local_only_while_non_primary_and_session_override_blocked() {
+    let (e, _d, _w) = small_hybrid_engine().await;
+    // Default workspace mode: local_only with privacy.allow_cloud_models = true.
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    let cloud = ScriptedBackend::new(vec![ScriptedBackend::text_turn("ok")]);
+    e.register_native_runtime("remote-openai", Arc::new(cloud));
+
+    let primary = profile("explicit-remote", "remote-openai", "fake-model");
+    let other_remote = profile("other-remote", "remote-openai", "gpt-4o");
+    e.save_profile(primary.clone()).unwrap();
+    e.save_profile(other_remote.clone()).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).with_primary_profile(&primary);
+
+    // 1. Explicit primary remote profile is allowed under default workspace local_only.
+    assert!(aiw_agent::RunHost::backend(&host, &primary).await.is_ok());
+
+    // 2. A non-primary remote profile (role/escalation/compaction) is still blocked.
+    let err = aiw_agent::RunHost::backend(&host, &other_remote).await.err().expect("non-primary remote profile must be blocked");
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+
+    // 3. Explicit per-session local_only override blocks even the primary remote profile.
+    e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
+    let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("session local_only must block primary remote profile");
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+
+    // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
+    e.set_session_routing_mode(&s.id, None).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("allow_cloud_models=false must block primary remote profile");
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+}
