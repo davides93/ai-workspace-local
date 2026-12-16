@@ -82,26 +82,31 @@ export function TriggerEditor({ trigger, onChange, issues, workflowId, savedSecr
         </div>
       )}
 
-      {trigger.kind === "interval" && (
-        <div className="stack">
-          <div className="interval-row">
-            <Field label={tr("workflows.ogni")} htmlFor="wf-interval" error={issue(issues, "amount")?.level === "error" ? issue(issues, "amount")?.message : undefined}>
-              <Input id="wf-interval" className="num" type="number" min={1} step={1} value={Number.isNaN(trigger.amount) ? "" : trigger.amount}
-                onChange={(e) => onChange({ ...trigger, amount: e.target.value === "" ? Number.NaN : Number(e.target.value) })} />
-            </Field>
-            <Field label={tr("workflows.unita")} htmlFor="wf-interval-unit">
-              <Select id="wf-interval-unit" value={trigger.unit} onChange={(e) => onChange({ ...trigger, unit: e.target.value as IntervalUnit })}>
-                {UNITS.map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}
-              </Select>
-            </Field>
+      {trigger.kind === "interval" && (() => {
+        const amountIssue = issue(issues, "amount");
+        const amountWarn = amountIssue?.level === "warn" ? amountIssue.message : undefined;
+        return (
+          <div className="stack">
+            <div className="interval-row">
+              <Field label={tr("workflows.ogni")} htmlFor="wf-interval" error={amountIssue?.level === "error" ? amountIssue.message : undefined}>
+                <Input id="wf-interval" className="num" type="number" min={1} step={1} value={Number.isNaN(trigger.amount) ? "" : trigger.amount}
+                  aria-describedby={amountWarn ? "wf-interval-warn" : undefined}
+                  onChange={(e) => onChange({ ...trigger, amount: e.target.value === "" ? Number.NaN : Number(e.target.value) })} />
+              </Field>
+              <Field label={tr("workflows.unita")} htmlFor="wf-interval-unit">
+                <Select id="wf-interval-unit" value={trigger.unit} onChange={(e) => onChange({ ...trigger, unit: e.target.value as IntervalUnit })}>
+                  {UNITS.map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}
+                </Select>
+              </Field>
+            </div>
+            {amountWarn && <p id="wf-interval-warn" className="row-warn">{amountWarn}</p>}
+            <p className="faint text-xs">
+              {tr("workflows.interval_note", { seconds: MIN_INTERVAL_S })}
+              {last && seconds > 0 && enabled && <>{" "}{tr("workflows.ultima_esecuzione", { time: formatDateTime(last) })}</>}
+            </p>
           </div>
-          {issue(issues, "amount")?.level === "warn" && <p className="row-warn">{issue(issues, "amount")?.message}</p>}
-          <p className="faint text-xs">
-            {tr("workflows.interval_note", { seconds: MIN_INTERVAL_S })}
-            {last && seconds > 0 && enabled && <>{" "}{tr("workflows.ultima_esecuzione", { time: formatDateTime(last) })}</>}
-          </p>
-        </div>
-      )}
+        );
+      })()}
 
       {trigger.kind === "file" && (
         <Field label={tr("workflows.file_o_cartella")} htmlFor="wf-file" error={issue(issues, "path")?.message} hint={tr("workflows.parte_quando_la_data_di")}>

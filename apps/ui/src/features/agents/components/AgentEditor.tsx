@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "../../../app/router";
 import { useUiMode } from "../../../app/useUiMode";
-import { Button, EmptyState, Icon, Panel, Pill, QueryState, Skeleton, DecisionDialog, FormSection, FormSections, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
+import { BackLink, Button, EmptyState, Icon, Panel, Pill, QueryState, Skeleton, DecisionDialog, FormSection, FormSections, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { AgentProfile } from "../../../shared/api/types";
@@ -18,7 +18,7 @@ import { RoutingSection } from "./RoutingSection";
 import { SecuritySection } from "./SecuritySection";
 import { ToolPicker } from "./ToolPicker";
 
-import { t as tr, t, tNode as trNode } from "../../../shared/i18n";
+import { t as tr, tNode as trNode } from "../../../shared/i18n";
 /** The detail of `#/agents/:agentId`: a form in sections (identity, model, tools, response, security). */
 export function AgentEditor({ agentId, from }: { agentId: string; from?: string }) {
   const agents = useAgents();
@@ -95,7 +95,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
     <div className="stack stack-lg">
       <Panel
         title={<>
-          <Link to="/agents" className="md-back only-phone" aria-label={t("agents.torna_agli_agenti")}><Icon name="back" size={16} /> {tr("agents.agenti")}</Link>
+          <BackLink to="/agents" label={tr("agents.agenti")} srSuffix={tr("agents.torna_agli_agenti")} />
           <span className="agent-title">{draft.name.trim() || (isNew ? tr("agents.nuovo_agente") : tr("agents.senza_nome"))}{builtin && <Pill tone="neutral">{tr("agents.integrato")}</Pill>}</span>
         </>}
         actions={!isNew && <div className="detail-actions">

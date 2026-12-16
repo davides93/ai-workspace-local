@@ -763,10 +763,19 @@ struct RemoteParams {
     model: Option<String>,
     revision: Option<String>,
 }
-async fn remote_model(State(s): State<AppState>, Query(p): Query<RemoteParams>) -> ApiResult<RemoteModelDetail> {
+async fn remote_model(
+    State(s): State<AppState>,
+    axum::Extension(ctx): axum::Extension<AuthContext>,
+    Query(p): Query<RemoteParams>,
+) -> ApiResult<RemoteModelDetail> {
     let (Some(provider), Some(model)) = (p.provider.filter(|x| !x.is_empty()), p.model.filter(|x| !x.is_empty())) else {
         return Err(ApiError(Error::Invalid("servono i parametri `provider` e `model`".into())));
     };
+    if provider == "url" && !ctx.full {
+        return Err(ApiError(Error::Denied(
+            "questo token non ha il permesso per ispezionare URL diretti: serve l'accesso completo di questo computer".into(),
+        )));
+    }
     ok(s.engine.remote_model(&provider, &model, p.revision.as_deref()).await?)
 }
 async fn pull(State(s): State<AppState>, Json(v): Json<Value>) -> ApiResult<DownloadProgress> {
@@ -887,7 +896,11 @@ struct NewSession {
     isolation: Option<String>,
 }
 async fn create_session(State(s): State<AppState>, Json(b): Json<NewSession>) -> ApiResult<Session> {
-    ok(s.engine.create_session_with(&b.agent_id, b.title, b.isolation.as_deref())?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.create_session_with(&b.agent_id, b.title, b.isolation.as_deref()))
+        .await
+        .map_err(Error::other)??;
+    ok(out)
 }
 async fn get_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
     ok(s.engine.session(&id)?)
@@ -971,13 +984,18 @@ async fn split_session(
     ok(s.engine.split_session(&id, body.map(|b| b.0).unwrap_or_default(), Some(origin)).await?)
 }
 async fn worktree_status(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
-    ok(s.engine.worktree_status(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.worktree_status(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn worktree_apply(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::WorktreeStatus> {
-    ok(s.engine.worktree_apply(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.worktree_apply(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn worktree_discard(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.worktree_discard(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.worktree_discard(&id)).await.map_err(Error::other)??;
     ok(json!({}))
 }
 async fn session_checkpoints(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::CheckpointInfo>> {
@@ -990,7 +1008,8 @@ async fn run_rewind(State(s): State<AppState>, Path(id): Path<String>) -> ApiRes
     ok(s.engine.rewind(&id)?)
 }
 async fn delete_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.delete_session(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.delete_session(&id)).await.map_err(Error::other)??;
     ok(json!({}))
 }
 async fn messages(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<ChatMessage>> {
@@ -1879,7 +1898,15 @@ struct StartEval {
     repeat: Option<u32>,
 }
 /// Starts the suite in the background; the answer is the report as it is (`running`), to be polled at `/api/eval-runs/{id}`.
-async fn start_eval(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<StartEval>>) -> ApiResult<aiw_eval::EvalReport> {
+async fn start_eval(
+    State(s): State<AppState>,
+    axum::Extension(ctx): axum::Extension<AuthContext>,
+    Path(id): Path<String>,
+    body: Option<Json<StartEval>>,
+) -> ApiResult<aiw_eval::EvalReport> {
+    if !ctx.full {
+        return Err(ApiError(Error::Denied("solo il proprietario di questo computer può avviare una valutazione".into())));
+    }
     let b = body.map(|b| b.0).unwrap_or_default();
     let suite = s.engine.eval_suite(&id)?;
     let req = aiw_engine::eval::EvalRequest {
