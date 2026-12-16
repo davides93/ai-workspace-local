@@ -645,8 +645,10 @@ async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
     let mut p = plan(&["llama-server", "ollama"]).with_block_count(Some(32));
     p.steps[0].gpu_layers = Some(-1);
     p.steps[1].gpu_layers = None;
-    let attempts: Arc<Mutex<Vec<(String, u32, Option<i32>)>>> = Default::default();
-    let notified: Arc<Mutex<Vec<(Option<i32>, u32, String)>>> = Default::default();
+    type AttemptLog = Arc<Mutex<Vec<(String, u32, Option<i32>)>>>;
+    type NotifyLog = Arc<Mutex<Vec<(Option<i32>, u32, String)>>>;
+    let attempts: AttemptLog = Default::default();
+    let notified: NotifyLog = Default::default();
     let (a2, n2) = (attempts.clone(), notified.clone());
     let mem = Arc::new(FailureMemory::default());
     // Fails with OOM whenever gpu_layers is full (-1) or > 8; succeeds at 8 layers.
@@ -654,7 +656,7 @@ async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
         starter: Box::new(move |step, ctx, gpu_layers| {
             a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             Box::pin(async move {
-                if matches!(gpu_layers, Some(g) if g < 0 || g > 8) {
+                if matches!(gpu_layers, Some(g) if !(0..=8).contains(&g)) {
                     return Err(Error::Runtime("CUDA error: out of memory".into()));
                 }
                 Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn(&format!("gpu={gpu_layers:?},ctx={ctx}"))]))
@@ -681,7 +683,7 @@ async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
     // Now test stepping all the way down to CPU (0) and halving context before succeeding.
     let mut p2 = plan(&["llama-server", "ollama"]);
     p2.steps[0].gpu_layers = Some(4);
-    let attempts2: Arc<Mutex<Vec<(String, u32, Option<i32>)>>> = Default::default();
+    let attempts2: AttemptLog = Default::default();
     let a3 = attempts2.clone();
     let mem2 = Arc::new(FailureMemory::default());
     let env2 = Arc::new(RouteEnv {

@@ -32,7 +32,7 @@ Numeri di build degli store: `store.yml` ricava la versione breve dal tag (`0.5.
 ripetere un upload senza cambiare versione si alza solo quello. `bundle.windows.wix.version` (`0.5.0.2`) è la versione
 dell'MSI: oggi la CI non costruisce l'MSI (solo NSIS), quindi non entra nella procedura.
 
-Prima del tag: `cargo fmt --all --check`, `cargo clippy --all-targets`, `cargo test`, e in `apps/ui` `npm run typecheck`,
+Prima del tag: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, e in `apps/ui` `npm run typecheck`,
 `npm test`, `npm run build` (la stessa cosa fa `ci.yml`). Aggiorna anche `docs/STATUS.md` se qualcosa è cambiato (vedi
 [CONTRIBUTING.md](../../CONTRIBUTING.md): «scritto ≠ provato»).
 
