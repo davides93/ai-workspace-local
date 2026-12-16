@@ -75,9 +75,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           busyId={busyId}
           onApprove={approve}
           onDismiss={dismiss}
-          hasMiddleContent={hasTasks || tasksLoading || tasksError}
-          middleSlot={<TasksPanel compact hideWhenEmpty onNavigate={onClose} />}
-          onNavigate={onClose}
+          canShowEmpty={!hasTasks && !tasksLoading && !tasksError}
           emptyState={
             <EmptyState
               icon="check"
@@ -90,6 +88,8 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
               ) : undefined}
             />
           }
+          middleSlot={<TasksPanel compact hideWhenEmpty onNavigate={onClose} />}
+          onNavigate={onClose}
         />
       </div>
     </Drawer>

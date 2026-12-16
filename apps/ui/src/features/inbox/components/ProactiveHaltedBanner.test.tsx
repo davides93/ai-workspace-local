@@ -1,36 +1,30 @@
-import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { renderIn, screen } from "../../../test-utils/render";
 import { ProactiveHaltedBanner } from "./ProactiveHaltedBanner";
 
 describe("ProactiveHaltedBanner", () => {
-  it("renders the halted status banner and triggers onResume when clicked", async () => {
-    const user = userEvent.setup({ delay: null });
+  it("renders the halted status banner and calls onResume when clicked", async () => {
     const onResume = vi.fn();
-
-    render(<ProactiveHaltedBanner disabled={false} onResume={onResume} />);
+    const { user } = renderIn(<ProactiveHaltedBanner disabled={false} onResume={onResume} />);
 
     const banner = screen.getByRole("status");
     expect(banner).toHaveClass("ib-halted");
-    expect(within(banner).getByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
-    expect(within(banner).getByText("Il lavoro in background resta fermo finché non lo riprendi.")).toBeInTheDocument();
-    const resumeBtn = within(banner).getByRole("button", { name: "Riprendi" });
-    expect(resumeBtn).toBeEnabled();
+    expect(banner).toHaveTextContent("Assistente proattivo fermato dal Kill switch");
+    expect(banner).toHaveTextContent("Il lavoro in background resta fermo finché non lo riprendi.");
 
-    await user.click(resumeBtn);
+    const button = screen.getByRole("button", { name: "Riprendi" });
+    expect(button).toBeEnabled();
+    await user.click(button);
     expect(onResume).toHaveBeenCalledTimes(1);
   });
 
-  it("disables the resume button when disabled is true", async () => {
-    const user = userEvent.setup({ delay: null });
+  it("disables the resume button and ignores clicks while pending", async () => {
     const onResume = vi.fn();
+    const { user } = renderIn(<ProactiveHaltedBanner disabled onResume={onResume} />);
 
-    render(<ProactiveHaltedBanner disabled={true} onResume={onResume} />);
-
-    const resumeBtn = screen.getByRole("button", { name: "Riprendi" });
-    expect(resumeBtn).toBeDisabled();
-
-    await user.click(resumeBtn);
+    const button = screen.getByRole("button", { name: "Riprendi" });
+    expect(button).toBeDisabled();
+    await user.click(button);
     expect(onResume).not.toHaveBeenCalled();
   });
 });

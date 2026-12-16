@@ -1,5 +1,5 @@
-import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
 import type { Proposal } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { relTime } from "../../../shared/lib/format";
@@ -12,18 +12,19 @@ export interface ProposalSectionsProps {
   proposals: UseQueryResult<Proposal[]>;
   variant: "page" | "drawer";
   doneLimit: number;
-  busyId?: string;
+  busyId: string | undefined;
   onApprove: (id: string, instruction?: string) => void;
   onDismiss: (id: string) => void;
   emptyState: ReactNode;
-  /** Suppresses the drawer empty state when external content (such as background tasks) is present, loading, or errored. */
-  hasMiddleContent?: boolean;
+  /** For `variant="drawer"`, whether the outer caller has no additional content blocking the empty state. */
+  canShowEmpty?: boolean;
   middleSlot?: ReactNode;
   onNavigate?: () => void;
 }
 
 /**
- * Shared briefing, open proposals, and recent decisions renderer for both `InboxView` (`page`) and `ProactiveDrawer` (`drawer`).
+ * Shared briefing, open proposal cards, optional middle slot, and recent decisions list used by
+ * both `InboxView` (`variant="page"`) and `ProactiveDrawer` (`variant="drawer"`).
  */
 export function ProposalSections({
   proposals,
@@ -33,7 +34,7 @@ export function ProposalSections({
   onApprove,
   onDismiss,
   emptyState,
-  hasMiddleContent = false,
+  canShowEmpty = true,
   middleSlot,
   onNavigate,
 }: ProposalSectionsProps) {
@@ -44,11 +45,11 @@ export function ProposalSections({
         const open = waiting(list);
         const done = decided(list);
 
-        if (variant === "drawer" && !briefing && open.length === 0 && done.length === 0 && !hasMiddleContent) {
+        if (variant === "drawer" && !briefing && open.length === 0 && done.length === 0 && canShowEmpty) {
           return <>{emptyState}</>;
         }
 
-        const openStack = open.length > 0 && (
+        const openStack = (
           <div className="stack" aria-label={t("inbox.da_guardare")}>
             {open.map((p) => (
               <ProposalCard
@@ -84,7 +85,7 @@ export function ProposalSections({
                 </article>
               )}
 
-              {openStack}
+              {open.length > 0 && openStack}
 
               {middleSlot}
 

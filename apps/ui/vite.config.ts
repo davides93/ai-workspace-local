@@ -7,7 +7,7 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 // served by `aiw serve` and embedded by the Tauri shell.
 export default defineConfig(({ mode }) => ({
   plugins: [react(), ...(mode === "mockup" ? [viteSingleFile()] : [])],
-  define: {
+  define: mode === "test" ? undefined : {
     __AIW_FORCE_MOCK__: JSON.stringify(mode === "mockup"),
   },
   build: {

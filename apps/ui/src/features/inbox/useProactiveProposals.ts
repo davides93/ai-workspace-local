@@ -2,7 +2,9 @@ import type { ProactiveLevel } from "../../shared/api/types";
 import { useApproveProposal, useDismissProposal, useProactiveStatus, useProactiveTick, useProposals } from "./api";
 
 /**
- * Shared proactive proposals queries, mutations, and derived status flags used by both `InboxView` and `ProactiveDrawer`.
+ * Shared proactive inbox data and mutations used by both the full `#/inbox` page and the
+ * Simple-mode slide-over drawer. Exposes raw `proposals` and `status` queries so callers keep
+ * their exact loading and refresh-button guards.
  */
 export function useProactiveProposals() {
   const proposals = useProposals();

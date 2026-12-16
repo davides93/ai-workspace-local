@@ -2,11 +2,11 @@ import { t } from "../../../shared/i18n";
 import { Button, Icon } from "../../../shared/ui";
 import "../inbox.css";
 
-/** Shared Kill Switch halt notice with a resume action, used by `ProactiveControls` and `ProactiveDrawer`. */
-export function ProactiveHaltedBanner({ disabled, onResume }: {
-  disabled?: boolean;
-  onResume: () => void;
-}) {
+/**
+ * Shared Kill Switch halt status banner rendered by `ProactiveControls` and `ProactiveDrawer`.
+ * Accepts `disabled` and `onResume` so callers keep a single `useSetProactiveLevel` subscription.
+ */
+export function ProactiveHaltedBanner({ disabled, onResume }: { disabled: boolean; onResume: () => void }) {
   return (
     <div className="ib-halted" role="status">
       <Icon name="alert" size={16} />

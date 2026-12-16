@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0-beta.15 - pre-release
+
+- **Privacy cloud: mascheramento e consenso per le immagini.** Ogni runtime con endpoint non locale (anche vLLM o TabbyAPI in rete) maschera segreti e dati personali prima dell'invio. Nuove impostazioni `privacy.cloud_masking_mode` (`mask` predefinito, `strict`, `off`) e `privacy.cloud_image_policy` (`ask` predefinito, `strip`, `allow`, `block`); un workspace può solo irrigidirle. **Cambia**: con `ask`, le immagini verso il cloud restano trattenute finché non dici «Consenti immagine una volta». La chat mostra il badge «Cloud · Mascherato», gli avvisi `aiw.privacy` (solo conteggi) e i controlli in Impostazioni e nel menu Semplice. Provato con test automatici e dati dimostrativi; **non con un servizio cloud vero né su un dispositivo**.
+- **Store: la build macOS ora va su TestFlight insieme a iOS.** Nella beta.14 l'invio al Mac App Store era spento, quindi su TestFlight macOS restava la 5015.
+
 ## 0.5.0-beta.14 - pre-release
 
 - **Attenzione: l'aggiornamento del database non si può annullare. Fai un backup prima di aggiornare.** Questa versione porta il database dei dati allo schema v9 (compattazione persistente, indice di ricerca delle chat, rami). Una versione precedente (anche la 0.5.0-beta.13) rifiuta di aprire un database già aggiornato, e dice di aggiornare l'app o ripristinare un backup più vecchio. Prima di installare copia la cartella dei dati dell'app.

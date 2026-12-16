@@ -30,7 +30,8 @@ export function InboxView() {
         onDismiss={dismiss}
         emptyState={
           <EmptyState
-            icon="check" title={t("inbox.nessuna_proposta_per_ora")}
+            icon="check"
+            title={t("inbox.nessuna_proposta_per_ora")}
             description={off ? t("inbox.accendi_l_assistente_proattivo_dalle") : t("inbox.quando_l_assistente_nota_qualcosa")}
           />
         }

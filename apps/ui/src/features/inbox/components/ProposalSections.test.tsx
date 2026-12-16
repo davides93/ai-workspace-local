@@ -17,159 +17,152 @@ const makeProposal = (over: Partial<Proposal> & Pick<Proposal, "id" | "title" | 
   ...over,
 });
 
-const readyQuery = (data: Proposal[]): UseQueryResult<Proposal[]> => ({
-  data,
-  error: null,
-  isPending: false,
-  isError: false,
-  isFetching: false,
-  refetch: vi.fn(),
-}) as unknown as UseQueryResult<Proposal[]>;
+const readyQuery = (data: Proposal[]): UseQueryResult<Proposal[]> =>
+  ({
+    data,
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  }) as unknown as UseQueryResult<Proposal[]>;
 
 describe("ProposalSections", () => {
-  it("renders page variant with briefing Panel, open proposals, and done list sliced to doneLimit", async () => {
-    const onApprove = vi.fn();
-    const onDismiss = vi.fn();
-    const doneProposals = Array.from({ length: 23 }, (_, i) =>
+  it("renders page variant with briefing, open proposals, and slices done rows to doneLimit (20)", async () => {
+    const briefing = makeProposal({ id: "brf_1", kind: "briefing", title: "Briefing del mattino", noticed: "Tutto tranquillo.", status: "open" });
+    const open = makeProposal({ id: "prp_open", title: "Aggiorna archivio", status: "open" });
+    const done = Array.from({ length: 25 }, (_, i) =>
       makeProposal({
         id: `prp_done_${i}`,
-        title: `Decisa ${i}`,
+        title: `Proposta completata ${i}`,
         status: "done",
         decided_at: `2026-12-14T12:${String(i).padStart(2, "0")}:00.000Z`,
       }),
     );
-    const list: Proposal[] = [
-      makeProposal({ id: "brf_1", kind: "briefing", title: "Buongiorno", noticed: "Riepilogo del mattino", instruction: "", status: "open" }),
-      makeProposal({ id: "prp_open", title: "Archivia ricevute", status: "open" }),
-      ...doneProposals,
-    ];
 
+    const onApprove = vi.fn();
+    const onDismiss = vi.fn();
     const { user } = renderIn(
       <ProposalSections
-        proposals={readyQuery(list)}
+        proposals={readyQuery([briefing, open, ...done])}
         variant="page"
         doneLimit={20}
+        busyId={undefined}
         onApprove={onApprove}
         onDismiss={onDismiss}
-        emptyState={<div>Vuoto</div>}
+        emptyState={<div>Nessuna proposta</div>}
       />,
     );
 
-    // Briefing Panel with dismiss action
-    expect(screen.getByText("Buongiorno")).toBeInTheDocument();
-    expect(screen.getByText("Riepilogo del mattino")).toBeInTheDocument();
+    expect(screen.getByText("Briefing del mattino")).toBeInTheDocument();
+    expect(screen.getByText("Tutto tranquillo.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Fatto" }));
     expect(onDismiss).toHaveBeenCalledWith("brf_1");
 
-    // Open proposal approve and dismiss
-    await user.click(screen.getByRole("button", { name: "Approva" }));
+    const openStack = screen.getByLabelText("Da guardare");
+    await user.click(within(openStack).getByRole("button", { name: "Approva" }));
     expect(onApprove).toHaveBeenCalledWith("prp_open", undefined);
-    await user.click(screen.getByRole("button", { name: "Scarta" }));
+    await user.click(within(openStack).getByRole("button", { name: "Scarta" }));
     expect(onDismiss).toHaveBeenCalledWith("prp_open");
 
-    // Done list sliced to 20
-    const doneItems = screen.getAllByRole("listitem");
+    const doneItems = screen.getAllByText(/^Proposta completata /);
     expect(doneItems).toHaveLength(20);
   });
 
-  it("renders emptyState in page variant when there are no open proposals even if done items exist", () => {
-    const list: Proposal[] = [
-      makeProposal({ id: "prp_done_1", title: "Già fatta", status: "done", decided_at: NOW }),
-    ];
-
+  it("renders emptyState in page variant when open proposals are empty even if done proposals exist", () => {
+    const done = [makeProposal({ id: "prp_done_1", title: "Archiviata", status: "done", decided_at: NOW })];
     renderIn(
       <ProposalSections
-        proposals={readyQuery(list)}
+        proposals={readyQuery(done)}
         variant="page"
         doneLimit={20}
+        busyId={undefined}
         onApprove={vi.fn()}
         onDismiss={vi.fn()}
-        emptyState={<div>Nessuna proposta aperta</div>}
+        emptyState={<div>Empty page state</div>}
       />,
     );
 
-    expect(screen.getByText("Nessuna proposta aperta")).toBeInTheDocument();
-    expect(screen.getByText("Già fatta")).toBeInTheDocument();
+    expect(screen.getByText("Empty page state")).toBeInTheDocument();
+    expect(screen.getByText("Archiviata")).toBeInTheDocument();
   });
 
-  it("renders drawer variant with briefing card, middleSlot, doneLimit=10 slicing, and onNavigate on DoneRow", async () => {
-    const onDismiss = vi.fn();
-    const onNavigate = vi.fn();
-    const doneProposals = Array.from({ length: 13 }, (_, i) =>
+  it("renders drawer variant with briefing card, middleSlot, doneLimit (10), and onNavigate", async () => {
+    const briefing = makeProposal({ id: "brf_drawer", kind: "briefing", title: "Riepilogo", noticed: "Due cose pronte.", status: "open" });
+    const done = Array.from({ length: 15 }, (_, i) =>
       makeProposal({
-        id: `prp_done_${i}`,
-        title: `Completata ${i}`,
+        id: `prp_d_${i}`,
+        title: `Decisione ${i}`,
         status: "done",
         session_id: `ses_${i}`,
         decided_at: `2026-12-14T12:${String(i).padStart(2, "0")}:00.000Z`,
       }),
     );
-    const list: Proposal[] = [
-      makeProposal({ id: "brf_drawer", kind: "briefing", title: "Briefing mattutino", noticed: "Tutto pronto", instruction: "", status: "open" }),
-      ...doneProposals,
-    ];
 
+    const onDismiss = vi.fn();
+    const onNavigate = vi.fn();
     const { user } = renderIn(
       <ProposalSections
-        proposals={readyQuery(list)}
+        proposals={readyQuery([briefing, ...done])}
         variant="drawer"
         doneLimit={10}
+        busyId={undefined}
         onApprove={vi.fn()}
         onDismiss={onDismiss}
+        emptyState={<div>Empty drawer state</div>}
         middleSlot={<div data-testid="middle-slot">Tasks slot</div>}
         onNavigate={onNavigate}
-        emptyState={<div>Vuoto</div>}
       />,
     );
 
-    expect(screen.queryByText("Vuoto")).toBeNull();
-    const briefingCard = screen.getByRole("article", { name: "Briefing mattutino" });
+    const briefingCard = screen.getByRole("article", { name: "Riepilogo" });
     expect(briefingCard).toHaveClass("ib-briefing-card");
     await user.click(within(briefingCard).getByRole("button", { name: "Fatto" }));
     expect(onDismiss).toHaveBeenCalledWith("brf_drawer");
 
     expect(screen.getByTestId("middle-slot")).toBeInTheDocument();
+    expect(screen.queryByText("Empty drawer state")).toBeNull();
 
-    const doneSection = screen.getByRole("region", { name: "Fatte" });
-    const doneItems = within(doneSection).getAllByRole("listitem");
+    const doneRegion = screen.getByRole("region", { name: "Fatte" });
+    const doneItems = within(doneRegion).getAllByRole("listitem");
     expect(doneItems).toHaveLength(10);
 
-    const firstChatLink = within(doneItems[0]).getByRole("link", { name: "Apri la chat" });
-    await user.click(firstChatLink);
+    await user.click(within(doneItems[0]!).getByRole("link", { name: "Apri la chat" }));
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });
 
-  it("shows drawer emptyState only when nothing is present and hasMiddleContent is false", () => {
+  it("respects canShowEmpty in drawer variant", () => {
     const { rerender } = renderIn(
       <ProposalSections
         proposals={readyQuery([])}
         variant="drawer"
         doneLimit={10}
+        busyId={undefined}
         onApprove={vi.fn()}
         onDismiss={vi.fn()}
-        hasMiddleContent={false}
-        middleSlot={<div data-testid="middle-slot">Tasks slot</div>}
-        emptyState={<div>Drawer vuoto</div>}
+        canShowEmpty={false}
+        emptyState={<div>Empty drawer state</div>}
+        middleSlot={<div data-testid="tasks-middle">Active task</div>}
       />,
     );
 
-    expect(screen.getByText("Drawer vuoto")).toBeInTheDocument();
-    expect(screen.queryByTestId("middle-slot")).toBeNull();
+    expect(screen.queryByText("Empty drawer state")).toBeNull();
+    expect(screen.getByTestId("tasks-middle")).toBeInTheDocument();
 
     rerender(
       <ProposalSections
         proposals={readyQuery([])}
         variant="drawer"
         doneLimit={10}
+        busyId={undefined}
         onApprove={vi.fn()}
         onDismiss={vi.fn()}
-        hasMiddleContent={true}
-        middleSlot={<div data-testid="middle-slot">Tasks slot</div>}
-        emptyState={<div>Drawer vuoto</div>}
+        canShowEmpty
+        emptyState={<div>Empty drawer state</div>}
+        middleSlot={<div data-testid="tasks-middle">Active task</div>}
       />,
     );
 
-    expect(screen.queryByText("Drawer vuoto")).toBeNull();
-    expect(screen.getByTestId("middle-slot")).toBeInTheDocument();
+    expect(screen.getByText("Empty drawer state")).toBeInTheDocument();
+    expect(screen.queryByTestId("tasks-middle")).toBeNull();
   });
 });
