@@ -144,9 +144,15 @@ pub struct RunOrigin {
     pub secrets: bool,
 }
 
-/// What a caller that is not the owner is told when it answers the request of a management tool.
+/// What a caller that is not the owner is told when it answers the request of a management or browser tool.
 const NOT_OWNER_MESSAGE: &str =
     "Questa richiesta può essere decisa solo dal proprietario, dall'app su questo computer: da qui non è consentito.";
+
+/// Is this a controlled-browser tool? Every tool driving or inspecting the owner's browser starts
+/// with `browser_`. Shared by tool filtering, runtime refusal, and approval checks.
+pub fn is_browser_tool(name: &str) -> bool {
+    name.starts_with("browser_")
+}
 
 pub(crate) struct PendingApproval {
     req: ApprovalRequest,
@@ -2147,7 +2153,7 @@ impl Engine {
         &self,
         run_id: &str,
         thread_id: &str,
-        agent: AgentProfile,
+        mut agent: AgentProfile,
         profile: InferenceProfile,
         history: Vec<aiw_runtimes::Msg>,
         user_input: String,
@@ -2156,6 +2162,12 @@ impl Engine {
         session_allow: Arc<Mutex<HashSet<String>>>,
         root: Option<PathBuf>,
     ) -> RunInput {
+        // Controlled-browser tools are strictly owner-only (see SECURITY.md): strip them and
+        // prevent `*` wildcard expansion into `browser_*` for any run whose root origin is not the owner.
+        if !self.run_is_owner(run_id) {
+            self.strip_browser_tools(&mut agent.tools);
+            self.strip_browser_tools(&mut agent.delegate_tools);
+        }
         // Chat runs and their sub-agents use the session id as thread id: an isolated session
         // works in its worktree. An agent with a folder of its own works there and nowhere else, whatever the session
         // says (a folder given explicitly, as an evaluation does, comes first).
@@ -2843,6 +2855,52 @@ impl Engine {
         self.0.runs.lock().unwrap().get(run_id).filter(|h| !h.done).and_then(|h| h.origin)
     }
 
+    /// Whether the root run (following `run_parents` for subagents) was started by the owner.
+    pub(crate) fn run_is_owner(&self, run_id: &str) -> bool {
+        let root = self.root_run(run_id);
+        self.run_origin(&root).is_some_and(|o| o.owner)
+    }
+
+    /// Refusal reason when a non-owner run attempts to invoke a `browser_*` tool.
+    pub(crate) fn browser_tool_refusal(&self, run_id: &str, tool: &str) -> Option<String> {
+        if !is_browser_tool(tool) {
+            return None;
+        }
+        if !self.run_is_owner(run_id) {
+            return Some(management::NOT_THE_OWNER.into());
+        }
+        None
+    }
+
+    /// Strips `browser_*` tools from an agent's tool list and expands `*` into all non-explicit-grant,
+    /// non-browser registry tools plus internal tools so wildcard lists never expose `browser_*`.
+    pub(crate) fn strip_browser_tools(&self, tools: &mut Vec<String>) {
+        if !tools.iter().any(|t| t == "*") {
+            tools.retain(|t| !is_browser_tool(t));
+            return;
+        }
+        let reg = self.tool_registry();
+        let mut seen = HashSet::new();
+        let mut expanded = Vec::new();
+        for t in reg.all() {
+            let name = t.name();
+            if !t.explicit_grant() && !is_browser_tool(name) && seen.insert(name.to_string()) {
+                expanded.push(name.to_string());
+            }
+        }
+        for &name in &aiw_agent::internal::NAMES {
+            if !is_browser_tool(name) && seen.insert(name.to_string()) {
+                expanded.push(name.to_string());
+            }
+        }
+        for name in tools.iter() {
+            if name != "*" && !is_browser_tool(name) && seen.insert(name.clone()) {
+                expanded.push(name.clone());
+            }
+        }
+        *tools = expanded;
+    }
+
     pub fn cancel_run(&self, run_id: &str) -> Result<()> {
         let runs = self.0.runs.lock().unwrap();
         let h = runs.get(run_id).ok_or_else(|| Error::NotFound(format!("run {run_id} non trovato")))?;
@@ -2915,26 +2973,28 @@ impl Engine {
     }
 
     /// Would [`Engine::respond_approval_as`] take this answer? It looks and changes nothing: `NotFound` when the request is
-    /// closed, `Denied` when it is the request of a management tool and the caller is not the owner.
+    /// closed, `Denied` when it is the request of a management or browser tool and the caller is not the owner.
     pub fn check_approval_answer(&self, id: &str, owner: bool) -> Result<()> {
         let approvals = self.0.approvals.lock().unwrap();
         match approvals.get(id) {
             None => Err(Error::NotFound(format!("richiesta {id} non trovata (forse già gestita)"))),
-            Some(p) if management::is_management(&p.req.tool) && !owner => Err(Error::Denied(NOT_OWNER_MESSAGE.into())),
+            Some(p) if (management::is_management(&p.req.tool) || is_browser_tool(&p.req.tool)) && !owner => {
+                Err(Error::Denied(NOT_OWNER_MESSAGE.into()))
+            }
             Some(_) => Ok(()),
         }
     }
 
     /// Answers a confirmation. `owner` says whether the caller has full access to this computer:
-    /// the request of a management tool answered by anyone else is refused and stays open.
+    /// the request of a management or browser tool answered by anyone else is refused and stays open.
     pub fn respond_approval_as(&self, id: &str, allow: bool, remember: bool, owner: bool) -> Result<()> {
         let (p, remember) = {
             let mut approvals = self.0.approvals.lock().unwrap();
-            let management = match approvals.get(id) {
-                Some(p) => management::is_management(&p.req.tool),
+            let (management, browser) = match approvals.get(id) {
+                Some(p) => (management::is_management(&p.req.tool), is_browser_tool(&p.req.tool)),
                 None => return Err(Error::NotFound(format!("richiesta {id} non trovata (forse già gestita)"))),
             };
-            if management && !owner {
+            if (management || browser) && !owner {
                 return Err(Error::Denied(NOT_OWNER_MESSAGE.into()));
             }
             // «Consenti per la sessione» does not exist for a management tool.
