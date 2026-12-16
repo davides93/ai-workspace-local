@@ -354,7 +354,7 @@ impl Engine {
     /// Seconds the heartbeat itself used today (the time of the background tasks is counted apart).
     pub(crate) fn proactive_spent_s(&self, now: DateTime<Local>) -> f64 {
         let st = self.state();
-        if st.spent_day == now.format("%Y-%m-%d").to_string() {
+        if st.spent_day == now.format("%Y-%m-%d") {
             st.spent_s
         } else {
             0.0
