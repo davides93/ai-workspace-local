@@ -4,6 +4,7 @@ import { useApi } from "../../shared/api/context";
 import type { BrowserControlAction, BrowserDialogReply, BrowserInput, BrowserState } from "../../shared/api/types";
 import { errorMessage, errorStatus } from "../../shared/lib/errors";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import { hidesAfterAction, hidesBrowser, normalizeState, statePollInterval } from "./model";
 
 import { t } from "../../shared/i18n";
@@ -15,6 +16,7 @@ import { t } from "../../shared/i18n";
  */
 export function useBrowserState({ poll = true }: { poll?: boolean } = {}) {
   const api = useApi();
+  const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.browser(),
     queryFn: async (): Promise<BrowserState | null> => {
@@ -25,8 +27,8 @@ export function useBrowserState({ poll = true }: { poll?: boolean } = {}) {
         throw e;
       }
     },
-    // Not while the tab is in the background (the default of the app), and not once the browser is known to be unavailable.
-    refetchInterval: poll ? (q) => statePollInterval(q.state.data) : false,
+    // Not while the tab is in the background (the default of the app), not while workspace events are live, and not once the browser is known to be unavailable.
+    refetchInterval: poll ? (q) => statePollInterval(q.state.data, live) : false,
     // Nor when the window gets the focus again: a device that may not see the browser still may not.
     refetchOnWindowFocus: (q) => q.state.data !== null,
   });

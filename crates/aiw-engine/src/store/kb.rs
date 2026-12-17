@@ -42,6 +42,36 @@ pub struct KbFilter {
     pub collections: Vec<String>,
 }
 
+/// Prepared content for a document ready to be committed in a batch transaction.
+#[derive(Debug, Clone)]
+pub enum KbPreparedContent {
+    Ready(Vec<(String, String)>),
+    Failed(String),
+}
+
+/// A document whose file bytes have already been read, hashed, extracted, and chunked outside the
+/// SQLite mutex.
+#[derive(Debug, Clone)]
+pub struct KbPreparedDocument {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+    pub created_at: String,
+    pub content: KbPreparedContent,
+}
+
+/// Result of committing one prepared document inside [`Store::kb_ingest_batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KbIngestOutcome {
+    Added,
+    Replaced,
+    Unchanged,
+    Failed,
+}
+
 /// `(where clause, parameters)`: every value is a bound parameter. Aliases: `c` chunks, `d` documents.
 fn where_of(f: &KbFilter) -> (String, Vec<String>) {
     let mut cond = "d.status = 'ready'".to_string();
@@ -178,6 +208,33 @@ pub(super) fn migrate_fts_prefix(conn: &Connection) -> Result<()> {
     if fts_ok {
         conn.execute_batch(KB_CHUNKS_FTS_TRIGGERS).map_err(db)?;
         conn.execute("INSERT INTO kb_chunks_fts(kb_chunks_fts) VALUES ('rebuild')", []).map_err(db)?;
+    }
+    Ok(())
+}
+
+/// Adds composite deduplication indexes on `kb_documents` (schema version 11).
+pub(super) fn migrate_dedup_indexes(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS kb_documents_collection_sha256 ON kb_documents(collection_id, sha256);
+         CREATE INDEX IF NOT EXISTS kb_documents_collection_source ON kb_documents(collection_id, source);",
+    )
+    .map_err(db)
+}
+
+fn insert_document(conn: &Connection, d: &KbDocument) -> Result<()> {
+    conn.execute(
+        "INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, error, chunk_count, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![d.id, d.collection_id, d.name, d.source, d.mime, d.size as i64, d.sha256, d.status, d.error, d.chunks as i64, d.created_at],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
+fn insert_chunks(conn: &Connection, document_id: &str, chunks: &[(String, String)]) -> Result<()> {
+    let mut ins = conn.prepare_cached("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES (?1, ?2, ?3, ?4)").map_err(db)?;
+    for (i, (id, text)) in chunks.iter().enumerate() {
+        ins.execute(params![id, document_id, (i + 1) as i64, text]).map_err(db)?;
     }
     Ok(())
 }
@@ -336,25 +393,7 @@ impl Store {
     // ------------------------------------------------------------ documents
     pub fn kb_document_insert(&self, d: &KbDocument) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, error, chunk_count, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                d.id,
-                d.collection_id,
-                d.name,
-                d.source,
-                d.mime,
-                d.size as i64,
-                d.sha256,
-                d.status,
-                d.error,
-                d.chunks as i64,
-                d.created_at
-            ],
-        )
-        .map_err(db)?;
-        Ok(())
+        insert_document(&conn, d)
     }
 
     /// Documents in the order they were added. `created_at` only has millisecond resolution and
@@ -368,8 +407,14 @@ impl Store {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
+    fn document_where_one(&self, cond: &str, args: &[&str]) -> Result<Option<KbDocument>> {
+        let sql = format!("SELECT {DOC_COLUMNS} FROM kb_documents d WHERE {cond} LIMIT 1");
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&sql, params_from_iter(args.iter()), doc_row).optional().map_err(db)
+    }
+
     pub fn kb_document(&self, id: &str) -> Result<Option<KbDocument>> {
-        Ok(self.documents_where("d.id = ?", &[id])?.into_iter().next())
+        self.document_where_one("d.id = ?", &[id])
     }
 
     pub fn kb_documents(&self, collection_id: &str) -> Result<Vec<KbDocument>> {
@@ -378,24 +423,119 @@ impl Store {
 
     /// The document of a collection with this content, if any.
     pub fn kb_document_by_hash(&self, collection_id: &str, sha256: &str) -> Result<Option<KbDocument>> {
-        Ok(self.documents_where("d.collection_id = ? AND d.sha256 = ?", &[collection_id, sha256])?.into_iter().next())
+        self.document_where_one("d.collection_id = ? AND d.sha256 = ?", &[collection_id, sha256])
     }
 
     /// The document of a collection that came from this path, if any.
     pub fn kb_document_by_source(&self, collection_id: &str, source: &str) -> Result<Option<KbDocument>> {
-        Ok(self.documents_where("d.collection_id = ? AND d.source = ?", &[collection_id, source])?.into_iter().next())
+        self.document_where_one("d.collection_id = ? AND d.source = ?", &[collection_id, source])
+    }
+
+    /// Commits a batch of prepared documents in a single SQLite transaction.
+    ///
+    /// Deduplication by `(collection_id, sha256)` and replacement by `(collection_id, source)`
+    /// run inside the transaction so intra-batch duplicates and replacements behave identically
+    /// to per-document ingestion.
+    pub fn kb_ingest_batch(
+        &self,
+        collection_id: &str,
+        batch: &[KbPreparedDocument],
+        uploaded_source: &str,
+    ) -> Result<Vec<KbIngestOutcome>> {
+        if batch.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(db)?;
+        let mut outcomes = Vec::with_capacity(batch.len());
+
+        for item in batch {
+            // Same content already there: nothing to do (unless that attempt had failed).
+            let by_hash: Option<(String, String)> = {
+                let mut st = tx
+                    .prepare_cached("SELECT id, status FROM kb_documents WHERE collection_id = ?1 AND sha256 = ?2 LIMIT 1")
+                    .map_err(db)?;
+                st.query_row(params![collection_id, item.sha256], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?
+            };
+            if let Some((existing_id, status)) = by_hash {
+                if status != "failed" {
+                    outcomes.push(KbIngestOutcome::Unchanged);
+                    continue;
+                }
+                tx.prepare_cached("DELETE FROM kb_documents WHERE id = ?1").map_err(db)?.execute([&existing_id]).map_err(db)?;
+            }
+
+            // A changed file at the same path takes the place of the old document.
+            let mut replaced = false;
+            if item.source != uploaded_source {
+                let by_source: Option<String> = {
+                    let mut st =
+                        tx.prepare_cached("SELECT id FROM kb_documents WHERE collection_id = ?1 AND source = ?2 LIMIT 1").map_err(db)?;
+                    st.query_row(params![collection_id, item.source], |r| r.get(0)).optional().map_err(db)?
+                };
+                if let Some(old_id) = by_source {
+                    tx.prepare_cached("DELETE FROM kb_documents WHERE id = ?1").map_err(db)?.execute([&old_id]).map_err(db)?;
+                    replaced = true;
+                }
+            }
+
+            match &item.content {
+                KbPreparedContent::Ready(chunks) => {
+                    let doc = KbDocument {
+                        id: item.id.clone(),
+                        collection_id: collection_id.to_string(),
+                        name: item.name.clone(),
+                        source: item.source.clone(),
+                        mime: item.mime.clone(),
+                        size: item.size,
+                        sha256: item.sha256.clone(),
+                        status: "ready".into(),
+                        error: None,
+                        chunks: chunks.len(),
+                        embedded_chunks: 0,
+                        created_at: item.created_at.clone(),
+                    };
+                    insert_document(&tx, &doc)?;
+                    insert_chunks(&tx, &doc.id, chunks)?;
+                    outcomes.push(if replaced { KbIngestOutcome::Replaced } else { KbIngestOutcome::Added });
+                }
+                KbPreparedContent::Failed(reason) => {
+                    let doc = KbDocument {
+                        id: item.id.clone(),
+                        collection_id: collection_id.to_string(),
+                        name: item.name.clone(),
+                        source: item.source.clone(),
+                        mime: item.mime.clone(),
+                        size: item.size,
+                        sha256: item.sha256.clone(),
+                        status: "failed".into(),
+                        error: Some(reason.clone()),
+                        chunks: 0,
+                        embedded_chunks: 0,
+                        created_at: item.created_at.clone(),
+                    };
+                    insert_document(&tx, &doc)?;
+                    outcomes.push(KbIngestOutcome::Failed);
+                }
+            }
+        }
+
+        tx.commit().map_err(db)?;
+        #[cfg(test)]
+        self.kb_batch_commits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(outcomes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kb_batch_commits(&self) -> usize {
+        self.kb_batch_commits.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Stores the passages of a document and marks it ready, in one transaction.
     pub fn kb_document_ready(&self, document_id: &str, chunks: &[(String, String)]) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(db)?;
-        {
-            let mut ins = tx.prepare("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES (?1, ?2, ?3, ?4)").map_err(db)?;
-            for (i, (id, text)) in chunks.iter().enumerate() {
-                ins.execute(params![id, document_id, (i + 1) as i64, text]).map_err(db)?;
-            }
-        }
+        insert_chunks(&tx, document_id, chunks)?;
         tx.execute(
             "UPDATE kb_documents SET status = 'ready', error = NULL, chunk_count = ?2 WHERE id = ?1",
             params![document_id, chunks.len() as i64],
@@ -465,22 +605,41 @@ impl Store {
         Ok(())
     }
 
-    /// Calls `f(id, vector)` for every searchable passage with a vector of `model`, in a stable
-    /// order, one row at a time: a large collection is never loaded whole.
+    /// Calls `each(id, vector)` for every searchable passage with a vector of `model`, in a stable
+    /// order, reading keyset-paginated batches so the connection lock is released between batches
+    /// and decoding/scoring runs outside the mutex.
     pub fn kb_scan_vectors(&self, f: &KbFilter, model: &str, mut each: impl FnMut(&str, &[f32])) -> Result<()> {
-        let (cond, mut args) = where_of(f);
-        args.push(model.to_string());
+        const BATCH_SIZE: usize = 256;
+        let (cond, filter_args) = where_of(f);
         let sql = format!(
-            "SELECT c.id, c.vector FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
-             WHERE {cond} AND c.vector IS NOT NULL AND c.embedding_model = ? ORDER BY c.rid"
+            "SELECT c.rid, c.id, c.vector FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+             WHERE {cond} AND c.vector IS NOT NULL AND c.embedding_model = ? AND c.rid > ?
+             ORDER BY c.rid LIMIT ?"
         );
-        let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare(&sql).map_err(db)?;
-        let mut rows = st.query(params_from_iter(args.iter())).map_err(db)?;
-        while let Some(r) = rows.next().map_err(db)? {
-            let id: String = r.get(0).map_err(db)?;
-            let blob: Vec<u8> = r.get(1).map_err(db)?;
-            each(&id, &blob_to_f32(&blob));
+        let mut last_rid: i64 = i64::MIN;
+        loop {
+            let mut args: Vec<rusqlite::types::Value> = filter_args.iter().cloned().map(rusqlite::types::Value::Text).collect();
+            args.push(rusqlite::types::Value::Text(model.to_string()));
+            args.push(rusqlite::types::Value::Integer(last_rid));
+            args.push(rusqlite::types::Value::Integer(BATCH_SIZE as i64));
+
+            let batch: Vec<(i64, String, Vec<u8>)> = {
+                let conn = self.conn.lock().unwrap();
+                let mut st = conn.prepare(&sql).map_err(db)?;
+                let rows = st.query_map(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db)?;
+                rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?
+            };
+            let batch_len = batch.len();
+            if batch_len == 0 {
+                break;
+            }
+            last_rid = batch.last().unwrap().0;
+            for (_, id, blob) in batch {
+                each(&id, &blob_to_f32(&blob));
+            }
+            if batch_len < BATCH_SIZE {
+                break;
+            }
         }
         Ok(())
     }
@@ -504,6 +663,19 @@ impl Store {
         conn.execute("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1", params![id, f32_to_blob(vector), model])
             .map_err(db)?;
         Ok(())
+    }
+
+    /// Stores embedding vectors for multiple passages in a single transaction.
+    pub fn kb_set_embeddings(&self, model: &str, items: &[(String, Vec<f32>)]) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(db)?;
+        {
+            let mut st = tx.prepare("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1").map_err(db)?;
+            for (id, vector) in items {
+                st.execute(params![id, f32_to_blob(vector), model]).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
     }
 
     /// `(id, text)` of the passages of ready documents that still need a vector for `model`: no
@@ -744,5 +916,168 @@ mod tests {
             )
             .unwrap();
         assert_eq!(hit2, "p2");
+    }
+
+    #[test]
+    fn kb_scan_vectors_preserves_order_and_all_rows_across_batch_boundaries() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Uno")).unwrap();
+        s.kb_collection_insert(&coll("c2", "Due")).unwrap();
+        s.kb_document_insert(&doc("d1", "c1", "a.txt")).unwrap();
+        s.kb_document_insert(&doc("d2", "c2", "b.txt")).unwrap();
+
+        // 600 chunks in d1 (> 2 batches of 256) and 10 chunks in d2 to test both exact boundaries and collection filtering.
+        let d1_chunks: Vec<(String, String)> = (0..600).map(|i| ch(&format!("p-{i:04}"), &format!("testo {i}"))).collect();
+        let d2_chunks: Vec<(String, String)> = (0..10).map(|i| ch(&format!("other-{i:02}"), &format!("altro {i}"))).collect();
+        s.kb_document_ready("d1", &d1_chunks).unwrap();
+        s.kb_document_ready("d2", &d2_chunks).unwrap();
+
+        // Bulk-populate embeddings in one transaction for test speed.
+        {
+            let mut conn = s.conn.lock().unwrap();
+            let tx = conn.transaction().unwrap();
+            {
+                let mut st = tx.prepare("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1").unwrap();
+                for i in 0..600 {
+                    let model = if i % 10 == 0 { "m2" } else { "m1" };
+                    let blob = f32_to_blob(&[i as f32, 1.0]);
+                    st.execute(params![format!("p-{i:04}"), blob, model]).unwrap();
+                }
+                for i in 0..10 {
+                    let blob = f32_to_blob(&[i as f32, 2.0]);
+                    st.execute(params![format!("other-{i:02}"), blob, "m1"]).unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+
+        // Exact-multiple boundary check: 512 chunks in c1 for m1? Here 540 chunks in c1 + 10 in c2 = 550 for m1 (> 2 batches).
+        let expected_c1: Vec<(String, Vec<f32>)> =
+            (0..600).filter(|i| i % 10 != 0).map(|i| (format!("p-{i:04}"), vec![i as f32, 1.0])).collect();
+        let mut seen_c1 = vec![];
+        s.kb_scan_vectors(&KbFilter { collections: vec!["c1".into()] }, "m1", |id, v| seen_c1.push((id.to_string(), v.to_vec()))).unwrap();
+        assert_eq!(seen_c1, expected_c1, "all rows across batch boundaries must stay in exact rid order without drops or duplicates");
+
+        // All collections for m1.
+        let mut seen_all = vec![];
+        s.kb_scan_vectors(&KbFilter::default(), "m1", |id, _| seen_all.push(id.to_string())).unwrap();
+        assert_eq!(seen_all.len(), expected_c1.len() + 10);
+        assert_eq!(&seen_all[..expected_c1.len()], expected_c1.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>().as_slice());
+        assert_eq!(seen_all.last().map(String::as_str), Some("other-09"));
+    }
+
+    #[test]
+    fn kb_scan_vectors_releases_store_lock_before_invoking_callback() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Uno")).unwrap();
+        s.kb_document_insert(&doc("d1", "c1", "a.txt")).unwrap();
+        let chunks: Vec<(String, String)> = (0..300).map(|i| ch(&format!("k-{i:03}"), "x")).collect();
+        s.kb_document_ready("d1", &chunks).unwrap();
+        {
+            let mut conn = s.conn.lock().unwrap();
+            let tx = conn.transaction().unwrap();
+            {
+                let mut st = tx.prepare("UPDATE kb_chunks SET vector = ?2, embedding_model = ?3 WHERE id = ?1").unwrap();
+                for i in 0..300 {
+                    st.execute(params![format!("k-{i:03}"), f32_to_blob(&[1.0, i as f32]), "m1"]).unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+        // Acquiring `self.conn` inside the callback would deadlock if the mutex were held across decoding/callback.
+        let mut seen = 0usize;
+        s.kb_scan_vectors(&KbFilter::default(), "m1", |_id, v| {
+            assert_eq!(v.len(), 2);
+            if seen % 100 == 0 {
+                assert_eq!(s.kb_chunk_count().unwrap(), 300);
+            }
+            seen += 1;
+        })
+        .unwrap();
+        assert_eq!(seen, 300);
+    }
+
+    #[test]
+    fn file_store_opens_with_wal_and_synchronous_normal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sync.db");
+        let s = Store::open(&path).unwrap();
+        let conn = s.conn.lock().unwrap();
+        let journal: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        let sync_mode: i64 = conn.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
+        assert_eq!(journal.to_lowercase(), "wal");
+        assert_eq!(sync_mode, 1, "PRAGMA synchronous=NORMAL returns 1");
+    }
+
+    #[test]
+    fn dedup_lookups_use_composite_indexes() {
+        let s = Store::in_memory().unwrap();
+        let conn = s.conn.lock().unwrap();
+        let plan = |cond: &str, args: [&str; 2]| -> Vec<String> {
+            let sql = format!("EXPLAIN QUERY PLAN SELECT {DOC_COLUMNS} FROM kb_documents d WHERE {cond} LIMIT 1");
+            let mut st = conn.prepare(&sql).unwrap();
+            st.query_map(params_from_iter(args.iter()), |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect()
+        };
+        let hash_plan = plan("d.collection_id = ? AND d.sha256 = ?", ["c1", "abc"]);
+        assert!(
+            hash_plan.iter().any(|line| line.contains("USING INDEX kb_documents_collection_sha256")),
+            "expected composite hash index scan, got: {hash_plan:?}"
+        );
+        let source_plan = plan("d.collection_id = ? AND d.source = ?", ["c1", "/tmp/a.txt"]);
+        assert!(
+            source_plan.iter().any(|line| line.contains("USING INDEX kb_documents_collection_source")),
+            "expected composite source index scan, got: {source_plan:?}"
+        );
+    }
+
+    #[test]
+    fn ingest_batch_handles_added_unchanged_replaced_and_failed_atomically() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Batch")).unwrap();
+
+        let prepared = |id: &str, name: &str, source: &str, sha: &str, content: KbPreparedContent| KbPreparedDocument {
+            id: id.into(),
+            name: name.into(),
+            source: source.into(),
+            mime: "text/plain".into(),
+            size: 10,
+            sha256: sha.into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            content,
+        };
+
+        let first = s
+            .kb_ingest_batch(
+                "c1",
+                &[
+                    prepared("d1", "a.txt", "/p/a.txt", "h1", KbPreparedContent::Ready(vec![ch("k1", "primo testo")])),
+                    // Intra-batch duplicate hash -> Unchanged
+                    prepared("d2", "dup.txt", "/p/dup.txt", "h1", KbPreparedContent::Ready(vec![ch("k2", "primo testo")])),
+                    // Failed extraction -> Failed
+                    prepared("d3", "bad.pdf", "/p/bad.pdf", "h_bad", KbPreparedContent::Failed("illeggibile".into())),
+                ],
+                "caricato",
+            )
+            .unwrap();
+        assert_eq!(first, vec![KbIngestOutcome::Added, KbIngestOutcome::Unchanged, KbIngestOutcome::Failed]);
+        assert_eq!(s.kb_documents("c1").unwrap().len(), 2);
+        assert_eq!(s.kb_fts("\"primo\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["k1"]);
+
+        // Second batch: replace /p/a.txt with new content, retry failed hash (now ready), unchanged hash.
+        let second = s
+            .kb_ingest_batch(
+                "c1",
+                &[
+                    prepared("d4", "a.txt", "/p/a.txt", "h2", KbPreparedContent::Ready(vec![ch("k4", "secondo testo")])),
+                    prepared("d5", "bad.pdf", "/p/bad.pdf", "h_bad", KbPreparedContent::Ready(vec![ch("k5", "recuperato")])),
+                    prepared("d6", "same.txt", "caricato", "h2", KbPreparedContent::Ready(vec![ch("k6", "secondo testo")])),
+                ],
+                "caricato",
+            )
+            .unwrap();
+        assert_eq!(second, vec![KbIngestOutcome::Replaced, KbIngestOutcome::Added, KbIngestOutcome::Unchanged]);
+        assert!(s.kb_fts("\"primo\"*", &KbFilter::default(), 5).unwrap().unwrap().is_empty());
+        assert_eq!(s.kb_fts("\"secondo\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["k4"]);
+        assert_eq!(s.kb_fts("\"recuperato\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["k5"]);
     }
 }

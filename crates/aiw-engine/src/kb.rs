@@ -25,7 +25,7 @@
 
 use crate::attachments::{detect, extension, extract_pdf_text, prepare_with, sanitize_name};
 use crate::memory::{fuse, keyword_hits, tokenize, Embedder, MIN_SIMILARITY};
-use crate::store::{KbChunkRow, KbCollectionRef, KbFilter};
+use crate::store::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 use crate::Engine;
 use aiw_core::api::{
     AgentProfile, AttachmentKind, AttachmentUpload, KbAddBody, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch,
@@ -62,6 +62,10 @@ const EMBED_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_SKIPPED_SHOWN: usize = 100;
 /// Jobs kept in the status (running ones and the latest finished).
 const KEEP_JOBS: usize = 20;
+/// Maximum prepared documents accumulated before flushing a SQLite write transaction.
+const INGEST_BATCH_MAX_DOCS: usize = 32;
+/// Maximum extracted text bytes accumulated before flushing a SQLite write transaction.
+const INGEST_BATCH_MAX_BYTES: usize = 4 << 20;
 const MAX_NAME_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 
@@ -319,15 +323,13 @@ enum Item {
     },
 }
 
-#[derive(Debug, PartialEq)]
-enum Outcome {
-    Added,
-    Replaced,
-    Unchanged,
-    /// Left out, with the reason.
+enum PrepareResult {
+    Prepared {
+        doc: KbPreparedDocument,
+        text_bytes: usize,
+    },
+    /// Left out before reaching the database, with the reason.
     Skipped(String),
-    /// The document was stored but could not be indexed.
-    Failed,
 }
 
 fn unsupported_reason() -> String {
@@ -624,8 +626,14 @@ impl Engine {
         let lock = self.0.kb_jobs.lock().unwrap().lock.clone();
         let _turn = lock.lock().await;
         let mut cancelled = false;
+        let mut pending: Vec<(String, KbPreparedDocument)> = Vec::with_capacity(INGEST_BATCH_MAX_DOCS);
+        let mut pending_bytes: usize = 0;
+
         for item in items {
             if cancel.is_cancelled() {
+                if !pending.is_empty() {
+                    self.kb_flush_batch(job_id, collection_id, &mut pending);
+                }
                 cancelled = true;
                 break;
             }
@@ -633,28 +641,73 @@ impl Engine {
                 Item::Bytes { name, .. } | Item::File { name, .. } => name.clone(),
             };
             self.0.kb_jobs.lock().unwrap().apply(job_id, |j| j.current = Some(label.clone()));
-            let outcome = self.kb_ingest(collection_id, item).await;
-            self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
-                j.done += 1;
-                match outcome {
-                    Outcome::Added => j.added += 1,
-                    Outcome::Replaced => j.replaced += 1,
-                    Outcome::Unchanged => j.unchanged += 1,
-                    Outcome::Failed => j.failed += 1,
-                    Outcome::Skipped(reason) => {
+            match self.kb_prepare(item).await {
+                PrepareResult::Skipped(reason) => {
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
                         j.skipped_total += 1;
                         if j.skipped.len() < MAX_SKIPPED_SHOWN {
                             j.skipped.push(KbSkipped { name: label, reason });
                         }
+                    });
+                }
+                PrepareResult::Prepared { doc, text_bytes } => {
+                    if !pending.is_empty() && pending_bytes + text_bytes > INGEST_BATCH_MAX_BYTES {
+                        self.kb_flush_batch(job_id, collection_id, &mut pending);
+                        pending_bytes = 0;
+                    }
+                    pending_bytes += text_bytes;
+                    pending.push((label, doc));
+                    if pending.len() >= INGEST_BATCH_MAX_DOCS || pending_bytes >= INGEST_BATCH_MAX_BYTES {
+                        self.kb_flush_batch(job_id, collection_id, &mut pending);
+                        pending_bytes = 0;
                     }
                 }
-            });
+            }
+        }
+        if !pending.is_empty() {
+            self.kb_flush_batch(job_id, collection_id, &mut pending);
         }
         self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
             j.current = None;
             j.state = if cancelled { "cancelled" } else { "done" }.into();
         });
         self.schedule_embedding();
+    }
+
+    fn kb_flush_batch(&self, job_id: &str, collection_id: &str, pending: &mut Vec<(String, KbPreparedDocument)>) {
+        if pending.is_empty() {
+            return;
+        }
+        let batch = std::mem::take(pending);
+        let docs: Vec<KbPreparedDocument> = batch.iter().map(|(_, d)| d.clone()).collect();
+        match self.0.store.kb_ingest_batch(collection_id, &docs, UPLOADED_SOURCE) {
+            Ok(outcomes) => {
+                self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                    for outcome in outcomes {
+                        j.done += 1;
+                        match outcome {
+                            KbIngestOutcome::Added => j.added += 1,
+                            KbIngestOutcome::Replaced => j.replaced += 1,
+                            KbIngestOutcome::Unchanged => j.unchanged += 1,
+                            KbIngestOutcome::Failed => j.failed += 1,
+                        }
+                    }
+                });
+            }
+            Err(e) => {
+                let reason = e.to_string();
+                self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                    for (label, _) in batch {
+                        j.done += 1;
+                        j.skipped_total += 1;
+                        if j.skipped.len() < MAX_SKIPPED_SHOWN {
+                            j.skipped.push(KbSkipped { name: label, reason: reason.clone() });
+                        }
+                    }
+                });
+            }
+        }
     }
 
     /// Stops a running job after the file it is working on. Files already done stay.
@@ -698,7 +751,9 @@ impl Engine {
         self.embed_pending(Embedder::Auto).await
     }
 
-    async fn kb_ingest(&self, collection_id: &str, item: Item) -> Outcome {
+    /// Reads, detects MIME, hashes, extracts text/PDF, and chunks one item completely outside the
+    /// SQLite connection lock.
+    async fn kb_prepare(&self, item: Item) -> PrepareResult {
         let (name, mime, bytes, source) = match item {
             Item::Bytes { name, mime, bytes } => (name, mime, bytes, UPLOADED_SOURCE.to_string()),
             Item::File { path, name } => {
@@ -713,67 +768,34 @@ impl Engine {
                 .await;
                 match read {
                     Ok(Ok(Some(b))) => (name, String::new(), b, path.to_string_lossy().into_owned()),
-                    Ok(Ok(None)) => return Outcome::Skipped(format!("più grande di {} MB", MAX_FILE_BYTES >> 20)),
-                    Ok(Err(e)) => return Outcome::Skipped(format!("non leggibile: {e}")),
-                    Err(e) => return Outcome::Skipped(format!("lettura interrotta: {e}")),
+                    Ok(Ok(None)) => return PrepareResult::Skipped(format!("più grande di {} MB", MAX_FILE_BYTES >> 20)),
+                    Ok(Err(e)) => return PrepareResult::Skipped(format!("non leggibile: {e}")),
+                    Err(e) => return PrepareResult::Skipped(format!("lettura interrotta: {e}")),
                 }
             }
         };
         if bytes.is_empty() {
-            return Outcome::Skipped("il file è vuoto".into());
+            return PrepareResult::Skipped("il file è vuoto".into());
         }
         let (kind, mime) = detect(&name, &mime, &bytes);
         if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
-            return Outcome::Skipped(unsupported_reason());
+            return PrepareResult::Skipped(unsupported_reason());
         }
-        let sha = sha256_hex(&bytes);
-        // Same content already there: nothing to do (unless that attempt had failed).
-        match self.0.store.kb_document_by_hash(collection_id, &sha) {
-            Ok(Some(d)) if d.status != "failed" => return Outcome::Unchanged,
-            Ok(Some(d)) => {
-                let _ = self.0.store.kb_document_delete(&d.id);
-            }
-            Ok(None) => {}
-            Err(e) => return Outcome::Skipped(e.to_string()),
-        }
-        // A changed file at the same path takes the place of the old document.
-        let mut replaced = false;
-        if source != UPLOADED_SOURCE {
-            if let Ok(Some(old)) = self.0.store.kb_document_by_source(collection_id, &source) {
-                let _ = self.0.store.kb_document_delete(&old.id);
-                replaced = true;
-            }
-        }
-        let doc = KbDocument {
-            id: new_id("kbd"),
-            collection_id: collection_id.into(),
-            name,
-            source,
-            mime,
-            size: bytes.len() as u64,
-            sha256: sha,
-            status: "indexing".into(),
-            error: None,
-            chunks: 0,
-            embedded_chunks: 0,
-            created_at: now_rfc3339(),
+        let size = bytes.len() as u64;
+        let sha256 = sha256_hex(&bytes);
+        let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
+            Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
+            Err(reason) => (KbPreparedContent::Failed(reason), 0),
         };
-        if let Err(e) = self.0.store.kb_document_insert(&doc) {
-            return Outcome::Skipped(e.to_string());
-        }
-        match self.kb_index(&doc, kind, bytes).await {
-            Ok(()) if replaced => Outcome::Replaced,
-            Ok(()) => Outcome::Added,
-            Err(reason) => {
-                let _ = self.0.store.kb_document_failed(&doc.id, &reason);
-                Outcome::Failed
-            }
+        PrepareResult::Prepared {
+            doc: KbPreparedDocument { id: new_id("kbd"), name, source, mime, size, sha256, created_at: now_rfc3339(), content },
+            text_bytes,
         }
     }
 
-    /// Extracts the text of a stored document, splits it and stores the passages. The error is a
-    /// message for the person.
-    async fn kb_index(&self, doc: &KbDocument, kind: AttachmentKind, bytes: Vec<u8>) -> std::result::Result<(), String> {
+    /// Extracts the text of a document and splits it into passages. The error is a message for the
+    /// person.
+    async fn kb_extract_and_chunk(kind: AttachmentKind, bytes: Vec<u8>) -> std::result::Result<(Vec<(String, String)>, usize), String> {
         let text = match kind {
             AttachmentKind::Document => extract_pdf_text(bytes)
                 .await
@@ -784,7 +806,8 @@ impl Engine {
         if chunks.is_empty() {
             return Err("il documento non contiene testo".into());
         }
-        self.0.store.kb_document_ready(&doc.id, &chunks).map_err(|e| e.to_string())
+        let text_bytes = chunks.iter().map(|(_, t)| t.len()).sum();
+        Ok((chunks, text_bytes))
     }
 }
 
@@ -933,9 +956,16 @@ impl Engine {
             }
         };
         let q = q.remove(0);
-        let mut top = TopK::new(CANDIDATES);
-        self.0.store.kb_scan_vectors(filter, &model, |id, v| top.push(id, crate::memory::cosine(&q, v))).ok()?;
-        Some(top.finish().into_iter().map(|(id, _)| id).collect())
+        let engine = self.clone();
+        let filter = filter.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut top = TopK::new(CANDIDATES);
+            engine.0.store.kb_scan_vectors(&filter, &model, |id, v| top.push(id, crate::memory::cosine(&q, v))).ok()?;
+            Some(top.finish().into_iter().map(|(id, _)| id).collect())
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     // ------------------------------------------------------------ agent

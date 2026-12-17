@@ -11,7 +11,8 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// One row of the `runs` table.
@@ -39,7 +40,7 @@ mod kb;
 mod migration_tests;
 mod proposals;
 mod tokens;
-pub use kb::{KbChunkRow, KbCollectionRef, KbFilter};
+pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 pub use tokens::TokenRow;
 
 pub struct Store {
@@ -58,7 +59,11 @@ pub struct Store {
     #[cfg(test)]
     kb_scope_queries: AtomicUsize,
     #[cfg(test)]
+    kb_batch_commits: AtomicUsize,
+    #[cfg(test)]
     query_count: AtomicUsize,
+    /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
+    a2a_get_count: AtomicU64,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -87,13 +92,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 11] = [
+const MIGRATIONS: [(i64, &str, Step); 12] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -107,7 +112,8 @@ const MIGRATIONS: [(i64, &str, Step); 11] = [
     (8, "riassunto del thread e embedding locale per il routing della inbox", migrate_v8),
     (9, "checkpoint di compattazione delle sessioni", migrate_v9),
     (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
-    (11, "indice a prefissi FTS5 (prefix='2 3') per i passaggi della base di conoscenza", kb::migrate_fts_prefix),
+    (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
+    (12, "indice a prefissi FTS5 (prefix='2 3') per i passaggi della base di conoscenza", kb::migrate_fts_prefix),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -363,7 +369,7 @@ impl Store {
         if found > SCHEMA_VERSION {
             return Err(newer_schema_error(found));
         }
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;").map_err(db)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;").map_err(db)?;
         // Each step and its stamp are one transaction: a step that fails leaves the database at the previous version.
         for (version, what, step) in MIGRATIONS {
             if found >= version {
@@ -389,7 +395,10 @@ impl Store {
             #[cfg(test)]
             kb_scope_queries: AtomicUsize::new(0),
             #[cfg(test)]
+            kb_batch_commits: AtomicUsize::new(0),
+            #[cfg(test)]
             query_count: AtomicUsize::new(0),
+            a2a_get_count: AtomicU64::new(0),
         })
     }
 
@@ -480,6 +489,7 @@ impl Store {
         Ok(())
     }
     pub fn a2a_get(&self, id: &str) -> Result<Option<(serde_json::Value, Option<String>)>> {
+        self.a2a_get_count.fetch_add(1, Ordering::Relaxed);
         let row: Option<(String, Option<String>)> = self
             .conn
             .lock()
@@ -488,6 +498,10 @@ impl Store {
             .optional()
             .map_err(db)?;
         row.map(|(j, s)| Ok((serde_json::from_str(&j)?, s))).transpose()
+    }
+    #[doc(hidden)]
+    pub fn a2a_get_count(&self) -> u64 {
+        self.a2a_get_count.load(Ordering::Relaxed)
     }
     /// Read-modify-write of one task under the connection lock, so that a cancellation and the end of the
     /// run cannot overwrite each other. Returns what `f` returned, or `None` when the task does not exist.

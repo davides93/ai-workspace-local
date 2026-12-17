@@ -15,7 +15,8 @@
 //! 8. Rolling thread summary and a cached local embedding for single-stream routing.
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
 //! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
-//! 11. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
+//! 11. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
+//! 12. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -202,6 +203,11 @@ CREATE INDEX audit_ts ON audit(ts);
 ";
 
 const STAGE_11: &str = "
+CREATE INDEX kb_documents_collection_sha256 ON kb_documents(collection_id, sha256);
+CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, source);
+";
+
+const STAGE_12: &str = "
 DROP TRIGGER IF EXISTS kb_chunks_ai;
 DROP TRIGGER IF EXISTS kb_chunks_ad;
 DROP TABLE IF EXISTS kb_chunks_fts;
@@ -214,7 +220,7 @@ CREATE TRIGGER kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN
 END;
 ";
 
-const STAGES: [&str; 11] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11];
+const STAGES: [&str; 12] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -379,7 +385,7 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(
                     s.kb_fts("\"can\"*", &KbFilter::default(), 5).unwrap().unwrap(),
                     ["chk_1"],
-                    "{ctx}: prefix query after v11 rebuild"
+                    "{ctx}: prefix query after v12 rebuild"
                 );
                 assert_eq!(s.kb_document("doc_2").unwrap().unwrap().status, "failed", "{ctx}: a document left indexing is failed at start");
             }
@@ -413,6 +419,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             .unwrap_or_else(|e| panic!("{ctx}: the tables of the later stages work: {e}"));
             conn.execute_batch("DELETE FROM proposals WHERE id='zz'; DELETE FROM kb_collections WHERE id='zz'; DELETE FROM api_tokens WHERE id='zz'; DELETE FROM memories WHERE id='zz';").unwrap();
             assert_eq!(schema_objects(&conn), fresh, "{ctx}: the migrated schema is the one of a new database");
+            assert!(
+                schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_sha256".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into())),
+                "{ctx}: composite kb_documents dedup indexes exist after migration"
+            );
             let before: Vec<i64> = ["documents", "sessions", "messages", "audit", "runs"].iter().map(|t| count(&conn, t)).collect();
             drop(conn);
 
