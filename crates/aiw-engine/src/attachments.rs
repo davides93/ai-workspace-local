@@ -6,6 +6,7 @@
 //! has `<attachment id>.extracted.txt`). The stored message keeps only metadata; the bytes are
 //! never written into the workspace.
 
+use crate::extract::{detect_document, extract_document_with_ocr, OcrConfig};
 use crate::Engine;
 use aiw_agent::{to_msgs, UserExtra};
 use aiw_core::api::{
@@ -16,7 +17,6 @@ use aiw_core::{ids::new_id, Error, Result};
 use aiw_runtimes::{ContentPart, ImageUrl, Msg, MsgContent};
 use base64::Engine as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// Characters of one text attachment given to the model.
 pub(crate) const TEXT_BUDGET: usize = 40_000;
@@ -24,13 +24,9 @@ pub(crate) const TEXT_BUDGET: usize = 40_000;
 pub(crate) const TOTAL_TEXT_BUDGET: usize = 120_000;
 /// Earlier user messages whose images are sent again.
 pub(crate) const HISTORY_IMAGE_MESSAGES: usize = 2;
-/// Characters of text kept from a PDF.
-const MAX_EXTRACTED_CHARS: usize = 2_000_000;
 /// Bytes read from a text file to fill [`TEXT_BUDGET`] (a character takes at most 4 bytes).
 const READ_CAP_BYTES: u64 = (TEXT_BUDGET as u64) * 4 + 4;
-/// How long the extraction of the text of a PDF may take before the file is treated as plain.
-const PDF_TIMEOUT: Duration = Duration::from_secs(30);
-/// Suffix of the sidecar file with the text of a PDF.
+/// Suffix of the sidecar file with the extracted text of a document.
 const EXTRACTED_SUFFIX: &str = ".extracted.txt";
 /// Longest stored file name, in bytes.
 const MAX_NAME_BYTES: usize = 120;
@@ -104,6 +100,13 @@ fn mime_from_extension(ext: &str) -> Option<&'static str> {
         "zip" => "application/zip",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xls" => "application/vnd.ms-excel",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "epub" => "application/epub+zip",
+        "doc" => "application/msword",
+        "ppt" => "application/vnd.ms-powerpoint",
         _ => return None,
     })
 }
@@ -114,13 +117,17 @@ fn plausible_mime(m: &str) -> bool {
 }
 
 /// The kind and the mime type of a file, from its content first, then its declared type and
-/// extension. A PDF is `Document` here; it becomes `File` when no text can be extracted from it.
+/// extension. PDFs, Office files (`.docx`, `.xlsx`, `.xls`, `.pptx`, `.odt`, `.ods`), and `.epub`
+/// are `Document` here; they become `File` when no text can be extracted from them.
 pub(crate) fn detect(name: &str, declared_mime: &str, bytes: &[u8]) -> (AttachmentKind, String) {
     if let Some(mime) = sniff_image(bytes) {
         return (AttachmentKind::Image, mime.into());
     }
-    if bytes.starts_with(b"%PDF") {
-        return (AttachmentKind::Document, "application/pdf".into());
+    if let Some((fmt, mime)) = detect_document(name, bytes) {
+        if fmt.is_extractable() {
+            return (AttachmentKind::Document, mime.into());
+        }
+        return (AttachmentKind::File, mime.into());
     }
     let declared = declared_mime.trim().to_ascii_lowercase();
     let guessed = || {
@@ -217,35 +224,10 @@ pub(crate) fn prepare_with(uploads: Vec<AttachmentUpload>, too_many: String, too
 // ------------------------------------------------------------------ PDF
 
 /// The text of a PDF, or `None` when there is none (a scan), the file is damaged, or the extractor
-/// panics or takes too long. Runs on a blocking thread.
+/// panics or takes too long. Runs on a blocking thread via the shared [`crate::extract`] module.
+#[allow(dead_code)]
 pub(crate) async fn extract_pdf_text(bytes: Vec<u8>) -> Option<String> {
-    let job = tokio::task::spawn_blocking(move || std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes)));
-    let text = match tokio::time::timeout(PDF_TIMEOUT, job).await {
-        Ok(Ok(Ok(Ok(t)))) => t,
-        _ => return None,
-    };
-    let text = tidy_text(&text);
-    text.chars().any(|c| c.is_alphanumeric()).then(|| text.chars().take(MAX_EXTRACTED_CHARS).collect())
-}
-
-/// Trims lines and collapses runs of blank lines.
-fn tidy_text(t: &str) -> String {
-    let mut out = String::with_capacity(t.len());
-    let mut blank = 0;
-    for line in t.replace('\r', "").lines() {
-        let line = line.trim_end();
-        if line.trim().is_empty() {
-            blank += 1;
-            if blank > 1 {
-                continue;
-            }
-        } else {
-            blank = 0;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out.trim().to_string()
+    extract_document_with_ocr("document.pdf", "application/pdf", bytes, OcrConfig::default()).await.ok()
 }
 
 // ------------------------------------------------------------------ storage
@@ -283,8 +265,8 @@ impl Engine {
             written.push(path);
             let mut kind = f.kind;
             if kind == AttachmentKind::Document {
-                match extract_pdf_text(f.bytes.clone()).await {
-                    Some(text) => {
+                match self.extract_document(&f.name, &f.mime, f.bytes.clone()).await {
+                    Ok(text) => {
                         let side = dir.join(format!("{id}{EXTRACTED_SUFFIX}"));
                         match std::fs::write(&side, text) {
                             Ok(()) => written.push(side),
@@ -294,7 +276,7 @@ impl Engine {
                             }
                         }
                     }
-                    None => kind = AttachmentKind::File,
+                    Err(_) => kind = AttachmentKind::File,
                 }
             }
             out.push(Attachment { id, name: f.name, mime: f.mime, size: f.bytes.len() as u64, kind });

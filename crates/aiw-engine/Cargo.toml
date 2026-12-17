@@ -54,6 +54,11 @@ tokio-rustls.workspace = true
 rcgen.workspace = true
 ring.workspace = true
 pdf-extract = "0.12"
+zip = { version = "7", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "0.41"
+calamine = "0.35"
+which.workspace = true
+tempfile = "3"
 
 # Key of the secrets at rest in the system keychain (see `vault`): `keyring-core` and the store of each platform, not the
 # `keyring` umbrella crate (its default store is an in-memory mock where no store is compiled in, which would lose the key at
@@ -72,7 +77,6 @@ zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-cr
 # Benchmarks (`cargo bench`); the CI only compiles them. Without the default features criterion does not pull rayon or plotters.
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 rusqlite = { workspace = true, features = ["trace"] }
-tempfile = "3"
 aiw-tools = { workspace = true, features = ["testing"] }
 aiw-runtimes = { workspace = true, features = ["testing"] }
 axum.workspace = true

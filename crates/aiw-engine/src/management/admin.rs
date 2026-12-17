@@ -462,6 +462,8 @@ const ORDINARY: &[&str] = &[
     "learning.reflect",
     "learning.profile",
     "memory.enabled",
+    "kb.ocr.mode",
+    "kb.ocr.language",
     "proactive.level",
     "proactive.interval_minutes",
     "proactive.briefing_time",

@@ -23,7 +23,7 @@
 //! scanned one row at a time and only the best candidates are kept ([`TopK`]): a large collection
 //! is never loaded whole.
 
-use crate::attachments::{detect, extension, extract_pdf_text, prepare_with, sanitize_name};
+use crate::attachments::{detect, extension, prepare_with, sanitize_name};
 use crate::memory::{fts_expr, fuse, keyword_hits, tokenize, Embedder, MIN_SIMILARITY};
 use crate::store::{KbChunkRow, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 use crate::Engine;
@@ -68,12 +68,13 @@ const INGEST_BATCH_MAX_BYTES: usize = 4 << 20;
 const MAX_NAME_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 
-/// Extensions taken from a folder (text, Markdown, code, PDF). A file given by name is judged by
-/// its content instead.
+/// Extensions taken from a folder (text, Markdown, code, PDF, Office, EPUB). A file given by name
+/// is judged by its content instead.
 const EXTENSIONS: &[&str] = &[
     "txt", "md", "markdown", "rst", "adoc", "org", "tex", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg",
     "conf", "xml", "html", "htm", "css", "scss", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "kt", "swift", "c", "h",
-    "cc", "cpp", "hpp", "cs", "rb", "php", "sh", "bash", "zsh", "ps1", "sql", "lua", "r", "dart", "scala", "pdf",
+    "cc", "cpp", "hpp", "cs", "rb", "php", "sh", "bash", "zsh", "ps1", "sql", "lua", "r", "dart", "scala", "pdf", "docx", "xlsx", "xls",
+    "pptx", "odt", "ods", "epub",
 ];
 
 // ------------------------------------------------------------------ pure: chunking
@@ -332,7 +333,7 @@ enum PrepareResult {
 }
 
 fn unsupported_reason() -> String {
-    "tipo di file non supportato: si indicizzano solo testo, Markdown, codice e PDF".into()
+    "tipo di file non supportato: si indicizzano testo, Markdown, codice, PDF, documenti Office (.docx, .xlsx, .xls, .pptx, .odt, .ods) ed EPUB".into()
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -778,11 +779,16 @@ impl Engine {
         }
         let (kind, mime) = detect(&name, &mime, &bytes);
         if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+            if matches!(extension(&name).as_str(), "doc" | "ppt") {
+                return PrepareResult::Skipped(
+                    "i formati binari legacy (.doc, .ppt) non sono supportati: converti il file in .docx o .pptx".into(),
+                );
+            }
             return PrepareResult::Skipped(unsupported_reason());
         }
         let size = bytes.len() as u64;
         let sha256 = sha256_hex(&bytes);
-        let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
+        let (content, text_bytes) = match self.kb_extract_and_chunk(&name, &mime, kind, bytes).await {
             Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
             Err(reason) => (KbPreparedContent::Failed(reason), 0),
         };
@@ -794,11 +800,15 @@ impl Engine {
 
     /// Extracts the text of a document and splits it into passages. The error is a message for the
     /// person.
-    async fn kb_extract_and_chunk(kind: AttachmentKind, bytes: Vec<u8>) -> std::result::Result<(Vec<(String, String)>, usize), String> {
+    async fn kb_extract_and_chunk(
+        &self,
+        name: &str,
+        mime: &str,
+        kind: AttachmentKind,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<(Vec<(String, String)>, usize), String> {
         let text = match kind {
-            AttachmentKind::Document => extract_pdf_text(bytes)
-                .await
-                .ok_or_else(|| "il PDF non ha testo leggibile (forse è una scansione: non c'è il riconoscimento del testo)".to_string())?,
+            AttachmentKind::Document => self.extract_document(name, mime, bytes).await?,
             _ => String::from_utf8(bytes).map_err(|_| "il file non è testo UTF-8".to_string())?,
         };
         let chunks: Vec<(String, String)> = chunk_text(&text).into_iter().map(|t| (new_id("kbc"), t)).collect();

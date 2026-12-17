@@ -20,6 +20,7 @@ mod dataset;
 pub mod defaults;
 pub mod diagnostics;
 pub mod eval;
+pub mod extract;
 mod host;
 pub mod inbox_router;
 mod isolation;
@@ -284,6 +285,7 @@ pub(crate) struct Inner {
     /// The yes of the computer to a phone that wants to look at the browser (memory only, see [`browser_view`]).
     pub(crate) view_grants: std::sync::Mutex<browser_view::ViewGrants>,
     pub native_stt: RwLock<Option<Arc<dyn voice::NativeStt>>>,
+    pub native_ocr: RwLock<Option<Arc<dyn extract::NativeOcr>>>,
     /// One speech synthesis at a time (see [`tts`]).
     pub tts_gate: tokio::sync::Mutex<()>,
     /// Runtime candidates that failed to run a model a moment ago (see [`router::FailureMemory`]).
@@ -470,6 +472,7 @@ impl Engine {
             browser,
             view_grants: Default::default(),
             native_stt: Default::default(),
+            native_ocr: Default::default(),
             tts_gate: Default::default(),
             route_failures: Default::default(),
             mcp: Default::default(),
@@ -4046,6 +4049,8 @@ mod tests_contexts;
 mod tests_drafts;
 #[cfg(test)]
 mod tests_eval;
+#[cfg(test)]
+mod tests_extract;
 #[cfg(test)]
 mod tests_vault;
 // The folders of the person exist on macOS only; the tests use canonicalised temp dirs (verbatim paths on Windows).
