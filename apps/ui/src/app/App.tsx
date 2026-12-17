@@ -1,5 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from "react";
-import { PairingScreen } from "../features/pairing/PairingScreen";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
 import { ViewRequestPrompt } from "../features/browser/ViewRequestPrompt";
@@ -10,7 +9,6 @@ import { useHotkey } from "../shared/lib/useHotkey";
 import { useConnection } from "../shared/query/system";
 import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
 import { EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
-import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
 import { onOpenMenu, type MenuSection } from "./shell/openMenu";
 import { useCommands } from "./palette/useCommands";
@@ -21,12 +19,18 @@ import { RouteProvider, Link, navigate, useRoute } from "./router";
 import { ROUTES } from "./routes";
 import { ConnectionBanner, DemoBanner } from "./shell/Banners";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
-import { MoreSheet } from "./shell/MoreSheet";
 import { Rail } from "./shell/Rail";
 import { TabBar } from "./shell/TabBar";
 
 import { t, useLocale } from "../shared/i18n";
 import { useLanguage } from "./useLanguage";
+
+const lazyNamed = <P, K extends string>(load: () => Promise<Record<K, ComponentType<P>>>, name: K) =>
+  lazy(() => load().then((m) => ({ default: m[name] })));
+
+const PairingScreen = lazyNamed(() => import("../features/pairing/PairingScreen"), "PairingScreen");
+const MoreSheet = lazyNamed(() => import("./shell/MoreSheet"), "MoreSheet");
+const CommandPalette = lazyNamed(() => import("./palette/CommandPalette"), "CommandPalette");
 export function App() {
   const resolved = useRoute(ROUTES);
   const { needsPairing } = useConnection();
@@ -118,8 +122,20 @@ export function App() {
       </main>
 
       <TabBar current={current} moreOpen={moreOpen} onMore={() => { setMoreSection(undefined); setMoreOpen(true); }} />
-      {moreOpen && <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} />}
-      {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
+      {moreOpen && (
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {paletteOpen && (
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
       <ViewRequestPrompt />
       <ToastHost />
     </div>

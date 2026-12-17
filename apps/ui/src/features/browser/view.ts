@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
-import type { BrowserViewRequests, BrowserViewStatus } from "../../shared/api/types";
+import type { BrowserViewStatus } from "../../shared/api/types";
 import { errorMessage, errorStatus } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import { toFrame, type FrameView } from "./api";
+
+export { useViewRequests } from "./viewRequests";
 
 import { t } from "../../shared/i18n";
 /** The seconds a yes (or a request) has left, said in minutes for the person ("8 min", "meno di 1 min"). */
@@ -70,30 +71,6 @@ export function useViewFrames(active: boolean, onEnded: () => void): FrameView |
     };
   }, [active, api, onEnded]);
   return frame;
-}
-
-/**
- * The computer: who asks to look, and who looks now. `null` when this screen may not know (a phone: 403; an older engine: 404);
- * a screen that talks to another computer does not ask at all.
- */
-export function useViewRequests(enabled: boolean) {
-  const api = useApi();
-  const live = useWorkspaceEventsConnected();
-  return useQuery({
-    queryKey: [...qk.browserView(), "requests"],
-    queryFn: async (): Promise<BrowserViewRequests | null> => {
-      try {
-        return await api.browserViewRequests();
-      } catch (e) {
-        const s = errorStatus(e);
-        if (s === 403 || s === 404) return null;
-        throw e;
-      }
-    },
-    enabled,
-    refetchInterval: (q) => (live || q.state.data === null ? false : 4_000),
-    retry: false,
-  });
 }
 
 export function useViewDecision() {

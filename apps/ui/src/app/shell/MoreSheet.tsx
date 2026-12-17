@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import {
@@ -21,18 +21,26 @@ import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
 import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
 import { LanguageSelect } from "../LanguageSelect";
-import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
 import { useConfig, useSetConfig } from "../../features/settings/api";
 import { useRuntimes } from "../../features/runtimes/api";
 import { DeviceChip } from "./DeviceChip";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { KillSwitch } from "./KillSwitch";
-import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
 import { useSystem } from "../../shared/query/system";
-import { ContainerSetup } from "../../features/containers/ContainerSetup";
 import type { MenuSection } from "./openMenu";
 
 import { t } from "../../shared/i18n";
+
+const CollaboratorsSheet = lazy(() =>
+  import("../../features/collaborators/CollaboratorsSheet").then((m) => ({ default: m.CollaboratorsSheet })),
+);
+const PhoneBrowserView = lazy(() =>
+  import("../../features/browser/PhoneBrowserView").then((m) => ({ default: m.PhoneBrowserView })),
+);
+const ContainerSetup = lazy(() =>
+  import("../../features/containers/ContainerSetup").then((m) => ({ default: m.ContainerSetup })),
+);
 /**
  * "Altro" sheet of the phone tab bar: every section, the current device, theme and the kill switch.
  * In the simple interface it is the menu of the chat (title «Menu», no grid of sections: there is one place to be):
@@ -225,9 +233,27 @@ export function MoreSheet({
         )}
       </div>
     </Sheet>
-    {watch && <PhoneBrowserView onClose={() => setWatch(false)} />}
-    {collab && <CollaboratorsSheet onClose={() => setCollab(false)} />}
-    {containers && <ContainerSetup onClose={() => setContainers(false)} />}
+    {watch && (
+      <ErrorBoundary fallback={null}>
+        <Suspense fallback={null}>
+          <PhoneBrowserView onClose={() => setWatch(false)} />
+        </Suspense>
+      </ErrorBoundary>
+    )}
+    {collab && (
+      <ErrorBoundary fallback={null}>
+        <Suspense fallback={null}>
+          <CollaboratorsSheet onClose={() => setCollab(false)} />
+        </Suspense>
+      </ErrorBoundary>
+    )}
+    {containers && (
+      <ErrorBoundary fallback={null}>
+        <Suspense fallback={null}>
+          <ContainerSetup onClose={() => setContainers(false)} />
+        </Suspense>
+      </ErrorBoundary>
+    )}
     </>
   );
 }
