@@ -202,6 +202,10 @@ impl RunHost for EngineHost {
         }
     }
 
+    fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+        self.engine.is_remote_runtime(runtime_id)
+    }
+
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
         let mode = self.engine.routing_mode_for_session(self.session_id.as_deref());
         // The model the router chose for this run (not the models of the roles, or of a sub-agent).

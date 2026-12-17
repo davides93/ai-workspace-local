@@ -565,7 +565,7 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
     if r.api == "none" || !r.capabilities.iter().any(|c| c == "chat") {
         return Eval::Irrelevant;
     }
-    let remote = r.kind == "remote";
+    let remote = r.is_external;
     let serves_by_name = r.status == "running" && !spec.id.is_empty() && r.loaded_models.iter().any(|m| m == &spec.id);
     // Which runtimes are relevant at all.
     if let Some(sys) = &spec.system_runtime {
@@ -876,7 +876,9 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
     for (i, r) in input.runtimes.iter().enumerate() {
         match evaluate(r, input) {
             Eval::Irrelevant => {}
-            Eval::Out(reason) => excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason }),
+            Eval::Out(reason) => {
+                excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason, remote: r.is_external })
+            }
             Eval::In(c, score, priority) => found.push((*c, score, priority, i)),
         }
     }
@@ -900,13 +902,13 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
     let hidden = input
         .runtimes
         .iter()
-        .filter(|r| r.api != "none" && r.capabilities.iter().any(|c| c == "chat") && r.kind != "remote")
+        .filter(|r| r.api != "none" && r.capabilities.iter().any(|c| c == "chat") && !r.is_external)
         .filter(|r| !spec.format.is_empty() && spec.system_runtime.is_none() && !r.formats.iter().any(|f| f == &spec.format))
         .count();
     if hidden > 0 {
         notes.push(format!("Altri {hidden} runtime non leggono il formato {}.", spec.format));
     }
-    if candidates.iter().any(|c: &RouteCandidate| c.runtime_id == "remote-openai") {
+    if candidates.iter().any(|c: &RouteCandidate| c.remote && c.runtime_id != "aiw-peer") {
         notes.push("Per un server remoto non ci sono dati sulla memoria: la stima non è fatta.".to_string());
     }
     RouteDecision { model: spec.id.clone(), wanted_context: input.want_context, candidates, excluded, notes }
@@ -989,13 +991,8 @@ impl RoutePlan {
             }
         }
         let escalation_reason = if steps.first().is_some_and(|s| s.remote) {
-            let local_excluded: Vec<String> = decision
-                .excluded
-                .iter()
-                .filter(|e| !matches!(e.runtime_id.as_str(), "remote-openai" | "aiw-peer"))
-                .take(3)
-                .map(|e| format!("{}: {}", e.runtime_name, e.reason))
-                .collect();
+            let local_excluded: Vec<String> =
+                decision.excluded.iter().filter(|e| !e.remote).take(3).map(|e| format!("{}: {}", e.runtime_name, e.reason)).collect();
             if local_excluded.is_empty() {
                 None
             } else {
@@ -1074,13 +1071,10 @@ impl crate::Engine {
         self.0.config.get("privacy.allow_cloud_models").and_then(|v| v.as_bool()).unwrap_or(true)
     }
 
-    /// True when `runtime_id` refers to a runtime whose manifest/info declares `kind == "remote"`.
+    /// True when `runtime_id` sends prompts off the local device (a `remote` runtime without a
+    /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
     pub(crate) fn is_remote_runtime(&self, runtime_id: &str) -> bool {
-        self.0
-            .runtimes
-            .info(runtime_id)
-            .map(|r| r.kind == "remote")
-            .unwrap_or_else(|_| self.0.runtimes.manifest(runtime_id).map(|m| m.kind == "remote").unwrap_or(false))
+        self.0.runtimes.is_external_runtime(runtime_id)
     }
 
     /// Clear localized error returned when `privacy.allow_cloud_models` or `routing.mode = "local_only"` blocks a remote runtime.
@@ -1165,10 +1159,8 @@ impl crate::Engine {
     }
 
     fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
-        let (runtime_name, remote) = match self.0.runtimes.manifest(&p.runtime_id) {
-            Ok(m) => (m.name, m.kind == "remote"),
-            Err(_) => (p.runtime_id.clone(), false),
-        };
+        let runtime_name = self.0.runtimes.manifest(&p.runtime_id).map(|m| m.name).unwrap_or_else(|_| p.runtime_id.clone());
+        let remote = self.is_remote_runtime(&p.runtime_id);
         RouteStep {
             runtime_id: p.runtime_id.clone(),
             runtime_name,
