@@ -29,8 +29,43 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # Solo build in sola lettura su PR o workflow_dispatch senza tag (eredita `contents: read`).
+  build:
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    if: ${{ github.event_name == 'pull_request' || inputs.tag == '' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: aiw, file: docker/aiw.Dockerfile, context: ., arch: amd64, runner: ubuntu-latest }
+          - { image: aiw, file: docker/aiw.Dockerfile, context: ., arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: aiw-agent-computer, file: crates/aiw-engine/assets/agent-computer/Dockerfile, context: crates/aiw-engine/assets/agent-computer, arch: amd64, runner: ubuntu-latest }
+          - { image: aiw-agent-computer, file: crates/aiw-engine/assets/agent-computer/Dockerfile, context: crates/aiw-engine/assets/agent-computer, arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Nome dell'immagine (minuscolo)
+        id: name
+        shell: bash
+        run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (solo verifica, nessun push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=false
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+
   images:
     name: ${{ matrix.image }} (${{ matrix.arch }})
+    if: ${{ github.event_name != 'pull_request' && inputs.tag != '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -52,13 +87,12 @@ jobs:
         run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - name: Accesso a GHCR
-        if: ${{ inputs.tag != '' }}
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build (e push per digest se c'è un tag)
+      - name: Build e push per digest
         id: build
         uses: docker/build-push-action@v6
         with:
@@ -68,18 +102,16 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=${{ inputs.tag != '' }}
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
       - name: Salva il digest
-        if: ${{ inputs.tag != '' }}
         shell: bash
         run: |
           mkdir -p "${RUNNER_TEMP}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${RUNNER_TEMP}/digests/${digest#sha256:}"
       - uses: actions/upload-artifact@v7
-        if: ${{ inputs.tag != '' }}
         with:
           name: digests-${{ matrix.arch }}-${{ matrix.image }}
           path: ${{ runner.temp }}/digests/*
@@ -90,7 +122,7 @@ jobs:
   manifest:
     name: Manifest ${{ matrix.image }}
     needs: images
-    if: ${{ !cancelled() && inputs.tag != '' && needs.images.result != 'cancelled' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && inputs.tag != '' && needs.images.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
