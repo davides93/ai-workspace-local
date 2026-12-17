@@ -13,6 +13,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
   PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  WorkspaceEvent,
 } from "./types";
 
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
@@ -261,6 +262,11 @@ export interface Transport {
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
   cancelRun(runId: string): Promise<void>;
   subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void;
+  /**
+   * Subscribes to workspace-level topic invalidation events (`GET /api/events` over SSE or
+   * `aiw://workspace-event` in Tauri). `onStatus` reports whether the push channel is currently connected.
+   */
+  subscribeWorkspaceEvents?(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void;
   activeRun(sessionId: string): Promise<string | null>;
   /** The screenshots tools took in a session's runs (oldest first), to show them again after a reload. 404 when the session is gone. */
   sessionImages(sessionId: string): Promise<SessionImage[]>;
