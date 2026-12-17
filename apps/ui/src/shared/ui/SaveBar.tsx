@@ -31,7 +31,7 @@ export function SaveBar({ dirty, isNew = false, saving, onSave, onDiscard, canSa
   return (
     <div className={cx("savebar", pending && "dirty", className)} role="region" aria-label={t("ui.salvataggio")}>
       <div className="savebar-state" role="status">
-        <Led tone={pending ? "run" : "off"} small />
+        <Led tone={pending ? "run" : "off"} small decorative />
         <span>{state}</span>
       </div>
       <div className="savebar-actions">
