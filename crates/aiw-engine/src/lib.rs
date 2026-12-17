@@ -452,7 +452,10 @@ impl Engine {
         let engine = Engine(Arc::new(Inner {
             mode: if opts.mode.is_empty() { "embedded".into() } else { opts.mode.clone() },
             started: Instant::now(),
-            downloads: DownloadManager::with_options(models_dir.clone(), DownloadOptions::default()),
+            downloads: DownloadManager::with_options(
+                models_dir.clone(),
+                DownloadOptions { allow_loopback: opts.allow_loopback_model_urls, ..Default::default() },
+            ),
             hub,
             downloads_seen: Default::default(),
             external_roots: RwLock::new(external_roots),
