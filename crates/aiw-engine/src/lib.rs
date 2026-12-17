@@ -2770,20 +2770,24 @@ impl Engine {
                 }
             }
             let _ = engine.0.store.finish_run(&rid, status);
-            if let Ok(mut s) = engine.0.store.session(&session.id) {
+            let should_update_topic = if let Ok(mut s) = engine.0.store.session(&session.id) {
                 s.last_status = Some(status.into());
                 s.updated_at = now_rfc3339();
                 let _ = engine.0.store.upsert_session(&s);
-                if s.kind == "user" && status == "succeeded" {
-                    let bg_engine = engine.clone();
-                    let bg_sid = s.id.clone();
-                    tokio::spawn(async move {
-                        bg_engine.update_session_topic_bg(&bg_sid);
-                    });
+                s.kind == "user" && status == "succeeded"
+            } else {
+                false
+            };
+            // Run topic classification before rolling summary and cached thread embedding work
+            // inside one background task so there is no post-turn write race on session metadata.
+            let bg_engine = engine.clone();
+            let bg_sid = session.id.clone();
+            tokio::spawn(async move {
+                if should_update_topic {
+                    bg_engine.update_session_topic_bg(&bg_sid);
                 }
-            }
-            // Update rolling summary and cached thread embedding asynchronously without blocking streaming.
-            engine.schedule_session_summary(session.id.clone());
+                bg_engine.update_session_summary_bg(&bg_sid).await;
+            });
             let out_of_budget = engine
                 .run_events(&rid)
                 .iter()
@@ -2827,6 +2831,8 @@ impl Engine {
         }
         if let Some(suggestion) = topics::detect_topic_shift(&messages, current_topic.as_deref()) {
             let _ = self.0.store.put_doc("session_topic_suggestion", session_id, &suggestion);
+        } else {
+            let _ = self.0.store.delete_doc("session_topic_suggestion", session_id);
         }
     }
 

@@ -23,25 +23,7 @@ const MAX_SUMMARY_CHARS: usize = 96;
 
 /// Deterministic local topic cluster inference from prompt/thread text.
 pub fn infer_topic(text: &str) -> (String, String) {
-    let tokens: HashSet<String> = memory::tokenize(text).into_iter().collect();
-    let has_any = |keys: &[&str]| keys.iter().any(|k| tokens.iter().any(|t| t == k || t.starts_with(k)));
-
-    if has_any(&["preventiv", "fornitor", "offert", "quote", "supplier", "vendor", "fattur", "invoice", "budget", "prezz"]) {
-        return ("suppliers-quotes".into(), "Fornitori & Preventivi".into());
-    }
-    if has_any(&["pdf", "download", "cartell", "file", "document", "contrat", "affitt", "folder", "archivi"]) {
-        return ("documents-files".into(), "Documenti & File".into());
-    }
-    if has_any(&["test", "bug", "fix", "parser", "gguf", "cargo", "rust", "code", "codice", "git", "branch", "build", "compile", "error"]) {
-        return ("development".into(), "Sviluppo".into());
-    }
-    if has_any(&["riunion", "calendari", "meeting", "sala", "appuntament", "agenda", "giovedi", "domani", "schedule"]) {
-        return ("calendar-meetings".into(), "Calendario & Riunioni".into());
-    }
-    if has_any(&["email", "mail", "posta", "bozza", "draft", "messagg", "rispond", "letter"]) {
-        return ("mail-comms".into(), "Posta & Comunicazioni".into());
-    }
-    ("general".into(), "Generale".into())
+    crate::topics::classify_text(text).unwrap_or_else(|| ("general".into(), "General".into()))
 }
 
 /// Fast, deterministic keyword similarity in `[0.0, 1.0]` between an incoming prompt and a candidate thread's text.
@@ -229,43 +211,35 @@ impl Engine {
         Ok(SplitSessionResult { session: fresh, run_id: Some(run_id) })
     }
 
-    /// Spawns a non-blocking background update of the thread's rolling summary, topic metadata,
-    /// and cached local embedding vector after a turn completes.
-    pub(crate) fn schedule_session_summary(&self, session_id: String) {
-        let engine = self.clone();
-        tokio::spawn(async move {
-            let Ok(session) = engine.0.store.session(&session_id) else {
-                return;
-            };
-            if session.kind == "internal" {
-                return;
-            }
-            let Ok(msgs) = engine.0.store.messages(&session_id) else {
-                return;
-            };
-            let summary = compact_summary(&msgs);
-            if session.topic.is_none() {
-                let text = candidate_corpus(&session, &msgs, summary.as_deref());
-                let (_tid, tlabel) = infer_topic(&text);
-                let _ = engine.0.store.set_session_topic(&session_id, Some(&tlabel));
-            }
-            if let Some(summary) = summary.as_deref() {
-                let _ = engine.0.store.set_session_summary(&session_id, Some(summary));
-            }
+    /// Updates the thread's rolling summary and cached local embedding vector in the background
+    /// after a turn completes.
+    pub(crate) async fn update_session_summary_bg(&self, session_id: &str) {
+        let Ok(session) = self.0.store.session(session_id) else {
+            return;
+        };
+        if session.kind == "internal" {
+            return;
+        }
+        let Ok(msgs) = self.0.store.messages(session_id) else {
+            return;
+        };
+        let summary = compact_summary(&msgs);
+        if let Some(summary) = summary.as_deref() {
+            let _ = self.0.store.set_session_summary(session_id, Some(summary));
+        }
 
-            // Best-effort background embedding update for future semantic routing.
-            let corpus = candidate_corpus(&session, &msgs, summary.as_deref());
-            if corpus.trim().is_empty() {
-                return;
-            }
-            if let Some((backend, model)) = engine.embed_target(Embedder::Auto, |_| true).await {
-                if let Ok(Ok(mut vecs)) = tokio::time::timeout(Duration::from_secs(2), backend.embed(&model, &[corpus])).await {
-                    if let Some(vec) = vecs.pop() {
-                        let _ = engine.0.store.set_session_embedding(&session_id, &model, &vec);
-                    }
+        // Best-effort background embedding update for future semantic routing.
+        let corpus = candidate_corpus(&session, &msgs, summary.as_deref());
+        if corpus.trim().is_empty() {
+            return;
+        }
+        if let Some((backend, model)) = self.embed_target(Embedder::Auto, |_| true).await {
+            if let Ok(Ok(mut vecs)) = tokio::time::timeout(Duration::from_secs(2), backend.embed(&model, &[corpus])).await {
+                if let Some(vec) = vecs.pop() {
+                    let _ = self.0.store.set_session_embedding(session_id, &model, &vec);
                 }
             }
-        });
+        }
     }
 
     fn create_routed_thread(&self, agent_id: &str, prompt: &str, topic: Option<String>, parent_id: Option<String>) -> Result<Session> {
@@ -316,10 +290,10 @@ mod tests {
 
     #[test]
     fn topic_inference_and_keyword_similarity() {
-        assert_eq!(infer_topic("Quanti PDF ci sono in Downloads?").0, "documents-files");
-        assert_eq!(infer_topic("Confronta i preventivi dei fornitori").0, "suppliers-quotes");
-        assert_eq!(infer_topic("Fix test parser GGUF").0, "development");
-        assert_eq!(infer_topic("Prenota la sala riunioni per giovedì").0, "calendar-meetings");
+        assert_eq!(infer_topic("Quanti PDF ci sono in Downloads?"), ("files-pdfs".into(), "Files & PDFs".into()));
+        assert_eq!(infer_topic("Confronta i preventivi dei fornitori"), ("quotes-vendors".into(), "Quotes & Vendors".into()));
+        assert_eq!(infer_topic("Fix test parser GGUF"), ("code-tests".into(), "Code & Tests".into()));
+        assert_eq!(infer_topic("Prenota la sala riunioni per giovedì"), ("email-calendar".into(), "Email & Calendar".into()));
 
         let high = keyword_similarity("Ordina i PDF in Downloads per anno", "Riordino PDF in Downloads 7 PDF trovati");
         let low = keyword_similarity("Confronta i preventivi dei fornitori", "Riordino PDF in Downloads 7 PDF trovati");
@@ -346,7 +320,7 @@ mod tests {
             .unwrap();
         assert!(r1.created);
         assert_eq!(r1.reason, "first_thread");
-        assert_eq!(r1.session.topic.as_deref(), Some("Documenti & File"));
+        assert_eq!(r1.session.topic.as_deref(), Some("Files & PDFs"));
         wait_finished(&e, &r1.run_id).await;
 
         // Follow-up on PDFs attaches to the same thread.
@@ -382,7 +356,7 @@ mod tests {
         assert_ne!(r3.session.id, r1.session.id);
         assert!(r3.switched);
         assert_eq!(r3.reason, "new_topic");
-        assert_eq!(r3.session.topic.as_deref(), Some("Fornitori & Preventivi"));
+        assert_eq!(r3.session.topic.as_deref(), Some("Quotes & Vendors"));
         wait_finished(&e, &r3.run_id).await;
     }
 
