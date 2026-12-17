@@ -34,6 +34,8 @@ export class BrowserDemo {
   /** How many characters each field holds: never what they are. */
   private len: Record<"email" | "password", number> = { email: 0, password: 0 };
 
+  constructor(private readonly onChange?: () => void) {}
+
   state(): BrowserState {
     return { ...structuredClone(this.s), focus: this.s.mode === "human" && !this.s.agent_busy && !this.s.dialog && this.focusId ? FOCUS_TEXT[this.focusId] : null };
   }
@@ -44,11 +46,14 @@ export class BrowserDemo {
     this.focusId = null;
     this.len = { email: 0, password: 0 };
     this.s = { ...this.s, running: true, page: { title: TITLES[screen], host: HOST, secure: true } };
+    this.onChange?.();
   }
 
   /** The agent is in the middle of an action (its result is still to come): the person's input waits. */
   setBusy(busy: boolean): void {
+    if (this.s.agent_busy === busy) return;
     this.s.agent_busy = busy;
+    this.onChange?.();
   }
 
   /** Resolves when the agent may act (nobody paused it, the person does not drive): every action of the agent goes through here. */
@@ -58,12 +63,16 @@ export class BrowserDemo {
 
   beginHandover(h: BrowserHandover): void {
     this.s = { ...this.s, mode: "human", handover: h };
+    this.onChange?.();
   }
 
   /** The browser goes back to the agent, with its references stale (the person drove in between). Idempotent. */
   endHandover(): void {
     const wasHuman = this.s.mode === "human";
+    const hadHandover = this.s.handover !== null;
+    const hadDialog = this.s.dialog !== null;
     this.s = { ...this.s, mode: "agent", handover: null, stale: this.s.stale || wasHuman, dialog: null };
+    if (wasHuman || hadHandover || hadDialog) this.onChange?.();
   }
 
   /** The run ended or was stopped: a request for help of that run is over. */
@@ -92,6 +101,7 @@ export class BrowserDemo {
     } else {
       throw new ApiError(400, `azione \`${String(action)}\` non valida: usa pause, resume, take o give_back`);
     }
+    this.onChange?.();
     return this.state();
   }
 
@@ -114,6 +124,7 @@ export class BrowserDemo {
       this.click(input.x, input.y);
     }
     // A scroll changes nothing on this small page.
+    this.onChange?.();
   }
 
   answerDialog(reply: BrowserDialogReply): void {
@@ -125,6 +136,7 @@ export class BrowserDemo {
     this.s.dialog = null;
     // «Esci» asked whether to leave the members' area.
     if (accepted && this.screen === "area") this.open("login");
+    else this.onChange?.();
   }
 
   // ---------------------------------------------------------------- the fake page

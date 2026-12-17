@@ -122,7 +122,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     const more = await screen.findByRole("dialog", { name: "Altro" });
     const privacy = within(more).getByTestId("privacy-panel");
     expect(privacy).toBeVisible();
-    const toggle = within(privacy).getByRole("switch", { name: "Solo locale" });
+    const toggle = within(privacy).getByRole("switch", { name: "Modalità offline rigorosa" });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     await user.click(toggle);
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));

@@ -99,3 +99,12 @@ Il flag `mas` abilita `tauri-plugin-aiw-native/macos-browser` e `macos-folders`:
 Actions → *Publish to stores* → scegli piattaforme e track. iOS e macOS arrivano su TestFlight (poi "Invia per revisione" da App Store Connect); Android arriva nel track scelto (predefinito: `alpha`, il test chiuso, con stato `completed`: la release parte subito ai tester; usa `draft` per confermarla a mano in console).
 
 Nota: il workflow non è stato eseguito (richiede i segreti); i primi lanci vanno fatti una piattaforma alla volta.
+
+## TestFlight: build «pronta per il test» in automatico
+
+Dopo il caricamento, il job `testflight-ready` (`scripts/ci/testflight-ready.mjs`) usa la stessa chiave API per: aspettare
+l'elaborazione della build, rispondere alla conformità all'esportazione (nessuna crittografia fuori esenzione, già dichiarata
+nell'Info.plist) e assegnare la build ai gruppi di tester. Di default tutti i gruppi dell'app; per limitarli imposta la
+variabile del repository `TESTFLIGHT_GROUPS` (nomi separati da virgola). I tester **interni** vedono la build subito; per i
+gruppi **esterni** lo script invia anche la revisione beta di Apple (serve che le «Informazioni sul test beta» siano
+compilate in TestFlight, una volta; altrimenti l'avviso nel log lo dice). Il job non blocca il workflow se fallisce.
