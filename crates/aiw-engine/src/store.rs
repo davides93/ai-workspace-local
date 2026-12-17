@@ -88,13 +88,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 11] = [
+const MIGRATIONS: [(i64, &str, Step); 12] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -109,6 +109,7 @@ const MIGRATIONS: [(i64, &str, Step); 11] = [
     (9, "checkpoint di compattazione delle sessioni", migrate_v9),
     (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
     (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
+    (12, "indice degli eventi immagine per sessione", migrate_v12),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -294,6 +295,27 @@ fn migrate_v10(conn: &Connection) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(updated_at DESC);
          CREATE INDEX IF NOT EXISTS runs_session_started ON runs(session_id, started_at);
          CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);",
+    )
+    .map_err(db)
+}
+
+fn migrate_v12(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_image_events (
+             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+             run_id TEXT NOT NULL,
+             seq INTEGER NOT NULL,
+             PRIMARY KEY(run_id, seq)
+         );
+         CREATE INDEX IF NOT EXISTS session_image_events_session ON session_image_events(session_id);
+         INSERT OR IGNORE INTO session_image_events (session_id, run_id, seq)
+         SELECT r.session_id, e.run_id, e.seq
+         FROM events e
+         JOIN runs r ON r.id = e.run_id
+         JOIN sessions s ON s.id = r.session_id
+         WHERE e.json LIKE '%\"aiw.image\"%'
+           AND json_extract(e.json, '$.type') = 'CUSTOM'
+           AND json_extract(e.json, '$.name') = 'aiw.image';",
     )
     .map_err(db)
 }
@@ -1109,14 +1131,53 @@ impl Store {
     pub fn save_events(&self, run_id: &str, evs: &[SeqEvent]) -> Result<()> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db)?;
+        let mut image_seqs: Vec<i64> = Vec::new();
         for e in evs {
             tx.execute(
                 "INSERT OR REPLACE INTO events(run_id,seq,json) VALUES(?1,?2,?3)",
                 params![run_id, e.seq as i64, serde_json::to_string(&e.event)?],
             )
             .map_err(db)?;
+            if matches!(
+                &e.event.event,
+                aiw_core::events::AgEvent::Custom { name, .. } if name == aiw_agent::runner::IMAGE_EVENT
+            ) {
+                image_seqs.push(e.seq as i64);
+            }
+        }
+        if !image_seqs.is_empty() {
+            let session_id: Option<String> = tx
+                .query_row("SELECT r.session_id FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?1", params![run_id], |r| {
+                    r.get(0)
+                })
+                .optional()
+                .map_err(db)?;
+            if let Some(session_id) = session_id {
+                let mut st = tx
+                    .prepare_cached("INSERT OR REPLACE INTO session_image_events(session_id, run_id, seq) VALUES(?1, ?2, ?3)")
+                    .map_err(db)?;
+                for seq in image_seqs {
+                    st.execute(params![&session_id, run_id, seq]).map_err(db)?;
+                }
+            }
         }
         tx.commit().map_err(db)
+    }
+    /// Persisted `aiw.image` event payloads of a session, newest first (`(run_id, json)`).
+    pub fn session_image_events(&self, session_id: &str) -> Result<Vec<(String, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT si.run_id, e.json
+                 FROM session_image_events si
+                 JOIN runs r ON r.id = si.run_id
+                 JOIN events e ON e.run_id = si.run_id AND e.seq = si.seq
+                 WHERE si.session_id = ?1
+                 ORDER BY r.started_at DESC, r.rowid DESC, si.seq DESC",
+            )
+            .map_err(db)?;
+        let rows = st.query_map(params![session_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
     pub fn events(&self, run_id: &str) -> Result<Vec<SeqEvent>> {
         let c = self.conn.lock().unwrap();

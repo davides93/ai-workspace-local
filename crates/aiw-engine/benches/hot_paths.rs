@@ -7,6 +7,8 @@
 //! The corpus comes from a fixed-seed generator, so two runs measure the same data.
 
 use aiw_core::api::{ChatMessage, KbAddBody, KbCollectionCreate, Session};
+use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
+use aiw_core::paths::DataDirs;
 use aiw_engine::kb::chunk_text;
 use aiw_engine::store::Store;
 use aiw_engine::{Engine, EngineOptions};
@@ -288,5 +290,43 @@ fn store(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, kb_search, kb_ingest, chunker, store);
+fn session_images(c: &mut Criterion) {
+    let rt = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let dirs = DataDirs::at(data.path());
+    std::fs::create_dir_all(&dirs.root).unwrap();
+    {
+        let st = Store::open(&dirs.db_file()).unwrap();
+        st.upsert_session(&session(1)).unwrap();
+        for run_idx in 0..20usize {
+            let run_id = format!("run_bench_{run_idx:03}");
+            st.start_run(&run_id, Some("ses_000001")).unwrap();
+            let evs: Vec<SeqEvent> = (0..500u64)
+                .map(|seq| SeqEvent {
+                    seq,
+                    event: TimedEvent::now(AgEvent::TextMessageContent { message_id: format!("msg_{run_idx}"), delta: "token ".into() }),
+                })
+                .collect();
+            st.save_events(&run_id, &evs).unwrap();
+            st.finish_run(&run_id, "completed").unwrap();
+        }
+    }
+    let engine = rt.block_on(async {
+        Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+    });
+    let mut g = c.benchmark_group("session_images");
+    g.bench_function("text_only_20_runs_10000_events", |b| b.iter(|| engine.session_images(black_box("ses_000001")).unwrap()));
+    g.finish();
+}
+
+criterion_group!(benches, kb_search, kb_ingest, chunker, store, session_images);
 criterion_main!(benches);
