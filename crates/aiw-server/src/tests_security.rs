@@ -594,6 +594,77 @@ async fn the_reward_endpoint_needs_the_token_from_another_machine() {
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_config_endpoint_confines_reads_and_writes() {
+    use std::os::unix::fs::symlink;
+
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+
+    let canary_file = outside.path().join("canary.json");
+    std::fs::write(&canary_file, r#"{"canary_key":"SECRET-CANARY-VALUE"}"#).unwrap();
+    std::fs::create_dir_all(ws.path().join(".aiw")).unwrap();
+    symlink(&canary_file, ws.path().join(".aiw/config.json")).unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().into()),
+        workspace_root: Some(ws.path().into()),
+        mode: "daemon".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let app = router(e.clone(), None);
+
+    // 1. Symlinked outside JSON file must not leak through GET /api/config.
+    let (st, _, body) = send(&app, req("GET", "/api/config", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], None)).await;
+    assert_eq!(st, StatusCode::OK);
+    let ws_layer = body["layers"].as_array().unwrap().iter().find(|l| l["name"] == "workspace").unwrap();
+    assert!(ws_layer["values"].get("canary_key").is_none(), "canary leaked: {ws_layer}");
+
+    // 2. Writing to workspace layer through PUT /api/config must be rejected when `.aiw/config.json` escapes workspace.
+    let (st, _, _) = send(
+        &app,
+        req(
+            "PUT",
+            "/api/config",
+            Some(LOOPBACK),
+            &[("host", "127.0.0.1:7777")],
+            Some(json!({"layer": "workspace", "key": "ui.theme", "value": "dark"})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(std::fs::read_to_string(&canary_file).unwrap(), r#"{"canary_key":"SECRET-CANARY-VALUE"}"#);
+
+    // 3. Symlink into a `sandbox.deny_read` path inside the workspace is refused once configured.
+    std::fs::remove_file(ws.path().join(".aiw/config.json")).unwrap();
+    let denied = ws.path().join(".ssh");
+    std::fs::create_dir_all(&denied).unwrap();
+    std::fs::write(denied.join("creds.json"), r#"{"ssh_secret":"DO-NOT-LEAK"}"#).unwrap();
+    symlink("../.ssh/creds.json", ws.path().join(".aiw/config.json")).unwrap();
+    e.set_config("global", "sandbox.deny_read", json!([denied.display().to_string()])).unwrap();
+
+    let (st, _, body) = send(&app, req("GET", "/api/config", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], None)).await;
+    assert_eq!(st, StatusCode::OK);
+    let ws_layer = body["layers"].as_array().unwrap().iter().find(|l| l["name"] == "workspace").unwrap();
+    assert!(ws_layer["values"].get("ssh_secret").is_none(), "hidden path leaked: {ws_layer}");
+
+    // 4. In-workspace symlink to a regular file still loads through GET /api/config.
+    std::fs::remove_file(ws.path().join(".aiw/config.json")).unwrap();
+    std::fs::write(ws.path().join("team-config.json"), r#"{"ui.theme":"dark"}"#).unwrap();
+    symlink("../team-config.json", ws.path().join(".aiw/config.json")).unwrap();
+    e.set_config("global", "workspace.root", json!(ws.path().display().to_string())).unwrap();
+
+    let (st, _, body) = send(&app, req("GET", "/api/config", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], None)).await;
+    assert_eq!(st, StatusCode::OK);
+    let ws_layer = body["layers"].as_array().unwrap().iter().find(|l| l["name"] == "workspace").unwrap();
+    assert_eq!(ws_layer["values"]["ui.theme"], "dark");
+}
+
 #[tokio::test]
 async fn starting_an_eval_run_requires_full_scope() {
     let (app, e, data, _w) = fixture(vec![ScriptedBackend::text_turn("ok")]).await;
