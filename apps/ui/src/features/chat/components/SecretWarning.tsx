@@ -1,5 +1,7 @@
+import { memo } from "react";
 import { Icon } from "../../../shared/ui";
 import { looksLikeSecret } from "../model/secretPattern";
+import { useDraft } from "../useLayout";
 
 import { t } from "../../../shared/i18n";
 /**
@@ -10,8 +12,18 @@ import { t } from "../../../shared/i18n";
  * The button that takes the text out and asks for the protected field is there only when `onAskProtectedField` is given: the
  * session's agent has to be able to ask for it (`canRequestSecret`); the warning is always shown.
  */
-export function SecretWarning({ text, remote = false, maskingActive = false, onAskProtectedField }: { text: string; remote?: boolean; maskingActive?: boolean; onAskProtectedField?: () => void }) {
-  const on = looksLikeSecret(text);
+export const SecretWarning = memo(function SecretWarning({
+  draftKey, text, remote = false, maskingActive = false, onAskProtectedField,
+}: {
+  draftKey?: string | null;
+  text?: string;
+  remote?: boolean;
+  maskingActive?: boolean;
+  onAskProtectedField?: () => void;
+}) {
+  const [draft] = useDraft(text === undefined ? (draftKey ?? null) : null);
+  const effectiveText = text ?? draft;
+  const on = looksLikeSecret(effectiveText);
   const message = remote
     ? (maskingActive ? t("chat.segreto_avviso_cloud_masked") : t("chat.segreto_avviso_cloud"))
     : t("chat.segreto_avviso");
@@ -22,4 +34,4 @@ export function SecretWarning({ text, remote = false, maskingActive = false, onA
       {on && onAskProtectedField && <button type="button" className="btn sm" onClick={onAskProtectedField}>{t("chat.segreto_chiedi_il_campo")}</button>}
     </div>
   );
-}
+});

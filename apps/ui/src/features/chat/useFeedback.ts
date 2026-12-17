@@ -27,5 +27,8 @@ export function useFeedback(sessionId: string | null, items: Item[], running: bo
   const onRate = useCallback((messageId: string, rating: 1 | -1, note?: string) => latest.current.set.mutate({ messageId, rating, note }), []);
   const onClear = useCallback((messageId: string) => latest.current.del.mutate(messageId), []);
   const pendingId = set.isPending ? set.variables?.messageId ?? null : del.isPending ? del.variables ?? null : null;
-  return { ratings, rateable, pendingId, onRate, onClear };
+  return useMemo(
+    () => ({ ratings, rateable, pendingId, onRate, onClear }),
+    [ratings, rateable, pendingId, onRate, onClear],
+  );
 }

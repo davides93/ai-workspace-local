@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { forceLocale } from "../i18n/locale";
-import { formatBytes, formatFixed, formatCompact, formatContext, formatDuration, formatMb, formatNumber, formatParams, formatPercent, formatSpeed, relTime } from "./format";
+import { formatBytes, formatDate, formatDateTime, formatFixed, formatCompact, formatContext, formatDuration, formatMb, formatNumber, formatParams, formatPercent, formatSpeed, relTime } from "./format";
 
 const GB = 1024 ** 3;
 
@@ -87,5 +87,24 @@ describe("formatFixed", () => {
     expect(formatFixed(0.85)).toBe("0.85");
     expect(formatFixed(1)).toBe("1.00");
     expect(formatFixed(-0.5, 1)).toBe("-0.5");
+  });
+});
+
+describe("formatDate / formatDateTime", () => {
+  afterEach(() => forceLocale("it"));
+  it("formats dates consistently with cached formatters and updates when locale changes", () => {
+    const sample = "2026-11-02T14:30:00Z";
+    const itDate = formatDate(sample);
+    expect(itDate).toBe(formatDate(sample));
+    expect(formatDate("invalid")).toBe("—");
+    expect(formatDateTime("invalid")).toBe("—");
+    const itDateTime = formatDateTime(sample);
+    expect(itDateTime).toBe(formatDateTime(sample));
+
+    forceLocale("en");
+    const enDate = formatDate(sample);
+    expect(enDate).not.toBe("—");
+    expect(enDate).toBe(formatDate(sample));
+    expect(formatDateTime(sample)).toBe(formatDateTime(sample));
   });
 });

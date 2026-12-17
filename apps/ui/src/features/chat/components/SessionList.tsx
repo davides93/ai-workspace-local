@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
@@ -27,8 +27,10 @@ export interface NewSessionInput {
  * In the simple interface this is the unified left sidebar: brand header, «Nuova», search with Ctrl K,
  * grouped chats, and a compact footer with Menu and the update trigger.
  */
-export function SessionList({
-  sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating,
+const EMPTY_TEAMS: TeamDef[] = [];
+
+export const SessionList = memo(function SessionList({
+  sessions, agents, teams = EMPTY_TEAMS, defaultAgent, simple = false, activeId, creating,
   query, onQueryChange, showArchived, onToggleArchived,
   onCreate, onSelect, onPin, onArchive, onBranch, onDeleted, onClose,
 }: {
@@ -72,11 +74,20 @@ export function SessionList({
     if (!agents.some((a) => a.id === agent) && !teams.some((t) => teamAgentId(t.id) === agent)) setAgent(defaultAgent);
   }, [agents, teams, agent, defaultAgent]);
 
-  const nameOf = useMemo(
-    () => (id: string) => agents.find((a) => a.id === id)?.name ?? teams.find((t) => teamAgentId(t.id) === id)?.name,
-    [agents, teams],
-  );
-  const agentName = nameOf;
+  const agentNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of agents) map.set(a.id, a.name);
+    for (const tm of teams) {
+      const key = teamAgentId(tm.id);
+      if (!map.has(key)) map.set(key, tm.name);
+    }
+    return map;
+  }, [agents, teams]);
+  const reflectMutate = reflect.mutate;
+  const handleRename = useCallback((id: string) => setRenamingId(id), []);
+  const handleRenamed = useCallback(() => setRenamingId(null), []);
+  const handleReflect = useCallback((id: string) => reflectMutate(id), [reflectMutate]);
+  const handleDelete = useCallback((s: Session) => setDeleting(s), []);
   const list = sessions.data;
   // Server-side FTS already filters `list` when `query` is set; keep all server hits intact.
   const shown = useMemo(() => list ?? [], [list]);
@@ -198,19 +209,19 @@ export function SessionList({
                         <SessionItem
                           key={s.id}
                           session={s}
-                          agentName={agentName(s.agent_id) ?? s.agent_id}
+                          agentName={agentNames.get(s.agent_id) ?? s.agent_id}
                           active={s.id === activeId}
                           nested={nested}
                           renaming={renamingId === s.id}
                           reflecting={reflect.isPending && reflect.variables === s.id}
-                          onSelect={() => onSelect(s.id)}
-                          onPin={() => onPin(s)}
-                          onArchive={() => onArchive(s)}
-                          onBranch={() => onBranch(s)}
-                          onRename={() => setRenamingId(s.id)}
-                          onRenamed={() => setRenamingId(null)}
-                          onReflect={() => reflect.mutate(s.id)}
-                          onDelete={() => setDeleting(s)}
+                          onSelect={onSelect}
+                          onPin={onPin}
+                          onArchive={onArchive}
+                          onBranch={onBranch}
+                          onRename={handleRename}
+                          onRenamed={handleRenamed}
+                          onReflect={handleReflect}
+                          onDelete={handleDelete}
                         />
                       ))}
                     </ul>
@@ -256,4 +267,4 @@ export function SessionList({
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </div>
   );
-}
+});

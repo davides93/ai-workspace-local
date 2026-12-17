@@ -109,16 +109,28 @@ export function relTime(iso: string | number | Date, now: number = Date.now()): 
   return formatDate(t);
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+function df(style: "date" | "dateTime", options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const LOCALE = intlTag();
+  const key = `${LOCALE}|${style}`;
+  let f = dateFormats.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(LOCALE, options);
+    dateFormats.set(key, f);
+  }
+  return f;
+}
+
 /** Short date and time ("02/11/2026, 20:15"). */
 export function formatDateTime(iso: string | number | Date): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat(intlTag(), { dateStyle: "short", timeStyle: "short" }).format(d);
+  return df("dateTime", { dateStyle: "short", timeStyle: "short" }).format(d);
 }
 
 /** Short date ("02/11/2026"). */
 export function formatDate(iso: string | number | Date): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat(intlTag(), { dateStyle: "short" }).format(d);
+  return df("date", { dateStyle: "short" }).format(d);
 }

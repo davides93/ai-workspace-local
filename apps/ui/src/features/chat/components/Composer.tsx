@@ -4,11 +4,13 @@ import type { ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import type { VoiceController } from "../useVoice";
 import type { PendingFile } from "../model/pending";
+import { useDraft } from "../useLayout";
 import { PendingAttachments } from "./Attachments";
 import { VoiceBar } from "./VoiceBar";
 
 import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 const MAX_HEIGHT = 200;
+const noop = () => {};
 
 const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: fine)").matches;
 
@@ -17,12 +19,14 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
-  value: string;
-  onChange: (v: string) => void;
-  onSend: () => void;
+export function Composer({ draftKey, value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
+  /** Session draft key subscribed internally via `useDraft`; omit to control `value`/`onChange` directly. */
+  draftKey?: string | null;
+  value?: string;
+  onChange?: (v: string) => void;
+  onSend: (text: string) => void;
   /** Sends the current draft in a new linked child branch without stopping an active run. */
-  onBranchSend?: () => void;
+  onBranchSend?: (text: string) => void;
   onStop: () => void;
   running: boolean;
   /** Active run is paused on an open interactive prompt (`aiw.question` or `aiw.secret_request`): composer stays unlocked. */
@@ -61,13 +65,16 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   const wasRunning = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [storedValue, setStoredValue] = useDraft(draftKey !== undefined ? draftKey : null);
+  const currentValue = draftKey !== undefined ? storedValue : (value ?? "");
+  const handleChange = draftKey !== undefined ? setStoredValue : (onChange ?? noop);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
-  }, [value]);
+  }, [currentValue]);
 
   useEffect(() => {
     if (!disabled && finePointer()) ref.current?.focus({ preventScroll: true });
@@ -84,7 +91,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
 
   const converse = !!voice && voice.convo !== "off";
   const hasFiles = (attachments?.items.length ?? 0) > 0;
-  const hasPayload = value.trim() !== "" || hasFiles;
+  const hasPayload = currentValue.trim() !== "" || hasFiles;
   const canSend = !disabled && (!running || waitingPrompt) && hasPayload;
   const canBranchSend = !disabled && !!onBranchSend && running && !waitingPrompt && hasPayload;
 
@@ -142,16 +149,16 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
           aria-describedby={hintId}
           rows={1}
           placeholder={placeholder}
-          value={value}
+          value={currentValue}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => handleChange(e.target.value)}
           onPaste={onPaste}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
               e.preventDefault();
-              if (canSend) onSend();
-              else if (running && canBranchSend) onBranchSend?.();
+              if (canSend) onSend(currentValue);
+              else if (running && canBranchSend) onBranchSend?.(currentValue);
             } else if (e.key === "Escape" && running && !converse) {
               e.preventDefault();
               onStop();
@@ -198,7 +205,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
             variant="default"
             icon="branch"
             className="ws-branch-send"
-            onClick={onBranchSend}
+            onClick={() => onBranchSend(currentValue)}
             disabled={!canBranchSend}
             title={t("chat.chiedi_in_nuovo_branch")}
           >
@@ -209,7 +216,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
           <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">{t("chat.ferma")}</Button>
         )}
         {(!running || waitingPrompt) && (
-          <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
+          <Button variant="primary" icon="send" onClick={() => onSend(currentValue)} disabled={!canSend}>{t("chat.invia")}</Button>
         )}
       </div>
       <div className="ws-composer-meta">

@@ -13,7 +13,7 @@ import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
-import type { Session } from "../../shared/api/types";
+import type { AgentProfile, Session, TeamDef } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
@@ -56,8 +56,8 @@ import { ConversationLog, type ConversationLogHandle } from "./components/Conver
 import { InspectorBody } from "./components/Inspector";
 import { ConversationOptions } from "./components/ConversationOptions";
 import { SessionList, type NewSessionInput } from "./components/SessionList";
-import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
-import { getDraft, setDraft } from "./model/drafts";
+import { onComposerSeed, takeComposerSeed } from "./model/composerSeed";
+import { appendDraft, setDraft } from "./model/drafts";
 import { forgetThinkingChoice } from "./model/thinkingChoice";
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
@@ -66,11 +66,13 @@ import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { useThinking } from "./useThinking";
 import { useVoice } from "./useVoice";
-import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
+import { COMPACT_SESSIONS_QUERY, useInspectorMode, useInspectorOpen } from "./useLayout";
 import "./chat.css";
 
 import { t as tr, t } from "../../shared/i18n";
 const chatPath = (id: string) => `/chat/${encodeURIComponent(id)}`;
+const EMPTY_AGENTS: AgentProfile[] = [];
+const EMPTY_TEAMS: TeamDef[] = [];
 // The lessons panel is only opened from the note about a proposed lesson, in the simple interface.
 const LessonsPanel = lazy(() => import("../learning/components/LessonsPanel").then((m) => ({ default: m.LessonsPanel })));
 // The live view of the controlled browser (image, keyboard, controls) is only loaded when the panel is opened, or a request for help shows its card.
@@ -187,7 +189,7 @@ export function ChatView() {
   // A memory lesson is a small card in the conversation; a skill lesson still points to the Panoramica.
   const memoryToConfirm = memoryPendingFor(pendingLessons, openId);
   const lessonToReview = memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
-  const [input, setInput] = useDraft(openId ?? "__new__");
+  const draftKey = openId ?? "__new__";
   // «Prompt MCP»: developer mode, and only when a connected server has prompts.
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
@@ -262,30 +264,28 @@ export function ChatView() {
     if (!openId) return;
     const seed = takeComposerSeed();
     if (seed === null) return;
-    setInput(withSeed(getDraft(openId), seed));
+    appendDraft(openId, seed, "\n");
     setFocusTick((n) => n + 1);
-    // `input` is read from the store, not from this render, which may predate the session's own draft.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, seedTick]);
   // What the notes of the conversation can do in the simple interface (see `NoticeAction`).
   const actions = useMemo<ChatActions>(
     () => ({
       askAssistant: (text) => {
-        setInput(withSeed(getDraft(openId), text));
+        appendDraft(draftKey, text, "\n");
         setFocusTick((n) => n + 1);
       },
     }),
-    [openId, setInput],
+    [draftKey],
   );
 
-  const send = () => {
-    const text = input.trim();
+  const send = useCallback((rawText: string) => {
+    const text = rawText.trim();
     const files = attachments.files;
     if (!text && files.length === 0) return;
     if (!openId) {
       if (!defaultAgent || lazySending) return;
       setLazySending(true);
-      setInput("");
+      setDraft(draftKey, "");
       attachments.clear();
       void (async () => {
         try {
@@ -296,7 +296,7 @@ export function ChatView() {
           void qc.invalidateQueries({ queryKey: qk.sessions.all() });
           navigate(chatPath(s.id));
         } catch (e) {
-          setInput(text);
+          setDraft(draftKey, text);
           attachments.restore(files);
           toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
         } finally {
@@ -306,22 +306,22 @@ export function ChatView() {
       return;
     }
     if (lazySending || (conv.running && !conv.hasOpenPrompt)) return;
-    setInput("");
+    setDraft(draftKey, "");
     attachments.clear();
     log.current?.scrollToBottom();
     // A message that could not start gives its text and its files back.
     void conv.send(text, () => {
-      setInput(text);
+      setDraft(draftKey, text);
       attachments.restore(files);
     }, files);
-  };
+  }, [api, attachments, conv, defaultAgent, draftKey, lazySending, openId, qc]);
 
-  const sendInNewBranch = () => {
-    const text = input.trim();
+  const sendInNewBranch = useCallback((rawText: string) => {
+    const text = rawText.trim();
     const files = attachments.files;
     if ((!text && files.length === 0) || !openId || lazySending) return;
     setLazySending(true);
-    setInput("");
+    setDraft(draftKey, "");
     attachments.clear();
     void (async () => {
       try {
@@ -334,17 +334,18 @@ export function ChatView() {
         setDebouncedQuery("");
         navigate(chatPath(child.id));
       } catch (e) {
-        setInput(text);
+        setDraft(draftKey, text);
         attachments.restore(files);
         toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
       } finally {
         setLazySending(false);
       }
     })();
-  };
+  }, [api, attachments, draftKey, lazySending, openId, qc, reasons, thinking]);
 
-  const branchFrom = (sessionId: string, forkMessageId?: string, title?: string) => {
-    branchSession.mutate(
+  const branchMutate = branchSession.mutate;
+  const branchFrom = useCallback((sessionId: string, forkMessageId?: string, title?: string) => {
+    branchMutate(
       { id: sessionId, fork_message_id: forkMessageId, title },
       {
         onSuccess: (child) => {
@@ -356,18 +357,19 @@ export function ChatView() {
         },
       },
     );
-  };
+  }, [branchMutate]);
 
-  const create = (input: NewSessionInput) =>
-    createSession.mutate(input, {
+  const createMutate = createSession.mutate;
+  const create = useCallback((input: NewSessionInput) =>
+    createMutate(input, {
       onSuccess: (s) => {
         setSearchQuery("");
         setDebouncedQuery("");
         navigate(chatPath(s.id));
         setShowSessions(false);
       },
-    });
-  const onDeleted = (id: string) => {
+    }), [createMutate]);
+  const onDeleted = useCallback((id: string) => {
     forgetSessionImages(id);
     forgetSessionRuns(id);
     setDraft(id, "");
@@ -376,54 +378,99 @@ export function ChatView() {
       rememberChatSession(null);
       navigate("/chat", { replace: true });
     }
-  };
+  }, [openId]);
+  const onToggleArchived = useCallback(() => setShowArchived((v) => !v), []);
+  const pinMutate = pinSession.mutate;
+  const onPinSession = useCallback((s: Session) => pinMutate({ id: s.id, pinned: !s.pinned_at }), [pinMutate]);
+  const archiveMutate = archiveSession.mutate;
+  const onArchiveSession = useCallback((s: Session) => {
+    const nextArchived = !s.archived_at;
+    archiveMutate(
+      { id: s.id, archived: nextArchived },
+      {
+        onSuccess: () => {
+          if (nextArchived && s.id === openId && !showArchived) {
+            rememberChatSession(null);
+            navigate("/chat", { replace: true });
+          }
+        },
+      },
+    );
+  }, [archiveMutate, openId, showArchived]);
+  const onBranchSession = useCallback((s: Session) => branchFrom(s.id), [branchFrom]);
+  const onSelectSession = useCallback((id: string) => {
+    navigate(chatPath(id));
+    setShowSessions(false);
+  }, []);
+  const closeSessionsDrawer = useCallback(() => setShowSessions(false), []);
+  const agentsList = agents.data ?? EMPTY_AGENTS;
+  const teamsList = teams.data ?? EMPTY_TEAMS;
+  const sessionsResult = useMemo(
+    () => sessions,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessions.data, sessions.isPending, sessions.isError, sessions.error, sessions.isFetching, sessions.refetch],
+  );
   const sessionList = (onClose?: () => void) => (
     <SessionList
-      sessions={sessions} agents={agents.data ?? []} teams={teams.data ?? []} defaultAgent={defaultAgent} simple={simple} activeId={openId}
+      sessions={sessionsResult} agents={agentsList} teams={teamsList} defaultAgent={defaultAgent} simple={simple} activeId={openId}
       creating={createSession.isPending}
       query={searchQuery} onQueryChange={setSearchQuery}
-      showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)}
+      showArchived={showArchived} onToggleArchived={onToggleArchived}
       onCreate={create} onDeleted={onDeleted} onClose={onClose}
-      onPin={(s) => pinSession.mutate({ id: s.id, pinned: !s.pinned_at })}
-      onArchive={(s) => {
-        const nextArchived = !s.archived_at;
-        archiveSession.mutate(
-          { id: s.id, archived: nextArchived },
-          {
-            onSuccess: () => {
-              if (nextArchived && s.id === openId && !showArchived) {
-                rememberChatSession(null);
-                navigate("/chat", { replace: true });
-              }
-            },
-          },
-        );
-      }}
-      onBranch={(s) => branchFrom(s.id)}
-      onSelect={(id) => {
-        navigate(chatPath(id));
-        setShowSessions(false);
-      }}
+      onPin={onPinSession}
+      onArchive={onArchiveSession}
+      onBranch={onBranchSession}
+      onSelect={onSelectSession}
     />
   );
 
   const noSessions = !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
-  const logState = listFailed
-    ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
-    : sessions.isPending || (!!list?.length && !openId) ? { status: "loading" as const } : conv.history;
+  const logState = useMemo(
+    () => listFailed
+      ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
+      : sessions.isPending || (!!list?.length && !openId) ? { status: "loading" as const } : conv.history,
+    [listFailed, sessions.error, sessions.isPending, list?.length, openId, conv.history],
+  );
+  const refetchSessions = sessions.refetch;
+  const onLogRetry = useCallback(
+    () => (listFailed ? void refetchSessions() : conv.reload()),
+    [listFailed, refetchSessions, conv.reload],
+  );
   const voice = useVoice({
     sessionId: openId, ready: !!openId && logState.status === "ready", running: conv.running, items: conv.items, pending: conv.pending,
     send: (text, onRejected) => {
       log.current?.scrollToBottom();
       void conv.send(text, onRejected);
     },
-    insertText: (text) => setInput(input.trim() ? `${input.trimEnd()} ${text}` : text),
+    insertText: (text) => appendDraft(draftKey, text, " "),
   });
 
-  const pick = (text: string) => { setInput(text); setFocusTick((n) => n + 1); };
-  const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
+  const pick = useCallback((text: string) => {
+    setDraft(draftKey, text);
+    setFocusTick((n) => n + 1);
+  }, [draftKey]);
+  const askProtectedField = useCallback(() => {
+    setDraft(draftKey, tr("chat.segreto_richiesta_testo"));
+    setFocusTick((n) => n + 1);
+  }, [draftKey]);
+  const onBranchMessage = useMemo(
+    () => (openId ? (messageId: string) => branchFrom(openId, messageId) : undefined),
+    [openId, branchFrom],
+  );
+  const notice = useMemo(
+    () => lastRunNotice(active?.last_status, conv.items, conv.running, simple),
+    [active?.last_status, conv.items, conv.running, simple],
+  );
+  const logFooter = useMemo(
+    () => (memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined),
+    [memoryToConfirm, conv.running],
+  );
+  const logEmpty = useMemo(
+    () => (simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />),
+    [simple, pick],
+  );
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
@@ -472,11 +519,11 @@ export function ChatView() {
           </div>
         ) : (
           <ConversationLog
-            ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
+            ref={log} items={conv.items} state={logState} onRetry={onLogRetry} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
-            onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
-            footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
-            empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
+            onBranch={onBranchMessage}
+            footer={logFooter}
+            empty={logEmpty}
           />
         )}
         {lessonToReview && (
@@ -501,10 +548,10 @@ export function ChatView() {
             it cannot do); the warning is shown anyway. */}
         {simple && (
           <SecretWarning
-            text={input}
+            draftKey={draftKey}
             remote={routing === "cloud"}
             maskingActive={cloudMasked}
-            onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
+            onAskProtectedField={canRequestSecret(agent) ? askProtectedField : undefined}
           />
         )}
         {openId && active?.topic_suggestion && (
@@ -530,11 +577,11 @@ export function ChatView() {
         )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
-          value={input} onChange={setInput} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop}
+          draftKey={draftKey} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop}
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
-          focusKey={`${openId ?? "__new__"}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          focusKey={`${draftKey}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
           routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? () => openMenu("privacy") : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
           placeholder={!openId ? tr("chat.scrivi_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
@@ -542,7 +589,7 @@ export function ChatView() {
         {promptPicker && mcpPrompts.data && (
           <McpPromptPicker
             prompts={mcpPrompts.data} onClose={() => setPromptPicker(false)}
-            onInsert={(text) => { setInput(input.trim() ? `${input.trimEnd()}\n\n${text}` : text); setFocusTick((n) => n + 1); }}
+            onInsert={(text) => { appendDraft(draftKey, text, "\n\n"); setFocusTick((n) => n + 1); }}
           />
         )}
         <p className="sr-only" role="status" aria-live="polite">{announce}</p>
@@ -557,8 +604,8 @@ export function ChatView() {
       {mode === "drawer" && !simple && panel.open && !browserShown && <Drawer title={tr("chat.pannello_del_run")} onClose={panel.close}>{inspector}</Drawer>}
       {mode === "sheet" && !simple && panel.open && !browserShown && <Sheet title={tr("chat.pannello_del_run")} onClose={panel.close}>{inspector}</Sheet>}
       {compactSessions && showSessions && (
-        <ModalShell variant="drawer" title={tr("chat.sessioni")} className="ws-drawer-left" onClose={() => setShowSessions(false)}>
-          {sessionList(() => setShowSessions(false))}
+        <ModalShell variant="drawer" title={tr("chat.sessioni")} className="ws-drawer-left" onClose={closeSessionsDrawer}>
+          {sessionList(closeSessionsDrawer)}
         </ModalShell>
       )}
       {simple && showOptions && (

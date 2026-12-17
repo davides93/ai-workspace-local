@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, type ReactNode } from "react";
+import { forwardRef, memo, useImperativeHandle, useRef, type ReactNode } from "react";
 import { ErrorState, Icon, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
 import type { ApprovalRequest } from "../../../shared/api/types";
@@ -43,7 +43,7 @@ interface Props {
  * there; otherwise a "Nuovi messaggi" pill appears. Announces nothing token by token: the live
  * region of the view tells when a reply starts and ends.
  */
-export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
+export const ConversationLog = memo(forwardRef<ConversationLogHandle, Props>(function ConversationLog(
   { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, footer },
   ref,
 ) {
@@ -86,4 +86,4 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
       )}
     </div>
   );
-});
+}));

@@ -73,6 +73,49 @@ describe("groupSessions", () => {
     const loopIds = groupSessions([loopA, loopB], now).flatMap((g) => g.sessions.map((s) => s.id));
     expect(loopIds.sort()).toEqual(["a", "b"]);
   });
+  it("handles 500 sessions with nested branches, pinned/archived items, and cycles", () => {
+    const many: Session[] = [];
+    for (let i = 0; i < 490; i++) {
+      const dayOffset = i < 50 ? 0 : i < 100 ? -1 : i < 200 ? -3 : -(10 + (i % 120));
+      const base = session(`s_${i}`, `Session ${i}`, at(dayOffset, i % 24));
+      if (i > 0 && i % 5 === 0) {
+        many.push({ ...base, parent_id: `s_${i - 1}` });
+      } else if (i % 37 === 0) {
+        many.push({ ...base, pinned_at: at(0, 12) });
+      } else if (i % 41 === 0) {
+        many.push({ ...base, archived_at: at(-2, 12) });
+      } else {
+        many.push(base);
+      }
+    }
+    // Add 10 sessions forming 5 two-node cycles.
+    for (let c = 0; c < 5; c++) {
+      many.push({ ...session(`cyc_${c}_a`, `Cycle ${c} A`, at(0, 10)), parent_id: `cyc_${c}_b` });
+      many.push({ ...session(`cyc_${c}_b`, `Cycle ${c} B`, at(0, 11)), parent_id: `cyc_${c}_a` });
+    }
+    expect(many).toHaveLength(500);
+
+    const groups = groupSessions(many, now);
+    const allEntries = groups.flatMap((g) => g.entries);
+    expect(allEntries).toHaveLength(500);
+    expect(new Set(allEntries.map((e) => e.session.id)).size).toBe(500);
+
+    // Pinned group is first, archived group is last.
+    expect(groups[0].id).toBe("pinned");
+    expect(groups[groups.length - 1].id).toBe("archived");
+
+    // Every cycle participant remains visible and non-nested.
+    for (let c = 0; c < 5; c++) {
+      const aEntry = allEntries.find((e) => e.session.id === `cyc_${c}_a`);
+      const bEntry = allEntries.find((e) => e.session.id === `cyc_${c}_b`);
+      expect(aEntry?.nested).toBe(false);
+      expect(bEntry?.nested).toBe(false);
+    }
+
+    // Non-pinned children of active non-archived parents are nested directly beneath their parent.
+    const nestedChild = allEntries.find((e) => e.session.id === "s_5");
+    expect(nestedChild?.nested).toBe(true);
+  });
 });
 
 describe("resolveOpenSession", () => {

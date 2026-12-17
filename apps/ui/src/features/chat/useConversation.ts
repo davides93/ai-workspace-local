@@ -276,12 +276,16 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
     latest.current.attach(rid, sid);
   }, []);
 
-  const effectiveHistory: HistoryState = sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
+  const reload = useCallback(() => setReloadTick((n) => n + 1), []);
+  const effectiveHistory: HistoryState = useMemo(
+    () => (sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history),
+    [sessionId, history, readySessionId],
+  );
 
   return {
     items, runId, running: runId !== null, runState, history: effectiveHistory, readySessionId, pending, respondingId,
     openQuestion, openSecret, openPrompt, hasOpenPrompt: openPrompt !== null,
-    reload: () => setReloadTick((n) => n + 1),
+    reload,
     send, attachRouted, sendAction, stop, respond,
   };
 }
