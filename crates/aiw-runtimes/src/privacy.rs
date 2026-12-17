@@ -17,7 +17,6 @@ use serde_json::{Map, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
@@ -260,14 +259,7 @@ pub fn is_loopback_endpoint(endpoint: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(endpoint.trim()) else {
         return false;
     };
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if bare.eq_ignore_ascii_case("localhost") || bare.to_ascii_lowercase().ends_with(".localhost") {
-        return true;
-    }
-    bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    url.host_str().is_some_and(|host| aiw_core::net::is_loopback_host(host, true))
 }
 
 // ---------------------------------------------------------------------------
