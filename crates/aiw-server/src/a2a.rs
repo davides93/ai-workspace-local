@@ -248,6 +248,44 @@ fn artifact_update(task_id: &str, context: &str, art_id: &str, text: &str, appen
     json!({"taskId": task_id, "contextId": context, "artifact": {"artifactId": art_id, "name": "risposta", "parts": [part]}, "append": append, "lastChunk": last})
 }
 
+/// Checks whether `current` is in a terminal state and, if so, flushes any remaining artifact
+/// and the final status update. Returns `true` when the stream should end.
+#[allow(clippy::too_many_arguments)]
+async fn finish_if_terminal(
+    current: Option<Value>,
+    task_id: &str,
+    context: &str,
+    art_id: &str,
+    id: &Value,
+    legacy_shape: bool,
+    streamed: bool,
+    tx: &tokio::sync::mpsc::Sender<Result<Event, Infallible>>,
+) -> bool {
+    let state = current.as_ref().and_then(|t| t["status"]["state"].as_str()).unwrap_or("TASK_STATE_FAILED");
+    if !is_terminal(state) {
+        return false;
+    }
+    // Whatever was not streamed goes out now, then the final status.
+    if let Some(t) = current.as_ref() {
+        let answer = t["artifacts"].as_array().and_then(|a| a.first()).and_then(|a| a["parts"][0]["text"].as_str()).unwrap_or_default();
+        if state == "TASK_STATE_COMPLETED" && !streamed && !answer.is_empty() {
+            let ev = artifact_update(task_id, context, art_id, answer, false, true, legacy_shape);
+            if tx.send(Ok(Event::default().data(stream_item(id, "artifactUpdate", ev, legacy_shape).to_string()))).await.is_err() {
+                return true;
+            }
+        } else if streamed && state == "TASK_STATE_COMPLETED" {
+            let ev = artifact_update(task_id, context, art_id, "", true, true, legacy_shape);
+            if tx.send(Ok(Event::default().data(stream_item(id, "artifactUpdate", ev, legacy_shape).to_string()))).await.is_err() {
+                return true;
+            }
+        }
+        let msg = t["status"]["message"]["parts"][0]["text"].as_str();
+        let ev = status_update(task_id, context, state, msg, legacy_shape);
+        let _ = tx.send(Ok(Event::default().data(stream_item(id, "statusUpdate", ev, legacy_shape).to_string()))).await;
+    }
+    true
+}
+
 /// Sends the stream of a task: the task as it is now, then updates built from the run's events until the
 /// task ends. `watch` is the session whose run to follow; the end is read from the stored task, so the
 /// stream closes also when the run was started by somebody else (`SubscribeToTask`).
@@ -272,67 +310,55 @@ fn stream_task(
         if !send(stream_item(&id, "task", first, legacy_shape)).await {
             return;
         }
-        let mut run_id = s.engine.active_run(&session);
         let mut streamed = false;
-        let mut tick = tokio::time::interval(Duration::from_millis(400));
+        if finish_if_terminal(Some(task), &task_id, &context, &art_id, &id, legacy_shape, streamed, &tx).await {
+            return;
+        }
+        let mut run_id = s.engine.active_run(&session);
+        let period = Duration::from_millis(400);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         loop {
-            let current = s.engine.a2a_task(&task_id).ok().flatten().map(|(t, _)| t);
-            let state = current.as_ref().and_then(|t| t["status"]["state"].as_str()).unwrap_or("TASK_STATE_FAILED").to_string();
-            if is_terminal(&state) {
-                // Whatever was not streamed goes out now, then the final status.
-                if let Some(t) = current.as_ref() {
-                    let answer: String = t["artifacts"]
-                        .as_array()
-                        .and_then(|a| a.first())
-                        .and_then(|a| a["parts"][0]["text"].as_str())
-                        .unwrap_or_default()
-                        .to_string();
-                    if state == "TASK_STATE_COMPLETED" && !streamed && !answer.is_empty() {
-                        let ev = artifact_update(&task_id, &context, &art_id, &answer, false, true, legacy_shape);
-                        if !send(stream_item(&id, "artifactUpdate", ev, legacy_shape)).await {
-                            return;
-                        }
-                    } else if streamed && state == "TASK_STATE_COMPLETED" {
-                        let ev = artifact_update(&task_id, &context, &art_id, "", true, true, legacy_shape);
-                        if !send(stream_item(&id, "artifactUpdate", ev, legacy_shape)).await {
-                            return;
-                        }
-                    }
-                    let msg = t["status"]["message"]["parts"][0]["text"].as_str().map(String::from);
-                    let ev = status_update(&task_id, &context, &state, msg.as_deref(), legacy_shape);
-                    let _ = send(stream_item(&id, "statusUpdate", ev, legacy_shape)).await;
-                }
-                return;
-            }
+            let mut should_refresh = false;
             tokio::select! {
                 m = bus.recv() => {
-                    let Ok(m) = m else { if matches!(m, Err(tokio::sync::broadcast::error::RecvError::Closed)) { return } else { continue } };
-                    if run_id.is_none() {
-                        if let aiw_core::events::AgEvent::RunStarted { thread_id, run_id: r } = &m.event.event {
-                            if *thread_id == session {
-                                run_id = Some(r.clone());
+                    match m {
+                        Ok(m) => {
+                            if run_id.is_none() {
+                                if let aiw_core::events::AgEvent::RunStarted { thread_id, run_id: r } = &m.event.event {
+                                    if *thread_id == session {
+                                        run_id = Some(r.clone());
+                                    }
+                                }
+                            }
+                            if run_id.as_deref() != Some(m.run_id.as_str()) {
+                                continue;
+                            }
+                            use aiw_core::events::AgEvent;
+                            let item = match &m.event.event {
+                                AgEvent::TextMessageContent { delta, .. } if !delta.is_empty() => {
+                                    let ev = artifact_update(&task_id, &context, &art_id, delta, streamed, false, legacy_shape);
+                                    streamed = true;
+                                    Some(stream_item(&id, "artifactUpdate", ev, legacy_shape))
+                                }
+                                AgEvent::ToolCallStart { tool_call_name, .. } => {
+                                    let text = format!("Strumento in uso: {tool_call_name}");
+                                    Some(stream_item(&id, "statusUpdate", status_update(&task_id, &context, "TASK_STATE_WORKING", Some(&text), legacy_shape), legacy_shape))
+                                }
+                                AgEvent::RunFinished { .. } | AgEvent::RunError { .. } => {
+                                    should_refresh = true;
+                                    None
+                                }
+                                _ => None,
+                            };
+                            if let Some(item) = item {
+                                if !send(item).await {
+                                    return;
+                                }
                             }
                         }
-                    }
-                    if run_id.as_deref() != Some(m.run_id.as_str()) {
-                        continue;
-                    }
-                    use aiw_core::events::AgEvent;
-                    let item = match &m.event.event {
-                        AgEvent::TextMessageContent { delta, .. } if !delta.is_empty() => {
-                            let ev = artifact_update(&task_id, &context, &art_id, delta, streamed, false, legacy_shape);
-                            streamed = true;
-                            Some(stream_item(&id, "artifactUpdate", ev, legacy_shape))
-                        }
-                        AgEvent::ToolCallStart { tool_call_name, .. } => {
-                            let text = format!("Strumento in uso: {tool_call_name}");
-                            Some(stream_item(&id, "statusUpdate", status_update(&task_id, &context, "TASK_STATE_WORKING", Some(&text), legacy_shape), legacy_shape))
-                        }
-                        _ => None,
-                    };
-                    if let Some(item) = item {
-                        if !send(item).await {
-                            return;
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            should_refresh = true;
                         }
                     }
                 }
@@ -340,6 +366,13 @@ fn stream_task(
                     if run_id.is_none() {
                         run_id = s.engine.active_run(&session);
                     }
+                    should_refresh = true;
+                }
+            }
+            if should_refresh {
+                let current = s.engine.a2a_task(&task_id).ok().flatten().map(|(t, _)| t);
+                if finish_if_terminal(current, &task_id, &context, &art_id, &id, legacy_shape, streamed, &tx).await {
+                    return;
                 }
             }
         }
@@ -425,4 +458,159 @@ pub async fn handle(State(s): State<AppState>, Json(body): Json<Value>) -> Respo
         other => rpc_error(&id, -32601, format!("metodo non supportato: {other}")),
     })
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiw_core::events::{AgEvent, TimedEvent};
+    use aiw_engine::RunEventMsg;
+    use http_body_util::BodyExt;
+
+    fn test_state(engine: aiw_engine::Engine) -> AppState {
+        AppState { engine, agui: Default::default() }
+    }
+
+    fn bus_msg(run_id: &str, seq: u64, event: AgEvent) -> RunEventMsg {
+        RunEventMsg { run_id: run_id.into(), seq, event: TimedEvent { event, timestamp: 0 } }
+    }
+
+    async fn read_next_sse_json(body: &mut axum::body::Body) -> Option<Value> {
+        let mut buf = String::new();
+        while let Some(frame) = body.frame().await {
+            let bytes = frame.ok()?.into_data().ok()?;
+            buf.push_str(&String::from_utf8_lossy(&bytes));
+            for line in buf.lines() {
+                if let Some(data) = line.strip_prefix("data:") {
+                    if let Ok(v) = serde_json::from_str::<Value>(data.trim()) {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    #[tokio::test]
+    async fn stream_task_ignores_unrelated_bus_events_without_querying_sqlite() {
+        let (engine, _d, _w) = crate::tests_remote::device("A2aNoise", vec![]).await;
+        let session = engine.create_session("operator", Some("A2A test".into())).unwrap();
+        let task_id = "task_noise_1".to_string();
+        let task = json!({
+            "id": task_id,
+            "contextId": "ctx_noise",
+            "status": {"state": "TASK_STATE_WORKING", "timestamp": now()},
+            "artifacts": [],
+            "history": []
+        });
+        engine.a2a_put_task(&task, Some(&session.id)).unwrap();
+
+        let (bus_tx, bus_rx) = tokio::sync::broadcast::channel::<RunEventMsg>(512);
+        let resp = stream_task(test_state(engine.clone()), bus_rx, json!(1), task_id.clone(), session.id.clone(), "art_1".into(), false);
+        let mut body = resp.into_body();
+
+        // Wait for initial task frame so stream_task has entered the select loop.
+        let first = tokio::time::timeout(Duration::from_secs(5), read_next_sse_json(&mut body)).await.unwrap().unwrap();
+        assert_eq!(first["result"]["task"]["id"], task_id);
+
+        let queries_after_init = engine.a2a_get_count();
+
+        // Flood 200 unrelated bus events (other runs/threads) well within the 400ms tick window.
+        for i in 0..200u64 {
+            let _ = bus_tx.send(bus_msg(
+                &format!("other_run_{}", i % 5),
+                i,
+                AgEvent::TextMessageContent { message_id: "m".into(), delta: "noise".into() },
+            ));
+        }
+        // Start tracked run and emit 20 text deltas: none of these should touch SQLite either.
+        let _ = bus_tx.send(bus_msg("run_tracked", 1, AgEvent::RunStarted { thread_id: session.id.clone(), run_id: "run_tracked".into() }));
+        for i in 0..20u64 {
+            let _ = bus_tx.send(bus_msg("run_tracked", i + 2, AgEvent::TextMessageContent { message_id: "m1".into(), delta: "x".into() }));
+        }
+
+        // Drain the 20 streamed artifact updates to prove the loop processed all 221 bus messages.
+        let mut streamed_chunks = 0usize;
+        while streamed_chunks < 20 {
+            let ev = tokio::time::timeout(Duration::from_secs(5), read_next_sse_json(&mut body)).await.unwrap().unwrap();
+            assert_eq!(ev["result"]["artifactUpdate"]["artifact"]["parts"][0]["text"], "x");
+            streamed_chunks += 1;
+        }
+
+        assert_eq!(
+            engine.a2a_get_count(),
+            queries_after_init,
+            "unrelated bus events and non-terminal run events must trigger zero SQLite queries"
+        );
+
+        // Complete the task in SQLite and emit matching RunFinished: triggers immediate refresh & close.
+        engine
+            .a2a_update_task(&task_id, |t, _| {
+                t["status"] = json!({"state": "TASK_STATE_COMPLETED", "timestamp": now()});
+                t["artifacts"] = json!([{"artifactId": "art_1", "name": "risposta", "parts": [{"text": "xxxxxxxxxxxxxxxxxxxx"}]}]);
+            })
+            .unwrap();
+        let _ = bus_tx.send(bus_msg(
+            "run_tracked",
+            100,
+            AgEvent::RunFinished { thread_id: session.id.clone(), run_id: "run_tracked".into(), result: None },
+        ));
+
+        let last_chunk = tokio::time::timeout(Duration::from_secs(5), read_next_sse_json(&mut body)).await.unwrap().unwrap();
+        assert_eq!(last_chunk["result"]["artifactUpdate"]["lastChunk"], true);
+        let final_status = tokio::time::timeout(Duration::from_secs(5), read_next_sse_json(&mut body)).await.unwrap().unwrap();
+        assert_eq!(final_status["result"]["statusUpdate"]["status"]["state"], "TASK_STATE_COMPLETED");
+        assert!(engine.a2a_get_count() > queries_after_init);
+    }
+
+    #[tokio::test]
+    async fn stream_task_refreshes_on_lagged_and_handles_already_terminal_task() {
+        let (engine, _d, _w) = crate::tests_remote::device("A2aLagged", vec![]).await;
+        let session = engine.create_session("operator", Some("A2A lagged".into())).unwrap();
+
+        // 1. Already terminal task: flushed before entering loop with exactly 1 SQLite query.
+        let done_id = "task_done_init".to_string();
+        let done_task = json!({
+            "id": done_id,
+            "contextId": "ctx_done",
+            "status": {"state": "TASK_STATE_COMPLETED", "timestamp": now()},
+            "artifacts": [{"artifactId": "art_done", "name": "risposta", "parts": [{"text": "fatto"}]}],
+            "history": []
+        });
+        engine.a2a_put_task(&done_task, Some(&session.id)).unwrap();
+        let before = engine.a2a_get_count();
+        let (_tx0, rx0) = tokio::sync::broadcast::channel::<RunEventMsg>(4);
+        let resp = stream_task(test_state(engine.clone()), rx0, json!(1), done_id, session.id.clone(), "art_done".into(), false);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("\"fatto\"") && text.contains("TASK_STATE_COMPLETED"), "{text}");
+        assert_eq!(engine.a2a_get_count(), before + 1, "initial terminal task needs only the initial SQLite read");
+
+        // 2. Lagged broadcast receiver triggers SQLite refresh and closes cleanly.
+        let lag_id = "task_lag_1".to_string();
+        let lag_task = json!({
+            "id": lag_id,
+            "contextId": "ctx_lag",
+            "status": {"state": "TASK_STATE_WORKING", "timestamp": now()},
+            "artifacts": [],
+            "history": []
+        });
+        engine.a2a_put_task(&lag_task, Some(&session.id)).unwrap();
+        let (bus_tx, bus_rx) = tokio::sync::broadcast::channel::<RunEventMsg>(2);
+        let resp = stream_task(test_state(engine.clone()), bus_rx, json!(2), lag_id.clone(), session.id.clone(), "art_lag".into(), false);
+        let mut body = resp.into_body();
+        let _ = tokio::time::timeout(Duration::from_secs(5), read_next_sse_json(&mut body)).await.unwrap().unwrap();
+
+        engine
+            .a2a_update_task(&lag_id, |t, _| {
+                t["status"] = json!({"state": "TASK_STATE_CANCELED", "timestamp": now()});
+            })
+            .unwrap();
+        // Overflow the 2-slot broadcast buffer so the receiver gets RecvError::Lagged.
+        for i in 0..10u64 {
+            let _ = bus_tx.send(bus_msg("other", i, AgEvent::TextMessageContent { message_id: "m".into(), delta: "z".into() }));
+        }
+        let status = tokio::time::timeout(Duration::from_secs(5), read_next_sse_json(&mut body)).await.unwrap().unwrap();
+        assert_eq!(status["result"]["statusUpdate"]["status"]["state"], "TASK_STATE_CANCELED");
+    }
 }
