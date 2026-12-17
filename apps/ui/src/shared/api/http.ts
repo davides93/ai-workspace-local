@@ -6,7 +6,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
   BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
   ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  DownloadProgress, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, FoldersInfo,
+  DownloadProgress, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, BranchSessionInput, SystemInfo, ContainerStatus, FoldersInfo,
   ToolInfo, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
@@ -169,7 +169,7 @@ export class HttpTransport implements Transport {
       ...(patch.routing_mode !== undefined ? { routing_mode: patch.routing_mode ?? "" } : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
     });
-  branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>
+  branchSession = (id: string, input: BranchSessionInput = {}) =>
     this.req<Session>("POST", `/sessions/${enc(id)}/branch`, input);
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
   mesh = () => this.req<MeshState>("GET", "/mesh");

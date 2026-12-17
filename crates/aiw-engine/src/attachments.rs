@@ -302,6 +302,64 @@ impl Engine {
         Ok(out)
     }
 
+    /// Copies attachment files (and any PDF `.extracted.txt` sidecars) referenced by `messages`
+    /// from `from_session_id` to `to_session_id`. Cleans up copied files on failure.
+    pub(crate) fn copy_session_attachments(&self, from_session_id: &str, to_session_id: &str, messages: &[ChatMessage]) -> Result<()> {
+        let mut att_ids: Vec<&str> = Vec::new();
+        for m in messages {
+            if let Some(atts) = &m.attachments {
+                for a in atts {
+                    if !att_ids.contains(&a.id.as_str()) {
+                        att_ids.push(a.id.as_str());
+                    }
+                }
+            }
+        }
+        if att_ids.is_empty() {
+            return Ok(());
+        }
+        if !safe_component(from_session_id) || !safe_component(to_session_id) {
+            return Err(Error::Invalid("sessione non valida".into()));
+        }
+        let dst_dir = self.attachments_dir(to_session_id);
+        let io = |e: std::io::Error| Error::Other(format!("Non riesco a copiare l'allegato: {e}"));
+        let mut created_dir = false;
+        let mut copied: Vec<PathBuf> = Vec::new();
+        for att_id in att_ids {
+            let Some(src_path) = self.attachment_path(from_session_id, att_id) else {
+                tracing::warn!("allegato {att_id} mancante nella sessione {from_session_id}");
+                continue;
+            };
+            let Some(file_name) = src_path.file_name() else {
+                continue;
+            };
+            if !created_dir {
+                if let Err(e) = std::fs::create_dir_all(&dst_dir) {
+                    return Err(io(e));
+                }
+                created_dir = true;
+            }
+            let dst_path = dst_dir.join(file_name);
+            if let Err(e) = std::fs::copy(&src_path, &dst_path) {
+                cleanup(&copied);
+                self.remove_attachments(to_session_id);
+                return Err(io(e));
+            }
+            copied.push(dst_path);
+            let src_side = src_path.with_file_name(format!("{att_id}{EXTRACTED_SUFFIX}"));
+            if src_side.is_file() {
+                let dst_side = dst_dir.join(format!("{att_id}{EXTRACTED_SUFFIX}"));
+                if let Err(e) = std::fs::copy(&src_side, &dst_side) {
+                    cleanup(&copied);
+                    self.remove_attachments(to_session_id);
+                    return Err(io(e));
+                }
+                copied.push(dst_side);
+            }
+        }
+        Ok(())
+    }
+
     /// Removes the folder of a session's attachments (the session is being deleted).
     pub(crate) fn remove_attachments(&self, session_id: &str) {
         if !safe_component(session_id) {

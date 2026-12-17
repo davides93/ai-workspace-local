@@ -128,6 +128,28 @@ pub(crate) struct RunHandle {
     done: bool,
     /// Who started the run, for the runs the server starts for a person (see [`RunOrigin`]).
     origin: Option<RunOrigin>,
+    /// Store `seq` of the in-flight user message persisted by `start_run_body`, if any.
+    user_msg_seq: Option<i64>,
+}
+
+/// How [`Engine::fork_session`] selects messages from the parent session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchMode {
+    /// Copy messages up to `fork_message_id` (or all completed messages when omitted).
+    #[default]
+    Prefix,
+    /// Extract messages from `fork_message_id` onward into the child and remove them from the parent.
+    SuffixExtract,
+}
+
+/// Options for [`Engine::fork_session`].
+#[derive(Debug, Clone, Default)]
+pub struct BranchOptions<'a> {
+    pub fork_message_id: Option<&'a str>,
+    pub title: Option<String>,
+    pub mode: BranchMode,
+    pub topic: Option<String>,
 }
 
 /// Where a top-level run came from and what that caller may do through the agent. Only the
@@ -1849,26 +1871,73 @@ impl Engine {
         self.session(id)
     }
     /// Branches a thread into a linked child session, copying history up to `fork_message_id` (or all
-    /// messages currently persisted when `None`). The child gets its own session ID and run lock so it
-    /// can run concurrently even while the parent session has an active run.
+    /// completed messages currently persisted when `None`). The child gets its own session ID and run
+    /// lock so it can run concurrently even while the parent session has an active run.
     pub fn branch_session(&self, parent_id: &str, fork_message_id: Option<&str>, title: Option<String>) -> Result<Session> {
+        self.fork_session(parent_id, BranchOptions { fork_message_id, title, mode: BranchMode::Prefix, topic: None })
+    }
+    /// Unified session forking supporting `prefix` (copy history up to a fork point) and
+    /// `suffix_extract` (extract a topic-shifted suffix into a child and remove it from the parent).
+    pub fn fork_session(&self, parent_id: &str, opts: BranchOptions<'_>) -> Result<Session> {
+        let explicit_topic = opts.topic.as_deref().map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        if let Some(t) = &explicit_topic {
+            if t.chars().count() > 80 {
+                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
+            }
+        }
         let parent = self.session(parent_id)?;
-        let history = self.0.store.messages(parent_id)?;
-        let (copied, resolved_fork_id) = match fork_message_id {
-            Some(mid) => {
+        let history = self.0.store.messages_with_seq(parent_id, 0)?;
+        let (selected, resolved_fork_id, child_checkpoint, remove_from_parent_seq) = match opts.mode {
+            BranchMode::Prefix => {
+                let (sel, fork_id) = match opts.fork_message_id {
+                    Some(mid) => {
+                        let pos = history
+                            .iter()
+                            .position(|(_, m)| m.id == mid)
+                            .ok_or_else(|| Error::NotFound(format!("messaggio {mid} non trovato nella sessione {parent_id}")))?;
+                        (history[..=pos].to_vec(), Some(mid.to_string()))
+                    }
+                    None => {
+                        let in_flight_seq = {
+                            let runs = self.0.runs.lock().unwrap();
+                            runs.values().find(|h| !h.done && h.session_id.as_deref() == Some(parent_id)).and_then(|h| h.user_msg_seq)
+                        };
+                        let sel: Vec<(i64, ChatMessage)> = match in_flight_seq {
+                            Some(cutoff) => history.into_iter().filter(|(seq, _)| *seq < cutoff).collect(),
+                            None => history,
+                        };
+                        let last_id = sel.last().map(|(_, m)| m.id.clone());
+                        (sel, last_id)
+                    }
+                };
+                let fork_seq = sel.last().map(|(seq, _)| *seq).unwrap_or(0);
+                let cp = self.0.store.compaction_checkpoint(parent_id)?.and_then(|cp| {
+                    if cp.up_to_seq <= fork_seq {
+                        let remapped = sel.iter().filter(|(seq, _)| *seq <= cp.up_to_seq).count() as i64;
+                        (remapped > 0).then_some((remapped, cp.summary))
+                    } else {
+                        None
+                    }
+                });
+                (sel, fork_id, cp, None)
+            }
+            BranchMode::SuffixExtract => {
+                let mid = opts
+                    .fork_message_id
+                    .ok_or_else(|| Error::Invalid("fork_message_id è obbligatorio in modalità suffix_extract".into()))?;
                 let pos = history
                     .iter()
-                    .position(|m| m.id == mid)
+                    .position(|(_, m)| m.id == mid)
                     .ok_or_else(|| Error::NotFound(format!("messaggio {mid} non trovato nella sessione {parent_id}")))?;
-                (history[..=pos].to_vec(), Some(mid.to_string()))
-            }
-            None => {
-                let last_id = history.last().map(|m| m.id.clone());
-                (history, last_id)
+                if let Some(active_rid) = self.active_run(parent_id) {
+                    let _ = self.cancel_run(&active_rid);
+                }
+                let remove_seq = history[pos].0;
+                (history[pos..].to_vec(), Some(mid.to_string()), None, Some(remove_seq))
             }
         };
         let branch_title =
-            title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).unwrap_or_else(|| {
+            opts.title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).unwrap_or_else(|| {
                 let base = parent.title.trim();
                 if base.is_empty() || base == "Nuova sessione" {
                     "Nuovo branch".into()
@@ -1887,7 +1956,7 @@ impl Engine {
             kind: "user".into(),
             parent_id: Some(parent.id.clone()),
             fork_message_id: resolved_fork_id,
-            topic: parent.topic.clone(),
+            topic: explicit_topic.or_else(|| parent.topic.clone()),
             pinned_at: None,
             archived_at: None,
             topic_suggestion: None,
@@ -1897,7 +1966,24 @@ impl Engine {
             mode: parent.mode.clone(),
             routing_mode: parent.routing_mode.clone(),
         };
-        self.0.store.upsert_session(&child)?;
+        let cloned_msgs: Vec<ChatMessage> = selected
+            .into_iter()
+            .map(|(_, mut m)| {
+                m.id = new_id("msg");
+                m
+            })
+            .collect();
+        self.copy_session_attachments(parent_id, &child.id, &cloned_msgs)?;
+        if let Err(e) = self.0.store.create_forked_session(
+            &child,
+            parent_id,
+            &cloned_msgs,
+            child_checkpoint.as_ref().map(|(seq, s)| (*seq, s.as_str())),
+            remove_from_parent_seq,
+        ) {
+            self.remove_attachments(&child.id);
+            return Err(e);
+        }
         if let Some(p) = &parent.profile {
             let _ = self.0.store.put_doc("session_profile", &child.id, p);
         }
@@ -1906,16 +1992,6 @@ impl Engine {
         }
         if let Some(m) = &parent.routing_mode {
             let _ = self.0.store.put_doc("session_routing_mode", &child.id, m);
-        }
-        if !copied.is_empty() {
-            let cloned_msgs: Vec<ChatMessage> = copied
-                .into_iter()
-                .map(|mut m| {
-                    m.id = new_id("msg");
-                    m
-                })
-                .collect();
-            self.0.store.append_messages(&child.id, &cloned_msgs)?;
         }
         // If branching was triggered while a topic suggestion was pending, clear the suggestion on the parent.
         let _ = self.0.store.delete_doc("session_topic_suggestion", parent_id);
@@ -2071,6 +2147,7 @@ impl Engine {
                 events: vec![],
                 done: false,
                 origin: None,
+                user_msg_seq: None,
             });
             let seq = h.events.len() as u64;
             h.events.push(SeqEvent { seq, event: timed.clone() });
@@ -2592,7 +2669,14 @@ impl Engine {
             }
             runs.insert(
                 run_id.clone(),
-                RunHandle { session_id: Some(session_id.into()), cancel: cancel.clone(), events: vec![], done: false, origin },
+                RunHandle {
+                    session_id: Some(session_id.into()),
+                    cancel: cancel.clone(),
+                    events: vec![],
+                    done: false,
+                    origin,
+                    user_msg_seq: None,
+                },
             );
         }
         // The files are written now that the run is registered (a second run on the session is
@@ -2645,6 +2729,9 @@ impl Engine {
         };
         self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
         let user_msg_seq = self.0.store.max_message_seq(session_id)?;
+        if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
+            h.user_msg_seq = Some(user_msg_seq);
+        }
         if session.title == "Nuova sessione" && user_msg.name.is_none() {
             session.title = match attached.first() {
                 Some(first) if input.trim().is_empty() => session_title(&first.name),
@@ -4055,6 +4142,8 @@ mod tests_compaction;
 mod tests_credentials;
 #[cfg(all(test, unix))]
 mod tests_folders;
+#[cfg(test)]
+mod tests_fork;
 #[cfg(test)]
 mod tests_hardening;
 #[cfg(test)]

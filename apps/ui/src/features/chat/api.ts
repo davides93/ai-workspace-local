@@ -92,7 +92,7 @@ export function useBranchSession() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { id: string } & BranchSessionInput) =>
-      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title }),
+      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic }),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });

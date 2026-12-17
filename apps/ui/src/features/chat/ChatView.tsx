@@ -13,7 +13,7 @@ import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
-import type { Session } from "../../shared/api/types";
+import type { BranchSessionInput, Session } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
@@ -343,9 +343,9 @@ export function ChatView() {
     })();
   };
 
-  const branchFrom = (sessionId: string, forkMessageId?: string, title?: string) => {
+  const branchFrom = (sessionId: string, opts?: BranchSessionInput) => {
     branchSession.mutate(
-      { id: sessionId, fork_message_id: forkMessageId, title },
+      { id: sessionId, ...opts },
       {
         onSuccess: (child) => {
           setSearchQuery("");
@@ -474,7 +474,7 @@ export function ChatView() {
           <ConversationLog
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
-            onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
+            onBranch={openId ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
             empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
           />
@@ -517,7 +517,12 @@ export function ChatView() {
             <Button
               size="sm" variant="ghost" className="ws-topic-bar-btn"
               disabled={branchSession.isPending}
-              onClick={() => branchFrom(openId, active.topic_suggestion?.message_id, active.topic_suggestion?.topic)}
+              onClick={() => branchFrom(openId, {
+                mode: "suffix_extract",
+                fork_message_id: active.topic_suggestion?.message_id,
+                title: active.topic_suggestion?.topic,
+                topic: active.topic_suggestion?.topic,
+              })}
             >
               {tr("chat.separa_thread")}
             </Button>

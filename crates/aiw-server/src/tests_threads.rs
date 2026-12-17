@@ -165,3 +165,75 @@ async fn background_topic_and_dismiss_suggestion_never_move_messages() {
     assert!(dismissed["topic_suggestion"].is_null());
     assert_eq!(e.messages(&ses.id).unwrap().len(), msg_count_before);
 }
+
+#[tokio::test]
+async fn branch_session_suffix_extract_moves_topic_shift_and_preserves_topic() {
+    let (app, e, _d, _w) = app().await;
+    let parent = e.create_session("planner", Some("Riordino PDF".into())).unwrap();
+
+    // Turn 1: PDFs
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", parent.id),
+        Some(json!({"input": "Quanti PDF ci sono in Downloads e quanto pesano?"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    for _ in 0..40 {
+        if e.active_run(&parent.id).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    e.update_session_topic_bg(&parent.id);
+
+    // Turn 2: Strong topic shift to vendor quotes
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", parent.id),
+        Some(json!({"input": "Controlla anche le offerte dei fornitori e confronta i preventivi"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    for _ in 0..40 {
+        if e.active_run(&parent.id).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    e.update_session_topic_bg(&parent.id);
+
+    let with_sugg = e.session(&parent.id).unwrap();
+    let sugg = with_sugg.topic_suggestion.expect("expected topic shift suggestion");
+    let parent_before = e.messages(&parent.id).unwrap();
+    assert!(parent_before.len() >= 4, "expected 2 user+assistant turns: {parent_before:?}");
+
+    let (st, child) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/branch", parent.id),
+        Some(json!({
+            "mode": "suffix_extract",
+            "fork_message_id": sugg.message_id,
+            "title": sugg.topic,
+            "topic": sugg.topic,
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{child}");
+    assert_eq!(child["parent_id"].as_str(), Some(parent.id.as_str()));
+    assert_eq!(child["topic"].as_str(), Some(sugg.topic.as_str()));
+
+    let child_id = child["id"].as_str().unwrap();
+    let child_msgs = e.messages(child_id).unwrap();
+    assert!(child_msgs.len() >= 2, "child must contain new-topic user message and assistant reply");
+    assert!(child_msgs[0].content.contains("fornitori"));
+    assert_eq!(child_msgs[1].role, "assistant");
+
+    let parent_after = e.messages(&parent.id).unwrap();
+    assert_eq!(parent_after.len(), parent_before.len() - child_msgs.len());
+    assert!(!parent_after.iter().any(|m| m.content.contains("fornitori")));
+    assert!(e.session(&parent.id).unwrap().topic_suggestion.is_none());
+}
