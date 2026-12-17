@@ -153,7 +153,7 @@ test.describe("keyboard", () => {
       // From the skip link, the next stops are the unified sidebar: search, sessions, then the menu button, which opens the sheet, with its focus trap.
       await skip.focus();
       const sidebar = page.getByRole("complementary", { name: "Sessioni" });
-      const stops = await tabUntil(page, (f) => f.name === "Altro", 80);
+      const stops = await tabUntil(page, (f) => /^Altro\b/.test(f.name), 80);
       expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
       await expectModal(page, sidebar.getByRole("button", { name: "Altro" }), page.getByRole("dialog", { name: "Altro" }));
 
@@ -175,7 +175,7 @@ test.describe("keyboard", () => {
         // Open the menu with the keyboard.
         const menu = size.width < 701
           ? page.locator(".ws-menu-btn")
-          : page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro", exact: true });
+          : page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: /^Altro\b/ });
         await menu.focus();
         await page.keyboard.press("Enter");
         const dialog = page.getByRole("dialog", { name: "Altro" });
@@ -205,9 +205,9 @@ test.describe("keyboard", () => {
       const seen = new Set<string>();
       await tabUntil(page, (f) => {
         seen.add(f.name);
-        return seen.has("Altro");
+        return /^Altro\b/.test(f.name);
       }, 80);
-      expect(seen.has("Altro")).toBe(true);
+      expect([...seen].some((name) => /^Altro\b/.test(name))).toBe(true);
     });
 
     test("the command palette offers the chat, a new session and the download of a model, and the last types the request in the message box", async ({ page }) => {
