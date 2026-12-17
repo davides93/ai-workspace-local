@@ -270,6 +270,8 @@ pub(crate) struct Inner {
     pub runs: Mutex<HashMap<String, RunHandle>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
+    /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
+    pub(crate) session_image_consent: Mutex<HashMap<String, Arc<Mutex<SessionImageConsentCache>>>>,
     /// Sessions a reflection is being made for (see `learning`).
     pub reflecting: Mutex<HashSet<String>>,
     /// A background pass that computes memory embeddings is running (see `memory`).
@@ -302,6 +304,44 @@ pub(crate) struct Inner {
     pub current_version: semver::Version,
     /// Running fine-tuning jobs.
     pub train: train_jobs::TrainState,
+}
+
+/// Maximum number of `(runtime_id, image_fingerprint)` consent decisions cached per session.
+pub(crate) const MAX_SESSION_IMAGE_CONSENT: usize = 128;
+
+/// Bounded FIFO in-memory cache of per-image cloud consent decisions for a session (or run).
+#[derive(Default)]
+pub(crate) struct SessionImageConsentCache {
+    entries: HashMap<(String, String), bool>,
+    order: std::collections::VecDeque<(String, String)>,
+}
+
+impl SessionImageConsentCache {
+    pub(crate) fn get(&self, runtime_id: &str, fingerprint: &str) -> Option<bool> {
+        self.entries.get(&(runtime_id.to_string(), fingerprint.to_string())).copied()
+    }
+
+    pub(crate) fn insert(&mut self, runtime_id: String, fingerprint: String, allowed: bool) {
+        let key = (runtime_id, fingerprint);
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = allowed;
+            return;
+        }
+        while self.entries.len() >= MAX_SESSION_IMAGE_CONSENT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, allowed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 #[derive(Clone)]
@@ -446,6 +486,7 @@ impl Engine {
             runs: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
+            session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
             embedder_override: Default::default(),
@@ -1886,6 +1927,7 @@ impl Engine {
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
         self.remove_agui_threads_of(id);
+        self.0.session_image_consent.lock().unwrap().remove(id);
         Ok(())
     }
 
@@ -2093,6 +2135,10 @@ impl Engine {
 
     fn session_allow(&self, session_id: &str) -> Arc<Mutex<HashSet<String>>> {
         self.0.session_allow.lock().unwrap().entry(session_id.to_string()).or_default().clone()
+    }
+
+    pub(crate) fn session_image_consent(&self, scope_id: &str) -> Arc<Mutex<SessionImageConsentCache>> {
+        self.0.session_image_consent.lock().unwrap().entry(scope_id.to_string()).or_default().clone()
     }
 
     /// One line that makes the assistant answer in the language chosen in `ui.language`. With

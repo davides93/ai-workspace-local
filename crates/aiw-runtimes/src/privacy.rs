@@ -71,11 +71,15 @@ pub struct ImageConsentRequest {
     pub runtime_id: String,
     pub model: String,
     pub image_count: usize,
+    /// Unique deterministic fingerprints of the `ContentPart::ImageUrl` payloads in this request,
+    /// in order of first appearance.
+    pub image_fingerprints: Vec<String>,
 }
 
 /// Async confirmation callback for `ImagePolicy::Ask`.
-/// Returns `Ok(true)` to send the image(s) once, or `Ok(false)` to strip them and continue with text only.
-pub type ImageConsentHandler = Arc<dyn Fn(ImageConsentRequest) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
+/// Returns a map from image fingerprint to `true` (allow sending) or `false` (strip and continue with text only).
+/// Any fingerprint omitted from the returned map is treated as stripped (`false`).
+pub type ImageConsentHandler = Arc<dyn Fn(ImageConsentRequest) -> BoxFuture<'static, Result<HashMap<String, bool>>> + Send + Sync>;
 
 /// Optional per-run privacy callbacks attached when constructing a backend.
 #[derive(Clone, Default)]
@@ -511,6 +515,11 @@ fn hash_span(val: &str) -> u64 {
     hasher.finish()
 }
 
+/// Computes a deterministic fingerprint (64-bit hash + byte length) for an image URL or data URI.
+pub fn image_fingerprint(url: &str) -> String {
+    format!("{:016x}:{}", hash_span(url), url.len())
+}
+
 impl PrivacyMasker {
     pub fn new(known_secrets: Vec<String>, strict: bool) -> Self {
         let home_dir = dirs::home_dir().map(|p| p.display().to_string()).filter(|h| h.len() > 3);
@@ -884,23 +893,37 @@ impl PrivacyMaskingBackend {
         self.secrets_provider.as_ref().map(|f| f()).unwrap_or_default()
     }
 
-    fn count_images(req: &ChatRequest) -> usize {
-        req.messages
-            .iter()
-            .filter_map(|m| match &m.content {
-                Some(MsgContent::Parts(parts)) => Some(parts.iter().filter(|p| matches!(p, ContentPart::ImageUrl { .. })).count()),
-                _ => None,
-            })
-            .sum()
+    fn collect_image_fingerprints(req: &ChatRequest) -> (usize, Vec<String>) {
+        let mut count = 0usize;
+        let mut seen = HashSet::new();
+        let mut fingerprints = Vec::new();
+        for msg in &req.messages {
+            if let Some(MsgContent::Parts(parts)) = &msg.content {
+                for part in parts {
+                    if let ContentPart::ImageUrl { image_url } = part {
+                        count += 1;
+                        let fp = image_fingerprint(&image_url.url);
+                        if seen.insert(fp.clone()) {
+                            fingerprints.push(fp);
+                        }
+                    }
+                }
+            }
+        }
+        (count, fingerprints)
     }
 
-    fn mask_request(&self, mut req: ChatRequest, effective_image_policy: ImagePolicy) -> Result<(ChatRequest, PrivacyVault, PrivacyEvent)> {
+    fn mask_request(
+        &self,
+        mut req: ChatRequest,
+        resolved_image_policy: ResolvedImagePolicy<'_>,
+    ) -> Result<(ChatRequest, PrivacyVault, PrivacyEvent)> {
         let strict = self.config.mode == PrivacyMode::Strict;
         let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
         let mut stripped_images = 0usize;
         let mut sent_images = 0usize;
         for msg in &mut req.messages {
-            self.mask_message(msg, &mut masker, effective_image_policy, &mut stripped_images, &mut sent_images)?;
+            self.mask_message(msg, &mut masker, resolved_image_policy, &mut stripped_images, &mut sent_images)?;
         }
         let event = PrivacyEvent {
             mode: self.config.mode.as_str(),
@@ -919,7 +942,7 @@ impl PrivacyMaskingBackend {
         &self,
         msg: &mut Msg,
         masker: &mut PrivacyMasker,
-        effective_image_policy: ImagePolicy,
+        resolved_image_policy: ResolvedImagePolicy<'_>,
         stripped_images: &mut usize,
         sent_images: &mut usize,
     ) -> Result<()> {
@@ -930,20 +953,33 @@ impl PrivacyMaskingBackend {
                     for part in parts.iter_mut() {
                         match part {
                             ContentPart::Text { text } => *text = masker.mask_text(text),
-                            ContentPart::ImageUrl { .. } => match effective_image_policy {
-                                ImagePolicy::Strip | ImagePolicy::Ask => {
-                                    *part = ContentPart::Text { text: IMAGE_STRIPPED_NOTICE.to_string() };
-                                    *stripped_images += 1;
+                            ContentPart::ImageUrl { image_url } => {
+                                let effective_policy = match resolved_image_policy {
+                                    ResolvedImagePolicy::Uniform(policy) => policy,
+                                    ResolvedImagePolicy::PerImage(decisions) => {
+                                        let fp = image_fingerprint(&image_url.url);
+                                        if decisions.get(&fp).copied().unwrap_or(false) {
+                                            ImagePolicy::Allow
+                                        } else {
+                                            ImagePolicy::Strip
+                                        }
+                                    }
+                                };
+                                match effective_policy {
+                                    ImagePolicy::Strip | ImagePolicy::Ask => {
+                                        *part = ContentPart::Text { text: IMAGE_STRIPPED_NOTICE.to_string() };
+                                        *stripped_images += 1;
+                                    }
+                                    ImagePolicy::Block => {
+                                        return Err(Error::Denied(
+                                            "le immagini verso endpoint remoti sono bloccate dalla policy privacy".into(),
+                                        ));
+                                    }
+                                    ImagePolicy::Allow => {
+                                        *sent_images += 1;
+                                    }
                                 }
-                                ImagePolicy::Block => {
-                                    return Err(Error::Denied(
-                                        "le immagini verso endpoint remoti sono bloccate dalla policy privacy".into(),
-                                    ));
-                                }
-                                ImagePolicy::Allow => {
-                                    *sent_images += 1;
-                                }
-                            },
+                            }
                         }
                     }
                 }
@@ -962,6 +998,12 @@ impl PrivacyMaskingBackend {
             sink(event);
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum ResolvedImagePolicy<'a> {
+    Uniform(ImagePolicy),
+    PerImage(&'a HashMap<String, bool>),
 }
 
 struct UnmaskStreamState {
@@ -1073,28 +1115,29 @@ impl ChatBackend for PrivacyMaskingBackend {
         if self.config.mode == PrivacyMode::Off {
             return self.inner.chat(req, cancel).await;
         }
-        let image_count = Self::count_images(&req);
-        let effective_image_policy = if self.config.image_policy == ImagePolicy::Ask && image_count > 0 {
+        let (image_count, image_fingerprints) = Self::collect_image_fingerprints(&req);
+        let per_image_decisions = if self.config.image_policy == ImagePolicy::Ask && image_count > 0 {
             match &self.hooks.image_consent {
-                Some(handler) => {
-                    let allowed = handler(ImageConsentRequest {
+                Some(handler) => Some(
+                    handler(ImageConsentRequest {
                         runtime_id: self.runtime_id.clone().unwrap_or_else(|| "remote".into()),
                         model: req.model.clone(),
                         image_count,
+                        image_fingerprints,
                     })
-                    .await?;
-                    if allowed {
-                        ImagePolicy::Allow
-                    } else {
-                        ImagePolicy::Strip
-                    }
-                }
-                None => ImagePolicy::Strip,
+                    .await?,
+                ),
+                None => None,
             }
         } else {
-            self.config.image_policy
+            None
         };
-        let (masked_req, vault, event) = self.mask_request(req, effective_image_policy)?;
+        let resolved_image_policy = match &per_image_decisions {
+            Some(decisions) => ResolvedImagePolicy::PerImage(decisions),
+            None if self.config.image_policy == ImagePolicy::Ask => ResolvedImagePolicy::Uniform(ImagePolicy::Strip),
+            None => ResolvedImagePolicy::Uniform(self.config.image_policy),
+        };
+        let (masked_req, vault, event) = self.mask_request(req, resolved_image_policy)?;
         self.emit_event(event);
         let stream = self.inner.chat(masked_req, cancel).await?;
         Ok(wrap_delta_stream(stream, vault))
@@ -1467,8 +1510,9 @@ mod tests {
             .with_image_consent(Arc::new(move |req| {
                 assert_eq!(req.runtime_id, "remote-openai");
                 assert_eq!(req.image_count, 1);
+                assert_eq!(req.image_fingerprints, vec![image_fingerprint("data:image/png;base64,AAAA")]);
                 let allow = allow_handler.load(std::sync::atomic::Ordering::SeqCst);
-                Box::pin(async move { Ok(allow) })
+                Box::pin(async move { Ok(req.image_fingerprints.into_iter().map(|fp| (fp, allow)).collect()) })
             }));
 
         let req = ChatRequest {
@@ -1509,5 +1553,94 @@ mod tests {
         assert!(!serialized.contains("alice@example.com"));
         assert!(!serialized.contains("bob@example.org"));
         assert!(!serialized.contains("data:image/png"));
+    }
+
+    #[test]
+    fn image_fingerprint_is_deterministic_and_sensitive_to_content_and_length() {
+        let a1 = image_fingerprint("data:image/png;base64,AAAA");
+        let a2 = image_fingerprint("data:image/png;base64,AAAA");
+        let b = image_fingerprint("data:image/png;base64,BBBB");
+        let longer = image_fingerprint("data:image/png;base64,AAAAA");
+        assert_eq!(a1, a2);
+        assert_ne!(a1, b);
+        assert_ne!(a1, longer);
+        assert!(a1.ends_with(&format!(":{}", "data:image/png;base64,AAAA".len())));
+    }
+
+    #[tokio::test]
+    async fn per_image_consent_applies_allow_and_strip_decisions_individually() {
+        struct CapturingBackend(Arc<Mutex<Vec<ChatRequest>>>);
+        #[async_trait]
+        impl ChatBackend for CapturingBackend {
+            async fn list_models(&self) -> Result<Vec<String>> {
+                Ok(vec!["gpt-4o".into()])
+            }
+            async fn chat(&self, req: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+                self.0.lock().unwrap().push(req);
+                Ok(futures::stream::iter(vec![
+                    Ok(ChatDelta::Text("ok".into())),
+                    Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
+                ])
+                .boxed())
+            }
+        }
+
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<PrivacyEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = events.clone();
+
+        let img_a = "data:image/png;base64,AAAA";
+        let img_b = "data:image/png;base64,BBBB";
+        let fp_a = image_fingerprint(img_a);
+        let fp_b = image_fingerprint(img_b);
+        let fp_a_handler = fp_a.clone();
+        let fp_b_handler = fp_b.clone();
+
+        let cfg = PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Ask, embed_policy: EmbedPolicy::Mask };
+        let backend = PrivacyMaskingBackend::new(Arc::new(CapturingBackend(captured.clone())), cfg, None)
+            .with_runtime_id("remote-openai")
+            .with_event_sink(Arc::new(move |ev| events_sink.lock().unwrap().push(ev)))
+            .with_image_consent(Arc::new(move |req| {
+                assert_eq!(req.image_count, 3);
+                assert_eq!(req.image_fingerprints, vec![fp_a_handler.clone(), fp_b_handler.clone()]);
+                let mut decisions = HashMap::new();
+                decisions.insert(fp_a_handler.clone(), true);
+                decisions.insert(fp_b_handler.clone(), false);
+                Box::pin(async move { Ok(decisions) })
+            }));
+
+        let req = ChatRequest {
+            model: "gpt-4o".into(),
+            messages: vec![
+                Msg {
+                    role: "user".into(),
+                    content: Some(MsgContent::Parts(vec![
+                        ContentPart::ImageUrl { image_url: ImageUrl { url: img_a.into() } },
+                        ContentPart::ImageUrl { image_url: ImageUrl { url: img_b.into() } },
+                    ])),
+                    ..Default::default()
+                },
+                Msg {
+                    role: "user".into(),
+                    content: Some(MsgContent::Parts(vec![ContentPart::ImageUrl { image_url: ImageUrl { url: img_a.into() } }])),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut stream = backend.chat(req, CancellationToken::new()).await.unwrap();
+        while stream.next().await.is_some() {}
+
+        let sent = captured.lock().unwrap().pop().expect("captured request");
+        let serialized = serde_json::to_string(&sent).unwrap();
+        assert!(serialized.contains(img_a), "allowed image A should be preserved");
+        assert!(!serialized.contains(img_b), "denied image B should be stripped");
+        assert!(serialized.contains(IMAGE_STRIPPED_NOTICE));
+
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].sent_images, 2);
+        assert_eq!(recorded[0].stripped_images, 1);
     }
 }
