@@ -106,7 +106,8 @@ describe("chat, simple interface", () => {
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
     expect(within(drawer).getByRole("button", { name: "Controlla adesso" })).toBeInTheDocument();
-    expect(within(drawer).getByText(/Proattivo: Propone/)).toBeInTheDocument();
+    expect(within(drawer).getByRole("status", { name: "Sicurezza in background" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("region", { name: "Routine programmate" })).toBeInTheDocument();
     expect(within(drawer).getByText("Il riepilogo di oggi")).toBeInTheDocument();
     expect(within(drawer).getByText("Riordinare le fatture in Scaricati")).toBeInTheDocument();
 
