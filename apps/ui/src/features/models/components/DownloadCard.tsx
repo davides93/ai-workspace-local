@@ -72,7 +72,7 @@ export function DownloadCard({ job: d, providerLabel, plan, onSetToken }: {
           </Button>
         )}
         {plan?.kind === "url" && (
-          <Button size="sm" variant="primary" icon="refresh" title={tr("models.riapre_il_modulo_con_l")} onClick={() => navigate(`/models/discover?provider=url&url=${encodeURIComponent(plan.url)}`)}>
+          <Button size="sm" variant="primary" icon="refresh" title={tr("models.riapre_il_modulo_con_l")} onClick={() => navigate(`/models/explore?source=providers&provider=url&url=${encodeURIComponent(plan.url)}`)}>
             {t("models.riprova_dal_modulo")}</Button>
         )}
         {d.status === "done" && <Button size="sm" icon="cube" onClick={() => navigate("/models")}>{t("models.vedi_tra_gli_installati")}</Button>}

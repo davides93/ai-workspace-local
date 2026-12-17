@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as platform from "../../shared/lib/platform";
 import { renderApp } from "../../test-utils/render";
 
 // The Models section in Developer mode (the simple interface has no such page: any address leads to the chat).
@@ -7,10 +8,10 @@ const tab = (name: RegExp | string) => screen.getByRole("tab", { name });
 const search = () => document.getElementById("inst-q") as HTMLInputElement;
 
 describe("Models view", () => {
-  it("opens on the models that can run here, with the tabs of the section and one card per model", async () => {
+  it("opens on the models that can run here, with four peer tabs and one card per model", async () => {
     await renderApp({ route: "/models", mode: "developer" });
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["Galleria", "Disponibili qui", "Profili", "Scopri", "Download", "Catalogo"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["Disponibili qui", "Esplora", "Download", "Profili"]);
     expect(tab(/^Disponibili qui/)).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Modelli installati" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Qwen3.5 35B-A3B Instruct", level: 3 })).toBeInTheDocument();
@@ -34,21 +35,61 @@ describe("Models view", () => {
 
   it("a tab changes the address and the content; the tabs move with the arrow keys", async () => {
     const { user } = await renderApp({ route: "/models", mode: "developer" });
-    await user.click(tab("Catalogo"));
-    await waitFor(() => expect(location.hash).toBe("#/models/catalog"));
+    await user.click(tab("Esplora"));
+    await waitFor(() => expect(location.hash).toBe("#/models/explore"));
     expect(await screen.findByRole("heading", { name: "Catalogo consigliato" })).toBeInTheDocument();
-    expect(tab("Catalogo")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Esplora")).toHaveAttribute("aria-selected", "true");
     expect(tab(/^Disponibili qui/)).toHaveAttribute("aria-selected", "false");
-    tab("Catalogo").focus();
-    await user.keyboard("{ArrowLeft}");
+    tab("Esplora").focus();
+    await user.keyboard("{ArrowRight}");
     await waitFor(() => expect(location.hash).toBe("#/models/downloads"));
     expect(tab("Download")).toHaveAttribute("aria-selected", "true");
   });
 
-  it("an address with a tab opens that tab", async () => {
-    await renderApp({ route: "/models/catalog", mode: "developer" });
-    expect(tab("Catalogo")).toHaveAttribute("aria-selected", "true");
+  it("Explore switches between curated picks, device picks, online providers, and direct URL pull", async () => {
+    const { user } = await renderApp({ route: "/models/explore", mode: "developer" });
+    expect(tab("Esplora")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Catalogo consigliato" })).toBeInTheDocument();
+
+    // Switch to device-ready picks inside Curated
+    await user.click(screen.getByRole("button", { name: "Per questo dispositivo" }));
+    await waitFor(() => expect(location.hash).toBe("#/models/explore?preset=device"));
+    expect(screen.getByRole("heading", { name: "Galleria dei modelli" })).toBeInTheDocument();
+
+    // Switch to Online providers
+    await user.click(screen.getByRole("button", { name: "Provider online" }));
+    await waitFor(() => expect(location.hash).toBe("#/models/explore?source=providers"));
+    expect(await screen.findByRole("heading", { name: "Scopri nuovi modelli" })).toBeInTheDocument();
+  });
+
+  it("redirects legacy discovery routes to Explore with matching source and preserved query params", async () => {
+    const first = await renderApp({ route: "/models/discover?provider=url&url=https%3A%2F%2Fexample.org%2Fmodel.gguf", mode: "developer" });
+    await waitFor(() => expect(location.hash).toBe("#/models/explore?source=providers&provider=url&url=https%3A%2F%2Fexample.org%2Fmodel.gguf"));
+    expect(tab("Esplora")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByDisplayValue("https://example.org/model.gguf")).toBeInTheDocument();
+    first.unmount();
+
+    const second = await renderApp({ route: "/models/gallery", mode: "developer" });
+    await waitFor(() => expect(location.hash).toBe("#/models/explore?preset=device"));
+    expect(screen.getByRole("heading", { name: "Galleria dei modelli" })).toBeInTheDocument();
+    second.unmount();
+
+    const third = await renderApp({ route: "/models/catalog?compat=1", mode: "developer" });
+    await waitFor(() => expect(location.hash).toBe("#/models/explore?compat=1"));
+    expect(screen.getByRole("heading", { name: "Catalogo consigliato" })).toBeInTheDocument();
+    third.unmount();
+  });
+
+  it("defaults Apple phones and tablets to Explore with device picks active", async () => {
+    const spy = vi.spyOn(platform, "isApplePhoneOrTablet").mockReturnValue(true);
+    try {
+      await renderApp({ route: "/models", mode: "developer" });
+      expect(tab("Esplora")).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByRole("heading", { name: "Galleria dei modelli" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Per questo dispositivo" })).toHaveAttribute("aria-pressed", "true");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("deleting asks first, spells out what goes, can be cancelled, and then takes the model off the list", async () => {
@@ -68,8 +109,8 @@ describe("Models view", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("a download from the catalog shows up as a meter in the Download tab", async () => {
-    const { user } = await renderApp({ route: "/models/catalog", mode: "developer" });
+  it("a download from Explore shows up as a meter in the Download tab", async () => {
+    const { user } = await renderApp({ route: "/models/explore", mode: "developer" });
     await user.click(screen.getByRole("button", { name: "Scarica 256 MB" }));
     await user.click(tab(/^Download/));
     const meter = await screen.findByRole("meter", { name: /^Avanzamento di / }, { timeout: 10_000 });

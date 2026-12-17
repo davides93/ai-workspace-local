@@ -45,8 +45,8 @@ describe("App shell: simple interface", () => {
 
 describe("App shell: Developer interface", () => {
   it("opens the route that was asked, with its title in the tab and in the page", async () => {
-    await renderApp({ route: "/models/catalog", mode: "developer" });
-    expect(location.hash).toBe("#/models/catalog");
+    await renderApp({ route: "/models/explore", mode: "developer" });
+    expect(location.hash).toBe("#/models/explore");
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(document.title).toBe("Modelli · AI Workspace");
     expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" })).toHaveAttribute("aria-current", "page");

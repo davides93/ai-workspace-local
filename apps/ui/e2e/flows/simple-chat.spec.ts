@@ -341,7 +341,7 @@ test.describe("a secret typed in the message box", () => {
 
 test.describe("downloads", () => {
   test("a download going on shows in a strip above the message box, with its progress, and the strip goes away when it is done", async ({ page }) => {
-    await openApp(page, "/models/catalog", { mode: "developer" });
+    await openApp(page, "/models/explore", { mode: "developer" });
     await startDownloadThenGoSimple(page);
     const strip = page.getByRole("region", { name: "Download in corso" });
     await expect(strip).toBeVisible();
