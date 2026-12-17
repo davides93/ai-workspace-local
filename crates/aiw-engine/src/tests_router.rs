@@ -2110,3 +2110,288 @@ async fn auto_vision_image_triggers_consent_under_ask_and_privacy_notice_under_s
     assert_eq!(priv3[0]["stripped_images"], 1);
     assert_eq!(priv3[0]["sent_images"], 0);
 }
+
+#[tokio::test]
+async fn cloud_image_consent_cached_by_digest_across_tool_steps_and_followup_turns() {
+    use aiw_core::api::AttachmentUpload;
+    use aiw_runtimes::privacy::IMAGE_STRIPPED_NOTICE;
+    use aiw_runtimes::{ContentPart, MsgContent};
+    use base64::Engine as _;
+    use futures::StreamExt as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Two distinct valid 1x1 PNG payloads (red vs green pixel).
+    const PNG_A: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63,
+        0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+    const PNG_B: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63,
+        0x60, 0xF8, 0xCF, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+
+    struct MultiStepCloudBackend {
+        calls: AtomicUsize,
+        requests: Arc<Mutex<Vec<aiw_runtimes::ChatRequest>>>,
+    }
+    #[async_trait::async_trait]
+    impl ChatBackend for MultiStepCloudBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["gpt-4o-vision".into()])
+        }
+        async fn chat(&self, req: aiw_runtimes::ChatRequest, _: CancellationToken) -> Result<aiw_runtimes::DeltaStream> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            self.requests.lock().unwrap().push(req);
+            // Call 0 triggers a read-only tool step so AgentRunner executes a second LLM call with the same messages.
+            if n == 0 {
+                Ok(futures::stream::iter(vec![
+                    Ok(aiw_runtimes::ChatDelta::ToolCall {
+                        index: 0,
+                        id: Some("call_1".into()),
+                        name: Some("list_dir".into()),
+                        arguments: r#"{"path":"."}"#.into(),
+                    }),
+                    Ok(aiw_runtimes::ChatDelta::Done { finish_reason: Some("tool_calls".into()) }),
+                ])
+                .boxed())
+            } else {
+                Ok(futures::stream::iter(vec![
+                    Ok(aiw_runtimes::ChatDelta::Text(format!("risposta {n}"))),
+                    Ok(aiw_runtimes::ChatDelta::Done { finish_reason: Some("stop".into()) }),
+                ])
+                .boxed())
+            }
+        }
+    }
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(MultiStepCloudBackend { calls: AtomicUsize::new(0), requests: captured.clone() }));
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({"default_model": "gpt-4o-mini", "vision_model": "gpt-4o-vision"})).unwrap(),
+    )
+    .unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-cache".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+
+    let upload_a = || AttachmentUpload {
+        name: "a.png".into(),
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(PNG_A),
+    };
+    let upload_b = || AttachmentUpload {
+        name: "b.png".into(),
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(PNG_B),
+    };
+    let count_images_in = |req: &aiw_runtimes::ChatRequest| -> usize {
+        req.messages
+            .iter()
+            .filter_map(|m| match &m.content {
+                Some(MsgContent::Parts(parts)) => Some(parts.iter().filter(|p| matches!(p, ContentPart::ImageUrl { .. })).count()),
+                _ => None,
+            })
+            .sum()
+    };
+    let consent_events = |run_id: &str| -> usize {
+        e.run_events(run_id)
+            .iter()
+            .filter(|ev| matches!(&ev.event.event, AgEvent::Custom { name, value } if name == "aiw.approval_request" && value["tool"] == "cloud_image_consent"))
+            .count()
+    };
+    let privacy_events = |run_id: &str| -> Vec<serde_json::Value> {
+        e.run_events(run_id)
+            .iter()
+            .filter_map(|ev| match &ev.event.event {
+                AgEvent::Custom { name, value } if name == PRIVACY_EVENT => Some(value.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Turn 1: attach PNG_A, triggers 2 LLM steps (tool call + final reply).
+    // Expect exactly ONE cloud_image_consent prompt; allowing it sends PNG_A on both steps.
+    let s = e.create_session("vision-cache", None).unwrap();
+    let run1 = e.start_run_attach(&s.id, "Analizza A".into(), None, None, vec![upload_a()]).await.unwrap();
+    let req1 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run1) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cloud_image_consent approval for image A");
+    assert_eq!(req1.tool, "cloud_image_consent");
+    assert_eq!(req1.args["image_count"], 1);
+    e.respond_approval(&req1.id, true, false).unwrap();
+    wait_finished(&e, &run1).await;
+
+    assert_eq!(consent_events(&run1), 1, "tool step must reuse cached allow decision for image A");
+    let reqs_after_t1 = captured.lock().unwrap().len();
+    assert_eq!(reqs_after_t1, 2, "turn 1 should execute 2 LLM calls (tool step + final reply)");
+    assert_eq!(count_images_in(&captured.lock().unwrap()[0]), 1);
+    assert_eq!(count_images_in(&captured.lock().unwrap()[1]), 1);
+    let priv1 = privacy_events(&run1);
+    assert_eq!(priv1.len(), 2);
+    assert_eq!(priv1[0]["sent_images"], 1);
+    assert_eq!(priv1[1]["sent_images"], 1);
+
+    // Turn 2: text-only follow-up in the same session. History reloads PNG_A, zero consent prompts.
+    let run2 = e.start_run(&s.id, "Continua su A".into()).await.unwrap();
+    wait_finished(&e, &run2).await;
+    assert_eq!(consent_events(&run2), 0, "follow-up turn must not re-prompt for already allowed image A");
+    let priv2 = privacy_events(&run2);
+    assert_eq!(priv2.len(), 1);
+    assert_eq!(priv2[0]["sent_images"], 1);
+    assert_eq!(priv2[0]["stripped_images"], 0);
+
+    // Turn 3: attach NEW image PNG_B. History has PNG_A + new message has PNG_B.
+    // Prompt must ask only for the 1 undecided image (PNG_B). User denies -> A sent, B stripped.
+    let run3 = e.start_run_attach(&s.id, "Ora guarda B".into(), None, None, vec![upload_b()]).await.unwrap();
+    let req3 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run3) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cloud_image_consent approval for new image B");
+    assert_eq!(req3.tool, "cloud_image_consent");
+    assert_eq!(req3.args["image_count"], 1, "must prompt only for the 1 new undecided image");
+    e.respond_approval(&req3.id, false, false).unwrap();
+    wait_finished(&e, &run3).await;
+
+    assert_eq!(consent_events(&run3), 1);
+    let sent3 = captured.lock().unwrap().last().cloned().expect("turn 3 request");
+    assert_eq!(count_images_in(&sent3), 1, "image A stays allowed while image B is stripped");
+    assert!(serde_json::to_string(&sent3).unwrap().contains(IMAGE_STRIPPED_NOTICE));
+    let priv3 = privacy_events(&run3);
+    assert_eq!(priv3.len(), 1);
+    assert_eq!(priv3[0]["sent_images"], 1);
+    assert_eq!(priv3[0]["stripped_images"], 1);
+
+    // Turn 4: text-only follow-up reloads both PNG_A and PNG_B -> zero prompts, A sent, B still stripped.
+    let run4 = e.start_run(&s.id, "Riassumi tutto".into()).await.unwrap();
+    wait_finished(&e, &run4).await;
+    assert_eq!(consent_events(&run4), 0, "follow-up turn must reuse both allow (A) and strip (B) decisions");
+    let priv4 = privacy_events(&run4);
+    assert_eq!(priv4.len(), 1);
+    assert_eq!(priv4[0]["sent_images"], 1);
+    assert_eq!(priv4[0]["stripped_images"], 1);
+}
+
+#[tokio::test]
+async fn cloud_image_consent_cache_respects_deny_approvals_timeout_runtime_and_bound() {
+    use aiw_runtimes::{image_fingerprint, ImageConsentRequest};
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let s = e.create_session("operator", None).unwrap();
+    let fp = image_fingerprint("data:image/png;base64,TESTIMAGE");
+
+    // 1. deny_approvals = true strips (empty map) and does NOT cache the decision.
+    let bg_hooks = e.privacy_hooks("run_bg", Some(s.id.clone()), true, None);
+    let bg_handler = bg_hooks.image_consent.expect("image_consent handler");
+    let bg_res = bg_handler(ImageConsentRequest {
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        image_count: 1,
+        image_fingerprints: vec![fp.clone()],
+    })
+    .await
+    .unwrap();
+    assert!(bg_res.is_empty());
+    assert!(
+        e.session_image_consent(&s.id).lock().unwrap().get("remote-openai", &fp).is_none(),
+        "deny_approvals must not populate the session consent cache"
+    );
+
+    // 2. Approval timeout strips for this call and does NOT cache the decision.
+    let timeout_hooks = e.privacy_hooks("run_to", Some(s.id.clone()), false, Some(Duration::from_millis(30)));
+    let timeout_handler = timeout_hooks.image_consent.expect("image_consent handler");
+    let to_res = timeout_handler(ImageConsentRequest {
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        image_count: 1,
+        image_fingerprints: vec![fp.clone()],
+    })
+    .await
+    .unwrap();
+    assert_eq!(to_res.get(&fp), Some(&false));
+    assert!(
+        e.session_image_consent(&s.id).lock().unwrap().get("remote-openai", &fp).is_none(),
+        "ApprovalOutcome::TimedOut must not cache a permanent strip decision"
+    );
+
+    // 3. Interactive allow on remote-openai caches for remote-openai, NOT for remote-anthropic.
+    let int_hooks = e.privacy_hooks("run_ok", Some(s.id.clone()), false, Some(Duration::from_secs(5)));
+    let int_handler = int_hooks.image_consent.expect("image_consent handler");
+    let e_resp = e.clone();
+    let resp_task = tokio::spawn(async move {
+        let req = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(a) = e_resp.approvals().into_iter().find(|a| a.run_id == "run_ok") {
+                    break a;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("interactive consent prompt after timeout");
+        e_resp.respond_approval(&req.id, true, false).unwrap();
+    });
+    let ok_res = int_handler(ImageConsentRequest {
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        image_count: 1,
+        image_fingerprints: vec![fp.clone()],
+    })
+    .await
+    .unwrap();
+    resp_task.await.unwrap();
+    assert_eq!(ok_res.get(&fp), Some(&true));
+
+    // Same runtime_id -> instant cached allow (no approval created).
+    let cached_res = int_handler(ImageConsentRequest {
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4o".into(),
+        image_count: 1,
+        image_fingerprints: vec![fp.clone()],
+    })
+    .await
+    .unwrap();
+    assert_eq!(cached_res.get(&fp), Some(&true));
+
+    // Different runtime_id -> must NOT reuse remote-openai consent; prompts again (here times out -> false).
+    let other_rt_hooks = e.privacy_hooks("run_other_rt", Some(s.id.clone()), false, Some(Duration::from_millis(30)));
+    let other_rt_handler = other_rt_hooks.image_consent.expect("image_consent handler");
+    let other_res = other_rt_handler(ImageConsentRequest {
+        runtime_id: "remote-anthropic".into(),
+        model: "claude-sonnet".into(),
+        image_count: 1,
+        image_fingerprints: vec![fp.clone()],
+    })
+    .await
+    .unwrap();
+    assert_eq!(other_res.get(&fp), Some(&false), "consent for remote-openai must not apply to remote-anthropic");
+
+    // 4. Cache is bounded to MAX_SESSION_IMAGE_CONSENT entries per session.
+    let mut bounded = crate::SessionImageConsentCache::default();
+    for i in 0..(crate::MAX_SESSION_IMAGE_CONSENT + 10) {
+        bounded.insert("remote-openai".into(), format!("fp_{i}"), true);
+    }
+    assert_eq!(bounded.len(), crate::MAX_SESSION_IMAGE_CONSENT);
+    assert!(bounded.get("remote-openai", "fp_0").is_none(), "oldest entry should be evicted");
+    assert_eq!(bounded.get("remote-openai", &format!("fp_{}", crate::MAX_SESSION_IMAGE_CONSENT + 9)), Some(true));
+}
