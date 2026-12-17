@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import type { ChannelCreate, ChannelPatch, ContextCreate, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, MailAccount } from "../../shared/api/types";
 
-/** The channels with their live status, asked again every few seconds while the page is open. */
-export function useChannels() {
+/** The channels with their live status, asked again every few seconds while the page is open (when push events are offline). */
+export function useChannels(enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: qk.channels.list(), queryFn: () => api.channels(), refetchInterval: 5000 });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({ queryKey: qk.channels.list(), queryFn: () => api.channels(), enabled, refetchInterval: live ? false : 5000 });
 }
 
 export function useCreateChannel() {
@@ -86,10 +88,11 @@ export function useDeleteContext() {
 
 // ---- email drafts
 
-/** Every draft; the list is asked again every few seconds (the assistant may have written one). */
+/** Every draft; the list is asked again every few seconds when push events are offline. */
 export function useEmailDrafts() {
   const api = useApi();
-  return useQuery({ queryKey: qk.emailDrafts.list(), queryFn: () => api.emailDrafts(), refetchInterval: 5000 });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({ queryKey: qk.emailDrafts.list(), queryFn: () => api.emailDrafts(), refetchInterval: live ? false : 5000 });
 }
 
 function useDraftMutation<V, R>(fn: (v: V) => Promise<R>) {

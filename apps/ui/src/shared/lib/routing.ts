@@ -26,13 +26,20 @@ export function isRoutingModeBlocked(mode: RoutingMode, ceiling: RoutingMode | n
   return ceiling !== null && routingRank(mode) > routingRank(ceiling);
 }
 
+/** Whether global privacy settings block cloud models (`privacy.allow_cloud_models === false`). */
+export function isCloudModelsBlocked(config: ConfigView | undefined): boolean {
+  return config?.effective["privacy.allow_cloud_models"] === false;
+}
+
 /**
  * Ceiling for the per-chat routing control. A chat can only tighten the effective mode.
  * A workspace value looser than that effective mode does not raise the ceiling: the raw
  * workspace key is not a permission to go wider than what the engine will actually allow.
+ * When `privacy.allow_cloud_models === false`, cloud escalation is blocked (`local_only`).
  * `null` means every mode is allowed (`hybrid_auto`).
  */
 export function chatRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
+  if (isCloudModelsBlocked(config)) return "local_only";
   const effective = parseRoutingMode(config?.effective["routing.mode"]);
   const ws = workspaceRoutingCeiling(config);
   const cap = ws !== null && routingRank(ws) < routingRank(effective) ? ws : effective;
@@ -40,8 +47,9 @@ export function chatRoutingCeiling(config: ConfigView | undefined): RoutingMode 
 }
 
 /** Effective routing mode for a conversation. A per-chat override can only tighten the effective
- * mode (global, then workspace): it never loosens `local_only`. */
+ * mode (global, then workspace): it never loosens `local_only` or `privacy.allow_cloud_models === false`. */
 export function effectiveRoutingMode(config: ConfigView | undefined, sessionOverride?: RoutingMode): RoutingMode {
+  if (isCloudModelsBlocked(config)) return "local_only";
   const base = parseRoutingMode(config?.effective["routing.mode"]);
   const chosen = sessionOverride ?? base;
   return routingRank(chosen) > routingRank(base) ? base : chosen;

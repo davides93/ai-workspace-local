@@ -14,7 +14,7 @@ import type {
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
-  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
+  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -27,7 +27,7 @@ import * as chan from "./channels";
 import * as ctxs from "./contexts";
 import * as drafts from "./drafts";
 import { proactiveState, PROPOSAL_KINDS, PROPOSAL_STATUSES, proposals } from "./proposals";
-import { TaskStore } from "./tasks";
+import { TaskStore, taskScenario } from "./tasks";
 import { teacherTurn } from "./teacher";
 import { DEMO_SCORES, demoPrompts, optimizations, variant } from "./optimizations";
 import { compareReports, evalReports, evalSuites, refreshSummary, suiteProblem } from "./evals";
@@ -201,6 +201,10 @@ export class MockTransport implements Transport {
     this.ask.cancelRun();
     this.browser.endHandover();
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
+    this.emitWorkspaceEvent("approvals");
+    this.emitWorkspaceEvent("tasks");
+    this.emitWorkspaceEvent("proposals");
+    this.emitWorkspaceEvent("system");
   }
 
   async runtimes() { return structuredClone(runtimes); }
@@ -795,11 +799,13 @@ export class MockTransport implements Transport {
     const problem = lessonProblem(title, content);
     if (problem) throw new ApiError(400, problem);
     Object.assign(l, { title, content, status: "approved", decided_at: now() });
+    this.emitWorkspaceEvent("lessons");
     return structuredClone(l);
   }
   async rejectLesson(id: string) {
     const l = this.pendingLesson(id);
     Object.assign(l, { status: "rejected", decided_at: now() });
+    this.emitWorkspaceEvent("lessons");
     return structuredClone(l);
   }
   async reflectSession(sessionId: string) {
@@ -808,6 +814,7 @@ export class MockTransport implements Transport {
     await sleep(600);
     const l = demoLesson(s, nid("les"));
     lessons.unshift(l);
+    this.emitWorkspaceEvent("lessons");
     return structuredClone(l);
   }
 
@@ -827,11 +834,11 @@ export class MockTransport implements Transport {
     }
   }
   async channels() { return chan.listChannels(); }
-  async createChannel(body: ChannelCreate) { return chan.createChannel(body); }
-  async updateChannel(id: string, patch: ChannelPatch) { return chan.updateChannel(id, patch); }
-  async deleteChannel(id: string) { chan.deleteChannel(id); }
-  async testChannel(id: string) { return chan.testChannel(id); }
-  async pairChannel(id: string) { return chan.pairChannel(id); }
+  async createChannel(body: ChannelCreate) { const r = chan.createChannel(body); this.emitWorkspaceEvent("channels"); return r; }
+  async updateChannel(id: string, patch: ChannelPatch) { const r = chan.updateChannel(id, patch); this.emitWorkspaceEvent("channels"); return r; }
+  async deleteChannel(id: string) { chan.deleteChannel(id); this.emitWorkspaceEvent("channels"); }
+  async testChannel(id: string) { const r = chan.testChannel(id); this.emitWorkspaceEvent("channels"); return r; }
+  async pairChannel(id: string) { const r = chan.pairChannel(id); this.emitWorkspaceEvent("channels"); return r; }
   async channelStatus(id: string) { return chan.channelStatus(id); }
   async contexts() { return ctxs.listContexts(); }
   async createContext(body: ContextCreate) { return ctxs.createContext(body); }
@@ -930,12 +937,14 @@ export class MockTransport implements Transport {
     const session = await this.createSession({ agent_id: p.agent_id, title: p.title });
     const { run_id } = await this.startRun(session.id, text);
     Object.assign(p, { status: "approved", decided_at: now(), run_id, session_id: session.id });
+    this.emitWorkspaceEvent("proposals");
     return structuredClone(p);
   }
   async dismissProposal(id: string) {
     const p = this.proposal(id);
     if (p.status !== "open") throw new ApiError(409, `la proposta «${p.title}» non è più in attesa (${p.status})`);
     Object.assign(p, { status: "dismissed", decided_at: now() });
+    this.emitWorkspaceEvent("proposals");
     return structuredClone(p);
   }
   async proactiveStatus(): Promise<ProactiveStatus> {
@@ -960,6 +969,7 @@ export class MockTransport implements Transport {
       ? { wake: "manual", outcome: "skipped", reason: "L'assistente proattivo è spento: lo accendi dalle impostazioni.", proposals: [], model_called: false, at: now() }
       : { wake: "manual", outcome: "nothing", reason: "Niente di nuovo da guardare.", proposals: [], model_called: false, at: now() };
     proactiveState.lastTick = r;
+    this.emitWorkspaceEvent("proposals");
     return r;
   }
 
@@ -967,7 +977,9 @@ export class MockTransport implements Transport {
   private taskStoreInstance?: TaskStore;
   /** Made on first use, so that a scenario (`?scenario=first-run`) applied before the first request is the one it starts from. */
   private get taskStore(): TaskStore {
-    return (this.taskStoreInstance ??= new TaskStore());
+    return (this.taskStoreInstance ??= new TaskStore(!taskScenario.empty, (topics) => {
+      for (const topic of topics) this.emitWorkspaceEvent(topic);
+    }));
   }
   async tasks(query: TaskQuery = {}): Promise<BackgroundTask[]> { return this.taskStore.list(query); }
   async task(id: string) { return this.taskStore.get(id); }
@@ -976,12 +988,32 @@ export class MockTransport implements Transport {
     const { title } = TaskStore.check(body);
     if (!agents.some((a) => a.id === agentId)) throw new ApiError(404, `agente ${agentId} non trovato`);
     const session = await this.createSession({ agent_id: agentId, title });
-    return this.taskStore.create({ ...body, agent_id: agentId, title }, session.id);
+    const created = this.taskStore.create({ ...body, agent_id: agentId, title }, session.id);
+    this.emitWorkspaceEvent("tasks");
+    return created;
   }
-  async pauseTask(id: string) { return this.taskStore.pause(id); }
-  async resumeTask(id: string, body: TaskResume = {}) { return this.taskStore.resume(id, body); }
-  async sendTaskInstruction(id: string, text: string, source: "user" | "voice" = "user") { return this.taskStore.instruct(id, text, source); }
-  async cancelTask(id: string) { return this.taskStore.cancel(id); }
+  async pauseTask(id: string) {
+    const t = this.taskStore.pause(id);
+    this.emitWorkspaceEvent("tasks");
+    this.emitWorkspaceEvent("approvals");
+    return t;
+  }
+  async resumeTask(id: string, body: TaskResume = {}) {
+    const t = this.taskStore.resume(id, body);
+    this.emitWorkspaceEvent("tasks");
+    return t;
+  }
+  async sendTaskInstruction(id: string, text: string, source: "user" | "voice" = "user") {
+    const t = this.taskStore.instruct(id, text, source);
+    this.emitWorkspaceEvent("tasks");
+    return t;
+  }
+  async cancelTask(id: string) {
+    const t = this.taskStore.cancel(id);
+    this.emitWorkspaceEvent("tasks");
+    this.emitWorkspaceEvent("approvals");
+    return t;
+  }
 
   /** The demo answers as the engine does: off = skipped with the reason, else a quiet check; no model needed. */
   async proactiveBackgroundTick(req: BackgroundRequest = {}): Promise<BackgroundSummary> {
@@ -1060,15 +1092,18 @@ export class MockTransport implements Transport {
       notes: "- Installazione automatica dei runtime.\n- Apple Foundation Models su macOS.\n- Aggiornamenti dalle release di GitHub.",
       asset: { name: "AI_Workspace_Local_0.5.0-beta.7_universal.dmg", size: 96_000_000, url: "https://github.com/davides93/ai-workspace-local/releases/download/v0.5.0-beta.3/a.dmg" },
     };
+    this.emitWorkspaceEvent("update");
     return this.updateStatus();
   }
   async downloadUpdate() {
     const u = this.update;
     if (!u.available) throw new ApiError(400, "nessun aggiornamento disponibile: controlla prima");
     u.state = "downloading"; u.received = 0; u.total = u.available.asset?.size ?? 0;
+    this.emitWorkspaceEvent("update");
     const step = () => {
       u.received = Math.min(u.total, u.received + u.total / 5);
       if (u.received >= u.total) { u.state = "ready"; u.file = `~/.aiw/updates/${u.available?.version}/${u.available?.asset?.name}`; } else setTimeout(step, 350);
+      this.emitWorkspaceEvent("update");
     };
     setTimeout(step, 350);
     return this.updateStatus();
@@ -1077,6 +1112,7 @@ export class MockTransport implements Transport {
     const u = this.update;
     if (!u.file) throw new ApiError(400, "nessun installer scaricato e verificato");
     u.message = "Trascina AI Workspace Local nella cartella Applicazioni, poi riapri l'app.";
+    this.emitWorkspaceEvent("update");
     return this.updateStatus();
   }
   async createBackup(includeSecrets: boolean): Promise<BackupFile> {
@@ -1139,17 +1175,20 @@ export class MockTransport implements Transport {
     const asked = this.taskStore.respond(id, decision);
     if (asked) {
       audit.unshift({ id: nid("a"), ts: now(), run_id: asked.run_id, actor: "user", action: "approval", tool: asked.tool, decision: decision === "allow" ? "approved" : "rejected", detail: JSON.stringify(asked.args) });
+      this.emitWorkspaceEvent("approvals");
+      this.emitWorkspaceEvent("tasks");
       return;
     }
     const p = this.pendingApprovals.get(id);
     if (!p) return;
     this.pendingApprovals.delete(id);
     audit.unshift({ id: nid("a"), ts: now(), run_id: p.req.run_id, actor: "user", action: "approval", tool: p.req.tool, decision: decision === "allow" ? "approved" : "rejected", detail: JSON.stringify(p.req.args) });
+    this.emitWorkspaceEvent("approvals");
     p.resolve(decision === "allow");
   }
 
   // Questions of the agent and requests for a secret: the scripted runs of `assistant.ts` wait on them.
-  private readonly ask = new AskStore();
+  private readonly ask = new AskStore((topic) => this.emitWorkspaceEvent(topic));
   /** `device`: this browser is a paired device, which may not provide secrets (403, as the server answers); `?scope=device` in the address of the demo. */
   secretScope: "full" | "device" = "full";
   async questions(): Promise<Question[]> { return this.ask.openQuestions(); }
@@ -1170,7 +1209,7 @@ export class MockTransport implements Transport {
   }
 
   // The controlled browser (`browser.ts`): the engine's rules. `?scope=device` (a paired device) makes every route a 403, which hides it all.
-  private readonly browser = new BrowserDemo();
+  private readonly browser = new BrowserDemo(() => this.emitWorkspaceEvent("browser"));
   private browserOwnerOnly(): void {
     if (this.secretScope === "device") throw new ApiError(403, "questo dispositivo non può usare il browser: serve l'accesso completo");
   }
@@ -1194,7 +1233,13 @@ export class MockTransport implements Transport {
     if (this.view.state === "granted" && Date.now() >= this.view.until) this.view = { state: "none", until: 0 };
     return { state: this.view.state, seconds_left: this.view.state === "granted" ? Math.max(0, Math.round((this.view.until - Date.now()) / 1000)) : this.view.state === "pending" ? 120 : 0 };
   }
-  async browserViewRequest(): Promise<BrowserViewStatus> { if (this.view.state === "none") this.view = { state: "pending", until: 0 }; return this.viewStatus(); }
+  async browserViewRequest(): Promise<BrowserViewStatus> {
+    if (this.view.state === "none") {
+      this.view = { state: "pending", until: 0 };
+      this.emitWorkspaceEvent("browser_view");
+    }
+    return this.viewStatus();
+  }
   async browserViewStatus(): Promise<BrowserViewStatus> { return this.viewStatus(); }
   async browserViewFrame(): Promise<BrowserFrame> {
     if (this.viewStatus().state !== "granted") throw new ApiError(403, "il computer non ha ancora dato il permesso di vedere il browser");
@@ -1209,8 +1254,13 @@ export class MockTransport implements Transport {
     this.browserOwnerOnly();
     if (this.view.state !== "pending" || id !== "vw_demo") throw new ApiError(404, "la richiesta non c'è più");
     this.view = approve ? { state: "granted", until: Date.now() + 10 * 60_000 } : { state: "none", until: 0 };
+    this.emitWorkspaceEvent("browser_view");
   }
-  async browserViewRevoke(): Promise<void> { this.browserOwnerOnly(); this.view = { state: "none", until: 0 }; }
+  async browserViewRevoke(): Promise<void> {
+    this.browserOwnerOnly();
+    this.view = { state: "none", until: 0 };
+    this.emitWorkspaceEvent("browser_view");
+  }
   /** An action of the agent on the browser: it waits while the person has it, and the person's input waits while it runs. */
   private async agentBrowser<T>(fn: () => Promise<T>): Promise<T> {
     await this.browser.gate();
@@ -1222,12 +1272,38 @@ export class MockTransport implements Transport {
     }
   }
 
+  private workspaceListeners = new Set<(e: WorkspaceEvent) => void>();
+  private unsubDrafts?: () => void;
+
   subscribeRun(runId: string, onEvent: (e: AgEvent) => void) {
     (this.runLog.get(runId) ?? []).forEach(onEvent);
     const set = this.runListeners.get(runId) ?? new Set();
     set.add(onEvent);
     this.runListeners.set(runId, set);
     return () => set.delete(onEvent);
+  }
+
+  subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void) {
+    this.workspaceListeners.add(onEvent);
+    if (!this.unsubDrafts) {
+      this.unsubDrafts = drafts.onDraftsChange(() => this.emitWorkspaceEvent("email_drafts"));
+    }
+    onStatus?.(true);
+    return () => {
+      this.workspaceListeners.delete(onEvent);
+      if (this.workspaceListeners.size === 0) {
+        this.unsubDrafts?.();
+        this.unsubDrafts = undefined;
+      }
+      onStatus?.(false);
+    };
+  }
+
+  /** Pushes a synthetic workspace invalidation event to all active subscribers (used in tests and demo flows). */
+  emitWorkspaceEvent(topic: WorkspaceTopic) {
+    if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels")) return;
+    const ev: WorkspaceEvent = { topic, ts: Date.now() };
+    this.workspaceListeners.forEach((fn) => fn(ev));
   }
   async cancelRun(runId: string) {
     this.ask.cancelRun(runId);
@@ -1419,6 +1495,7 @@ export class MockTransport implements Transport {
       const req: ApprovalRequest = { id, run_id: runId, tool: name, args, reason: approval.reason, risk: approval.risk };
       const allowed = await new Promise<boolean>((resolve) => {
         this.pendingApprovals.set(id, { req, resolve });
+        this.emitWorkspaceEvent("approvals");
         this.emit(runId, { type: "CUSTOM", name: "aiw.approval_request", value: req });
       });
       this.emit(runId, { type: "CUSTOM", name: "aiw.approval_resolved", value: { id, allowed } });

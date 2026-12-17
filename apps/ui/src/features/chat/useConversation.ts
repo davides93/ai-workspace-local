@@ -282,8 +282,10 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
     latest.current.attach(rid, sid);
   }, []);
 
+  const effectiveHistory: HistoryState = sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
+
   return {
-    items, runId, running: runId !== null, runState, history, readySessionId, pending, respondingId,
+    items, runId, running: runId !== null, runState, history: effectiveHistory, readySessionId, pending, respondingId,
     openQuestion, openSecret, openPrompt, hasOpenPrompt: openPrompt !== null,
     reload: () => setReloadTick((n) => n + 1),
     send, attachRouted, sendAction, stop, respond,

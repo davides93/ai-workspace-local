@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import type { McpElicitationAnswer } from "../../shared/api/types";
 
 import { t } from "../../shared/i18n";
@@ -16,7 +17,8 @@ export function useMcpPrompts(enabled: boolean) {
 /** Questions that MCP servers asked the person during a run. */
 export function useMcpElicitations() {
   const api = useApi();
-  return useQuery({ queryKey: qk.mcpElicitations(), queryFn: () => api.mcpElicitations(), refetchInterval: ELICITATION_POLL_MS });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({ queryKey: qk.mcpElicitations(), queryFn: () => api.mcpElicitations(), refetchInterval: live ? false : ELICITATION_POLL_MS });
 }
 
 export function useRespondMcpElicitation() {

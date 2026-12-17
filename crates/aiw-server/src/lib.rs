@@ -244,6 +244,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
     let st = AppState { engine, agui: Default::default() };
     let api = Router::new()
         .route("/api/system", get(system))
+        .route("/api/events", get(workspace_events_sse))
         .route("/api/containers", get(containers))
         .route("/api/containers/computers/{agent}", get(agent_computer))
         .route("/api/containers/computers/{agent}/up", post(agent_computer_up))
@@ -1368,6 +1369,31 @@ async fn run_events_sse(
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
+/// Workspace-level topic invalidation stream (`GET /api/events`).
+/// Carries only lightweight topic names and timestamps; owner-only topics (`browser`,
+/// `browser_view`, `channels`) are filtered out when the caller does not hold `FULL` access.
+async fn workspace_events_sse(State(s): State<AppState>, IsOwner(owner): IsOwner) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let rx = s.engine.subscribe_workspace();
+    // Send an immediate comment frame so browsers fire EventSource.onopen without waiting for the first event.
+    let initial = stream::once(async { Ok::<Event, Infallible>(Event::default().comment("connected")) });
+    let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |item| async move {
+        match item {
+            Ok(ev) => {
+                if !owner && ev.topic.is_owner_only() {
+                    return None;
+                }
+                let data = serde_json::to_string(&ev).unwrap_or_default();
+                Some(Ok(Event::default().data(data)))
+            }
+            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
+                let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                Some(Ok(Event::default().data(json!({ "topic": "*", "ts": ts }).to_string())))
+            }
+        }
+    });
+    Sse::new(initial.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
 /// Trajectories as NDJSON, one session per line. Query: `agent`, `since`, `until`, `status`,
 /// `limit`, `rated` (up | down | any), `redact=false` (secrets are masked by default), `exclude_path` (repeatable glob).
 async fn traces_export(State(s): State<AppState>, axum::extract::RawQuery(q): axum::extract::RawQuery) -> Result<Response, ApiError> {
@@ -2297,3 +2323,5 @@ mod tests_tokens;
 mod tests_traces;
 #[cfg(test)]
 mod tests_train;
+#[cfg(test)]
+mod tests_workspace_events;

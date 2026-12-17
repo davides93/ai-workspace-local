@@ -228,6 +228,10 @@ impl Engine {
     pub fn a2a_task(&self, id: &str) -> Result<Option<(Value, Option<String>)>> {
         self.0.store.a2a_get(id)
     }
+    #[doc(hidden)]
+    pub fn a2a_get_count(&self) -> u64 {
+        self.0.store.a2a_get_count()
+    }
     /// Changes a task atomically; `None` when it does not exist (any more).
     pub fn a2a_update_task<R>(&self, id: &str, f: impl FnOnce(&mut Value, &mut Option<String>) -> R) -> Result<Option<R>> {
         self.0.store.a2a_update(id, f)

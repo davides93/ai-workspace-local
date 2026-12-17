@@ -149,12 +149,31 @@ export class TaskStore {
    */
   readonly rules = { quiet_hours: true, battery: true, daily_budget: true, quietNow: false };
   private readonly timers = new Map<string, Timers>();
+  private readonly wakeHandles = new Set<ReturnType<typeof setTimeout>>();
   private readonly script: Map<string, Ask[]>;
 
-  constructor(withDemoData: boolean = !taskScenario.empty) {
+  constructor(
+    withDemoData: boolean = !taskScenario.empty,
+    private readonly onChange?: (topics: readonly ("tasks" | "approvals")[]) => void,
+  ) {
     const s = withDemoData ? seed() : { tasks: [], script: new Map<string, Ask[]>() };
     this.tasks = s.tasks;
     this.script = s.script;
+  }
+
+  private scheduleWake(delayMs: number): void {
+    if (!this.onChange) return;
+    const handle = setTimeout(() => {
+      this.wakeHandles.delete(handle);
+      const changed = this.settle();
+      if (changed.length > 0) this.onChange?.(changed);
+    }, delayMs);
+    this.wakeHandles.add(handle);
+  }
+
+  private clearWakeHandles(): void {
+    for (const handle of this.wakeHandles) clearTimeout(handle);
+    this.wakeHandles.clear();
   }
 
   private find(id: string): BackgroundTask {
@@ -189,14 +208,19 @@ export class TaskStore {
   }
 
   /** Applies what became due: a pause that waited for the end of the step, the instructions read, the next confirmation. */
-  private settle(): void {
+  private settle(): ("tasks" | "approvals")[] {
     const at = Date.now();
+    let tasksChanged = false;
+    let approvalsChanged = false;
     for (const t of this.tasks) {
       const tm = this.timers.get(t.id);
       if (!tm) continue;
       if (tm.stopAt !== undefined && tm.stopAt <= at && t.status === "running" && t.stopping) {
+        const hadApproval = !!t.waiting_approval;
         t.progress.turns += 1;
         this.enterPause(t, "user", "L'hai messo in pausa tu: si è fermato dopo l'ultimo passo.", "In pausa, come avevi chiesto.");
+        tasksChanged = true;
+        if (hadApproval) approvalsChanged = true;
       }
       if (tm.readAt !== undefined && tm.readAt <= at && t.status === "running" && !t.stopping) {
         tm.readAt = undefined;
@@ -205,6 +229,7 @@ export class TaskStore {
           i.delivered_at = new Date(at).toISOString();
           t.progress.turns += 1;
           this.touch(t, `Ha letto la tua istruzione: «${i.text.length > 80 ? `${i.text.slice(0, 80)}…` : i.text}»`);
+          tasksChanged = true;
         }
       }
       if (tm.askAt !== undefined && tm.askAt <= at && t.status === "running" && !t.stopping && !t.waiting_approval) {
@@ -213,9 +238,15 @@ export class TaskStore {
         if (next) {
           t.waiting_approval = next(t);
           this.touch(t);
+          tasksChanged = true;
+          approvalsChanged = true;
         }
       }
     }
+    const topics: ("tasks" | "approvals")[] = [];
+    if (tasksChanged) topics.push("tasks");
+    if (approvalsChanged) topics.push("approvals");
+    return topics;
   }
 
   list(query: TaskQuery = {}): BackgroundTask[] {
@@ -260,6 +291,7 @@ export class TaskStore {
     } else if (!t.stopping) {
       t.stopping = true;
       this.timer(t.id).stopAt = Date.now() + STEP_MS;
+      this.scheduleWake(STEP_MS);
       this.touch(t, "Pausa chiesta: si ferma quando finisce il passo.");
     }
     return structuredClone(t);
@@ -295,8 +327,14 @@ export class TaskStore {
       segments: t.segments + 1, current_run_id: runId, run_ids: [...t.run_ids, runId],
     });
     const tm = this.timer(t.id);
-    if (t.instructions.some((i) => i.status === "pending")) tm.readAt = Date.now() + READ_MS;
-    if (this.script.get(t.id)?.length) tm.askAt = Date.now() + ASK_MS;
+    if (t.instructions.some((i) => i.status === "pending")) {
+      tm.readAt = Date.now() + READ_MS;
+      this.scheduleWake(READ_MS);
+    }
+    if (this.script.get(t.id)?.length) {
+      tm.askAt = Date.now() + ASK_MS;
+      this.scheduleWake(ASK_MS);
+    }
     this.touch(t, forced ? "Ripreso comunque, passando sopra la regola." : extended ? "Ripreso con un po' di budget in più." : "Ripreso.");
     return structuredClone(t);
   }
@@ -314,7 +352,10 @@ export class TaskStore {
     }
     t.instructions.push({ id: nid("tin"), text: clean, source, created_at: new Date().toISOString(), status: "pending" });
     // At work it reads it at the next step; paused, it keeps it for when it starts again.
-    if (t.status === "running" && !t.stopping) this.timer(t.id).readAt = Date.now() + READ_MS;
+    if (t.status === "running" && !t.stopping) {
+      this.timer(t.id).readAt = Date.now() + READ_MS;
+      this.scheduleWake(READ_MS);
+    }
     this.touch(t);
     return structuredClone(t);
   }
@@ -333,6 +374,7 @@ export class TaskStore {
 
   /** The emergency button: whatever is at work stops, and a plain resume does not bring it back. */
   killSwitch(): void {
+    this.clearWakeHandles();
     for (const t of this.tasks.filter((x) => x.status === "running" || x.status === "queued")) {
       this.enterPause(t, "kill_switch", "Fermato dal pulsante di emergenza: riaccendi l'assistente dalle impostazioni e poi riprendilo.", "Fermato dal pulsante di emergenza.");
     }
@@ -360,7 +402,10 @@ export class TaskStore {
       last_text: decision === "allow" ? "Fatto: ho eseguito quello che mi hai consentito." : "Ok, quello non lo faccio: vado avanti con il resto.",
     };
     this.touch(t, decision === "allow" ? `Hai consentito «${req.tool}».` : `Hai negato «${req.tool}»: il lavoro va avanti senza.`);
-    if (this.script.get(t.id)?.length && t.status === "running") this.timer(t.id).askAt = Date.now() + READ_MS;
+    if (this.script.get(t.id)?.length && t.status === "running") {
+      this.timer(t.id).askAt = Date.now() + READ_MS;
+      this.scheduleWake(READ_MS);
+    }
     return req;
   }
 }
