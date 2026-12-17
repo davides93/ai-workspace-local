@@ -2176,15 +2176,11 @@ pub async fn dispatch(app: Router, method: &str, path: &str, body: Option<Value>
         Ok(r) => r,
         Err(e) => return (400, json!({"error": e.to_string()})),
     };
-    match app.oneshot(req).await {
-        Ok(res) => {
-            let status = res.status().as_u16();
-            let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await.unwrap_or_default();
-            let v = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-            (status, v)
-        }
-        Err(e) => (500, json!({"error": e.to_string()})),
-    }
+    let Ok(res) = app.oneshot(req).await;
+    let status = res.status().as_u16();
+    let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await.unwrap_or_default();
+    let v = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, v)
 }
 
 /// Binds and serves until the process stops. LAN exposure follows `server.lan`; when the listener is
