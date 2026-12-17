@@ -1001,6 +1001,13 @@ impl LayeredConfig {
         self.workspace.read().unwrap().get("routing.mode").and_then(|v| v.as_str()).and_then(RoutingMode::parse_strict)
     }
 
+    /// Strictest `policy.mode` set by the workspace layer (`.aiw/config.json`), if any.
+    /// Only returns a value when the workspace layer passes tighten-only validation.
+    pub fn workspace_policy_mode_ceiling(&self) -> Option<String> {
+        let ws = self.workspace.read().unwrap().get("policy.mode").cloned();
+        self.workspace_value("policy.mode", ws.as_ref()).and_then(|v| v.as_str().map(str::to_string))
+    }
+
     pub fn get_str(&self, key: &str) -> Option<String> {
         self.get(key).and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.is_empty())
     }

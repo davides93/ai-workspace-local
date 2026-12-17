@@ -1821,12 +1821,36 @@ impl Engine {
     }
     /// Overrides the approval mode of a single conversation (`plan` | `ask` | `auto-edit` | `auto` | `yolo`);
     /// `None` clears the override and returns to the agent's own mode.
-    pub fn set_session_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        self.0.store.session(id)?;
+    ///
+    /// Workspace-tightened `policy.mode` acts as an upper ceiling for everyone. Non-owner callers
+    /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
+    /// stricter of the effective `policy.mode` and the session's agent mode).
+    pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
+        let s = self.0.store.session(id)?;
         match mode {
             Some(m) => {
                 if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
                     return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
+                }
+                if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+                    if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
+                        return Err(Error::Denied(format!(
+                            "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
+                        )));
+                    }
+                }
+                if !owner {
+                    let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
+                    let agent_mode = self.session_agent(&s.agent_id).ok().map(|(a, _)| a.mode);
+                    let ceiling = match agent_mode.as_deref() {
+                        Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
+                        _ => policy_mode.as_str(),
+                    };
+                    if host::mode_rank(m) > host::mode_rank(ceiling) {
+                        return Err(Error::Denied(format!(
+                            "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
+                        )));
+                    }
                 }
                 self.0.store.put_doc("session_mode", id, &m.to_string())?;
             }
@@ -2618,6 +2642,13 @@ impl Engine {
         if let Some(m) = self.session_mode(session_id) {
             agent.mode = m;
         }
+        // A workspace-tightened `policy.mode` (`.aiw/config.json`) caps every run: neither an
+        // agent default nor a stored session override can loosen past it.
+        if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+            if host::mode_rank(&agent.mode) > host::mode_rank(&ws_ceiling) {
+                agent.mode = ws_ceiling;
+            }
+        }
         // A background task works while nobody is watching: never freer than «ask» (nothing that writes or acts without a
         // confirmation), and with what is left of the task's own limits as the budget of this run.
         if let Some(seed) = &task {
@@ -2772,6 +2803,7 @@ impl Engine {
         let channel_kind = channels::agent_kind(&session.agent_id).map(|(k, _)| k);
         let read_only_run = proactive_run || channel_kind == Some(channels::RunKind::ReadOnly);
         if read_only_run {
+            run_input.policy.mode = "plan".into();
             run_input.policy.retain_rules(|r| r.action == "deny");
         }
         if channel_kind == Some(channels::RunKind::Ask) && host::mode_rank(&run_input.policy.mode) > host::mode_rank("ask") {
