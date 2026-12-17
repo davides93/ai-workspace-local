@@ -5,8 +5,8 @@
 //! (or the tags are stripped from an HTML one), transfer encodings base64 and quoted-printable are
 //! undone, and charsets other than UTF-8 are read as Latin-1/Windows-1252.
 
-use aiw_core::datetime::{DateTime, Local};
 use base64::Engine as _;
+use jiff::{fmt::rfc2822, tz::TimeZone, SignedDuration, Timestamp, Zoned};
 use std::path::{Path, PathBuf};
 
 /// Bytes of one message looked at.
@@ -20,7 +20,7 @@ const MAX_PER_SOURCE: usize = 3000;
 pub struct Mail {
     pub from: String,
     pub subject: String,
-    pub date: DateTime<Local>,
+    pub date: Zoned,
     /// The start of the text, one line.
     pub snippet: String,
     /// More of the text, for searches only (not shown).
@@ -289,17 +289,18 @@ fn one_line(s: &str, max: usize) -> String {
 }
 
 /// Parses one RFC 822 message. `fallback_date` is used when it has no readable `Date`.
-pub fn parse_message(raw: &[u8], fallback_date: DateTime<Local>) -> Option<Mail> {
+pub fn parse_message(raw: &[u8], fallback_date: Zoned) -> Option<Mail> {
     let raw = &raw[..raw.len().min(MAX_MESSAGE)];
     let (head, body) = split_headers(raw);
     let h = Headers::parse(head);
     if h.get("from").is_none() && h.get("subject").is_none() {
         return None;
     }
+    let parser = rfc2822::DateTimeParser::new();
     let date = h
         .get("date")
-        .and_then(|d| DateTime::parse_from_rfc2822(d.trim()).ok().or_else(|| DateTime::parse_from_rfc2822(&strip_comment(d)).ok()))
-        .map(|d| d.with_timezone(&Local))
+        .and_then(|d| parser.parse_zoned(d.trim()).ok().or_else(|| parser.parse_zoned(&strip_comment(d)).ok()))
+        .map(|d| d.with_time_zone(TimeZone::system()))
         .unwrap_or(fallback_date);
     let text = body_text(&h, body, 0).map(|t| t.0).unwrap_or_default();
     let from = h.text("from");
@@ -403,8 +404,13 @@ fn strip_comment(d: &str) -> String {
 
 // ------------------------------------------------------------------------------------ sources
 
-fn mtime(p: &Path) -> DateTime<Local> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| DateTime::try_from(t).ok()).unwrap_or_else(Local::now)
+fn mtime(p: &Path) -> Zoned {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| Timestamp::try_from(t).ok())
+        .map(|t| t.to_zoned(TimeZone::system()))
+        .unwrap_or_else(Zoned::now)
 }
 
 fn read_capped(p: &Path, cap: u64) -> Option<Vec<u8>> {
@@ -455,7 +461,7 @@ fn maildir_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Every message of one source. `not_older_than` lets Maildir/`.eml` files that were last touched before
 /// that moment be skipped without opening them (their `Date` can only be earlier than their delivery).
-pub fn read_source(spec: &Path, not_older_than: Option<DateTime<Local>>) -> Result<Vec<Mail>, String> {
+pub fn read_source(spec: &Path, not_older_than: Option<&Zoned>) -> Result<Vec<Mail>, String> {
     if !spec.exists() {
         return Err(format!("«{}» non esiste", spec.display()));
     }
@@ -496,7 +502,7 @@ pub fn read_source(spec: &Path, not_older_than: Option<DateTime<Local>>) -> Resu
         if let Some(limit) = not_older_than {
             // Only single-message files: an mbox keeps growing and is always looked at.
             let is_mbox = f.extension().is_some_and(|e| e == "mbox");
-            if !is_mbox && modified < limit - aiw_core::datetime::Duration::days(2) {
+            if !is_mbox && modified.timestamp() < limit.timestamp() - SignedDuration::from_hours(48) {
                 continue;
             }
         }
@@ -504,7 +510,7 @@ pub fn read_source(spec: &Path, not_older_than: Option<DateTime<Local>>) -> Resu
         let Some(data) = read_capped(&f, if is_mbox { MAX_MBOX } else { MAX_MESSAGE as u64 }) else { continue };
         if is_mbox || data.starts_with(b"From ") {
             for m in split_mbox(&data) {
-                if let Some(mail) = parse_message(m, modified) {
+                if let Some(mail) = parse_message(m, modified.clone()) {
                     out.push(mail);
                 }
             }
@@ -518,10 +524,9 @@ pub fn read_source(spec: &Path, not_older_than: Option<DateTime<Local>>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aiw_core::datetime::Utc;
 
-    fn fallback() -> DateTime<Local> {
-        Local.from_utc_datetime(&aiw_core::datetime::NaiveDate::from_ymd_opt(2030, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap())
+    fn fallback() -> Zoned {
+        jiff::civil::date(2030, 1, 1).at(0, 0, 0, 0).to_zoned(TimeZone::UTC).unwrap().with_time_zone(TimeZone::system())
     }
 
     #[test]
@@ -539,7 +544,7 @@ mod tests {
         let m = parse_message(raw, fallback()).unwrap();
         assert_eq!((m.from.as_str(), m.subject.as_str()), ("Mario Rossi", "Preventivo"));
         assert_eq!(m.snippet, "Ciao, ecco il preventivo. Grazie", "quoted lines are left out");
-        assert_eq!(m.date.with_timezone(&Utc).format("%Y-%m-%d %H:%M").to_string(), "2030-03-05 09:00");
+        assert_eq!(m.date.with_time_zone(TimeZone::UTC).strftime("%Y-%m-%d %H:%M").to_string(), "2030-03-05 09:00");
     }
 
     #[test]
@@ -579,7 +584,7 @@ mod tests {
         let mails = read_source(&p, None).unwrap();
         assert_eq!(mails.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["Uno", "Due"]);
         assert_eq!(mails[0].snippet, "Primo");
-        assert_eq!(mails[0].date.with_timezone(&Utc).year(), 2030);
+        assert_eq!(mails[0].date.with_time_zone(TimeZone::UTC).year(), 2030);
         assert!(read_source(&dir.path().join("manca"), None).unwrap_err().contains("non esiste"));
     }
 

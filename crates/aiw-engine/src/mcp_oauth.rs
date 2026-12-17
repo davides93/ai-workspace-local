@@ -45,7 +45,7 @@ pub(crate) struct PendingAuth {
 }
 
 fn now_s() -> i64 {
-    aiw_core::datetime::Utc::now().timestamp()
+    aiw_core::datetime::unix_seconds(jiff::Timestamp::now())
 }
 
 /// The token values stored, for the redaction of exports.

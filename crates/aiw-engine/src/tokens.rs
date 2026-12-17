@@ -234,11 +234,11 @@ fn visible_prefix(token: &str) -> String {
     token.chars().take(VISIBLE).collect()
 }
 
-fn parse_time(s: &str) -> Option<aiw_core::datetime::DateTime<aiw_core::datetime::Utc>> {
-    aiw_core::datetime::DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&aiw_core::datetime::Utc))
+fn parse_time(s: &str) -> Option<jiff::Timestamp> {
+    aiw_core::datetime::parse_rfc3339(s).ok().map(|(ts, _)| ts)
 }
 
-fn is_expired(expires_at: Option<&str>, now: aiw_core::datetime::DateTime<aiw_core::datetime::Utc>) -> bool {
+fn is_expired(expires_at: Option<&str>, now: jiff::Timestamp) -> bool {
     expires_at.and_then(parse_time).is_some_and(|t| t <= now)
 }
 
@@ -348,7 +348,7 @@ impl Engine {
             if r.revoked_at.is_some() {
                 return TokenCheck::Revoked { id: r.id, name: r.name };
             }
-            if is_expired(r.expires_at.as_deref(), aiw_core::datetime::Utc::now()) {
+            if is_expired(r.expires_at.as_deref(), jiff::Timestamp::now()) {
                 return TokenCheck::Expired { id: r.id, name: r.name };
             }
             self.touch(&r.id, ip, || None);
@@ -434,7 +434,7 @@ impl Engine {
             .token_get(id)
             .ok()
             .flatten()
-            .is_some_and(|r| r.revoked_at.is_none() && !is_expired(r.expires_at.as_deref(), aiw_core::datetime::Utc::now()))
+            .is_some_and(|r| r.revoked_at.is_none() && !is_expired(r.expires_at.as_deref(), jiff::Timestamp::now()))
     }
 
     // ------------------------------------------------------------------ management
@@ -486,8 +486,11 @@ impl Engine {
             return Err(Error::Invalid("la scadenza va da 1 giorno a 10 anni".into()));
         }
         let expires_at = expires_in_days.map(|d| {
-            (aiw_core::datetime::Utc::now() + aiw_core::datetime::Duration::days(d as i64))
-                .to_rfc3339_opts(aiw_core::datetime::SecondsFormat::Secs, true)
+            aiw_core::datetime::format_rfc3339_utc(
+                jiff::Timestamp::now() + jiff::SignedDuration::from_hours(d as i64 * 24),
+                aiw_core::datetime::SecondsFormat::Secs,
+                true,
+            )
         });
         let device_id = match (kind, device_id) {
             (TokenKind::Device, Some(d)) => {
@@ -549,7 +552,7 @@ impl Engine {
                 self.audit_system("token_replace", &format!("il dispositivo {d} si è accoppiato di nuovo: {n} token precedenti revocati"));
             }
         }
-        let fallback = format!("Dispositivo accoppiato il {}", aiw_core::datetime::Local::now().format("%d/%m/%Y %H:%M"));
+        let fallback = format!("Dispositivo accoppiato il {}", jiff::Zoned::now().strftime("%d/%m/%Y %H:%M"));
         let name = clean_name(name.unwrap_or_default(), &fallback);
         self.create_api_token(&name, "device", device_id.as_deref(), None, None)
     }

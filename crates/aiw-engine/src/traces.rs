@@ -3,9 +3,10 @@
 
 use crate::Engine;
 use aiw_core::api::{ChatMessage, BLOCKED_PROMPT_MESSAGE, RUN_ERROR_MESSAGE};
-use aiw_core::datetime::{DateTime, Duration, NaiveDate, Utc};
+use aiw_core::datetime::parse_rfc3339;
 use aiw_core::{Error, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use jiff::{civil, tz::TimeZone, SignedDuration, Timestamp};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -174,14 +175,14 @@ impl Redactor {
 
 /// `since`/`until` as instants. A bare date means the whole day (UTC): the start for `since`,
 /// the last millisecond for `until`.
-pub(crate) fn parse_bound(s: &str, end_of_day: bool, what: &str) -> Result<DateTime<Utc>> {
+pub(crate) fn parse_bound(s: &str, end_of_day: bool, what: &str) -> Result<Timestamp> {
     let s = s.trim();
-    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
-        return Ok(t.with_timezone(&Utc));
+    if let Ok((t, _)) = parse_rfc3339(s) {
+        return Ok(t);
     }
-    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        let start = d.and_hms_opt(0, 0, 0).expect("midnight").and_utc();
-        return Ok(if end_of_day { start + Duration::days(1) - Duration::milliseconds(1) } else { start });
+    if let Ok(d) = civil::Date::strptime("%Y-%m-%d", s) {
+        let start = d.at(0, 0, 0, 0).to_zoned(TimeZone::UTC).expect("midnight").timestamp();
+        return Ok(if end_of_day { start + SignedDuration::from_hours(24) - SignedDuration::from_millis(1) } else { start });
     }
     Err(Error::Invalid(format!("«{s}» non è una data valida per {what}: usa AAAA-MM-GG oppure RFC 3339")))
 }
@@ -286,7 +287,7 @@ impl Engine {
                 continue;
             }
             if since.is_some() || until.is_some() {
-                let Ok(updated) = DateTime::parse_from_rfc3339(&s.updated_at).map(|t| t.with_timezone(&Utc)) else { continue };
+                let Ok((updated, _)) = parse_rfc3339(&s.updated_at) else { continue };
                 if since.is_some_and(|b| updated < b) || until.is_some_and(|b| updated > b) {
                     continue;
                 }

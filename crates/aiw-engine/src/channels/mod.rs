@@ -650,8 +650,11 @@ impl Engine {
         Ok(ChannelPairing {
             command: format!("/start {code}"),
             code,
-            expires_at: (aiw_core::datetime::Utc::now() + aiw_core::datetime::Duration::from_std(PAIR_TTL).unwrap())
-                .to_rfc3339_opts(aiw_core::datetime::SecondsFormat::Secs, true),
+            expires_at: aiw_core::datetime::format_rfc3339_utc(
+                jiff::Timestamp::now() + jiff::SignedDuration::try_from(PAIR_TTL).unwrap(),
+                aiw_core::datetime::SecondsFormat::Secs,
+                true,
+            ),
         })
     }
 

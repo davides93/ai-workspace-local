@@ -21,10 +21,11 @@ pub mod tls;
 pub mod testing;
 
 use crate::{Risk, Tool, ToolContext, ToolOutput};
-use aiw_core::datetime::{DateTime, Duration, Local};
+use aiw_core::datetime::resolve_local_earliest;
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
+use jiff::{SignedDuration, Zoned};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -197,7 +198,7 @@ impl ConnectorSettings {
     }
 
     /// Events overlapping `[from, to)` from every calendar source, and a note for each source that could not be read.
-    pub async fn calendar_events(&self, from: DateTime<Local>, to: DateTime<Local>) -> (Vec<Event>, Vec<String>) {
+    pub async fn calendar_events(&self, from: &Zoned, to: &Zoned) -> (Vec<Event>, Vec<String>) {
         let sources = self.get().calendar_sources;
         let mut url_sources = Vec::new();
         let mut local_sources = Vec::new();
@@ -281,13 +282,13 @@ impl ConnectorSettings {
         indexed_notes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         let notes = indexed_notes.into_iter().map(|(_, _, n)| n).collect();
 
-        events.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.summary.cmp(&b.summary)));
-        events.dedup_by(|a, b| a.start == b.start && a.summary == b.summary);
+        events.sort_by(|a, b| a.start.timestamp().cmp(&b.start.timestamp()).then_with(|| a.summary.cmp(&b.summary)));
+        events.dedup_by(|a, b| a.start.timestamp() == b.start.timestamp() && a.summary == b.summary);
         (events, notes)
     }
 
     /// Messages of the local sources (Maildir, mbox, eml), newest first. Blocking: file reads.
-    fn local_mail(&self, not_older_than: Option<DateTime<Local>>) -> (Vec<Mail>, Vec<String>) {
+    fn local_mail(&self, not_older_than: Option<&Zoned>) -> (Vec<Mail>, Vec<String>) {
         let sources = self.get().mail_sources;
         let (mut mails, mut notes) = (Vec::new(), Vec::new());
         for s in sources.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -351,21 +352,23 @@ impl ConnectorSettings {
         (mails, notes)
     }
 
-    async fn all_mail(self: &Arc<Self>, not_older_than: Option<DateTime<Local>>) -> (Vec<Mail>, Vec<String>) {
+    async fn all_mail(self: &Arc<Self>, not_older_than: Option<Zoned>) -> (Vec<Mail>, Vec<String>) {
         let me = self.clone();
-        let local_fut = async move { tokio::task::spawn_blocking(move || me.local_mail(not_older_than)).await.unwrap_or_default() };
+        let local_fut =
+            async move { tokio::task::spawn_blocking(move || me.local_mail(not_older_than.as_ref())).await.unwrap_or_default() };
         let ((mut mails, mut notes), (imap_mails, imap_notes)) = tokio::join!(local_fut, self.imap_mail());
         mails.extend(imap_mails);
         notes.extend(imap_notes);
-        mails.sort_by_key(|m| std::cmp::Reverse(m.date));
-        mails.dedup_by(|a, b| a.date == b.date && a.subject == b.subject && a.from == b.from);
+        mails.sort_by_key(|m| std::cmp::Reverse(m.date.timestamp()));
+        mails.dedup_by(|a, b| a.date.timestamp() == b.date.timestamp() && a.subject == b.subject && a.from == b.from);
         (mails, notes)
     }
 
     /// Messages dated after `since` (and not in the future), newest first.
-    pub async fn mail_since(self: &Arc<Self>, since: DateTime<Local>, now: DateTime<Local>) -> (Vec<Mail>, Vec<String>) {
-        let (mut m, notes) = self.all_mail(Some(since)).await;
-        m.retain(|x| x.date > since && x.date <= now + Duration::hours(1));
+    pub async fn mail_since(self: &Arc<Self>, since: &Zoned, now: &Zoned) -> (Vec<Mail>, Vec<String>) {
+        let (mut m, notes) = self.all_mail(Some(since.clone())).await;
+        let max_ts = now.timestamp() + SignedDuration::from_hours(1);
+        m.retain(|x| x.date.timestamp() > since.timestamp() && x.date.timestamp() <= max_ts);
         (m, notes)
     }
 
@@ -389,7 +392,7 @@ async fn fetch_account(acct: &imap::Account, roots: &[Vec<u8>], days: u32, max: 
         Ok(s) => s,
         Err(e) => return (mails, vec![e.to_string()]),
     };
-    let since = (Local::now() - Duration::days(days as i64)).date_naive();
+    let since = (&Zoned::now() - SignedDuration::from_hours(days as i64 * 24)).date();
     let folders: Vec<String> = if acct.folders.iter().all(|f| f.trim().is_empty()) { vec!["INBOX".into()] } else { acct.folders.clone() };
     for folder in folders.iter().map(|f| f.trim()).filter(|f| !f.is_empty()) {
         let step = async {
@@ -402,7 +405,7 @@ async fn fetch_account(acct: &imap::Account, roots: &[Vec<u8>], days: u32, max: 
         match step {
             Ok(list) => {
                 for f in list {
-                    if let Some(m) = mail::parse_message(&f.raw, f.internal_date.unwrap_or_else(Local::now)) {
+                    if let Some(m) = mail::parse_message(&f.raw, f.internal_date.unwrap_or_else(Zoned::now)) {
                         mails.push(m);
                     }
                 }
@@ -428,7 +431,7 @@ pub struct AccountTest {
 pub async fn test_account(acct: &imap::Account, roots: &[Vec<u8>]) -> Result<AccountTest, imap::ImapError> {
     let run = async {
         let mut s = imap::Session::connect(acct, roots, imap::Access::ReadOnly).await?;
-        let since = (Local::now() - Duration::days(7)).date_naive();
+        let since = (&Zoned::now() - SignedDuration::from_hours(7 * 24)).date();
         let folders: Vec<String> =
             if acct.folders.iter().all(|f| f.trim().is_empty()) { vec!["INBOX".into()] } else { acct.folders.clone() };
         let mut out = Vec::new();
@@ -454,18 +457,18 @@ const DAYS_IT: [&str; 7] = ["lunedì", "martedì", "mercoledì", "giovedì", "ve
 const MONTHS_IT: [&str; 12] =
     ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
 
-pub fn day_label(d: DateTime<Local>) -> String {
-    format!("{} {} {}", DAYS_IT[d.weekday().num_days_from_monday() as usize], d.day(), MONTHS_IT[d.month0() as usize])
+pub fn day_label(d: &Zoned) -> String {
+    format!("{} {} {}", DAYS_IT[d.weekday().to_monday_zero_offset() as usize], d.day(), MONTHS_IT[(d.month() - 1) as usize])
 }
 
 /// `09:30–10:30 · Riunione (Sala)`; `tutto il giorno · Compleanno`.
 pub fn event_line(e: &Event) -> String {
     let when = if e.all_day {
         "tutto il giorno".to_string()
-    } else if e.end > e.start {
-        format!("{}–{}", e.start.format("%H:%M"), e.end.format("%H:%M"))
+    } else if e.end.timestamp() > e.start.timestamp() {
+        format!("{}–{}", e.start.strftime("%H:%M"), e.end.strftime("%H:%M"))
     } else {
-        e.start.format("%H:%M").to_string()
+        e.start.strftime("%H:%M").to_string()
     };
     let title = if e.summary.is_empty() { "(senza titolo)" } else { e.summary.as_str() };
     if e.location.is_empty() {
@@ -475,11 +478,11 @@ pub fn event_line(e: &Event) -> String {
     }
 }
 
-fn midnight(d: DateTime<Local>) -> DateTime<Local> {
-    Local.from_local_datetime(&d.date_naive().and_hms_opt(0, 0, 0).unwrap()).earliest().unwrap_or(d)
+fn midnight(d: &Zoned) -> Zoned {
+    resolve_local_earliest(d.date().at(0, 0, 0, 0)).unwrap_or_else(|| d.clone())
 }
 
-pub fn format_today(events: &[Event], now: DateTime<Local>) -> String {
+pub fn format_today(events: &[Event], now: &Zoned) -> String {
     if events.is_empty() {
         return format!("Oggi, {}: nessun evento in agenda.", day_label(now));
     }
@@ -498,7 +501,7 @@ pub fn format_upcoming(events: &[Event], days: i64) -> String {
     let mut s = format!("Eventi nei prossimi {days} giorni:\n");
     let mut last = String::new();
     for e in events {
-        let label = day_label(e.start);
+        let label = day_label(&e.start);
         if label != last {
             s.push_str(&format!("\n{label}\n"));
             last = label;
@@ -509,7 +512,7 @@ pub fn format_upcoming(events: &[Event], days: i64) -> String {
 }
 
 fn mail_block(m: &Mail) -> String {
-    let mut s = format!("- {} · {} · {}", m.date.format("%d/%m %H:%M"), m.from, m.subject);
+    let mut s = format!("- {} · {} · {}", m.date.strftime("%d/%m %H:%M"), m.from, m.subject);
     if !m.snippet.is_empty() {
         s.push_str(&format!("\n  {}", m.snippet));
     }
@@ -620,7 +623,7 @@ impl Tool for ConnectorTool {
     }
     async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
         self.available().map_err(Error::Unsupported)?;
-        let now = Local::now();
+        let now = Zoned::now();
         let cfg = self.settings.get();
         if self.is_calendar() && cfg.calendar_sources.iter().all(|s| s.trim().is_empty()) {
             return Ok(ToolOutput::text(
@@ -632,18 +635,18 @@ impl Tool for ConnectorTool {
         }
         Ok(ToolOutput::text(match self.kind {
             Kind::CalendarToday => {
-                let start = midnight(now);
-                let (events, notes) = self.settings.calendar_events(start, start + Duration::days(1)).await;
-                with_notes(format_today(&events, now), &notes)
+                let start = midnight(&now);
+                let (events, notes) = self.settings.calendar_events(&start, &(&start + SignedDuration::from_hours(24))).await;
+                with_notes(format_today(&events, &now), &notes)
             }
             Kind::CalendarUpcoming => {
                 let days = int_arg(&args, "days", 7, 1, 60);
-                let (events, notes) = self.settings.calendar_events(now, now + Duration::days(days)).await;
+                let (events, notes) = self.settings.calendar_events(&now, &(&now + SignedDuration::from_hours(days * 24))).await;
                 with_notes(format_upcoming(&events, days), &notes)
             }
             Kind::MailRecent => {
                 let hours = int_arg(&args, "hours", 24, 1, 720);
-                let (mails, notes) = self.settings.mail_since(now - Duration::hours(hours), now).await;
+                let (mails, notes) = self.settings.mail_since(&(&now - SignedDuration::from_hours(hours)), &now).await;
                 with_notes(format_mail(&mails, &format!("Posta delle ultime {hours} ore"), 20), &notes)
             }
             Kind::MailSearch => {
