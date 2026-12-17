@@ -402,4 +402,9 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.privacy_keep_stripped": "Keep stripped",
   "chat.privacy_image_allowed": "Image allowed once",
   "chat.privacy_image_kept_stripped": "Kept stripped",
+  "chat.stream_reconnecting": "Connection interrupted. Reconnecting…",
+  "chat.stream_disconnected": "Connection lost. Unable to receive updates.",
+  "chat.stream_retry": "Retry",
+  "chat.stream_reload": "Reload conversation",
+  "chat.impossibile_fermare_il_run": "Couldn't stop the reply: {error}",
 } as const;

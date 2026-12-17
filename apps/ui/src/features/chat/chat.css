@@ -286,6 +286,22 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-topic-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .ws-topic-bar-btn { flex: none; }
 
+/* ---------- Run stream connection status banner (above composer) ---------- */
+.ws-stream-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3);
+  width: min(820px, calc(100% - 36px)); margin: 0 auto 6px; padding: 7px 10px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: var(--r-md);
+  background: var(--warn-soft); color: var(--fg); font-size: var(--fs-xs);
+}
+.ws-stream-bar.is-disconnected {
+  border-color: color-mix(in srgb, var(--crit) 40%, transparent);
+  background: var(--crit-soft);
+}
+.ws-stream-bar-icon { flex: none; color: var(--warn); }
+.ws-stream-bar.is-disconnected .ws-stream-bar-icon { color: var(--crit); }
+.ws-stream-bar-text { flex: 1 1 18ch; min-width: 0; font-weight: 500; }
+.ws-stream-bar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); flex: none; }
+
 /* ---------- Composer ---------- */
 .ws-composer { padding: 12px max(18px, env(safe-area-inset-right, 0px)) 12px max(18px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--line); background: var(--surface); }
 .ws-branch-send { flex: none; white-space: nowrap; }
