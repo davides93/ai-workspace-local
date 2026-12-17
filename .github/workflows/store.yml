@@ -209,6 +209,40 @@ jobs:
           xcrun altool --upload-app --type macos --file "$PKG" --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
           rm -f ~/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8
 
+  # Dopo il caricamento: aspetta l'elaborazione, risponde alla conformità all'esportazione e assegna la build
+  # ai gruppi di tester, così iOS e macOS diventano «pronte per il test» da sole (scripts/ci/testflight-ready.mjs).
+  # Non blocca nulla: se fallisce la build è comunque su TestFlight e si rifinisce a mano o rilanciando il job.
+  testflight-ready:
+    name: TestFlight pronta per il test (${{ matrix.platform }})
+    needs: [ios, macos]
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.upload) && (needs.ios.result == 'success' || needs.macos.result == 'success') }}
+    runs-on: ubuntu-latest
+    environment: app-store
+    continue-on-error: true
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [IOS, MAC_OS]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Salta la piattaforma non caricata
+        id: gate
+        shell: bash
+        run: |
+          r='${{ matrix.platform == 'IOS' && needs.ios.result || needs.macos.result }}'
+          echo "run=$([ "$r" = success ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      - name: Build pronta per il test
+        if: steps.gate.outputs.run == 'yes'
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          TF_GROUPS: ${{ vars.TESTFLIGHT_GROUPS }}
+        run: node scripts/ci/testflight-ready.mjs ${{ matrix.platform }}
+
   android:
     if: github.event_name == 'push' || inputs.android
     needs: version  # su un tag controlla anche qui che versione e tag coincidano

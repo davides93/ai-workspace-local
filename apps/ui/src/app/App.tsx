@@ -8,10 +8,11 @@ import { useDownloadsWatcher } from "../features/models/api";
 import { rememberChatSession } from "../shared/lib/navMemory";
 import { useHotkey } from "../shared/lib/useHotkey";
 import { useConnection } from "../shared/query/system";
+import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
 import { EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
 import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
-import { onOpenMenu } from "./shell/openMenu";
+import { onOpenMenu, type MenuSection } from "./shell/openMenu";
 import { useCommands } from "./palette/useCommands";
 import { hasNavigation, routeLabel } from "./navigation";
 import { routeGate, SIMPLE_HOME } from "./routeGate";
@@ -29,11 +30,13 @@ import { useLanguage } from "./useLanguage";
 export function App() {
   const resolved = useRoute(ROUTES);
   const { needsPairing } = useConnection();
+  useWorkspaceEvents(!needsPairing);
   const [mode, , configMode] = useUiMode();
   const locale = useLocale();
   useLanguage();
   const commands = useCommands();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [moreSection, setMoreSection] = useState<MenuSection | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const current = resolved?.route.id;
@@ -61,17 +64,21 @@ export function App() {
     [],
   );
 
-  // The chat header's «Menu» button (phones, simple mode) opens the sheet the same way.
+  // The chat header's «Menu» button (phones, simple mode) and composer privacy link open the sheet the same way.
   useEffect(
-    () => onOpenMenu(() => {
+    () => onOpenMenu((section) => {
       setPaletteOpen(false);
+      setMoreSection(section);
       setMoreOpen(true);
     }),
     [],
   );
 
   // The sheet is about the section you were in: close it whenever the section changes.
-  useEffect(() => setMoreOpen(false), [resolved?.path]);
+  useEffect(() => {
+    setMoreOpen(false);
+    setMoreSection(undefined);
+  }, [resolved?.path]);
 
   // Announce the page to assistive tech and in the tab title.
   useEffect(() => {
@@ -81,9 +88,9 @@ export function App() {
   const View = resolved?.route.View;
   const showNav = hasNavigation(ROUTES, mode);
   return (
-    <div className={showNav ? "shell" : "shell is-simple"}>
+    <div className={showNav ? "shell" : "shell is-simple"} data-ui-mode={mode}>
       <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>{t("shell.vai_al_contenuto")}</button>
-      {showNav && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => setMoreOpen(true)} />}
+      {showNav && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => { setMoreSection(undefined); setMoreOpen(true); }} />}
 
       <main className="main" ref={mainRef} tabIndex={-1} id="main">
         <DemoBanner />
@@ -110,8 +117,8 @@ export function App() {
         </ErrorBoundary>
       </main>
 
-      <TabBar current={current} moreOpen={moreOpen} onMore={() => setMoreOpen(true)} />
-      {moreOpen && <MoreSheet current={current} onClose={() => setMoreOpen(false)} onOpenPalette={() => setPaletteOpen(true)} />}
+      <TabBar current={current} moreOpen={moreOpen} onMore={() => { setMoreSection(undefined); setMoreOpen(true); }} />
+      {moreOpen && <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} />}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
       <ViewRequestPrompt />
       <ToastHost />

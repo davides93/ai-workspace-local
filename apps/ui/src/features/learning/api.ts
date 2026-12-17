@@ -3,6 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { toast } from "../../shared/lib/toast";
 import { useStoredUiMode } from "../../shared/lib/uiMode";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import type { Lesson, LessonStatus } from "../../shared/api/types";
 import { approvedMessage, reflectedMessage, withDecided } from "./model/lessons";
 
@@ -10,7 +11,8 @@ import { t as tr } from "../../shared/i18n";
 /** Lessons proposed by the agents; a new thumbs down can add one, so the list is refreshed now and then. */
 export function useLessons(status?: LessonStatus) {
   const api = useApi();
-  return useQuery({ queryKey: qk.lessons.list(status), queryFn: () => api.lessons(status), refetchInterval: 30_000 });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({ queryKey: qk.lessons.list(status), queryFn: () => api.lessons(status), refetchInterval: live ? false : 30_000 });
 }
 
 /** Keeps the cached lists in step with a decision, then asks for the truth. */

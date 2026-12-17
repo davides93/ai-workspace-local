@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ApiError, HttpTransport } from "./http";
 import type { TransportCapabilities } from "./transport";
 import { blobToBase64 } from "../lib/base64";
-import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript } from "./types";
+import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript, WorkspaceEvent } from "./types";
 
 interface IpcResponse {
   status: number;
@@ -89,6 +89,28 @@ export class TauriTransport extends HttpTransport {
     return () => {
       closed = true;
       unlisten?.();
+    };
+  }
+
+  override subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void {
+    let unlisten: (() => void) | null = null;
+    let closed = false;
+    listen<WorkspaceEvent>("aiw://workspace-event", (msg) => {
+      if (!closed && msg.payload && typeof msg.payload.topic === "string") onEvent(msg.payload);
+    }).then((fn) => {
+      if (closed) {
+        fn();
+      } else {
+        unlisten = fn;
+        onStatus?.(true);
+      }
+    }).catch(() => {
+      if (!closed) onStatus?.(false);
+    });
+    return () => {
+      closed = true;
+      unlisten?.();
+      onStatus?.(false);
     };
   }
 }

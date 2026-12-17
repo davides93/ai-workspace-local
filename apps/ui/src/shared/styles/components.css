@@ -163,6 +163,9 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 .more-item[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent); }
 .more-sheet .device-chip { margin: 0; }
 .more-sheet .rail-search { margin: 0; }
+.more-sheet .more-privacy-card { gap: var(--space-3); }
+.more-sheet .more-privacy-list { list-style: none; padding-left: 0; color: var(--fg-muted); }
+.more-sheet .more-privacy-divider { margin: 0; border: 0; border-top: 1px solid var(--line); }
 .more-advanced { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--space-3); background: var(--surface-2); }
 .more-advanced summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 600; color: var(--fg-muted); list-style: none; display: flex; align-items: center; gap: var(--space-2); }
 .more-advanced summary::-webkit-details-marker { display: none; }
