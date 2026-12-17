@@ -5,18 +5,16 @@ use super::http::{net_error, status_error, USER_AGENT};
 use super::{FileJob, ModelProvider, SearchQuery};
 use crate::relpath::native_rel;
 use aiw_core::api::{ModelProviderInfo, ModelVariant, RemoteFile, RemoteModel, RemoteModelDetail, SearchPage};
-use aiw_core::net::{is_blocked_ip, is_localhost_name, is_loopback_ip};
+use aiw_core::net::{
+    follow_redirects_with, system_resolve, vet_url_with, RedirectError, RedirectOptions, VetError, VetPolicy, VettedUrl, MAX_REDIRECTS,
+};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
-use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Maximum redirect hops followed during `HEAD` inspection; every hop is vetted again.
-const MAX_REDIRECTS: usize = 5;
 /// Total time budget for `HEAD` inspection, redirects included.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -72,55 +70,34 @@ fn disposition_name(h: &str) -> Option<String> {
     part("filename=").map(|v| v.trim_matches('"').to_string())
 }
 
-/// A model URL that passed SSRF vetting, together with the resolved socket addresses to pin the
-/// connection to (empty for IP literals).
-#[derive(Debug, Clone)]
-struct VettedModelUrl {
-    url: Url,
-    addrs: Vec<SocketAddr>,
+fn map_vet_error(err: VetError) -> Error {
+    match err {
+        VetError::InvalidScheme | VetError::MissingHost => Error::Invalid("serve un URL http o https".into()),
+        VetError::DomainNotAllowed { host } => Error::Denied(format!("{host} non è tra i domini consentiti")),
+        VetError::BlockedAddress { host } => Error::Denied(format!("{host} è un indirizzo locale o privato non consentito")),
+        VetError::UnverifiableBehindProxy { host } => Error::Denied(format!("{host} non è verificabile dietro un proxy HTTP(S)")),
+        VetError::DnsEmpty { host } => Error::Upstream(format!("impossibile risolvere {host}")),
+        VetError::DnsFailed { host, source } => Error::Upstream(format!("impossibile risolvere {host}: {source}")),
+    }
 }
 
-async fn system_resolve(host: String, port: u16) -> std::io::Result<Vec<IpAddr>> {
-    let found = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), port)))
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout DNS"))??;
-    Ok(found.map(|s| s.ip()).collect())
+fn map_redirect_error(err: RedirectError) -> Error {
+    match err {
+        RedirectError::Caller(e) => e,
+        RedirectError::Timeout { host } => Error::Upstream(format!("impossibile contattare {host}: tempo scaduto")),
+        RedirectError::InvalidHeaderName => Error::Invalid("intestazione non valida".into()),
+        RedirectError::InvalidHeaderValue => Error::Invalid("valore dell'intestazione non valido".into()),
+        RedirectError::ClientBuild(e) => Error::other(e),
+        RedirectError::Request { host, source } => net_error(&host, &source),
+        RedirectError::InvalidRedirect(e) => Error::Invalid(format!("reindirizzamento non valido: {e}")),
+        RedirectError::TooManyRedirects { max, start_host } => {
+            Error::Upstream(format!("troppi reindirizzamenti (più di {max}) da {start_host}"))
+        }
+    }
 }
 
-async fn vet_model_url(url: Url, allow_loopback: bool) -> Result<VettedModelUrl> {
-    vet_model_url_with(url, allow_loopback, system_resolve).await
-}
-
-async fn vet_model_url_with<R, F>(url: Url, allow_loopback: bool, resolve: R) -> Result<VettedModelUrl>
-where
-    R: Fn(String, u16) -> F,
-    F: Future<Output = std::io::Result<Vec<IpAddr>>>,
-{
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(Error::Invalid("serve un URL http o https".into()));
-    }
-    let host = url.host_str().ok_or_else(|| Error::Invalid("serve un URL http o https".into()))?.to_ascii_lowercase();
-    let blocked = |ip: &IpAddr| is_blocked_ip(ip) && !(allow_loopback && is_loopback_ip(ip));
-    let denied = || Error::Denied(format!("{host} è un indirizzo locale o privato non consentito"));
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = bare.parse::<IpAddr>() {
-        return if blocked(&ip) { Err(denied()) } else { Ok(VettedModelUrl { url, addrs: vec![] }) };
-    }
-    let name = bare.trim_end_matches('.');
-    if is_localhost_name(name) && !allow_loopback {
-        return Err(denied());
-    }
-    let port = url.port_or_known_default().unwrap_or(80);
-    let ips = match resolve(name.to_string(), port).await {
-        Ok(ips) if !ips.is_empty() => ips,
-        Ok(_) => return Err(Error::Upstream(format!("impossibile risolvere {host}"))),
-        Err(e) => return Err(Error::Upstream(format!("impossibile risolvere {host}: {e}"))),
-    };
-    // Every resolved address counts: a hostname returning both public and private records is rejected.
-    if ips.iter().any(blocked) {
-        return Err(denied());
-    }
-    Ok(VettedModelUrl { url, addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect() })
+async fn vet_model_url(url: Url, allow_loopback: bool) -> Result<VettedUrl> {
+    vet_url_with(url, VetPolicy { allow_loopback, ..Default::default() }, system_resolve).await.map_err(map_vet_error)
 }
 
 impl UrlProvider {
@@ -145,46 +122,15 @@ impl UrlProvider {
         Self::with_allow_loopback(true)
     }
 
-    /// Send a `HEAD` request following up to [`MAX_REDIRECTS`] redirects by hand, vetting every hop
-    /// and pinning DNS-resolved hosts to their vetted addresses.
-    async fn head_following_with<V, F>(&self, start: &Url, vet: V) -> Result<(reqwest::Response, Url)>
-    where
-        V: Fn(Url) -> F,
-        F: Future<Output = Result<VettedModelUrl>>,
-    {
-        let deadline = Instant::now() + HEAD_TIMEOUT;
-        let mut current = start.clone();
-        for _ in 0..=MAX_REDIRECTS {
-            let VettedModelUrl { url, addrs } = vet(current).await?;
-            let hop_host = url.host_str().unwrap_or_default().to_string();
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Upstream(format!("impossibile contattare {hop_host}: tempo scaduto")));
-            }
-            let req = if let (Some(host), false) = (url.host_str(), addrs.is_empty()) {
-                let client = reqwest::Client::builder()
-                    .user_agent(USER_AGENT)
-                    .connect_timeout(Duration::from_secs(15).min(left))
-                    .timeout(left)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .resolve_to_addrs(host, &addrs)
-                    .build()
-                    .map_err(Error::other)?;
-                client.head(url.clone())
-            } else {
-                self.client.head(url.clone()).timeout(left)
-            };
-            let r = req.send().await.map_err(|e| net_error(&hop_host, &e))?;
-            if !r.status().is_redirection() {
-                return Ok((r, url));
-            }
-            let Some(location) = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) else {
-                return Ok((r, url));
-            };
-            current = url.join(location).map_err(|e| Error::Invalid(format!("reindirizzamento non valido: {e}")))?;
+    fn head_options(&self) -> RedirectOptions<'_> {
+        RedirectOptions {
+            method: reqwest::Method::HEAD,
+            user_agent: USER_AGENT,
+            timeout: HEAD_TIMEOUT,
+            connect_timeout: Some(Duration::from_secs(15)),
+            max_redirects: MAX_REDIRECTS,
+            client: Some(&self.client),
         }
-        let host = start.host_str().unwrap_or_default();
-        Err(Error::Upstream(format!("troppi reindirizzamenti (più di {MAX_REDIRECTS}) da {host}")))
     }
 
     /// `HEAD` for size and file name; `file_name` and `sha256` come from the user when known.
@@ -202,7 +148,9 @@ impl UrlProvider {
         let allow_loopback = self.allow_loopback;
         let mut size = 0u64;
         let mut disp = None;
-        let (r, final_url) = self.head_following_with(&parsed, |u| vet_model_url(u, allow_loopback)).await?;
+        let (r, final_url) = follow_redirects_with(&parsed, &self.head_options(), |u| vet_model_url(u, allow_loopback), |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)?;
         let final_host = final_url.host_str().unwrap_or(host);
         if r.status().is_success() {
             let ctype = r.headers().get("content-type").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
@@ -542,39 +490,51 @@ mod tests {
 
         // Stand-in for a public origin: only `public_port` is treated as public; every other hop
         // goes through the real `vet_model_url(..., false)`.
-        let stand_in = move |u: Url| -> Pin<Box<dyn Future<Output = Result<VettedModelUrl>>>> {
+        let stand_in = move |u: Url| -> Pin<Box<dyn std::future::Future<Output = Result<VettedUrl>>>> {
             Box::pin(async move {
                 if u.host_str() == Some("127.0.0.1") && u.port() == Some(public_port) {
-                    return Ok(VettedModelUrl { url: u, addrs: vec![] });
+                    return Ok(VettedUrl { url: u, addrs: vec![] });
                 }
                 vet_model_url(u, false).await
             })
         };
 
         let p = UrlProvider::new();
+        let opts = p.head_options();
         let base = format!("http://127.0.0.1:{public_port}");
         for path in ["/to-loopback", "/to-metadata", "/to-v6-loopback", "/to-mapped"] {
             let start = Url::parse(&format!("{base}{path}")).unwrap();
-            let err = p.head_following_with(&start, stand_in).await.unwrap_err();
+            let err = follow_redirects_with(&start, &opts, stand_in, |_| Ok(None)).await.map_err(map_redirect_error).unwrap_err();
             assert!(matches!(err, Error::Denied(_)), "{path}: {err:?}");
         }
-        let file_err = p.head_following_with(&Url::parse(&format!("{base}/to-file")).unwrap(), stand_in).await.unwrap_err();
+        let file_err = follow_redirects_with(&Url::parse(&format!("{base}/to-file")).unwrap(), &opts, stand_in, |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)
+            .unwrap_err();
         assert!(matches!(file_err, Error::Invalid(_)), "{file_err:?}");
         assert_eq!(secret_hits.load(Ordering::SeqCst), 0, "redirect target on loopback must never be contacted");
 
         // Relative redirects resolve against the current hop URL and succeed when vetted.
-        let (res, final_url) = p.head_following_with(&Url::parse(&format!("{base}/relative")).unwrap(), stand_in).await.unwrap();
+        let (res, final_url) = follow_redirects_with(&Url::parse(&format!("{base}/relative")).unwrap(), &opts, stand_in, |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)
+            .unwrap();
         assert!(res.status().is_success());
         assert_eq!(final_url.path(), "/final.gguf");
 
         // Redirect loops stop after MAX_REDIRECTS hops.
-        let loop_err = p.head_following_with(&Url::parse(&format!("{base}/loop")).unwrap(), stand_in).await.unwrap_err();
+        let loop_err = follow_redirects_with(&Url::parse(&format!("{base}/loop")).unwrap(), &opts, stand_in, |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)
+            .unwrap_err();
         assert!(matches!(loop_err, Error::Upstream(_)), "{loop_err:?}");
         assert!(loop_err.to_string().contains("troppi reindirizzamenti"), "{loop_err}");
     }
 
     #[tokio::test]
     async fn mixed_public_and_private_dns_records_are_rejected_and_public_ones_are_pinned() {
+        use std::net::{IpAddr, SocketAddr};
+
         let answer = |ips: Vec<&'static str>| {
             move |_h: String, _p: u16| {
                 let parsed: Vec<IpAddr> = ips.iter().map(|s| s.parse().unwrap()).collect();
@@ -583,11 +543,12 @@ mod tests {
         };
 
         let u = Url::parse("https://models.example/a.gguf").unwrap();
-        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["93.184.216.34", "10.0.0.5"])).await, Err(Error::Denied(_))));
-        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["127.0.0.1", "93.184.216.34"])).await, Err(Error::Denied(_))));
-        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["169.254.169.254"])).await, Err(Error::Denied(_))));
+        let vet = |u, ips| async move { vet_url_with(u, VetPolicy::default(), answer(ips)).await.map_err(map_vet_error) };
+        assert!(matches!(vet(u.clone(), vec!["93.184.216.34", "10.0.0.5"]).await, Err(Error::Denied(_))));
+        assert!(matches!(vet(u.clone(), vec!["127.0.0.1", "93.184.216.34"]).await, Err(Error::Denied(_))));
+        assert!(matches!(vet(u.clone(), vec!["169.254.169.254"]).await, Err(Error::Denied(_))));
 
-        let ok = vet_model_url_with(u, false, answer(vec!["93.184.216.34"])).await.unwrap();
+        let ok = vet(u, vec!["93.184.216.34"]).await.unwrap();
         assert_eq!(ok.addrs, vec![SocketAddr::new("93.184.216.34".parse().unwrap(), 443)]);
     }
 }

@@ -1,31 +1,65 @@
 use crate::{arg_str, Risk, Tool, ToolContext, ToolOutput};
+use aiw_core::net::{
+    follow_redirects_with, proxy_applies, system_resolve, vet_url_with as core_vet_url_with, RedirectError, RedirectOptions, VetError,
+    VetPolicy, MAX_REDIRECTS,
+};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-pub use aiw_core::net::is_blocked_ip;
+pub use aiw_core::net::{is_blocked_ip, is_loopback_host, VettedUrl as Vetted};
 
 #[derive(Default)]
 pub struct WebFetchTool;
 
-/// Redirects followed by `web_fetch`; each hop is vetted again.
-const MAX_REDIRECTS: usize = 5;
 /// Time budget of one fetch, redirects included.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
+const FETCH_USER_AGENT: &str = "Mozilla/5.0 (compatible; AIWorkspaceLocal/0.1; +https://github.com/davides93/ai-workspace-local)";
 
-/// A URL that passed the network policy, with the addresses its host resolved to. The caller
-/// connects to exactly these addresses, so the DNS answer that was checked is the one used (no
-/// second lookup for an attacker to rebind). Empty for IP literals and when the policy does not
-/// look at addresses.
-#[derive(Debug, Clone)]
-pub struct Vetted {
-    pub url: reqwest::Url,
-    pub addrs: Vec<SocketAddr>,
+fn fetch_options() -> RedirectOptions<'static> {
+    RedirectOptions {
+        method: reqwest::Method::GET,
+        user_agent: FETCH_USER_AGENT,
+        timeout: FETCH_TIMEOUT,
+        connect_timeout: None,
+        max_redirects: MAX_REDIRECTS,
+        client: None,
+    }
+}
+
+fn map_vet_error(err: VetError) -> Error {
+    match err {
+        VetError::InvalidScheme => Error::Denied("solo URL http/https".into()),
+        VetError::MissingHost => Error::Invalid("URL senza host".into()),
+        VetError::DomainNotAllowed { host } => Error::Denied(format!("{host} non è tra i domini consentiti")),
+        VetError::BlockedAddress { host } => {
+            Error::Denied(format!("{host} è un indirizzo locale o privato: abilita la rete locale per questo agente"))
+        }
+        VetError::UnverifiableBehindProxy { host } => Error::Denied(format!(
+            "{host} non è verificabile: è attivo un proxy HTTP(S), che risolve i nomi da sé, e il nome non si risolve in locale. \
+             Per consentirlo aggiungi il dominio a network.allow_domains oppure escludilo dal proxy con NO_PROXY"
+        )),
+        VetError::DnsEmpty { host } => Error::Runtime(format!("impossibile risolvere {host}")),
+        VetError::DnsFailed { host, source } => Error::Runtime(format!("impossibile risolvere {host}: {source}")),
+    }
+}
+
+fn map_redirect_error(err: RedirectError) -> Error {
+    match err {
+        RedirectError::Caller(e) => e,
+        RedirectError::Timeout { .. } => Error::Runtime("timeout della richiesta".into()),
+        RedirectError::InvalidHeaderName => Error::Invalid("intestazione non valida".into()),
+        RedirectError::InvalidHeaderValue => Error::Invalid("valore dell'intestazione non valido".into()),
+        RedirectError::ClientBuild(e) => Error::other(e),
+        RedirectError::Request { source, .. } => Error::Runtime(source.to_string()),
+        RedirectError::InvalidRedirect(e) => Error::Invalid(format!("reindirizzamento non valido: {e}")),
+        RedirectError::TooManyRedirects { max, .. } => Error::Runtime(format!("troppi reindirizzamenti (più di {max})")),
+    }
 }
 
 /// Rejects non-HTTP schemes, private/loopback targets (unless allowed) and hosts outside the allowlist.
@@ -39,71 +73,6 @@ pub async fn vet_url(url: &str, ctx: &ToolContext) -> Result<Vetted> {
     vet_url_with(url, ctx, system_resolve, via_proxy).await
 }
 
-pub(crate) async fn system_resolve(host: String, port: u16) -> std::io::Result<Vec<IpAddr>> {
-    let found = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), port)))
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout DNS"))??;
-    Ok(found.map(|s| s.ip()).collect())
-}
-
-/// Will an HTTP(S) proxy from the environment carry the request to `u`? Then the proxy resolves
-/// the host name itself and the connection cannot be pinned to the addresses checked here.
-pub(crate) fn proxy_applies(u: &reqwest::Url) -> bool {
-    proxy_applies_with(u, |k| std::env::var(k).ok())
-}
-
-/// [`proxy_applies`] with the environment injected: `HTTPS_PROXY` for https, `HTTP_PROXY` for http,
-/// `ALL_PROXY` for both, minus the hosts listed in `NO_PROXY` (`*`, names and their subdomains,
-/// IP addresses, CIDR ranges; an optional `:port` is ignored).
-pub(crate) fn proxy_applies_with(u: &reqwest::Url, env: impl Fn(&str) -> Option<String>) -> bool {
-    let get = |names: &[&str]| names.iter().find_map(|k| env(k).filter(|v| !v.trim().is_empty()));
-    let configured = match u.scheme() {
-        "https" => get(&["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]),
-        _ => get(&["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]),
-    };
-    if configured.is_none() {
-        return false;
-    }
-    let Some(host) = u.host_str() else { return true };
-    let host = host.to_lowercase();
-    let host = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
-    let host_ip = host.parse::<IpAddr>().ok();
-    let no_proxy = get(&["NO_PROXY", "no_proxy"]).unwrap_or_default();
-    !no_proxy.split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).any(|e| no_proxy_entry_matches(&e, host, host_ip))
-}
-
-fn no_proxy_entry_matches(entry: &str, host: &str, host_ip: Option<IpAddr>) -> bool {
-    if entry == "*" {
-        return true;
-    }
-    if let Some((base, bits)) = entry.split_once('/') {
-        let (Ok(base), Ok(bits), Some(ip)) = (base.trim_matches(['[', ']']).parse::<IpAddr>(), bits.parse::<u32>(), host_ip) else {
-            return false;
-        };
-        let (a, b, width) = match (base, ip) {
-            (IpAddr::V4(a), IpAddr::V4(b)) => (u32::from(a) as u128, u32::from(b) as u128, 32),
-            (IpAddr::V6(a), IpAddr::V6(b)) => (u128::from(a), u128::from(b), 128),
-            _ => return false,
-        };
-        if bits > width {
-            return false;
-        }
-        let mask = if bits == 0 { 0 } else { (!0u128 << (128 - bits)) >> (128 - width) };
-        return (a & mask) == (b & mask);
-    }
-    // Drop a trailing `:port` (but not the colons of an IPv6 literal).
-    let entry = match entry.rsplit_once(':') {
-        Some((h, p)) if !h.contains(':') && p.chars().all(|c| c.is_ascii_digit()) => h,
-        _ => entry,
-    };
-    let entry = entry.trim_matches(['[', ']']);
-    if let (Ok(e), Some(ip)) = (entry.parse::<IpAddr>(), host_ip) {
-        return e == ip;
-    }
-    let entry = entry.trim_start_matches("*.").trim_start_matches('.');
-    !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}")))
-}
-
 /// `via_proxy`: a proxy will resolve the host name, so the connection cannot be pinned to the
 /// addresses checked here. A name that does not resolve locally then only goes through when the
 /// operator vouched for it with `network.allow_domains`.
@@ -113,49 +82,9 @@ where
     F: Future<Output = std::io::Result<Vec<IpAddr>>>,
 {
     let u = reqwest::Url::parse(url).map_err(|e| Error::Invalid(format!("URL non valido: {e}")))?;
-    if !matches!(u.scheme(), "http" | "https") {
-        return Err(Error::Denied("solo URL http/https".into()));
-    }
-    let host = u.host_str().ok_or_else(|| Error::Invalid("URL senza host".into()))?.to_lowercase();
-    if !ctx.allow_domains.is_empty() && !ctx.allow_domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
-        return Err(Error::Denied(format!("{host} non è tra i domini consentiti")));
-    }
-    if ctx.allow_private_network {
-        return Ok(Vetted { url: u, addrs: vec![] });
-    }
-    let local = || Error::Denied(format!("{host} è un indirizzo locale o privato: abilita la rete locale per questo agente"));
-    // `host_str` keeps the brackets of an IPv6 literal (`[::1]`), which do not parse as an address.
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = bare.parse::<IpAddr>() {
-        return if is_blocked_ip(&ip) { Err(local()) } else { Ok(Vetted { url: u, addrs: vec![] }) };
-    }
-    let name = bare.trim_end_matches('.');
-    if name == "localhost" || name.ends_with(".localhost") {
-        return Err(local());
-    }
-    let port = u.port_or_known_default().unwrap_or(80);
-    let ips = match resolve(name.to_string(), port).await {
-        Ok(ips) if !ips.is_empty() => ips,
-        // Behind a proxy a name we cannot resolve is not verifiable: only an explicit allowlist
-        // (checked above: the host matches it) lets it through.
-        _ if via_proxy => {
-            return if ctx.allow_domains.is_empty() {
-                Err(Error::Denied(format!(
-                    "{host} non è verificabile: è attivo un proxy HTTP(S), che risolve i nomi da sé, e il nome non si risolve in locale. \
-                     Per consentirlo aggiungi il dominio a network.allow_domains oppure escludilo dal proxy con NO_PROXY"
-                )))
-            } else {
-                Ok(Vetted { url: u, addrs: vec![] })
-            };
-        }
-        Ok(_) => return Err(Error::Runtime(format!("impossibile risolvere {host}"))),
-        Err(e) => return Err(Error::Runtime(format!("impossibile risolvere {host}: {e}"))),
-    };
-    // Every address counts: a name with one public and one private record is refused.
-    if ips.iter().any(is_blocked_ip) {
-        return Err(local());
-    }
-    Ok(Vetted { url: u, addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect() })
+    let policy =
+        VetPolicy { allow_loopback: false, allow_private_network: ctx.allow_private_network, allow_domains: &ctx.allow_domains, via_proxy };
+    core_vet_url_with(u, policy, resolve).await.map_err(map_vet_error)
 }
 
 /// GET `start` following redirects by hand (at most [`MAX_REDIRECTS`]): every hop goes through
@@ -167,62 +96,8 @@ where
     V: Fn(String) -> F,
     F: Future<Output = Result<Vetted>>,
 {
-    fetch_following_with(start, vet, |_| Ok(None)).await
-}
-
-/// [`fetch_following`] with a header chosen for each hop: `extra` is asked about every URL the request goes to, redirects
-/// included, and an `Err` stops the fetch before that request is sent. A credential is asked again at every hop, so a redirect
-/// to a host it is not meant for never carries it. A request that carries a header on a loopback address does not go through
-/// a proxy from the environment.
-async fn fetch_following_with<V, F, H>(start: &str, vet: V, extra: H) -> Result<(reqwest::Response, reqwest::Url)>
-where
-    V: Fn(String) -> F,
-    F: Future<Output = Result<Vetted>>,
-    H: Fn(&reqwest::Url) -> Result<Option<(String, String)>>,
-{
-    let deadline = Instant::now() + FETCH_TIMEOUT;
-    let mut next = start.to_string();
-    for _ in 0..=MAX_REDIRECTS {
-        let Vetted { url, addrs } = vet(next).await?;
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(Error::Runtime("timeout della richiesta".into()));
-        }
-        let header = extra(&url)?;
-        let mut builder = reqwest::Client::builder()
-            .timeout(left)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("Mozilla/5.0 (compatible; AIWorkspaceLocal/0.1; +https://github.com/davides93/ai-workspace-local)");
-        if let (Some(host), false) = (url.host_str(), addrs.is_empty()) {
-            builder = builder.resolve_to_addrs(host, &addrs);
-        }
-        let mut request = None;
-        if let Some((name, value)) = header {
-            let name =
-                reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| Error::Invalid("intestazione non valida".into()))?;
-            let mut value =
-                reqwest::header::HeaderValue::from_str(&value).map_err(|_| Error::Invalid("valore dell'intestazione non valido".into()))?;
-            value.set_sensitive(true);
-            if is_loopback_host(&url) {
-                builder = builder.no_proxy();
-            }
-            request = Some((name, value));
-        }
-        let mut get = builder.build().map_err(Error::other)?.get(url.clone());
-        if let Some((name, value)) = request {
-            get = get.header(name, value);
-        }
-        let res = get.send().await.map_err(|e| Error::Runtime(e.to_string()))?;
-        if !res.status().is_redirection() {
-            return Ok((res, url));
-        }
-        let Some(location) = res.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) else {
-            // A 3xx without a target (304, 300…) is a final answer.
-            return Ok((res, url));
-        };
-        next = url.join(location).map_err(|e| Error::Invalid(format!("reindirizzamento non valido: {e}")))?.to_string();
-    }
-    Err(Error::Runtime(format!("troppi reindirizzamenti (più di {MAX_REDIRECTS})")))
+    let start_url = reqwest::Url::parse(start).map_err(|e| Error::Invalid(format!("URL non valido: {e}")))?;
+    follow_redirects_with(&start_url, &fetch_options(), |u| vet(u.to_string()), |_| Ok(None)).await.map_err(map_redirect_error)
 }
 
 static HTML_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
@@ -308,14 +183,6 @@ async fn render_response(res: reqwest::Response, url: reqwest::Url, max: usize, 
         out.push_str(&format!("\n[risposta oltre {} MB: letta solo la parte iniziale]", MAX_BODY_BYTES >> 20));
     }
     Ok(if status.is_success() { ToolOutput::text(out) } else { ToolOutput::error(out) })
-}
-
-/// Is the host of `u` the local machine: `localhost`, `*.localhost` or a loopback address.
-pub fn is_loopback_host(u: &reqwest::Url) -> bool {
-    let Some(host) = u.host_str() else { return false };
-    let host = host.to_ascii_lowercase();
-    let bare = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
-    bare == "localhost" || bare.ends_with(".localhost") || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// What replaces a credential in what a server sends back.
@@ -430,8 +297,10 @@ impl Tool for WebFetchAuthTool {
             secrets.lock().unwrap().push(used.secret.clone());
             Ok(Some((used.header.clone(), used.value.clone())))
         };
+        let start_url = reqwest::Url::parse(start).map_err(|e| Error::Invalid(format!("URL non valido: {e}")))?;
+        let opts = fetch_options();
         let fetched = tokio::select! {
-            r = fetch_following_with(start, |u| async move { vet_url(&u, ctx).await }, header) => r,
+            r = follow_redirects_with(&start_url, &opts, |u| async move { vet_url(u.as_str(), ctx).await }, header) => r.map_err(map_redirect_error),
             _ = ctx.cancel.cancelled() => return Err(Error::Cancelled),
         };
         let (res, url) = fetched?;
@@ -466,6 +335,8 @@ pub(crate) async fn read_capped(mut res: reqwest::Response, cap: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aiw_core::net::proxy_applies_with;
+    use std::net::SocketAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
