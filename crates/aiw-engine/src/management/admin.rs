@@ -31,8 +31,8 @@
 //!   form of [`connector_target`], because what is stored can hold a secret the model must not see.
 
 use super::{
-    args_safe_up_to, clip, hidden_values, is_flag, is_secret_flag, names_a_secret, names_only_what_it_is_about, redact, require_owner,
-    secret_assignment, text, url_safe,
+    args_safe_up_to, clip, finish_json, hidden_values, is_flag, is_secret_flag, names_a_secret, names_only_what_it_is_about, redact,
+    require_owner, secret_assignment, text, url_safe, MIN_SECRET_LEN,
 };
 use crate::{Engine, Inner};
 use aiw_core::api::{AgentProfile, McpServerConfig, SECRET_MASK};
@@ -45,10 +45,6 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock, Weak};
 
-/// Longest answer, in characters: the limit the agent loop puts on a tool result.
-const MAX_CHARS: usize = 24_000;
-/// A stored value shorter than this is not hunted for in the answer: it would also match ordinary words.
-const MIN_SECRET_LEN: usize = 6;
 /// Longest value of a variable or header the model may write (a longer one is not a setting).
 const MAX_VALUE_CHARS: usize = 2_000;
 /// Longest command line the card, the answer and the audit show for a connector.
@@ -293,40 +289,7 @@ impl Tool for Admin {
             Kind::MemoryReview => memory_review(&e, &args)?,
             Kind::MemoryDelete => memory_delete(&e, &args)?,
         };
-        Ok(ToolOutput::text(finish(&e, value)))
-    }
-}
-
-// ------------------------------------------------------------------ the answer
-
-/// Serialises the answer after removing the exact value of every secret the app stores, and keeps it
-/// within the size the agent loop accepts.
-fn finish(e: &Engine, mut value: Value) -> String {
-    let mut secrets: Vec<String> = e.known_secrets().into_iter().filter(|s| s.chars().count() >= MIN_SECRET_LEN).collect();
-    // The longest first, so that a value that contains another is replaced whole.
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    secrets.dedup();
-    scrub(&mut value, &secrets);
-    let text = value.to_string();
-    if text.chars().count() <= MAX_CHARS {
-        return text;
-    }
-    let cut: String = text.chars().take(MAX_CHARS - 80).collect();
-    format!("{cut}… [risposta troncata]")
-}
-
-fn scrub(v: &mut Value, secrets: &[String]) {
-    match v {
-        Value::String(s) => {
-            for secret in secrets {
-                if s.contains(secret.as_str()) {
-                    *s = s.replace(secret.as_str(), SECRET_MASK);
-                }
-            }
-        }
-        Value::Array(a) => a.iter_mut().for_each(|x| scrub(x, secrets)),
-        Value::Object(m) => m.values_mut().for_each(|x| scrub(x, secrets)),
-        _ => {}
+        Ok(ToolOutput::text(finish_json(&e, value, "… [risposta troncata]")))
     }
 }
 
@@ -1559,7 +1522,7 @@ fn memory_delete(e: &Engine, args: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::management::{is_management, test_ctx, ALL, MODIFYING, STRONG};
+    use crate::management::{is_management, test_ctx, ALL, MAX_OUTPUT, MODIFYING, STRONG};
     use crate::tests::{engine, wait_finished};
     use crate::RunOrigin;
     use aiw_core::api::ApprovalRequest;
@@ -1592,7 +1555,7 @@ mod tests {
     async fn ok(e: &Engine, name: &str, args: Value) -> Value {
         let out = run(e, name, args).await.unwrap_or_else(|err| panic!("{name} failed: {err}"));
         assert!(!out.is_error, "{}", out.content);
-        assert!(out.content.chars().count() <= MAX_CHARS);
+        assert!(out.content.len() <= MAX_OUTPUT);
         serde_json::from_str(&out.content).unwrap_or_else(|err| panic!("{err}: {}", out.content))
     }
 
