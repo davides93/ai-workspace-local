@@ -132,7 +132,7 @@ export function SessionList({
             ) : agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select>}
           <Button
-            variant="primary" icon="plus" disabled={!(simple ? defaultAgent : agent) || creating}
+            variant="primary" icon="plus" pending={creating} disabled={!(simple ? defaultAgent : agent)}
             onClick={() => onCreate(simple ? { agent_id: defaultAgent, isolation: "none" } : { agent_id: agent, isolation: isolated ? "worktree" : "none" })}
           >
             {tr("chat.nuova")}</Button>

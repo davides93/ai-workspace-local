@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgEvent } from "./types";
-import { HttpTransport, pullBody, queryString } from "./http";
+import { DEFAULT_TIMEOUT_MS, HttpTransport, LONG_TIMEOUT_MS, pullBody, queryString, RequestTimeoutError } from "./http";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -497,5 +497,78 @@ describe("HttpTransport channels and mail accounts", () => {
     expect(out.pinned_at).toBe("2026-12-14T10:00:00Z");
     expect(`${calls[0].method} ${calls[0].url}`).toBe("PATCH /sessions/s%2F1");
     expect(JSON.parse(calls[0].body!)).toEqual({ pinned: true, archived: false });
+  });
+});
+
+describe("HttpTransport timeouts and cancellation", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function hangFetch() {
+    let capturedSignal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        capturedSignal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      });
+    });
+    return () => capturedSignal;
+  }
+
+  it("aborts standard req() calls after the default 30s timeout and throws a localized timeout error", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").system();
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - 1);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("uses the 60s timeout for long-running endpoints like runWorkflow", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").runWorkflow("wf_1");
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("aborts transcribe() after the 60s timeout and throws a localized timeout error", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").transcribe(new Blob(["wav"], { type: "audio/wav" }), "it");
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("forwards the caller AbortSignal in speak() and aborts fetch immediately when the caller cancels", async () => {
+    const getSignal = hangFetch();
+    const caller = new AbortController();
+    const p = new HttpTransport("http://h", "tok").speak({ text: "Ciao.", language: "it" }, caller.signal);
+    const handled = p.catch((e) => e);
+    expect(getSignal()?.aborted).toBe(false);
+    caller.abort();
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).not.toBeInstanceOf(RequestTimeoutError);
+    expect((err as DOMException).name).toBe("AbortError");
   });
 });

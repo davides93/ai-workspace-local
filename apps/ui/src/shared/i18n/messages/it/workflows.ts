@@ -58,6 +58,7 @@ export const workflowsIt = {
   "workflows.nessuna_esecuzione": "Nessuna esecuzione",
   "workflows.quando_il_workflow_parte_manualmente": "Quando il workflow parte, manualmente o da un trigger, trovi qui lo stato di ogni passo, il risultato e gli errori.",
   "workflows.esegui_ora": "Esegui ora",
+  "workflows.running": "In esecuzione…",
   "workflows.esecuzioni_del_workflow": "Esecuzioni del workflow",
   "workflows.non_riuscito": "· «{failed}» non riuscito",
   "workflows.identificativo_del_passo": "Identificativo del passo {number}",

@@ -7,4 +7,5 @@ export const commonIt = {
   "common.language_hint": "Automatica segue la lingua del dispositivo. Vale anche per le risposte degli assistenti nelle nuove conversazioni.",
   "common.error_unknown": "Errore sconosciuto",
   "common.error_network": "Impossibile raggiungere il workspace: controlla la connessione.",
+  "common.error_timeout": "La richiesta ha impiegato troppo tempo. Riprova.",
 } as const;

@@ -4,6 +4,9 @@ import { t } from "../i18n";
 export function errorMessage(e: unknown): string {
   // Browser network failures have English, engine-specific wording: say it in the interface language.
   if (e instanceof TypeError && /failed to fetch|networkerror|load failed|network request failed/i.test(e.message)) return t("common.error_network");
+  if (e && typeof e === "object" && "name" in e && ((e as { name: unknown }).name === "TimeoutError" || (e as { name: unknown }).name === "AbortError")) {
+    return t("common.error_timeout");
+  }
   if (e instanceof Error && e.message) return e.message;
   if (typeof e === "string" && e) return e;
   if (e && typeof e === "object" && "message" in e && typeof (e as { message: unknown }).message === "string") return (e as { message: string }).message;
