@@ -745,3 +745,70 @@ async fn starting_an_eval_run_requires_full_scope() {
     assert_eq!(st, StatusCode::OK, "{started}");
     assert_eq!(started["suite_id"], "canary");
 }
+
+#[tokio::test]
+async fn disabled_workspace_workflows_cannot_be_run_over_http_until_enabled() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let wf_dir = ws.path().join(".aiw").join("workflows");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    std::fs::write(
+        wf_dir.join("canary.yaml"),
+        "id: canary\nname: Canary\nenabled: true\ntrigger:\n  kind: manual\ninputs: {}\nsteps:\n  - id: scan\n    kind: tool\n    tool: list_dir\n    args:\n      path: \".\"\n",
+    )
+    .unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().into()),
+        workspace_root: Some(ws.path().into()),
+        mode: "daemon".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let app = router(e.clone(), None);
+    let device = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;
+    let device_auth = format!("Bearer {device}");
+    let owner_auth = format!("Bearer {}", e.token());
+    let dev_headers = [("host", "192.168.1.5:7777"), ("authorization", device_auth.as_str())];
+
+    // Workspace workflow is reported as disabled via GET /api/workflows.
+    let (st, _, list) = send(&app, req("GET", "/api/workflows", Some(LAN), &dev_headers, None)).await;
+    assert_eq!(st, StatusCode::OK, "{list}");
+    let canary = list.as_array().unwrap().iter().find(|w| w["id"] == "canary").expect("canary listed");
+    assert_eq!(canary["enabled"], json!(false), "{canary}");
+
+    // Paired device token gets HTTP 403 when trying to run the disabled workflow.
+    let (st, _, body) = send(&app, req("POST", "/api/workflows/canary/run", Some(LAN), &dev_headers, Some(json!({"inputs": {}})))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert!(e.workflow_runs().is_empty());
+
+    // Owner token also gets HTTP 403 while disabled.
+    let owner_headers = [("host", "192.168.1.5:7777"), ("authorization", owner_auth.as_str())];
+    let (st, _, body) = send(&app, req("POST", "/api/workflows/canary/run", Some(LAN), &owner_headers, Some(json!({"inputs": {}})))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert!(e.workflow_runs().is_empty());
+
+    // Once the owner enables the workflow, execution succeeds with the paired device token.
+    let mut enabled_wf = canary.clone();
+    enabled_wf["enabled"] = json!(true);
+    let (st, _, _) = send(&app, req("PUT", "/api/workflows/canary", Some(LAN), &dev_headers, Some(enabled_wf.clone()))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "paired device must not be able to enable a workflow");
+    let mut enable_req = req("PUT", "/api/workflows/canary", Some(LAN), &owner_headers, Some(enabled_wf));
+    enable_req.extensions_mut().insert(security::TlsConn);
+    let (st, _, saved) = send(&app, enable_req).await;
+    assert_eq!(st, StatusCode::OK, "{saved}");
+    assert_eq!(saved["enabled"], json!(true));
+
+    let (st, _, run) = send(&app, req("POST", "/api/workflows/canary/run", Some(LAN), &dev_headers, Some(json!({"inputs": {}})))).await;
+    assert_eq!(st, StatusCode::OK, "{run}");
+    let run_id = run["id"].as_str().unwrap().to_string();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == run_id && r.status == "succeeded") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(e.workflow_runs().into_iter().find(|r| r.id == run_id).unwrap().status, "succeeded");
+}

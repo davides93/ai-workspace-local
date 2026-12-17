@@ -26,7 +26,7 @@ async fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
 
 fn approval_workflow() -> WorkflowDef {
     serde_json::from_value(json!({
-        "id": "durable", "name": "Durable", "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+        "id": "durable", "name": "Durable", "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
         "steps": [
             {"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "."}},
             {"id": "ok", "kind": "approval", "message": "Procedo?"},
@@ -109,7 +109,7 @@ async fn approval_step_takes_its_default_when_time_runs_out() {
     let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
     e.save_workflow(
         serde_json::from_value(json!({
-            "id": "late", "name": "Late", "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": "late", "name": "Late", "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [
                 {"id": "ok", "kind": "approval", "message": "Procedo?", "timeout_s": 1, "default": "allow"},
                 {"id": "after", "kind": "tool", "tool": "list_dir", "args": {"path": "."}}
@@ -205,7 +205,7 @@ async fn agents_running_together_in_a_workflow_get_their_own_sessions() {
     .unwrap();
     e.save_workflow(
         serde_json::from_value(json!({
-            "id": "par", "name": "Par", "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": "par", "name": "Par", "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [
                 {"id": "both", "kind": "parallel", "steps": [
                     {"id": "a", "kind": "agent", "agent": "operator", "prompt": "primo"},
@@ -264,7 +264,7 @@ async fn engine_with_team_members(turns: Vec<Vec<aiw_runtimes::ChatDelta>>) -> (
 async fn a_team_step_runs_the_team_in_its_own_session_and_its_answer_is_the_output() {
     let (e, _d, _w) = engine_with_team_members(vec![ScriptedBackend::text_turn("uno"), ScriptedBackend::text_turn("due")]).await;
     e.save_workflow(serde_json::from_value(json!({
-        "id": "notturno", "name": "Notturno", "enabled": false, "trigger": {"kind": "cron", "expr": "0 3 * * *"}, "inputs": {"tema": "AI"},
+        "id": "notturno", "name": "Notturno", "enabled": true, "trigger": {"kind": "cron", "expr": "0 3 * * *"}, "inputs": {"tema": "AI"},
         "steps": [{"id": "squad", "kind": "team", "team": "squadra", "prompt": "Studia {{inputs.tema}}", "retry": 1}]
     }))
     .unwrap())
@@ -284,7 +284,7 @@ async fn a_team_step_of_a_missing_team_fails_the_run_and_a_used_team_cannot_be_d
     let (e, _d, _w) = engine_with_team_members(vec![]).await;
     let wf = |id: &str, team: &str| {
         serde_json::from_value::<WorkflowDef>(json!({
-            "id": id, "name": id, "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": id, "name": id, "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [{"id": "squad", "kind": "parallel", "steps": [{"id": "in", "kind": "team", "team": team, "prompt": "x"}]}]
         }))
         .unwrap()
@@ -304,7 +304,7 @@ async fn a_team_step_of_a_missing_team_fails_the_run_and_a_used_team_cannot_be_d
 }
 
 fn simple_workflow(id: &str, steps: serde_json::Value) -> WorkflowDef {
-    serde_json::from_value(json!({"id": id, "name": id, "enabled": false, "trigger": {"kind": "manual"}, "inputs": {}, "steps": steps}))
+    serde_json::from_value(json!({"id": id, "name": id, "enabled": true, "trigger": {"kind": "manual"}, "inputs": {}, "steps": steps}))
         .unwrap()
 }
 
@@ -314,7 +314,6 @@ async fn a_subworkflow_is_a_normal_run_that_points_at_its_parent() {
     let ws = tempfile::tempdir().unwrap();
     std::fs::write(ws.path().join("a.txt"), "x").unwrap();
     let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
-    // The child is disabled: that only concerns its triggers.
     e.save_workflow(simple_workflow(
         "figlio",
         json!([{"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "{{inputs.dir}}"}}]),
