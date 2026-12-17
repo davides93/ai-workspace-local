@@ -43,7 +43,7 @@ use aiw_tools::mcp::launch::{approval_hash, command_line};
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, LazyLock, Weak};
 
 /// Longest answer, in characters: the limit the agent loop puts on a tool result.
 const MAX_CHARS: usize = 24_000;
@@ -333,8 +333,7 @@ fn scrub(v: &mut Value, secrets: &[String]) {
 /// The formats of key that are recognised by their shape, wherever they are written (the redactor of the
 /// traces knows the same, without the word boundary, which an ordinary word like `task-` would trip over).
 fn known_key_formats() -> &'static regex::Regex {
-    static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
             r"(?x)
               \bsk-[A-Za-z0-9_\-]{16,}
@@ -345,7 +344,8 @@ fn known_key_formats() -> &'static regex::Regex {
             | -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY-----",
         )
         .expect("static pattern")
-    })
+    });
+    &RE
 }
 
 /// Does this text carry something the redactor would hide (a credential in a URL, `token=…`, `Bearer …`) or a

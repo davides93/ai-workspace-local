@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// `models.dir/<provider>/<owner>/<repo>/<sub-folder>/<file>` is the deepest layout we write.
 const MAX_DEPTH: usize = 6;
@@ -56,16 +56,15 @@ type GgufKey = (PathBuf, u64, u64);
 
 /// Header of a GGUF file, cached by `(path, mtime, size)`: `/api/models` rescans on every call.
 pub fn gguf_info_cached(path: &Path) -> Option<Arc<GgufInfo>> {
-    static CACHE: OnceLock<Mutex<HashMap<GgufKey, Option<Arc<GgufInfo>>>>> = OnceLock::new();
+    static CACHE: LazyLock<Mutex<HashMap<GgufKey, Option<Arc<GgufInfo>>>>> = LazyLock::new(Default::default);
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
     let key = (path.to_path_buf(), mtime, meta.len());
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(&key) {
+    if let Some(hit) = CACHE.lock().unwrap().get(&key) {
         return hit.clone();
     }
     let info = gguf::read_gguf(path).ok().map(Arc::new);
-    let mut c = cache.lock().unwrap();
+    let mut c = CACHE.lock().unwrap();
     if c.len() > 4096 {
         c.clear();
     }
