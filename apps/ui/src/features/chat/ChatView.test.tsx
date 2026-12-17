@@ -135,8 +135,11 @@ describe("chat, simple interface", () => {
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
 
-    // Trigger Kill Switch: halted banner appears in MoreSheet and ProactiveStrip, and Resume clears it.
+    // Trigger Kill Switch: confirmation modal opens, confirming shows halted banner in MoreSheet, and Resume clears it.
     await user.click(within(menu).getByRole("button", { name: /Kill switch/ }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Ferma tutto" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
     expect(await within(menu).findByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
     await user.click(within(menu).getByRole("button", { name: "Riprendi" }));
     await waitFor(() => expect(within(menu).queryByText("Assistente proattivo fermato dal Kill switch")).toBeNull());

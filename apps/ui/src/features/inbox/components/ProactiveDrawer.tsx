@@ -3,6 +3,7 @@ import { t } from "../../../shared/i18n";
 import { isNotFound } from "../../../shared/lib/errors";
 import { formatNumber } from "../../../shared/lib/format";
 import { Button, Drawer, EmptyState } from "../../../shared/ui";
+import { useChannels } from "../../channels/api";
 import { useTasks } from "../api";
 import { finishedTasks, openTasks } from "../model/tasks";
 import { useProactiveProposals } from "../useProactiveProposals";
@@ -21,6 +22,8 @@ import "../inbox.css";
 export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const { proposals, status, busyId, level, killed, approve, dismiss, tick, isTicking } = useProactiveProposals();
   const tasks = useTasks();
+  const channels = useChannels(killed);
+  const hasDisabledChannels = (channels.data ?? []).some((c) => !c.enabled);
   const { resume, isPending: resuming } = useSetProactiveLevel();
 
   const off = level === "off";
@@ -66,7 +69,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {killed && <ProactiveHaltedBanner disabled={resuming} onResume={() => resume(level)} />}
+        {killed && <ProactiveHaltedBanner disabled={resuming} hasDisabledChannels={hasDisabledChannels} onResume={() => resume(level)} />}
 
         <ProposalSections
           proposals={proposals}

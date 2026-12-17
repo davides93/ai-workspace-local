@@ -19,7 +19,7 @@ import { t } from "../../shared/i18n";
  * (device, mode, language, theme and the kill switch live in that menu). The update notice opens the updater
  * in a dialog there (the Impostazioni page is not reachable); in developer mode it links to it.
  */
-export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId; onOpenPalette: () => void; onOpenMenu: () => void }) {
+export function Rail({ current, onOpenPalette, onOpenMenu, onKill }: { current?: RouteId; onOpenPalette: () => void; onOpenMenu: () => void; onKill: () => void }) {
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
   const [mode] = useUiMode();
@@ -80,7 +80,7 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
       ))}
       {!simple && (
         <div className="rail-foot">
-          <KillSwitch />
+          <KillSwitch onTrigger={onKill} />
         </div>
       )}
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}

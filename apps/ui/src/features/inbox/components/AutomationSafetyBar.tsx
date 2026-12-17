@@ -1,6 +1,7 @@
-import { Pill } from "../../../shared/ui";
+import { Button, Pill } from "../../../shared/ui";
 import { useProactiveStatus } from "../api";
 import { statusLine } from "../model/proposals";
+import { useSetProactiveLevel } from "../useSetProactiveLevel";
 import { t } from "../../../shared/i18n";
 
 /**
@@ -9,6 +10,7 @@ import { t } from "../../../shared/i18n";
  */
 export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: boolean }) {
   const { data: status } = useProactiveStatus();
+  const { resume, isPending } = useSetProactiveLevel();
   if (!status) return null;
 
   const stopped = status.stopped_by_kill_switch;
@@ -59,7 +61,18 @@ export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: b
           <span>{budgetLabel}</span>
         </div>
       </div>
-      {notice && <p className={`asb-notice text-xs${stopped ? " asb-notice-crit" : " muted"}`}>{notice}</p>}
+      {notice && (
+        stopped ? (
+          <div className="asb-notice-row">
+            <p className="asb-notice text-xs asb-notice-crit">{notice}</p>
+            <Button size="sm" variant="primary" disabled={isPending} onClick={() => resume(status.level)}>
+              {t("inbox.proactive_resume")}
+            </Button>
+          </div>
+        ) : (
+          <p className="asb-notice text-xs muted">{notice}</p>
+        )
+      )}
     </section>
   );
 }
