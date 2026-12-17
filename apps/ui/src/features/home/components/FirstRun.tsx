@@ -3,7 +3,7 @@ import { Link, navigate } from "../../../app/router";
 import { defaultAgentId } from "../../../shared/lib/agents";
 import { cx } from "../../../shared/lib/cx";
 import { formatBytes, formatPercent } from "../../../shared/lib/format";
-import { Button, Icon, Meter, Panel } from "../../../shared/ui";
+import { AccessibleText, Button, Icon, Meter, Panel } from "../../../shared/ui";
 import type { CatalogModel, DownloadProgress, InferenceProfile, LocalModel, RuntimeInfo, SystemInfo } from "../../../shared/api/types";
 import { useAgents } from "../../agents/api";
 import { useCreateSession } from "../../chat/api";
@@ -113,7 +113,9 @@ export function FirstRun({ steps, runtimes, models, profile, device, onDismiss }
       title={t("home.per_iniziare")} icon="sparkle" className="hm-firstrun"
       actions={
         <>
-          <span className="faint text-sm num" aria-label={tr("home.passi_su_completati", { done, length: steps.length })}>{t("home.di", { done, length: steps.length })}</span>
+          <AccessibleText className="faint text-sm num" label={tr("home.passi_su_completati", { done, length: steps.length })}>
+            {t("home.di", { done, length: steps.length })}
+          </AccessibleText>
           <Button size="sm" variant="ghost" onClick={onDismiss} title={tr("home.nasconde_questo_elenco")}>{t("home.nascondi")}</Button>
         </>
       }

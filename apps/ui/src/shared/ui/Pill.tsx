@@ -20,6 +20,8 @@ export function Chip({ children, hot, title, className }: { children: ReactNode;
   return <span className={cx("chip", hot && "hot", className)} title={title}>{children}</span>;
 }
 
-export function Chips({ children, label }: { children: ReactNode; label?: string }) {
-  return <div className="chips" aria-label={label}>{children}</div>;
+export function Chips({ children, label, className }: { children: ReactNode; label?: string; className?: string }) {
+  return label
+    ? <div className={cx("chips", className)} role="group" aria-label={label}>{children}</div>
+    : <div className={cx("chips", className)}>{children}</div>;
 }

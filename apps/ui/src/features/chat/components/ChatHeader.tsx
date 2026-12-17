@@ -91,10 +91,10 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
         {!simple && <IconButton aria-label={t("chat.pannello_del_run")} aria-pressed={inspectorOpen} icon="panel" onClick={onToggleInspector} className={inspectorOpen ? "is-on" : undefined} />}
         {onOpenMenu && (
           <span className="ws-menu-wrap">
-            <button type="button" className="icon-btn ws-menu-btn" aria-label={t("shell.menu")} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
+            <button type="button" className="icon-btn ws-menu-btn" aria-label={menuLabel} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
               <Icon name="more" size={18} />
             </button>
-            <InboxBadge />
+            <InboxBadge decorative />
           </span>
         )}
       </div>

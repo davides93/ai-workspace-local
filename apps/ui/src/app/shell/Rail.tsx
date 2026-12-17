@@ -26,9 +26,10 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
   const [updating, setUpdating] = useState(false);
   const simple = mode === "simple";
   const openProposals = useOpenProposalCount();
-  const menuLabel = openProposals > 0
-    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
-    : t("shell.menu");
+  const proposalCountLabel = openProposals > 0
+    ? (openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals }))
+    : null;
+  const menuLabel = proposalCountLabel ? `${t("shell.menu")} · ${proposalCountLabel}` : t("shell.menu");
   return (
     <nav className="rail" aria-label={t("shell.sezioni")}>
       <div className="brand">
@@ -62,8 +63,9 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
           <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={onOpenMenu} title={menuLabel}>
             <Icon name="more" size={16} />
             <span className="nav-text">{t("shell.menu")}</span>
+            {proposalCountLabel && <>{" "}<span className="sr-only">{proposalCountLabel}</span></>}
           </button>
-          <InboxBadge />
+          <InboxBadge decorative />
         </div>
       )}
       {hasNavigation(ROUTES, mode) && navGroups(GROUPS, ROUTES, mode).map(({ group, label, routes }) => (
