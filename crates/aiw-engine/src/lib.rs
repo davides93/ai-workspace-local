@@ -16,6 +16,7 @@ mod browser_view;
 pub use browser_live::{Frame as BrowserFrame, HumanInput as BrowserInput, LiveState as BrowserState};
 pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserViewStatus};
 pub mod channels;
+pub mod chat_io;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
@@ -2001,6 +2002,63 @@ impl Engine {
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         self.0.store.session(session_id)?; // an unknown session is not an empty conversation
         self.0.store.messages(session_id)
+    }
+    /// Exports a single session in portable JSON (`json`), Markdown (`md`), or plain text (`txt`).
+    pub fn export_session(&self, session_id: &str, format: Option<&str>) -> Result<ChatExportFile> {
+        let fmt = chat_io::ChatExportFormat::parse(format)?;
+        let session = self.session(session_id)?;
+        let messages = self.0.store.messages(session_id)?;
+        chat_io::export_single(&session, &messages, fmt)
+    }
+    /// Exports all user sessions and their ordered messages into one portable JSON file.
+    /// Excludes internal proactive sessions by default; archived sessions are included only when requested.
+    pub fn export_all_sessions(&self, include_archived: bool) -> Result<ChatExportFile> {
+        let sessions = self.0.store.all_sessions()?;
+        let mut items = Vec::new();
+        for s in sessions {
+            if s.kind == "internal" || s.agent_id.starts_with(proactive::PROACTIVE_PREFIX) {
+                continue;
+            }
+            if !include_archived && s.archived_at.is_some() {
+                continue;
+            }
+            let msgs = self.0.store.messages(&s.id)?;
+            items.push((s, msgs));
+        }
+        chat_io::export_bulk(items)
+    }
+    /// Imports chats from portable workspace JSON, Open WebUI JSON (standard or legacy), or ChatGPT JSON.
+    /// Validates JSON before writing, assigns fresh IDs, binds to the chosen or default agent, and persists
+    /// each session + its messages in one SQLite transaction so FTS5 indexes them automatically.
+    pub fn import_sessions(&self, req: &ChatImportRequest) -> Result<ChatImportReport> {
+        let target_agent = self.resolve_import_agent(req.agent_id.as_deref())?;
+        let batch = chat_io::parse_import_payload(&req.content)?;
+        let report = chat_io::materialize_and_persist(batch, &target_agent, |s, msgs| self.0.store.import_session_with_messages(s, msgs));
+        Ok(report)
+    }
+    fn resolve_import_agent(&self, requested: Option<&str>) -> Result<String> {
+        if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+            match id.strip_prefix(TEAM_PREFIX) {
+                Some(team_id) => {
+                    self.team(team_id)?;
+                    return Ok(id.to_string());
+                }
+                None => {
+                    self.agent(id)?;
+                    return Ok(id.to_string());
+                }
+            }
+        }
+        if let Some(default_id) = self.0.config.get_str("agent.default").filter(|s| !s.trim().is_empty()) {
+            if self.agent(&default_id).is_ok() {
+                return Ok(default_id);
+            }
+        }
+        if self.agent("operator").is_ok() {
+            return Ok("operator".into());
+        }
+        let first = self.agents()?.into_iter().next().ok_or_else(|| Error::Invalid("nessun agente configurato nel workspace".into()))?;
+        Ok(first.id)
     }
 
     // ------------------------------------------------------------------ feedback
