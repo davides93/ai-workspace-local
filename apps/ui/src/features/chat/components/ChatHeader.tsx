@@ -1,4 +1,3 @@
-import { Link } from "../../../app/router";
 import type { ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
@@ -7,6 +6,7 @@ import { routingModeHint, routingPillLabel } from "../../../shared/lib/routing";
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
+import { hasSessionOverrides } from "../model/sessionOverrides";
 
 import { t, t as tr } from "../../../shared/i18n";
 /** Id of the «Browser» button: the chat gives the focus back to it when the panel closes. */
@@ -31,7 +31,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, onOpenModelControls, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -48,6 +48,8 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
   simple?: boolean;
   /** Simple interface: opens the options of the conversation (model, approval, reasoning, voice); the model button of the header. */
   onOpenOptions?: () => void;
+  /** Developer interface: opens the right-hand Inspector and focuses the model selector. */
+  onOpenModelControls?: () => void;
   /** Present when the session list is off-canvas. */
   sessionsButton?: { onClick: () => void; expanded: boolean };
   inspectorOpen: boolean;
@@ -116,12 +118,28 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
             </li>
           )}
           {profile && !(simple && onOpenOptions) && (
-            <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || "nessun modello" })}>
-              {simple
-                ? <span className="ws-meta-text">{role ?? profile.name}</span>
-                : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}
-              {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
-            </Meta>
+            !simple && onOpenModelControls ? (
+              <li>
+                <button
+                  type="button"
+                  className="pill neutral pill-btn ws-model-btn"
+                  onClick={onOpenModelControls}
+                  title={t("chat.apri_controlli_modello")}
+                  data-testid="chat-model-pill"
+                >
+                  <Icon name="settings" size={13} />
+                  <span className="sr-only">{t("chat.modello")}: </span>
+                  <span className="ws-meta-text">{profile.name}</span>
+                  {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
+                  {hasSessionOverrides(session) && <span className="ws-customized-dot" aria-label={t("chat.personalizzato")} title={t("chat.personalizzato")} />}
+                </button>
+              </li>
+            ) : (
+              <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || "nessun modello" })}>
+                <span className="ws-meta-text">{role ?? profile.name}</span>
+                {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
+              </Meta>
+            )
           )}
           {profile && routing && (
             <Meta

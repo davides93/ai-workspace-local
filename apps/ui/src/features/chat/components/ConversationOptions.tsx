@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from "react";
 import { Button, Icon, IconButton, Select, Sheet } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, SessionPatchInput, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
+import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
+import { SessionOverridesFields } from "./SessionOverridesFields";
 
 import { t } from "../../../shared/i18n";
 
@@ -19,7 +21,7 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
  * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
+  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, running = false, onPatchSession, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
@@ -46,6 +48,8 @@ export function ConversationOptions({
     blockedByPrivacy?: boolean;
     onChange: (mode: RoutingMode | null) => void;
   };
+  running?: boolean;
+  onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
 }) {
@@ -212,6 +216,38 @@ export function ConversationOptions({
               </button>
               <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
             </div>
+          )}
+          {session && onPatchSession && (
+            <details className="ws-advanced-params" data-testid="conv-advanced-params">
+              <summary className="ws-advanced-summary">
+                <span>{t("chat.parametri_avanzati")}</span>
+                {hasAdvancedOverrides(session) && (
+                  <span className="ws-customized-pill">{t("chat.personalizzato")}</span>
+                )}
+              </summary>
+              <div className="ws-advanced-body">
+                {hasAdvancedOverrides(session) && (
+                  <div className="ws-advanced-actions">
+                    <button
+                      type="button"
+                      className="ws-reset-btn"
+                      disabled={running}
+                      onClick={() => void onPatchSession({ inference_overrides: null, system_prompt: null })}
+                    >
+                      {t("chat.ripristina_predefiniti")}
+                    </button>
+                  </div>
+                )}
+                <SessionOverridesFields
+                  session={session}
+                  profile={profile}
+                  agent={agent}
+                  running={running}
+                  idPrefix="ws-opt"
+                  onPatch={onPatchSession}
+                />
+              </div>
+            </details>
           )}
         </div>
       </Sheet>

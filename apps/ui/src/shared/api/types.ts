@@ -807,11 +807,25 @@ export interface SessionsQuery {
   include_archived?: boolean;
 }
 
+export interface InferenceOverrides {
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  context?: number;
+}
+
+export interface RunOverrides {
+  inference_overrides?: InferenceOverrides;
+  system_prompt?: string;
+}
+
 export interface SessionPatchInput {
   title?: string;
   profile?: string | null;
   mode?: PolicyMode | null;
   routing_mode?: RoutingMode | null;
+  inference_overrides?: InferenceOverrides | null;
+  system_prompt?: string | null;
   pinned?: boolean;
   archived?: boolean;
   topic?: string | null;
@@ -854,6 +868,10 @@ export interface Session {
   mode?: PolicyMode;
   /** Hybrid routing override for this conversation only. A chat can only tighten the effective mode. */
   routing_mode?: RoutingMode;
+  /** Sampling and context overrides chosen for this conversation only; absent: the profile's own parameters. */
+  inference_overrides?: InferenceOverrides;
+  /** System prompt override chosen for this conversation only; absent: the agent's own system prompt. */
+  system_prompt?: string;
 }
 
 export interface RouteMessageRequest {
