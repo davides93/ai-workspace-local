@@ -3,6 +3,7 @@
 .form-section { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .form-section + .form-section { padding-top: var(--space-6); border-top: 1px solid var(--line); }
 .form-section-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
+.form-section-head h2, .form-section-head h3 { font-size: var(--fs-md); font-weight: 650; }
 .form-section-actions { margin-left: auto; }
 
 /* Actions in the header of a detail panel (agent, workflow): one group that wraps as a unit. */
@@ -11,7 +12,7 @@
 @media (max-width: 700px) {
   .form-section + .form-section { padding-top: var(--space-5); }
   /* On a phone the title takes a whole line and the actions sit below it. */
-  .panel-head:has(.detail-actions) h2 { flex: 1 1 100%; }
+  .panel-head:has(.detail-actions) h1, .panel-head:has(.detail-actions) h2 { flex: 1 1 100%; }
   .detail-actions { flex: 1 1 100%; justify-content: flex-start; }
   .detail-actions .btn.primary { flex: 1 1 100%; justify-content: center; order: 2; }
 }

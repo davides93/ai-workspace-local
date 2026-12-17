@@ -140,7 +140,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
         />
         <TabPanel idPrefix="wfd" id={tab}>
           {tab === "editor" && (
-            <EditorTab draft={draft} setDraft={setDraft} issues={shown} catalog={catalog} workflowId={isNew ? "" : saved.id} savedSecret={secret} enabled={saved.enabled} lastRun={wfRuns[0]} json={previewJson({ ...plain, id: liveId })} />
+            <EditorTab draft={draft} setDraft={setDraft} issues={shown} catalog={catalog} workflowId={isNew ? "" : saved.id} savedSecret={secret} enabled={saved.enabled} lastRun={wfRuns[0]} json={previewJson({ ...plain, id: liveId })} sectionHeadingLevel={isPhone ? 2 : 3} />
           )}
           {tab === "runs" && (
             <RunsPanel runs={wfRuns} selectedId={openRun?.id} onOpen={(id) => setQuery({ run: id }, { replace: false })} onRun={runNow} runDisabled={dirty || run.isPending} />

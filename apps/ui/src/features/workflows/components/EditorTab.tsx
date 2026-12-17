@@ -10,7 +10,7 @@ import { TriggerEditor } from "./TriggerEditor";
 
 import { t as tr } from "../../../shared/i18n";
 /** The visual editor: general data, trigger, inputs and steps, with the checks and the live JSON below. */
-export function EditorTab({ draft, setDraft, issues, catalog, workflowId, savedSecret, enabled, lastRun, json }: {
+export function EditorTab({ draft, setDraft, issues, catalog, workflowId, savedSecret, enabled, lastRun, json, sectionHeadingLevel = 3 }: {
   draft: KeyedDraft;
   setDraft: Dispatch<SetStateAction<KeyedDraft>>;
   issues: Issue[];
@@ -21,12 +21,13 @@ export function EditorTab({ draft, setDraft, issues, catalog, workflowId, savedS
   enabled: boolean;
   lastRun?: WorkflowRun;
   json: string;
+  sectionHeadingLevel?: 2 | 3;
 }) {
   const nameIssue = issues.find((i) => i.scope === "meta" && i.field === "name");
   const set = <K extends keyof KeyedDraft>(k: K, v: KeyedDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const stepUids = draft.steps.map((s) => s.uid);
   return (
-    <FormSections>
+    <FormSections headingLevel={sectionHeadingLevel}>
       <FormSection id="general" title={tr("workflows.generale")}>
         <div className="form-grid">
           <Field label={tr("workflows.nome")} htmlFor="wf-name" error={nameIssue?.message}>
