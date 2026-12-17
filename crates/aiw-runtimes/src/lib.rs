@@ -29,7 +29,7 @@ pub use privacy::{
     is_loopback_endpoint, EmbedPolicy, ImageConsentHandler, ImageConsentRequest, ImagePolicy, PrivacyConfig, PrivacyDefaults,
     PrivacyDefaultsProvider, PrivacyEvent, PrivacyEventSink, PrivacyHooks, PrivacyMaskingBackend, PrivacyMode, SecretsProvider,
 };
-pub use registry::{ModelResolver, RuntimeRegistry};
+pub use registry::{MmprojResolver, ModelResolver, RuntimeRegistry};
 pub use scripted::ScriptedBackend;
 pub use types::*;
 
