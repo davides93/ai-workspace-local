@@ -27,16 +27,6 @@
       }
     }
   },
-  "/chat/ses_bug [simple, dialog:Lezioni da rivedere]": {
-    "1440x900": {
-      "dark": {
-        "heading-order": 1
-      },
-      "light": {
-        "heading-order": 1
-      }
-    }
-  },
   "/chat/ses_bug [simple]": {
     "1440x900": {
       "dark": {
@@ -77,46 +67,6 @@
       }
     }
   },
-  "/chat/ses_pdf [simple, dialog:Altro]": {
-    "1440x900": {
-      "dark": {
-        "heading-order": 1
-      },
-      "light": {
-        "heading-order": 1
-      }
-    }
-  },
-  "/chat/ses_pdf [simple, dialog:Cerca e comandi]": {
-    "1440x900": {
-      "dark": {
-        "heading-order": 1
-      },
-      "light": {
-        "heading-order": 1
-      }
-    }
-  },
-  "/chat/ses_pdf [simple, dialog:Conferme in attesa (1)]": {
-    "1440x900": {
-      "dark": {
-        "heading-order": 1
-      },
-      "light": {
-        "heading-order": 1
-      }
-    }
-  },
-  "/chat/ses_pdf [simple, dialog:More]": {
-    "1440x900": {
-      "dark": {
-        "heading-order": 1
-      },
-      "light": {
-        "heading-order": 1
-      }
-    }
-  },
   "/chat/ses_pdf [simple]": {
     "1440x900": {
       "dark": {
@@ -138,42 +88,6 @@
     },
     "320x568": {
       "dark-oled": {
-        "landmark-unique": 1
-      },
-      "light": {
-        "landmark-unique": 1
-      }
-    },
-    "390x844": {
-      "dark": {
-        "landmark-unique": 1
-      },
-      "light": {
-        "landmark-unique": 1
-      }
-    }
-  },
-  "/devices [dialog:Copia il token adesso]": {
-    "1440x900": {
-      "dark": {
-        "landmark-unique": 1
-      },
-      "light": {
-        "landmark-unique": 1
-      }
-    },
-    "390x844": {
-      "dark": {
-        "landmark-unique": 1
-      },
-      "light": {
-        "landmark-unique": 1
-      }
-    }
-  },
-  "/devices [dialog:Nuovo token per un'app]": {
-    "1440x900": {
-      "dark": {
         "landmark-unique": 1
       },
       "light": {
