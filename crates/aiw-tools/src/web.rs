@@ -104,10 +104,33 @@ fn no_proxy_entry_matches(entry: &str, host: &str, host_ip: Option<IpAddr>) -> b
     !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}")))
 }
 
+/// [`vet_url_with`] for a public fetch (no private network, no domain allowlist), resolving names
+/// with the system resolver and honouring environment proxy settings.
+pub(crate) async fn vet_public_url(url: &str) -> Result<Vetted> {
+    let via_proxy = reqwest::Url::parse(url).is_ok_and(|u| proxy_applies(&u));
+    vet_url_policy_with(url, false, &[], system_resolve, via_proxy).await
+}
+
 /// `via_proxy`: a proxy will resolve the host name, so the connection cannot be pinned to the
 /// addresses checked here. A name that does not resolve locally then only goes through when the
 /// operator vouched for it with `network.allow_domains`.
 pub(crate) async fn vet_url_with<R, F>(url: &str, ctx: &ToolContext, resolve: R, via_proxy: bool) -> Result<Vetted>
+where
+    R: Fn(String, u16) -> F,
+    F: Future<Output = std::io::Result<Vec<IpAddr>>>,
+{
+    vet_url_policy_with(url, ctx.allow_private_network, &ctx.allow_domains, resolve, via_proxy).await
+}
+
+/// Core URL vetting against scheme, domain allowlist, literal/resolved IP blocking, localhost
+/// names, and proxy-resolution rules.
+pub(crate) async fn vet_url_policy_with<R, F>(
+    url: &str,
+    allow_private_network: bool,
+    allow_domains: &[String],
+    resolve: R,
+    via_proxy: bool,
+) -> Result<Vetted>
 where
     R: Fn(String, u16) -> F,
     F: Future<Output = std::io::Result<Vec<IpAddr>>>,
@@ -117,10 +140,10 @@ where
         return Err(Error::Denied("solo URL http/https".into()));
     }
     let host = u.host_str().ok_or_else(|| Error::Invalid("URL senza host".into()))?.to_lowercase();
-    if !ctx.allow_domains.is_empty() && !ctx.allow_domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
+    if !allow_domains.is_empty() && !allow_domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
         return Err(Error::Denied(format!("{host} non è tra i domini consentiti")));
     }
-    if ctx.allow_private_network {
+    if allow_private_network {
         return Ok(Vetted { url: u, addrs: vec![] });
     }
     let local = || Error::Denied(format!("{host} è un indirizzo locale o privato: abilita la rete locale per questo agente"));
@@ -129,17 +152,17 @@ where
     if let Ok(ip) = bare.parse::<IpAddr>() {
         return if is_blocked_ip(&ip) { Err(local()) } else { Ok(Vetted { url: u, addrs: vec![] }) };
     }
-    let name = bare.trim_end_matches('.');
-    if name == "localhost" || name.ends_with(".localhost") {
+    if aiw_core::net::is_localhost_name(bare) {
         return Err(local());
     }
+    let name = bare.trim_end_matches('.');
     let port = u.port_or_known_default().unwrap_or(80);
     let ips = match resolve(name.to_string(), port).await {
         Ok(ips) if !ips.is_empty() => ips,
         // Behind a proxy a name we cannot resolve is not verifiable: only an explicit allowlist
         // (checked above: the host matches it) lets it through.
         _ if via_proxy => {
-            return if ctx.allow_domains.is_empty() {
+            return if allow_domains.is_empty() {
                 Err(Error::Denied(format!(
                     "{host} non è verificabile: è attivo un proxy HTTP(S), che risolve i nomi da sé, e il nome non si risolve in locale. \
                      Per consentirlo aggiungi il dominio a network.allow_domains oppure escludilo dal proxy con NO_PROXY"
@@ -180,7 +203,22 @@ where
     F: Future<Output = Result<Vetted>>,
     H: Fn(&reqwest::Url) -> Result<Option<(String, String)>>,
 {
-    let deadline = Instant::now() + FETCH_TIMEOUT;
+    fetch_following_with_timeout(start, FETCH_TIMEOUT, vet, extra).await
+}
+
+/// [`fetch_following_with`] with a caller-specified total timeout across all redirect hops.
+pub(crate) async fn fetch_following_with_timeout<V, F, H>(
+    start: &str,
+    timeout: Duration,
+    vet: V,
+    extra: H,
+) -> Result<(reqwest::Response, reqwest::Url)>
+where
+    V: Fn(String) -> F,
+    F: Future<Output = Result<Vetted>>,
+    H: Fn(&reqwest::Url) -> Result<Option<(String, String)>>,
+{
+    let deadline = Instant::now() + timeout;
     let mut next = start.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let Vetted { url, addrs } = vet(next).await?;
