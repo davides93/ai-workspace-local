@@ -11,14 +11,17 @@ use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::StreamExt;
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
-use std::sync::{Arc, OnceLock};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 /// Irreversible replacement for known vault secrets (and detected credentials in `strict` mode).
@@ -310,7 +313,49 @@ struct Span {
     kind: SpanKind,
 }
 
+const PAT_PEM_KEY: usize = 0;
+const PAT_CRED_START: usize = 1;
+const PAT_CRED_COUNT: usize = 7;
+const PAT_BEARER: usize = 8;
+const PAT_URL_CREDS: usize = 9;
+const PAT_EMAIL: usize = 10;
+const PAT_CARD: usize = 11;
+const PAT_IBAN: usize = 12;
+const PAT_SSN: usize = 13;
+const PAT_CODICE_FISCALE: usize = 14;
+const PAT_EU_VAT: usize = 15;
+const PAT_IPV4: usize = 16;
+const PAT_IPV6: usize = 17;
+const PAT_UNIX_HOME: usize = 18;
+const PAT_WINDOWS_HOME: usize = 19;
+const PAT_PHONE: usize = 20;
+
+const PATTERN_STRINGS: [&str; 21] = [
+    r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+    r"sk-[A-Za-z0-9_\-]{16,}",
+    r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
+    r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
+    r"\bAKIA[0-9A-Z]{16}\b",
+    r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b",
+    r"\bAIza[0-9A-Za-z\-_]{35}\b",
+    r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b",
+    r"(?i)\bBearer\s+([A-Za-z0-9._~+/=\-]{8,})",
+    r"(?i)\b[a-z][a-z0-9+.\-]*://([^/\s:@]+:[^/\s@]+)@",
+    r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b",
+    r"\b\d(?:[ \-]?\d){12,18}\b",
+    r"\b[A-Z]{2}\d{2}(?:[ \-]?[A-Z0-9]{4}){2,7}(?:[ \-]?[A-Z0-9]{1,4})?\b",
+    r"\b\d{3}-\d{2}-\d{4}\b",
+    r"\b[A-Z]{6}\d{2}[ABCDEHLMPRST]\d{2}[A-Z]\d{3}[A-Z]\b",
+    r"\b(?:IT\d{11}|DE\d{9}|ES[A-Z0-9]\d{7}[A-Z0-9]|FR[A-Z0-9]{2}\d{9}|NL\d{9}B\d{2})\b",
+    r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b",
+    r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}",
+    r"(?:/Users/|/home/)[A-Za-z0-9._\-]+",
+    r"[A-Za-z]:\\Users\\[A-Za-z0-9._\-]+",
+    r"(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{2,4}\)[\s.\-]?|\b\d{2,4}[\s.\-])\d{3,4}[\s.\-]\d{3,4}\b",
+];
+
 struct CompiledPatterns {
+    prefilter: RegexSet,
     pem_key: Regex,
     credentials: Vec<Regex>,
     bearer: Regex,
@@ -331,32 +376,25 @@ struct CompiledPatterns {
 fn patterns() -> &'static CompiledPatterns {
     static PATTERNS: OnceLock<CompiledPatterns> = OnceLock::new();
     PATTERNS.get_or_init(|| CompiledPatterns {
-        pem_key: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)").expect("pem regex"),
-        credentials: [
-            r"sk-[A-Za-z0-9_\-]{16,}",
-            r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
-            r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
-            r"\bAKIA[0-9A-Z]{16}\b",
-            r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b",
-            r"\bAIza[0-9A-Za-z\-_]{35}\b",
-            r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b",
-        ]
-        .into_iter()
-        .map(|re| Regex::new(re).expect("credential regex"))
-        .collect(),
-        bearer: Regex::new(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=\-]{8,})").expect("bearer regex"),
-        url_creds: Regex::new(r"(?i)\b[a-z][a-z0-9+.\-]*://([^/\s:@]+:[^/\s@]+)@").expect("url creds regex"),
-        email: Regex::new(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b").expect("email regex"),
-        card: Regex::new(r"\b\d(?:[ \-]?\d){12,18}\b").expect("card regex"),
-        iban: Regex::new(r"\b[A-Z]{2}\d{2}(?:[ \-]?[A-Z0-9]{4}){2,7}(?:[ \-]?[A-Z0-9]{1,4})?\b").expect("iban regex"),
-        ssn: Regex::new(r"\b\d{3}-\d{2}-\d{4}\b").expect("ssn regex"),
-        codice_fiscale: Regex::new(r"\b[A-Z]{6}\d{2}[ABCDEHLMPRST]\d{2}[A-Z]\d{3}[A-Z]\b").expect("cf regex"),
-        eu_vat: Regex::new(r"\b(?:IT\d{11}|DE\d{9}|ES[A-Z0-9]\d{7}[A-Z0-9]|FR[A-Z0-9]{2}\d{9}|NL\d{9}B\d{2})\b").expect("eu vat regex"),
-        ipv4: Regex::new(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b").expect("ipv4 regex"),
-        ipv6_candidate: Regex::new(r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}").expect("ipv6 regex"),
-        unix_home: Regex::new(r"(?:/Users/|/home/)[A-Za-z0-9._\-]+").expect("unix home regex"),
-        windows_home: Regex::new(r"[A-Za-z]:\\Users\\[A-Za-z0-9._\-]+").expect("windows home regex"),
-        phone: Regex::new(r"(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{2,4}\)[\s.\-]?|\b\d{2,4}[\s.\-])\d{3,4}[\s.\-]\d{3,4}\b").expect("phone regex"),
+        prefilter: RegexSet::new(PATTERN_STRINGS).expect("prefilter regex set"),
+        pem_key: Regex::new(PATTERN_STRINGS[PAT_PEM_KEY]).expect("pem regex"),
+        credentials: PATTERN_STRINGS[PAT_CRED_START..PAT_CRED_START + PAT_CRED_COUNT]
+            .iter()
+            .map(|re| Regex::new(re).expect("credential regex"))
+            .collect(),
+        bearer: Regex::new(PATTERN_STRINGS[PAT_BEARER]).expect("bearer regex"),
+        url_creds: Regex::new(PATTERN_STRINGS[PAT_URL_CREDS]).expect("url creds regex"),
+        email: Regex::new(PATTERN_STRINGS[PAT_EMAIL]).expect("email regex"),
+        card: Regex::new(PATTERN_STRINGS[PAT_CARD]).expect("card regex"),
+        iban: Regex::new(PATTERN_STRINGS[PAT_IBAN]).expect("iban regex"),
+        ssn: Regex::new(PATTERN_STRINGS[PAT_SSN]).expect("ssn regex"),
+        codice_fiscale: Regex::new(PATTERN_STRINGS[PAT_CODICE_FISCALE]).expect("cf regex"),
+        eu_vat: Regex::new(PATTERN_STRINGS[PAT_EU_VAT]).expect("eu vat regex"),
+        ipv4: Regex::new(PATTERN_STRINGS[PAT_IPV4]).expect("ipv4 regex"),
+        ipv6_candidate: Regex::new(PATTERN_STRINGS[PAT_IPV6]).expect("ipv6 regex"),
+        unix_home: Regex::new(PATTERN_STRINGS[PAT_UNIX_HOME]).expect("unix home regex"),
+        windows_home: Regex::new(PATTERN_STRINGS[PAT_WINDOWS_HOME]).expect("windows home regex"),
+        phone: Regex::new(PATTERN_STRINGS[PAT_PHONE]).expect("phone regex"),
     })
 }
 
@@ -495,14 +533,174 @@ impl PrivacyVault {
     }
 }
 
+/// Bounded capacity for metadata-only span cache entries per [`PrivacyMaskingBackend`].
+const SPAN_CACHE_CAPACITY: usize = 512;
+
+/// Pre-indexed known secrets snapshot with a compiled [`RegexSet`] prefilter and SHA-256 fingerprint.
+struct KnownSecretsIndex {
+    values: Vec<String>,
+    regex_set: Option<RegexSet>,
+    fingerprint: [u8; 32],
+}
+
+impl KnownSecretsIndex {
+    fn normalize(known_secrets: Vec<String>) -> Vec<String> {
+        let mut known: Vec<String> = known_secrets.into_iter().filter(|v| v.chars().count() >= 6).collect();
+        known.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        known.dedup();
+        known
+    }
+
+    fn compute_fingerprint(home_dir: Option<&str>, normalized: &[String]) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        match home_dir {
+            Some(h) => {
+                hasher.update([1u8]);
+                hasher.update((h.len() as u64).to_le_bytes());
+                hasher.update(h.as_bytes());
+            }
+            None => hasher.update([0u8]),
+        }
+        hasher.update((normalized.len() as u64).to_le_bytes());
+        for s in normalized {
+            hasher.update((s.len() as u64).to_le_bytes());
+            hasher.update(s.as_bytes());
+        }
+        hasher.finalize().into()
+    }
+
+    fn from_normalized(values: Vec<String>, fingerprint: [u8; 32]) -> Self {
+        let regex_set = if values.is_empty() { None } else { RegexSet::new(values.iter().map(|s| regex::escape(s))).ok() };
+        Self { values, regex_set, fingerprint }
+    }
+
+    fn new(known_secrets: Vec<String>, home_dir: Option<&str>) -> Self {
+        let values = Self::normalize(known_secrets);
+        let fingerprint = Self::compute_fingerprint(home_dir, &values);
+        Self::from_normalized(values, fingerprint)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SpanCacheKey {
+    text_sha256: [u8; 32],
+    byte_len: usize,
+    secrets_fingerprint: [u8; 32],
+    json_args: bool,
+}
+
+impl SpanCacheKey {
+    fn new(text: &str, secrets_fingerprint: [u8; 32], json_args: bool) -> Self {
+        let text_sha256: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        Self { text_sha256, byte_len: text.len(), secrets_fingerprint, json_args }
+    }
+}
+
+struct SpanCacheInner {
+    entries: HashMap<SpanCacheKey, Arc<[Span]>>,
+    order: VecDeque<SpanCacheKey>,
+    capacity: usize,
+}
+
+/// Bounded in-memory cache mapping `(Sha256(text), byte_len, secrets_fingerprint, json_args)` to
+/// metadata-only `Arc<[Span]>` (byte offsets and `SpanKind` tags only; never raw text, PII, or secrets).
+struct SpanCache {
+    inner: Mutex<SpanCacheInner>,
+    #[cfg(test)]
+    hits: AtomicUsize,
+    #[cfg(test)]
+    misses: AtomicUsize,
+}
+
+impl SpanCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            inner: Mutex::new(SpanCacheInner {
+                entries: HashMap::with_capacity(capacity.min(64)),
+                order: VecDeque::with_capacity(capacity.min(64)),
+                capacity,
+            }),
+            #[cfg(test)]
+            hits: AtomicUsize::new(0),
+            #[cfg(test)]
+            misses: AtomicUsize::new(0),
+        }
+    }
+
+    fn get(&self, key: &SpanCacheKey) -> Option<Arc<[Span]>> {
+        let hit = self.inner.lock().unwrap().entries.get(key).cloned();
+        #[cfg(test)]
+        if hit.is_some() {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+        }
+        hit
+    }
+
+    fn insert(&self, key: SpanCacheKey, spans: Arc<[Span]>) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.capacity == 0 {
+            return;
+        }
+        if let std::collections::hash_map::Entry::Occupied(mut e) = inner.entries.entry(key) {
+            e.insert(spans);
+            return;
+        }
+        while inner.entries.len() >= inner.capacity {
+            if let Some(evicted) = inner.order.pop_front() {
+                inner.entries.remove(&evicted);
+            } else {
+                break;
+            }
+        }
+        inner.entries.insert(key, spans);
+        inner.order.push_back(key);
+    }
+
+    #[cfg(test)]
+    fn stats(&self) -> (usize, usize) {
+        (self.hits.load(Ordering::Relaxed), self.misses.load(Ordering::Relaxed))
+    }
+}
+
+/// Shared cache handle held by [`PrivacyMaskingBackend`] and cloned across `with_context` / `with_gpu_layers`.
+struct BackendPrivacyCache {
+    secrets_index: Mutex<Option<Arc<KnownSecretsIndex>>>,
+    span_cache: Arc<SpanCache>,
+}
+
+impl BackendPrivacyCache {
+    fn new() -> Self {
+        Self { secrets_index: Mutex::new(None), span_cache: Arc::new(SpanCache::new(SPAN_CACHE_CAPACITY)) }
+    }
+
+    fn secrets_index_for(&self, raw_secrets: Vec<String>, home_dir: Option<&str>) -> Arc<KnownSecretsIndex> {
+        let normalized = KnownSecretsIndex::normalize(raw_secrets);
+        let fingerprint = KnownSecretsIndex::compute_fingerprint(home_dir, &normalized);
+        {
+            let guard = self.secrets_index.lock().unwrap();
+            if let Some(existing) = guard.as_ref() {
+                if existing.fingerprint == fingerprint {
+                    return Arc::clone(existing);
+                }
+            }
+        }
+        let built = Arc::new(KnownSecretsIndex::from_normalized(normalized, fingerprint));
+        *self.secrets_index.lock().unwrap() = Some(Arc::clone(&built));
+        built
+    }
+}
+
 /// Deterministic detector and masker backed by an ephemeral [`PrivacyVault`].
 pub struct PrivacyMasker {
-    known_secrets: Vec<String>,
+    secrets: Arc<KnownSecretsIndex>,
     home_dir: Option<String>,
     strict: bool,
     vault: PrivacyVault,
     secret_hashes: HashSet<u64>,
     pii_hashes: HashSet<u64>,
+    span_cache: Option<Arc<SpanCache>>,
 }
 
 fn hash_span(val: &str) -> u64 {
@@ -511,23 +709,38 @@ fn hash_span(val: &str) -> u64 {
     hasher.finish()
 }
 
+fn default_home_dir() -> Option<String> {
+    dirs::home_dir().map(|p| p.display().to_string()).filter(|h| h.len() > 3)
+}
+
 impl PrivacyMasker {
     pub fn new(known_secrets: Vec<String>, strict: bool) -> Self {
-        let home_dir = dirs::home_dir().map(|p| p.display().to_string()).filter(|h| h.len() > 3);
-        Self::with_home_dir(known_secrets, home_dir, strict)
+        Self::with_home_dir(known_secrets, default_home_dir(), strict)
     }
 
     pub fn with_home_dir(known_secrets: Vec<String>, home_dir: Option<String>, strict: bool) -> Self {
-        let mut known: Vec<String> = known_secrets.into_iter().filter(|v| v.chars().count() >= 6).collect();
-        known.sort_by_key(|v| std::cmp::Reverse(v.len()));
-        known.dedup();
+        let home_dir = home_dir.filter(|h| h.len() > 3);
+        let secrets = Arc::new(KnownSecretsIndex::new(known_secrets, home_dir.as_deref()));
         Self {
-            known_secrets: known,
-            home_dir: home_dir.filter(|h| h.len() > 3),
+            secrets,
+            home_dir,
             strict,
             vault: PrivacyVault::default(),
             secret_hashes: HashSet::new(),
             pii_hashes: HashSet::new(),
+            span_cache: None,
+        }
+    }
+
+    fn with_cached(secrets: Arc<KnownSecretsIndex>, home_dir: Option<String>, strict: bool, span_cache: Arc<SpanCache>) -> Self {
+        Self {
+            secrets,
+            home_dir,
+            strict,
+            vault: PrivacyVault::default(),
+            secret_hashes: HashSet::new(),
+            pii_hashes: HashSet::new(),
+            span_cache: Some(span_cache),
         }
     }
 
@@ -543,18 +756,27 @@ impl PrivacyMasker {
         self.vault
     }
 
-    /// Masks all known secrets, credentials, and structured PII in `text`.
-    pub fn mask_text(&mut self, text: &str) -> String {
-        if text.is_empty() {
-            return String::new();
+    fn spans_for_text(&self, text: &str) -> Arc<[Span]> {
+        if let Some(cache) = &self.span_cache {
+            let key = SpanCacheKey::new(text, self.secrets.fingerprint, false);
+            if let Some(cached) = cache.get(&key) {
+                return cached;
+            }
+            let spans: Arc<[Span]> = self.detect_spans(text).into();
+            cache.insert(key, Arc::clone(&spans));
+            spans
+        } else {
+            self.detect_spans(text).into()
         }
-        let spans = self.detect_spans(text);
+    }
+
+    fn apply_spans(&mut self, text: &str, spans: &[Span]) -> String {
         if spans.is_empty() {
             return text.to_string();
         }
         let mut out = String::with_capacity(text.len());
         let mut cursor = 0usize;
-        for span in spans {
+        for &span in spans {
             if span.start < cursor {
                 continue;
             }
@@ -577,10 +799,47 @@ impl PrivacyMasker {
         out
     }
 
+    /// Masks all known secrets, credentials, and structured PII in `text`.
+    pub fn mask_text(&mut self, text: &str) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        let spans = self.spans_for_text(text);
+        self.apply_spans(text, &spans)
+    }
+
+    fn mask_text_tracked(&mut self, text: &str) -> (String, bool) {
+        if text.is_empty() {
+            return (String::new(), false);
+        }
+        let spans = self.spans_for_text(text);
+        if spans.is_empty() {
+            return (text.to_string(), false);
+        }
+        (self.apply_spans(text, &spans), true)
+    }
+
     /// Masks `OaiToolCall.arguments`, preserving valid JSON escaping when `args` is JSON.
     pub fn mask_tool_arguments(&mut self, args: &str) -> String {
+        if args.is_empty() {
+            return String::new();
+        }
+        let cache_key = self.span_cache.as_ref().map(|_| SpanCacheKey::new(args, self.secrets.fingerprint, true));
+        if let (Some(cache), Some(key)) = (&self.span_cache, cache_key) {
+            if let Some(cached) = cache.get(&key) {
+                if cached.is_empty() {
+                    return args.to_string();
+                }
+            }
+        }
         if let Ok(mut v) = serde_json::from_str::<Value>(args) {
-            self.mask_json_value(&mut v);
+            let changed = self.mask_json_value(&mut v);
+            if !changed {
+                if let (Some(cache), Some(key)) = (&self.span_cache, cache_key) {
+                    cache.insert(key, Arc::from([]));
+                }
+                return args.to_string();
+            }
             if let Ok(s) = serde_json::to_string(&v) {
                 return s;
             }
@@ -588,20 +847,30 @@ impl PrivacyMasker {
         self.mask_text(args)
     }
 
-    fn mask_json_value(&mut self, v: &mut Value) {
+    fn mask_json_value(&mut self, v: &mut Value) -> bool {
         match v {
-            Value::String(s) => *s = self.mask_text(s),
-            Value::Array(arr) => {
-                for item in arr {
-                    self.mask_json_value(item);
+            Value::String(s) => {
+                let (masked, changed) = self.mask_text_tracked(s);
+                if changed {
+                    *s = masked;
                 }
+                changed
+            }
+            Value::Array(arr) => {
+                let mut any = false;
+                for item in arr {
+                    any |= self.mask_json_value(item);
+                }
+                any
             }
             Value::Object(map) => {
+                let mut any = false;
                 for val in map.values_mut() {
-                    self.mask_json_value(val);
+                    any |= self.mask_json_value(val);
                 }
+                any
             }
-            _ => {}
+            _ => false,
         }
     }
 
@@ -609,98 +878,139 @@ impl PrivacyMasker {
         let p = patterns();
         let mut candidates = Vec::new();
 
-        // 0. Exact known vault secrets.
-        for secret in &self.known_secrets {
-            for (idx, _) in text.match_indices(secret.as_str()) {
-                candidates.push(Span { start: idx, end: idx + secret.len(), kind: SpanKind::KnownSecret });
+        // 0. Exact known vault secrets (prefiltered via cached RegexSet).
+        if let Some(ref set) = self.secrets.regex_set {
+            let matches = set.matches(text);
+            if matches.matched_any() {
+                for idx in matches.into_iter() {
+                    let secret = &self.secrets.values[idx];
+                    for (pos, _) in text.match_indices(secret.as_str()) {
+                        candidates.push(Span { start: pos, end: pos + secret.len(), kind: SpanKind::KnownSecret });
+                    }
+                }
             }
-        }
-
-        // 1. Credentials (extending `Redactor`).
-        for m in p.pem_key.find_iter(text) {
-            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
-        }
-        for re in &p.credentials {
-            for m in re.find_iter(text) {
-                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
-            }
-        }
-        for cap in p.bearer.captures_iter(text) {
-            if let Some(m) = cap.get(1) {
-                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
-            }
-        }
-        for cap in p.url_creds.captures_iter(text) {
-            if let Some(m) = cap.get(1) {
-                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
-            }
-        }
-
-        // 2. Emails.
-        for m in p.email.find_iter(text) {
-            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Email });
-        }
-
-        // 3. IBANs (mod-97 validated).
-        for m in p.iban.find_iter(text) {
-            if iban_valid(m.as_str()) {
-                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Iban });
-            }
-        }
-
-        // 4. Credit cards (Luhn validated).
-        for m in p.card.find_iter(text) {
-            if luhn_valid(m.as_str()) {
-                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::CreditCard });
-            }
-        }
-
-        // 5. Tax IDs (US SSN, Italian Codice Fiscale, prefixed EU VAT).
-        for m in p.ssn.find_iter(text) {
-            if ssn_valid(m.as_str()) {
-                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
-            }
-        }
-        for m in p.codice_fiscale.find_iter(text) {
-            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
-        }
-        for m in p.eu_vat.find_iter(text) {
-            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
-        }
-
-        // 6. IPv4 and IPv6 addresses.
-        for m in p.ipv4.find_iter(text) {
-            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Ip });
-        }
-        for m in p.ipv6_candidate.find_iter(text) {
-            let s = m.as_str();
-            if s.len() >= 3 && s.chars().any(|c| c.is_ascii_hexdigit()) && s.parse::<std::net::Ipv6Addr>().is_ok() {
-                // Ensure not embedded inside a larger hex token.
-                let before_ok = m.start() == 0 || !text[..m.start()].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric());
-                let after_ok = m.end() == text.len() || !text[m.end()..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
-                if before_ok && after_ok {
-                    candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Ip });
+        } else {
+            for secret in &self.secrets.values {
+                for (pos, _) in text.match_indices(secret.as_str()) {
+                    candidates.push(Span { start: pos, end: pos + secret.len(), kind: SpanKind::KnownSecret });
                 }
             }
         }
 
-        // 7. Local home paths.
+        // 1..8. Static regex patterns prefiltered in a single RegexSet pass.
+        let matched = p.prefilter.matches(text);
+        if matched.matched_any() {
+            for idx in matched.into_iter() {
+                match idx {
+                    PAT_PEM_KEY => {
+                        for m in p.pem_key.find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+                        }
+                    }
+                    i if (PAT_CRED_START..PAT_CRED_START + PAT_CRED_COUNT).contains(&i) => {
+                        for m in p.credentials[i - PAT_CRED_START].find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+                        }
+                    }
+                    PAT_BEARER => {
+                        for cap in p.bearer.captures_iter(text) {
+                            if let Some(m) = cap.get(1) {
+                                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+                            }
+                        }
+                    }
+                    PAT_URL_CREDS => {
+                        for cap in p.url_creds.captures_iter(text) {
+                            if let Some(m) = cap.get(1) {
+                                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+                            }
+                        }
+                    }
+                    PAT_EMAIL => {
+                        for m in p.email.find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Email });
+                        }
+                    }
+                    PAT_IBAN => {
+                        for m in p.iban.find_iter(text) {
+                            if iban_valid(m.as_str()) {
+                                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Iban });
+                            }
+                        }
+                    }
+                    PAT_CARD => {
+                        for m in p.card.find_iter(text) {
+                            if luhn_valid(m.as_str()) {
+                                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::CreditCard });
+                            }
+                        }
+                    }
+                    PAT_SSN => {
+                        for m in p.ssn.find_iter(text) {
+                            if ssn_valid(m.as_str()) {
+                                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
+                            }
+                        }
+                    }
+                    PAT_CODICE_FISCALE => {
+                        for m in p.codice_fiscale.find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
+                        }
+                    }
+                    PAT_EU_VAT => {
+                        for m in p.eu_vat.find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::TaxId });
+                        }
+                    }
+                    PAT_IPV4 => {
+                        for m in p.ipv4.find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Ip });
+                        }
+                    }
+                    PAT_IPV6 => {
+                        for m in p.ipv6_candidate.find_iter(text) {
+                            let s = m.as_str();
+                            if s.len() >= 3
+                                && (s.contains("::") || s.bytes().filter(|&b| b == b':').count() == 7)
+                                && s.bytes().any(|b| b.is_ascii_hexdigit())
+                            {
+                                // Ensure not embedded inside a larger hex token before invoking Ipv6Addr::parse.
+                                let before_ok =
+                                    m.start() == 0 || !text[..m.start()].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric());
+                                let after_ok =
+                                    m.end() == text.len() || !text[m.end()..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+                                if before_ok && after_ok && s.parse::<std::net::Ipv6Addr>().is_ok() {
+                                    candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Ip });
+                                }
+                            }
+                        }
+                    }
+                    PAT_UNIX_HOME => {
+                        for m in p.unix_home.find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Path });
+                        }
+                    }
+                    PAT_WINDOWS_HOME => {
+                        for m in p.windows_home.find_iter(text) {
+                            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Path });
+                        }
+                    }
+                    PAT_PHONE => {
+                        for m in p.phone.find_iter(text) {
+                            if phone_valid(text, m.start(), m.end()) {
+                                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Phone });
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Local home directory exact match.
         if let Some(home) = &self.home_dir {
             for (idx, _) in text.match_indices(home.as_str()) {
                 candidates.push(Span { start: idx, end: idx + home.len(), kind: SpanKind::Path });
-            }
-        }
-        for m in p.unix_home.find_iter(text) {
-            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Path });
-        }
-        for m in p.windows_home.find_iter(text) {
-            candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Path });
-        }
-
-        // 8. Phone numbers.
-        for m in p.phone.find_iter(text) {
-            if phone_valid(text, m.start(), m.end()) {
-                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Phone });
             }
         }
 
@@ -848,11 +1158,30 @@ pub struct PrivacyMaskingBackend {
     secrets_provider: Option<SecretsProvider>,
     runtime_id: Option<String>,
     hooks: PrivacyHooks,
+    cache: Arc<BackendPrivacyCache>,
 }
 
 impl PrivacyMaskingBackend {
     pub fn new(inner: Arc<dyn ChatBackend>, config: PrivacyConfig, secrets_provider: Option<SecretsProvider>) -> Self {
-        Self { inner, config, secrets_provider, runtime_id: None, hooks: PrivacyHooks::default() }
+        Self {
+            inner,
+            config,
+            secrets_provider,
+            runtime_id: None,
+            hooks: PrivacyHooks::default(),
+            cache: Arc::new(BackendPrivacyCache::new()),
+        }
+    }
+
+    fn with_shared_cache(
+        inner: Arc<dyn ChatBackend>,
+        config: PrivacyConfig,
+        secrets_provider: Option<SecretsProvider>,
+        runtime_id: Option<String>,
+        hooks: PrivacyHooks,
+        cache: Arc<BackendPrivacyCache>,
+    ) -> Self {
+        Self { inner, config, secrets_provider, runtime_id, hooks, cache }
     }
 
     pub fn with_known_secrets(inner: Arc<dyn ChatBackend>, config: PrivacyConfig, known_secrets: Vec<String>) -> Self {
@@ -884,6 +1213,12 @@ impl PrivacyMaskingBackend {
         self.secrets_provider.as_ref().map(|f| f()).unwrap_or_default()
     }
 
+    fn new_masker(&self, strict: bool) -> PrivacyMasker {
+        let home_dir = default_home_dir();
+        let secrets = self.cache.secrets_index_for(self.load_secrets(), home_dir.as_deref());
+        PrivacyMasker::with_cached(secrets, home_dir, strict, Arc::clone(&self.cache.span_cache))
+    }
+
     fn count_images(req: &ChatRequest) -> usize {
         req.messages
             .iter()
@@ -896,7 +1231,7 @@ impl PrivacyMaskingBackend {
 
     fn mask_request(&self, mut req: ChatRequest, effective_image_policy: ImagePolicy) -> Result<(ChatRequest, PrivacyVault, PrivacyEvent)> {
         let strict = self.config.mode == PrivacyMode::Strict;
-        let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
+        let mut masker = self.new_masker(strict);
         let mut stripped_images = 0usize;
         let mut sent_images = 0usize;
         for msg in &mut req.messages {
@@ -1121,7 +1456,7 @@ impl ChatBackend for PrivacyMaskingBackend {
             }
             EmbedPolicy::Mask => {
                 let strict = self.config.mode == PrivacyMode::Strict;
-                let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
+                let mut masker = self.new_masker(strict);
                 let masked: Vec<String> = texts.iter().map(|t| masker.mask_text(t)).collect();
                 self.emit_event(PrivacyEvent {
                     mode: self.config.mode.as_str(),
@@ -1148,18 +1483,28 @@ impl ChatBackend for PrivacyMaskingBackend {
 
     fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
         self.inner.with_context(ctx).map(|b| {
-            let mut wrapped = Self::new(b, self.config, self.secrets_provider.clone()).with_hooks(self.hooks.clone());
-            if let Some(id) = &self.runtime_id {
-                wrapped = wrapped.with_runtime_id(id.clone());
-            }
-            Arc::new(wrapped) as Arc<dyn ChatBackend>
+            Arc::new(Self::with_shared_cache(
+                b,
+                self.config,
+                self.secrets_provider.clone(),
+                self.runtime_id.clone(),
+                self.hooks.clone(),
+                Arc::clone(&self.cache),
+            )) as Arc<dyn ChatBackend>
         })
     }
 
     fn with_gpu_layers(&self, gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
-        self.inner
-            .with_gpu_layers(gpu_layers)
-            .map(|b| Arc::new(Self::new(b, self.config, self.secrets_provider.clone())) as Arc<dyn ChatBackend>)
+        self.inner.with_gpu_layers(gpu_layers).map(|b| {
+            Arc::new(Self::with_shared_cache(
+                b,
+                self.config,
+                self.secrets_provider.clone(),
+                self.runtime_id.clone(),
+                self.hooks.clone(),
+                Arc::clone(&self.cache),
+            )) as Arc<dyn ChatBackend>
+        })
     }
 }
 
@@ -1509,5 +1854,255 @@ mod tests {
         assert!(!serialized.contains("alice@example.com"));
         assert!(!serialized.contains("bob@example.org"));
         assert!(!serialized.contains("data:image/png"));
+    }
+
+    #[test]
+    fn ipv6_guard_avoids_false_positives_on_timestamps_and_rust_paths_while_masking_real_ipv6() {
+        let mut masker = PrivacyMasker::with_home_dir(vec![], None, false);
+        let input = concat!(
+            "Timestamps: 10:25:30, 23:59:59, 00:00:00, 12:34:56.789\n",
+            "Rust paths: std::fmt::Display, crate::foo::bar, tokio::sync::Mutex, mycafe::babe1\n",
+            "Real IPv6: 2001:db8::1 and fe80::1 and 2001:0db8:85a3:0000:0000:8a2e:0370:7334\n",
+        );
+        let masked = masker.mask_text(input);
+
+        // Timestamps and Rust paths must remain untouched.
+        assert!(masked.contains("10:25:30"), "{masked}");
+        assert!(masked.contains("23:59:59"), "{masked}");
+        assert!(masked.contains("00:00:00"), "{masked}");
+        assert!(masked.contains("12:34:56.789"), "{masked}");
+        assert!(masked.contains("std::fmt::Display"), "{masked}");
+        assert!(masked.contains("crate::foo::bar"), "{masked}");
+        assert!(masked.contains("tokio::sync::Mutex"), "{masked}");
+        assert!(masked.contains("mycafe::babe1"), "{masked}");
+
+        // Real IPv6 addresses must be masked.
+        assert!(!masked.contains("2001:db8::1"), "{masked}");
+        assert!(!masked.contains("fe80::1"), "{masked}");
+        assert!(!masked.contains("2001:0db8:85a3:0000:0000:8a2e:0370:7334"), "{masked}");
+        assert_eq!(masker.masked_pii(), 3);
+    }
+
+    struct CloningMockBackend {
+        captured: Arc<Mutex<Vec<ChatRequest>>>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for CloningMockBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["mock".into()])
+        }
+
+        async fn chat(&self, req: ChatRequest, _cancel: CancellationToken) -> Result<DeltaStream> {
+            self.captured.lock().unwrap().push(req);
+            let deltas: Vec<Result<ChatDelta>> =
+                vec![Ok(ChatDelta::Text("Reply to «PII:EMAIL_1»".into())), Ok(ChatDelta::Done { finish_reason: Some("stop".into()) })];
+            Ok(futures::stream::iter(deltas).boxed())
+        }
+
+        fn with_context(&self, _ctx: u32) -> Option<Arc<dyn ChatBackend>> {
+            Some(Arc::new(Self { captured: Arc::clone(&self.captured) }))
+        }
+
+        fn with_gpu_layers(&self, _gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
+            Some(Arc::new(Self { captured: Arc::clone(&self.captured) }))
+        }
+    }
+
+    #[tokio::test]
+    async fn span_cache_preserves_equivalence_shares_across_clones_and_invalidates_on_secret_rotation() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(CloningMockBackend { captured: Arc::clone(&captured) });
+        let secrets = Arc::new(Mutex::new(vec!["vault-secret-alpha-111".to_string()]));
+        let secrets_for_provider = Arc::clone(&secrets);
+        let provider: SecretsProvider = Arc::new(move || secrets_for_provider.lock().unwrap().clone());
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = Arc::clone(&events);
+        let backend = PrivacyMaskingBackend::new(inner, PrivacyConfig::default(), Some(provider))
+            .with_runtime_id("remote-test")
+            .with_event_sink(Arc::new(move |ev| events_sink.lock().unwrap().push(ev)));
+
+        let base_req = ChatRequest {
+            model: "test-model".into(),
+            messages: vec![
+                Msg::system("Contact alice@example.com with vault-secret-alpha-111 at 10:25:30 in std::fmt::Display"),
+                Msg {
+                    role: "assistant".into(),
+                    tool_calls: Some(vec![
+                        OaiToolCall {
+                            id: "call_clean".into(),
+                            kind: "function".into(),
+                            function: OaiFunctionCall {
+                                name: "search".into(),
+                                // Intentionally pretty-formatted clean JSON to verify parse/re-serialization skip.
+                                arguments: r#"{ "query": "rust std::fmt", "limit": 5 }"#.into(),
+                            },
+                        },
+                        OaiToolCall {
+                            id: "call_pii".into(),
+                            kind: "function".into(),
+                            function: OaiFunctionCall {
+                                name: "read".into(),
+                                arguments: r#"{"path":"C:\\Users\\alice\\docs\\note.txt","email":"alice@example.com"}"#.into(),
+                            },
+                        },
+                    ]),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        // Turn 1 (cold): populates span cache.
+        let mut s1 = backend.chat(base_req.clone(), CancellationToken::new()).await.unwrap();
+        let mut reply1 = String::new();
+        while let Some(ev) = s1.next().await {
+            if let ChatDelta::Text(t) = ev.unwrap() {
+                reply1.push_str(&t);
+            }
+        }
+        assert_eq!(reply1, "Reply to alice@example.com");
+
+        // Turn 2 (warm, via `with_context` clone): must hit shared span cache and produce byte-for-byte identical output.
+        let ctx_backend = backend.with_context(16384).expect("with_context returns clone");
+        let mut s2 = ctx_backend.chat(base_req.clone(), CancellationToken::new()).await.unwrap();
+        let mut reply2 = String::new();
+        while let Some(ev) = s2.next().await {
+            if let ChatDelta::Text(t) = ev.unwrap() {
+                reply2.push_str(&t);
+            }
+        }
+        assert_eq!(reply2, "Reply to alice@example.com");
+
+        // Turn 3 (warm, via `with_gpu_layers` clone): must also hit shared span cache.
+        let gpu_backend = backend.with_gpu_layers(32).expect("with_gpu_layers returns clone");
+        let mut s3 = gpu_backend.chat(base_req.clone(), CancellationToken::new()).await.unwrap();
+        while s3.next().await.is_some() {}
+
+        let (hits, _misses) = backend.cache.span_cache.stats();
+        assert!(hits >= 6, "expected span cache hits across warm turns and clones, got {hits}");
+
+        // Compare Turn 1, Turn 2, Turn 3 outbound requests byte-for-byte.
+        {
+            let sent = captured.lock().unwrap();
+            assert_eq!(serde_json::to_string(&sent[0]).unwrap(), serde_json::to_string(&sent[1]).unwrap());
+            assert_eq!(serde_json::to_string(&sent[0]).unwrap(), serde_json::to_string(&sent[2]).unwrap());
+            // Clean JSON args remained untouched (no re-serialization), while Windows path + email were masked.
+            let calls = sent[0].messages[1].tool_calls.as_ref().unwrap();
+            assert_eq!(calls[0].function.arguments, r#"{ "query": "rust std::fmt", "limit": 5 }"#);
+            assert!(!calls[1].function.arguments.contains("alice"));
+        }
+
+        // Compare PrivacyEvent counts across all 3 turns.
+        {
+            let evs = events.lock().unwrap();
+            assert_eq!(evs.len(), 3);
+            assert_eq!(evs[0], evs[1]);
+            assert_eq!(evs[0], evs[2]);
+            assert_eq!(evs[0].redacted_secrets, 1);
+            assert_eq!(evs[0].masked_pii, 2); // email + Windows path
+        }
+
+        // Rotate secrets mid-session: add a new secret that already appears in a cached message.
+        secrets.lock().unwrap().push("rust std::fmt".to_string());
+        let mut s4 = backend.chat(base_req, CancellationToken::new()).await.unwrap();
+        while s4.next().await.is_some() {}
+
+        let sent = captured.lock().unwrap();
+        let sent4_str = serde_json::to_string(&sent[3]).unwrap();
+        assert!(!sent4_str.contains("rust std::fmt"), "newly rotated secret must invalidate span cache immediately: {sent4_str}");
+        assert!(sent4_str.contains(REDACTED_SECRET));
+    }
+
+    #[test]
+    fn benchmark_30_turn_growing_history_cached_vs_uncached() {
+        let known_secrets: Vec<String> = (0..25).map(|i| format!("vault-secret-token-{i:02}-abcdefgh")).collect();
+        let home_dir = Some("/Users/benchmark".to_string());
+
+        // Build a 30-turn growing conversation history with realistic mix of prose, timestamps,
+        // Rust paths, clean JSON tool calls, and occasional PII/secrets.
+        let mut history: Vec<Msg> =
+            vec![Msg::system("You are a local workspace assistant. User home is /Users/benchmark and contact is alice@example.com.")];
+        let mut turns: Vec<Vec<Msg>> = Vec::with_capacity(30);
+        for turn in 0..30 {
+            history.push(Msg::user(format!(
+                "Turn {turn} at 10:{:02}:30: inspect crate::module_{turn}::Handler and check std::fmt::Display logs. {}",
+                turn % 60,
+                if turn % 5 == 0 {
+                    format!("Also contact bob{turn}@example.org with vault-secret-token-03-abcdefgh")
+                } else {
+                    "No sensitive tokens in this message, just regular engineering discussion and code review notes.".into()
+                }
+            )));
+            history.push(Msg {
+                role: "assistant".into(),
+                content: Some(MsgContent::Text(format!(
+                    "Checked turn {turn} at 11:{:02}:45 in tokio::sync::RwLock and confirmed status OK.",
+                    turn % 60
+                ))),
+                tool_calls: Some(vec![OaiToolCall {
+                    id: format!("call_{turn}"),
+                    kind: "function".into(),
+                    function: OaiFunctionCall {
+                        name: "grep".into(),
+                        arguments: format!(r#"{{"pattern":"fn handle_{turn}","path":"src/handler_{turn}.rs","max_results":20}}"#),
+                    },
+                }]),
+                ..Default::default()
+            });
+            turns.push(history.clone());
+        }
+
+        // Baseline: uncached fresh PrivacyMasker on every turn.
+        let t_uncached = std::time::Instant::now();
+        let mut uncached_outputs: Vec<(String, usize, usize)> = Vec::with_capacity(30);
+        for turn_msgs in &turns {
+            let mut masker = PrivacyMasker::with_home_dir(known_secrets.clone(), home_dir.clone(), false);
+            let mut masked_msgs = turn_msgs.clone();
+            for msg in &mut masked_msgs {
+                if let Some(MsgContent::Text(t)) = &mut msg.content {
+                    *t = masker.mask_text(t);
+                }
+                if let Some(calls) = &mut msg.tool_calls {
+                    for call in calls {
+                        call.function.arguments = masker.mask_tool_arguments(&call.function.arguments);
+                    }
+                }
+            }
+            uncached_outputs.push((serde_json::to_string(&masked_msgs).unwrap(), masker.redacted_secrets(), masker.masked_pii()));
+        }
+        let uncached_elapsed = t_uncached.elapsed();
+
+        // Optimized: shared BackendPrivacyCache (secrets index + metadata-only span cache) across all 30 turns.
+        let cache = Arc::new(BackendPrivacyCache::new());
+        let t_cached = std::time::Instant::now();
+        let mut cached_outputs: Vec<(String, usize, usize)> = Vec::with_capacity(30);
+        for turn_msgs in &turns {
+            let secrets_idx = cache.secrets_index_for(known_secrets.clone(), home_dir.as_deref());
+            let mut masker = PrivacyMasker::with_cached(secrets_idx, home_dir.clone(), false, Arc::clone(&cache.span_cache));
+            let mut masked_msgs = turn_msgs.clone();
+            for msg in &mut masked_msgs {
+                if let Some(MsgContent::Text(t)) = &mut msg.content {
+                    *t = masker.mask_text(t);
+                }
+                if let Some(calls) = &mut msg.tool_calls {
+                    for call in calls {
+                        call.function.arguments = masker.mask_tool_arguments(&call.function.arguments);
+                    }
+                }
+            }
+            cached_outputs.push((serde_json::to_string(&masked_msgs).unwrap(), masker.redacted_secrets(), masker.masked_pii()));
+        }
+        let cached_elapsed = t_cached.elapsed();
+
+        // Exact byte-for-byte and count equivalence on every turn.
+        assert_eq!(cached_outputs, uncached_outputs, "cached masking must match uncached output byte-for-byte on all 30 turns");
+
+        let (hits, misses) = cache.span_cache.stats();
+        assert!(hits > misses * 8, "expected >8x cache hits vs misses across 30 growing turns (hits={hits}, misses={misses})");
+        eprintln!(
+            "30-turn privacy masking benchmark: uncached={uncached_elapsed:?}, cached={cached_elapsed:?}, span_cache_hits={hits}, misses={misses}"
+        );
     }
 }

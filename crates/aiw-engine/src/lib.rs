@@ -338,6 +338,8 @@ pub(crate) struct Inner {
     pub current_version: semver::Version,
     /// Running fine-tuning jobs.
     pub train: train_jobs::TrainState,
+    /// Cached snapshot of [`Engine::known_secrets`], keyed by `(doc_revision, ttl)`.
+    pub(crate) secrets_cache: Mutex<Option<diagnostics::CachedSecrets>>,
 }
 
 #[derive(Clone)]
@@ -503,6 +505,7 @@ impl Engine {
             pair_guard: Default::default(),
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
+            secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
         }));

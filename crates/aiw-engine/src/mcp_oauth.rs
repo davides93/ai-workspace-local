@@ -48,16 +48,16 @@ fn now_s() -> i64 {
     aiw_core::datetime::Utc::now().timestamp()
 }
 
-/// The token values stored, for the redaction of exports.
-pub(crate) fn secret_values(store: &crate::store::Store) -> Vec<String> {
-    let mut out = Vec::new();
-    for d in store.list_docs::<OAuthDoc>(COLLECTION).unwrap_or_default() {
-        out.extend(d.access_token);
-        out.extend(d.refresh_token);
-        out.extend(d.client_secret);
+/// Extracts stored OAuth secret values from an already-loaded `mcp_oauth` document.
+pub(crate) fn collect_secret_values_from_doc(doc: &serde_json::Value, out: &mut Vec<String>) {
+    let Ok(d) = serde_json::from_value::<OAuthDoc>(doc.clone()) else {
+        return;
+    };
+    for s in [d.access_token, d.refresh_token, d.client_secret].into_iter().flatten() {
+        if s.len() >= 8 {
+            out.push(s);
+        }
     }
-    out.retain(|s| s.len() >= 8);
-    out
 }
 
 impl Engine {

@@ -60,6 +60,8 @@ pub struct Store {
     query_count: AtomicUsize,
     /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
     a2a_get_count: AtomicU64,
+    /// Monotonic counter incremented on every document insert, update, or delete.
+    doc_revision: AtomicU64,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -390,6 +392,7 @@ impl Store {
             #[cfg(test)]
             query_count: AtomicUsize::new(0),
             a2a_get_count: AtomicU64::new(0),
+            doc_revision: AtomicU64::new(0),
         })
     }
 
@@ -568,6 +571,11 @@ impl Store {
         serde_json::from_value(v).map_err(Error::from)
     }
 
+    /// Current document revision counter; increments on every document write or deletion.
+    pub fn doc_revision(&self) -> u64 {
+        self.doc_revision.load(Ordering::Acquire)
+    }
+
     pub fn put_doc<T: Serialize>(&self, kind: &str, id: &str, v: &T) -> Result<()> {
         let json = if crate::vault::rules::rule_for(kind).is_some() {
             let mut value = serde_json::to_value(v)?;
@@ -581,6 +589,7 @@ impl Store {
             .unwrap()
             .execute("INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at", params![kind, id, json, aiw_core::now_rfc3339()])
             .map_err(db)?;
+        self.doc_revision.fetch_add(1, Ordering::Release);
         Ok(())
     }
     pub fn get_doc<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
@@ -633,8 +642,40 @@ impl Store {
         }
         Ok(out)
     }
+    /// Fetches all documents matching any of `kinds` in a single SQLite query under one lock.
+    pub fn list_docs_by_kinds(&self, kinds: &[&str]) -> Result<Vec<(String, serde_json::Value)>> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (1..=kinds.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+        let sql = format!("SELECT kind, json FROM documents WHERE kind IN ({placeholders}) ORDER BY rowid");
+        let rows: Vec<(String, String)> = {
+            let c = self.conn.lock().unwrap();
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let mapped = st
+                .query_map(rusqlite::params_from_iter(kinds.iter().copied()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(db)?;
+            mapped.collect::<std::result::Result<_, _>>().map_err(db)?
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for (kind, text) in rows {
+            match self.parse_doc::<serde_json::Value>(&kind, &text) {
+                Ok(v) => out.push((kind, v)),
+                Err(e) => tracing::warn!(kind, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
     pub fn delete_doc(&self, kind: &str, id: &str) -> Result<bool> {
-        Ok(self.conn.lock().unwrap().execute("DELETE FROM documents WHERE kind=?1 AND id=?2", params![kind, id]).map_err(db)? > 0)
+        let deleted =
+            self.conn.lock().unwrap().execute("DELETE FROM documents WHERE kind=?1 AND id=?2", params![kind, id]).map_err(db)? > 0;
+        if deleted {
+            self.doc_revision.fetch_add(1, Ordering::Release);
+        }
+        Ok(deleted)
     }
 
     /// Writes a document only if there is none of that kind and id yet; says whether it did. Two processes starting together
@@ -650,6 +691,9 @@ impl Store {
                 params![kind, id, json, aiw_core::now_rfc3339()],
             )
             .map_err(db)?;
+        if n > 0 {
+            self.doc_revision.fetch_add(1, Ordering::Release);
+        }
         Ok(n > 0)
     }
 
@@ -702,6 +746,7 @@ impl Store {
             Ok(changed)
         })();
         if matches!(done, Ok(n) if n > 0) {
+            self.doc_revision.fetch_add(1, Ordering::Release);
             // Rewriting the rows overwrites their cells, but the pages that held EARLIER versions of a value (a token that was
             // rotated, an account that was deleted, a document saved several times before the upgrade) are free pages that
             // still hold it. Compacting the file drops them; then the log is truncated so that none of it stays in the `-wal`.
