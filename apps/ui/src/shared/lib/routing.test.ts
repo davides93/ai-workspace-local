@@ -62,6 +62,17 @@ describe("routing helpers", () => {
     expect(chatRoutingCeiling(makeConfig("hybrid_auto", "hybrid_ask"))).toBe("hybrid_ask");
   });
 
+  it("clamps ceiling and effective mode to local_only when privacy.allow_cloud_models is false", () => {
+    const blocked = makeConfig("hybrid_auto");
+    blocked.effective["privacy.allow_cloud_models"] = false;
+    expect(chatRoutingCeiling(blocked)).toBe("local_only");
+    expect(isRoutingModeBlocked("hybrid_ask", chatRoutingCeiling(blocked))).toBe(true);
+    expect(isRoutingModeBlocked("hybrid_auto", chatRoutingCeiling(blocked))).toBe(true);
+    expect(effectiveRoutingMode(blocked, undefined)).toBe("local_only");
+    expect(effectiveRoutingMode(blocked, "hybrid_ask")).toBe("local_only");
+    expect(effectiveRoutingMode(blocked, "hybrid_auto")).toBe("local_only");
+  });
+
   it("detects whether remote-openai is configured and reachable", () => {
     const rt = (status: RuntimeInfo["status"]) => ({ id: "remote-openai", status });
     expect(isRemoteOpenAiConfigured([])).toBe(false);

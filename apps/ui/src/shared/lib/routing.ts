@@ -41,7 +41,7 @@ export function isRoutingModeBlocked(mode: RoutingMode, ceiling: RoutingMode | n
  * Ceiling for the per-chat routing control. A chat can only tighten the effective mode.
  * A workspace value looser than that effective mode does not raise the ceiling: the raw
  * workspace key is not a permission to go wider than what the engine will actually allow.
- * `privacy.allow_cloud_models === false` clamps the ceiling to `local_only`.
+ * When `privacy.allow_cloud_models === false`, cloud escalation is blocked (`local_only`).
  * `null` means every mode is allowed (`hybrid_auto`).
  */
 export function chatRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
