@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { onOpenMenu } from "../../../app/shell/openMenu";
+import { onOpenCollaboratorsSheet } from "../../collaborators/openCollaboratorsSheet";
 import { ApiError } from "../../../shared/api/http";
 import { MockTransport } from "../../../shared/api/mock";
 import type { BackgroundTask, ProactiveStatus, Proposal } from "../../../shared/api/types";
@@ -60,7 +61,7 @@ afterEach(() => {
 });
 
 describe("ProactiveDrawer", () => {
-  it("keeps the drawer open after approving the last proposal and shows Background tasks and Done with chat links", async () => {
+  it("keeps the drawer open after approving the last proposal, shows a compact background tasks summary without duplicate TaskCard rows, and shows Done with chat links", async () => {
     const proposals: Proposal[] = [
       makeProposal({ id: "prp_last", title: "Riordinare le fatture", status: "open" }),
     ];
@@ -85,21 +86,21 @@ describe("ProactiveDrawer", () => {
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
     await user.click(await within(drawer).findByRole("button", { name: "Approva" }));
 
-    // Drawer stays open, EmptyState is not shown, and both Background tasks and Done show the approved work.
+    // Drawer stays open, EmptyState is not shown, compact tasks summary row appears without duplicating TaskCard rows, and Done shows the approved work.
     await waitFor(() => expect(within(drawer).queryByRole("button", { name: "Approva" })).toBeNull());
     expect(onClose).not.toHaveBeenCalled();
     expect(within(drawer).queryByText("Nessuna proposta per ora")).toBeNull();
 
     const tasksRegion = await within(drawer).findByRole("region", { name: "Lavori in background" });
-    expect(within(tasksRegion).getByText("Riordinare le fatture")).toBeInTheDocument();
-    expect(within(tasksRegion).getByRole("link", { name: "Apri la chat" })).toHaveAttribute("href", "#/chat/ses_approved_1");
+    expect(within(tasksRegion).getByText("1 lavoro in corso")).toBeInTheDocument();
+    expect(within(tasksRegion).queryByRole("article")).toBeNull();
 
     const doneRegion = within(drawer).getByRole("region", { name: "Fatte" });
     expect(within(doneRegion).getByText("Riordinare le fatture")).toBeInTheDocument();
     expect(within(doneRegion).getByRole("link", { name: "Apri la chat" })).toHaveAttribute("href", "#/chat/ses_approved_1");
   });
 
-  it("navigates to the chat and closes the drawer when clicking Open the chat on TaskCard, TaskDoneRow, and DoneRow", async () => {
+  it("opens CollaboratorsSheet from the compact task summary row and closes the drawer when clicking Open the chat on DoneRow", async () => {
     const api = new MockTransport();
     api.proactiveStatus = async () => ({ ...statusOn, open_proposals: 0 });
     api.proposals = async () => [
@@ -110,30 +111,31 @@ describe("ProactiveDrawer", () => {
       makeTask({ id: "tsk_fin", title: "Lavoro finito", status: "succeeded", session_id: "ses_task_done", finished_at: NOW }),
     ];
 
+    const openedCollab = vi.fn();
+    const unsub = onOpenCollaboratorsSheet(openedCollab);
     const onClose = vi.fn();
-    const { user } = renderIn(<ProactiveDrawer onClose={onClose} />, api);
-    const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
 
-    // 1. TaskCard link
-    const taskCard = (await within(drawer).findByText("Lavoro attivo")).closest("article")!;
-    const taskLink = within(taskCard).getByRole("link", { name: "Apri la chat" });
-    expect(taskLink).toHaveAttribute("href", "#/chat/ses_task_card");
-    await user.click(taskLink);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    try {
+      const { user } = renderIn(<ProactiveDrawer onClose={onClose} />, api);
+      const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
 
-    // 2. TaskDoneRow link
-    const taskDone = within(drawer).getByText("Lavoro finito").closest("li")!;
-    const taskDoneLink = within(taskDone).getByRole("link", { name: "Apri la chat" });
-    expect(taskDoneLink).toHaveAttribute("href", "#/chat/ses_task_done");
-    await user.click(taskDoneLink);
-    expect(onClose).toHaveBeenCalledTimes(2);
+      // 1. Compact task summary row (no TaskCard articles duplicated inside the drawer)
+      const tasksRegion = await within(drawer).findByRole("region", { name: "Lavori in background" });
+      expect(within(tasksRegion).queryByRole("article")).toBeNull();
+      expect(within(tasksRegion).getByText("1 lavoro in corso")).toBeInTheDocument();
+      await user.click(within(tasksRegion).getByRole("button", { name: "Gestisci" }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(openedCollab).toHaveBeenCalledTimes(1);
 
-    // 3. DoneRow link
-    const doneRow = within(drawer).getByText("Proposta approvata").closest("li")!;
-    const doneLink = within(doneRow).getByRole("link", { name: "Apri la chat" });
-    expect(doneLink).toHaveAttribute("href", "#/chat/ses_done_row");
-    await user.click(doneLink);
-    expect(onClose).toHaveBeenCalledTimes(3);
+      // 2. DoneRow link
+      const doneRow = within(drawer).getByText("Proposta approvata").closest("li")!;
+      const doneLink = within(doneRow).getByRole("link", { name: "Apri la chat" });
+      expect(doneLink).toHaveAttribute("href", "#/chat/ses_done_row");
+      await user.click(doneLink);
+      expect(onClose).toHaveBeenCalledTimes(2);
+    } finally {
+      unsub();
+    }
   });
 
   it("keeps approved proposals reachable in Done with Open the chat even when the tasks endpoint returns 404", async () => {

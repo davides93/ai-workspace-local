@@ -111,7 +111,7 @@ for (const size of SIZES) {
       });
 
       test("proposals: the background tasks in every state, the refusal, the dialog, no sideways scroll", async ({ page }, info) => {
-        await openApp(page, "/inbox", { theme, mode: "developer" });
+        await openApp(page, "/inbox/tasks", { theme, mode: "developer" });
         const tasks = page.getByRole("region", { name: "Lavori in background" });
         const run = tasks.getByRole("article", { name: "Archiviare le fatture di ottobre" });
         // The demo: one at work, paused for quiet hours, a spent budget and a restart, two finished.
