@@ -215,24 +215,28 @@ impl BrowserManager {
         if !self.headless {
             let _ = tokio::time::timeout(LIVE_TIMEOUT, cdp.call("Page.bringToFront", json!({}))).await;
         }
+        self.notify_change();
         Ok(self.control.state())
     }
 
     /// Pauses the agent (the browser need not be running: the next action waits).
     pub fn pause(&self) -> ControlState {
         self.control.pause();
+        self.notify_change();
         self.control.state()
     }
 
     /// Lets the agent go on after a pause.
     pub fn resume(&self) -> ControlState {
         self.control.resume();
+        self.notify_change();
         self.control.state()
     }
 
     /// The browser goes back to the agent, which will look at the page again before it acts on an element.
     pub fn give_back(&self) -> ControlState {
         self.control.give_back();
+        self.notify_change();
         self.control.state()
     }
 
@@ -250,7 +254,11 @@ impl BrowserManager {
     pub async fn answer_dialog(&self, accept: bool, text: Option<String>) -> Result<()> {
         let _turn = self.control.human_begin().map_err(|m| Error::Conflict(m.into()))?;
         let cdp = self.live_cdp().ok_or_else(|| Error::Conflict("il browser non è attivo".into()))?;
-        tokio::time::timeout(LIVE_TIMEOUT, cdp.answer_dialog(accept, text)).await.map_err(live_err)?
+        let res = tokio::time::timeout(LIVE_TIMEOUT, cdp.answer_dialog(accept, text)).await.map_err(live_err)?;
+        if res.is_ok() {
+            self.notify_change();
+        }
+        res
     }
 }
 

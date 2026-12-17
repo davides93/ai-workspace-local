@@ -104,6 +104,20 @@ function text(subject: string, body: string): [string, string] {
   return [s, visible(body).replace(/\r\n/g, "\n")];
 }
 
+const changeListeners = new Set<() => void>();
+
+/** Subscribes to mock draft mutations (including `__aiwDemo.reviseDraft`) so `MockTransport` can emit `email_drafts` events. */
+export function onDraftsChange(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => {
+    changeListeners.delete(listener);
+  };
+}
+
+function notifyDraftsChange(): void {
+  changeListeners.forEach((fn) => fn());
+}
+
 export function listDrafts(status?: DraftStatus): EmailDraft[] {
   if (status && !STATUSES.includes(status)) throw new ApiError(400, `stato non valido «${status}»: usa ${STATUSES.join(", ")}`);
   return store.filter((d) => !status || d.status === status).sort((a, b) => b.created_at.localeCompare(a.created_at)).map(view);
@@ -125,6 +139,7 @@ export function createDraft(c: EmailDraftCreate, by: "user" | "assistant" = "use
   attach(c.attachments ?? [], d.attachments);
   if (store.filter((x) => x.status === "draft").length >= MAX_OPEN) throw new ApiError(400, `ci sono già ${MAX_OPEN} bozze in attesa: rifiutane o inviane qualcuna`);
   store.push(seal(d));
+  notifyDraftsChange();
   return view(d);
 }
 
@@ -144,6 +159,7 @@ export function updateDraft(id: string, p: EmailDraftPatch): EmailDraft {
   attach(p.add_attachments ?? [], d.attachments);
   Object.assign(d, { status: "draft", note: undefined, revision: d.revision + 1, updated_at: now() });
   seal(d);
+  notifyDraftsChange();
   return view(d);
 }
 
@@ -152,6 +168,7 @@ function move(d: EmailDraft, from: DraftStatus[], to: DraftStatus, extra: Partia
     throw new ApiError(409, d.status === "sent" ? "la bozza è già stata inviata" : d.status === "sending" ? "la bozza è in corso di invio" : `la bozza è «${label[d.status]}»: l'operazione non è più possibile`);
   }
   Object.assign(d, { status: to, updated_at: now() }, extra);
+  notifyDraftsChange();
   return d;
 }
 
@@ -168,6 +185,7 @@ export function deleteDraft(id: string): void {
   const d = find(id);
   if (d.status === "draft" || d.status === "sending") throw new ApiError(409, "una bozza in attesa o in invio non si cancella: rifiutala o annullala prima");
   store.splice(store.indexOf(d), 1);
+  notifyDraftsChange();
 }
 
 export function sendDraft(id: string, b: EmailDraftSend): EmailDraft {
