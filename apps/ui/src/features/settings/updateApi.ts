@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import type { UpdateStatus } from "../../shared/api/types";
 
 import { t } from "../../shared/i18n";
@@ -12,10 +13,11 @@ const IDLE_POLL_MS = 60_000;
 /** Update status: current version, channel in use and what the last check found. */
 export function useUpdateStatus() {
   const api = useApi();
+  const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.update(),
     queryFn: () => api.updateStatus(),
-    refetchInterval: (q) => (q.state.data?.state === "downloading" ? DOWNLOAD_POLL_MS : IDLE_POLL_MS),
+    refetchInterval: (q) => (q.state.data?.state === "downloading" ? DOWNLOAD_POLL_MS : live ? false : IDLE_POLL_MS),
   });
 }
 
