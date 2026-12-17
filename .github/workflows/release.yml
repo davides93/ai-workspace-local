@@ -606,6 +606,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -633,6 +635,10 @@ jobs:
           ls -l release
           test -n "$(ls -A release)"
           (cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/*
       # The repository has immutable releases: files can only be attached while the release is a
       # draft, and publishing locks it (and its tag) for good. So the release is created as a draft
       # with every file, and published only afterwards.
