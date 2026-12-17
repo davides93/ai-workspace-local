@@ -1,10 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from "react";
 import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
 import type { ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import type { VoiceController } from "../useVoice";
 import type { PendingFile } from "../model/pending";
+import { detectSlashCommand, type SlashTrigger } from "../model/prompts";
 import { PendingAttachments } from "./Attachments";
+import { SlashCommandPopover, type SlashPromptItem } from "./SlashCommandPopover";
 import { VoiceBar } from "./VoiceBar";
 
 import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
@@ -17,7 +19,7 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, onMcpPrompt, simple }: {
+export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, onMcpPrompt, onOpenPrompts, promptsOpen = false, slashPrompts, onSelectSlashPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -52,6 +54,14 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   attachments?: { items: PendingFile[]; onAdd: (files: File[], opts?: { pasted?: boolean }) => void; onRemove: (key: string) => void };
   /** Opens the «Prompt MCP» picker (developer mode, when a connected server has prompts). */
   onMcpPrompt?: () => void;
+  /** Opens the saved Prompt Library drawer/panel. */
+  onOpenPrompts?: () => void;
+  /** Whether the Prompt Library drawer/panel is currently open. */
+  promptsOpen?: boolean;
+  /** Saved + MCP prompt items available for `/` slash-command autocomplete. */
+  slashPrompts?: SlashPromptItem[];
+  /** Called when the user picks a slash-command suggestion. */
+  onSelectSlashPrompt?: (item: SlashPromptItem, range: SlashTrigger) => void;
   /** Simple interface: dictation is a labelled button, not a bare icon. */
   simple?: boolean;
 }) {
@@ -61,6 +71,43 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   const wasRunning = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [cursor, setCursor] = useState(value.length);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const [activeSlashIndex, setActiveSlashIndex] = useState(0);
+
+  const slashTrigger = useMemo(() => {
+    if (disabled || !slashPrompts || slashPrompts.length === 0 || !onSelectSlashPrompt) return null;
+    return detectSlashCommand(value, cursor);
+  }, [disabled, slashPrompts, onSelectSlashPrompt, value, cursor]);
+
+  const filteredSlash = useMemo(() => {
+    if (!slashTrigger || !slashPrompts) return [];
+    const q = slashTrigger.query.toLowerCase();
+    if (!q) return slashPrompts.slice(0, 8);
+    return slashPrompts
+      .filter((item) => {
+        if (item.slug.toLowerCase().includes(q) || item.title.toLowerCase().includes(q) || item.description.toLowerCase().includes(q)) {
+          return true;
+        }
+        return item.kind === "saved" && item.prompt.tags.some((tag) => tag.toLowerCase().includes(q));
+      })
+      .slice(0, 8);
+  }, [slashTrigger, slashPrompts]);
+
+  const slashOpen = !!slashTrigger && dismissedAt !== slashTrigger.start && filteredSlash.length > 0;
+
+  useEffect(() => {
+    setActiveSlashIndex(0);
+  }, [slashTrigger?.query, filteredSlash.length]);
+
+  useEffect(() => {
+    if (!slashTrigger) setDismissedAt(null);
+  }, [slashTrigger]);
+
+  const syncCursor = () => {
+    const el = ref.current;
+    if (el) setCursor(el.selectionStart ?? el.value.length);
+  };
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -116,7 +163,19 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
       {voice && voice.convo !== "off" && (
         <VoiceBar convo={voice.convo} level={voice.level} waiting={voice.waitingApproval} backend={voice.status?.backend} onStop={voice.stopConvo} />
       )}
-      <div className="ws-composer-box">
+      <div className="ws-composer-anchor">
+        {slashOpen && slashTrigger && onSelectSlashPrompt && (
+          <SlashCommandPopover
+            items={filteredSlash}
+            activeIndex={activeSlashIndex}
+            onHover={setActiveSlashIndex}
+            onSelect={(item) => {
+              onSelectSlashPrompt(item, slashTrigger);
+              setDismissedAt(null);
+            }}
+          />
+        )}
+        <div className="ws-composer-box">
         {attachments && (
           <>
             <input
@@ -132,6 +191,20 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
             />
           </>
         )}
+        {onOpenPrompts && (
+          <Button
+            variant="default"
+            size="sm"
+            icon="book"
+            className={`ws-prompts-btn${promptsOpen ? " is-on" : ""}`}
+            aria-expanded={promptsOpen}
+            title={t("chat.prompts_button_hint")}
+            disabled={disabled}
+            onClick={onOpenPrompts}
+          >
+            <span className="ws-prompts-btn-label">{t("chat.prompts_button")}</span>
+          </Button>
+        )}
         {onMcpPrompt && (
           <IconButton icon="plug" aria-label={t("chat.prompt_mcp")} title={t("chat.inserisci_un_prompt_di_un")} disabled={disabled} onClick={onMcpPrompt} />
         )}
@@ -144,10 +217,43 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
           placeholder={placeholder}
           value={value}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setCursor(e.target.selectionStart ?? e.target.value.length);
+            setDismissedAt(null);
+          }}
+          onClick={syncCursor}
+          onKeyUp={syncCursor}
+          onSelect={syncCursor}
           onPaste={onPaste}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            if (slashOpen && slashTrigger && onSelectSlashPrompt) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveSlashIndex((i) => (i + 1) % filteredSlash.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveSlashIndex((i) => (i - 1 + filteredSlash.length) % filteredSlash.length);
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                const chosen = filteredSlash[activeSlashIndex] ?? filteredSlash[0];
+                if (chosen) {
+                  onSelectSlashPrompt(chosen, slashTrigger);
+                  setDismissedAt(null);
+                }
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setDismissedAt(slashTrigger.start);
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
               e.preventDefault();
               if (canSend) onSend();
@@ -211,6 +317,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
         {(!running || waitingPrompt) && (
           <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
         )}
+        </div>
       </div>
       <div className="ws-composer-meta">
         {thinking && !simple && (

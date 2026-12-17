@@ -36,6 +36,7 @@ pub mod optimize;
 pub mod pairing;
 pub mod peers;
 pub mod proactive;
+pub mod prompts;
 pub mod reward;
 mod roles;
 pub mod router;

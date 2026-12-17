@@ -7,7 +7,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
+  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, SavedPrompt, SavedPromptCreate, SavedPromptPatch, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
   WorkflowDef, WorkflowRun, ApprovalRequest, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
@@ -367,6 +367,11 @@ export interface Transport {
   /** The prompts of the connected servers. */
   mcpPrompts(): Promise<McpPromptInfo[]>;
   mcpPromptGet(serverId: string, name: string, args: Record<string, string>): Promise<McpPromptResult>;
+  /** Personal saved prompts persisted in SQLite. */
+  prompts(): Promise<SavedPrompt[]>;
+  createPrompt(input: SavedPromptCreate): Promise<SavedPrompt>;
+  updatePrompt(id: string, patch: SavedPromptPatch): Promise<SavedPrompt>;
+  deletePrompt(id: string): Promise<void>;
   /** Questions of MCP servers waiting for the person. */
   mcpElicitations(): Promise<McpElicitation[]>;
   respondMcpElicitation(id: string, answer: McpElicitationAnswer): Promise<void>;

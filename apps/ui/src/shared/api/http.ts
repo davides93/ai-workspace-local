@@ -6,7 +6,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
   BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
   ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  DownloadProgress, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, FoldersInfo,
+  DownloadProgress, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, SavedPrompt, SavedPromptCreate, SavedPromptPatch, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, FoldersInfo,
   ToolInfo, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
@@ -509,6 +509,10 @@ export class HttpTransport implements Transport {
   mcpPrompts = () => this.req<McpPromptInfo[]>("GET", "/mcp/prompts");
   mcpPromptGet = (serverId: string, name: string, args: Record<string, string>) =>
     this.req<McpPromptResult>("POST", "/mcp/prompts/get", { server_id: serverId, name, arguments: args });
+  prompts = () => this.req<SavedPrompt[]>("GET", "/prompts");
+  createPrompt = (input: SavedPromptCreate) => this.req<SavedPrompt>("POST", "/prompts", input);
+  updatePrompt = (id: string, patch: SavedPromptPatch) => this.req<SavedPrompt>("PATCH", `/prompts/${enc(id)}`, patch);
+  deletePrompt = (id: string) => this.req<void>("DELETE", `/prompts/${enc(id)}`);
   mcpElicitations = () => this.req<McpElicitation[]>("GET", "/mcp/elicitations");
   respondMcpElicitation = (id: string, answer: McpElicitationAnswer) => this.req<void>("POST", `/mcp/elicitations/${enc(id)}`, answer);
 

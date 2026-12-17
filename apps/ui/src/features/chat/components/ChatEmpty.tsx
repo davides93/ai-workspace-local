@@ -1,4 +1,6 @@
+import type { SavedPrompt } from "../../../shared/api/types";
 import { t, tList } from "../../../shared/i18n";
+import { Icon } from "../../../shared/ui";
 const SUGGESTIONS = tList(["chat.riordina_i_pdf_in_downloads", "chat.confronta_i_preventivi_nella_cartella", "chat.apri_il_sito_del_comune"]);
 
 /** What the simple chat offers to start from: tasks of everyday life, each with a one-line hint and the text it puts in the message box. */
@@ -12,11 +14,44 @@ const TASKS = [
 ] as const;
 
 /** A session with no messages yet: what the agent does and a few prompts to start from (`simple`: tasks of everyday life as cards). */
-export function ChatEmpty({ onPick, simple = false }: { onPick: (text: string) => void; simple?: boolean }) {
+export function ChatEmpty({
+  onPick,
+  pinnedPrompts = [],
+  onPickPrompt,
+  simple = false,
+}: {
+  onPick: (text: string) => void;
+  pinnedPrompts?: SavedPrompt[];
+  onPickPrompt?: (prompt: SavedPrompt) => void;
+  simple?: boolean;
+}) {
+  const pickSaved = (p: SavedPrompt) => {
+    if (onPickPrompt) onPickPrompt(p);
+    else onPick(p.body);
+  };
+
   if (simple) {
     return (
       <div className="ws-hero">
         <h2>{t("chat.compiti_cosa_vuoi_fare")}</h2>
+        {pinnedPrompts.length > 0 && (
+          <div className="ws-pinned-section">
+            <h3 className="ws-pinned-heading">{t("chat.prompts_pinned_heading")}</h3>
+            <ul className="ws-tasks ws-pinned-tasks" aria-label={t("chat.prompts_pinned_heading")}>
+              {pinnedPrompts.map((p) => (
+                <li key={p.id}>
+                  <button type="button" className="ws-task ws-task-pinned" onClick={() => pickSaved(p)}>
+                    <span className="ws-task-title">
+                      <Icon name="pin" size={12} className="ws-prompt-pin-icon" />{" "}
+                      <span className="mono ws-task-slug">/{p.slug}</span> · {p.title}
+                    </span>
+                    <span className="ws-task-hint">{p.description || p.body}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <ul className="ws-tasks" aria-label={t("chat.idee_per_iniziare")}>
           {TASKS.map((k) => (
             <li key={k.id}>
@@ -35,6 +70,22 @@ export function ChatEmpty({ onPick, simple = false }: { onPick: (text: string) =
     <div className="ws-hero">
       <h2>{t("chat.cosa_facciamo_in_locale")}</h2>
       <p className="muted">{t("chat.l_agente_lavora_con_i")}</p>
+      {pinnedPrompts.length > 0 && (
+        <div className="ws-pinned-section">
+          <h3 className="ws-pinned-heading">{t("chat.prompts_pinned_heading")}</h3>
+          <ul className="ws-suggestions" aria-label={t("chat.prompts_pinned_heading")}>
+            {pinnedPrompts.map((p) => (
+              <li key={p.id}>
+                <button type="button" className="btn ws-suggestion-pinned" onClick={() => pickSaved(p)}>
+                  <Icon name="pin" size={12} className="ws-prompt-pin-icon" />
+                  <span className="mono">/{p.slug}</span>
+                  <span>{p.title}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ul className="ws-suggestions" aria-label={t("chat.idee_per_iniziare")}>
         {SUGGESTIONS.map((s) => (
           <li key={s}><button type="button" className="btn" onClick={() => onPick(s)}>{s}</button></li>
