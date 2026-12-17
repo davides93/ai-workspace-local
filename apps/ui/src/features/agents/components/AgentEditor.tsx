@@ -106,7 +106,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
       >
         {builtin && <p id="builtin-note" className="faint text-sm mb-3">{tr("agents.gli_agenti_integrati_si_possono")}</p>}
         {from && isNew && <p className="faint text-sm mb-3">{tr("agents.copia_di_un_agente_esistente")}</p>}
-        <FormSections>
+        <FormSections headingLevel={isPhone ? 2 : 3}>
           <FormSection id="identity" title={tr("agents.identita")} hint={tr("agents.chi_e_e_come_si")}>
             <IdentitySection agent={draft} issues={shown} onChange={change} isNew={isNew} />
           </FormSection>

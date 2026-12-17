@@ -1,13 +1,5 @@
 {
   "/agents/coder": {
-    "320x568": {
-      "dark-oled": {
-        "page-has-heading-one": 1
-      },
-      "light": {
-        "page-has-heading-one": 1
-      }
-    },
     "390x844": {
       "dark": {
         "page-has-heading-one": 1
@@ -136,14 +128,6 @@
         "landmark-unique": 1
       }
     },
-    "320x568": {
-      "dark-oled": {
-        "landmark-unique": 1
-      },
-      "light": {
-        "landmark-unique": 1
-      }
-    },
     "390x844": {
       "dark": {
         "landmark-unique": 1
@@ -198,14 +182,6 @@
         "page-has-heading-one": 1
       }
     },
-    "320x568": {
-      "dark-oled": {
-        "page-has-heading-one": 1
-      },
-      "light": {
-        "page-has-heading-one": 1
-      }
-    },
     "390x844": {
       "dark": {
         "page-has-heading-one": 1
@@ -216,14 +192,6 @@
     }
   },
   "/teams/revisione": {
-    "320x568": {
-      "dark-oled": {
-        "page-has-heading-one": 1
-      },
-      "light": {
-        "page-has-heading-one": 1
-      }
-    },
     "390x844": {
       "dark": {
         "page-has-heading-one": 1
@@ -236,14 +204,6 @@
   "/training/adapters": {
     "1440x900": {
       "dark": {
-        "empty-table-header": 1
-      },
-      "light": {
-        "empty-table-header": 1
-      }
-    },
-    "320x568": {
-      "dark-oled": {
         "empty-table-header": 1
       },
       "light": {
@@ -268,14 +228,6 @@
         "empty-table-header": 1
       }
     },
-    "320x568": {
-      "dark-oled": {
-        "empty-table-header": 1
-      },
-      "light": {
-        "empty-table-header": 1
-      }
-    },
     "390x844": {
       "dark": {
         "empty-table-header": 1
@@ -286,14 +238,6 @@
     }
   },
   "/workflows/inbox-digest": {
-    "320x568": {
-      "dark-oled": {
-        "page-has-heading-one": 1
-      },
-      "light": {
-        "page-has-heading-one": 1
-      }
-    },
     "390x844": {
       "dark": {
         "page-has-heading-one": 1

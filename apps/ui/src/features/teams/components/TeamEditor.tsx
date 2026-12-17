@@ -83,7 +83,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
         </div>}
       >
         {from && isNew && <p className="faint text-sm mb-3">{tr("teams.copia_di_un_team_esistente")}</p>}
-        <FormSections>
+        <FormSections headingLevel={isPhone ? 2 : 3}>
           <FormSection id="identity" title={tr("teams.identita")} hint={tr("teams.come_si_chiama_e_a")}>
             <div className="form-grid">
               <div className="cols-2">
