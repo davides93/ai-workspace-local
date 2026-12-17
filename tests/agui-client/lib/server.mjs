@@ -126,6 +126,11 @@ export async function startServer({ providerBase }) {
     if (r.status >= 300) throw new Error(`${what}: HTTP ${r.status} ${r.text}`);
     return r;
   };
+  // Il provider finto usa il runtime `remote-openai`: abilita esplicitamente il routing remoto sul server di test.
+  must(
+    await api("PUT", "/api/config", { layer: "global", key: "routing.mode", value: "hybrid_auto" }),
+    "modalità di routing",
+  );
   must(await api("PUT", "/api/runtimes/remote-openai/settings", { base_url: providerBase }), "impostazioni del runtime");
   must(
     await api("PUT", "/api/profiles/fake", { id: "fake", name: "Provider finto", runtime_id: "remote-openai", model: "fake-model", params: {} }),
