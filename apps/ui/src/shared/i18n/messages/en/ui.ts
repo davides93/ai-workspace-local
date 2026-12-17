@@ -70,4 +70,5 @@ export const uiEn: Record<keyof typeof uiIt, string> = {
   "ui.status_approval_required": "Needs approval",
   "ui.status_queued": "Queued",
   "ui.status_paused": "Paused",
+  "ui.in_attesa_del_workspace": "Waiting for workspace",
 };

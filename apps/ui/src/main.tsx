@@ -8,6 +8,7 @@ import "./shared/styles/components.css";
 import "./shared/styles/utilities.css";
 import { App } from "./app/App";
 import { Providers } from "./app/providers";
+import { ErrorBoundary } from "./app/shell/ErrorBoundary";
 import { createTransport, type Transport } from "./shared/api/transport";
 import { errorMessage } from "./shared/lib/errors";
 import { ensureLocale, getLocale, t, useLocale } from "./shared/i18n";
@@ -55,7 +56,9 @@ function Boot() {
   return (
     <Providers api={state.api}>
       <LocaleBoundary>
-        <App />
+        <ErrorBoundary scope="app">
+          <App />
+        </ErrorBoundary>
       </LocaleBoundary>
     </Providers>
   );

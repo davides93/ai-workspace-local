@@ -88,4 +88,8 @@ export const shellIt = {
   "shell.routing_privacy_blocked_reason": "Le impostazioni globali di privacy bloccano i modelli cloud: l'escalation verso il cloud è disattivata.",
   "shell.routing_workspace_restricted": "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
   "shell.routing_remote_unconfigured": "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
+  "shell.workspace_offline": "Workspace offline",
+  "shell.backend_non_raggiungibile": "Backend non raggiungibile",
+  "shell.errore_inatteso_workspace": "Si è verificato un errore nel workspace",
+  "shell.ricarica": "Ricarica",
 } as const;

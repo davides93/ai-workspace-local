@@ -151,7 +151,7 @@ for (const size of SIZES) {
         await openApp(page, "/chat", { theme, scenario: "offline" });
         await expect(page.getByText("Connessione al workspace persa")).toBeVisible();
         await expect(page.getByRole("button", { name: "Riprova" }).first()).toBeVisible();
-        await expectNoBlockingViolations(page, info);
+        await expectNoBlockingViolations(page, info, { route: "/chat [simple, offline]" });
         await expectNoPlaceholderLeaks(page);
       });
 
