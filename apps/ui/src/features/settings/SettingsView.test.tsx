@@ -57,6 +57,12 @@ describe("Settings view", () => {
 
     await user.click(within(imagesGroup).getByRole("button", { name: "Rimuovi" }));
     await waitFor(() => expect(save).toHaveBeenCalledWith("global", "privacy.cloud_image_policy", "strip"));
+
+    // Turning text masking off keeps image policy independent and selectable.
+    await user.click(within(maskingGroup).getByRole("button", { name: "Spento" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "privacy.cloud_masking_mode", "off"));
+    await user.click(within(imagesGroup).getByRole("button", { name: "Blocca" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "privacy.cloud_image_policy", "block"));
   });
 
   it("the theme is a choice that applies at once and is kept on the device", async () => {

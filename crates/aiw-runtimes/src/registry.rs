@@ -3,8 +3,7 @@ use crate::manifest::{builtin, Launch, RuntimeManifest};
 use crate::ollama::{self, OllamaBackend};
 use crate::openai::OpenAiBackend;
 use crate::privacy::{
-    is_loopback_endpoint, PrivacyConfig, PrivacyDefaults, PrivacyDefaultsProvider, PrivacyHooks, PrivacyMaskingBackend, PrivacyMode,
-    SecretsProvider,
+    is_loopback_endpoint, PrivacyConfig, PrivacyDefaults, PrivacyDefaultsProvider, PrivacyHooks, PrivacyMaskingBackend, SecretsProvider,
 };
 use crate::supervisor::{find_binary, LaunchSpec, Supervisor};
 use crate::trainer::{self, TrainerManifest};
@@ -205,9 +204,9 @@ impl RuntimeRegistry {
     }
 
     /// Wraps any non-loopback backend (`remote` or external `sidecar`) in [`PrivacyMaskingBackend`]
-    /// when the effective privacy mode is enabled (`mask` or `strict`). Loopback URLs and runtimes
-    /// with `privacy_mode = "off"` (such as trusted `aiw-peer` LAN peers by default) receive the
-    /// bare backend unchanged.
+    /// unless the resolved privacy config is full passthrough (`mode = off`, `image_policy = allow`,
+    /// `embed_policy = allow`). Loopback URLs and passthrough runtimes (such as unconfigured
+    /// `aiw-peer` LAN peers by default) receive the bare backend unchanged.
     fn wrap_remote_backend(
         &self,
         m: &RuntimeManifest,
@@ -220,7 +219,7 @@ impl RuntimeRegistry {
             return inner;
         }
         let cfg = self.resolve_privacy_config(m, settings);
-        if cfg.mode == PrivacyMode::Off {
+        if cfg.is_passthrough() {
             return inner;
         }
         let secrets_provider = self.secrets_provider.read().unwrap().clone();
@@ -1496,6 +1495,7 @@ mod tests {
 
     #[tokio::test]
     async fn remote_backend_wrapping_respects_loopback_peer_and_privacy_mode() {
+        use crate::privacy::{ImagePolicy, PrivacyDefaults, PrivacyMode};
         use crate::types::{ContentPart, ImageUrl, Msg, MsgContent};
         let (reg, _dir) = registry("linux");
         let img_req = ChatRequest {
@@ -1512,46 +1512,79 @@ mod tests {
         let cancelled = CancellationToken::new();
         cancelled.cancel();
 
-        // 1. Non-loopback remote-openai with strict mode is wrapped and blocks images & embeddings before any HTTP call.
+        // 1. Non-loopback remote-openai with strict mode + workspace image_policy = strip blocks embeddings
+        //    but honors strip (does not force ImagePolicy::Block).
+        reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip }));
+        reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
+        let strict_strip = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        assert!(matches!(strict_strip.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
+        assert!(matches!(strict_strip.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        // 2. Non-loopback remote-openai with strict mode + image_policy = block rejects both images and embeddings.
         reg.update_settings(
             "remote-openai",
-            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": "strict", "image_policy": "block"})
+                .as_object()
+                .unwrap()
+                .clone(),
         )
         .unwrap();
-        let b = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
-        assert!(matches!(b.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
-        assert!(matches!(b.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
+        let strict_block = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        assert!(matches!(strict_block.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
+        assert!(matches!(strict_block.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
-        // 2. Non-loopback remote-openai with privacy_mode = "off" is NOT wrapped.
+        // 3. Non-loopback remote-openai with workspace mode = off + image_policy = block is wrapped and rejects images.
+        reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block }));
         reg.update_settings(
             "remote-openai",
-            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": "off"}).as_object().unwrap().clone(),
+            json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": null, "image_policy": null}).as_object().unwrap().clone(),
         )
         .unwrap();
-        let off = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
-        assert!(matches!(off.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+        let off_block = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        assert!(matches!(off_block.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
-        // 3. Loopback remote-openai is NOT wrapped even when privacy_mode = "strict".
+        // 4. Non-loopback remote-openai with mode = off + image_policy = allow + embed_policy = block rejects embeddings.
+        reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow }));
         reg.update_settings(
             "remote-openai",
-            json!({"base_url": "http://127.0.0.1:1/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+            json!({"base_url": "https://api.example.invalid/v1", "embed_policy": "block"}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let off_embed_block = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        assert!(matches!(off_embed_block.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
+
+        // 5. Non-loopback remote-openai with full passthrough (off + allow + no embed override) is NOT wrapped.
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "https://api.example.invalid/v1", "embed_policy": null}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let passthrough = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        assert!(matches!(passthrough.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+
+        // 6. Loopback remote-openai is NOT wrapped even when privacy_mode = "strict" and image_policy = "block".
+        reg.update_settings(
+            "remote-openai",
+            json!({"base_url": "http://127.0.0.1:1/v1", "privacy_mode": "strict", "image_policy": "block"}).as_object().unwrap().clone(),
         )
         .unwrap();
         let loopback = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
         assert!(matches!(loopback.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
 
-        // 4. Paired LAN peer (`aiw-peer`) defaults to privacy_mode = "off", but can be enabled via settings.
+        // 7. Paired LAN peer (`aiw-peer`) defaults to passthrough even under strict/block workspace defaults,
+        //    but honors explicit per-runtime image_policy or embed_policy overrides.
+        reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block }));
         reg.update_settings("aiw-peer", json!({"base_url": "http://192.0.2.10:7777/v1"}).as_object().unwrap().clone()).unwrap();
         let peer_default = reg.backend_for("aiw-peer", Some("m"), None, &[], None).await.unwrap();
         assert!(matches!(peer_default.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
 
         reg.update_settings(
             "aiw-peer",
-            json!({"base_url": "http://192.0.2.10:7777/v1", "privacy_mode": "strict"}).as_object().unwrap().clone(),
+            json!({"base_url": "http://192.0.2.10:7777/v1", "image_policy": "block"}).as_object().unwrap().clone(),
         )
         .unwrap();
-        let peer_strict = reg.backend_for("aiw-peer", Some("m"), None, &[], None).await.unwrap();
-        assert!(matches!(peer_strict.chat(img_req, cancelled).await, Err(Error::Denied(_))));
+        let peer_img_block = reg.backend_for("aiw-peer", Some("m"), None, &[], None).await.unwrap();
+        assert!(matches!(peer_img_block.chat(img_req, cancelled).await, Err(Error::Denied(_))));
     }
 
     #[tokio::test]
