@@ -18,6 +18,7 @@ jobs:
   core:
     name: Core Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -35,6 +36,7 @@ jobs:
   core-windows:
     name: Core Rust su Windows (test)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -47,6 +49,7 @@ jobs:
   containers-desktop:
     name: Contenitori, parti per sistema (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +100,7 @@ jobs:
   keychain:
     name: Portachiavi vero (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -127,6 +131,7 @@ jobs:
   ui:
     name: UI (typecheck, test, build, mockup)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/ui
@@ -151,6 +156,7 @@ jobs:
   ui-e2e:
     name: UI (E2E and accessibility)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: apps/ui
@@ -183,11 +189,41 @@ jobs:
             apps/ui/test-results
           retention-days: 7
 
+  ui-a11y-wcag22:
+    name: UI (WCAG 2.2 reflow and OLED)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      - run: npm ci
+      - run: npm run build:mockup
+      - run: npx playwright install --with-deps chromium
+      # WCAG 2.2 AA 320px reflow and OLED dark touch mode across every route.
+      - run: npm run test:a11y:wcag22
+        env:
+          PW_NAME: a11y-wcag22
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report-wcag22
+          path: |
+            apps/ui/playwright-report
+            apps/ui/test-results
+          retention-days: 7
+
   # The real AG-UI client (@ag-ui/client, two versions) against the real `aiw serve` with a fake OpenAI provider: no account,
   # no network beyond `npm ci`. About 15 s of tests; the build is the cost. See docs/agui.md and tests/agui-client.
   agui-client:
     name: AG-UI (real client)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -213,6 +249,7 @@ jobs:
   desktop-linux:
     name: Tauri shell (Linux compile)
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

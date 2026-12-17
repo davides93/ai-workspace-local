@@ -1,0 +1,128 @@
+name: Immagini su GHCR (daemon aiw e computer dell'agente)
+
+# Pubblica due immagini su ghcr.io, dentro il repository:
+#   ghcr.io/<proprietario>/aiw                 il daemon `aiw` con la UI web (linux/amd64 + linux/arm64)
+#   ghcr.io/<proprietario>/aiw-agent-computer  il browser dell'agente (linux/amd64 + linux/arm64)
+# Tag: la versione completa (0.5.0-beta.15), `beta` o `latest` (solo le stabili) e `sha-<commit>`.
+# Sulle PR che toccano i Dockerfile costruisce soltanto. Si lancia a mano (workflow_dispatch, input `tag`), oppure da release.yml dopo la pubblicazione della release.
+# Senza `tag` costruisce soltanto (nessun push): è la prova da fare prima di una release.
+on:
+  pull_request:
+    paths: ["docker/**", ".dockerignore", ".github/workflows/docker.yml", "crates/aiw-engine/assets/agent-computer/**"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag della release (es. v0.5.0-beta.15); vuoto = solo build, nessun push"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag della release (es. v0.5.0-beta.15)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  images:
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: aiw, file: docker/aiw.Dockerfile, context: ., arch: amd64, runner: ubuntu-latest }
+          - { image: aiw, file: docker/aiw.Dockerfile, context: ., arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: aiw-agent-computer, file: crates/aiw-engine/assets/agent-computer/Dockerfile, context: crates/aiw-engine/assets/agent-computer, arch: amd64, runner: ubuntu-latest }
+          - { image: aiw-agent-computer, file: crates/aiw-engine/assets/agent-computer/Dockerfile, context: crates/aiw-engine/assets/agent-computer, arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Nome dell'immagine (minuscolo)
+        id: name
+        shell: bash
+        run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Accesso a GHCR
+        if: ${{ inputs.tag != '' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build (e push per digest se c'è un tag)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=${{ inputs.tag != '' }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+      - name: Salva il digest
+        if: ${{ inputs.tag != '' }}
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${RUNNER_TEMP}/digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.tag != '' }}
+        with:
+          name: digests-${{ matrix.arch }}-${{ matrix.image }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Una sola etichetta per immagine, che punta ai digest delle architetture costruite.
+  manifest:
+    name: Manifest ${{ matrix.image }}
+    needs: images
+    if: ${{ !cancelled() && inputs.tag != '' && needs.images.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [aiw, aiw-agent-computer]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*-${{ matrix.image }}
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Crea e pubblica il manifest
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          image="${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}"
+          ver="${TAG#v}"
+          tags=(-t "${image}:${ver}" -t "${image}:sha-${GITHUB_SHA::7}")
+          if [[ "$ver" == *-* ]]; then tags+=(-t "${image}:beta"); else tags+=(-t "${image}:latest"); fi
+          cd "${RUNNER_TEMP}/digests"
+          ls
+          docker buildx imagetools create "${tags[@]}" $(printf "${image}@sha256:%s " *)
+          docker buildx imagetools inspect "${image}:${ver}"

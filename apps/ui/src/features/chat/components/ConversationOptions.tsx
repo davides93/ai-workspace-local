@@ -3,9 +3,9 @@ import { Button, Icon, IconButton, Select, Sheet } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
-import { PrivacyPanel } from "../../settings/components/PrivacyPanel";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
+import type { MemoryFitNotice } from "../model/memoryFit";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
@@ -19,12 +19,14 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
  * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
+  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
+  /** Set when the model will not run comfortably on this device (not enough free memory). */
+  memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
   voice?: VoiceController;
@@ -36,11 +38,12 @@ export function ConversationOptions({
   /** Approval mode override for this conversation (absent: the agent's own). */
   chosenMode?: PolicyMode;
   onChooseMode?: (mode: PolicyMode | null) => void;
-  /** Per-conversation hybrid routing override. Looser than the effective mode is disabled. */
+  /** Per-conversation cloud model routing override. Looser than the effective mode is disabled. */
   routing?: {
     override?: RoutingMode;
     workspaceDefault: RoutingMode;
     ceiling: RoutingMode | null;
+    blockedByPrivacy?: boolean;
     onChange: (mode: RoutingMode | null) => void;
   };
   onDeleted?: (id: string) => void;
@@ -116,6 +119,12 @@ export function ConversationOptions({
                 <b>{role ?? profile.name}</b>
                 {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
               </div>
+              {memoryFit && (
+                <p className={`text-sm ${memoryFit.fit === "no" ? "field-error" : "muted"}`} role="status" data-testid="conv-memory-fit">
+                  <Icon name="alert" size={14} /> <b>{memoryFit.title}</b>{memoryFit.detail ? ` ${memoryFit.detail}` : ""}{" "}
+                  {t("chat.opz_memoria_consiglio")}
+                </p>
+              )}
               {models && models.length > 1 && onChooseProfile && (
                 <>
                   <label className="eyebrow" htmlFor="ws-opt-model">{t("chat.opz_modello_cambia")}</label>
@@ -148,8 +157,13 @@ export function ConversationOptions({
                   </option>
                 ))}
               </Select>
-              <span className="muted text-sm">{routingModeHint(routing.override ?? routing.workspaceDefault)}</span>
-              {routingRestricted && routing.ceiling && (
+              <span className="muted text-sm">{routingModeHint(routing.blockedByPrivacy ? "local_only" : (routing.override ?? routing.workspaceDefault))}</span>
+              {routing.blockedByPrivacy ? (
+                <div className="ws-note ws-note-warn" role="status" data-testid="conv-routing-privacy-notice">
+                  <Icon name="lock" size={15} />
+                  <span>{t("shell.routing_privacy_blocked_reason")}</span>
+                </div>
+              ) : routingRestricted && routing.ceiling && (
                 <div className="ws-note ws-note-warn" role="status">
                   <Icon name="lock" size={15} />
                   <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(routing.ceiling) })}</span>
@@ -199,7 +213,6 @@ export function ConversationOptions({
               <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
             </div>
           )}
-          <PrivacyPanel />
         </div>
       </Sheet>
       {deleting && session && onDeleted && (

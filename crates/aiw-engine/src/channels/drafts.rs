@@ -455,6 +455,7 @@ impl Engine {
         }
         self.0.store.put_doc("email_draft_files", &d.id, &files)?;
         self.0.store.put_doc("email_draft", &d.id, &d)?;
+        self.notify(crate::WorkspaceTopic::EmailDrafts);
         let d = self.draft_present(d);
         self.draft_audit(
             if n.created_by == "assistant" { "agent" } else { "user" },
@@ -534,6 +535,7 @@ impl Engine {
         d.content_hash = self.draft_hash(&d, &d.from);
         self.0.store.put_doc("email_draft_files", &d.id, &files)?;
         self.0.store.put_doc("email_draft", &d.id, &d)?;
+        self.notify(crate::WorkspaceTopic::EmailDrafts);
         let d = self.draft_present(d);
         self.draft_audit(if by_assistant { "agent" } else { "user" }, "email.draft.edit", None, &d, "");
         Ok(d)
@@ -557,6 +559,7 @@ impl Engine {
         f(&mut d)?;
         d.updated_at = now_rfc3339();
         self.0.store.put_doc("email_draft", &d.id, &d)?;
+        self.notify(crate::WorkspaceTopic::EmailDrafts);
         Ok(d)
     }
 
@@ -595,6 +598,7 @@ impl Engine {
         }
         self.0.store.delete_doc("email_draft", id)?;
         self.0.store.delete_doc("email_draft_files", id)?;
+        self.notify(crate::WorkspaceTopic::EmailDrafts);
         self.draft_audit("user", "email.delete", None, &d, "");
         Ok(())
     }

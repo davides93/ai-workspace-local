@@ -13,6 +13,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
   PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  WorkspaceEvent,
 } from "./types";
 
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
@@ -261,6 +262,11 @@ export interface Transport {
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
   cancelRun(runId: string): Promise<void>;
   subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void;
+  /**
+   * Subscribes to workspace-level topic invalidation events (`GET /api/events` over SSE or
+   * `aiw://workspace-event` in Tauri). `onStatus` reports whether the push channel is currently connected.
+   */
+  subscribeWorkspaceEvents?(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void;
   activeRun(sessionId: string): Promise<string | null>;
   /** The screenshots tools took in a session's runs (oldest first), to show them again after a reload. 404 when the session is gone. */
   sessionImages(sessionId: string): Promise<SessionImage[]>;
@@ -406,8 +412,7 @@ declare const __AIW_FORCE_MOCK__: boolean;
 /** Picks the carrier for the current environment. */
 export async function createTransport(): Promise<Transport> {
   const params = new URLSearchParams(location.search);
-  const forceMock = typeof __AIW_FORCE_MOCK__ !== "undefined" && __AIW_FORCE_MOCK__;
-  if (forceMock || params.get("demo") === "1") {
+  if ((typeof __AIW_FORCE_MOCK__ !== "undefined" && __AIW_FORCE_MOCK__) || (import.meta.env.DEV && params.get("demo") === "1")) {
     const { MockTransport } = await import("./mock");
     const { applyMockScenario, applyMockUiMode, isMockScenario, transportForScenario } = await import("./mock/scenario");
     // `?scenario=first-run`: a demo that starts empty (used by the end-to-end tests).
@@ -459,8 +464,12 @@ export async function createTransport(): Promise<Transport> {
   } catch (e) {
     // 401 = we are on another device of the LAN: the app shows the pairing screen.
     if ((e as { status?: number }).status === 401) return http;
-    // No backend reachable: fall back to the demo so the UI is still explorable.
-    const { MockTransport } = await import("./mock");
-    return new MockTransport(() => t("shell.backend_unreachable_demo"));
+    // No backend reachable: in development fall back to the demo so the UI is still explorable;
+    // in production rethrow so BootError shows the error with a retry button.
+    if (import.meta.env.DEV) {
+      const { MockTransport } = await import("./mock");
+      return new MockTransport(() => t("shell.backend_unreachable_demo"));
+    }
+    throw e;
   }
 }

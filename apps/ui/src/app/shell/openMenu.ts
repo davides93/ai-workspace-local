@@ -2,15 +2,17 @@
 // `openPalette()` does for the palette: the chat header has a «Menu» button on phones, where the simple interface has
 // neither rail nor tab bar. The shell subscribes once (`onOpenMenu` in App).
 
-const listeners = new Set<() => void>();
+export type MenuSection = "privacy";
 
-/** Asks the shell to open the menu. A no-op when the shell is not mounted. */
-export function openMenu(): void {
-  for (const l of [...listeners]) l();
+const listeners = new Set<(section?: MenuSection) => void>();
+
+/** Asks the shell to open the menu, optionally scrolling to a section. A no-op when the shell is not mounted. */
+export function openMenu(section?: MenuSection): void {
+  for (const l of [...listeners]) l(section);
 }
 
 /** The shell's side: `handler` runs on every `openMenu()`. Returns the function that unsubscribes. */
-export function onOpenMenu(handler: () => void): () => void {
+export function onOpenMenu(handler: (section?: MenuSection) => void): () => void {
   listeners.add(handler);
   return () => void listeners.delete(handler);
 }

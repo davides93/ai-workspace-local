@@ -2,12 +2,23 @@ import { describe, expect, it } from "vitest";
 import css from "./tokens.css?raw";
 import oled from "./oled.css?raw";
 
-// WCAG 2.1 contrast of the design tokens, computed from tokens.css itself.
+// WCAG 2.2 contrast of the design tokens, computed from tokens.css and oled.css.
 
-function block(selector: string): Record<string, string> {
-  const start = css.indexOf(`${selector} {`);
+function block(source: string, selector: string): Record<string, string> {
+  const start = source.indexOf(`${selector} {`);
   if (start < 0) throw new Error(`blocco ${selector} non trovato`);
-  const body = css.slice(css.indexOf("{", start) + 1, css.indexOf("\n}", start));
+  const body = source.slice(source.indexOf("{", start) + 1, source.indexOf("\n}", start));
+  const vars: Record<string, string> = {};
+  for (const m of body.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) vars[m[1]] = m[2];
+  return vars;
+}
+
+function oledBlock(source: string): Record<string, string> {
+  const start = source.indexOf(':root[data-theme="dark"] {');
+  if (start < 0) throw new Error("blocco OLED :root[data-theme=\"dark\"] non trovato");
+  const open = source.indexOf("{", start);
+  const close = source.indexOf("}", open);
+  const body = source.slice(open + 1, close);
   const vars: Record<string, string> = {};
   for (const m of body.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) vars[m[1]] = m[2];
   return vars;
@@ -26,26 +37,46 @@ const contrast = (a: string, b: string) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-const themes = { chiaro: block(":root"), scuro: block(':root[data-theme="dark"]') };
-// On touch screens the dark theme uses true black (oled.css): the code block gets darker, the syntax colors must still read.
-const oledCodeBg = /--code-bg:\s*(#[0-9a-fA-F]{6})/.exec(oled)?.[1] ?? "";
+const light = block(css, ":root");
+const dark = block(css, ':root[data-theme="dark"]');
+const oledOverrides = oledBlock(oled);
+const oledTheme = { ...dark, ...oledOverrides };
+const themes = { chiaro: light, scuro: dark, oled: oledTheme };
 
 describe("tokens.css", () => {
   it("has a single dark block keyed on data-theme", () => {
     expect(css.match(/data-theme="dark"\]\s*\{/g)?.length).toBe(1);
     expect(css).not.toMatch(/prefers-color-scheme:\s*dark\)\s*\{\s*:root:not/);
   });
-  it("defines the spacing, z-index and duration scales", () => {
-    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow"]) expect(css).toContain(v);
+  it("defines the spacing, z-index, duration and target-size scales", () => {
+    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow", "--target-min", "--target-coarse"]) expect(css).toContain(v);
+  });
+  it("defines scroll-padding clearance tokens in rem units", () => {
+    for (const v of [
+      "--scroll-pad-top",
+      "--scroll-pad-bottom",
+      "--sticky-savebar-clear",
+      "--sticky-setbar-clear",
+      "--sticky-undo-clear",
+      "--fixed-viewbar-clear",
+    ]) {
+      expect(css).toMatch(new RegExp(`${v}:\\s*[0-9.]+rem\\s*;`));
+    }
+  });
+  it("parses all OLED override variables from oled.css", () => {
+    for (const k of ["bg", "surface", "surface-2", "surface-3", "line", "code-bg"]) {
+      expect(oledOverrides[k], `oled --${k}`).toMatch(/^#[0-9a-f]{6}$/i);
+    }
   });
   for (const [name, t] of Object.entries(themes)) {
     describe(`tema ${name}`, () => {
       it("defines every color token used for text and surfaces", () => {
-        for (const k of ["bg", "surface", "surface-2", "fg", "fg-muted", "fg-faint", "ok", "warn", "crit", "info"]) expect(t[k], k).toBeDefined();
+        for (const k of ["bg", "surface", "surface-2", "surface-3", "line", "line-strong", "accent", "fg", "fg-muted", "fg-faint", "ok", "warn", "crit", "info"]) expect(t[k], k).toBeDefined();
       });
       it("keeps muted and faint text at >= 4.5:1 on every surface", () => {
+        const surfaces = name === "oled" ? ["bg", "surface", "surface-2", "surface-3", "accent-soft"] : ["bg", "surface", "surface-2", "accent-soft"];
         for (const fg of ["fg", "fg-muted", "fg-faint"]) {
-          for (const bg of ["bg", "surface", "surface-2", "accent-soft"]) {
+          for (const bg of surfaces) {
             expect(contrast(t[fg], t[bg]), `${fg} su ${bg}`).toBeGreaterThanOrEqual(4.5);
           }
         }
@@ -55,11 +86,24 @@ describe("tokens.css", () => {
         expect(contrast(t["accent-ink"], t["accent-soft"])).toBeGreaterThanOrEqual(4.5);
       });
       it("keeps status colors readable on the surface", () => {
-        for (const s of ["ok", "warn", "crit", "info", "accent-ink"]) expect(contrast(t[s], t.surface), `${s} su surface`).toBeGreaterThanOrEqual(4.5);
+        const surfaces = name === "oled" ? ["bg", "surface", "surface-2", "surface-3"] : ["surface"];
+        for (const s of ["ok", "warn", "crit", "info", "accent-ink"]) {
+          for (const bg of surfaces) {
+            expect(contrast(t[s], t[bg]), `${s} su ${bg}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+      });
+      it("keeps UI component borders and focus accents at >= 3:1 against adjacent surfaces (WCAG 1.4.11)", () => {
+        const surfaces = name === "oled" ? ["bg", "surface", "surface-2", "surface-3"] : ["bg", "surface", "surface-2"];
+        for (const ui of ["line", "line-strong", "accent"]) {
+          for (const bg of surfaces) {
+            expect(contrast(t[ui], t[bg]), `${ui} su ${bg}`).toBeGreaterThanOrEqual(3);
+          }
+        }
       });
       it("keeps the syntax colors of the code blocks at >= 4.5:1 on the code background and its header", () => {
         const kinds = ["com", "str", "num", "kw", "lit", "fn", "ty", "attr", "ins", "del"];
-        const backgrounds = [t["code-bg"], t["surface-2"], ...(name === "scuro" ? [oledCodeBg] : [])];
+        const backgrounds = [t["code-bg"], t["surface-2"]];
         expect(backgrounds.every((b) => /^#[0-9a-f]{6}$/i.test(b))).toBe(true);
         for (const k of kinds) {
           expect(t[`tok-${k}`], `tok-${k}`).toBeDefined();

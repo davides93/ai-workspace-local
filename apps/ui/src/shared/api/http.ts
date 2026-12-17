@@ -12,6 +12,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
   CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  WorkspaceEvent,
 } from "./types";
 
 export class ApiError extends Error {
@@ -307,6 +308,85 @@ export class HttpTransport implements Transport {
     };
     connect();
     return stop;
+  }
+
+  /**
+   * Streams lightweight workspace invalidation events over a single SSE connection (`GET /api/events`).
+   * Reconnects with exponential backoff on transient failures; stops permanently if the server returns 404
+   * (older backend without `/api/events`) so the UI falls back cleanly to periodic polling.
+   */
+  subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void {
+    if (typeof EventSource === "undefined") {
+      onStatus?.(false);
+      return () => {};
+    }
+    let es: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    let everOpened = false;
+    let attempt = 0;
+
+    const scheduleReconnect = () => {
+      if (closed) return;
+      const delay = Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5));
+      attempt++;
+      timer = setTimeout(connect, delay);
+    };
+
+    const connect = () => {
+      if (closed) return;
+      const q = queryString({ token: this.token });
+      const url = `${this.base}/api/events${q}`;
+      es = new EventSource(url);
+      es.onopen = () => {
+        if (closed) return;
+        everOpened = true;
+        attempt = 0;
+        onStatus?.(true);
+      };
+      es.onmessage = (m) => {
+        if (closed) return;
+        let ev: WorkspaceEvent;
+        try {
+          ev = JSON.parse(m.data) as WorkspaceEvent;
+        } catch {
+          return; // keep-alive or malformed frame
+        }
+        if (ev && typeof ev.topic === "string") onEvent(ev);
+      };
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        onStatus?.(false);
+        if (closed) return;
+        if (!everOpened && typeof fetch === "function") {
+          const headers: Record<string, string> = {};
+          if (this.token) headers.Authorization = `Bearer ${this.token}`;
+          void fetch(url, { method: "HEAD", headers })
+            .then((res) => {
+              if (closed) return;
+              if (res.status === 404 || res.status === 405 || res.status === 501) {
+                closed = true;
+                onStatus?.(false);
+                return;
+              }
+              scheduleReconnect();
+            })
+            .catch(() => scheduleReconnect());
+          return;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      es?.close();
+      es = null;
+      onStatus?.(false);
+    };
   }
 
   workflows = () => this.req<WorkflowDef[]>("GET", "/workflows");

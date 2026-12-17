@@ -3,7 +3,7 @@
 
 use crate::budget::RunBudget;
 use crate::fallback::{bare_json_call, extract_text_tool_calls, has_text_tool_call, MarkerNormaliser};
-use crate::hooks::{run_hooks, HookConfig};
+use crate::hooks::{CompiledHooks, HookConfig};
 use crate::policy::{risk_level, Decision, Policy};
 use crate::roles::{self, RolePlan, Routing};
 use crate::skills::{self, Skill};
@@ -508,7 +508,7 @@ fn seal_dangling_tool_calls(msgs: &mut Vec<ChatMessage>) {
 
 /// Delegates `task` to another agent in an isolated context: SubagentStart/Stop hooks, the
 /// SUBAGENT_* events and the audit entry. Used by the `agent` tool and by the team strategies.
-pub(crate) async fn delegate(input: &RunInput, host: &Arc<dyn RunHost>, agent_id: &str, task: &str) -> ToolOutput {
+pub(crate) async fn delegate(input: &RunInput, hooks: &CompiledHooks, host: &Arc<dyn RunHost>, agent_id: &str, task: &str) -> ToolOutput {
     let audit = |decision: &str, detail: String| {
         host.audit(AuditEntry {
             id: new_id("aud"),
@@ -523,13 +523,9 @@ pub(crate) async fn delegate(input: &RunInput, host: &Arc<dyn RunHost>, agent_id
     };
     let mut task = task.to_string();
     // SubagentStart hooks: the matcher applies to the agent id.
-    let start = run_hooks(
-        &input.hooks,
-        "SubagentStart",
-        Some(agent_id),
-        &json!({"agent": agent_id, "task": task, "run_id": input.run_id, "depth": input.depth}),
-    )
-    .await;
+    let start = hooks
+        .run("SubagentStart", Some(agent_id), &json!({"agent": agent_id, "task": task, "run_id": input.run_id, "depth": input.depth}))
+        .await;
     if let Some(reason) = start.block {
         audit("deny", format!("hook: {reason}"));
         return ToolOutput::error(format!("Negato da un hook: {reason}"));
@@ -552,13 +548,13 @@ pub(crate) async fn delegate(input: &RunInput, host: &Arc<dyn RunHost>, agent_id
         Ok(t) => (ToolOutput::text(t.clone()), Some(t)),
         Err(e) => (ToolOutput::error(format!("subagente fallito: {e}")), None),
     };
-    let stop = run_hooks(
-        &input.hooks,
-        "SubagentStop",
-        Some(agent_id),
-        &json!({"agent": agent_id, "task": task, "result": out.content, "is_error": out.is_error, "run_id": input.run_id}),
-    )
-    .await;
+    let stop = hooks
+        .run(
+            "SubagentStop",
+            Some(agent_id),
+            &json!({"agent": agent_id, "task": task, "result": out.content, "is_error": out.is_error, "run_id": input.run_id}),
+        )
+        .await;
     for c in stop.context {
         out.content.push_str(&format!("\n\n[hook] {c}"));
     }
@@ -641,8 +637,9 @@ impl AgentRunner {
         ev.emit(AgEvent::RunStarted { thread_id: input.thread_id.clone(), run_id: input.run_id.clone() });
         ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
 
+        let hooks = CompiledHooks::new(&input.hooks);
         // UserPromptSubmit hooks may block the prompt or add context.
-        let hook = run_hooks(&input.hooks, "UserPromptSubmit", None, &json!({"prompt": input.user_input, "run_id": input.run_id})).await;
+        let hook = hooks.run("UserPromptSubmit", None, &json!({"prompt": input.user_input, "run_id": input.run_id})).await;
         if let Some(reason) = hook.block {
             ev.emit(AgEvent::RunError { message: format!("Prompt bloccato da un hook: {reason}"), code: Some("hook_blocked".into()) });
             return Err(Error::Denied(reason));
@@ -650,13 +647,9 @@ impl AgentRunner {
         // SessionStart hooks run once, when a top-level run opens a conversation. They cannot block.
         let mut start_context = Vec::new();
         if input.depth == 0 && input.history.is_empty() {
-            let start = run_hooks(
-                &input.hooks,
-                "SessionStart",
-                None,
-                &json!({"session_id": input.thread_id, "run_id": input.run_id, "agent": input.agent.id}),
-            )
-            .await;
+            let start = hooks
+                .run("SessionStart", None, &json!({"session_id": input.thread_id, "run_id": input.run_id, "agent": input.agent.id}))
+                .await;
             if let Some(reason) = start.block {
                 tracing::info!("SessionStart hook asked to block: {reason} (ignored: a session start cannot be blocked)");
             }
@@ -877,13 +870,13 @@ impl AgentRunner {
             let ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
             // Context compaction (P10).
             if estimate_tokens(&messages) as f64 > input.compact_at * ctx_max as f64 {
-                let pre = run_hooks(
-                    &input.hooks,
-                    "PreCompact",
-                    None,
-                    &json!({"run_id": input.run_id, "messages": messages.len(), "estimated_tokens": estimate_tokens(&messages)}),
-                )
-                .await;
+                let pre = hooks
+                    .run(
+                        "PreCompact",
+                        None,
+                        &json!({"run_id": input.run_id, "messages": messages.len(), "estimated_tokens": estimate_tokens(&messages)}),
+                    )
+                    .await;
                 if let Some(reason) = pre.block {
                     tracing::info!("PreCompact hook blocked the compaction for this turn: {reason}");
                 } else {
@@ -1173,10 +1166,11 @@ impl AgentRunner {
             'batches: for (kind, batch) in batches {
                 let futs = batch.into_iter().map(|(i, tc)| {
                     let host = host.clone();
+                    let hooks = &hooks;
                     let skills = &skills;
                     let state = &state;
                     async move {
-                        let out = Self::exec_tool(&tc, input, host, skills, state).await;
+                        let out = Self::exec_tool(&tc, input, hooks, host, skills, state).await;
                         (i, tc, out)
                     }
                 });
@@ -1288,7 +1282,7 @@ impl AgentRunner {
                 outcome.ended = RunEnd::TurnLimit;
             }
         }
-        let stop = run_hooks(&input.hooks, "Stop", None, &json!({"run_id": input.run_id, "final": outcome.final_text})).await;
+        let stop = hooks.run("Stop", None, &json!({"run_id": input.run_id, "final": outcome.final_text})).await;
         if let Some(r) = stop.block {
             tracing::info!("stop hook asked to continue: {r} (not supported in v0.1, recorded only)");
         }
@@ -1671,6 +1665,7 @@ impl AgentRunner {
     async fn exec_tool(
         tc: &ToolCall,
         input: &RunInput,
+        hooks: &CompiledHooks,
         host: Arc<dyn RunHost>,
         skills: &[Skill],
         state: &RunState,
@@ -1732,7 +1727,7 @@ impl AgentRunner {
                     );
                     host.emit(&input.run_id, AgEvent::ToolCallArgs { tool_call_id: nested.id.clone(), delta: nested.arguments.clone() });
                     host.emit(&input.run_id, AgEvent::ToolCallEnd { tool_call_id: nested.id.clone() });
-                    let (out, _) = Box::pin(Self::exec_tool(&nested, input, host.clone(), skills, state)).await;
+                    let (out, _) = Box::pin(Self::exec_tool(&nested, input, hooks, host.clone(), skills, state)).await;
                     let shown = if out.is_error { format!("ERRORE: {}", out.content) } else { out.content.clone() };
                     let (img_events, img_note) = image_events(&nested.id, &out.images);
                     let shown = match img_note {
@@ -1886,7 +1881,7 @@ impl AgentRunner {
                 if input.depth >= MAX_DEPTH {
                     return (ToolOutput::error("profondità massima dei subagenti raggiunta"), None);
                 }
-                return (delegate(input, &host, &agent_id, &task).await, None);
+                return (delegate(input, hooks, &host, &agent_id, &task).await, None);
             }
             _ => {}
         }
@@ -1906,8 +1901,7 @@ impl AgentRunner {
             return (ToolOutput::error(format!("Negato: {why}")), None);
         }
         // PreToolUse hooks.
-        let pre =
-            run_hooks(&input.hooks, "PreToolUse", Some(&tc.name), &json!({"tool": tc.name, "args": args, "run_id": input.run_id})).await;
+        let pre = hooks.run("PreToolUse", Some(&tc.name), &json!({"tool": tc.name, "args": args, "run_id": input.run_id})).await;
         if let Some(reason) = pre.block {
             audit("deny", format!("hook: {reason}"));
             return (ToolOutput::error(format!("Negato da un hook: {reason}")), None);
@@ -1977,13 +1971,13 @@ impl AgentRunner {
             Err(Error::Denied(why)) => ToolOutput::error(format!("Negato: {why}")),
             Err(e) => ToolOutput::error(e.to_string()),
         };
-        let post = run_hooks(
-            &input.hooks,
-            "PostToolUse",
-            Some(&tc.name),
-            &json!({"tool": tc.name, "args": args, "output": out.content, "is_error": out.is_error, "run_id": input.run_id}),
-        )
-        .await;
+        let post = hooks
+            .run(
+                "PostToolUse",
+                Some(&tc.name),
+                &json!({"tool": tc.name, "args": args, "output": out.content, "is_error": out.is_error, "run_id": input.run_id}),
+            )
+            .await;
         let mut out = out;
         for c in post.context {
             out.content.push_str(&format!("\n\n[hook] {c}"));

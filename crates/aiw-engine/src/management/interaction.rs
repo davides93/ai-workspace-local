@@ -355,7 +355,9 @@ struct WithdrawQuestion<'a>(&'a Engine, String);
 
 impl Drop for WithdrawQuestion<'_> {
     fn drop(&mut self) {
-        self.0 .0.questions.lock().unwrap().remove(&self.1);
+        if self.0 .0.questions.lock().unwrap().remove(&self.1).is_some() {
+            self.0.notify(crate::WorkspaceTopic::Questions);
+        }
     }
 }
 
@@ -381,7 +383,9 @@ struct WithdrawSecret<'a>(&'a Engine, String);
 
 impl Drop for WithdrawSecret<'_> {
     fn drop(&mut self) {
-        self.0 .0.secret_requests.lock().unwrap().remove(&self.1);
+        if self.0 .0.secret_requests.lock().unwrap().remove(&self.1).is_some() {
+            self.0.notify(crate::WorkspaceTopic::SecretRequests);
+        }
     }
 }
 
@@ -429,6 +433,7 @@ impl Engine {
         q.expires_at = Some(expires_at(wait));
         let (tx, rx) = oneshot::channel();
         self.0.questions.lock().unwrap().insert(q.id.clone(), PendingQuestion { question: q.clone(), tx });
+        self.notify(crate::WorkspaceTopic::Questions);
         let _withdraw = WithdrawQuestion(self, q.id.clone());
         self.emit(run_id, AgEvent::Custom { name: "aiw.question".into(), value: serde_json::to_value(&q).unwrap_or(Value::Null) });
         let (outcome, answer) = tokio::select! {
@@ -437,7 +442,9 @@ impl Engine {
             _ = ctx.cancel.cancelled() => (QuestionOutcome::Cancelled, None),
             _ = tokio::time::sleep(wait) => (QuestionOutcome::Timeout, None),
         };
-        self.0.questions.lock().unwrap().remove(&q.id);
+        if self.0.questions.lock().unwrap().remove(&q.id).is_some() {
+            self.notify(crate::WorkspaceTopic::Questions);
+        }
         self.emit(
             run_id,
             AgEvent::Custom {
@@ -477,6 +484,7 @@ impl Engine {
             other => return Err(Error::Invalid(format!("azione `{other}` non valida: usa answer o decline"))),
         };
         let pending = self.0.questions.lock().unwrap().remove(id).ok_or_else(|| not_open("domanda", id))?;
+        self.notify(crate::WorkspaceTopic::Questions);
         // The wait may have ended in the meantime (the run was cancelled): then nobody got the answer.
         pending.tx.send(result).map_err(|_| not_open("domanda", id))
     }
@@ -492,6 +500,12 @@ impl Engine {
         }
         for s in secrets {
             let _ = s.tx.send((SecretOutcome::Cancelled, None));
+        }
+        if counts.0 > 0 {
+            self.notify(crate::WorkspaceTopic::Questions);
+        }
+        if counts.1 > 0 {
+            self.notify(crate::WorkspaceTopic::SecretRequests);
         }
         counts
     }
@@ -540,6 +554,12 @@ impl Engine {
         }
         for s in secrets {
             let _ = s.tx.send((SecretOutcome::Declined, None));
+        }
+        if counts.0 > 0 {
+            self.notify(crate::WorkspaceTopic::Questions);
+        }
+        if counts.1 > 0 {
+            self.notify(crate::WorkspaceTopic::SecretRequests);
         }
         counts
     }
@@ -876,13 +896,16 @@ impl Engine {
             request.id.clone(),
             PendingSecret { request: request.clone(), tx, identity: resolved.identity, busy: false, expired: false },
         );
+        self.notify(crate::WorkspaceTopic::SecretRequests);
         let _withdraw = WithdrawSecret(self, request.id.clone());
         self.emit(
             &ctx.run_id,
             AgEvent::Custom { name: "aiw.secret_request".into(), value: serde_json::to_value(&request).unwrap_or(Value::Null) },
         );
         let (outcome, hint) = self.await_secret(&request.id, ctx, wait, rx).await;
-        self.0.secret_requests.lock().unwrap().remove(&request.id);
+        if self.0.secret_requests.lock().unwrap().remove(&request.id).is_some() {
+            self.notify(crate::WorkspaceTopic::SecretRequests);
+        }
         self.emit(
             &ctx.run_id,
             AgEvent::Custom { name: "aiw.secret_resolved".into(), value: json!({"id": request.id, "outcome": outcome.as_str()}) },
@@ -943,6 +966,7 @@ impl Engine {
             }
         };
         if closed_here {
+            self.notify(crate::WorkspaceTopic::SecretRequests);
             return (SecretOutcome::Timeout, None);
         }
         tokio::select! {
@@ -977,6 +1001,7 @@ impl Engine {
             }
         };
         if let Some((p, end)) = closing {
+            self.notify(crate::WorkspaceTopic::SecretRequests);
             let _ = p.tx.send(end);
         }
     }
@@ -1004,7 +1029,10 @@ impl Engine {
                     }
                 };
                 match pending {
-                    Some(p) => p.tx.send((SecretOutcome::Declined, None)).map_err(|_| not_open("richiesta", id)),
+                    Some(p) => {
+                        self.notify(crate::WorkspaceTopic::SecretRequests);
+                        p.tx.send((SecretOutcome::Declined, None)).map_err(|_| not_open("richiesta", id))
+                    }
                     None => Err(not_open("richiesta", id)),
                 }
             }
@@ -1043,6 +1071,7 @@ impl Engine {
                         let pending = self.0.secret_requests.lock().unwrap().remove(id);
                         // The run may have been cancelled while the value was being written: it is stored all the same.
                         if let Some(p) = pending {
+                            self.notify(crate::WorkspaceTopic::SecretRequests);
                             let _ = p.tx.send((SecretOutcome::Stored, None));
                         }
                         Ok(())

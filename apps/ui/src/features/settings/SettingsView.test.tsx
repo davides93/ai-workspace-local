@@ -29,18 +29,35 @@ describe("Settings view", () => {
     expect(screen.queryByRole("heading", { name: "Impostazioni", level: 1 })).toBeNull();
   });
 
-  it("«Solo locale» turns off web search and update checks together, and says what it does not stop", async () => {
+  it("«Strict offline mode» turns off cloud routing, web search and update checks together, and says what it does not stop", async () => {
     const { user, api } = await renderApp({ route: "/settings", mode: "developer" });
     const save = vi.spyOn(api, "setConfig");
     const panel = await screen.findByTestId("privacy-panel");
-    expect(within(panel).getByText("Solo locale: spento")).toBeInTheDocument();
+    expect(within(panel).getByText("Offline rigorosa: spenta")).toBeInTheDocument();
     expect(within(panel).getByText(/Non blocca: il download dei modelli/)).toBeInTheDocument();
-    await user.click(within(panel).getByRole("switch", { name: "Solo locale" }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "update.auto_download", false));
+    await user.click(within(panel).getByRole("switch", { name: "Modalità offline rigorosa" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "routing.mode", "local_only"));
     expect(save).toHaveBeenCalledWith("global", "privacy.allow_cloud_models", false);
     expect(save).toHaveBeenCalledWith("global", "search.provider", "off");
     expect(save).toHaveBeenCalledWith("global", "update.auto_check", false);
-    await waitFor(() => expect(within(screen.getByTestId("privacy-panel")).getByText("Solo locale: attivo")).toBeInTheDocument());
+    expect(save).toHaveBeenCalledWith("global", "update.auto_download", false);
+    await waitFor(() => expect(within(screen.getByTestId("privacy-panel")).getByText("Offline rigorosa: attiva")).toBeInTheDocument());
+  });
+
+  it("cloud masking and cloud image policy segmented controls persist workspace defaults", async () => {
+    const { user, api } = await renderApp({ route: "/settings", mode: "developer" });
+    const save = vi.spyOn(api, "setConfig");
+    const panel = await screen.findByTestId("privacy-panel");
+    const maskingGroup = within(panel).getByRole("group", { name: "Mascheramento cloud" });
+    const imagesGroup = within(panel).getByRole("group", { name: "Immagini verso il cloud" });
+    expect(within(maskingGroup).getByRole("button", { name: "Maschera" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(imagesGroup).getByRole("button", { name: "Chiedi" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(maskingGroup).getByRole("button", { name: "Rigoroso" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "privacy.cloud_masking_mode", "strict"));
+
+    await user.click(within(imagesGroup).getByRole("button", { name: "Rimuovi" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "privacy.cloud_image_policy", "strip"));
   });
 
   it("the theme is a choice that applies at once and is kept on the device", async () => {

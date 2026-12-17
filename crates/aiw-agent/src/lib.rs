@@ -18,7 +18,7 @@ pub mod think;
 pub mod thinking;
 
 pub use budget::RunBudget;
-pub use hooks::HookConfig;
+pub use hooks::{CompiledHooks, HookConfig};
 pub use internal::{internal_tools, InternalTool};
 pub use narrow::{narrow_sandbox, narrow_tools, narrow_tools_delegating};
 pub use policy::{Decision, Policy, PolicyRule};
@@ -181,7 +181,7 @@ mod tests {
             user_extra: Default::default(),
             system_extra: vec![],
             tool_ctx: ToolContext::new("run_1", dir.to_path_buf()),
-            policy: Policy { mode: mode.into(), rules: vec![], sandbox_available: true },
+            policy: Policy::new(mode, vec![], true),
             hooks: vec![],
             compact_at: 0.8,
             depth: 0,

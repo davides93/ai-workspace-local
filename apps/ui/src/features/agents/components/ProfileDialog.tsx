@@ -198,7 +198,7 @@ export function ProfileDialog({ profile, profiles, runtimes, models, saving, onS
               onChange={(e) => setAdapter({ path: e.target.value })} placeholder={runtime?.adapter_format === "gguf" ? "/percorso/adapter.gguf" : "/percorso/adapter"} autoComplete="off" aria-invalid={!!err(issues, "adapters")}
             />
             <Input
-              id="pf-adapter-scale" className="num" type="number" step={0.1} min={0} aria-label={t("agents.scala_dell_adapter")} placeholder={t("agents.scala")} disabled={!draft.params.adapters?.length}
+              id="pf-adapter-scale" className="num" type="number" step={0.1} min={0} aria-label={t("agents.scala_dell_adapter")} aria-invalid={false} placeholder={t("agents.scala")} disabled={!draft.params.adapters?.length}
               value={num(draft.params.adapters?.[0]?.scale)} onChange={(e) => setAdapter({ scale: parse(e.target.value) })}
             />
           </div>

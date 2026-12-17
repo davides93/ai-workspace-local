@@ -269,14 +269,14 @@ export function validateDraft(d: PlainDraft, ctx: ValidationContext): Issue[] {
   d.inputs.forEach((r, i) => {
     const key = r.key.trim();
     if (!key) return;
-    if (!/^[A-Za-z0-9_-]+$/.test(key)) add({ scope: "inputs", step: i, level: "error", message: tr("workflows.usa_solo_lettere_cifre_e", { key }) });
-    if (keys.has(key)) add({ scope: "inputs", step: i, level: "error", message: tr("workflows.l_input_e_ripetuto", { key }) });
+    if (!/^[A-Za-z0-9_-]+$/.test(key)) add({ scope: "inputs", step: i, field: "key", level: "error", message: tr("workflows.usa_solo_lettere_cifre_e", { key }) });
+    if (keys.has(key)) add({ scope: "inputs", step: i, field: "key", level: "error", message: tr("workflows.l_input_e_ripetuto", { key }) });
     keys.set(key, i);
     if (r.json) {
       try {
         JSON.parse(r.value);
       } catch {
-        add({ scope: "inputs", step: i, level: "error", message: tr("workflows.il_valore_di_non_e", { key }) });
+        add({ scope: "inputs", step: i, field: "value", level: "error", message: tr("workflows.il_valore_di_non_e", { key }) });
       }
     }
   });

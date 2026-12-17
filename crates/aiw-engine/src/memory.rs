@@ -398,26 +398,23 @@ impl Engine {
         if !semantic.is_empty() {
             lists.push(semantic.into_iter().take(CANDIDATES).map(|(id, _)| id).collect());
         }
-        let mut hits = Vec::new();
-        for (id, score) in fuse(&lists).into_iter().take(limit) {
-            if let Some(memory) = self.0.store.memory_get(&id)? {
-                hits.push(MemoryHit { memory, score });
-            }
-        }
+        let ranked: Vec<(String, f64)> = fuse(&lists).into_iter().take(limit).collect();
+        let ids: Vec<String> = ranked.iter().map(|(id, _)| id.clone()).collect();
+        let mut by_id: HashMap<String, Memory> = self.0.store.memory_get_batch(&ids)?.into_iter().map(|m| (m.id.clone(), m)).collect();
+        let hits = ranked.into_iter().filter_map(|(id, score)| by_id.remove(&id).map(|memory| MemoryHit { memory, score })).collect();
         Ok(hits)
     }
 
     async fn semantic_ranking(&self, query: &str, filter: &MemoryFilter, embedder: Embedder) -> Vec<(String, f32)> {
         // Nothing to compare with yet: do not even ask the runtime.
         let has_work = |model: &str| {
-            let stored = self.0.store.memory_embeddings(filter, model).unwrap_or_default();
-            if stored.is_empty() {
-                if self.0.store.memory_missing_embeddings(model, 1).map(|m| !m.is_empty()).unwrap_or(false) {
-                    self.schedule_embedding();
-                }
-                return false;
+            if self.0.store.memory_has_embeddings(filter, model).unwrap_or(false) {
+                return true;
             }
-            true
+            if self.0.store.memory_missing_embeddings(model, 1).map(|m| !m.is_empty()).unwrap_or(false) {
+                self.schedule_embedding();
+            }
+            false
         };
         let Some((backend, model)) = self.embed_target(embedder, has_work).await else { return vec![] };
         let stored = self.0.store.memory_embeddings(filter, &model).unwrap_or_default();

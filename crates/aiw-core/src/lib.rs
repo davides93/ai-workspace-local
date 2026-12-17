@@ -17,6 +17,7 @@ pub mod error;
 pub mod events;
 pub mod folders;
 pub mod ids;
+pub mod net;
 pub mod paths;
 pub mod schema;
 pub mod sealed;

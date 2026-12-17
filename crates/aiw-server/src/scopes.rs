@@ -56,6 +56,7 @@ const RULES: &[(&str, &str, Required)] = &[
     ("POST", "/agui/*", DEVICE),
     // System.
     ("GET", "/api/system", DEVICE),
+    ("GET", "/api/events", DEVICE),
     ("GET", "/api/containers", DEVICE),
     // The computer of an agent: starts and stops programs here and shows the address of the browser's debugging port.
     ("*", "/api/containers/computers/**", FULL),
@@ -131,9 +132,13 @@ const RULES: &[(&str, &str, Required)] = &[
     // that start them. What they may do is bounded by the same confirmations as any run.
     ("*", "/api/tasks", DEVICE),
     ("*", "/api/tasks/**", DEVICE),
-    // Learning, memory, knowledge base (the handlers refuse path imports to anyone who is not local).
-    ("*", "/api/lessons", DEVICE),
-    ("*", "/api/lessons/**", DEVICE),
+    // Lessons: a paired device may list and reject pending lessons, but approving writes owner-trusted
+    // `AGENTS.md` and `skills/<slug>/SKILL.md` files in the data directory, so only the owner (`full`).
+    ("GET", "/api/lessons", DEVICE),
+    ("POST", "/api/lessons/*/reject", DEVICE),
+    ("*", "/api/lessons", FULL),
+    ("*", "/api/lessons/**", FULL),
+    // Memory and knowledge base (the handlers refuse path imports to anyone who is not local).
     ("*", "/api/memories", DEVICE),
     ("*", "/api/memories/**", DEVICE),
     ("*", "/api/kb/**", DEVICE),
@@ -185,8 +190,9 @@ const RULES: &[(&str, &str, Required)] = &[
     // Evaluation, optimisation, training.
     ("GET", "/api/evals", DEVICE),
     ("GET", "/api/evals/*", DEVICE),
-    ("POST", "/api/evals/*/runs", DEVICE),
     ("POST", "/api/evals/*/reward", DEVICE),
+    // Starting an eval run (`POST /api/evals/*/runs`) can execute unsandboxed `command` graders
+    // and `auto`-mode agent runs, so it stays `FULL` along with suite edits and optimisation.
     ("*", "/api/evals/**", FULL),
     ("GET", "/api/prompt-optimizations", DEVICE),
     ("GET", "/api/prompt-optimizations/*", DEVICE),
@@ -266,6 +272,11 @@ mod tests {
         assert_eq!(required_scope("POST", "/mcp"), Some(MCP));
         assert_eq!(required_scope("POST", "/api/pair"), Some(Public));
         assert_eq!(required_scope("GET", "/api/tokens/"), Some(FULL), "a trailing slash does not change the decision");
+        assert_eq!(required_scope("GET", "/api/lessons"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/lessons/les_1/reject"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/lessons/les_1/approve"), Some(FULL));
+        assert_eq!(required_scope("POST", "/api/lessons/les_1/approve/"), Some(FULL));
+        assert_eq!(required_scope("POST", "/api/lessons"), Some(FULL));
         assert_eq!(required_scope("PATCH", "/api/nothing-here"), None);
     }
 
@@ -289,5 +300,20 @@ mod tests {
         // A device may see the list, not change it.
         assert_eq!(required_scope("GET", "/api/mcp/servers"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/api/policy/analyze"), Some(DEVICE));
+    }
+
+    /// Starting an evaluation run can execute unsandboxed `command` graders and `auto`-mode agents,
+    /// so it requires the owner (`FULL`) scope while read-only routes and answer-only reward stay `DEVICE`.
+    #[test]
+    fn starting_eval_runs_requires_full_scope() {
+        assert_eq!(required_scope("POST", "/api/evals/canary/runs"), Some(FULL));
+        assert_eq!(required_scope("PUT", "/api/evals/canary"), Some(FULL));
+        assert_eq!(required_scope("DELETE", "/api/evals/canary"), Some(FULL));
+        assert_eq!(required_scope("POST", "/api/evals/canary/optimize"), Some(FULL));
+        assert_eq!(required_scope("GET", "/api/evals"), Some(DEVICE));
+        assert_eq!(required_scope("GET", "/api/evals/canary"), Some(DEVICE));
+        assert_eq!(required_scope("GET", "/api/eval-runs"), Some(DEVICE));
+        assert_eq!(required_scope("GET", "/api/eval-runs/evr_1"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/evals/canary/reward"), Some(DEVICE));
     }
 }

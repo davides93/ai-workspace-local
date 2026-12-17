@@ -885,10 +885,9 @@ async fn cloud_egress_gate_blocks_remote_runtimes_in_router_and_host_backend() {
     // Default routing is local_only, even when privacy still allows cloud models: no remote path.
     assert!(e.allow_cloud_models());
     assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
-    // `local_only` governs automatic routing only: a remote runtime chosen explicitly stays allowed.
-    assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
-    assert!(e.resolve_runtime(remote_peer.clone()).is_ok());
-    assert!(e.resolve_runtime(auto_remote.clone()).is_err());
+    assert!(matches!(e.resolve_runtime(remote_openai.clone()), Err(Error::Denied(_))));
+    assert!(matches!(e.resolve_runtime(remote_peer.clone()), Err(Error::Denied(_))));
+    assert!(matches!(e.resolve_runtime(auto_remote.clone()), Err(Error::Denied(_))));
     assert!(e.route("gpt-4.1-mini", Some(8192), true).candidates.iter().all(|c| c.runtime_id != "remote-openai"));
 
     // hybrid_auto is the explicit choice that may use a remote profile.
@@ -1787,16 +1786,313 @@ async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
         model: "gpt-4.1-mini".into(),
         params: InferenceParams::default(),
     };
-    // Default `local_only`: the explicit remote profile is allowed and runs without a plan or a prompt.
-    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
-    assert!(plan.is_none());
+    // Default `local_only`: explicit remote profiles are rejected with Error::Denied.
+    let err_local = e.resolve_runtime(remote.clone()).unwrap_err();
+    assert!(matches!(err_local, Error::Denied(_)), "{err_local}");
     // `hybrid_ask`: the same profile gets a one-step remote plan, so the run asks before sending.
     e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
     let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
     let plan = plan.expect("hybrid_ask needs a plan to confirm the remote step");
     assert!(plan.steps[0].remote && plan.steps[0].runtime_id == "remote-openai");
+    // `hybrid_auto`: the explicit remote profile is allowed without a confirmation plan.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
+    assert!(plan.is_none());
     // Remote models switched off: refused with the message that names the switch that unblocks it.
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = e.resolve_runtime(remote).unwrap_err();
     assert!(matches!(err, Error::Denied(_)), "{err}");
+}
+
+#[tokio::test]
+async fn gateway_backend_and_models_enforce_routing_mode_and_hide_secrets() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("aiw-peer", Arc::new(ScriptedBackend::new(vec![])));
+
+    let sentinel_key = "sk-canary-secret-value-never-leak";
+    let sentinel_url = "https://secret-endpoint.example.invalid/v1";
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({
+            "base_url": sentinel_url,
+            "api_key": sentinel_key,
+            "default_model": "gpt-4.1-mini"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let local_profile = InferenceProfile {
+        id: "local-qwen".into(),
+        name: "Local Qwen".into(),
+        description: None,
+        runtime_id: "llama-embedded".into(),
+        model: "qwen".into(),
+        params: InferenceParams::default(),
+    };
+    let remote_openai = InferenceProfile {
+        id: "cloud-openai".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: InferenceParams::default(),
+    };
+    let remote_peer = InferenceProfile {
+        id: "cloud-peer".into(),
+        name: "Cloud Peer".into(),
+        description: None,
+        runtime_id: "aiw-peer".into(),
+        model: "peer-model".into(),
+        params: InferenceParams::default(),
+    };
+    e.save_profile(local_profile).unwrap();
+    e.save_profile(remote_openai.clone()).unwrap();
+    e.save_profile(remote_peer.clone()).unwrap();
+    // Point `default` at a remote profile to also exercise `fallback_profile()`.
+    e.save_profile(InferenceProfile { id: "default".into(), ..remote_openai }).unwrap();
+
+    for mode in ["local_only", "hybrid_ask"] {
+        e.set_config("global", "routing.mode", json!(mode)).unwrap();
+
+        let models = e.gateway_models();
+        assert!(models.contains(&"local-qwen".to_string()), "local profile missing under {mode}: {models:?}");
+        assert!(!models.contains(&"cloud-openai".to_string()), "remote profile leaked under {mode}: {models:?}");
+        assert!(!models.contains(&"cloud-peer".to_string()), "peer profile leaked under {mode}: {models:?}");
+        assert!(!models.contains(&"default".to_string()), "remote default profile leaked under {mode}: {models:?}");
+
+        for target in ["remote-openai/x", "aiw-peer/x", "cloud-openai", "cloud-peer", "unknown-falls-back-to-default"] {
+            let err = e.gateway_backend(target).await.err().unwrap_or_else(|| panic!("{target} must be denied under {mode}"));
+            assert!(matches!(err, Error::Denied(_)), "{target} under {mode}: {err}");
+            let msg = err.to_string();
+            assert!(!msg.contains(sentinel_key), "error leaked api_key: {msg}");
+            assert!(!msg.contains(sentinel_url), "error leaked base_url: {msg}");
+        }
+
+        // Local gateway profiles remain usable under both local_only and hybrid_ask.
+        let (_backend, model) = e.gateway_backend("local-qwen").await.unwrap();
+        assert_eq!(model, "qwen");
+    }
+
+    // Under hybrid_auto, remote profiles and runtime/model gateway targets are allowed.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let models = e.gateway_models();
+    assert!(models.contains(&"cloud-openai".to_string()), "{models:?}");
+    assert!(models.contains(&"cloud-peer".to_string()), "{models:?}");
+    assert_eq!(e.gateway_backend("remote-openai/x").await.unwrap().1, "x");
+    assert_eq!(e.gateway_backend("aiw-peer/x").await.unwrap().1, "x");
+    assert_eq!(e.gateway_backend("cloud-openai").await.unwrap().1, "gpt-4.1-mini");
+    assert_eq!(e.gateway_backend("unknown-falls-back-to-default").await.unwrap().1, "gpt-4.1-mini");
+}
+
+#[tokio::test]
+async fn workspace_tightened_local_only_blocks_remote_profiles_auto_and_host() {
+    use aiw_agent::RunHost;
+    use aiw_workflow::WorkflowHost;
+
+    let (e, _d, ws) = engine_on(cpu_only()).await;
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("cloud ok")])));
+    e.register_native_runtime("aiw-peer", Arc::new(ScriptedBackend::new(vec![])));
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"default_model": "gpt-4.1-mini"})).unwrap()).unwrap();
+
+    let remote_openai = InferenceProfile {
+        id: "cloud-openai".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: InferenceParams::default(),
+    };
+    e.save_profile(remote_openai.clone()).unwrap();
+
+    let mut auto_remote = auto_profile("gpt-4.1-mini");
+    auto_remote.params.allow_remote = true;
+    let auto_local_only = auto_profile("gpt-4.1-mini");
+
+    // Global hybrid_auto allows direct remote and custom auto with allow_remote=true,
+    // while respecting allow_remote=false on custom auto profiles.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
+    assert!(e.resolve_runtime(auto_remote.clone()).is_ok());
+    assert!(e.resolve_runtime(auto_local_only.clone()).is_err(), "custom auto with allow_remote=false must not escalate");
+
+    // Workspace tightens routing.mode to local_only via .aiw/config.json.
+    std::fs::create_dir_all(ws.path().join(".aiw")).unwrap();
+    std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
+
+    // Direct remote profile and custom auto with allow_remote=true are blocked.
+    assert!(matches!(e.resolve_runtime(remote_openai.clone()), Err(Error::Denied(_))));
+    assert!(matches!(e.resolve_runtime(auto_remote.clone()), Err(Error::Denied(_))));
+
+    // EngineHost::backend and WorkflowHost::complete also fail closed under local_only.
+    let host = crate::host::EngineHost::new(e.clone(), None, None);
+    let err_backend = host.backend(&remote_openai).await.err().expect("Host::backend must deny remote under local_only");
+    assert!(matches!(err_backend, Error::Denied(_)), "{err_backend}");
+    let err_complete = host.complete("run-1", "cloud-openai", "ping").await.unwrap_err();
+    assert!(matches!(err_complete, Error::Denied(_)), "{err_complete}");
+
+    // Under workspace-tightened hybrid_ask, direct non-interactive host calls also fail closed.
+    std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"hybrid_ask"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::HybridAsk);
+    let err_backend_ask = host.backend(&remote_openai).await.err().expect("direct Host::backend must deny remote under hybrid_ask");
+    assert!(matches!(err_backend_ask, Error::Denied(_)), "{err_backend_ask}");
+    let err_complete_ask = host.complete("run-2", "cloud-openai", "ping").await.unwrap_err();
+    assert!(matches!(err_complete_ask, Error::Denied(_)), "{err_complete_ask}");
+
+    // Removing the workspace tightening restores hybrid_auto and allows Host::complete.
+    std::fs::write(ws.path().join(".aiw/config.json"), "{}").unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::HybridAuto);
+    let text = host.complete("run-3", "cloud-openai", "ping").await.unwrap();
+    assert_eq!(text, "cloud ok");
+}
+
+#[tokio::test]
+async fn auto_vision_image_triggers_consent_under_ask_and_privacy_notice_under_strip() {
+    use aiw_core::api::AttachmentUpload;
+    use aiw_runtimes::privacy::IMAGE_STRIPPED_NOTICE;
+    use aiw_runtimes::{ContentPart, MsgContent};
+    use base64::Engine as _;
+    use futures::StreamExt as _;
+
+    // Minimal valid 1x1 PNG bytes.
+    const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63,
+        0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+
+    struct CapturingCloudBackend {
+        requests: Arc<Mutex<Vec<aiw_runtimes::ChatRequest>>>,
+    }
+    #[async_trait::async_trait]
+    impl ChatBackend for CapturingCloudBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["gpt-4o-vision".into()])
+        }
+        async fn chat(&self, req: aiw_runtimes::ChatRequest, _: CancellationToken) -> Result<aiw_runtimes::DeltaStream> {
+            self.requests.lock().unwrap().push(req);
+            Ok(futures::stream::iter(vec![
+                Ok(aiw_runtimes::ChatDelta::Text("fatto".into())),
+                Ok(aiw_runtimes::ChatDelta::Done { finish_reason: Some("stop".into()) }),
+            ])
+            .boxed())
+        }
+    }
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(CapturingCloudBackend { requests: captured.clone() }));
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({"default_model": "gpt-4o-mini", "vision_model": "gpt-4o-vision"})).unwrap(),
+    )
+    .unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    *e.0.models.write().unwrap() = vec![local("qwen", 2.5)];
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "vision-consent".into(), inference_profile: "auto:vision".into(), ..base }).unwrap();
+
+    let img_upload = || AttachmentUpload {
+        name: "screen.png".into(),
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(PNG_1X1),
+    };
+
+    // 1. Default `ask` policy: triggers `cloud_image_consent`; allowing once sends the image.
+    let s1 = e.create_session("vision-consent", None).unwrap();
+    let run1 =
+        e.start_run_attach(&s1.id, "Analizza lo screenshot per alice@example.com".into(), None, None, vec![img_upload()]).await.unwrap();
+    let req1 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run1) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cloud_image_consent approval under ask policy");
+    assert_eq!(req1.tool, "cloud_image_consent");
+    assert_eq!(req1.args["image_count"], 1);
+    e.respond_approval(&req1.id, true, false).unwrap();
+    wait_finished(&e, &run1).await;
+
+    let sent1 = captured.lock().unwrap().pop().expect("request sent after allow once");
+    let has_img1 = sent1
+        .messages
+        .iter()
+        .any(|m| matches!(&m.content, Some(MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, ContentPart::ImageUrl { .. }))));
+    assert!(has_img1, "image should be sent when user clicks Allow image once");
+    let priv1: Vec<serde_json::Value> = e
+        .run_events(&run1)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == PRIVACY_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(priv1.len(), 1);
+    assert_eq!(priv1[0]["sent_images"], 1);
+    assert_eq!(priv1[0]["stripped_images"], 0);
+    // At least the e-mail in the prompt; on Windows the count is 2 (something else in the request also matches), so no exact value.
+    assert!(priv1[0]["masked_pii"].as_u64().unwrap_or(0) >= 1, "{}", priv1[0]);
+    assert!(!serde_json::to_string(&priv1[0]).unwrap().contains("alice@example.com"));
+
+    // 2. Under `ask` policy, denying ("Keep stripped") strips the image and emits aiw.privacy with stripped_images = 1.
+    let s2 = e.create_session("vision-consent", None).unwrap();
+    let run2 = e.start_run_attach(&s2.id, "Descrivi la schermata".into(), None, None, vec![img_upload()]).await.unwrap();
+    let req2 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run2) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cloud_image_consent approval");
+    e.respond_approval(&req2.id, false, false).unwrap();
+    wait_finished(&e, &run2).await;
+
+    let sent2 = captured.lock().unwrap().pop().expect("request sent with stripped image");
+    let sent2_str = serde_json::to_string(&sent2).unwrap();
+    assert!(sent2_str.contains(IMAGE_STRIPPED_NOTICE));
+    assert!(!sent2_str.contains("data:image/png"));
+    let priv2: Vec<serde_json::Value> = e
+        .run_events(&run2)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == PRIVACY_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(priv2[0]["stripped_images"], 1);
+    assert_eq!(priv2[0]["sent_images"], 0);
+
+    // 3. Under `strip` policy: no consent prompt, strips image and emits aiw.privacy notice.
+    e.set_config("global", "privacy.cloud_image_policy", json!("strip")).unwrap();
+    let s3 = e.create_session("vision-consent", None).unwrap();
+    let run3 = e.start_run_attach(&s3.id, "Guarda questa immagine".into(), None, None, vec![img_upload()]).await.unwrap();
+    wait_finished(&e, &run3).await;
+    assert!(e.approvals().into_iter().all(|a| a.run_id != run3));
+    let priv3: Vec<serde_json::Value> = e
+        .run_events(&run3)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::Custom { name, value } if name == PRIVACY_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(priv3.len(), 1);
+    assert_eq!(priv3[0]["image_policy"], "strip");
+    assert_eq!(priv3[0]["stripped_images"], 1);
+    assert_eq!(priv3[0]["sent_images"], 0);
 }

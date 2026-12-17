@@ -1120,7 +1120,7 @@ impl crate::Engine {
             .unwrap_or_else(|_| self.0.runtimes.manifest(runtime_id).map(|m| m.kind == "remote").unwrap_or(false))
     }
 
-    /// Clear localized error returned when `privacy.allow_cloud_models` blocks a remote runtime.
+    /// Clear localized error returned when `privacy.allow_cloud_models` or `routing.mode = "local_only"` blocks a remote runtime.
     pub(crate) fn cloud_egress_blocked_error(&self, runtime_id: &str) -> Error {
         if self.0.config.get_str("ui.language").as_deref() == Some("en") {
             Error::Denied(format!(
@@ -1131,6 +1131,48 @@ impl crate::Engine {
                 "I modelli remoti sono bloccati («Solo locale» attivo): il runtime «{runtime_id}» invierebbe la conversazione fuori dal dispositivo. Passa a un modello locale oppure consenti i modelli remoti in Impostazioni → Privacy e controllo."
             ))
         }
+    }
+
+    /// Clear localized error returned when `routing.mode = "hybrid_ask"` blocks a remote runtime
+    /// on a non-interactive endpoint (such as the stateless `/v1/*` gateway or a background run).
+    pub(crate) fn remote_confirmation_unavailable_error(&self, runtime_id: &str) -> Error {
+        if self.0.config.get_str("ui.language").as_deref() == Some("en") {
+            Error::Denied(format!(
+                "Remote runtime \"{runtime_id}\" requires interactive confirmation (routing.mode is \"hybrid_ask\"), which is not available on this endpoint."
+            ))
+        } else {
+            Error::Denied(format!(
+                "Il runtime remoto «{runtime_id}» richiede una conferma interattiva (routing.mode = \"hybrid_ask\"), non disponibile su questo endpoint."
+            ))
+        }
+    }
+
+    /// Enforces `privacy.allow_cloud_models` and `routing.mode` for `runtime_id`.
+    /// Any runtime whose manifest declares `kind == "remote"` is rejected with `Error::Denied`
+    /// under `RoutingMode::LocalOnly` (or when cloud models are disabled), and also under
+    /// `RoutingMode::HybridAsk` when `interactive_confirm_available` is false.
+    pub(crate) fn ensure_runtime_allowed(&self, runtime_id: &str, interactive_confirm_available: bool) -> Result<()> {
+        self.ensure_runtime_allowed_with_mode(runtime_id, self.routing_mode(), interactive_confirm_available)
+    }
+
+    /// Like [`Engine::ensure_runtime_allowed`], using an explicit effective [`RoutingMode`]
+    /// (for example a per-session mode already clamped against workspace/global policy).
+    pub(crate) fn ensure_runtime_allowed_with_mode(
+        &self,
+        runtime_id: &str,
+        mode: RoutingMode,
+        interactive_confirm_available: bool,
+    ) -> Result<()> {
+        if !self.is_remote_runtime(runtime_id) {
+            return Ok(());
+        }
+        if !self.allow_cloud_models() || !mode.allows_remote() {
+            return Err(self.cloud_egress_blocked_error(runtime_id));
+        }
+        if mode.requires_confirmation() && !interactive_confirm_available {
+            return Err(self.remote_confirmation_unavailable_error(runtime_id));
+        }
+        Ok(())
     }
 
     pub(crate) fn route_spec(
@@ -1207,12 +1249,9 @@ impl crate::Engine {
         let allow_cloud = mode.allows_remote() && self.allow_cloud_models();
         let fallback_step = self.resolve_fallback_step(&p)?;
         if p.runtime_id != "auto" {
-            // The routing mode governs automatic routing and escalation only. A remote runtime the
-            // person chose explicitly stays allowed while `privacy.allow_cloud_models` allows remote
-            // models; in `hybrid_ask` it still needs a confirmation before the request leaves the device.
             let explicit_remote = self.is_remote_runtime(&p.runtime_id);
-            if explicit_remote && !self.allow_cloud_models() {
-                return Err(self.cloud_egress_blocked_error(&p.runtime_id));
+            if explicit_remote {
+                self.ensure_runtime_allowed_with_mode(&p.runtime_id, mode, true)?;
             }
             if explicit_remote && mode.requires_confirmation() {
                 let mut primary = self.route_step_for_profile(&p, false);
@@ -1255,8 +1294,9 @@ impl crate::Engine {
             )));
         }
         let task = crate::adviser::parse_auto_profile(&p.id);
+        let requested_remote = p.params.allow_remote;
         // `local_only` wins over a profile flag: a chat cannot be sent off the device until the mode allows it.
-        let allow_remote = mode.allows_remote();
+        let allow_remote = mode.allows_remote() && (task.is_some() || p.params.allow_remote);
         p.params.allow_remote = allow_remote;
         let spec = self.model_spec(&p.model);
         let decision = self.route_spec(&spec, p.params.context, allow_remote, task);
@@ -1280,7 +1320,7 @@ impl crate::Engine {
         let Some(mut plan) = RoutePlan::from_decision_with_fallback(decision.clone(), &p.model, extra, fallback_step)
             .map(|pl| pl.with_block_count(spec.block_count))
         else {
-            if !allow_cloud && p.params.allow_remote {
+            if !allow_cloud && requested_remote {
                 if let Some(blocked) = decision.excluded.iter().find(|e| self.is_remote_runtime(&e.runtime_id)) {
                     return Err(self.cloud_egress_blocked_error(&blocked.runtime_id));
                 }
@@ -1312,6 +1352,9 @@ impl crate::Engine {
 
 /// Run event that says which runtime the router chose (and, later, when it moved on).
 pub const RUNTIME_EVENT: &str = "aiw.runtime";
+
+/// Run event carrying count-only cloud privacy telemetry (masked PII, redacted secrets, image counts).
+pub const PRIVACY_EVENT: &str = "aiw.privacy";
 
 /// Payload of [`RUNTIME_EVENT`]. `switch`: the note of a fallback (`from`, `to`, `note`).
 pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>) -> serde_json::Value {
@@ -1500,6 +1543,85 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
 }
 
 impl crate::Engine {
+    /// Layered workspace/global cloud privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
+    pub(crate) fn privacy_defaults(&self) -> aiw_runtimes::PrivacyDefaults {
+        let mode = self
+            .0
+            .config
+            .get("privacy.cloud_masking_mode")
+            .and_then(|v| v.as_str().and_then(aiw_runtimes::PrivacyMode::parse))
+            .unwrap_or(aiw_runtimes::PrivacyMode::Mask);
+        let image_policy = self
+            .0
+            .config
+            .get("privacy.cloud_image_policy")
+            .and_then(|v| v.as_str().and_then(aiw_runtimes::ImagePolicy::parse))
+            .unwrap_or(aiw_runtimes::ImagePolicy::Ask);
+        aiw_runtimes::PrivacyDefaults { mode, image_policy }
+    }
+
+    /// Builds per-run privacy hooks that emit structured `aiw.privacy` telemetry events and, under
+    /// `image_policy == "ask"`, pause for one-click user confirmation (`cloud_image_consent`) before
+    /// sending attached images to a non-loopback endpoint.
+    pub(crate) fn privacy_hooks(
+        &self,
+        run_id: &str,
+        session_id: Option<String>,
+        deny_approvals: bool,
+        approval_timeout: Option<Duration>,
+    ) -> aiw_runtimes::PrivacyHooks {
+        let engine_ev = self.clone();
+        let rid_ev = run_id.to_string();
+        let event_sink: aiw_runtimes::PrivacyEventSink = Arc::new(move |ev: aiw_runtimes::PrivacyEvent| {
+            let value = serde_json::to_value(ev).unwrap_or(serde_json::Value::Null);
+            engine_ev.emit(&rid_ev, aiw_core::events::AgEvent::Custom { name: PRIVACY_EVENT.into(), value });
+        });
+
+        let engine_img = self.clone();
+        let rid_img = run_id.to_string();
+        let image_consent: aiw_runtimes::ImageConsentHandler = Arc::new(move |consent_req: aiw_runtimes::ImageConsentRequest| {
+            let (engine, rid, session_id) = (engine_img.clone(), rid_img.clone(), session_id.clone());
+            Box::pin(async move {
+                if deny_approvals {
+                    return Ok(false);
+                }
+                let runtime_name =
+                    engine.0.runtimes.manifest(&consent_req.runtime_id).map(|m| m.name).unwrap_or_else(|_| consent_req.runtime_id.clone());
+                let req = ApprovalRequest {
+                    id: new_id("apr"),
+                    run_id: rid.clone(),
+                    tool: "cloud_image_consent".into(),
+                    args: serde_json::json!({
+                        "runtime": consent_req.runtime_id,
+                        "runtime_name": runtime_name,
+                        "model": consent_req.model,
+                        "image_count": consent_req.image_count,
+                    }),
+                    reason: if consent_req.image_count == 1 {
+                        format!(
+                            "1 immagine allegata trattenuta dalla policy privacy cloud prima dell'invio a {} ({})",
+                            consent_req.runtime_id, consent_req.model
+                        )
+                    } else {
+                        format!(
+                            "{} immagini allegate trattenute dalla policy privacy cloud prima dell'invio a {} ({})",
+                            consent_req.image_count, consent_req.runtime_id, consent_req.model
+                        )
+                    },
+                    risk: "medium".into(),
+                };
+                let req_id = req.id.clone();
+                engine.emit(&rid, aiw_core::events::AgEvent::approval_request(&req));
+                let outcome = engine.wait_approval_outcome(req, session_id, approval_timeout.or_else(|| engine.approval_timeout())).await;
+                let allowed = outcome == ApprovalOutcome::Allowed;
+                engine.emit(&rid, aiw_core::events::AgEvent::approval_resolved(&req_id, allowed));
+                Ok(allowed)
+            })
+        });
+
+        aiw_runtimes::PrivacyHooks { event_sink: Some(event_sink), image_consent: Some(image_consent) }
+    }
+
     /// The backend of a run on `auto`, with the real runtime registry (see [`build_routed`]).
     pub(crate) async fn routed_backend(
         &self,
@@ -1512,21 +1634,30 @@ impl crate::Engine {
     ) -> Result<Arc<dyn ChatBackend>> {
         let adapters = params.adapters.clone();
         let engine = self.clone();
+        let hooks = self.privacy_hooks(run_id, session_id.clone(), deny_approvals, approval_timeout);
         let starter = {
             let engine = engine.clone();
+            let session_for_starter = session_id.clone();
+            let hooks = hooks.clone();
             Box::new(
                 move |step: &RouteStep,
                       ctx: u32,
                       gpu_layers: Option<i32>|
                       -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
-                    let (engine, step, adapters) = (engine.clone(), step.clone(), adapters.clone());
+                    let (engine, step, adapters, session_for_starter, hooks) =
+                        (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone());
                     Box::pin(async move {
-                        if !engine.allow_cloud_models() && (step.remote || engine.is_remote_runtime(&step.runtime_id)) {
-                            return Err(engine.cloud_egress_blocked_error(&step.runtime_id));
+                        if step.remote || engine.is_remote_runtime(&step.runtime_id) {
+                            let mode = engine.routing_mode_for_session(session_for_starter.as_deref());
+                            engine.ensure_runtime_allowed_with_mode(&step.runtime_id, mode, !deny_approvals)?;
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine.0.runtimes.backend_for(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers).await
+                        engine
+                            .0
+                            .runtimes
+                            .backend_for_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks)
+                            .await
                     })
                 },
             )
