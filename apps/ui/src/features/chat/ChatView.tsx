@@ -454,6 +454,7 @@ export function ChatView() {
           session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
           routing={routing} cloudMasked={cloudMasked}
           routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
+          usage={conv.runState.usage}
           running={conv.running} simple={simple}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
@@ -564,6 +565,7 @@ export function ChatView() {
       {simple && showOptions && (
         <ConversationOptions
           session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
+          usage={conv.runState.usage} compactAt={compactAt}
           memoryFit={memoryFitNotice(models.data?.find((m) => m.id === profile?.model))}
           thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
           chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}

@@ -402,4 +402,11 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.privacy_keep_stripped": "Keep stripped",
   "chat.privacy_image_allowed": "Image allowed once",
   "chat.privacy_image_kept_stripped": "Kept stripped",
+  "chat.stat_label": "Response statistics",
+  "chat.stat_speed_hint": "Generation speed (tokens per second)",
+  "chat.stat_ttft_hint": "Time to first token (TTFT)",
+  "chat.stat_tokens_hint": "Output tokens generated",
+  "chat.stat_tokens_with_prompt_hint": "Output tokens ({out}) · Prompt ({prompt})",
+  "chat.stat_stop_reason_hint": "Stop reason: {reason}",
+  "chat.contesto_pill_hint": "Context window used: {used} / {max} ({pct}). Click for details.",
 } as const;

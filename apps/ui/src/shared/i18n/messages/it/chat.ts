@@ -400,4 +400,11 @@ export const chatIt = {
   "chat.privacy_keep_stripped": "Mantieni rimossa",
   "chat.privacy_image_allowed": "Immagine consentita una volta",
   "chat.privacy_image_kept_stripped": "Immagine rimossa",
+  "chat.stat_label": "Statistiche della risposta",
+  "chat.stat_speed_hint": "Velocità di generazione (token al secondo)",
+  "chat.stat_ttft_hint": "Tempo al primo token (TTFT)",
+  "chat.stat_tokens_hint": "Token generati",
+  "chat.stat_tokens_with_prompt_hint": "Token generati ({out}) · Prompt ({prompt})",
+  "chat.stat_stop_reason_hint": "Motivo di arresto: {reason}",
+  "chat.contesto_pill_hint": "Finestra di contesto usata: {used} / {max} ({pct}). Tocca per dettagli.",
 } as const;

@@ -1555,6 +1555,7 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m1, role: "assistant" });
     await this.streamText(runId, m1, "Inizio guardando cosa c'è nella cartella Downloads.", "text");
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m1 });
+    this.emit(runId, { type: "CUSTOM", name: "aiw.message_stats", value: { message_id: m1, prompt_tokens: 1840, completion_tokens: 18, tokens_per_s: 112.4, ttft_ms: 215, finish_reason: "tool_calls" } });
 
     await this.toolCall(runId, "list_dir", { path: "~/Downloads", pattern: "*.pdf" },
       "fattura-2024-11-acme.pdf  212 KB  2024-11-03\nfattura-2025-02-acme.pdf  198 KB  2025-02-07\nestratto-conto-2025-06.pdf  1.1 MB  2025-07-01\ncontratto-affitto-2024.pdf  640 KB  2024-01-15\nmanuale-router.pdf  4.2 MB  2025-09-22\nbiglietto-treno-2026-03.pdf  88 KB  2026-03-14\nprogetto-casa-2026.pdf  12.8 MB  2026-05-30");
@@ -1567,6 +1568,7 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m2, role: "assistant" });
     await this.streamText(runId, m2, "Ho trovato 7 PDF tra il 2024 e il 2026. Creo le cartelle `2024`, `2025` e `2026` e ci sposto i file. Per questo comando serve la tua conferma.", "text");
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m2 });
+    this.emit(runId, { type: "CUSTOM", name: "aiw.message_stats", value: { message_id: m2, prompt_tokens: 2150, completion_tokens: 46, tokens_per_s: 109.2, ttft_ms: 190, finish_reason: "tool_calls" } });
 
     const ok = await this.toolCall(runId, "shell", { command: "mkdir 2024 2025 2026 && move *2024*.pdf 2024 && move *2025*.pdf 2025 && move *2026*.pdf 2026", cwd: "~/Downloads" },
       "Cartelle create: 3 · File spostati: 6 · Ignorato: manuale-router.pdf (anno non presente nel nome)",
@@ -1576,6 +1578,7 @@ export class MockTransport implements Transport {
       this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m, role: "assistant" });
       await this.streamText(runId, m, "Ok, non sposto nulla. Posso solo preparare l'indice senza modificare la cartella, se vuoi.", "text");
       this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m });
+      this.emit(runId, { type: "CUSTOM", name: "aiw.message_stats", value: { message_id: m, prompt_tokens: 2290, completion_tokens: 24, tokens_per_s: 114.0, ttft_ms: 185, finish_reason: "stop" } });
       this.emit(runId, { type: "RUN_FINISHED", threadId, runId });
       this.finish(sessionId, "Ok, non sposto nulla.");
       return;
@@ -1610,6 +1613,7 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m3, role: "assistant" });
     await this.streamText(runId, m3, final, "text");
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m3 });
+    this.emit(runId, { type: "CUSTOM", name: "aiw.message_stats", value: { message_id: m3, prompt_tokens: 2680, completion_tokens: 74, tokens_per_s: 115.6, ttft_ms: 230, finish_reason: "stop" } });
     this.emit(runId, { type: "RUN_FINISHED", threadId, runId });
     this.finish(sessionId, final);
   }

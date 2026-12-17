@@ -325,7 +325,12 @@ async fn cloud_budget_exhaustion_falls_back_to_local_and_emits_event() {
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback locale.")], true);
     // Cloud plan turn uses 60 tokens (exceeding the 50-token cloud budget).
     let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
-    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+        prompt_tokens: 40,
+        completion_tokens: 20,
+        tokens_per_s: None,
+        ttft_ms: None,
+    }));
     let cloud_plan = give(&host, "cloud-plan", vec![turn1]);
     let mut rp = RolePlan::default();
     let cp = Some(RoleModel { profile: cloud_prof("cloud-plan"), can_reason: true });
@@ -384,7 +389,12 @@ async fn peer_budget_exhaustion_falls_back_to_local() {
 
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback locale.")], true);
     let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
-    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+        prompt_tokens: 40,
+        completion_tokens: 20,
+        tokens_per_s: None,
+        ttft_ms: None,
+    }));
     let mut peer = cloud_prof("peer-plan");
     peer.runtime_id = "aiw-peer".into();
     let peer_be = give(&host, "peer-plan", vec![turn1]);

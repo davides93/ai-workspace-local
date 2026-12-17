@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { Button, Icon, IconButton, Select, Sheet } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode } from "../../../shared/api/types";
+import { formatNumber, formatPercent } from "../../../shared/lib/format";
+import { Button, Icon, IconButton, Meter, Select, Sheet } from "../../../shared/ui";
+import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, RunState, Session, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
 import { useRenameSession } from "../api";
@@ -19,7 +20,7 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
  * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
+  session, profile, role, memoryFit, agent, usage, compactAt = 0.8, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
@@ -28,6 +29,10 @@ export function ConversationOptions({
   /** Set when the model will not run comfortably on this device (not enough free memory). */
   memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
+  /** Live run usage telemetry (speed and context window fullness). */
+  usage?: RunState["usage"];
+  /** Fraction of the context window at which the backend compacts the history. */
+  compactAt?: number;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
   voice?: VoiceController;
   /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
@@ -58,6 +63,10 @@ export function ConversationOptions({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const routingRestricted = routing?.ceiling !== null && routing?.ceiling !== undefined && routing.ceiling !== "hybrid_auto";
+  const ctxMax = usage?.context_max ?? profile?.params.context;
+  const ctxUsed = usage?.context_used ?? 0;
+  const ctxPct = ctxMax && ctxMax > 0 ? ctxUsed / ctxMax : 0;
+  const showContextSection = !!usage || (!!ctxMax && ctxMax > 0);
 
   const startRename = () => {
     if (!session) return;
@@ -136,6 +145,26 @@ export function ConversationOptions({
                 </>
               )}
               <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
+            </div>
+          )}
+          {showContextSection && (
+            <div className="stack stack-sm ws-options-context" data-testid="conv-context-section">
+              <div className="ws-options-context-head">
+                <span className="eyebrow">{t("chat.contesto")}</span>
+                <span className="mono muted text-xs num">
+                  {usage?.tokens_per_s !== undefined && (
+                    <>{formatNumber(usage.tokens_per_s, 1)} tok/s · </>
+                  )}
+                  {ctxUsed} / {ctxMax ?? "—"}
+                </span>
+              </div>
+              <Meter
+                label={t("chat.contesto_usato")}
+                value={ctxUsed}
+                max={ctxMax ?? 1}
+                tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined}
+              />
+              <span className="muted text-xs">{t("chat.compattazione_automatica_al", { p: formatPercent(compactAt) })}</span>
             </div>
           )}
           {routing && (

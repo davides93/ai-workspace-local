@@ -78,7 +78,7 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
           <div className="ws-bubble" data-cold={cold || undefined}><Markdown text={it.text} streaming={it.streaming} /></div>
           {!it.streaming && it.text && (
             <MessageActions
-              messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
+              messageId={it.id} text={it.text} stats={it.stats} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
               onRate={onRate ?? noop} onClear={onClear ?? noop}
               onBranch={onBranch && it.id && !it.id.startsWith("m-") ? onBranch : undefined}
             />

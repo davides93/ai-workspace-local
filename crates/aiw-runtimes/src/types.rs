@@ -147,6 +147,7 @@ pub struct TokenUsage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub tokens_per_s: Option<f64>,
+    pub ttft_ms: Option<u64>,
 }
 
 /// Normalised streaming delta produced by every backend.
