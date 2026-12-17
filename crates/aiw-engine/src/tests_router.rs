@@ -2096,3 +2096,198 @@ async fn auto_vision_image_triggers_consent_under_ask_and_privacy_notice_under_s
     assert_eq!(priv3[0]["stripped_images"], 1);
     assert_eq!(priv3[0]["sent_images"], 0);
 }
+
+#[tokio::test]
+async fn single_candidate_lazy_embedded_steps_down_gpu_and_context_on_request_oom() {
+    struct LazyEmbedded {
+        ctx: u32,
+        gpu_layers: Option<i32>,
+        fail_above_gpu: i32,
+        fail_above_ctx: u32,
+    }
+    #[async_trait::async_trait]
+    impl ChatBackend for LazyEmbedded {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        fn served_context(&self) -> Option<u32> {
+            Some(self.ctx)
+        }
+        async fn chat(&self, _: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+            use futures::StreamExt;
+            let gpu_oom = matches!(self.gpu_layers, Some(g) if g < 0 || g > self.fail_above_gpu);
+            if gpu_oom || self.ctx > self.fail_above_ctx {
+                return Ok(futures::stream::iter(vec![Err(Error::Runtime(
+                    "allocazione contesto fallita: memoria insufficiente: null return from llama cpp".into(),
+                ))])
+                .boxed());
+            }
+            let reply = format!("ok gpu={:?} ctx={}", self.gpu_layers, self.ctx);
+            Ok(futures::stream::iter(vec![Ok(ChatDelta::Text(reply)), Ok(ChatDelta::Done { finish_reason: Some("stop".into()) })]).boxed())
+        }
+    }
+
+    type AttemptLog = Arc<Mutex<Vec<(String, u32, Option<i32>)>>>;
+    type NoteLog = Arc<Mutex<Vec<(Option<i32>, u32, String)>>>;
+
+    let mut p = plan(&["llama-embedded"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    let attempts: AttemptLog = Default::default();
+    let notified: NoteLog = Default::default();
+    let (a2, n2) = (attempts.clone(), notified.clone());
+    let mem = Arc::new(FailureMemory::default());
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            Box::pin(async move {
+                Ok(Arc::new(LazyEmbedded { ctx, gpu_layers, fail_above_gpu: 0, fail_above_ctx: 4096 }) as Arc<dyn ChatBackend>)
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.gpu_layers, to.context, note.to_string()))),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(b.served_context(), Some(8192));
+    assert_eq!(said(&b).await.unwrap(), "ok gpu=Some(0) ctx=4096");
+    // After request-time step-down, served_context() reflects the reduced context window.
+    assert_eq!(b.served_context(), Some(4096));
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        [
+            ("llama-embedded".into(), 8192, Some(-1)),
+            ("llama-embedded".into(), 8192, Some(4)),
+            ("llama-embedded".into(), 8192, Some(2)),
+            ("llama-embedded".into(), 8192, Some(1)),
+            ("llama-embedded".into(), 8192, Some(0)),
+            ("llama-embedded".into(), 4096, Some(0)),
+        ]
+    );
+    // Exactly one aiw.runtime notification emitted when the stepped-down attempt succeeds.
+    let notes = notified.lock().unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].0, Some(0));
+    assert_eq!(notes[0].1, 4096);
+    assert!(notes[0].2.contains("uso solo CPU e contesto 4096"), "{:?}", notes[0].2);
+    // FailureMemory recorded the last failing ceiling (8192, CPU-only) even for a single-candidate plan.
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1);
+    assert_eq!(
+        (skips[0].runtime_id.as_str(), skips[0].kind, skips[0].context, skips[0].gpu_layers),
+        ("llama-embedded", FailureKind::Memory, Some(8192), Some(0))
+    );
+}
+
+#[tokio::test]
+async fn multi_candidate_lazy_embedded_exhausts_gpu_and_context_before_switching_runtime() {
+    struct AlwaysOomStream;
+    #[async_trait::async_trait]
+    impl ChatBackend for AlwaysOomStream {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(&self, _: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+            use futures::StreamExt;
+            Ok(futures::stream::iter(vec![Err(Error::Runtime(
+                "caricamento di /models/qwen.gguf fallito: memoria insufficiente: null result from llama cpp".into(),
+            ))])
+            .boxed())
+        }
+    }
+
+    type AttemptLog = Arc<Mutex<Vec<(String, u32, Option<i32>)>>>;
+    let mut p = plan(&["llama-embedded", "ollama"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    p.steps[1].gpu_layers = None;
+    let attempts: AttemptLog = Default::default();
+    let notified: Arc<Mutex<Vec<(String, String)>>> = Default::default();
+    let (a2, n2) = (attempts.clone(), notified.clone());
+    let mem = Arc::new(FailureMemory::default());
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            let rt = step.runtime_id.clone();
+            Box::pin(async move {
+                if rt == "llama-embedded" {
+                    Ok(Arc::new(AlwaysOomStream) as Arc<dyn ChatBackend>)
+                } else {
+                    Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("da ollama")])) as Arc<dyn ChatBackend>)
+                }
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.runtime_id.clone(), note.to_string()))),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "da ollama");
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        [
+            ("llama-embedded".into(), 8192, Some(-1)),
+            ("llama-embedded".into(), 8192, Some(4)),
+            ("llama-embedded".into(), 8192, Some(2)),
+            ("llama-embedded".into(), 8192, Some(1)),
+            ("llama-embedded".into(), 8192, Some(0)),
+            ("llama-embedded".into(), 4096, Some(0)),
+            ("llama-embedded".into(), 2048, Some(0)),
+            ("ollama".into(), 8192, None),
+        ]
+    );
+    // Only the cross-runtime switch notification is emitted (no spurious in-place notifications).
+    let notes = notified.lock().unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].0, "ollama");
+    assert!(notes[0].1.contains("non ha abbastanza memoria: uso ollama"), "{:?}", notes[0].1);
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1);
+    assert_eq!((skips[0].context, skips[0].gpu_layers), (Some(MIN_CONTEXT), Some(0)));
+}
+
+#[tokio::test]
+async fn single_candidate_mid_stream_oom_never_retries() {
+    let mut p = plan(&["llama-embedded"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    let (env, starts, notes) = scripted(vec![("llama-embedded", Behaviour::FailsAfterAToken)]);
+    let b = build_routed(&p, env).await.unwrap();
+    let err = said(&b).await.unwrap_err();
+    assert!(err.to_string().contains("out of memory"), "{err}");
+    assert_eq!(starts.lock().unwrap().len(), 1, "mid-stream OOM must not retry");
+    assert!(notes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn request_time_oom_backoff_stops_immediately_when_cancelled() {
+    type AttemptLog = Arc<Mutex<Vec<(u32, Option<i32>)>>>;
+    let cancel = CancellationToken::new();
+    let cancel_in_starter = cancel.clone();
+    let mut p = plan(&["llama-embedded"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    let attempts: AttemptLog = Default::default();
+    let a2 = attempts.clone();
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |_step, ctx, gpu_layers| {
+            let count = {
+                let mut g = a2.lock().unwrap();
+                g.push((ctx, gpu_layers));
+                g.len()
+            };
+            if count == 2 {
+                // Cancel as soon as the first step-down attempt is created.
+                cancel_in_starter.cancel();
+            }
+            Box::pin(async move { Ok(Arc::new(Failing("out of memory".into())) as Arc<dyn ChatBackend>) })
+        }),
+        memory: Arc::new(FailureMemory::default()),
+        notify: Box::new(|_, _, _| {}),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    let err = b.chat(ChatRequest { model: "m".into(), ..Default::default() }, cancel).await.err().expect("cancelled run must fail");
+    assert!(err.to_string().contains("out of memory"), "{err}");
+    // Initial start (-1) + first step-down (4), then stopped immediately on cancellation before trying 2/1/0/context halving.
+    assert_eq!(attempts.lock().unwrap().as_slice(), [(8192, Some(-1)), (8192, Some(4))]);
+}

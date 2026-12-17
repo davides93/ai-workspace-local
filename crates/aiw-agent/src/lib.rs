@@ -1012,7 +1012,7 @@ mod hook_event_tests {
         let backup_clone = backup.clone();
         let resolver: FallbackResolver = Arc::new(move |_| {
             let b = backup_clone.clone();
-            Box::pin(async move { Some(Fallback { backend: b, model: "backup".into(), prefix: None }) })
+            Box::pin(async move { Some(Fallback { backend: b, model: "backup".into(), prefix: None, in_place: false, on_success: None }) })
         });
         let fb: Arc<dyn ChatBackend> = Arc::new(FallbackBackend::new(primary, resolver));
 
