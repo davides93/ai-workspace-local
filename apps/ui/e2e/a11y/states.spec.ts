@@ -48,7 +48,7 @@ for (const size of SIZES) {
 
       test("simple chat: a failed session with its notes, and the lesson panel", async ({ page }, info) => {
         await openApp(page, "/chat/ses_bug", { theme });
-        await expect(page.getByRole("log", { name: "Conversazione" }).getByRole("button", { name: /^Chiedi all'assistente/ })).toBeVisible();
+        await expect(page.getByRole("log", { name: "Conversazione" }).getByRole("button", { name: "Riprova" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
         await page.getByRole("button", { name: /^Rivedi la lezione/ }).click();
