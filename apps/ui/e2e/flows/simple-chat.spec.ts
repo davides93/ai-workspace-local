@@ -446,8 +446,12 @@ test.describe("proactive assistant in simple chat", () => {
     await expect(group.getByRole("button", { name: "Propone", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(menu.getByText(/di 15 min usati oggi/)).toBeVisible();
 
-    // Trigger Kill Switch and verify halted banner in both MoreSheet and ProactiveStrip, then Resume.
+    // Trigger Kill Switch via confirmation modal and verify halted banner in both MoreSheet and ProactiveStrip, then Resume.
     await menu.getByRole("button", { name: /Kill switch/ }).click();
+    const killDialog = page.getByRole("dialog", { name: "Attivare il kill switch?" });
+    await expect(killDialog).toBeVisible();
+    await killDialog.getByRole("button", { name: "Ferma tutto" }).click();
+    await expect(killDialog).toHaveCount(0);
     await expect(menu.getByText("Assistente proattivo fermato dal Kill switch")).toBeVisible();
     await page.keyboard.press("Escape");
 
