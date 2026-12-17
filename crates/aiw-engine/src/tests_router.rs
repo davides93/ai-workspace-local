@@ -885,10 +885,9 @@ async fn cloud_egress_gate_blocks_remote_runtimes_in_router_and_host_backend() {
     // Default routing is local_only, even when privacy still allows cloud models: no remote path.
     assert!(e.allow_cloud_models());
     assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
-    // `local_only` governs automatic routing only: a remote runtime chosen explicitly stays allowed.
-    assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
-    assert!(e.resolve_runtime(remote_peer.clone()).is_ok());
-    assert!(e.resolve_runtime(auto_remote.clone()).is_err());
+    assert!(matches!(e.resolve_runtime(remote_openai.clone()), Err(Error::Denied(_))));
+    assert!(matches!(e.resolve_runtime(remote_peer.clone()), Err(Error::Denied(_))));
+    assert!(matches!(e.resolve_runtime(auto_remote.clone()), Err(Error::Denied(_))));
     assert!(e.route("gpt-4.1-mini", Some(8192), true).candidates.iter().all(|c| c.runtime_id != "remote-openai"));
 
     // hybrid_auto is the explicit choice that may use a remote profile.
@@ -1787,18 +1786,170 @@ async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
         model: "gpt-4.1-mini".into(),
         params: InferenceParams::default(),
     };
-    // Default `local_only`: the explicit remote profile is allowed and runs without a plan or a prompt.
-    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
-    assert!(plan.is_none());
+    // Default `local_only`: explicit remote profiles are rejected with Error::Denied.
+    let err_local = e.resolve_runtime(remote.clone()).unwrap_err();
+    assert!(matches!(err_local, Error::Denied(_)), "{err_local}");
     // `hybrid_ask`: the same profile gets a one-step remote plan, so the run asks before sending.
     e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
     let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
     let plan = plan.expect("hybrid_ask needs a plan to confirm the remote step");
     assert!(plan.steps[0].remote && plan.steps[0].runtime_id == "remote-openai");
+    // `hybrid_auto`: the explicit remote profile is allowed without a confirmation plan.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
+    assert!(plan.is_none());
     // Remote models switched off: refused with the message that names the switch that unblocks it.
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = e.resolve_runtime(remote).unwrap_err();
     assert!(matches!(err, Error::Denied(_)), "{err}");
+}
+
+#[tokio::test]
+async fn gateway_backend_and_models_enforce_routing_mode_and_hide_secrets() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+    e.register_native_runtime("aiw-peer", Arc::new(ScriptedBackend::new(vec![])));
+
+    let sentinel_key = "sk-canary-secret-value-never-leak";
+    let sentinel_url = "https://secret-endpoint.example.invalid/v1";
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({
+            "base_url": sentinel_url,
+            "api_key": sentinel_key,
+            "default_model": "gpt-4.1-mini"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let local_profile = InferenceProfile {
+        id: "local-qwen".into(),
+        name: "Local Qwen".into(),
+        description: None,
+        runtime_id: "llama-embedded".into(),
+        model: "qwen".into(),
+        params: InferenceParams::default(),
+    };
+    let remote_openai = InferenceProfile {
+        id: "cloud-openai".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: InferenceParams::default(),
+    };
+    let remote_peer = InferenceProfile {
+        id: "cloud-peer".into(),
+        name: "Cloud Peer".into(),
+        description: None,
+        runtime_id: "aiw-peer".into(),
+        model: "peer-model".into(),
+        params: InferenceParams::default(),
+    };
+    e.save_profile(local_profile).unwrap();
+    e.save_profile(remote_openai.clone()).unwrap();
+    e.save_profile(remote_peer.clone()).unwrap();
+    // Point `default` at a remote profile to also exercise `fallback_profile()`.
+    e.save_profile(InferenceProfile { id: "default".into(), ..remote_openai }).unwrap();
+
+    for mode in ["local_only", "hybrid_ask"] {
+        e.set_config("global", "routing.mode", json!(mode)).unwrap();
+
+        let models = e.gateway_models();
+        assert!(models.contains(&"local-qwen".to_string()), "local profile missing under {mode}: {models:?}");
+        assert!(!models.contains(&"cloud-openai".to_string()), "remote profile leaked under {mode}: {models:?}");
+        assert!(!models.contains(&"cloud-peer".to_string()), "peer profile leaked under {mode}: {models:?}");
+        assert!(!models.contains(&"default".to_string()), "remote default profile leaked under {mode}: {models:?}");
+
+        for target in ["remote-openai/x", "aiw-peer/x", "cloud-openai", "cloud-peer", "unknown-falls-back-to-default"] {
+            let err = e.gateway_backend(target).await.err().unwrap_or_else(|| panic!("{target} must be denied under {mode}"));
+            assert!(matches!(err, Error::Denied(_)), "{target} under {mode}: {err}");
+            let msg = err.to_string();
+            assert!(!msg.contains(sentinel_key), "error leaked api_key: {msg}");
+            assert!(!msg.contains(sentinel_url), "error leaked base_url: {msg}");
+        }
+
+        // Local gateway profiles remain usable under both local_only and hybrid_ask.
+        let (_backend, model) = e.gateway_backend("local-qwen").await.unwrap();
+        assert_eq!(model, "qwen");
+    }
+
+    // Under hybrid_auto, remote profiles and runtime/model gateway targets are allowed.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let models = e.gateway_models();
+    assert!(models.contains(&"cloud-openai".to_string()), "{models:?}");
+    assert!(models.contains(&"cloud-peer".to_string()), "{models:?}");
+    assert_eq!(e.gateway_backend("remote-openai/x").await.unwrap().1, "x");
+    assert_eq!(e.gateway_backend("aiw-peer/x").await.unwrap().1, "x");
+    assert_eq!(e.gateway_backend("cloud-openai").await.unwrap().1, "gpt-4.1-mini");
+    assert_eq!(e.gateway_backend("unknown-falls-back-to-default").await.unwrap().1, "gpt-4.1-mini");
+}
+
+#[tokio::test]
+async fn workspace_tightened_local_only_blocks_remote_profiles_auto_and_host() {
+    use aiw_agent::RunHost;
+    use aiw_workflow::WorkflowHost;
+
+    let (e, _d, ws) = engine_on(cpu_only()).await;
+    e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("cloud ok")])));
+    e.register_native_runtime("aiw-peer", Arc::new(ScriptedBackend::new(vec![])));
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"default_model": "gpt-4.1-mini"})).unwrap()).unwrap();
+
+    let remote_openai = InferenceProfile {
+        id: "cloud-openai".into(),
+        name: "Cloud OpenAI".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: InferenceParams::default(),
+    };
+    e.save_profile(remote_openai.clone()).unwrap();
+
+    let mut auto_remote = auto_profile("gpt-4.1-mini");
+    auto_remote.params.allow_remote = true;
+    let auto_local_only = auto_profile("gpt-4.1-mini");
+
+    // Global hybrid_auto allows direct remote and custom auto with allow_remote=true,
+    // while respecting allow_remote=false on custom auto profiles.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    assert!(e.resolve_runtime(remote_openai.clone()).is_ok());
+    assert!(e.resolve_runtime(auto_remote.clone()).is_ok());
+    assert!(e.resolve_runtime(auto_local_only.clone()).is_err(), "custom auto with allow_remote=false must not escalate");
+
+    // Workspace tightens routing.mode to local_only via .aiw/config.json.
+    std::fs::create_dir_all(ws.path().join(".aiw")).unwrap();
+    std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
+
+    // Direct remote profile and custom auto with allow_remote=true are blocked.
+    assert!(matches!(e.resolve_runtime(remote_openai.clone()), Err(Error::Denied(_))));
+    assert!(matches!(e.resolve_runtime(auto_remote.clone()), Err(Error::Denied(_))));
+
+    // EngineHost::backend and WorkflowHost::complete also fail closed under local_only.
+    let host = crate::host::EngineHost::new(e.clone(), None, None);
+    let err_backend = host.backend(&remote_openai).await.err().expect("Host::backend must deny remote under local_only");
+    assert!(matches!(err_backend, Error::Denied(_)), "{err_backend}");
+    let err_complete = host.complete("run-1", "cloud-openai", "ping").await.unwrap_err();
+    assert!(matches!(err_complete, Error::Denied(_)), "{err_complete}");
+
+    // Under workspace-tightened hybrid_ask, direct non-interactive host calls also fail closed.
+    std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"hybrid_ask"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::HybridAsk);
+    let err_backend_ask = host.backend(&remote_openai).await.err().expect("direct Host::backend must deny remote under hybrid_ask");
+    assert!(matches!(err_backend_ask, Error::Denied(_)), "{err_backend_ask}");
+    let err_complete_ask = host.complete("run-2", "cloud-openai", "ping").await.unwrap_err();
+    assert!(matches!(err_complete_ask, Error::Denied(_)), "{err_complete_ask}");
+
+    // Removing the workspace tightening restores hybrid_auto and allows Host::complete.
+    std::fs::write(ws.path().join(".aiw/config.json"), "{}").unwrap();
+    e.0.config.set_workspace_root(Some(ws.path()));
+    assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::HybridAuto);
+    let text = host.complete("run-3", "cloud-openai", "ping").await.unwrap();
+    assert_eq!(text, "cloud ok");
 }
 
 #[tokio::test]
