@@ -311,10 +311,6 @@ struct Span {
 }
 
 struct CompiledPatterns {
-    pem_key: Regex,
-    credentials: Vec<Regex>,
-    bearer: Regex,
-    url_creds: Regex,
     email: Regex,
     card: Regex,
     iban: Regex,
@@ -331,21 +327,6 @@ struct CompiledPatterns {
 fn patterns() -> &'static CompiledPatterns {
     static PATTERNS: OnceLock<CompiledPatterns> = OnceLock::new();
     PATTERNS.get_or_init(|| CompiledPatterns {
-        pem_key: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)").expect("pem regex"),
-        credentials: [
-            r"sk-[A-Za-z0-9_\-]{16,}",
-            r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
-            r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
-            r"\bAKIA[0-9A-Z]{16}\b",
-            r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b",
-            r"\bAIza[0-9A-Za-z\-_]{35}\b",
-            r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b",
-        ]
-        .into_iter()
-        .map(|re| Regex::new(re).expect("credential regex"))
-        .collect(),
-        bearer: Regex::new(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=\-]{8,})").expect("bearer regex"),
-        url_creds: Regex::new(r"(?i)\b[a-z][a-z0-9+.\-]*://([^/\s:@]+:[^/\s@]+)@").expect("url creds regex"),
         email: Regex::new(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b").expect("email regex"),
         card: Regex::new(r"\b\d(?:[ \-]?\d){12,18}\b").expect("card regex"),
         iban: Regex::new(r"\b[A-Z]{2}\d{2}(?:[ \-]?[A-Z0-9]{4}){2,7}(?:[ \-]?[A-Z0-9]{1,4})?\b").expect("iban regex"),
@@ -616,22 +597,28 @@ impl PrivacyMasker {
             }
         }
 
-        // 1. Credentials (extending `Redactor`).
-        for m in p.pem_key.find_iter(text) {
+        // 1. Credentials (shared canonical catalog in `aiw_core::redaction`).
+        let creds = aiw_core::redaction::patterns();
+        for m in creds.pem_key.find_iter(text) {
             candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
         }
-        for re in &p.credentials {
+        for re in &creds.credentials {
             for m in re.find_iter(text) {
                 candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
             }
         }
-        for cap in p.bearer.captures_iter(text) {
-            if let Some(m) = cap.get(1) {
+        for cap in creds.auth_header.captures_iter(text) {
+            if let Some(m) = cap.get(2) {
                 candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
             }
         }
-        for cap in p.url_creds.captures_iter(text) {
-            if let Some(m) = cap.get(1) {
+        for cap in creds.url_userinfo.captures_iter(text) {
+            if let Some(m) = cap.get(2) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+            }
+        }
+        for cap in creds.url_query.captures_iter(text) {
+            if let Some(m) = cap.get(2) {
                 candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
             }
         }
@@ -1278,6 +1265,45 @@ mod tests {
         assert!(masked.contains("[REDACTED:SECRET]"), "{masked}");
         assert!(masked.contains("«PII:EMAIL_1»"), "{masked}");
         assert!(!masked.contains("sk-proj-1234567890abcdef123456"));
+    }
+
+    #[test]
+    fn masks_unified_credential_and_url_patterns_preserving_prefixes() {
+        let input = concat!(
+            "PEM: -----BEGIN ED25519 PRIVATE KEY-----\nMC4C\n-----END ED25519 PRIVATE KEY-----\n",
+            "Slack: xoxa-123456789012-abcdefghij\n",
+            "Google: AIzaSyD1234567890abcdef1234567890abcdef\n",
+            "JWT: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n",
+            "Basic: Authorization: Basic dXNlcjpwYXNz\n",
+            "SingleUserinfo: https://single-tok@host.example/mcp\n",
+            "Query: https://host.example/mcp?version=2&my_credential=cred_val_1&auth=auth_val_2\n",
+            "Ordinary: @scope/task-runner-mcp-server\n",
+        );
+
+        let mut masker = PrivacyMasker::with_home_dir(vec![], None, false);
+        let masked = masker.mask_text(input);
+        assert!(!masked.contains("MC4C"), "{masked}");
+        assert!(!masked.contains("xoxa-123456789012-abcdefghij"), "{masked}");
+        assert!(!masked.contains("AIzaSyD1234567890abcdef1234567890abcdef"), "{masked}");
+        assert!(!masked.contains("eyJhbGciOiJIUzI1NiJ9"), "{masked}");
+        assert!(masked.contains("Authorization: Basic «PII:SECRET_"), "{masked}");
+        assert!(!masked.contains("dXNlcjpwYXNz"), "{masked}");
+        assert!(masked.contains("https://«PII:SECRET_"), "{masked}");
+        assert!(!masked.contains("single-tok"), "{masked}");
+        assert!(masked.contains("?version=2&my_credential=«PII:SECRET_"), "{masked}");
+        assert!(!masked.contains("cred_val_1") && !masked.contains("auth_val_2"), "{masked}");
+        assert!(masked.contains("@scope/task-runner-mcp-server"), "{masked}");
+
+        let vault = masker.into_vault();
+        let mut unmasker = StreamUnmasker::new(Arc::new(vault), false);
+        let mut restored = unmasker.push(&masked);
+        restored.push_str(&unmasker.finish());
+        assert_eq!(restored, input);
+
+        // Strict mode irreversibly redacts all unified credential and URL secret spans.
+        let mut strict = PrivacyMasker::with_home_dir(vec![], None, true);
+        let strict_masked = strict.mask_text("Basic dXNlcjpwYXNz https://tok@h.example/p?credential=abc");
+        assert_eq!(strict_masked, format!("Basic {REDACTED_SECRET} https://{REDACTED_SECRET}@h.example/p?credential={REDACTED_SECRET}"));
     }
 
     #[test]
