@@ -43,7 +43,7 @@ pub(crate) async fn add_documents(
     Json(b): Json<KbAddBody>,
 ) -> Result<Json<KbAddResult>, ApiError> {
     if b.path.is_some() && !local {
-        return Err(ApiError(Error::Denied("Una cartella del computer si può aggiungere solo da questo dispositivo.".into())));
+        return Err(ApiError::new(Error::Denied("Una cartella del computer si può aggiungere solo da questo dispositivo.".into())));
     }
     ok(s.engine.kb_add(&id, b, local).await?)
 }

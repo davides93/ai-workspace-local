@@ -15,7 +15,7 @@ import { RunNote } from "./RunNote";
 import { SubagentCard } from "./SubagentCard";
 import { ToolCard } from "./ToolCard";
 
-import { t } from "../../../shared/i18n";
+import { t, useLocale } from "../../../shared/i18n";
 interface Props {
   it: Item;
   /** The open session: where the attachments of a message are read from. */
@@ -169,7 +169,8 @@ function WarningNote() {
 
 /** How a run ended badly (its actions depend on the interface mode). */
 function ErrorNote({ it }: { it: Extract<Item, { kind: "error" }> }) {
-  return <RunNote live={!it.stored} info={describeRunError(it.code, useStoredUiMode() === "simple")} message={errorDetail(it.code, it.message)} />;
+  useLocale();
+  return <RunNote live={!it.stored} info={describeRunError(it.code, useStoredUiMode() === "simple")} message={errorDetail(it.code, it.message, it.params)} />;
 }
 
 /** Which runtime the router chose and why: details for Developer mode, nothing in Simple mode. */

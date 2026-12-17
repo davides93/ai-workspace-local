@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { formatRouteExclusion } from "../../../shared/api/errors";
+import { forceLocale } from "../../../shared/i18n";
+import { historyToItems } from "./history";
 import { MODE_INFO, modeInfo, sandboxInfo } from "./labels";
 import { cachedImageChars, forgetSessionImages, imagesFor, rememberImage, rememberSessionImages } from "./imageCache";
 import type { Item } from "./items";
@@ -217,6 +220,86 @@ describe("notes in the simple interface: nothing leads to a hidden section", () 
         expect(a.kind).toBe("ask");
         expect(a.text.length).toBeGreaterThan(10);
       }
+    }
+  });
+});
+
+describe("structured run errors and router exclusions across locales", () => {
+  it("reads structured error_code and error_params from stored aiw.run_error rows and localizes in English", () => {
+    try {
+      forceLocale("en");
+      const items = historyToItems([
+        { id: "u1", role: "user", content: "hello", created_at: "2026-12-17T10:00:00Z" },
+        {
+          id: "e1",
+          role: "system",
+          name: "aiw.run_error",
+          content: "Runtime non disponibile: connection refused",
+          error_code: "runtime",
+          error_params: { detail: "connection refused", kind: "unavailable" },
+          created_at: "2026-12-17T10:00:01Z",
+        },
+        {
+          id: "e2",
+          role: "system",
+          name: "aiw.run_error",
+          content: "Prompt bloccato da un hook: secret detected",
+          error_code: "hook_blocked",
+          error_params: { reason: "secret detected" },
+          created_at: "2026-12-17T10:00:02Z",
+        },
+        {
+          id: "e3",
+          role: "system",
+          name: "aiw.run_error",
+          content: "Run annullato",
+          error_code: "cancelled",
+          created_at: "2026-12-17T10:00:03Z",
+        },
+      ]);
+      const e1 = items[1] as Extract<Item, { kind: "error" }>;
+      expect(e1).toMatchObject({ kind: "error", code: "runtime", params: { detail: "connection refused", kind: "unavailable" }, stored: true });
+      expect(describeRunError(e1.code).title).toBe("Runtime error");
+      expect(errorDetail(e1.code, e1.message, e1.params)).toBe("Runtime unavailable: connection refused");
+
+      const e2 = items[2] as Extract<Item, { kind: "error" }>;
+      expect(describeRunError(e2.code).title).toBe("Blocked by a hook");
+      expect(errorDetail(e2.code, e2.message, e2.params)).toBe("Secret detected");
+
+      const e3 = items[3] as Extract<Item, { kind: "error" }>;
+      expect(describeRunError(e3.code).title).toBe("Run stopped");
+      expect(errorDetail(e3.code, e3.message, e3.params)).toBeUndefined();
+
+      forceLocale("it");
+      expect(errorDetail(e1.code, e1.message, e1.params)).toBe("Runtime non disponibile: connection refused");
+    } finally {
+      forceLocale("it");
+    }
+  });
+
+  it("localizes router exclusion codes in English and Italian and falls back to legacy reason", () => {
+    try {
+      forceLocale("en");
+      expect(formatRouteExclusion({
+        reason: "memoria insufficiente: servono ~8.0 GB anche con contesto 2048, ne restano ~4.0 GB",
+        reason_code: "router.insufficient_memory",
+        reason_params: { need_mb: 8192, have_mb: 4096, min_context: 2048 },
+      })).toContain("insufficient memory");
+      expect(formatRouteExclusion({
+        reason: "non installato",
+        reason_code: "router.not_installed",
+      })).toBe("not installed");
+      expect(formatRouteExclusion({
+        reason: "legacy custom reason",
+      })).toBe("legacy custom reason");
+
+      forceLocale("it");
+      expect(formatRouteExclusion({
+        reason: "non installato",
+        reason_code: "router.not_installed",
+      })).toBe("non installato");
+    } finally {
+      forceLocale("it");
     }
   });
 });

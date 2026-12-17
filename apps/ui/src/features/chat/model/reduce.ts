@@ -1,3 +1,4 @@
+import { formatRouteExclusion } from "../../../shared/api/errors";
 import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
 import { applyA2ui, type A2uiMessage } from "../a2ui";
 import { asQuestionOutcome, asSecretOutcome, parseQuestion, parseQuestionResult, parseSecret, parseSecretResult, QUESTION_EVENT, QUESTION_RESOLVED_EVENT, SECRET_EVENT, SECRET_RESOLVED_EVENT, SECRET_TOOL, toAnswer, toolOfQuestion } from "../../ask/model";
@@ -122,7 +123,7 @@ export function reduce(items: Item[], e: AgEvent): Item[] {
     case "RUN_FINISHED":
       return settle(items);
     case "RUN_ERROR":
-      return [...settle(items), { kind: "error", id: `err-${items.length}`, message: e.message, code: e.code }];
+      return [...settle(items), { kind: "error", id: `err-${items.length}`, message: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) }];
     default:
       return items;
   }
@@ -138,7 +139,7 @@ interface RuntimeEvent {
   escalation_reason?: string | null;
   reason?: string;
   alternatives?: { name?: string; runtime?: string; reason?: string }[];
-  excluded?: { name?: string; runtime?: string; reason?: string }[];
+  excluded?: { name?: string; runtime?: string; reason?: string; reason_code?: string; reason_params?: Record<string, unknown> }[];
   fallback?: { from?: string; note?: string } | null;
 }
 
@@ -179,7 +180,7 @@ export function reduceRuntime(items: Item[], value: unknown): Item[] {
 function routeLines(v: RuntimeEvent): string[] {
   const lines = [v.reason ? tr("chat.perche", { reason: v.reason }) : "", v.model ? tr(v.context ? "chat.model_with_context" : "chat.model_line", { model: v.model, context: v.context ?? "" }) : ""];
   for (const a of v.alternatives ?? []) lines.push(tr("chat.alternativa", { name: a.name ?? a.runtime ?? "", reason: a.reason ?? "" }));
-  for (const x of v.excluded ?? []) lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: x.reason ?? "" }));
+  for (const x of v.excluded ?? []) lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: formatRouteExclusion(x) }));
   return lines.filter((l) => l !== "");
 }
 

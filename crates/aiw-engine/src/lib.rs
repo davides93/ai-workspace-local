@@ -2132,11 +2132,14 @@ impl Engine {
             _ => None,
         }
     }
-    fn run_error_text(&self, run_id: &str) -> Option<String> {
+    fn run_error(&self, run_id: &str) -> Option<(String, Option<String>, Option<Value>)> {
         match self.run_events(run_id).last().map(|e| &e.event.event) {
-            Some(AgEvent::RunError { message, .. }) => Some(message.clone()),
+            Some(AgEvent::RunError { message, code, params }) => Some((message.clone(), code.clone(), params.clone())),
             _ => None,
         }
+    }
+    fn run_error_text(&self, run_id: &str) -> Option<String> {
+        self.run_error(run_id).map(|(message, _, _)| message)
     }
     /// The run currently in progress for a session, if any (lets clients re-attach).
     pub fn active_run(&self, session_id: &str) -> Option<String> {
@@ -2641,6 +2644,8 @@ impl Engine {
             tool_call_id: None,
             name,
             attachments: (!attached.is_empty()).then(|| attached.clone()),
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         };
         self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
@@ -2731,7 +2736,11 @@ impl Engine {
             };
             if let Err(e) = &res {
                 if !engine.run_done(&rid) {
-                    engine.emit(&rid, AgEvent::RunError { message: e.to_string(), code: None });
+                    let (code, params) = match e {
+                        Error::Cancelled => (Some("cancelled".into()), None),
+                        _ => (None, None),
+                    };
+                    engine.emit(&rid, AgEvent::RunError { message: e.to_string(), code, params });
                 }
             }
             // A task's run has written its messages to the session at every step already: only the rest is left.
@@ -2745,7 +2754,7 @@ impl Engine {
             }
             // A run that ended in error leaves it in the history, so that the chat shows the same
             // thing after a reload as it showed live (RUN_ERROR).
-            stored.extend(engine.run_error_text(&rid).map(|text| ChatMessage {
+            stored.extend(engine.run_error(&rid).map(|(text, error_code, error_params)| ChatMessage {
                 id: new_id("msg"),
                 role: "system".into(),
                 content: text,
@@ -2754,6 +2763,8 @@ impl Engine {
                 tool_call_id: None,
                 name: Some(RUN_ERROR_MESSAGE.into()),
                 attachments: None,
+                error_code,
+                error_params,
                 created_at: now_rfc3339(),
             }));
             let _ = engine.0.store.append_messages(&session.id, &stored);
@@ -2846,6 +2857,8 @@ impl Engine {
                 tool_call_id: None,
                 name: Some(HANDOFF_MESSAGE.into()),
                 attachments: None,
+                error_code: None,
+                error_params: None,
                 created_at: now_rfc3339(),
             };
             let _ = self.0.store.append_messages(session_id, &[msg]);

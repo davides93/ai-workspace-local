@@ -177,7 +177,9 @@ mod tests {
         t.on_event(&msg("r2", AgEvent::SubagentStarted { subagent_id: "x".into(), name: "n".into(), run_id: Some("sub1".into()) }));
         assert!(t.on_event(&fin("sub1")).is_none());
         assert!(t.sub_runs.is_empty());
-        let err = t.on_event(&msg("r3", AgEvent::RunError { message: "Il modello non risponde\ndavvero".into(), code: None })).unwrap();
+        let err = t
+            .on_event(&msg("r3", AgEvent::RunError { message: "Il modello non risponde\ndavvero".into(), code: None, params: None }))
+            .unwrap();
         assert_eq!((err.kind, err.body.as_str()), (NoticeKind::RunFailed, "Il modello non risponde davvero"));
         assert!(t.on_event(&msg("r3", AgEvent::StepStarted { step_name: "x".into() })).is_none());
     }

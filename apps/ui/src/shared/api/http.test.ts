@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forceLocale } from "../i18n";
 import type { AgEvent } from "./types";
-import { HttpTransport, pullBody, queryString } from "./http";
+import { ApiError, HttpTransport, pullBody, queryString } from "./http";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -497,5 +498,70 @@ describe("HttpTransport channels and mail accounts", () => {
     expect(out.pinned_at).toBe("2026-12-14T10:00:00Z");
     expect(`${calls[0].method} ${calls[0].url}`).toBe("PATCH /sessions/s%2F1");
     expect(JSON.parse(calls[0].body!)).toEqual({ pinned: true, archived: false });
+  });
+
+  it("translates structured error_code payloads in the active locale and falls back for unknown codes", async () => {
+    const transport = new HttpTransport("http://h", "tok");
+    const callWith = async (status: number, payload: Record<string, unknown>) => {
+      vi.stubGlobal("fetch", async () => new Response(JSON.stringify(payload), { status }));
+      try {
+        await transport.system();
+        throw new Error("expected ApiError");
+      } catch (err) {
+        return err as ApiError;
+      }
+    };
+
+    try {
+      forceLocale("en");
+      const expired = await callWith(401, { error: "il token è scaduto: ne serve uno nuovo", error_code: "auth.token_expired" });
+      expect(expired).toBeInstanceOf(ApiError);
+      expect(expired.status).toBe(401);
+      expect(expired.code).toBe("auth.token_expired");
+      expect(expired.message).toBe("The token has expired: a new one is required.");
+
+      const revoked = await callWith(401, { error: "il token è stato revocato", error_code: "auth.token_revoked" });
+      expect(revoked.message).toBe("The token has been revoked: pair the device again or create a new token.");
+
+      const missing = await callWith(401, { error: "serve il token di pairing", error_code: "auth.pairing_token_required" });
+      expect(missing.message).toBe("A pairing token is required for network access.");
+
+      const badPair = await callWith(403, { error: "codice di pairing non valido", error_code: "pair.invalid_code" });
+      expect(badPair.message).toBe("Invalid pairing code.");
+
+      const locked = await callWith(429, {
+        error: "troppi tentativi di pairing falliti: riprova tra 45 secondi",
+        error_code: "pair.rate_limited",
+        error_params: { retry_after_s: 45 },
+      });
+      expect(locked.message).toBe("Too many failed pairing attempts: try again in 45 seconds.");
+
+      const notFound = await callWith(404, { error: "percorso non trovato", error_code: "http.not_found" });
+      expect(notFound.message).toBe("Route not found.");
+
+      const badMethod = await callWith(405, { error: "metodo non consentito", error_code: "http.method_not_allowed" });
+      expect(badMethod.message).toBe("Method not allowed for this route.");
+
+      const badJson = await callWith(400, {
+        error: "JSON non valido: testo JSON incompleto",
+        error_code: "request.invalid_json",
+        error_params: { detail: "EOF while parsing a value at line 1 column 1" },
+      });
+      expect(badJson.message).toBe("Invalid JSON: EOF while parsing a value at line 1 column 1");
+
+      const unknown = await callWith(400, { error: "Messaggio grezzo", error_code: "future.unknown_code" });
+      expect(unknown.message).toBe("Messaggio grezzo");
+      expect(unknown.code).toBe("future.unknown_code");
+
+      forceLocale("it");
+      const lockedIt = await callWith(429, {
+        error: "troppi tentativi di pairing falliti: riprova tra 45 secondi",
+        error_code: "pair.rate_limited",
+        error_params: { retry_after_s: 45 },
+      });
+      expect(lockedIt.message).toBe("Troppi tentativi di pairing falliti: riprova tra 45 secondi.");
+    } finally {
+      forceLocale("it");
+    }
   });
 });

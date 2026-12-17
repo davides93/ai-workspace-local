@@ -1375,6 +1375,8 @@ mod tests {
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: "1".into(),
         };
         s.append_messages("ses", &[m("1"), m("2")]).unwrap();

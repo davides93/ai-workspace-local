@@ -40,18 +40,42 @@ use tower_http::services::{ServeDir, ServeFile};
 /// Re-exported so shells can keep a router without depending on axum directly.
 pub type AxumRouter = Router;
 
-pub struct ApiError(pub Error);
+pub struct ApiError {
+    pub error: Error,
+    pub code: Option<&'static str>,
+    pub params: Option<Value>,
+}
+
+impl ApiError {
+    pub fn new(error: Error) -> Self {
+        Self { error, code: None, params: None }
+    }
+    pub fn with_code(error: Error, code: &'static str) -> Self {
+        Self { error, code: Some(code), params: None }
+    }
+    #[allow(dead_code)]
+    pub fn with_code_and_params(error: Error, code: &'static str, params: Value) -> Self {
+        Self { error, code: Some(code), params: Some(params) }
+    }
+}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let code = StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (code, Json(json!({ "error": self.0.to_string() }))).into_response()
+        let code = StatusCode::from_u16(self.error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut body = json!({ "error": self.error.to_string() });
+        if let Some(error_code) = self.code {
+            body["error_code"] = json!(error_code);
+        }
+        if let Some(error_params) = self.params {
+            body["error_params"] = error_params;
+        }
+        (code, Json(body)).into_response()
     }
 }
 
 impl From<Error> for ApiError {
     fn from(e: Error) -> Self {
-        ApiError(e)
+        ApiError::new(e)
     }
 }
 
@@ -92,8 +116,15 @@ fn client_ip(req: &Request) -> Option<String> {
     req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_canonical().to_string())
 }
 
-fn rejection(status: StatusCode, msg: &str) -> Response {
-    (status, Json(json!({ "error": msg }))).into_response()
+fn rejection(status: StatusCode, msg: &str, error_code: Option<&'static str>, error_params: Option<Value>) -> Response {
+    let mut body = json!({ "error": msg });
+    if let Some(code) = error_code {
+        body["error_code"] = json!(code);
+    }
+    if let Some(params) = error_params {
+        body["error_params"] = params;
+    }
+    (status, Json(body)).into_response()
 }
 
 /// Authentication, authorisation by scope, and CSRF/DNS-rebinding defence (see [`security`] and
@@ -125,6 +156,8 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
             let mut res = rejection(
                 StatusCode::TOO_MANY_REQUESTS,
                 &format!("troppi token non validi da questo indirizzo: riprova tra {}", human_wait(secs)),
+                Some("auth.token_rate_limited"),
+                Some(json!({ "retry_after_s": secs })),
             );
             res.headers_mut().insert(axum::http::header::RETRY_AFTER, secs.into());
             return res;
@@ -159,6 +192,8 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 } else {
                     "il token è stato revocato: accoppia di nuovo il dispositivo o crea un nuovo token"
                 },
+                Some(if expired { "auth.token_expired" } else { "auth.token_revoked" }),
+                None,
             );
         }
         if !presented.is_empty() && peer == security::Peer::Remote {
@@ -191,7 +226,12 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 // Pairing is how a LAN device gets its token; a web page must still not be able to try codes.
                 security::Peer::Remote if path == "/api/pair" => security::check_origin(&req, &st),
                 security::Peer::Remote => {
-                    return rejection(StatusCode::UNAUTHORIZED, "serve il token di pairing per l'accesso dalla rete");
+                    return rejection(
+                        StatusCode::UNAUTHORIZED,
+                        "serve il token di pairing per l'accesso dalla rete",
+                        Some("auth.pairing_token_required"),
+                        None,
+                    );
                 }
             };
             if let Some(refusal) = refusal {
@@ -212,17 +252,19 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
         },
     };
     if !allowed {
-        let msg = match (&ctx.token, needed) {
-            (None, Required::AnyToken) => "nessun token da lasciare: questa richiesta non ne usa uno",
-            (Some(_), _) if legacy_owner => {
-                "il token di questo computer, usato da un altro dispositivo senza TLS, ha solo i permessi di un dispositivo accoppiato: per questa funzione apri AI Workspace su questo computer, oppure attiva TLS (server.tls) o accoppia di nuovo il dispositivo"
-            }
-            (Some(a), Required::Scope(Scope::Gateway | Scope::A2a | Scope::Mcp)) if a.kind == TokenKind::Gateway => {
-                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi"
-            }
-            _ => "questo token non ha il permesso per questa funzione: serve l'accesso completo di questo computer",
+        let (msg, code) = match (&ctx.token, needed) {
+            (None, Required::AnyToken) => ("nessun token da lasciare: questa richiesta non ne usa uno", "auth.no_token_to_leave"),
+            (Some(_), _) if legacy_owner => (
+                "il token di questo computer, usato da un altro dispositivo senza TLS, ha solo i permessi di un dispositivo accoppiato: per questa funzione apri AI Workspace su questo computer, oppure attiva TLS (server.tls) o accoppia di nuovo il dispositivo",
+                "auth.owner_token_over_lan",
+            ),
+            (Some(a), Required::Scope(Scope::Gateway | Scope::A2a | Scope::Mcp)) if a.kind == TokenKind::Gateway => (
+                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi",
+                "auth.gateway_scope_denied",
+            ),
+            _ => ("questo token non ha il permesso per questa funzione: serve l'accesso completo di questo computer", "auth.insufficient_scope"),
         };
-        return rejection(StatusCode::FORBIDDEN, msg);
+        return rejection(StatusCode::FORBIDDEN, msg, Some(code), None);
     }
 
     // The streams a token opens end when the token is revoked (or expires).
@@ -517,11 +559,11 @@ fn is_backend_path(path: &str) -> bool {
 }
 
 fn unknown_route() -> Response {
-    ApiError(Error::NotFound("percorso non trovato".into())).into_response()
+    ApiError::with_code(Error::NotFound("percorso non trovato".into()), "http.not_found").into_response()
 }
 
 async fn method_not_allowed() -> Response {
-    (StatusCode::METHOD_NOT_ALLOWED, Json(json!({"error": "metodo non consentito per questo percorso"}))).into_response()
+    rejection(StatusCode::METHOD_NOT_ALLOWED, "metodo non consentito per questo percorso", Some("http.method_not_allowed"), None)
 }
 
 // ------------------------------------------------------------------ handlers
@@ -617,12 +659,14 @@ async fn pair(State(s): State<AppState>, ClientIp(client): ClientIp, Json(b): Js
         }
         (PairOutcome::Invalid, _) => {
             tokio::time::sleep(PAIR_FAIL_DELAY).await;
-            ApiError(Error::Denied("codice di pairing non valido".into())).into_response()
+            ApiError::with_code(Error::Denied("codice di pairing non valido".into()), "pair.invalid_code").into_response()
         }
         (PairOutcome::Locked { retry_after }, _) => {
             let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
             let body = json!({
                 "error": format!("troppi tentativi di pairing falliti: riprova tra {}", human_wait(secs)),
+                "error_code": "pair.rate_limited",
+                "error_params": { "retry_after_s": secs },
                 "retry_after_s": secs,
             });
             let mut res = (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
@@ -721,7 +765,7 @@ struct RouteQuery {
 /// first, with the reason for each rank and for each exclusion (the runtime router).
 async fn route_for_model(State(s): State<AppState>, Query(q): Query<RouteQuery>) -> ApiResult<aiw_core::api::RouteDecision> {
     if q.model.trim().is_empty() {
-        return Err(ApiError(Error::Invalid("manca il modello".into())));
+        return Err(ApiError::new(Error::Invalid("manca il modello".into())));
     }
     ok(s.engine.route(q.model.trim(), q.context, q.remote))
 }
@@ -754,7 +798,8 @@ struct SearchParams {
     cursor: Option<String>,
 }
 async fn search_models(State(s): State<AppState>, Query(p): Query<SearchParams>) -> ApiResult<SearchPage> {
-    let provider = p.provider.filter(|x| !x.is_empty()).ok_or_else(|| ApiError(Error::Invalid("serve il parametro `provider`".into())))?;
+    let provider =
+        p.provider.filter(|x| !x.is_empty()).ok_or_else(|| ApiError::new(Error::Invalid("serve il parametro `provider`".into())))?;
     let q = aiw_models::hub::SearchQuery { q: p.q, format: p.format, sort: p.sort, limit: p.limit.unwrap_or(0), cursor: p.cursor };
     ok(s.engine.search_models(&provider, q).await?)
 }
@@ -770,18 +815,23 @@ async fn remote_model(
     Query(p): Query<RemoteParams>,
 ) -> ApiResult<RemoteModelDetail> {
     let (Some(provider), Some(model)) = (p.provider.filter(|x| !x.is_empty()), p.model.filter(|x| !x.is_empty())) else {
-        return Err(ApiError(Error::Invalid("servono i parametri `provider` e `model`".into())));
+        return Err(ApiError::new(Error::Invalid("servono i parametri `provider` e `model`".into())));
     };
     if provider == "url" && !ctx.full {
-        return Err(ApiError(Error::Denied(
-            "questo token non ha il permesso per ispezionare URL diretti: serve l'accesso completo di questo computer".into(),
-        )));
+        return Err(ApiError::with_code(
+            Error::Denied(
+                "questo token non ha il permesso per ispezionare URL diretti: serve l'accesso completo di questo computer".into(),
+            ),
+            "auth.direct_url_denied",
+        ));
     }
     ok(s.engine.remote_model(&provider, &model, p.revision.as_deref()).await?)
 }
 async fn pull(State(s): State<AppState>, Json(v): Json<Value>) -> ApiResult<DownloadProgress> {
     let req: PullRequest = serde_json::from_value(v).map_err(|_| {
-        ApiError(Error::Invalid("richiesta di download non valida: usa {provider, model, variant}, {id}, {repo, file} oppure {url}".into()))
+        ApiError::new(Error::Invalid(
+            "richiesta di download non valida: usa {provider, model, variant}, {id}, {repo, file} oppure {url}".into(),
+        ))
     })?;
     ok(s.engine.pull_model(req).await?)
 }
@@ -1393,7 +1443,7 @@ async fn workspace_events_sse(State(s): State<AppState>, IsOwner(owner): IsOwner
 async fn traces_export(State(s): State<AppState>, axum::extract::RawQuery(q): axum::extract::RawQuery) -> Result<Response, ApiError> {
     let mut f = aiw_engine::traces::TraceFilter::default();
     let url = reqwest::Url::parse(&format!("http://localhost/?{}", q.unwrap_or_default()))
-        .map_err(|_| ApiError(Error::Invalid("query non valida".into())))?;
+        .map_err(|_| ApiError::new(Error::Invalid("query non valida".into())))?;
     for (k, v) in url.query_pairs() {
         let v = v.into_owned();
         match k.as_ref() {
@@ -1403,7 +1453,7 @@ async fn traces_export(State(s): State<AppState>, axum::extract::RawQuery(q): ax
             "status" if !v.is_empty() => f.status = Some(v),
             "rated" if !v.is_empty() => f.rated = Some(v),
             "limit" if !v.is_empty() => {
-                f.limit = Some(v.parse().map_err(|_| ApiError(Error::Invalid("limit deve essere un numero intero".into())))?)
+                f.limit = Some(v.parse().map_err(|_| ApiError::new(Error::Invalid("limit deve essere un numero intero".into())))?)
             }
             "redact" => f.redact = !matches!(v.as_str(), "false" | "0" | "no"),
             "exclude_path" if !v.is_empty() => f.exclude_paths.push(v),
@@ -1473,13 +1523,13 @@ async fn browser_frame_response(s: &AppState) -> Result<Response, ApiError> {
 /// A body read by hand: one that does not fit is refused with a fixed sentence, never with the parser's message, which
 /// could quote what the person typed.
 fn browser_body(bytes: &[u8]) -> Result<Value, ApiError> {
-    serde_json::from_slice(bytes).map_err(|_| ApiError(Error::Invalid("richiesta non valida".into())))
+    serde_json::from_slice(bytes).map_err(|_| ApiError::new(Error::Invalid("richiesta non valida".into())))
 }
 
 /// `{"action":"pause"|"resume"|"take"|"give_back"}`: the person's controls. Each change of who drives is one audit row.
 async fn browser_control(State(s): State<AppState>, body: axum::body::Bytes) -> Result<Response, ApiError> {
     let b = browser_body(&body)?;
-    let action = b.get("action").and_then(Value::as_str).ok_or_else(|| ApiError(Error::Invalid("manca `action`".into())))?;
+    let action = b.get("action").and_then(Value::as_str).ok_or_else(|| ApiError::new(Error::Invalid("manca `action`".into())))?;
     let state = s.engine.browser_control(action).await?;
     Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], Json(state)).into_response())
 }
@@ -1487,7 +1537,7 @@ async fn browser_control(State(s): State<AppState>, body: axum::body::Bytes) -> 
 /// The token of a paired device (and its name), for the routes a phone uses to look. This computer without a token has no use for them.
 fn viewer(ctx: &AuthContext) -> Result<(String, String), ApiError> {
     ctx.token.as_ref().map(|t| (t.id.clone(), t.name.clone())).ok_or_else(|| {
-        ApiError(Error::Invalid("serve un dispositivo accoppiato: da questo computer il browser si vede già dall'app".into()))
+        ApiError::new(Error::Invalid("serve un dispositivo accoppiato: da questo computer il browser si vede già dall'app".into()))
     })
 }
 
@@ -1507,7 +1557,7 @@ async fn browser_view_status(State(s): State<AppState>, axum::Extension(ctx): ax
 async fn browser_view_frame(State(s): State<AppState>, axum::Extension(ctx): axum::Extension<AuthContext>) -> Result<Response, ApiError> {
     let (id, _) = viewer(&ctx)?;
     if !s.engine.browser_view_allowed(&id) {
-        return Err(ApiError(Error::Denied("il computer non ha ancora dato il permesso di vedere il browser".into())));
+        return Err(ApiError::new(Error::Denied("il computer non ha ancora dato il permesso di vedere il browser".into())));
     }
     browser_frame_response(&s).await
 }
@@ -1525,7 +1575,7 @@ async fn browser_view_decide(
     let approve = match decision.as_str() {
         "approve" => true,
         "deny" => false,
-        _ => return Err(ApiError(Error::Invalid("la risposta è `approve` o `deny`".into()))),
+        _ => return Err(ApiError::new(Error::Invalid("la risposta è `approve` o `deny`".into()))),
     };
     s.engine.browser_view_decide(&id, approve)?;
     ok(json!({}))
@@ -1538,7 +1588,8 @@ async fn browser_view_revoke(State(s): State<AppState>) -> ApiResult<Value> {
 
 /// Click, scroll, key or text of the person in the page. Accepted only while they drive; never logged, never kept.
 async fn browser_input(State(s): State<AppState>, body: axum::body::Bytes) -> ApiResult<Value> {
-    let input: aiw_engine::BrowserInput = serde_json::from_slice(&body).map_err(|_| ApiError(Error::Invalid("input non valido".into())))?;
+    let input: aiw_engine::BrowserInput =
+        serde_json::from_slice(&body).map_err(|_| ApiError::new(Error::Invalid("input non valido".into())))?;
     s.engine.browser_input(input).await?;
     ok(json!({}))
 }
@@ -1549,7 +1600,7 @@ async fn browser_dialog(State(s): State<AppState>, body: axum::body::Bytes) -> A
     let accept = match b.get("action").and_then(Value::as_str) {
         Some("accept") => true,
         Some("dismiss") => false,
-        _ => return Err(ApiError(Error::Invalid("`action` deve essere accept o dismiss".into()))),
+        _ => return Err(ApiError::new(Error::Invalid("`action` deve essere accept o dismiss".into()))),
     };
     let text = b.get("text").and_then(Value::as_str).map(String::from);
     s.engine.browser_dialog(accept, text).await?;
@@ -1654,18 +1705,18 @@ async fn mesh_remove_peer(State(s): State<AppState>, Path(id): Path<String>) -> 
 /// Pairing link + QR (only for this device: it carries the current code).
 async fn pairing_qr(State(s): State<AppState>, req: Request) -> ApiResult<Value> {
     if !is_local(&req) {
-        return Err(ApiError(Error::Denied("il QR di pairing si mostra solo sul dispositivo stesso".into())));
+        return Err(ApiError::new(Error::Denied("il QR di pairing si mostra solo sul dispositivo stesso".into())));
     }
     if !lan_enabled(&s) {
-        return Err(ApiError(Error::Invalid("attiva l'accesso dalla LAN (server.lan) per accoppiare altri dispositivi".into())));
+        return Err(ApiError::new(Error::Invalid("attiva l'accesso dalla LAN (server.lan) per accoppiare altri dispositivi".into())));
     }
-    let ip = mesh::lan_ip().ok_or_else(|| ApiError(Error::Unsupported("nessuna interfaccia di rete locale".into())))?;
+    let ip = mesh::lan_ip().ok_or_else(|| ApiError::new(Error::Unsupported("nessuna interfaccia di rete locale".into())))?;
     let (url, svg) = mesh::pairing_qr(
         &format!("{}://{ip}:{}", scheme(&s), server_port(&s)),
         &s.engine.pairing_code(),
         s.engine.tls_fingerprint().as_deref(),
     )
-    .map_err(|e| ApiError(Error::Runtime(e)))?;
+    .map_err(|e| ApiError::new(Error::Runtime(e)))?;
     ok(json!({"url": url, "svg": svg}))
 }
 
@@ -1692,7 +1743,7 @@ async fn voice_transcribe(State(s): State<AppState>, Query(q): Query<VoiceQuery>
     use base64::Engine as _;
     let ct = req.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("audio/wav").to_string();
     let body = axum::body::to_bytes(req.into_body(), VOICE_BODY_LIMIT).await.map_err(|_| audio_too_large())?;
-    let invalid = |m: String| ApiError(Error::Invalid(m)).into_response();
+    let invalid = |m: String| ApiError::new(Error::Invalid(m)).into_response();
     let (audio, mime, language) = if ct.starts_with("application/json") {
         let v: Value =
             serde_json::from_slice(&body).map_err(|e| invalid(format!("JSON non valido: {}", extract::localize(&e.to_string()))))?;
@@ -1703,7 +1754,7 @@ async fn voice_transcribe(State(s): State<AppState>, Query(q): Query<VoiceQuery>
     } else {
         (body.to_vec(), ct, q.language)
     };
-    s.engine.transcribe(&audio, &mime, language.as_deref()).await.map(Json).map_err(|e| ApiError(e).into_response())
+    s.engine.transcribe(&audio, &mime, language.as_deref()).await.map(Json).map_err(|e| ApiError::new(e).into_response())
 }
 
 /// What the speech routes accept: the app's own shape and OpenAI's (`input`, `model`).
@@ -1743,14 +1794,14 @@ async fn voice_speak(State(s): State<AppState>, Json(body): Json<SpeakBody>) -> 
 /// (`response_format` absent or `wav`). Nothing is forwarded to another device.
 async fn audio_speech(State(s): State<AppState>, Json(body): Json<SpeakBody>) -> Response {
     if body.response_format.as_deref().is_some_and(|f| !f.eq_ignore_ascii_case("wav")) {
-        return ApiError(Error::Invalid(
+        return ApiError::new(Error::Invalid(
             "formato non supportato: questo dispositivo produce solo audio WAV (response_format: \"wav\")".into(),
         ))
         .into_response();
     }
     match s.engine.speak(body.request(), &tokio_util::sync::CancellationToken::new()).await {
         Ok(out) => ([(axum::http::header::CONTENT_TYPE, "audio/wav")], out.wav).into_response(),
-        Err(e) => ApiError(e).into_response(),
+        Err(e) => ApiError::new(e).into_response(),
     }
 }
 
@@ -1768,7 +1819,7 @@ fn multipart_error(e: axum::extract::multipart::MultipartError) -> Response {
     if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
         return audio_too_large();
     }
-    ApiError(Error::Invalid("richiesta multipart non valida".into())).into_response()
+    ApiError::new(Error::Invalid("richiesta multipart non valida".into())).into_response()
 }
 
 /// `POST /v1/audio/transcriptions` (OpenAI multipart): other apps and paired devices use this
@@ -1778,9 +1829,9 @@ async fn audio_transcriptions(
     form: Result<axum::extract::Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Response {
     let Ok(mut form) = form else {
-        return ApiError(Error::Invalid("serve una richiesta multipart/form-data con il campo file".into())).into_response();
+        return ApiError::new(Error::Invalid("serve una richiesta multipart/form-data con il campo file".into())).into_response();
     };
-    let invalid = |m: &str| ApiError(Error::Invalid(m.into())).into_response();
+    let invalid = |m: &str| ApiError::new(Error::Invalid(m.into())).into_response();
     let (mut audio, mut mime, mut language, mut format) = (None, String::from("audio/wav"), None, String::from("json"));
     loop {
         let field = match form.next_field().await {
@@ -1815,7 +1866,7 @@ async fn audio_transcriptions(
     }
     let t = match s.engine.transcribe_for_peer(&audio, &mime, language.as_deref()).await {
         Ok(t) => t,
-        Err(e) => return ApiError(e).into_response(),
+        Err(e) => return ApiError::new(e).into_response(),
     };
     match format.as_str() {
         "text" => t.text.into_response(),
@@ -1887,7 +1938,7 @@ async fn save_eval_suite(State(s): State<AppState>, Path(id): Path<String>, Json
         None => aiw_eval::Suite::parse(&body.to_string())?,
     };
     if suite.id != id {
-        return Err(ApiError(Error::Invalid(format!(
+        return Err(ApiError::new(Error::Invalid(format!(
             "l'id della suite (`{}`) non corrisponde a quello dell'indirizzo (`{id}`)",
             suite.id
         ))));
@@ -1895,7 +1946,7 @@ async fn save_eval_suite(State(s): State<AppState>, Path(id): Path<String>, Json
     // A `command` grader runs a shell command with the user's permissions, outside the agent's sandbox and without any
     // confirmation: whoever holds an API token must not be able to write one. Those suites come from files in `~/.aiw/evals`.
     if suite.tasks.iter().flat_map(|t| &t.graders).any(|g| g.kind() == "command") {
-        return Err(ApiError(Error::Invalid(
+        return Err(ApiError::new(Error::Invalid(
             "i grader `command` eseguono comandi con i tuoi permessi: si scrivono solo in un file in ~/.aiw/evals o si lanciano dalla CLI"
                 .into(),
         )));
@@ -1921,7 +1972,7 @@ async fn start_eval(
     body: Option<Json<StartEval>>,
 ) -> ApiResult<aiw_eval::EvalReport> {
     if !ctx.full {
-        return Err(ApiError(Error::Denied("solo il proprietario di questo computer può avviare una valutazione".into())));
+        return Err(ApiError::new(Error::Denied("solo il proprietario di questo computer può avviare una valutazione".into())));
     }
     let b = body.map(|b| b.0).unwrap_or_default();
     let suite = s.engine.eval_suite(&id)?;

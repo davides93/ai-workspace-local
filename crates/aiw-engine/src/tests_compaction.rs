@@ -34,6 +34,8 @@ async fn multi_turn_compaction_persists_checkpoint_and_reuses_summary_on_next_tu
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         })
         .collect();
@@ -108,6 +110,8 @@ async fn interrupted_run_still_persists_its_compaction_checkpoint() {
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         })
         .collect();

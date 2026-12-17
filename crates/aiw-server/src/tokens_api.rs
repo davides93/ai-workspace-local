@@ -78,7 +78,7 @@ pub(crate) async fn rotate(State(s): State<AppState>, Path(id): Path<String>) ->
 /// `DELETE /api/auth/token`: the token of the request drops itself (a device that is unpaired tells the
 /// device it was paired to, so that the credential does not outlive the pairing).
 pub(crate) async fn revoke_self(State(s): State<AppState>, axum::Extension(ctx): axum::Extension<AuthContext>) -> ApiResult<Value> {
-    let token = ctx.token.ok_or_else(|| ApiError(Error::Invalid("nessun token da revocare".into())))?;
+    let token = ctx.token.ok_or_else(|| ApiError::new(Error::Invalid("nessun token da revocare".into())))?;
     s.engine.revoke_api_token(&token.id)?;
     ok(json!({}))
 }
@@ -95,7 +95,7 @@ pub(crate) async fn secrets_status(State(s): State<AppState>) -> ApiResult<Secre
 /// `GET /api/tls/ca`: the same certificate inside JSON (`{pem}`), for the app's own download button.
 pub(crate) async fn tls_ca_json(State(s): State<AppState>) -> ApiResult<Value> {
     let pem = s.engine.tls_ca_pem().ok_or_else(|| {
-        ApiError(Error::NotFound("nessun certificato da scaricare: imposta server.tls = self_signed e riavvia il servizio".into()))
+        ApiError::new(Error::NotFound("nessun certificato da scaricare: imposta server.tls = self_signed e riavvia il servizio".into()))
     })?;
     ok(json!({ "pem": pem }))
 }
@@ -112,7 +112,9 @@ pub(crate) async fn tls_ca(State(s): State<AppState>) -> Response {
             pem,
         )
             .into_response(),
-        None => ApiError(Error::NotFound("nessun certificato da scaricare: imposta server.tls = self_signed e riavvia il servizio".into()))
-            .into_response(),
+        None => {
+            ApiError::new(Error::NotFound("nessun certificato da scaricare: imposta server.tls = self_signed e riavvia il servizio".into()))
+                .into_response()
+        }
     }
 }

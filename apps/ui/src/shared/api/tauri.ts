@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { translateApiError, type ErrorParams } from "./errors";
 import { ApiError, HttpTransport } from "./http";
 import type { TransportCapabilities } from "./transport";
 import { blobToBase64 } from "../lib/base64";
@@ -26,8 +27,11 @@ export class TauriTransport extends HttpTransport {
   protected override async req<T>(method: string, path: string, body?: unknown): Promise<T> {
     const res = await invoke<IpcResponse>("aiw_request", { method, path: `/api${path}`, body: body ?? null });
     if (res.status >= 400) {
-      const msg = (res.body as { error?: string } | null)?.error ?? `HTTP ${res.status}`;
-      throw new ApiError(res.status, msg);
+      const b = res.body as { error?: string; error_code?: string; error_params?: ErrorParams } | null;
+      const code = typeof b?.error_code === "string" ? b.error_code : undefined;
+      const params = b?.error_params && typeof b.error_params === "object" ? b.error_params : undefined;
+      const msg = translateApiError(code, params, typeof b?.error === "string" ? b.error : `HTTP ${res.status}`);
+      throw new ApiError(res.status, msg, code, params);
     }
     return res.body as T;
   }
