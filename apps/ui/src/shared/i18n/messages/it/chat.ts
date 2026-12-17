@@ -19,6 +19,7 @@ export const chatIt = {
   "chat.interfaccia": "Interfaccia {surfaceId}",
   "chat.componente_non_supportato": "Componente non supportato: {component}",
   "chat.finestra_dell_interfaccia": "Finestra dell'interfaccia",
+  "chat.schede_dell_interfaccia": "Schede dell'interfaccia",
   "chat.chiudi": "Chiudi",
   "chat.rimuovi_l_allegato": "Rimuovi l'allegato {name}",
   "chat.allegati_del_messaggio": "Allegati del messaggio",

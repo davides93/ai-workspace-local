@@ -21,6 +21,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.interfaccia": "Interface {surfaceId}",
   "chat.componente_non_supportato": "Unsupported component: {component}",
   "chat.finestra_dell_interfaccia": "Interface window",
+  "chat.schede_dell_interfaccia": "Interface tabs",
   "chat.chiudi": "Close",
   "chat.rimuovi_l_allegato": "Remove the attachment {name}",
   "chat.allegati_del_messaggio": "Message attachments",
