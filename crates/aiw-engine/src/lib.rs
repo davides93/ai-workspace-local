@@ -62,6 +62,20 @@ pub use pairing::PairOutcome;
 use aiw_agent::{AgentRunner, HookConfig, Policy, PolicyRule, RunBudget, RunInput};
 use aiw_core::api::*;
 use aiw_core::config::{app_schema, Layer, LayeredConfig};
+use aiw_core::Locale;
+
+tokio::task_local! {
+    static REQUEST_LOCALE: Locale;
+}
+
+/// Runs `fut` with `locale` bound as the active request locale for error localization.
+pub async fn with_request_locale<F: std::future::Future>(locale: Locale, fut: F) -> F::Output {
+    REQUEST_LOCALE.scope(locale, fut).await
+}
+
+pub(crate) fn current_request_locale() -> Option<Locale> {
+    REQUEST_LOCALE.try_with(|l| *l).ok()
+}
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
 use aiw_core::paths::DataDirs;
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
@@ -963,13 +977,22 @@ impl Engine {
 
     // ------------------------------------------------------------------ runtimes
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
-        self.0.runtimes.list()
+        self.runtimes_for(Locale::It)
+    }
+    pub fn runtimes_for(&self, locale: Locale) -> Vec<RuntimeInfo> {
+        self.0.runtimes.list_for(locale)
     }
     pub async fn refresh_runtimes(&self) -> Vec<RuntimeInfo> {
+        self.refresh_runtimes_for(Locale::It).await
+    }
+    pub async fn refresh_runtimes_for(&self, locale: Locale) -> Vec<RuntimeInfo> {
         self.0.runtimes.refresh().await;
-        self.runtimes()
+        self.runtimes_for(locale)
     }
     pub async fn runtime_action(&self, id: &str, action: &str, model: Option<String>) -> Result<RuntimeInfo> {
+        self.runtime_action_for(id, action, model, Locale::It).await
+    }
+    pub async fn runtime_action_for(&self, id: &str, action: &str, model: Option<String>, locale: Locale) -> Result<RuntimeInfo> {
         let r = match action {
             "start" => {
                 // The profile that uses this runtime (and the requested model, if any) supplies
@@ -987,7 +1010,11 @@ impl Engine {
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;
         self.audit_user(&format!("runtime.{action}"), &r.name);
-        Ok(r)
+        if locale == Locale::It {
+            Ok(r)
+        } else {
+            self.0.runtimes.info_for(id, locale).or(Ok(r))
+        }
     }
     /// What installing the runtime takes on this machine (steps, missing prerequisites).
     pub async fn runtime_install_plan(&self, id: &str) -> Result<aiw_runtimes::install::InstallPlan> {
@@ -1033,6 +1060,9 @@ impl Engine {
         self.0.runtimes.logs(id).await
     }
     pub fn update_runtime_settings(&self, id: &str, settings: Map<String, Value>) -> Result<RuntimeInfo> {
+        self.update_runtime_settings_for(id, settings, Locale::It)
+    }
+    pub fn update_runtime_settings_for(&self, id: &str, settings: Map<String, Value>, locale: Locale) -> Result<RuntimeInfo> {
         let info = self.update_runtime_settings_inner(id, settings)?;
         // In-process engines read their settings when they are created: recreate them.
         #[cfg(feature = "llama-embedded")]
@@ -1043,7 +1073,11 @@ impl Engine {
         if id == "ort-genai" {
             register_ort_genai(&self.0.runtimes, self.0.resolver.clone());
         }
-        Ok(info)
+        if locale == Locale::It {
+            Ok(info)
+        } else {
+            self.0.runtimes.info_for(id, locale).or(Ok(info))
+        }
     }
 
     fn update_runtime_settings_inner(&self, id: &str, settings: Map<String, Value>) -> Result<RuntimeInfo> {
@@ -3630,10 +3664,19 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ config & audit
+    pub fn resolve_locale(&self, accept_language: Option<&str>) -> Locale {
+        Locale::resolve(accept_language, self.0.config.get_str("ui.language").as_deref())
+    }
     pub fn config(&self) -> ConfigView {
-        self.0.config.view()
+        self.config_for(Locale::It)
+    }
+    pub fn config_for(&self, locale: Locale) -> ConfigView {
+        self.0.config.view_for(locale)
     }
     pub fn set_config(&self, layer: &str, key: &str, value: Value) -> Result<ConfigView> {
+        self.set_config_for(layer, key, value, Locale::It)
+    }
+    pub fn set_config_for(&self, layer: &str, key: &str, value: Value, locale: Locale) -> Result<ConfigView> {
         if key == "workspace.root" && self.0.runtimes.sandboxed() {
             return Err(Error::Unsupported(
                 "la versione Mac App Store (sandbox) lavora nella cartella dell'app: per dare accesso ad altre cartelle del computer usa Impostazioni → Cartelle consentite".into(),
@@ -3670,7 +3713,7 @@ impl Engine {
             self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
         }
         self.audit_user("config.set", &format!("{layer}:{key}"));
-        Ok(self.config())
+        Ok(self.config_for(locale))
     }
     pub fn audit(&self) -> Vec<AuditEntry> {
         self.0.store.audit(500).unwrap_or_default()

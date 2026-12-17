@@ -909,20 +909,31 @@ async fn cloud_egress_gate_blocks_remote_runtimes_in_router_and_host_backend() {
 
     // 2. resolve_runtime blocks explicit remote profiles and auto profiles with actionable localized error.
     let err_openai = e.resolve_runtime(remote_openai.clone()).unwrap_err();
-    assert!(matches!(err_openai, Error::Denied(_)), "{err_openai}");
+    assert_eq!(err_openai.status(), 403, "{err_openai}");
+    assert_eq!(err_openai.code(), Some("cloud_egress_blocked"));
+    assert_eq!(err_openai.params().and_then(|p| p.get("runtime_id")).and_then(|v| v.as_str()), Some("remote-openai"));
     assert!(err_openai.to_string().contains("modello locale") && err_openai.to_string().contains("remote-openai"), "{err_openai}");
 
     let err_peer = e.resolve_runtime(remote_peer.clone()).unwrap_err();
-    assert!(matches!(err_peer, Error::Denied(_)), "{err_peer}");
+    assert_eq!(err_peer.status(), 403, "{err_peer}");
+    assert_eq!(err_peer.code(), Some("cloud_egress_blocked"));
     assert!(err_peer.to_string().contains("aiw-peer"), "{err_peer}");
 
     let err_auto = e.resolve_runtime(auto_remote.clone()).unwrap_err();
-    assert!(matches!(err_auto, Error::Denied(_)), "{err_auto}");
+    assert_eq!(err_auto.status(), 403, "{err_auto}");
+    assert_eq!(err_auto.code(), Some("cloud_egress_blocked"));
 
     // 3. EngineHost::backend also blocks direct calls to remote runtimes.
     let host = crate::host::EngineHost::new(e.clone(), None, None);
     let err_backend = host.backend(&remote_openai).await.err().expect("remote backend must be rejected");
-    assert!(matches!(err_backend, Error::Denied(_)), "{err_backend}");
+    assert_eq!(err_backend.status(), 403, "{err_backend}");
+    assert_eq!(err_backend.code(), Some("cloud_egress_blocked"));
+
+    // 3b. English localization when request locale is English under ui.language = "auto".
+    let err_req_en =
+        crate::with_request_locale(aiw_core::Locale::En, async { e.resolve_runtime(remote_openai.clone()).unwrap_err() }).await;
+    assert_eq!(err_req_en.code(), Some("cloud_egress_blocked"));
+    assert!(err_req_en.to_string().contains("Switch to a local model"), "{err_req_en}");
 
     // 4. English localization when ui.language = "en".
     e.0.config.set(Layer::Global, "ui.language", serde_json::json!("en")).unwrap();
@@ -1803,7 +1814,8 @@ async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
     // Remote models switched off: refused with the message that names the switch that unblocks it.
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = e.resolve_runtime(remote).unwrap_err();
-    assert!(matches!(err, Error::Denied(_)), "{err}");
+    assert_eq!(err.status(), 403, "{err}");
+    assert_eq!(err.code(), Some("cloud_egress_blocked"), "{err}");
 }
 
 #[tokio::test]

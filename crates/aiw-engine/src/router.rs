@@ -1085,15 +1085,18 @@ impl crate::Engine {
 
     /// Clear localized error returned when `privacy.allow_cloud_models` or `routing.mode = "local_only"` blocks a remote runtime.
     pub(crate) fn cloud_egress_blocked_error(&self, runtime_id: &str) -> Error {
-        if self.0.config.get_str("ui.language").as_deref() == Some("en") {
-            Error::Denied(format!(
+        let locale = crate::current_request_locale().unwrap_or_else(|| self.resolve_locale(None));
+        let msg = match locale {
+            aiw_core::Locale::En => format!(
                 "Remote cloud models are blocked (Local only is on): runtime \"{runtime_id}\" would send this conversation off your device. Switch to a local model or allow cloud models in Settings → Privacy and control."
-            ))
-        } else {
-            Error::Denied(format!(
+            ),
+            aiw_core::Locale::It => format!(
                 "I modelli remoti sono bloccati («Solo locale» attivo): il runtime «{runtime_id}» invierebbe la conversazione fuori dal dispositivo. Passa a un modello locale oppure consenti i modelli remoti in Impostazioni → Privacy e controllo."
-            ))
-        }
+            ),
+        };
+        let mut params = serde_json::Map::new();
+        params.insert("runtime_id".into(), serde_json::Value::String(runtime_id.to_string()));
+        Error::Denied(msg).with_code("cloud_egress_blocked", params)
     }
 
     /// Clear localized error returned when `routing.mode = "hybrid_ask"` blocks a remote runtime

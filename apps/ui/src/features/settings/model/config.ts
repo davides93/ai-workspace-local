@@ -9,7 +9,12 @@ export type WritableLayer = Exclude<LayerName, "defaults">;
 /** Layers you can write to, lowest priority first (a later one overrides an earlier one). */
 export const WRITABLE: WritableLayer[] = ["global", "device", "workspace"];
 
-export const LAYER_LABEL: Record<LayerName, string> = { defaults: "default", global: "globale", device: "device", workspace: "workspace" };
+export const LAYER_LABEL: Record<LayerName, string> = labelMap({
+  defaults: "settings.layer_default",
+  global: "settings.layer_global",
+  device: "settings.layer_device",
+  workspace: "settings.layer_workspace",
+});
 
 export const LAYER_HINT: Record<WritableLayer, string> = {
   get global() { return t("settings.vale_per_tutti_i_workspace"); },
