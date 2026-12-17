@@ -219,12 +219,13 @@ export class HttpTransport implements Transport {
     this.req<Feedback>("PUT", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`, note ? { rating, note } : { rating });
   deleteFeedback = (sessionId: string, messageId: string) =>
     this.req<void>("DELETE", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`);
-  startRun = (sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[]) =>
+  startRun = (sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[], kbCollections?: string[]) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
       ...(kind ? { kind } : {}),
       ...(thinking ? { thinking } : {}),
       ...(attachments?.length ? { attachments } : {}),
+      ...(kbCollections?.length ? { kb_collections: kbCollections } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);

@@ -178,7 +178,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
    * `aiw.secret_request`), answers a free-text-capable question directly or supersedes the paused run
    * (declining the prompt first — never forwarding a secret through chat history).
    */
-  const send = useCallback(async (text: string, onRejected?: () => void, files: PendingFile[] = []) => {
+  const send = useCallback(async (text: string, onRejected?: () => void, files: PendingFile[] = [], kbCollections: string[] = []) => {
     const { sessionId: sid, runId: rid, startRun: start, attach: join, openQuestion: oq, openSecret: os } = latest.current;
     if (!sid) return;
     if (rid) {
@@ -219,7 +219,13 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
       return [...base, { kind: "user", id: tempId, text, ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}) }];
     });
     start.mutate(
-      { sessionId: sid, input: text, thinking: thinking.current, ...(uploads.length > 0 ? { attachments: uploads } : {}) },
+      {
+        sessionId: sid,
+        input: text,
+        thinking: thinking.current,
+        ...(uploads.length > 0 ? { attachments: uploads } : {}),
+        ...(kbCollections.length > 0 ? { kbCollections } : {}),
+      },
       {
         onSuccess: ({ run_id }) => {
           if (superseding) {

@@ -10,8 +10,8 @@ use crate::skills::{self, Skill};
 use crate::think::{Piece, ThinkSplitter};
 use crate::thinking::{self, CallSite};
 use aiw_core::api::{
-    AgentProfile, ApprovalOutcome, ApprovalRequest, AuditEntry, ChatMessage, InferenceProfile, ModelRole, RunState, ThinkingMode, Todo,
-    ToolCall, Usage,
+    AgentProfile, ApprovalOutcome, ApprovalRequest, AuditEntry, ChatMessage, InferenceProfile, KbHit, ModelRole, RunState, ThinkingMode,
+    Todo, ToolCall, Usage,
 };
 use aiw_core::events::AgEvent;
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
@@ -66,6 +66,13 @@ pub enum RunEnd {
     Stopped,
     /// The agent handed the conversation over.
     Handoff,
+}
+
+/// Output of `kb_search`: the formatted text for the model plus structured hits for UI citations.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KbToolResult {
+    pub text: String,
+    pub hits: Vec<KbHit>,
 }
 
 /// `name` of the stored user messages that carry an instruction given while the run was going on.
@@ -136,7 +143,7 @@ pub trait RunHost: Send + Sync {
         false
     }
     /// Runs `kb_search` for the run `input`; the error is a message for the model.
-    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {
+    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<KbToolResult> {
         let _ = (input, args);
         Err(Error::Unsupported(format!("lo strumento {name} non è disponibile")))
     }
@@ -228,6 +235,8 @@ pub struct RunInput {
     pub roles: Option<RolePlan>,
     /// Hybrid cloud escalation policy and mapped cloud profiles for this run (`None` = local only).
     pub hybrid: Option<HybridConfig>,
+    /// Per-turn Knowledge Base collection IDs requested by the user (empty = no extra narrowing beyond `agent.knowledge`).
+    pub kb_collections: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -441,6 +450,9 @@ pub const ESCALATION_EVENT: &str = "aiw.escalation";
 
 /// Name of the AG-UI CUSTOM event emitted after a memory tool ran (the UI refreshes what it shows).
 pub const MEMORY_EVENT: &str = "aiw.memory";
+
+/// Name of the AG-UI CUSTOM event emitted when `kb_search` returns hits so the UI can render clickable citations.
+pub const CITATIONS_EVENT: &str = "aiw.citations";
 
 /// Name of the AG-UI CUSTOM event that carries a tool's image (screenshot) to the UI.
 pub const IMAGE_EVENT: &str = "aiw.image";
@@ -1779,9 +1791,40 @@ impl AgentRunner {
                 // Reading only, like `memory_search`: no approval prompt, every call is in the activity log.
                 let detail = || format!("kb_search: {}", args["query"].as_str().unwrap_or_default().chars().take(120).collect::<String>());
                 return match host.kb_tool(input, crate::internal::KB_SEARCH, &args).await {
-                    Ok(text) => {
+                    Ok(res) => {
                         audit("allow", detail());
-                        (ToolOutput::text(text), None)
+                        if !res.hits.is_empty() {
+                            let citations: Vec<Value> = res
+                                .hits
+                                .iter()
+                                .enumerate()
+                                .map(|(i, h)| {
+                                    json!({
+                                        "index": i + 1,
+                                        "chunk_id": h.chunk_id,
+                                        "document_id": h.document_id,
+                                        "document_name": h.document_name,
+                                        "collection_id": h.collection_id,
+                                        "collection_name": h.collection_name,
+                                        "part": h.part,
+                                        "score": h.score,
+                                        "text": h.text,
+                                    })
+                                })
+                                .collect();
+                            host.emit(
+                                &input.run_id,
+                                AgEvent::Custom {
+                                    name: CITATIONS_EVENT.into(),
+                                    value: json!({
+                                        "toolCallId": tc.id,
+                                        "query": args["query"].as_str().unwrap_or_default(),
+                                        "citations": citations,
+                                    }),
+                                },
+                            );
+                        }
+                        (ToolOutput::text(res.text), None)
                     }
                     Err(e) => {
                         audit("error", detail());

@@ -61,6 +61,7 @@ const paths = {
   pin: "M7 3h6l-1 5 2.5 2.5V12h-4v5l-.5 1-.5-1v-5h-4v-1.5L8 8z",
   archive: "M3 4h14v3H3zM4 7v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7M8 11h4",
   subbranch: "M5 3v9h10M12 9l3 3-3 3",
+  book: "M4 4.5A2.5 2.5 0 0 1 6.5 2H16v14H6.5A2.5 2.5 0 0 0 4 18V4.5zM4 15.5A2.5 2.5 0 0 1 6.5 13H16",
 } as const;
 
 export type IconName = keyof typeof paths;

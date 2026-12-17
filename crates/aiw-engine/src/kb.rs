@@ -798,6 +798,18 @@ impl Engine {
         Ok(all.into_iter().filter(|c| knowledge.contains(&c.id)).collect())
     }
 
+    /// Resolves the collections visible to an agent for a single turn: starts from the agent's
+    /// `knowledge` allow-list (`[]` = all existing collections), then intersects with
+    /// `turn_collections` when non-empty. Never widens the agent's allow-list, and an empty
+    /// intersection stays empty (never falls back to «all»).
+    pub fn kb_scope_for_turn(&self, agent_knowledge: &[String], turn_collections: &[String]) -> Result<Vec<KbCollection>> {
+        let mut visible = self.kb_scope(agent_knowledge)?;
+        if !turn_collections.is_empty() {
+            visible.retain(|c| turn_collections.iter().any(|id| id == &c.id));
+        }
+        Ok(visible)
+    }
+
     /// Hybrid search over the knowledge base (see the module documentation).
     pub async fn kb_search(&self, query: &str, collection: Option<&str>, k: usize) -> Result<KbSearchResult> {
         self.kb_search_scoped(query, collection, k, &[], Embedder::Auto).await
@@ -811,11 +823,23 @@ impl Engine {
         scope: &[String],
         embedder: Embedder,
     ) -> Result<KbSearchResult> {
+        self.kb_search_with_turn_scope(query, collection, k, scope, &[], embedder).await
+    }
+
+    pub(crate) async fn kb_search_with_turn_scope(
+        &self,
+        query: &str,
+        collection: Option<&str>,
+        k: usize,
+        agent_scope: &[String],
+        turn_scope: &[String],
+        embedder: Embedder,
+    ) -> Result<KbSearchResult> {
         if query.trim().is_empty() {
             return Err(Error::Invalid("Scrivi cosa cercare.".into()));
         }
         let k = k.clamp(1, MAX_RESULTS);
-        let mut visible = self.kb_scope(scope)?;
+        let mut visible = self.kb_scope_for_turn(agent_scope, turn_scope)?;
         if let Some(wanted) = collection.map(str::trim).filter(|c| !c.is_empty()) {
             let col = self.kb_collection(wanted)?;
             if !visible.iter().any(|c| c.id == col.id) {
@@ -888,41 +912,79 @@ impl Engine {
     /// Are the document tools offered to an agent that can see these collections (an empty list is
     /// all of them)? Only when at least one collection exists.
     pub fn kb_available(&self, knowledge: &[String]) -> bool {
-        self.kb_scope(knowledge).map(|c| !c.is_empty()).unwrap_or(false)
+        self.kb_available_for_turn(knowledge, &[])
     }
 
-    /// Runs `kb_search` for a run. Errors are messages for the model.
+    /// Like [`Engine::kb_available`], intersected with the per-turn collection scope when non-empty.
+    pub fn kb_available_for_turn(&self, knowledge: &[String], turn_collections: &[String]) -> bool {
+        self.kb_scope_for_turn(knowledge, turn_collections).map(|c| !c.is_empty()).unwrap_or(false)
+    }
+
+    /// Runs `kb_search` for a run, returning the formatted model text. Errors are messages for the model.
     pub async fn kb_tool(&self, knowledge: &[String], name: &str, args: &Value) -> Result<String> {
+        self.kb_tool_scoped(knowledge, &[], name, args).await.map(|r| r.text)
+    }
+
+    /// Runs `kb_search` for a run with optional per-turn collection narrowing, returning both the
+    /// formatted model text and the structured [`KbHit`] records for UI citations.
+    pub async fn kb_tool_scoped(
+        &self,
+        knowledge: &[String],
+        turn_collections: &[String],
+        name: &str,
+        args: &Value,
+    ) -> Result<aiw_agent::KbToolResult> {
         if name != TOOL_SEARCH {
             return Err(Error::Invalid(format!("strumento sconosciuto: {name}")));
         }
-        self.kb_tool_with(knowledge, args, Embedder::Auto).await
+        self.kb_tool_with(knowledge, turn_collections, args, Embedder::Auto).await
     }
 
-    pub(crate) async fn kb_tool_with(&self, knowledge: &[String], args: &Value, embedder: Embedder) -> Result<String> {
+    pub(crate) async fn kb_tool_with(
+        &self,
+        knowledge: &[String],
+        turn_collections: &[String],
+        args: &Value,
+        embedder: Embedder,
+    ) -> Result<aiw_agent::KbToolResult> {
         let query = args.get("query").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
         let query = query.ok_or_else(|| Error::Invalid("`query` mancante".into()))?;
         let collection = args.get("collection").and_then(|v| v.as_str());
         let k = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(5).clamp(1, MAX_RESULTS as u64) as usize;
-        let visible = self.kb_scope(knowledge)?;
+        let visible = self.kb_scope_for_turn(knowledge, turn_collections)?;
         if visible.iter().all(|c| c.chunks == 0) {
-            return Ok("La base di conoscenza è vuota: l'utente non ha ancora aggiunto documenti (può farlo dalla pagina Documenti). Rispondi senza questi documenti.".into());
+            return Ok(aiw_agent::KbToolResult {
+                text: "La base di conoscenza è vuota: l'utente non ha ancora aggiunto documenti (può farlo dalla pagina Documenti). Rispondi senza questi documenti.".into(),
+                hits: vec![],
+            });
         }
-        let found = self.kb_search_scoped(query, collection, k, knowledge, embedder).await?;
-        Ok(render_tool_hits(query, &found.hits, found.semantic))
+        let found = self.kb_search_with_turn_scope(query, collection, k, knowledge, turn_collections, embedder).await?;
+        let text = render_tool_hits(query, &found.hits, found.semantic);
+        Ok(aiw_agent::KbToolResult { text, hits: found.hits })
     }
 
     /// The line of the system prompt that tells an agent which collections exist; `None` when it
     /// cannot use `kb_search` or there is nothing to search.
+    #[cfg(test)]
     pub(crate) fn kb_prompt(&self, agent: &AgentProfile) -> Option<String> {
+        self.kb_prompt_for_turn(agent, &[])
+    }
+
+    pub(crate) fn kb_prompt_for_turn(&self, agent: &AgentProfile, turn_collections: &[String]) -> Option<String> {
         if !agent.tools.iter().any(|t| t == "*" || t == TOOL_SEARCH) {
             return None;
         }
-        let cols = self.kb_scope(&agent.knowledge).ok()?;
+        let cols = self.kb_scope_for_turn(&agent.knowledge, turn_collections).ok()?;
         if cols.is_empty() {
             return None;
         }
         let names: Vec<String> = cols.iter().map(|c| format!("«{}»", c.name.replace(['<', '>'], ""))).collect();
+        if !turn_collections.is_empty() {
+            return Some(format!(
+                "# Documenti a disposizione\nPer questo turno l'utente ha ristretto la ricerca alle raccolte: {}. Con lo strumento `{TOOL_SEARCH}` trovi passaggi in queste raccolte: cercali quando la domanda può riguardarli e cita le fonti usando i numeri tra parentesi quadre (es. [1], [2]).",
+                names.join(", ")
+            ));
+        }
         Some(format!(
             "# Documenti a disposizione\nL'utente ha raccolte di documenti: {}. Con lo strumento `{TOOL_SEARCH}` trovi passaggi in questi documenti: cercali quando la domanda può riguardarli e cita il documento da cui prendi le informazioni.",
             names.join(", ")

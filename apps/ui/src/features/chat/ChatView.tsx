@@ -17,6 +17,7 @@ import type { Session } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
+import { useKbCollections } from "../documents/api";
 import { memoryFitNotice } from "./model/memoryFit";
 import { useModels, useRecommend } from "../models/api";
 import { profileRoleLabel } from "../../shared/lib/modelRole";
@@ -43,6 +44,7 @@ import { toUploads } from "./model/pending";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
+import { CitationDrawer } from "./components/CitationDrawer";
 import { Composer } from "./components/Composer";
 import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
@@ -62,6 +64,7 @@ import { forgetThinkingChoice } from "./model/thinkingChoice";
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
+import type { KbCitation } from "./model/items";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { useThinking } from "./useThinking";
@@ -255,6 +258,28 @@ export function ChatView() {
   const { clear: clearAttachments } = attachments;
   useEffect(() => clearAttachments(), [openId, clearAttachments]);
 
+  // Knowledge Base collections available for per-turn scoping (intersected with the active agent's allow-list).
+  const kbCollectionsQuery = useKbCollections();
+  const availableKbCollections = useMemo(() => {
+    const all = kbCollectionsQuery.data ?? [];
+    const allowed = agent?.knowledge;
+    if (!allowed || allowed.length === 0) return all;
+    return all.filter((c) => allowed.includes(c.id));
+  }, [kbCollectionsQuery.data, agent?.knowledge]);
+  const [selectedKbIds, setSelectedKbIds] = useState<string[]>([]);
+  const [activeCitation, setActiveCitation] = useState<KbCitation | null>(null);
+  useEffect(() => {
+    setSelectedKbIds([]);
+    setActiveCitation(null);
+  }, [openId]);
+  useEffect(() => {
+    setSelectedKbIds((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = prev.filter((id) => availableKbCollections.some((c) => c.id === id));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [availableKbCollections]);
+
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
   useEffect(() => (simple ? onOpenProactiveDrawer(() => setShowProactive(true)) : undefined), [simple]);
@@ -281,23 +306,28 @@ export function ChatView() {
   const send = () => {
     const text = input.trim();
     const files = attachments.files;
+    const kbIds = selectedKbIds;
     if (!text && files.length === 0) return;
     if (!openId) {
       if (!defaultAgent || lazySending) return;
       setLazySending(true);
       setInput("");
       attachments.clear();
+      setSelectedKbIds([]);
       void (async () => {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
           const s = await api.createSession({ agent_id: defaultAgent, isolation: "none" });
-          await api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined);
+          await (kbIds.length > 0
+            ? api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined, kbIds)
+            : api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined));
           qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
           void qc.invalidateQueries({ queryKey: qk.sessions.all() });
           navigate(chatPath(s.id));
         } catch (e) {
           setInput(text);
           attachments.restore(files);
+          setSelectedKbIds(kbIds);
           toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
         } finally {
           setLazySending(false);
@@ -308,26 +338,32 @@ export function ChatView() {
     if (lazySending || (conv.running && !conv.hasOpenPrompt)) return;
     setInput("");
     attachments.clear();
+    setSelectedKbIds([]);
     log.current?.scrollToBottom();
-    // A message that could not start gives its text and its files back.
+    // A message that could not start gives its text, files, and selected collections back.
     void conv.send(text, () => {
       setInput(text);
       attachments.restore(files);
-    }, files);
+      setSelectedKbIds(kbIds);
+    }, files, kbIds);
   };
 
   const sendInNewBranch = () => {
     const text = input.trim();
     const files = attachments.files;
+    const kbIds = selectedKbIds;
     if ((!text && files.length === 0) || !openId || lazySending) return;
     setLazySending(true);
     setInput("");
     attachments.clear();
+    setSelectedKbIds([]);
     void (async () => {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await api.branchSession(openId, { title: text.slice(0, 60) || undefined });
-        await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined);
+        await (kbIds.length > 0
+          ? api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined, kbIds)
+          : api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined));
         qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
         setSearchQuery("");
@@ -336,6 +372,7 @@ export function ChatView() {
       } catch (e) {
         setInput(text);
         attachments.restore(files);
+        setSelectedKbIds(kbIds);
         toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
       } finally {
         setLazySending(false);
@@ -474,6 +511,7 @@ export function ChatView() {
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
             onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
+            onSelectCitation={setActiveCitation}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
             empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
           />
@@ -529,6 +567,7 @@ export function ChatView() {
         )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
+          kb={{ collections: availableKbCollections, selected: selectedKbIds, onChange: setSelectedKbIds }}
           value={input} onChange={setInput} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop}
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
@@ -584,6 +623,7 @@ export function ChatView() {
         </Drawer>
       )}
       {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
+      {activeCitation && <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />}
     </div>
     </BrowserUiContext.Provider>
     </ChatActionsContext.Provider>
