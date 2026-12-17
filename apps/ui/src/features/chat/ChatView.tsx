@@ -496,17 +496,15 @@ export function ChatView() {
         {simple && !noSessions && <DownloadsStrip />}
         {simple && !noSessions && <DraftsStrip />}
         {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
-        {/* Simple interface only. The protected field is a tool (`aiw_secret_request`): the button that asks for it is shown only when the
-            agent of this session has it (an old session of the Coder or the Operatore has not, and the button would ask for something
-            it cannot do); the warning is shown anyway. */}
-        {simple && (
-          <SecretWarning
-            text={input}
-            remote={routing === "cloud"}
-            maskingActive={cloudMasked}
-            onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
-          />
-        )}
+        {/* Shown in both Simple and Developer modes. The protected field is a tool (`aiw_secret_request`): the button that asks for it
+            is shown only when the agent of this session has it (an old session of the Coder or the Operatore has not, and the button
+            would ask for something it cannot do); the warning is shown anyway. */}
+        <SecretWarning
+          text={input}
+          remote={routing === "cloud"}
+          maskingActive={cloudMasked}
+          onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
+        />
         {openId && active?.topic_suggestion && (
           <div className="ws-topic-bar" role="status">
             <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />

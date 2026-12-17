@@ -112,6 +112,8 @@ describe("ApprovalCard", () => {
           runtime_name: "OpenAI Remote",
           model: "gpt-4o",
           reason: "Nessun modello locale supporta le immagini",
+          privacy_mode: "mask",
+          image_policy: "ask",
         },
         reason: "Invio al cloud",
       }),
@@ -121,6 +123,11 @@ describe("ApprovalCard", () => {
     expect(within(card).getByText("gpt-4o")).toBeInTheDocument();
     expect(within(card).getByText("OpenAI Remote")).toBeInTheDocument();
     expect(within(card).getByText("Nessun modello locale supporta le immagini")).toBeInTheDocument();
+    expect(within(card).getByText("Mascheramento")).toBeInTheDocument();
+    expect(within(card).getByText("Attivo — segreti e dati personali mascherati prima dell'invio")).toBeInTheDocument();
+    expect(within(card).getByText("Immagini")).toBeInTheDocument();
+    expect(within(card).getByText("Chiedi prima di inviare immagini")).toBeInTheDocument();
+    expect(within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo.")).toBeInTheDocument();
     expect(within(card).queryByText("cloud_escalation")).toBeNull();
     // Raw JSON details stay collapsed by default.
     const details = card.querySelector("details")!;
@@ -129,5 +136,25 @@ describe("ApprovalCard", () => {
     await user.click(within(card).getByRole("button", { name: "Consenti per questa chat" }));
     await user.click(within(card).getByRole("button", { name: "Resta in locale" }));
     expect(onRespond.mock.calls).toEqual([["allow"], ["allow", true], ["deny"]]);
+  });
+
+  it("hides policy rows in CloudEscalationCard when privacy_mode or image_policy are absent or unrecognized", () => {
+    show({
+      request: request({
+        tool: "cloud_escalation",
+        args: {
+          runtime: "remote-openai",
+          runtime_name: "OpenAI Remote",
+          model: "gpt-4o",
+          reason: "Contesto lungo",
+          privacy_mode: "unknown_mode",
+        },
+        reason: "Invio al cloud",
+      }),
+    });
+    const card = screen.getByTestId("cloud-escalation-card");
+    expect(within(card).queryByText("Mascheramento")).toBeNull();
+    expect(within(card).queryByText("Immagini")).toBeNull();
+    expect(within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo.")).toBeInTheDocument();
   });
 });

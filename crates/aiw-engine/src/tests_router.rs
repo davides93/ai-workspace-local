@@ -1260,6 +1260,8 @@ async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalatio
     .await
     .expect("approval request for cloud escalation");
     assert_eq!(req1.tool, "cloud_escalation");
+    assert_eq!(req1.args["privacy_mode"], "mask");
+    assert_eq!(req1.args["image_policy"], "ask");
     assert!(seen.lock().unwrap().is_empty(), "remote backend must not be called before confirmation");
     e.respond_approval(&req1.id, false, false).unwrap();
     wait_finished(&e, &run1).await;
@@ -1280,11 +1282,55 @@ async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalatio
     .expect("approval request for cloud escalation");
     assert_eq!(req2.tool, "cloud_escalation");
     assert_eq!(req2.args["model"], "gpt-4o-vision");
+    assert_eq!(req2.args["privacy_mode"], "mask");
+    assert_eq!(req2.args["image_policy"], "ask");
     e.respond_approval(&req2.id, true, false).unwrap();
     wait_finished(&e, &run2).await;
     assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision"]);
     let answer = e.messages(&s2.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
     assert!(answer.contains("confermato cloud"), "{answer}");
+
+    // Case 3: workspace defaults and per-runtime overrides are reflected in cloud_escalation args.
+    e.set_config("global", "privacy.cloud_masking_mode", json!("strict")).unwrap();
+    e.set_config("global", "privacy.cloud_image_policy", json!("strip")).unwrap();
+    let s3 = e.create_session("vision-ask", None).unwrap();
+    let run3 = e.start_run(&s3.id, "guarda questa foto".into()).await.unwrap();
+    let req3 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run3) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("approval request for cloud escalation with workspace defaults");
+    assert_eq!(req3.tool, "cloud_escalation");
+    assert_eq!(req3.args["privacy_mode"], "strict");
+    assert_eq!(req3.args["image_policy"], "block");
+    e.respond_approval(&req3.id, false, false).unwrap();
+    wait_finished(&e, &run3).await;
+
+    // Per-runtime override takes precedence over workspace defaults.
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"privacy_mode": "mask", "image_policy": "strip"})).unwrap())
+        .unwrap();
+    let s4 = e.create_session("vision-ask", None).unwrap();
+    let run4 = e.start_run(&s4.id, "guarda questa foto".into()).await.unwrap();
+    let req4 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run4) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("approval request for cloud escalation with per-runtime override");
+    assert_eq!(req4.tool, "cloud_escalation");
+    assert_eq!(req4.args["privacy_mode"], "mask");
+    assert_eq!(req4.args["image_policy"], "strip");
+    e.respond_approval(&req4.id, false, false).unwrap();
+    wait_finished(&e, &run4).await;
 }
 
 // ----------------------------------------------------------------------------- explicit cloud fallback profile
