@@ -1166,9 +1166,13 @@ impl Engine {
 
     /// The model adviser's answer for this device, from the models found on disk right now.
     pub fn recommend(&self) -> aiw_core::api::Recommendations {
-        let local = self.models();
-        let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
-        adviser::advise(&self.device(), &local, &self.catalog(), &avail)
+        let device = self.device();
+        let infos = self.0.runtimes.list();
+        let entries = self.catalog_entries();
+        let (local, index) = self.rescan_models_with_index(&device, &infos, &entries);
+        let catalog = self.catalog_from(&device, &infos, &index, &local, entries);
+        let avail = defaults::Availability::from_runtimes(&infos);
+        adviser::advise(&device, &local, &catalog, &avail)
     }
     /// The adviser's answer from the models already known (no disk scan), as used at the start
     /// of every run.

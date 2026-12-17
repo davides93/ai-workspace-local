@@ -697,15 +697,21 @@ async fn preview_system_model(State(s): State<AppState>, Json(input): Json<Previ
 }
 
 async fn models(State(s): State<AppState>) -> ApiResult<Vec<LocalModel>> {
-    ok(s.engine.models())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.models()).await.map_err(Error::other)?;
+    ok(out)
 }
 async fn catalog(State(s): State<AppState>) -> ApiResult<Vec<CatalogModel>> {
-    ok(s.engine.catalog())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.catalog()).await.map_err(Error::other)?;
+    ok(out)
 }
 /// The model adviser: per task (chat, agent, reasoning, vision, embeddings) the best installed
 /// model for this device and the best one to download.
 async fn recommend(State(s): State<AppState>) -> ApiResult<Recommendations> {
-    ok(s.engine.recommend())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.recommend()).await.map_err(Error::other)?;
+    ok(out)
 }
 
 #[derive(Deserialize)]
@@ -786,7 +792,9 @@ async fn pull(State(s): State<AppState>, Json(v): Json<Value>) -> ApiResult<Down
     ok(s.engine.pull_model(req).await?)
 }
 async fn downloads(State(s): State<AppState>) -> ApiResult<Vec<DownloadProgress>> {
-    ok(s.engine.downloads())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.downloads()).await.map_err(Error::other)?;
+    ok(out)
 }
 async fn cancel_download(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<DownloadProgress> {
     ok(s.engine.cancel_download(&id)?)
@@ -796,7 +804,8 @@ async fn clear_download(State(s): State<AppState>, Path(id): Path<String>) -> Re
     Ok(StatusCode::NO_CONTENT)
 }
 async fn delete_model(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    s.engine.delete_model(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.delete_model(&id)).await.map_err(Error::other)??;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn profiles(State(s): State<AppState>) -> ApiResult<Vec<InferenceProfile>> {

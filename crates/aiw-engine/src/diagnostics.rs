@@ -111,81 +111,86 @@ impl Engine {
 
     /// The diagnostics document. See the module documentation for what is in it and what never is.
     pub async fn diagnostics(&self) -> Result<Value> {
-        let sys = self.system(false);
-        let d = &sys.device;
-        let device = json!({
-            "os": d.os, "os_version": d.os_version, "arch": d.arch, "form_factor": d.form_factor, "tier": d.tier,
-            "cpu": d.cpu, "memory_mb": d.memory_mb, "available_memory_mb": d.available_memory_mb, "accelerators": d.accelerators,
-        });
-        let runtimes: Vec<Value> = self
-            .runtimes()
-            .into_iter()
-            .map(|r| {
-                json!({
-                    "id": r.id, "kind": r.kind, "status": r.status, "detail": r.status_detail,
-                    "loaded_models": r.loaded_models.len(), "accelerators": r.accelerators,
-                })
-            })
-            .collect();
-        let view = self.config();
-        // Settings that name the person's accounts say how many there are, not which.
-        let mut effective = view.effective.clone();
-        if let Some(v) = effective.get_mut("connectors.mail.imap") {
-            *v = json!({ "accounts": v.as_array().map_or(0, |a| a.len()) });
-        }
-        let tables: serde_json::Map<String, Value> = self.0.store.table_counts()?.into_iter().map(|(n, c)| (n, json!(c))).collect();
-        let tls = self.tls_status();
-        let secrets_at_rest = serde_json::to_value(self.secrets_at_rest())?;
-        let update = self.update_status();
         let doctor = self.train_doctor().await;
-        let local_models = self.models().len();
-        let logs = log_tail(&self.0.dirs.logs(), LOG_LINES);
-
-        let mut doc = json!({
-            "format": DIAGNOSTICS_FORMAT,
-            "generated_at": now_rfc3339(),
-            "contents": "Nessun contenuto di chat, documenti, memorie o posta. Segreti mascherati, percorsi della cartella personale come ~.",
-            "app": { "version": sys.version, "mode": sys.mode, "uptime_s": sys.uptime_s },
-            "system": { "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "device": device },
-            "runtimes": runtimes,
-            "local_models": local_models,
-            "settings": {
-                "effective": effective,
-                "ignored_workspace_keys": view.ignored_workspace_keys,
-                "layers": view.layers.iter().map(|l| json!({"name": l.name, "keys": l.values.keys().collect::<Vec<_>>()})).collect::<Vec<_>>(),
-            },
-            "database": {
-                "schema_version": self.0.store.schema_version()?,
-                "expected_schema_version": crate::store::SCHEMA_VERSION,
-                "table_counts": tables,
-            },
-            "health": {
-                "shell_sandbox": sys.shell_sandbox,
-                "mcp_sandbox": sys.mcp_sandbox,
-                "sandboxed": sys.sandboxed,
-                // Whether the secrets are encrypted on disk, with the counts: never a value.
-                "secrets_at_rest": secrets_at_rest,
-                "tls": { "mode": tls.mode, "active": tls.active, "lan": tls.lan, "port": tls.port, "expires_at": tls.expires_at, "error": tls.error, "names": tls.names.len() },
-                "update": { "current": update.current, "channel": update.channel, "configured": update.configured, "state": update.state, "checked_at": update.checked_at, "error": update.error },
-                "training": { "can_train": doctor.can_train, "advice": doctor.advice },
-            },
-            "logs": logs.map(|(file, lines)| json!({
-                "file": file,
-                "lines": lines,
-            })).unwrap_or(Value::Null),
-        });
-
-        // The safety net over the whole document.
-        let redactor = self.redactor();
-        let home = dirs::home_dir().map(|h| h.display().to_string()).filter(|h| h.len() > 3);
-        walk_strings(&mut doc, &|s| {
-            let mut out = redactor.apply(s).replace(REDACTED, SECRET_MASK);
-            if let Some(h) = &home {
-                out = out.replace(h.as_str(), "~");
+        let engine = self.clone();
+        tokio::task::spawn_blocking(move || -> Result<Value> {
+            let sys = engine.system(false);
+            let d = &sys.device;
+            let device = json!({
+                "os": d.os, "os_version": d.os_version, "arch": d.arch, "form_factor": d.form_factor, "tier": d.tier,
+                "cpu": d.cpu, "memory_mb": d.memory_mb, "available_memory_mb": d.available_memory_mb, "accelerators": d.accelerators,
+            });
+            let runtimes: Vec<Value> = engine
+                .runtimes()
+                .into_iter()
+                .map(|r| {
+                    json!({
+                        "id": r.id, "kind": r.kind, "status": r.status, "detail": r.status_detail,
+                        "loaded_models": r.loaded_models.len(), "accelerators": r.accelerators,
+                    })
+                })
+                .collect();
+            let view = engine.config();
+            // Settings that name the person's accounts say how many there are, not which.
+            let mut effective = view.effective.clone();
+            if let Some(v) = effective.get_mut("connectors.mail.imap") {
+                *v = json!({ "accounts": v.as_array().map_or(0, |a| a.len()) });
             }
-            out
-        });
-        Ok(doc)
+            let tables: serde_json::Map<String, Value> = engine.0.store.table_counts()?.into_iter().map(|(n, c)| (n, json!(c))).collect();
+            let tls = engine.tls_status();
+            let secrets_at_rest = serde_json::to_value(engine.secrets_at_rest())?;
+            let update = engine.update_status();
+            let local_models = engine.models().len();
+            let logs = log_tail(&engine.0.dirs.logs(), LOG_LINES);
+
+            let mut doc = json!({
+                "format": DIAGNOSTICS_FORMAT,
+                "generated_at": now_rfc3339(),
+                "contents": "Nessun contenuto di chat, documenti, memorie o posta. Segreti mascherati, percorsi della cartella personale come ~.",
+                "app": { "version": sys.version, "mode": sys.mode, "uptime_s": sys.uptime_s },
+                "system": { "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "device": device },
+                "runtimes": runtimes,
+                "local_models": local_models,
+                "settings": {
+                    "effective": effective,
+                    "ignored_workspace_keys": view.ignored_workspace_keys,
+                    "layers": view.layers.iter().map(|l| json!({"name": l.name, "keys": l.values.keys().collect::<Vec<_>>()})).collect::<Vec<_>>(),
+                },
+                "database": {
+                    "schema_version": engine.0.store.schema_version()?,
+                    "expected_schema_version": crate::store::SCHEMA_VERSION,
+                    "table_counts": tables,
+                },
+                "health": {
+                    "shell_sandbox": sys.shell_sandbox,
+                    "mcp_sandbox": sys.mcp_sandbox,
+                    "sandboxed": sys.sandboxed,
+                    // Whether the secrets are encrypted on disk, with the counts: never a value.
+                    "secrets_at_rest": secrets_at_rest,
+                    "tls": { "mode": tls.mode, "active": tls.active, "lan": tls.lan, "port": tls.port, "expires_at": tls.expires_at, "error": tls.error, "names": tls.names.len() },
+                    "update": { "current": update.current, "channel": update.channel, "configured": update.configured, "state": update.state, "checked_at": update.checked_at, "error": update.error },
+                    "training": { "can_train": doctor.can_train, "advice": doctor.advice },
+                },
+                "logs": logs.map(|(file, lines)| json!({
+                    "file": file,
+                    "lines": lines,
+                })).unwrap_or(Value::Null),
+            });
+
+            // The safety net over the whole document.
+            let redactor = engine.redactor();
+            let home = dirs::home_dir().map(|h| h.display().to_string()).filter(|h| h.len() > 3);
+            walk_strings(&mut doc, &|s| {
+                let mut out = redactor.apply(s).replace(REDACTED, SECRET_MASK);
+                if let Some(h) = &home {
+                    out = out.replace(h.as_str(), "~");
+                }
+                out
+            });
+            Ok(doc)
+        })
+        .await
+        .map_err(aiw_core::Error::other)?
     }
 }
 
