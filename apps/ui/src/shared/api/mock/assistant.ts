@@ -82,15 +82,23 @@ export class AskStore {
   private questions = new Map<string, { q: Question } & Waiting<QuestionResult>>();
   private secrets = new Map<string, { req: SecretRequest } & Waiting<SecretOutcome>>();
 
+  constructor(private readonly onChange?: (topic: "questions" | "secret_requests") => void) {}
+
   openQuestions(): Question[] { return [...this.questions.values()].map((w) => structuredClone(w.q)); }
   openSecrets(): SecretRequest[] { return [...this.secrets.values()].map((w) => structuredClone(w.req)); }
 
   /** Registers the question and waits until it is answered, declined or its run is cancelled. */
   waitQuestion(q: Question): Promise<QuestionResult> {
-    return new Promise((resolve) => this.questions.set(q.id, { q, runId: q.run_id, resolve }));
+    return new Promise((resolve) => {
+      this.questions.set(q.id, { q, runId: q.run_id, resolve });
+      this.onChange?.("questions");
+    });
   }
   waitSecret(req: SecretRequest): Promise<SecretOutcome> {
-    return new Promise((resolve) => this.secrets.set(req.id, { req, runId: req.run_id, resolve }));
+    return new Promise((resolve) => {
+      this.secrets.set(req.id, { req, runId: req.run_id, resolve });
+      this.onChange?.("secret_requests");
+    });
   }
 
   answerQuestion(id: string, reply: QuestionReply): void {
@@ -99,6 +107,7 @@ export class AskStore {
     const result: QuestionResult = reply.action === "decline" ? { outcome: "declined", answer: null } : { outcome: "answered", answer: checkAnswer(w.q, reply) };
     this.questions.delete(id);
     w.resolve(result);
+    this.onChange?.("questions");
   }
 
   /**
@@ -111,27 +120,35 @@ export class AskStore {
     if (reply.action === "decline") {
       this.secrets.delete(id);
       w.resolve("declined");
+      this.onChange?.("secret_requests");
       return { stored: false };
     }
     if (typeof reply.value !== "string" || reply.value === "") throw bad("manca il valore");
     provide(w.req.target, reply.value);
     this.secrets.delete(id);
     w.resolve("stored");
+    this.onChange?.("secret_requests");
     return { stored: true };
   }
 
   /** The run was cancelled or killed: nobody waits for an answer any more. */
   cancelRun(runId?: string): void {
+    let questionsChanged = false;
     for (const [id, w] of this.questions) {
       if (runId !== undefined && w.runId !== runId) continue;
       this.questions.delete(id);
       w.resolve({ outcome: "cancelled", answer: null });
+      questionsChanged = true;
     }
+    let secretsChanged = false;
     for (const [id, w] of this.secrets) {
       if (runId !== undefined && w.runId !== runId) continue;
       this.secrets.delete(id);
       w.resolve("cancelled");
+      secretsChanged = true;
     }
+    if (questionsChanged) this.onChange?.("questions");
+    if (secretsChanged) this.onChange?.("secret_requests");
   }
 }
 
