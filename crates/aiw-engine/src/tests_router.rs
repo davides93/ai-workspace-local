@@ -887,9 +887,9 @@ async fn cloud_egress_gate_blocks_remote_runtimes_in_router_and_host_backend() {
     // Default routing is local_only, even when privacy still allows cloud models: no remote path.
     assert!(e.allow_cloud_models());
     assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
-    assert!(matches!(e.resolve_runtime(remote_openai.clone()), Err(Error::Denied(_))));
-    assert!(matches!(e.resolve_runtime(remote_peer.clone()), Err(Error::Denied(_))));
-    assert!(matches!(e.resolve_runtime(auto_remote.clone()), Err(Error::Denied(_))));
+    assert!(e.resolve_runtime(remote_openai.clone()).as_ref().err().is_some_and(is_denied));
+    assert!(e.resolve_runtime(remote_peer.clone()).as_ref().err().is_some_and(is_denied));
+    assert!(e.resolve_runtime(auto_remote.clone()).as_ref().err().is_some_and(is_denied));
     assert!(e.route("gpt-4.1-mini", Some(8192), true).candidates.iter().all(|c| c.runtime_id != "remote-openai"));
 
     // hybrid_auto is the explicit choice that may use a remote profile.
@@ -1801,7 +1801,7 @@ async fn explicit_remote_profile_follows_local_only_and_hybrid_ask() {
     };
     // Default `local_only`: explicit remote profiles are rejected with Error::Denied.
     let err_local = e.resolve_runtime(remote.clone()).unwrap_err();
-    assert!(matches!(err_local, Error::Denied(_)), "{err_local}");
+    assert!(is_denied(&err_local), "{err_local}");
     // `hybrid_ask`: the same profile gets a one-step remote plan, so the run asks before sending.
     e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
     let (_, plan) = e.resolve_runtime(remote.clone()).unwrap();
@@ -1879,7 +1879,7 @@ async fn gateway_backend_and_models_enforce_routing_mode_and_hide_secrets() {
 
         for target in ["remote-openai/x", "aiw-peer/x", "cloud-openai", "cloud-peer", "unknown-falls-back-to-default"] {
             let err = e.gateway_backend(target).await.err().unwrap_or_else(|| panic!("{target} must be denied under {mode}"));
-            assert!(matches!(err, Error::Denied(_)), "{target} under {mode}: {err}");
+            assert!(is_denied(&err), "{target} under {mode}: {err}");
             let msg = err.to_string();
             assert!(!msg.contains(sentinel_key), "error leaked api_key: {msg}");
             assert!(!msg.contains(sentinel_url), "error leaked base_url: {msg}");
@@ -1939,24 +1939,24 @@ async fn workspace_tightened_local_only_blocks_remote_profiles_auto_and_host() {
     assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::LocalOnly);
 
     // Direct remote profile and custom auto with allow_remote=true are blocked.
-    assert!(matches!(e.resolve_runtime(remote_openai.clone()), Err(Error::Denied(_))));
-    assert!(matches!(e.resolve_runtime(auto_remote.clone()), Err(Error::Denied(_))));
+    assert!(e.resolve_runtime(remote_openai.clone()).as_ref().err().is_some_and(is_denied));
+    assert!(e.resolve_runtime(auto_remote.clone()).as_ref().err().is_some_and(is_denied));
 
     // EngineHost::backend and WorkflowHost::complete also fail closed under local_only.
     let host = crate::host::EngineHost::new(e.clone(), None, None);
     let err_backend = host.backend(&remote_openai).await.err().expect("Host::backend must deny remote under local_only");
-    assert!(matches!(err_backend, Error::Denied(_)), "{err_backend}");
+    assert!(is_denied(&err_backend), "{err_backend}");
     let err_complete = host.complete("run-1", "cloud-openai", "ping").await.unwrap_err();
-    assert!(matches!(err_complete, Error::Denied(_)), "{err_complete}");
+    assert!(is_denied(&err_complete), "{err_complete}");
 
     // Under workspace-tightened hybrid_ask, direct non-interactive host calls also fail closed.
     std::fs::write(ws.path().join(".aiw/config.json"), r#"{"routing.mode":"hybrid_ask"}"#).unwrap();
     e.0.config.set_workspace_root(Some(ws.path()));
     assert_eq!(e.routing_mode(), aiw_core::config::RoutingMode::HybridAsk);
     let err_backend_ask = host.backend(&remote_openai).await.err().expect("direct Host::backend must deny remote under hybrid_ask");
-    assert!(matches!(err_backend_ask, Error::Denied(_)), "{err_backend_ask}");
+    assert!(is_denied(&err_backend_ask), "{err_backend_ask}");
     let err_complete_ask = host.complete("run-2", "cloud-openai", "ping").await.unwrap_err();
-    assert!(matches!(err_complete_ask, Error::Denied(_)), "{err_complete_ask}");
+    assert!(is_denied(&err_complete_ask), "{err_complete_ask}");
 
     // Removing the workspace tightening restores hybrid_auto and allows Host::complete.
     std::fs::write(ws.path().join(".aiw/config.json"), "{}").unwrap();
@@ -2394,4 +2394,13 @@ async fn cloud_image_consent_cache_respects_deny_approvals_timeout_runtime_and_b
     assert_eq!(bounded.len(), crate::MAX_SESSION_IMAGE_CONSENT);
     assert!(bounded.get("remote-openai", "fp_0").is_none(), "oldest entry should be evicted");
     assert_eq!(bounded.get("remote-openai", &format!("fp_{}", crate::MAX_SESSION_IMAGE_CONSENT + 9)), Some(true));
+}
+
+/// An error is a denial, also when it carries a machine code (`Error::Coded` around `Error::Denied`).
+fn is_denied(e: &Error) -> bool {
+    match e {
+        Error::Denied(_) => true,
+        Error::Coded { inner, .. } => is_denied(inner),
+        _ => false,
+    }
 }
