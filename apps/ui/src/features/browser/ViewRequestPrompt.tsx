@@ -1,9 +1,9 @@
 import { useSystem } from "../../shared/query/system";
 import { Button, Sheet } from "../../shared/ui";
 import "./browser.css";
-import { minutesLeft, useViewDecision, useViewRequests } from "./view";
 
 import { t } from "../../shared/i18n";
+import { minutesLeft, useViewDecision, useViewRequests } from "./view";
 /**
  * On the computer: a paired phone asks to look at the browser of the agent. Nothing is shown to it until the person says yes here;
  * the yes is for ten minutes, for that phone, and shows images only. While a phone looks, a bar says so with «Basta».
@@ -24,8 +24,16 @@ export function ViewRequestPrompt() {
           onClose={() => decide.mutate({ id: first.id, approve: false })}
           footer={
             <>
-              <Button variant="primary" disabled={decide.isPending} onClick={() => decide.mutate({ id: first.id, approve: true })}>{t("browser.ask_allow")}</Button>
-              <Button disabled={decide.isPending} onClick={() => decide.mutate({ id: first.id, approve: false })}>{t("browser.ask_deny")}</Button>
+              <Button
+                variant="primary"
+                disabled={decide.isPending}
+                onClick={() => decide.mutate({ id: first.id, approve: true })}
+              >
+                {t("browser.ask_allow")}
+              </Button>
+              <Button disabled={decide.isPending} onClick={() => decide.mutate({ id: first.id, approve: false })}>
+                {t("browser.ask_deny")}
+              </Button>
             </>
           }
         >
@@ -38,7 +46,9 @@ export function ViewRequestPrompt() {
       {viewers.length > 0 && (
         <div className="view-bar" role="status">
           <span>{t("browser.viewing_now", { devices: viewers.join(", ") })}</span>
-          <Button size="sm" variant="danger" disabled={revoke.isPending} onClick={() => revoke.mutate()}>{t("browser.viewing_stop")}</Button>
+          <Button size="sm" variant="danger" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
+            {t("browser.viewing_stop")}
+          </Button>
         </div>
       )}
     </>

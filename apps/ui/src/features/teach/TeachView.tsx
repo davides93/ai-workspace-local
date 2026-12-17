@@ -25,9 +25,13 @@ export function TeachView() {
         {session.id ? (
           <TeachChat key={session.id} sessionId={session.id} />
         ) : session.error ? (
-          <div className="th-state"><ErrorState title={t("teach.non_riesco_ad_aprire_la")} error={session.error} onRetry={session.retry} /></div>
+          <div className="th-state">
+            <ErrorState title={t("teach.non_riesco_ad_aprire_la")} error={session.error} onRetry={session.retry} />
+          </div>
         ) : (
-          <div className="th-state"><SkeletonLines lines={4} /></div>
+          <div className="th-state">
+            <SkeletonLines lines={4} />
+          </div>
         )}
       </section>
       <aside className="th-panel" aria-label={t("teach.cosa_so")}>

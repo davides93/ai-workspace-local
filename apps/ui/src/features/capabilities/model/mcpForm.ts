@@ -1,9 +1,8 @@
 import type { McpSandbox, McpServer } from "../../../shared/api/types";
-import { duplicateKeys, recordToRows, rowsToRecord, strayMasks, type KvRow } from "../../../shared/lib/kvRows";
+import { t } from "../../../shared/i18n";
+import { duplicateKeys, type KvRow, recordToRows, rowsToRecord, strayMasks } from "../../../shared/lib/kvRows";
 import { isSecretName, SECRET_MASK } from "../../../shared/lib/secrets";
 import { joinShellWords, splitShellWords } from "../../../shared/lib/tokens";
-
-import { t } from "../../../shared/i18n";
 export type McpTransportKind = "stdio" | "http";
 
 /** The drawer form: strings and rows while editing, converted to the API shape on save. */
@@ -36,15 +35,30 @@ export type McpPayload = Partial<McpServer> & { name: string; transport: McpTran
  */
 export function emptyDraft(isolationAvailable = true): McpDraft {
   return {
-    name: "", transport: "stdio", command: "", args: [], env: [], url: "", headers: [], enabled: true, oauthClientId: "",
-    sandbox: isolationAvailable ? "workspace-write" : "off", sandboxNetwork: true,
+    name: "",
+    transport: "stdio",
+    command: "",
+    args: [],
+    env: [],
+    url: "",
+    headers: [],
+    enabled: true,
+    oauthClientId: "",
+    sandbox: isolationAvailable ? "workspace-write" : "off",
+    sandboxNetwork: true,
   };
 }
 
 export const MCP_SANDBOX_LABEL: Record<McpSandbox, string> = {
-  get "off"() { return t("capabilities.nessun_isolamento"); },
-  get "read-only"() { return t("capabilities.sola_lettura"); },
-  get "workspace-write"() { return t("capabilities.scrittura_nel_workspace"); },
+  get off() {
+    return t("capabilities.nessun_isolamento");
+  },
+  get "read-only"() {
+    return t("capabilities.sola_lettura");
+  },
+  get "workspace-write"() {
+    return t("capabilities.scrittura_nel_workspace");
+  },
 };
 
 export function draftFromServer(s: McpServer): McpDraft {
@@ -74,14 +88,33 @@ export const normalizeName = (name: string) => name.trim().replace(/ /g, "_");
  * did not touch goes back as `SECRET_MASK`, which the backend reads as "keep the stored value".
  */
 export function draftToPayload(d: McpDraft): McpPayload {
-  const base = { ...(d.id ? { id: d.id } : {}), name: normalizeName(d.name), enabled: d.enabled, ...(d.sampling !== undefined ? { sampling: d.sampling } : {}) };
+  const base = {
+    ...(d.id ? { id: d.id } : {}),
+    name: normalizeName(d.name),
+    enabled: d.enabled,
+    ...(d.sampling !== undefined ? { sampling: d.sampling } : {}),
+  };
   if (d.transport === "stdio") {
     const env = rowsToRecord(d.env);
-    return { ...base, transport: "stdio", command: d.command.trim(), args: d.args, sandbox: d.sandbox, sandbox_network: d.sandboxNetwork, ...(Object.keys(env).length ? { env } : {}) };
+    return {
+      ...base,
+      transport: "stdio",
+      command: d.command.trim(),
+      args: d.args,
+      sandbox: d.sandbox,
+      sandbox_network: d.sandboxNetwork,
+      ...(Object.keys(env).length ? { env } : {}),
+    };
   }
   const headers = rowsToRecord(d.headers);
   const clientId = d.oauthClientId.trim();
-  return { ...base, transport: "http", url: d.url.trim(), ...(Object.keys(headers).length ? { headers } : {}), ...(clientId ? { oauth_client_id: clientId } : {}) };
+  return {
+    ...base,
+    transport: "http",
+    url: d.url.trim(),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(clientId ? { oauth_client_id: clientId } : {}),
+  };
 }
 
 export type McpErrors = Partial<Record<"name" | "command" | "url" | "env" | "headers", string>>;
@@ -108,7 +141,8 @@ export function validateDraft(d: McpDraft, others: string[]): McpErrors {
   const e: McpErrors = {};
   const name = normalizeName(d.name);
   if (!name) e.name = t("capabilities.need_name");
-  else if (others.some((n) => n.toLowerCase() === name.toLowerCase())) e.name = t("capabilities.esiste_gia_un_server_con");
+  else if (others.some((n) => n.toLowerCase() === name.toLowerCase()))
+    e.name = t("capabilities.esiste_gia_un_server_con");
   if (d.transport === "stdio") {
     if (!d.command.trim()) e.command = t("capabilities.need_command");
     const dup = duplicateKeys(d.env);

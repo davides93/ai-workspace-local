@@ -13,7 +13,10 @@ import type { RunNoticeInfo } from "../model/runNotice";
 export function RunNote({ info, message, live = false }: { info: RunNoticeInfo; message?: string; live?: boolean }) {
   const chat = useChatActions();
   return (
-    <div className={cx("ws-note", `ws-note-${info.tone}`)} role={live ? (info.tone === "crit" ? "alert" : "status") : undefined}>
+    <div
+      className={cx("ws-note", `ws-note-${info.tone}`)}
+      role={live ? (info.tone === "crit" ? "alert" : "status") : undefined}
+    >
       <Icon name={info.icon} size={18} />
       <div className="ws-note-body">
         <b>{info.title}</b>

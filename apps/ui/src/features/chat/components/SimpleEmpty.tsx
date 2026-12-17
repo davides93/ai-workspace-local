@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
+import { t } from "../../../shared/i18n";
 import { Button, EmptyState, Icon, SkeletonLines } from "../../../shared/ui";
 import { SimpleFirstRunPanel } from "../../home/components/SimpleFirstRun";
 import { useSimpleFirstRun } from "../../home/useSimpleFirstRun";
@@ -6,8 +7,6 @@ import { useProactiveStatus } from "../../inbox/api";
 import { useSetProactiveLevel } from "../../inbox/useSetProactiveLevel";
 import { useConfig } from "../../settings/api";
 import { ChatEmpty } from "./ChatEmpty";
-
-import { t } from "../../../shared/i18n";
 
 const PROACTIVE_OPTIN_KEY = "aiw.simple.proactive_optin";
 
@@ -64,7 +63,15 @@ function ProactiveOptIn() {
  * With no session at all the panel is shown whatever the state is: its button («Inizia una chat») creates the first one.
  * `fallback` is the plain empty state to use if the data it needs could not be read.
  */
-export function SimpleEmpty({ noSession, onPick, fallback }: { noSession: boolean; onPick: (text: string) => void; fallback?: ReactNode }) {
+export function SimpleEmpty({
+  noSession,
+  onPick,
+  fallback,
+}: {
+  noSession: boolean;
+  onPick: (text: string) => void;
+  fallback?: ReactNode;
+}) {
   const first = useSimpleFirstRun();
   if (!first.state) {
     if (first.failed) return <>{fallback ?? <ChatEmpty simple onPick={onPick} />}</>;
@@ -78,7 +85,11 @@ export function SimpleEmpty({ noSession, onPick, fallback }: { noSession: boolea
     return (
       <div className="ws-firstrun">
         <SimpleFirstRunPanel
-          state={first.state} models={first.models} runtimes={first.runtimes} profile={first.profile} device={first.device}
+          state={first.state}
+          models={first.models}
+          runtimes={first.runtimes}
+          profile={first.profile}
+          device={first.device}
           followsAdviser={first.followsAdviser}
         />
       </div>
@@ -94,5 +105,12 @@ export function SimpleEmpty({ noSession, onPick, fallback }: { noSession: boolea
 
 /** The plain empty state of a chat with no session, for when the first-run data cannot be read (the button creates the first session). */
 export function NoSessionState({ action }: { action: ReactNode }) {
-  return <EmptyState icon="chat" title={t("chat.nessuna_sessione")} description={t("chat.crea_la_prima_sessione_per")} action={action} />;
+  return (
+    <EmptyState
+      icon="chat"
+      title={t("chat.nessuna_sessione")}
+      description={t("chat.crea_la_prima_sessione_per")}
+      action={action}
+    />
+  );
 }

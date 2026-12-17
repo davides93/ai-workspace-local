@@ -2,18 +2,49 @@ import { describe, expect, it } from "vitest";
 import { models, profiles, runtimes } from "../../../shared/api/mock/fixtures";
 import type { InferenceProfile, LocalModel } from "../../../shared/api/types";
 import {
-  blankProfile, chatRuntimes, compatibleModels, hasProfileErrors, hiddenProfileErrors, idForProfile, incompatibility, isSpeechOnly, modelAfterRuntimeChange, normalizeProfile, validateProfile,
+  blankProfile,
+  chatRuntimes,
+  compatibleModels,
+  hasProfileErrors,
+  hiddenProfileErrors,
+  idForProfile,
+  incompatibility,
+  isSpeechOnly,
+  modelAfterRuntimeChange,
+  normalizeProfile,
+  validateProfile,
 } from "./profiles";
 
-const model = (id: string, compat: { id: string; available: boolean; reason?: string }[], over: Partial<LocalModel> = {}): LocalModel => ({
-  id, name: id, format: "gguf", size_bytes: 1, capabilities: [], runtimes: compat.map((c) => c.id), origin: "aiw", removable: true, fit: "ok", fit_detail: "",
-  runtime_compat: compat.map((c) => ({ id: c.id, name: c.id, available: c.available, reason: c.reason ?? "" })), ...over,
+const model = (
+  id: string,
+  compat: { id: string; available: boolean; reason?: string }[],
+  over: Partial<LocalModel> = {},
+): LocalModel => ({
+  id,
+  name: id,
+  format: "gguf",
+  size_bytes: 1,
+  capabilities: [],
+  runtimes: compat.map((c) => c.id),
+  origin: "aiw",
+  removable: true,
+  fit: "ok",
+  fit_detail: "",
+  runtime_compat: compat.map((c) => ({ id: c.id, name: c.id, available: c.available, reason: c.reason ?? "" })),
+  ...over,
 });
 
-const a = model("a", [{ id: "llama-server", available: true }, { id: "ollama", available: false, reason: "da installare" }]);
+const a = model("a", [
+  { id: "llama-server", available: true },
+  { id: "ollama", available: false, reason: "da installare" },
+]);
 const b = model("b", [{ id: "mlx", available: true }]);
 const ctx = { runtimes: runtimes, models: [a, b] };
-const ok = (over: Partial<InferenceProfile> = {}): InferenceProfile => ({ ...blankProfile("llama-server", "a"), name: "Veloce", ...over });
+const ok = (over: Partial<InferenceProfile> = {}): InferenceProfile => ({
+  ...blankProfile("llama-server", "a"),
+  name: "Veloce",
+  ...over,
+});
 
 describe("model compatibility", () => {
   it("keeps the models a runtime can open", () => {
@@ -23,7 +54,14 @@ describe("model compatibility", () => {
   });
 
   it("never offers speech models or speech runtimes to a chat profile", () => {
-    const whisper = model("ggml-small-q8_0", [{ id: "whisper-server", available: true }, { id: "llama-server", available: true }], { format: "ggml", capabilities: ["stt"] });
+    const whisper = model(
+      "ggml-small-q8_0",
+      [
+        { id: "whisper-server", available: true },
+        { id: "llama-server", available: true },
+      ],
+      { format: "ggml", capabilities: ["stt"] },
+    );
     expect(compatibleModels([a, whisper], "llama-server").map((m) => m.id)).toEqual(["a"]);
     expect(compatibleModels([whisper], "whisper-server")).toEqual([]);
     expect(chatRuntimes(runtimes).some((r) => r.id === "whisper-server")).toBe(false);
@@ -57,7 +95,13 @@ describe("ids and normalization", () => {
   });
 
   it("leaves empty parameters out and rounds the integers", () => {
-    const n = normalizeProfile(ok({ name: " Veloce ", description: "  ", params: { temperature: 0.4, top_p: undefined, max_tokens: 1024.4, context: Number.NaN } }));
+    const n = normalizeProfile(
+      ok({
+        name: " Veloce ",
+        description: "  ",
+        params: { temperature: 0.4, top_p: undefined, max_tokens: 1024.4, context: Number.NaN },
+      }),
+    );
     expect(n.name).toBe("Veloce");
     expect(n.description).toBeUndefined();
     expect(n.params).toEqual({ temperature: 0.4, max_tokens: 1024 });
@@ -68,7 +112,13 @@ describe("ids and normalization", () => {
   });
 
   it("keeps the adapters with a path and drops the empty ones", () => {
-    const n = normalizeProfile(ok({ params: { adapters: [{ path: " /a/lora.gguf ", scale: 0.5 }, { path: "  " }, { path: "/a/b.gguf", scale: Number.NaN }] } }));
+    const n = normalizeProfile(
+      ok({
+        params: {
+          adapters: [{ path: " /a/lora.gguf ", scale: 0.5 }, { path: "  " }, { path: "/a/b.gguf", scale: Number.NaN }],
+        },
+      }),
+    );
     expect(n.params.adapters).toEqual([{ path: "/a/lora.gguf", scale: 0.5 }, { path: "/a/b.gguf" }]);
     expect(normalizeProfile(ok({ params: { adapters: [{ path: "" }] } })).params.adapters).toBeUndefined();
   });
@@ -76,7 +126,8 @@ describe("ids and normalization", () => {
 
 describe("adapters in a profile", () => {
   it("are refused for a runtime that cannot load them, and for a bad scale", () => {
-    const withAdapter = (runtime_id: string, scale?: number) => ok({ runtime_id, params: { adapters: [{ path: "/a/lora", scale }] } });
+    const withAdapter = (runtime_id: string, scale?: number) =>
+      ok({ runtime_id, params: { adapters: [{ path: "/a/lora", scale }] } });
     expect(validateProfile(withAdapter("llama-server"), ctx).filter((i) => i.field === "adapters")).toEqual([]);
     const refused = validateProfile(withAdapter("ollama"), ctx).find((i) => i.field === "adapters");
     expect(refused).toMatchObject({ level: "error", message: expect.stringContaining("non carica adapter") });
@@ -93,15 +144,29 @@ describe("validateProfile", () => {
 
   it("needs a name, a runtime and a model", () => {
     const issues = validateProfile(ok({ name: "", runtime_id: "", model: "" }), ctx);
-    expect(issues.filter((i) => i.level === "error").map((i) => i.field).sort()).toEqual(["model", "name", "runtime_id"]);
+    expect(
+      issues
+        .filter((i) => i.level === "error")
+        .map((i) => i.field)
+        .sort(),
+    ).toEqual(["model", "name", "runtime_id"]);
     expect(hasProfileErrors(issues)).toBe(true);
   });
 
   it("checks the ranges of the parameters", () => {
-    for (const params of [{ temperature: 2.5 }, { temperature: -1 }, { top_p: 0 }, { top_p: 1.5 }, { context: 100 }, { max_tokens: 0 }]) {
+    for (const params of [
+      { temperature: 2.5 },
+      { temperature: -1 },
+      { top_p: 0 },
+      { top_p: 1.5 },
+      { context: 100 },
+      { max_tokens: 0 },
+    ]) {
       expect(hasProfileErrors(validateProfile(ok({ params }), ctx)), JSON.stringify(params)).toBe(true);
     }
-    expect(hasProfileErrors(validateProfile(ok({ params: { temperature: 2, top_p: 1, context: 512, max_tokens: 1 } }), ctx))).toBe(false);
+    expect(
+      hasProfileErrors(validateProfile(ok({ params: { temperature: 2, top_p: 1, context: 512, max_tokens: 1 } }), ctx)),
+    ).toBe(false);
   });
 
   it("warns, without blocking, about an answer as long as the context and a model that does not fit", () => {
@@ -109,14 +174,27 @@ describe("validateProfile", () => {
     expect(long.map((i) => [i.field, i.level])).toEqual([["max_tokens", "warn"]]);
     const wrong = validateProfile(ok({ runtime_id: "ollama" }), ctx);
     expect(wrong).toEqual([expect.objectContaining({ field: "model", level: "warn" })]);
-    const ctxModel = { ...ctx, models: [model("a", [{ id: "llama-server", available: true }], { context_length: 8192 })] };
+    const ctxModel = {
+      ...ctx,
+      models: [model("a", [{ id: "llama-server", available: true }], { context_length: 8192 })],
+    };
     expect(validateProfile(ok({ params: { context: 16384 } }), ctxModel).map((i) => i.field)).toEqual(["context"]);
   });
 });
 
 describe("what saving the simple form keeps", () => {
   it("keeps the numbers, the adapters and the reasoning already stored", () => {
-    const stored = ok({ params: { temperature: 0.45, top_p: 0.8, context: 16384, max_tokens: 3000, thinking: "deep", thinking_budget: 4096, adapters: [{ path: "/a/lora.gguf", scale: 0.5 }] } });
+    const stored = ok({
+      params: {
+        temperature: 0.45,
+        top_p: 0.8,
+        context: 16384,
+        max_tokens: 3000,
+        thinking: "deep",
+        thinking_budget: 4096,
+        adapters: [{ path: "/a/lora.gguf", scale: 0.5 }],
+      },
+    });
     expect(normalizeProfile(stored).params).toEqual(stored.params);
   });
   it("drops a reasoning value that is not one of the three and a budget that is not a number", () => {
@@ -124,7 +202,9 @@ describe("what saving the simple form keeps", () => {
     expect(n.params).toEqual({});
   });
   it("checks the reasoning budget", () => {
-    expect(validateProfile(ok({ params: { thinking_budget: 0 } }), ctx).map((i) => i.field)).toEqual(["thinking_budget"]);
+    expect(validateProfile(ok({ params: { thinking_budget: 0 } }), ctx).map((i) => i.field)).toEqual([
+      "thinking_budget",
+    ]);
     expect(hasProfileErrors(validateProfile(ok({ params: { thinking_budget: 2048 } }), ctx))).toBe(false);
   });
   it("tells errors in fields the simple form hides from the ones it shows", () => {
@@ -135,7 +215,11 @@ describe("what saving the simple form keeps", () => {
 
 describe("the automatic runtime", () => {
   const auto = (over: Partial<InferenceProfile["params"]> = {}): InferenceProfile => ({
-    id: "a", name: "Auto", runtime_id: "auto", model: models[0].id, params: { context: 8192, ...over },
+    id: "a",
+    name: "Auto",
+    runtime_id: "auto",
+    model: models[0].id,
+    params: { context: 8192, ...over },
   });
 
   it("offers every chat model, whatever the runtime", () => {
@@ -148,7 +232,9 @@ describe("the automatic runtime", () => {
     expect(hasProfileErrors(validateProfile(auto(), { runtimes, models }))).toBe(false);
     expect(normalizeProfile(auto({ allow_remote: true })).params.allow_remote).toBe(true);
     expect(normalizeProfile(auto({ allow_remote: false })).params.allow_remote).toBeUndefined();
-    expect(normalizeProfile({ ...auto({ allow_remote: true }), runtime_id: "llama-server" }).params.allow_remote).toBeUndefined();
+    expect(
+      normalizeProfile({ ...auto({ allow_remote: true }), runtime_id: "llama-server" }).params.allow_remote,
+    ).toBeUndefined();
   });
 
   it("refuses adapters: they need a runtime that loads them at start", () => {
@@ -164,7 +250,10 @@ describe("speech-only models", () => {
     expect(isSpeechOnly(["tts"])).toBe(true);
     expect(isSpeechOnly(["chat", "tts"])).toBe(false);
     expect(isSpeechOnly([])).toBe(false);
-    const voice = model("it_it-paola-medium", [{ id: "piper", available: true }], { format: "piper", capabilities: ["tts"] });
+    const voice = model("it_it-paola-medium", [{ id: "piper", available: true }], {
+      format: "piper",
+      capabilities: ["tts"],
+    });
     expect(compatibleModels([voice, a], "piper")).toEqual([]);
     expect(chatRuntimes([{ capabilities: ["tts"] }, { capabilities: ["chat"] }])).toHaveLength(1);
   });

@@ -1,0 +1,104 @@
+# AGENTS.md
+
+Instructions for coding agents and contributors working in **AI Workspace Local**.
+
+## Prerequisites
+
+- **Rust 1.85+** (with `rustfmt` and `clippy`)
+- **Node 22** (with `npm`)
+- **Git**
+
+No Python or root `package.json` is required.
+
+## Pre-commit hooks
+
+Activate the repository's lightweight Git hooks once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+`.githooks/pre-commit` uses portable POSIX `sh` and inspects staged files:
+
+- When any `.rs` file is staged: runs `cargo fmt --all -- --check` (configured by `rustfmt.toml`).
+- When any file under `apps/ui/` is staged: runs `npm --prefix apps/ui run lint` (Biome, configured by `apps/ui/biome.json`) and `npm --prefix apps/ui run typecheck`.
+- When neither Rust nor `apps/ui/` files are staged (for example, documentation-only commits): skips both checks.
+
+Heavier checks (`cargo clippy --all-targets`, `cargo test`, Playwright E2E, and accessibility suites) are intentionally kept out of `.githooks/pre-commit` and must be run before opening a pull request.
+
+## Local CI commands
+
+Run the commands below to match `.github/workflows/ci.yml` locally before opening or updating a pull request.
+
+### Rust (`core` job)
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets
+cargo test
+cargo test -p aiw-agent -p aiw-engine -p aiw-server --bench shellparse --bench hot_paths --bench server
+```
+
+### UI (`ui` job — in `apps/ui`, or via `npm --prefix apps/ui ...`)
+
+```sh
+npm --prefix apps/ui ci
+npm --prefix apps/ui run lint
+npm --prefix apps/ui run typecheck
+npm --prefix apps/ui test
+npm --prefix apps/ui run build
+npm --prefix apps/ui run build:mockup
+npm --prefix apps/ui run check:bundle
+npm --prefix apps/ui run test:smoke
+```
+
+Local Biome autofix helpers:
+
+```sh
+npm --prefix apps/ui run format      # biome format --write .
+npm --prefix apps/ui run check:fix   # biome check --write .
+```
+
+### UI E2E and accessibility (`ui-e2e` and `ui-a11y-wcag22` jobs)
+
+Requires `npm --prefix apps/ui run build:mockup` and a Chromium binary (`npx playwright install --with-deps chromium` or `AIW_CHROMIUM=/path/to/chromium`):
+
+```sh
+npm --prefix apps/ui run test:e2e
+npm --prefix apps/ui run test:a11y
+npm --prefix apps/ui run test:a11y:wcag22
+```
+
+### AG-UI client integration (`agui-client` job)
+
+```sh
+cargo build -p aiw-cli
+npm --prefix tests/agui-client ci && npm --prefix tests/agui-client test
+npm --prefix tests/agui-copilotkit ci && npm --prefix tests/agui-copilotkit test
+```
+
+### Tauri desktop shell (`desktop-linux` job)
+
+```sh
+npm ci --prefix apps/ui && npm run build --prefix apps/ui
+cargo build -p aiw-desktop -p tauri-plugin-aiw-native
+cargo test -p tauri-plugin-aiw-native
+```
+
+### Dependency audits (`.github/workflows/audit.yml`)
+
+Triggered when lockfiles (`Cargo.lock`, `Cargo.toml`, `deny.toml`, `apps/ui/package-lock.json`, `apps/desktop/package-lock.json`) change:
+
+```sh
+cargo audit
+cargo deny check advisories bans licenses sources
+npm --prefix apps/ui audit --omit=dev --audit-level=high
+npm --prefix apps/desktop audit --omit=dev --audit-level=high
+```
+
+## Repository conventions
+
+- **Code comments**: English.
+- **User-visible UI strings**: Italian **and** English in `apps/ui/src/shared/i18n/` (avoid hardcoded UI copy).
+- **Formatting**: `rustfmt.toml` (`max_width = 140`, `use_small_heuristics = "Max"`) for Rust; `apps/ui/biome.json` (2-space indent, double quotes, semicolons) for `apps/ui`.
+- **Honesty**: Keep `docs/STATUS.md` accurate ("written" is not "tested") and update `CHANGELOG.md` ("Non rilasciato") for user-visible changes.

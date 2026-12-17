@@ -21,7 +21,10 @@ describe("openPalette", () => {
   });
   it("lets a handler unsubscribe while it runs", () => {
     const calls: string[] = [];
-    const off = onOpenPalette(() => { calls.push("once"); off(); });
+    const off = onOpenPalette(() => {
+      calls.push("once");
+      off();
+    });
     const keep = onOpenPalette(() => calls.push("keep"));
     openPalette();
     openPalette();

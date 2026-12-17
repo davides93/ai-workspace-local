@@ -1,20 +1,55 @@
 import type { DownloadProgress, DownloadStatus, PullRequest } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { formatDuration } from "../../../shared/lib/format";
 import type { LedTone, PillTone } from "../../../shared/ui";
-
-import { t } from "../../../shared/i18n";
 /** Waiting, transferring or verifying: the job can still be cancelled and the list must keep polling. */
 export function isActiveJob(d: Pick<DownloadProgress, "status">): boolean {
   return d.status === "queued" || d.status === "running" || d.status === "verifying";
 }
 
 export const DOWNLOAD_STATUS: Record<DownloadStatus, { label: string; tone: PillTone; led: LedTone }> = {
-  queued: { get label() { return t("models.in_coda"); }, tone: "neutral", led: "off" },
-  running: { get label() { return t("models.in_download"); }, tone: "run", led: "run" },
-  verifying: { get label() { return t("models.verifica_sha256_2"); }, tone: "run", led: "run" },
-  done: { get label() { return t("models.completato"); }, tone: "ok", led: "ok" },
-  error: { get label() { return t("models.errore"); }, tone: "crit", led: "crit" },
-  cancelled: { get label() { return t("models.annullato"); }, tone: "neutral", led: "off" },
+  queued: {
+    get label() {
+      return t("models.in_coda");
+    },
+    tone: "neutral",
+    led: "off",
+  },
+  running: {
+    get label() {
+      return t("models.in_download");
+    },
+    tone: "run",
+    led: "run",
+  },
+  verifying: {
+    get label() {
+      return t("models.verifica_sha256_2");
+    },
+    tone: "run",
+    led: "run",
+  },
+  done: {
+    get label() {
+      return t("models.completato");
+    },
+    tone: "ok",
+    led: "ok",
+  },
+  error: {
+    get label() {
+      return t("models.errore");
+    },
+    tone: "crit",
+    led: "crit",
+  },
+  cancelled: {
+    get label() {
+      return t("models.annullato");
+    },
+    tone: "neutral",
+    led: "off",
+  },
 };
 
 /** Name shown for a job: the repository or model reference, else the model id. */
@@ -61,7 +96,17 @@ export interface QueueSummary {
 }
 
 export function summarizeQueue(jobs: DownloadProgress[]): QueueSummary {
-  const s: QueueSummary = { active: 0, running: 0, queued: 0, verifying: 0, failed: 0, finished: 0, speedBps: 0, remainingBytes: 0, etaSeconds: null };
+  const s: QueueSummary = {
+    active: 0,
+    running: 0,
+    queued: 0,
+    verifying: 0,
+    failed: 0,
+    finished: 0,
+    speedBps: 0,
+    remainingBytes: 0,
+    etaSeconds: null,
+  };
   for (const d of jobs) {
     if (isActiveJob(d)) {
       s.active++;
@@ -78,7 +123,14 @@ export function summarizeQueue(jobs: DownloadProgress[]): QueueSummary {
   return s;
 }
 
-const SORT_GROUP: Record<DownloadStatus, number> = { running: 0, verifying: 0, queued: 1, error: 2, cancelled: 3, done: 3 };
+const SORT_GROUP: Record<DownloadStatus, number> = {
+  running: 0,
+  verifying: 0,
+  queued: 1,
+  error: 2,
+  cancelled: 3,
+  done: 3,
+};
 
 /** Active jobs first (transferring, then waiting), then the failed ones, then the finished; the server order is kept inside a group. */
 export function sortJobs(jobs: DownloadProgress[]): DownloadProgress[] {

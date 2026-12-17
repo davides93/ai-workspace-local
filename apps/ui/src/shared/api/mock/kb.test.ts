@@ -20,7 +20,10 @@ describe("knowledge base in the demo", () => {
 
   it("validates collections like the engine", async () => {
     const t = new MockTransport();
-    await expect(t.createKbCollection({ name: "   " })).rejects.toMatchObject({ status: 400, message: "Dai un nome alla raccolta." });
+    await expect(t.createKbCollection({ name: "   " })).rejects.toMatchObject({
+      status: 400,
+      message: "Dai un nome alla raccolta.",
+    });
     const c = await t.createKbCollection({ name: "Lavoro", description: "Note" });
     await expect(t.createKbCollection({ name: "lavoro" })).rejects.toMatchObject({ status: 409 });
     const u = await t.updateKbCollection(c.id, { name: "Ufficio" });
@@ -33,7 +36,11 @@ describe("knowledge base in the demo", () => {
   it("adds files in the background, skips what it cannot read and skips duplicates", async () => {
     const t = new MockTransport();
     const c = await t.createKbCollection({ name: "Prova" });
-    const { job } = await t.addKbFiles(c.id, [file("a.txt", "Il gatto dorme sul divano."), file("b.png", "x", "image/png"), file("vuoto.txt", "")]);
+    const { job } = await t.addKbFiles(c.id, [
+      file("a.txt", "Il gatto dorme sul divano."),
+      file("b.png", "x", "image/png"),
+      file("vuoto.txt", ""),
+    ]);
     expect(job.state).toBe("running");
     expect(job.skipped_total).toBe(2);
     expect((await t.kbStatus()).jobs[0].state).toBe("running");
@@ -52,7 +59,10 @@ describe("knowledge base in the demo", () => {
     const t = new MockTransport();
     const c = (await t.kbCollections())[0];
     const many = Array.from({ length: 9 }, (_, i) => file(`f${i}.txt`, "x"));
-    await expect(t.addKbFiles(c.id, many)).rejects.toMatchObject({ status: 400, message: "Puoi aggiungere al massimo 8 file per volta." });
+    await expect(t.addKbFiles(c.id, many)).rejects.toMatchObject({
+      status: 400,
+      message: "Puoi aggiungere al massimo 8 file per volta.",
+    });
     await expect(t.addKbFiles(c.id, [])).rejects.toMatchObject({ status: 400, message: "Scegli almeno un file." });
     const big = { name: "grande.txt", mime: "text/plain", data: "A".repeat(15 * 1024 * 1024) };
     await expect(t.addKbFiles(c.id, [big])).rejects.toMatchObject({ status: 400 });
@@ -87,7 +97,10 @@ describe("knowledge base in the demo", () => {
   it("checks the collections an agent points at", async () => {
     const t = new MockTransport();
     const agent = (await t.agents())[0];
-    await expect(t.saveAgent({ ...agent, knowledge: ["kbk_nope"] })).rejects.toMatchObject({ status: 400, message: "documenti: la raccolta «kbk_nope» non esiste" });
+    await expect(t.saveAgent({ ...agent, knowledge: ["kbk_nope"] })).rejects.toMatchObject({
+      status: 400,
+      message: "documenti: la raccolta «kbk_nope» non esiste",
+    });
     const saved = await t.saveAgent({ ...agent, knowledge: ["kbk_demo_casa"] });
     expect(saved.knowledge).toEqual(["kbk_demo_casa"]);
   });

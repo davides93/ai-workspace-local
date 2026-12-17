@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../../shared/i18n";
 import { copyText } from "../../../shared/lib/clipboard";
 import { IconButton } from "../../../shared/ui";
-
-import { t } from "../../../shared/i18n";
 /** Copies the Markdown source of a reply; the icon turns into a check for a moment. */
 export function CopyMessage({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
   return (
     <IconButton
       icon={done ? "check" : "copy"}

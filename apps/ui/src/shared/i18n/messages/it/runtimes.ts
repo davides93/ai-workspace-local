@@ -1,7 +1,8 @@
 // Italian messages of "runtimes" (source of truth). One entry per line.
 export const runtimesIt = {
   "runtimes.runtime": "Runtime",
-  "runtimes.attivi_utilizzabili_qui_nel_catalogo": "{running} attivi · {usable} utilizzabili qui · {total} nel catalogo",
+  "runtimes.attivi_utilizzabili_qui_nel_catalogo":
+    "{running} attivi · {usable} utilizzabili qui · {total} nel catalogo",
   "runtimes.motori_che_eseguono_i_modelli": "Motori che eseguono i modelli",
   "runtimes.rilevo": "Rilevo…",
   "runtimes.rileva": "Rileva",
@@ -18,7 +19,8 @@ export const runtimesIt = {
   "runtimes.prova_con_un_altro_termine": "Prova con un altro termine di ricerca.",
   "runtimes.mostra_tutto_il_catalogo": "Mostra tutto il catalogo",
   "runtimes.cancella_la_ricerca": "Cancella la ricerca",
-  "runtimes.ogni_runtime_e_un_manifest": "Ogni runtime è un manifest JSON: per aggiungerne uno basta creare un file in {code}, compare qui con le sue impostazioni.",
+  "runtimes.ogni_runtime_e_un_manifest":
+    "Ogni runtime è un manifest JSON: per aggiungerne uno basta creare un file in {code}, compare qui con le sue impostazioni.",
   "runtimes.runtime_non_trovato": "Runtime non trovato",
   "runtimes.torna_al_catalogo": "Torna al catalogo",
   "runtimes.acceleratori_e_formati": "Acceleratori e formati",
@@ -77,9 +79,12 @@ export const runtimesIt = {
   "runtimes.impossibile_leggere_i_log": "Impossibile leggere i log: {error}",
   "runtimes.log_di": "Log di {runtimeId}",
   "runtimes.leggo_i_log": "Leggo i log…",
-  "runtimes.nessun_log_il_processo_non": "Nessun log: il processo non è stato avviato da questa app o non ha ancora scritto nulla.",
-  "runtimes.no_runtime_with_id": "Nessun runtime ha l'id {id}. Forse il manifest è stato rimosso: premi Rileva per aggiornare l'elenco.",
-  "runtimes.no_compatible_model": "Nessun modello installato è compatibile con questo runtime. {link} adatto ai suoi formati ({formats}).",
+  "runtimes.nessun_log_il_processo_non":
+    "Nessun log: il processo non è stato avviato da questa app o non ha ancora scritto nulla.",
+  "runtimes.no_runtime_with_id":
+    "Nessun runtime ha l'id {id}. Forse il manifest è stato rimosso: premi Rileva per aggiornare l'elenco.",
+  "runtimes.no_compatible_model":
+    "Nessun modello installato è compatibile con questo runtime. {link} adatto ai suoi formati ({formats}).",
   "runtimes.show_advanced_settings": "Mostra le impostazioni avanzate",
   "runtimes.rilevamento_dei_runtime_completato": "Rilevamento dei runtime completato",
   "runtimes.avviato_con": "{name} avviato con {model}",
@@ -89,7 +94,8 @@ export const runtimesIt = {
   "runtimes.kind_sidecar": "Sidecar gestiti",
   "runtimes.kind_sidecar_desc": "Processi avviati, monitorati e fermati dall'app; parlano HTTP compatibile OpenAI.",
   "runtimes.kind_embedded": "Embedded",
-  "runtimes.kind_embedded_desc": "Librerie collegate in-process via FFI: nessun processo esterno; sono il default su mobile.",
+  "runtimes.kind_embedded_desc":
+    "Librerie collegate in-process via FFI: nessun processo esterno; sono il default su mobile.",
   "runtimes.kind_system": "Modelli di sistema",
   "runtimes.kind_system_desc": "Modelli già presenti nel sistema operativo, condivisi tra le app.",
   "runtimes.kind_remote": "Remoti in LAN",

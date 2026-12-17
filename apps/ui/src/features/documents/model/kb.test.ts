@@ -3,8 +3,30 @@ import type { KbCollection, KbJob } from "../../../shared/api/types";
 import { coverageText, jobPercent, jobSummary, pickCollection, runningJobs, splitBatches } from "./kb";
 
 const f = (name: string, size: number) => ({ name, size });
-const job = (over: Partial<KbJob> = {}): KbJob => ({ id: "j", collection_id: "c", state: "running", total: 4, done: 1, added: 0, unchanged: 0, replaced: 0, failed: 0, skipped: [], skipped_total: 0, ...over });
-const col = (over: Partial<KbCollection> = {}): KbCollection => ({ id: "c", name: "Casa", description: "", created_at: "", documents: 1, chunks: 10, embedded_chunks: 0, ...over });
+const job = (over: Partial<KbJob> = {}): KbJob => ({
+  id: "j",
+  collection_id: "c",
+  state: "running",
+  total: 4,
+  done: 1,
+  added: 0,
+  unchanged: 0,
+  replaced: 0,
+  failed: 0,
+  skipped: [],
+  skipped_total: 0,
+  ...over,
+});
+const col = (over: Partial<KbCollection> = {}): KbCollection => ({
+  id: "c",
+  name: "Casa",
+  description: "",
+  created_at: "",
+  documents: 1,
+  chunks: 10,
+  embedded_chunks: 0,
+  ...over,
+});
 
 describe("splitBatches", () => {
   it("groups at most 8 files per call", () => {
@@ -35,8 +57,12 @@ describe("jobs", () => {
     expect(jobPercent(job({ state: "done", done: 4 }))).toBe(100);
   });
   it("summarises the outcome", () => {
-    expect(jobSummary(job({ state: "done", added: 2, unchanged: 1, skipped_total: 3 }))).toBe("2 documenti aggiunti, 1 già presente, 3 file saltati.");
-    expect(jobSummary(job({ state: "done", added: 1, replaced: 1, failed: 1 }))).toBe("1 documento aggiunto, 1 aggiornato, 1 non riuscito.");
+    expect(jobSummary(job({ state: "done", added: 2, unchanged: 1, skipped_total: 3 }))).toBe(
+      "2 documenti aggiunti, 1 già presente, 3 file saltati.",
+    );
+    expect(jobSummary(job({ state: "done", added: 1, replaced: 1, failed: 1 }))).toBe(
+      "1 documento aggiunto, 1 aggiornato, 1 non riuscito.",
+    );
     expect(jobSummary(job({ state: "done" }))).toBe("Nessuna novità.");
     expect(jobSummary(job({ state: "cancelled", added: 1 }))).toBe("Interrotto: 1 documento aggiunto.");
   });

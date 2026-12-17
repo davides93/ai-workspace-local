@@ -20,7 +20,17 @@ describe("simple Panoramica", () => {
     expect(assistantModelName(profile("a"), [model("a", "  ")])).toBeUndefined();
   });
   it("shows only the blocks that have something to say", () => {
-    expect(simpleSections({ approvals: 0, sessions: 0, lessons: 0 })).toEqual({ assistant: false, approvals: false, recent: false, lessons: false });
-    expect(simpleSections({ modelName: "Qwen3 4B", approvals: 2, sessions: 3, lessons: 1 })).toEqual({ assistant: true, approvals: true, recent: true, lessons: true });
+    expect(simpleSections({ approvals: 0, sessions: 0, lessons: 0 })).toEqual({
+      assistant: false,
+      approvals: false,
+      recent: false,
+      lessons: false,
+    });
+    expect(simpleSections({ modelName: "Qwen3 4B", approvals: 2, sessions: 3, lessons: 1 })).toEqual({
+      assistant: true,
+      approvals: true,
+      recent: true,
+      lessons: true,
+    });
   });
 });

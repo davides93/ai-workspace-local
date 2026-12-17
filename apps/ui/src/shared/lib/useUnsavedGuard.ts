@@ -26,11 +26,14 @@ export interface UnsavedGuard {
  * shows `UnsavedChangesDialog` and the user decides. Closing or reloading the tab asks through the
  * browser's own prompt.
  */
-export function useUnsavedGuard(dirty: boolean, opts: {
-  onDiscard?: () => void;
-  /** True when moving between these two hashes keeps the form alive (a tab or a drawer of the same page). */
-  keep?: (from: string, to: string) => boolean;
-} = {}): UnsavedGuard {
+export function useUnsavedGuard(
+  dirty: boolean,
+  opts: {
+    onDiscard?: () => void;
+    /** True when moving between these two hashes keeps the form alive (a tab or a drawer of the same page). */
+    keep?: (from: string, to: string) => boolean;
+  } = {},
+): UnsavedGuard {
   const [pending, setPending] = useState<string | null>(null);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;

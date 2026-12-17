@@ -20,7 +20,9 @@ export const isUsableHere = (r: Pick<RuntimeInfo, "status">) => r.status !== "un
 export function matchesRuntime(r: RuntimeInfo, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [r.name, r.id, r.vendor ?? "", r.description, r.kind, ...r.accelerators, ...r.formats].some((s) => s.toLowerCase().includes(q));
+  return [r.name, r.id, r.vendor ?? "", r.description, r.kind, ...r.accelerators, ...r.formats].some((s) =>
+    s.toLowerCase().includes(q),
+  );
 }
 
 export function filterRuntimes(list: RuntimeInfo[], f: { scope: Scope; query: string }): RuntimeInfo[] {
@@ -29,11 +31,17 @@ export function filterRuntimes(list: RuntimeInfo[], f: { scope: Scope; query: st
 
 /** Runtimes by kind in the fixed display order; kinds without runtimes are left out. */
 export function groupByKind(list: RuntimeInfo[]): { kind: RuntimeKind; items: RuntimeInfo[] }[] {
-  return KIND_ORDER.map((kind) => ({ kind, items: list.filter((r) => r.kind === kind) })).filter((g) => g.items.length > 0);
+  return KIND_ORDER.map((kind) => ({ kind, items: list.filter((r) => r.kind === kind) })).filter(
+    (g) => g.items.length > 0,
+  );
 }
 
 export function runtimeCounts(list: RuntimeInfo[]): { running: number; usable: number; total: number } {
-  return { running: list.filter((r) => r.status === "running").length, usable: list.filter(isUsableHere).length, total: list.length };
+  return {
+    running: list.filter((r) => r.status === "running").length,
+    usable: list.filter(isUsableHere).length,
+    total: list.length,
+  };
 }
 
 /** How well an installed model fits this device, as label and pill tone. */
@@ -76,10 +84,19 @@ export function effectiveSettings(schema: SettingsSchema, settings: Record<strin
   return { ...defaultSettings(schema), ...settings };
 }
 
-const stable = (o: Record<string, unknown>) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+const stable = (o: Record<string, unknown>) =>
+  JSON.stringify(
+    Object.keys(o)
+      .sort()
+      .map((k) => [k, o[k]]),
+  );
 
 /** Did the user change anything compared with what is saved? Untouched defaults do not count. */
-export function settingsDirty(schema: SettingsSchema, saved: Record<string, unknown>, draft: Record<string, unknown>): boolean {
+export function settingsDirty(
+  schema: SettingsSchema,
+  saved: Record<string, unknown>,
+  draft: Record<string, unknown>,
+): boolean {
   return stable(effectiveSettings(schema, saved)) !== stable(effectiveSettings(schema, draft));
 }
 

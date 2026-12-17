@@ -24,9 +24,11 @@ export const askIt = {
   "ask.segreto_richiesto": "Serve un valore riservato",
   "ask.segreto_testo": "L'assistente chiede: {label}",
   "ask.segreto_destinazione": "Sarà salvato in: {destination}",
-  "ask.segreto_riservato": "Resta fra te e la destinazione: l'assistente non lo vede mai e non finisce nella conversazione.",
+  "ask.segreto_riservato":
+    "Resta fra te e la destinazione: l'assistente non lo vede mai e non finisce nella conversazione.",
   "ask.segreto_cifrato": "Su questo computer è cifrato, con una chiave custodita nel portachiavi del sistema.",
-  "ask.segreto_in_chiaro": "Su questo computer è salvato senza cifratura: il portachiavi del sistema non è disponibile (o la cifratura è spenta). Vedi Sicurezza → Accessi.",
+  "ask.segreto_in_chiaro":
+    "Su questo computer è salvato senza cifratura: il portachiavi del sistema non è disponibile (o la cifratura è spenta). Vedi Sicurezza → Accessi.",
   "ask.segreto_campo": "Valore di «{label}»",
   "ask.mostra_il_valore": "Mostra il valore",
   "ask.salva": "Salva",
@@ -40,12 +42,15 @@ export const askIt = {
   "ask.segreto_scaduto": "Tempo scaduto: {label} non è stato fornito.",
   "ask.segreto_annullato": "Richiesta annullata: {label} non è stato fornito.",
   "ask.segreto_non_mostrato": "Richiesta non mostrata: {label} va inserito dall'app.",
-  "ask.banner_domande": "{n, plural, one {L'assistente ha una domanda in attesa} other {L'assistente ha # domande in attesa}}",
-  "ask.banner_segreti": "{n, plural, one {L'assistente chiede un valore riservato} other {L'assistente chiede # valori riservati}}",
+  "ask.banner_domande":
+    "{n, plural, one {L'assistente ha una domanda in attesa} other {L'assistente ha # domande in attesa}}",
+  "ask.banner_segreti":
+    "{n, plural, one {L'assistente chiede un valore riservato} other {L'assistente chiede # valori riservati}}",
   "ask.banner_altra_sessione": "Rispondi nella sessione «{title}».",
   "ask.banner_sessione_sconosciuta": "Apri la chat per rispondere.",
   "ask.apri_la_sessione": "Apri la sessione",
   "ask.apri_la_chat": "Apri la chat",
   "ask.dopo_contenuti_esterni": "Richiesta arrivata dopo la lettura di contenuti esterni.",
-  "ask.dopo_contenuti_esterni_hint": "Quello che l'assistente ha letto potrebbe averla suggerita: consenti solo se è davvero ciò che volevi.",
+  "ask.dopo_contenuti_esterni_hint":
+    "Quello che l'assistente ha letto potrebbe averla suggerita: consenti solo se è davvero ciò che volevi.",
 } as const;

@@ -1,13 +1,16 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Open modals, innermost last: only the top one reacts to Esc and Tab. */
 const stack: symbol[] = [];
 
 function focusables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.hasAttribute("hidden") && el.getClientRects().length > 0);
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => !el.hasAttribute("hidden") && el.getClientRects().length > 0,
+  );
 }
 
 /**
@@ -69,7 +72,13 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
 }
 
 /** Backdrop + positioned surface rendered in a portal; the base of every overlay. */
-export function ModalShell({ variant, title, onClose, children, className }: {
+export function ModalShell({
+  variant,
+  title,
+  onClose,
+  children,
+  className,
+}: {
   variant: "dialog" | "drawer" | "sheet" | "palette";
   /** Accessible name of the dialog. */
   title: string;

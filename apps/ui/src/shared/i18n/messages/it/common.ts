@@ -4,7 +4,8 @@ export const commonIt = {
   "time.days": "{n} gg",
   "common.language": "Lingua",
   "common.language_auto_short": "Automatica",
-  "common.language_hint": "Automatica segue la lingua del dispositivo. Vale anche per le risposte degli assistenti nelle nuove conversazioni.",
+  "common.language_hint":
+    "Automatica segue la lingua del dispositivo. Vale anche per le risposte degli assistenti nelle nuove conversazioni.",
   "common.error_unknown": "Errore sconosciuto",
   "common.error_network": "Impossibile raggiungere il workspace: controlla la connessione.",
 } as const;

@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { McpElicitationAnswer } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
-import type { McpElicitationAnswer } from "../../shared/api/types";
 
-import { t } from "../../shared/i18n";
 const ELICITATION_POLL_MS = 2_500;
 
 /** The prompts of the connected MCP servers (only asked when `enabled`: developer mode). */
@@ -18,7 +18,11 @@ export function useMcpPrompts(enabled: boolean) {
 export function useMcpElicitations() {
   const api = useApi();
   const live = useWorkspaceEventsConnected();
-  return useQuery({ queryKey: qk.mcpElicitations(), queryFn: () => api.mcpElicitations(), refetchInterval: live ? false : ELICITATION_POLL_MS });
+  return useQuery({
+    queryKey: qk.mcpElicitations(),
+    queryFn: () => api.mcpElicitations(),
+    refetchInterval: live ? false : ELICITATION_POLL_MS,
+  });
 }
 
 export function useRespondMcpElicitation() {

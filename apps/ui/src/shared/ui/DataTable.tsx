@@ -1,7 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
-import { cx } from "../lib/cx";
-
 import { t } from "../i18n";
+import { cx } from "../lib/cx";
 export interface Column<T> {
   key: string;
   header: ReactNode;
@@ -14,7 +13,17 @@ export interface Column<T> {
 const INTERACTIVE_SELECTOR = "a, button, input, select, textarea, [role='button'], [role='link']";
 
 /** Data table inside a horizontally scrollable wrapper (it never widens the page on phones). */
-export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable, rowActionLabel, empty, label, className }: {
+export function DataTable<T>({
+  columns,
+  rows,
+  rowKey,
+  onRowClick,
+  isRowClickable,
+  rowActionLabel,
+  empty,
+  label,
+  className,
+}: {
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string;
@@ -43,7 +52,11 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable
       <table className="data" aria-label={label}>
         <thead>
           <tr>
-            {columns.map((c) => <th key={c.key} scope="col">{c.header}</th>)}
+            {columns.map((c) => (
+              <th key={c.key} scope="col">
+                {c.header}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -66,7 +79,9 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable
                       >
                         {c.render(row)}
                       </button>
-                    ) : c.render(row)}
+                    ) : (
+                      c.render(row)
+                    )}
                   </td>
                 ))}
               </tr>
@@ -74,7 +89,9 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable
           })}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={columns.length} className="table-empty">{empty ?? t("ui.nessun_dato")}</td>
+              <td colSpan={columns.length} className="table-empty">
+                {empty ?? t("ui.nessun_dato")}
+              </td>
             </tr>
           )}
         </tbody>

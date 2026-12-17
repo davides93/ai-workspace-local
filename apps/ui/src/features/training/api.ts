@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { AdapterInfo, DatasetInfo, DatasetSpec, TrainJob, TrainJobRequest } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AdapterInfo, DatasetInfo, DatasetSpec, TrainJob, TrainJobRequest } from "../../shared/api/types";
 import { isActive, TRAIN_POLL_MS } from "./model/training";
-
-import { t } from "../../shared/i18n";
 export function useTrainDoctor() {
   const api = useApi();
   return useQuery({ queryKey: qk.training.doctor(), queryFn: () => api.trainDoctor() });
@@ -47,7 +46,10 @@ export function useBuildDataset() {
     meta: { handled: true },
     onSuccess: (d) => {
       toast(t("training.dataset_creato", { name: d.name }));
-      qc.setQueryData<DatasetInfo[]>(qk.training.datasets(), (list) => [d, ...(list ?? []).filter((x) => x.id !== d.id)]);
+      qc.setQueryData<DatasetInfo[]>(qk.training.datasets(), (list) => [
+        d,
+        ...(list ?? []).filter((x) => x.id !== d.id),
+      ]);
       void qc.invalidateQueries({ queryKey: qk.training.datasets() });
     },
   });

@@ -1,14 +1,16 @@
 // Italian messages of "devices" (source of truth). One entry per line.
 export const devicesIt = {
   "devices.dispositivi": "Dispositivi",
-  "devices.il_profilo_hardware_guida_la": "Il profilo hardware guida la scelta automatica di runtime e modelli; puoi sempre forzarla.",
+  "devices.il_profilo_hardware_guida_la":
+    "Il profilo hardware guida la scelta automatica di runtime e modelli; puoi sempre forzarla.",
   "devices.nella_rete": "Nella rete",
   "devices.cerca_di_nuovo_nella_rete": "Cerca di nuovo nella rete",
   "devices.dispositivi_trovati_nella_rete": "Dispositivi trovati nella rete",
   "devices.accoppiato": "accoppiato",
   "devices.accoppia": "Accoppia",
   "devices.nessun_altro_dispositivo_ai_workspace": "Nessun altro dispositivo AI Workspace trovato in questa rete.",
-  "devices.la_scoperta_automatica_funziona_con": "La scoperta automatica funziona con l'accesso dalla LAN attivo. Puoi sempre accoppiare per indirizzo.",
+  "devices.la_scoperta_automatica_funziona_con":
+    "La scoperta automatica funziona con l'accesso dalla LAN attivo. Puoi sempre accoppiare per indirizzo.",
   "devices.memoria": "Memoria",
   "devices.ram_in_uso": "RAM in uso",
   "devices.usati_di": "{p} usati di {p2}",
@@ -20,7 +22,8 @@ export const devicesIt = {
   "devices.nessun_acceleratore_rilevato_i_modelli": "Nessun acceleratore rilevato: i modelli girano su CPU.",
   "devices.rete_di_dispositivi": "Rete di dispositivi",
   "devices.aiw_peer": "aiw-peer",
-  "devices.un_dispositivo_accoppiato_presta_i": "Un dispositivo accoppiato presta i suoi modelli (runtime {span}) e i suoi agenti e strumenti (server MCP): il telefono usa la GPU del PC, il PC delega i task che servono sul telefono. Le altre app parlano con gli agenti via A2A.",
+  "devices.un_dispositivo_accoppiato_presta_i":
+    "Un dispositivo accoppiato presta i suoi modelli (runtime {span}) e i suoi agenti e strumenti (server MCP): il telefono usa la GPU del PC, il PC delega i task che servono sul telefono. Le altre app parlano con gli agenti via A2A.",
   "devices.accoppia_per_indirizzo": "Accoppia per indirizzo",
   "devices.indirizzo": "Indirizzo",
   "devices.codice": "Codice",
@@ -34,12 +37,14 @@ export const devicesIt = {
   "devices.codice_di_pairing": "Codice di pairing",
   "devices.codice_di_pairing_2": "Codice di pairing {p}",
   "devices.copia": "Copia",
-  "devices.inquadra_il_qr_con_la": "Inquadra il QR con la fotocamera del telefono: apre l'app già accoppiata. Da un altro PC inserisci l'indirizzo e il codice.",
+  "devices.inquadra_il_qr_con_la":
+    "Inquadra il QR con la fotocamera del telefono: apre l'app già accoppiata. Da un altro PC inserisci l'indirizzo e il codice.",
   "devices.solo_locale": "solo locale",
   "devices.mdns_attivo": "mDNS attivo",
   "devices.spenta": "spenta",
   "devices.aiw_serve_lan": "aiw serve --lan",
-  "devices.attiva_accesso_dalla_lan_nelle": "Attiva «Accesso dalla LAN» nelle Impostazioni (o avvia {span}): le richieste dalla LAN richiedono sempre il token di pairing.",
+  "devices.attiva_accesso_dalla_lan_nelle":
+    "Attiva «Accesso dalla LAN» nelle Impostazioni (o avvia {span}): le richieste dalla LAN richiedono sempre il token di pairing.",
   "devices.dispositivi_accoppiati": "Dispositivi accoppiati",
   "devices.runtime_condivisi_da": "Runtime condivisi da {name}",
   "devices.rimuovi": "Rimuovi {name}",
@@ -59,7 +64,8 @@ export const devicesIt = {
   "devices.dati": "Dati",
   "devices.workspace": "Workspace",
   "devices.versione": "Versione",
-  "devices.mac_app_store_sandbox_nessun": "Mac App Store (sandbox): nessun programma esterno, cartella di lavoro dell'app",
+  "devices.mac_app_store_sandbox_nessun":
+    "Mac App Store (sandbox): nessun programma esterno, cartella di lavoro dell'app",
   "devices.scoperta": "Scoperta",
   "devices.molto_piccolo": "Molto piccolo",
   "devices.modelli_di_sistema_e_fino": "Modelli di sistema e fino a 1–2B (Gemma 4 E2B, Qwen3 0.6B)",
@@ -70,14 +76,20 @@ export const devicesIt = {
   "devices.grande": "Grande",
   "devices.moe_fino_a_circa_35b": "MoE fino a circa 35B (A3B) e densi fino a 27–32B",
   "devices.molto_grande": "Molto grande",
-  "devices.memoria_unificata_i_modelli_possono": "Memoria unificata: i modelli possono usare al massimo il {percent}% della RAM.",
-  "devices.nessuna_gpu_dedicata_i_modelli": "Nessuna GPU dedicata: i modelli girano su CPU e possono usare metà della RAM.",
-  "devices.la_memoria_della_gpu_e": "La memoria della GPU è il limite: i modelli che ci stanno girano interamente su GPU.",
-  "devices.poca_memoria_sulla_gpu_i": "Poca memoria sulla GPU: i modelli più grandi vanno in parte su CPU, usando metà della RAM.",
+  "devices.memoria_unificata_i_modelli_possono":
+    "Memoria unificata: i modelli possono usare al massimo il {percent}% della RAM.",
+  "devices.nessuna_gpu_dedicata_i_modelli":
+    "Nessuna GPU dedicata: i modelli girano su CPU e possono usare metà della RAM.",
+  "devices.la_memoria_della_gpu_e":
+    "La memoria della GPU è il limite: i modelli che ci stanno girano interamente su GPU.",
+  "devices.poca_memoria_sulla_gpu_i":
+    "Poca memoria sulla GPU: i modelli più grandi vanno in parte su CPU, usando metà della RAM.",
   "devices.indica_l_indirizzo_del_dispositivo": "Indica l'indirizzo del dispositivo (host:porta)",
   "devices.il_codice_e_di_6": "Il codice è di 6 cifre",
-  "devices.serve_l_impronta_del_certificato": "Serve l'impronta del certificato (64 cifre esadecimali), che trovi in Sicurezza → Rete sull'altro dispositivo",
-  "devices.vuoi_rimuovere_il_dispositivo": "Vuoi rimuovere {name}? I suoi modelli e agenti non saranno più disponibili qui; potrai accoppiarlo di nuovo con il codice.",
+  "devices.serve_l_impronta_del_certificato":
+    "Serve l'impronta del certificato (64 cifre esadecimali), che trovi in Sicurezza → Rete sull'altro dispositivo",
+  "devices.vuoi_rimuovere_il_dispositivo":
+    "Vuoi rimuovere {name}? I suoi modelli e agenti non saranno più disponibili qui; potrai accoppiarlo di nuovo con il codice.",
   "devices.densi_da_70b_moe_da": "Densi da 70B, MoE da oltre 100B con offload",
   "devices.non_disponibile": "non disponibile",
 } as const;

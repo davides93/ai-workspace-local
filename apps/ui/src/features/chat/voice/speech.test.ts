@@ -22,7 +22,9 @@ describe("pickVoice", () => {
 
 describe("plainText", () => {
   it("drops the Markdown syntax", () => {
-    expect(plainText("## Titolo\n\n**Grassetto** e `codice` con [un link](https://x.it/a).")).toBe("Titolo. Grassetto e codice con un link.");
+    expect(plainText("## Titolo\n\n**Grassetto** e `codice` con [un link](https://x.it/a).")).toBe(
+      "Titolo. Grassetto e codice con un link.",
+    );
     expect(plainText("- uno\n- due\n> citazione")).toBe("uno due citazione");
     expect(plainText("vedi https://example.com/pagina ora")).toBe("vedi link ora");
   });
@@ -39,7 +41,11 @@ describe("plainText", () => {
 
 describe("chunks", () => {
   it("splits on sentence ends followed by a space and keeps names and numbers whole", () => {
-    expect(chunks("Apro INDEX.md. Costa 3.5 euro! Va bene?", 20)).toEqual(["Apro INDEX.md.", "Costa 3.5 euro!", "Va bene?"]);
+    expect(chunks("Apro INDEX.md. Costa 3.5 euro! Va bene?", 20)).toEqual([
+      "Apro INDEX.md.",
+      "Costa 3.5 euro!",
+      "Va bene?",
+    ]);
   });
   it("packs short sentences together up to the limit", () => {
     expect(chunks("Uno. Due. Tre.", 200)).toEqual(["Uno. Due. Tre."]);

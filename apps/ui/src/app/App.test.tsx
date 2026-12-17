@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../shared/api/http";
-import { setStoredUiMode } from "../shared/lib/uiMode";
 import { MockTransport } from "../shared/api/mock";
 import { DEMO_PAIRING_CODE, transportForScenario } from "../shared/api/mock/scenario";
+import { setStoredUiMode } from "../shared/lib/uiMode";
 import { renderApp } from "../test-utils/render";
 
 // The shell around the views: the route table, the simple interface's single chat, the palette and the states of the connection.
@@ -38,7 +38,11 @@ describe("App shell: simple interface", () => {
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     await user.click(within(sheet).getByText("Avanzate"));
     await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));
-    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link").length).toBeGreaterThan(10));
+    await waitFor(() =>
+      expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link").length).toBeGreaterThan(
+        10,
+      ),
+    );
     expect(location.hash).toMatch(/^#\/chat/);
   });
 });
@@ -49,13 +53,17 @@ describe("App shell: Developer interface", () => {
     expect(location.hash).toBe("#/models/catalog");
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(document.title).toBe("Modelli · AI Workspace");
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" })).toHaveAttribute("aria-current", "page");
+    expect(
+      within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" }),
+    ).toHaveAttribute("aria-current", "page");
   });
 
   it("the root is the overview", async () => {
     await renderApp({ route: "/", mode: "developer" });
     expect(location.hash).toBe("#/");
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Panoramica" })).toHaveAttribute("aria-current", "page");
+    expect(
+      within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Panoramica" }),
+    ).toHaveAttribute("aria-current", "page");
   });
 
   it("a page that does not exist is a page, not a crash", async () => {
@@ -75,7 +83,10 @@ describe("App shell: Developer interface", () => {
     await waitFor(() => expect(location.hash).toMatch(/^#\/runtimes/));
     expect(screen.queryByRole("dialog", { name: "Cerca e comandi" })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
-    await user.type(within(await screen.findByRole("dialog", { name: "Cerca e comandi" })).getByRole("combobox"), "semplice");
+    await user.type(
+      within(await screen.findByRole("dialog", { name: "Cerca e comandi" })).getByRole("combobox"),
+      "semplice",
+    );
     await user.keyboard("{Enter}");
     await waitFor(() => expect(location.hash).toMatch(/^#\/chat/));
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull());
@@ -94,7 +105,9 @@ describe("App shell: the connection", () => {
     // The configuration cannot be read, so the mode kept on the device decides: this device is the Developer's.
     setStoredUiMode("developer");
     const { user } = await renderApp({ route: "/models", mode: "developer", api });
-    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest('[role="alert"]') as HTMLElement;
+    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
     expect(banner).not.toBeNull();
     const retry = within(banner).getByRole("button", { name: "Riprova" });
     await user.click(retry);
@@ -113,7 +126,9 @@ describe("App shell: the connection", () => {
     const api = new MockTransport();
     const system = vi.spyOn(api, "system").mockRejectedValue(new ApiError(503, "non risponde"));
     const { user } = await renderApp({ route: "/", mode: "developer", api });
-    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest('[role="alert"]') as HTMLElement;
+    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
     system.mockRestore();
     await user.click(within(banner).getByRole("button", { name: "Riprova" }));
     await waitFor(() => expect(screen.queryByText("Connessione al workspace persa")).toBeNull(), { timeout: 8000 });

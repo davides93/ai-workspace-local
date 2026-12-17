@@ -35,7 +35,14 @@ export type Block =
 
 const MAX_DEPTH = 8;
 const ESCAPABLE = "\\`*_{}[]()#+-.!~|<>";
-const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " " };
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&nbsp;": " ",
+};
 
 const decodeEntities = (s: string) => s.replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m]);
 const isAlnum = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
@@ -245,7 +252,9 @@ export function parseInline(src: string, depth = 0): Inline[] {
       if (link) {
         flush();
         const href = safeHref(link.url);
-        const label: Inline[] = image ? [{ t: "text", v: link.label.trim() || link.url }] : parseInline(link.label, depth + 1);
+        const label: Inline[] = image
+          ? [{ t: "text", v: link.label.trim() || link.url }]
+          : parseInline(link.label, depth + 1);
         if (href) out.push({ t: "link", href, c: label.length > 0 ? label : [{ t: "text", v: href }] });
         else out.push(...label);
         i = link.end;
@@ -324,9 +333,23 @@ interface Marker {
 
 function marker(line: string): Marker | null {
   const b = BULLET.exec(line);
-  if (b) return { indent: b[1].length, ordered: false, number: 1, offset: b[1].length + 1 + Math.min(b[3].length, 4), text: b[4] };
+  if (b)
+    return {
+      indent: b[1].length,
+      ordered: false,
+      number: 1,
+      offset: b[1].length + 1 + Math.min(b[3].length, 4),
+      text: b[4],
+    };
   const o = ORDERED.exec(line);
-  if (o) return { indent: o[1].length, ordered: true, number: Number(o[2]), offset: o[1].length + o[2].length + 1 + Math.min(o[4].length, 4), text: o[5] };
+  if (o)
+    return {
+      indent: o[1].length,
+      ordered: true,
+      number: Number(o[2]),
+      offset: o[1].length + o[2].length + 1 + Math.min(o[4].length, 4),
+      text: o[5],
+    };
   return null;
 }
 
@@ -360,13 +383,21 @@ function splitRow(line: string): string[] {
 function isTableStart(lines: string[], i: number): boolean {
   const head = lines[i];
   const sep = lines[i + 1];
-  return sep !== undefined && head.includes("|") && sep.includes("|") && TABLE_SEP.test(sep) && splitRow(head).length === splitRow(sep).length;
+  return (
+    sep !== undefined &&
+    head.includes("|") &&
+    sep.includes("|") &&
+    TABLE_SEP.test(sep) &&
+    splitRow(head).length === splitRow(sep).length
+  );
 }
 
 /** Does this line begin a block that ends the paragraph above it? */
 function startsBlock(lines: string[], i: number): boolean {
   const l = lines[i];
-  return FENCE_OPEN.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || marker(l) !== null || isTableStart(lines, i);
+  return (
+    FENCE_OPEN.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || marker(l) !== null || isTableStart(lines, i)
+  );
 }
 
 function parseList(lines: string[], start: number, depth: number): { block: Block; next: number } {
@@ -454,7 +485,11 @@ function parseBlockLines(lines: string[], depth: number): Block[] {
           i++;
         }
         i++; // closing fence (an unclosed fence runs to the end: streaming)
-        out.push({ t: "code", lang: (info.trim().split(/\s+/)[0] ?? "").replace(/[^\w+#.-]/g, "").slice(0, 24), v: buf.join("\n") });
+        out.push({
+          t: "code",
+          lang: (info.trim().split(/\s+/)[0] ?? "").replace(/[^\w+#.-]/g, "").slice(0, 24),
+          v: buf.join("\n"),
+        });
         continue;
       }
       const h = HEADING.exec(line);
@@ -485,7 +520,15 @@ function parseBlockLines(lines: string[], depth: number): Block[] {
       }
       if (isTableStart(lines, i)) {
         const head = splitRow(line);
-        const align = splitRow(lines[i + 1]).map<Align>((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : null));
+        const align = splitRow(lines[i + 1]).map<Align>((c) =>
+          c.startsWith(":") && c.endsWith(":")
+            ? "center"
+            : c.endsWith(":")
+              ? "right"
+              : c.startsWith(":")
+                ? "left"
+                : null,
+        );
         const rows: Inline[][][] = [];
         i += 2;
         while (i < lines.length && !isBlank(lines[i]) && lines[i].includes("|")) {
@@ -499,7 +542,8 @@ function parseBlockLines(lines: string[], depth: number): Block[] {
     }
     const para: string[] = [line.trimStart()];
     i++;
-    while (i < lines.length && !isBlank(lines[i]) && (depth >= MAX_DEPTH || !startsBlock(lines, i))) para.push(lines[i++].trimStart());
+    while (i < lines.length && !isBlank(lines[i]) && (depth >= MAX_DEPTH || !startsBlock(lines, i)))
+      para.push(lines[i++].trimStart());
     out.push({ t: "p", c: parseInline(para.join("\n").trimEnd()) });
   }
   return out;
@@ -507,7 +551,13 @@ function parseBlockLines(lines: string[], depth: number): Block[] {
 
 /** Parses a whole document (no caching). */
 export function parseBlocks(text: string): Block[] {
-  return parseBlockLines(text.replace(/\r\n?/g, "\n").replace(/^\t+/gm, (t) => "    ".repeat(t.length)).split("\n"), 0);
+  return parseBlockLines(
+    text
+      .replace(/\r\n?/g, "\n")
+      .replace(/^\t+/gm, (t) => "    ".repeat(t.length))
+      .split("\n"),
+    0,
+  );
 }
 
 // ------------------------------------------------------------------ caching for streaming

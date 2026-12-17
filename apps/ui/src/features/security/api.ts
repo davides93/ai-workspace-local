@@ -1,10 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { ApiTokenCreate, HookConfig, PolicyRule } from "../../shared/api/types";
+import { t as tr } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { ApiTokenCreate, HookConfig, PolicyRule } from "../../shared/api/types";
-
-import { t as tr } from "../../shared/i18n";
 /** Tool catalogue (same query as the Capabilities page): names and risks for the rule tester. */
 export function useToolList() {
   const api = useApi();

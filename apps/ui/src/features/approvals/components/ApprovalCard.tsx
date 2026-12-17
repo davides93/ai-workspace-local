@@ -1,11 +1,11 @@
 import { useId } from "react";
 import { Link } from "../../../app/router";
+import type { ApprovalRequest } from "../../../shared/api/types";
 import { prettyJson, summarizeArgs } from "../../../shared/lib/args";
 import { cx } from "../../../shared/lib/cx";
 import { RISK_LABEL, RISK_TONE } from "../../../shared/lib/risk";
 import { chatPathForRun } from "../../../shared/lib/runIndex";
 import { Button, CodeBlock, Icon, Pill } from "../../../shared/ui";
-import type { ApprovalRequest } from "../../../shared/api/types";
 import { isManagementTool } from "../../ask/model";
 import { CLOUD_IMAGE_CONSENT_TOOL } from "../../chat/model/items";
 import { CloudEscalationCard } from "./CloudEscalationCard";
@@ -41,11 +41,22 @@ export interface ApprovalCardProps {
  * decision buttons, or the decision once it is taken.
  */
 export function ApprovalCard(props: ApprovalCardProps) {
+  const id = useId();
   if (props.request.tool === "cloud_escalation") {
     return <CloudEscalationCard {...props} />;
   }
-  const { request, resolved, variant = "full", pending, onRespond, allowRemember, afterExternal, selected, showShortcuts, onSelect } = props;
-  const id = useId();
+  const {
+    request,
+    resolved,
+    variant = "full",
+    pending,
+    onRespond,
+    allowRemember,
+    afterExternal,
+    selected,
+    showShortcuts,
+    onSelect,
+  } = props;
   const decided = resolved !== undefined;
   const compact = variant === "compact";
   const size = compact ? "sm" : "md";
@@ -53,14 +64,25 @@ export function ApprovalCard(props: ApprovalCardProps) {
   if (request.tool === CLOUD_IMAGE_CONSENT_TOOL) {
     const args = (request.args && typeof request.args === "object" ? request.args : {}) as Record<string, unknown>;
     const imageCount = typeof args.image_count === "number" && args.image_count > 0 ? Math.floor(args.image_count) : 1;
-    const runtime = typeof args.runtime_name === "string" && args.runtime_name
-      ? args.runtime_name
-      : (typeof args.runtime === "string" && args.runtime ? args.runtime : "cloud");
+    const runtime =
+      typeof args.runtime_name === "string" && args.runtime_name
+        ? args.runtime_name
+        : typeof args.runtime === "string" && args.runtime
+          ? args.runtime
+          : "cloud";
     const model = typeof args.model === "string" && args.model ? args.model : "";
     const target = model ? `${runtime} (${model})` : runtime;
     return (
       <article
-        className={cx("apv", `apv-${variant}`, "apv-risk-medium", "apv-privacy", decided ? "is-decided" : "is-open", onSelect && "is-selectable", selected && "is-selected")}
+        className={cx(
+          "apv",
+          `apv-${variant}`,
+          "apv-risk-medium",
+          "apv-privacy",
+          decided ? "is-decided" : "is-open",
+          onSelect && "is-selectable",
+          selected && "is-selected",
+        )}
         aria-labelledby={`${id}-tool`}
         aria-current={selected || undefined}
         onFocusCapture={onSelect}
@@ -68,7 +90,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
       >
         <header className="apv-head">
           <Icon name="shield" size={16} />
-          <b id={`${id}-tool`} className="apv-tool">{t("chat.privacy_image_consent_title")}</b>
+          <b id={`${id}-tool`} className="apv-tool">
+            {t("chat.privacy_image_consent_title")}
+          </b>
           {decided && (
             <Pill tone={resolved ? "ok" : "neutral"}>
               <Icon name={resolved ? "check" : "shield"} size={12} />
@@ -79,11 +103,25 @@ export function ApprovalCard(props: ApprovalCardProps) {
         <p className="apv-reason">{t("chat.privacy_image_consent_body", { n: imageCount, target })}</p>
         {!decided && onRespond && (
           <div className="apv-actions">
-            <Button variant="primary" size={size} icon="check" disabled={pending} aria-keyshortcuts={showShortcuts ? "A" : undefined} onClick={() => onRespond("allow")}>
-              {t("chat.privacy_allow_image_once")}{showShortcuts && <kbd aria-hidden="true">A</kbd>}
+            <Button
+              variant="primary"
+              size={size}
+              icon="check"
+              disabled={pending}
+              aria-keyshortcuts={showShortcuts ? "A" : undefined}
+              onClick={() => onRespond("allow")}
+            >
+              {t("chat.privacy_allow_image_once")}
+              {showShortcuts && <kbd aria-hidden="true">A</kbd>}
             </Button>
-            <Button size={size} disabled={pending} aria-keyshortcuts={showShortcuts ? "N" : undefined} onClick={() => onRespond("deny")}>
-              {t("chat.privacy_keep_stripped")}{showShortcuts && <kbd aria-hidden="true">N</kbd>}
+            <Button
+              size={size}
+              disabled={pending}
+              aria-keyshortcuts={showShortcuts ? "N" : undefined}
+              onClick={() => onRespond("deny")}
+            >
+              {t("chat.privacy_keep_stripped")}
+              {showShortcuts && <kbd aria-hidden="true">N</kbd>}
             </Button>
           </div>
         )}
@@ -95,7 +133,14 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const chatPath = chatPathForRun(request.run_id);
   return (
     <article
-      className={cx("apv", `apv-${variant}`, `apv-risk-${request.risk}`, decided ? "is-decided" : "is-open", onSelect && "is-selectable", selected && "is-selected")}
+      className={cx(
+        "apv",
+        `apv-${variant}`,
+        `apv-risk-${request.risk}`,
+        decided ? "is-decided" : "is-open",
+        onSelect && "is-selectable",
+        selected && "is-selected",
+      )}
       aria-labelledby={`${id}-tool`}
       aria-current={selected || undefined}
       onFocusCapture={onSelect}
@@ -104,13 +149,25 @@ export function ApprovalCard(props: ApprovalCardProps) {
       {!decided && !compact && !onSelect && <span className="apv-eyebrow">{t("approvals.serve_la_tua_conferma")}</span>}
       <header className="apv-head">
         <Icon name="shield" size={16} />
-        <b id={`${id}-tool`} className="apv-tool mono">{request.tool}</b>
+        <b id={`${id}-tool`} className="apv-tool mono">
+          {request.tool}
+        </b>
         <Pill tone={RISK_TONE[request.risk]}>{t("approvals.rischio", { p: RISK_LABEL[request.risk] })}</Pill>
-        {decided && <Pill tone={resolved ? "ok" : "crit"}><Icon name={resolved ? "check" : "close"} size={12} />{resolved ? t("approvals.consentito") : t("approvals.negato")}</Pill>}
+        {decided && (
+          <Pill tone={resolved ? "ok" : "crit"}>
+            <Icon name={resolved ? "check" : "close"} size={12} />
+            {resolved ? t("approvals.consentito") : t("approvals.negato")}
+          </Pill>
+        )}
       </header>
       <p className="apv-reason">{request.reason}</p>
       {afterExternal && !decided && (
-        <p className="apv-external"><Icon name="alert" size={14} /><span><b>{t("ask.dopo_contenuti_esterni")}</b> {t("ask.dopo_contenuti_esterni_hint")}</span></p>
+        <p className="apv-external">
+          <Icon name="alert" size={14} />
+          <span>
+            <b>{t("ask.dopo_contenuti_esterni")}</b> {t("ask.dopo_contenuti_esterni_hint")}
+          </span>
+        </p>
       )}
       {summary && (
         <details className="apv-args">
@@ -123,22 +180,49 @@ export function ApprovalCard(props: ApprovalCardProps) {
       )}
       {!decided && onRespond && (
         <div className="apv-actions">
-          <Button variant="primary" size={size} icon="check" disabled={pending} aria-keyshortcuts={showShortcuts ? "Alt+Shift+A" : undefined} onClick={() => onRespond("allow")}>
-            {t("approvals.allow")}{showShortcuts && <kbd aria-hidden="true">Alt+Shift+A</kbd>}
+          <Button
+            variant="primary"
+            size={size}
+            icon="check"
+            disabled={pending}
+            aria-keyshortcuts={showShortcuts ? "Alt+Shift+A" : undefined}
+            onClick={() => onRespond("allow")}
+          >
+            {t("approvals.allow")}
+            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+A</kbd>}
           </Button>
           {allowRemember && !isManagementTool(request.tool) && (
-            <Button size={size} disabled={pending} onClick={() => onRespond("allow", true)} title={tr("approvals.non_chiedere_piu_conferma_per")}>
-              {t("approvals.consenti_per_la_sessione")}</Button>
+            <Button
+              size={size}
+              disabled={pending}
+              onClick={() => onRespond("allow", true)}
+              title={tr("approvals.non_chiedere_piu_conferma_per")}
+            >
+              {t("approvals.consenti_per_la_sessione")}
+            </Button>
           )}
-          <Button variant="danger" size={size} disabled={pending} aria-keyshortcuts={showShortcuts ? "Alt+Shift+N" : undefined} onClick={() => onRespond("deny")}>
-            {t("approvals.deny")}{showShortcuts && <kbd aria-hidden="true">Alt+Shift+N</kbd>}
+          <Button
+            variant="danger"
+            size={size}
+            disabled={pending}
+            aria-keyshortcuts={showShortcuts ? "Alt+Shift+N" : undefined}
+            onClick={() => onRespond("deny")}
+          >
+            {t("approvals.deny")}
+            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+N</kbd>}
           </Button>
         </div>
       )}
       {!compact && (
         <footer className="apv-meta">
-          <span>{t("approvals.run_label")} <code>{request.run_id}</code></span>
-          {chatPath && <Link to={chatPath} className="apv-link">{t("approvals.apri_la_sessione")}{" "}<Icon name="forward" size={12} /></Link>}
+          <span>
+            {t("approvals.run_label")} <code>{request.run_id}</code>
+          </span>
+          {chatPath && (
+            <Link to={chatPath} className="apv-link">
+              {t("approvals.apri_la_sessione")} <Icon name="forward" size={12} />
+            </Link>
+          )}
         </footer>
       )}
     </article>

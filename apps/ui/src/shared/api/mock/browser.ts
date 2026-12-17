@@ -1,5 +1,12 @@
 import { ApiError } from "../http";
-import type { BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserHandover, BrowserInput, BrowserState } from "../types";
+import type {
+  BrowserControlAction,
+  BrowserDialogReply,
+  BrowserFrame,
+  BrowserHandover,
+  BrowserInput,
+  BrowserState,
+} from "../types";
 
 // The controlled browser of the demo: a fake page (a quotes table, a sign-in form, a members' area) drawn as a small SVG, and the same rules as the
 // engine (`aiw-tools` `browser::Control`): who drives it, input only while the person drives and nothing of the agent is in flight, a window of the
@@ -21,11 +28,26 @@ const FIELD_Y: Record<FocusId, [number, number]> = { email: [0.3, 0.44], passwor
 const W = 1000;
 const H = 500;
 const HOST = "fornitori.example.com";
-const TITLES: Record<Screen, string> = { quotes: "Preventivi fornitori", login: "Accedi · Fornitori", area: "Area riservata · Fornitori" };
+const TITLES: Record<Screen, string> = {
+  quotes: "Preventivi fornitori",
+  login: "Accedi · Fornitori",
+  area: "Area riservata · Fornitori",
+};
 
-const closedState = (): BrowserState => ({ running: false, headless: false, mode: "agent", agent_busy: false, stale: false, handover: null, page: null, dialog: null, focus: null });
+const closedState = (): BrowserState => ({
+  running: false,
+  headless: false,
+  mode: "agent",
+  agent_busy: false,
+  stale: false,
+  handover: null,
+  page: null,
+  dialog: null,
+  focus: null,
+});
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+const esc = (s: string) =>
+  s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 
 export class BrowserDemo {
   private s: BrowserState = closedState();
@@ -37,7 +59,13 @@ export class BrowserDemo {
   constructor(private readonly onChange?: () => void) {}
 
   state(): BrowserState {
-    return { ...structuredClone(this.s), focus: this.s.mode === "human" && !this.s.agent_busy && !this.s.dialog && this.focusId ? FOCUS_TEXT[this.focusId] : null };
+    return {
+      ...structuredClone(this.s),
+      focus:
+        this.s.mode === "human" && !this.s.agent_busy && !this.s.dialog && this.focusId
+          ? FOCUS_TEXT[this.focusId]
+          : null,
+    };
   }
 
   /** The agent opens (or navigates) the page: a browser runs from now on. */
@@ -90,7 +118,8 @@ export class BrowserDemo {
     if (action === "pause") {
       if (mode === "agent") this.s.mode = "paused";
     } else if (action === "resume") {
-      if (mode === "human") throw new ApiError(409, "il browser è in mano all'utente: restituiscilo con «Restituisci all'agente»");
+      if (mode === "human")
+        throw new ApiError(409, "il browser è in mano all'utente: restituiscilo con «Restituisci all'agente»");
       if (mode === "paused") this.s.mode = "agent";
     } else if (action === "take") {
       this.s.mode = "human";
@@ -116,7 +145,8 @@ export class BrowserDemo {
     if (this.s.agent_busy) throw new ApiError(409, "l'agente sta finendo un'azione: riprova tra un istante");
     if (this.s.dialog) throw new ApiError(409, "una finestra del sito aspetta una risposta: rispondi prima a quella");
     if (input.type === "text") {
-      if (Array.from(input.text).length > 512) throw new ApiError(400, "il testo è troppo lungo: al massimo 512 caratteri");
+      if (Array.from(input.text).length > 512)
+        throw new ApiError(400, "il testo è troppo lungo: al massimo 512 caratteri");
       this.typeChars(Array.from(input.text).length);
     } else if (input.type === "key") {
       this.key(input.key, input.shift);
@@ -160,7 +190,8 @@ export class BrowserDemo {
   private click(x: number, y: number): void {
     if (this.screen === "area") {
       // The «Esci» link, bottom right: the site asks first.
-      if (x > 0.78 && y > 0.82) this.s.dialog = { kind: "confirm", message: "Vuoi davvero uscire dall'area riservata?", default_text: "" };
+      if (x > 0.78 && y > 0.82)
+        this.s.dialog = { kind: "confirm", message: "Vuoi davvero uscire dall'area riservata?", default_text: "" };
       return;
     }
     if (this.screen !== "login") return;

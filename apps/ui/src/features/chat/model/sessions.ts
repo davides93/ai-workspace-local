@@ -1,7 +1,6 @@
-import { matchesQuery } from "../../../shared/lib/text";
 import type { Session } from "../../../shared/api/types";
-
 import { t as tr } from "../../../shared/i18n";
+import { matchesQuery } from "../../../shared/lib/text";
 /** Longest title the backend accepts (`MAX_TITLE_CHARS`). */
 export const MAX_TITLE = 200;
 
@@ -9,12 +8,24 @@ export type DayGroupId = "today" | "yesterday" | "week" | "older";
 export type SessionGroupId = "pinned" | DayGroupId | "archived";
 
 export const DAY_GROUP_LABEL: Record<SessionGroupId, string> = {
-  get pinned() { return tr("chat.fissate"); },
-  get today() { return tr("chat.oggi"); },
-  get yesterday() { return tr("chat.ieri"); },
-  get week() { return tr("chat.questa_settimana"); },
-  get older() { return tr("chat.prima"); },
-  get archived() { return tr("chat.archiviate"); },
+  get pinned() {
+    return tr("chat.fissate");
+  },
+  get today() {
+    return tr("chat.oggi");
+  },
+  get yesterday() {
+    return tr("chat.ieri");
+  },
+  get week() {
+    return tr("chat.questa_settimana");
+  },
+  get older() {
+    return tr("chat.prima");
+  },
+  get archived() {
+    return tr("chat.archiviate");
+  },
 };
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -98,7 +109,9 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
 
   const result: SessionGroup[] = [];
 
-  const pinnedRoots = active.filter((s) => !!s.pinned_at).sort((a, b) => (b.pinned_at ?? "").localeCompare(a.pinned_at ?? ""));
+  const pinnedRoots = active
+    .filter((s) => !!s.pinned_at)
+    .sort((a, b) => (b.pinned_at ?? "").localeCompare(a.pinned_at ?? ""));
   if (pinnedRoots.length > 0) {
     const entries = expand(pinnedRoots);
     result.push({ id: "pinned", label: DAY_GROUP_LABEL.pinned, sessions: entries.map((e) => e.session), entries });
@@ -137,21 +150,30 @@ export function resolveOpenSession(
   remembered: Session | null,
 ): Session | null {
   if (!urlId) return null;
-  return visible?.find((s) => s.id === urlId)
-    ?? cached?.find((s) => s.id === urlId)
-    ?? (remembered?.id === urlId ? remembered : null);
+  return (
+    visible?.find((s) => s.id === urlId) ??
+    cached?.find((s) => s.id === urlId) ??
+    (remembered?.id === urlId ? remembered : null)
+  );
 }
 
 /** Sessions whose title, topic, or agent name contains every word of the query. */
-export function filterSessions(sessions: Session[], query: string, agentName: (agentId: string) => string | undefined): Session[] {
+export function filterSessions(
+  sessions: Session[],
+  query: string,
+  agentName: (agentId: string) => string | undefined,
+): Session[] {
   if (!query.trim()) return sessions;
-  return sessions.filter((s) => matchesQuery(`${s.title} ${s.topic ?? ""} ${agentName(s.agent_id) ?? s.agent_id}`, query));
+  return sessions.filter((s) =>
+    matchesQuery(`${s.title} ${s.topic ?? ""} ${agentName(s.agent_id) ?? s.agent_id}`, query),
+  );
 }
 
 /** A new title: spaces collapsed, not empty, not longer than the backend allows. */
 export function validateTitle(raw: string): { ok: true; title: string } | { ok: false; error: string } {
   const title = raw.split(/\s+/).filter(Boolean).join(" ");
   if (!title) return { ok: false, error: tr("chat.il_titolo_non_puo_essere") };
-  if ([...title].length > MAX_TITLE) return { ok: false, error: tr("chat.il_titolo_supera_i_caratteri", { max: MAX_TITLE }) };
+  if ([...title].length > MAX_TITLE)
+    return { ok: false, error: tr("chat.il_titolo_supera_i_caratteri", { max: MAX_TITLE }) };
   return { ok: true, title };
 }

@@ -1,78 +1,93 @@
-import { useMcpPrompts } from "../mcp/api";
-import { McpPromptPicker } from "../mcp/McpPromptPicker";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, navigate, useParams } from "../../app/router";
-import { useUiMode } from "../../app/useUiMode";
 import { openMenu } from "../../app/shell/openMenu";
-import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
-import { newSessionAgentId } from "../../shared/lib/agents";
-import { forgetSessionRuns } from "../../shared/lib/runIndex";
-import { errorMessage } from "../../shared/lib/errors";
-import { toast } from "../../shared/lib/toast";
-import { qk } from "../../shared/query/keys";
+import { useUiMode } from "../../app/useUiMode";
 import { useApi } from "../../shared/api/context";
-import { useSystem } from "../../shared/query/system";
 import type { Session } from "../../shared/api/types";
-import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
-import { useMediaQuery } from "../../shared/lib/useMediaQuery";
-import { useAgents, useProfiles } from "../agents/api";
-import { memoryFitNotice } from "./model/memoryFit";
-import { useModels, useRecommend } from "../models/api";
+import { newSessionAgentId } from "../../shared/lib/agents";
+import { errorMessage } from "../../shared/lib/errors";
 import { profileRoleLabel } from "../../shared/lib/modelRole";
-import { autoProfileFromAdvice } from "../models/model/adviser";
-import { canReason } from "../../shared/lib/thinking";
-import { useLessons } from "../learning/api";
-import { RememberCard } from "../learning/components/RememberCard";
-import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
-import { useTeams } from "../teams/api";
-import { teamAsAgent, teamIdOf } from "../teams/model/teams";
+import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
 import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
-import { useConfig } from "../settings/api";
-import { cloudPrivacySummary, isExternalRuntime, isLocalOnly, isMaskingActiveForRuntime } from "../settings/model/privacy";
-import { useRuntimes } from "../runtimes/api";
+import { forgetSessionRuns } from "../../shared/lib/runIndex";
+import { canReason } from "../../shared/lib/thinking";
+import { toast } from "../../shared/lib/toast";
+import { useMediaQuery } from "../../shared/lib/useMediaQuery";
+import { qk } from "../../shared/query/keys";
+import { useSystem } from "../../shared/query/system";
+import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
+import { useAgents, useProfiles } from "../agents/api";
 import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
+import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
+import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
+import { useLessons } from "../learning/api";
+import { RememberCard } from "../learning/components/RememberCard";
+import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
+import { useMcpPrompts } from "../mcp/api";
+import { McpPromptPicker } from "../mcp/McpPromptPicker";
+import { useModels, useRecommend } from "../models/api";
+import { autoProfileFromAdvice } from "../models/model/adviser";
+import { useRuntimes } from "../runtimes/api";
+import { useConfig } from "../settings/api";
 import {
-  useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
-  usePinSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
+  cloudPrivacySummary,
+  isExternalRuntime,
+  isLocalOnly,
+  isMaskingActiveForRuntime,
+} from "../settings/model/privacy";
+import { useTeams } from "../teams/api";
+import { teamAsAgent, teamIdOf } from "../teams/model/teams";
+import {
+  useArchiveSession,
+  useBranchSession,
+  useCreateSession,
+  useDismissTopicSuggestion,
+  usePinSession,
+  useSessions,
+  useSetSessionMode,
+  useSetSessionProfile,
+  useSetSessionRoutingMode,
 } from "./api";
-import { toUploads } from "./model/pending";
-import { ChatActionsContext, type ChatActions } from "./ChatActions";
+import { type ChatActions, ChatActionsContext } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
 import { Composer } from "./components/Composer";
+import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
+import { ConversationOptions } from "./components/ConversationOptions";
 import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
+import { InspectorBody } from "./components/Inspector";
 import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
-import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
-import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
+import { type NewSessionInput, SessionList } from "./components/SessionList";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
-import { useAttachments } from "./useAttachments";
-import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
-import { InspectorBody } from "./components/Inspector";
-import { ConversationOptions } from "./components/ConversationOptions";
-import { SessionList, type NewSessionInput } from "./components/SessionList";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
-import { forgetThinkingChoice } from "./model/thinkingChoice";
 import { forgetSessionImages } from "./model/imageCache";
+import { memoryFitNotice } from "./model/memoryFit";
+import { toUploads } from "./model/pending";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
+import { forgetThinkingChoice } from "./model/thinkingChoice";
+import { useAttachments } from "./useAttachments";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
+import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
 import { useThinking } from "./useThinking";
 import { useVoice } from "./useVoice";
-import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
 import "./chat.css";
 
-import { t as tr, t } from "../../shared/i18n";
+import { t, t as tr } from "../../shared/i18n";
+
 const chatPath = (id: string) => `/chat/${encodeURIComponent(id)}`;
 // The lessons panel is only opened from the note about a proposed lesson, in the simple interface.
-const LessonsPanel = lazy(() => import("../learning/components/LessonsPanel").then((m) => ({ default: m.LessonsPanel })));
+const LessonsPanel = lazy(() =>
+  import("../learning/components/LessonsPanel").then((m) => ({ default: m.LessonsPanel })),
+);
 // The live view of the controlled browser (image, keyboard, controls) is only loaded when the panel is opened, or a request for help shows its card.
 const BrowserPanel = lazy(() => import("../browser/BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
 
@@ -99,7 +114,10 @@ export function ChatView() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
   const sessionsQuery = useMemo(
-    () => (debouncedQuery || showArchived ? { ...(debouncedQuery ? { q: debouncedQuery } : {}), ...(showArchived ? { include_archived: true } : {}) } : undefined),
+    () =>
+      debouncedQuery || showArchived
+        ? { ...(debouncedQuery ? { q: debouncedQuery } : {}), ...(showArchived ? { include_archived: true } : {}) }
+        : undefined,
     [debouncedQuery, showArchived],
   );
   const sessions = useSessions(sessionsQuery);
@@ -118,10 +136,17 @@ export function ChatView() {
   // Mobile and Mac App Store: bring back the agent's native browser after the user closes it.
   const api = useApi();
   const system = useSystem();
-  const browserButton = api.openBrowser && (system.data?.device.os === "ios" || system.data?.device.os === "android"
-    || (system.data?.device.os === "macos" && system.data.sandboxed))
-    ? () => { void api.openBrowser?.().catch((e: unknown) => toast(e instanceof Error ? e.message : tr("chat.non_riesco_ad_aprire_il"), "crit")); }
-    : undefined;
+  const browserButton =
+    api.openBrowser &&
+    (system.data?.device.os === "ios" ||
+      system.data?.device.os === "android" ||
+      (system.data?.device.os === "macos" && system.data.sandboxed))
+      ? () => {
+          void api
+            .openBrowser?.()
+            .catch((e: unknown) => toast(e instanceof Error ? e.message : tr("chat.non_riesco_ad_aprire_il"), "crit"));
+        }
+      : undefined;
 
   // The open session lives in the URL (#/chat/:sessionId): back/forward, links and view switches keep it.
   const urlId = useParams().sessionId ?? null;
@@ -138,14 +163,17 @@ export function ChatView() {
   const teams = useTeams(developer || !!sessionTeamId);
   const sessionTeam = sessionTeamId ? teams.data?.find((t) => t.id === sessionTeamId) : undefined;
   const agent = sessionTeamId
-    ? (sessionTeam ? teamAsAgent(sessionTeam, agents.data ?? []) : null)
-    : agents.data?.find((a) => a.id === active?.agent_id) ?? null;
+    ? sessionTeam
+      ? teamAsAgent(sessionTeam, agents.data ?? [])
+      : null
+    : (agents.data?.find((a) => a.id === active?.agent_id) ?? null);
   // An `auto:*` profile is not stored: show what the adviser resolves it to.
   const recommend = useRecommend();
   // The model chosen for this conversation (from its options) wins over the agent's own.
   const profileId = active?.profile ?? agent?.inference_profile;
-  const profile = profiles.data?.find((p) => p.id === profileId)
-    ?? (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null);
+  const profile =
+    profiles.data?.find((p) => p.id === profileId) ??
+    (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null);
   const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
 
   // No session in the URL (or a stale one): open the last used one, else the most recent.
@@ -214,7 +242,10 @@ export function ChatView() {
     // (the browser closed while the panel was open).
     requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!active || active === document.body) (document.getElementById(BROWSER_BUTTON_ID) ?? document.getElementById("composer"))?.focus({ preventScroll: true });
+      if (!active || active === document.body)
+        (document.getElementById(BROWSER_BUTTON_ID) ?? document.getElementById("composer"))?.focus({
+          preventScroll: true,
+        });
     });
   }, []);
   useEffect(() => setBrowserOpen(false), [mode]);
@@ -310,10 +341,14 @@ export function ChatView() {
     attachments.clear();
     log.current?.scrollToBottom();
     // A message that could not start gives its text and its files back.
-    void conv.send(text, () => {
-      setInput(text);
-      attachments.restore(files);
-    }, files);
+    void conv.send(
+      text,
+      () => {
+        setInput(text);
+        attachments.restore(files);
+      },
+      files,
+    );
   };
 
   const sendInNewBranch = () => {
@@ -327,8 +362,17 @@ export function ChatView() {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await api.branchSession(openId, { title: text.slice(0, 60) || undefined });
-        await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined);
-        qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
+        await api.startRun(
+          child.id,
+          text,
+          undefined,
+          reasons ? thinking : undefined,
+          uploads.length > 0 ? uploads : undefined,
+        );
+        qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
+          child,
+          ...(prev ?? []).filter((x) => x.id !== child.id),
+        ]);
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
         setSearchQuery("");
         setDebouncedQuery("");
@@ -379,11 +423,20 @@ export function ChatView() {
   };
   const sessionList = (onClose?: () => void) => (
     <SessionList
-      sessions={sessions} agents={agents.data ?? []} teams={teams.data ?? []} defaultAgent={defaultAgent} simple={simple} activeId={openId}
+      sessions={sessions}
+      agents={agents.data ?? []}
+      teams={teams.data ?? []}
+      defaultAgent={defaultAgent}
+      simple={simple}
+      activeId={openId}
       creating={createSession.isPending}
-      query={searchQuery} onQueryChange={setSearchQuery}
-      showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)}
-      onCreate={create} onDeleted={onDeleted} onClose={onClose}
+      query={searchQuery}
+      onQueryChange={setSearchQuery}
+      showArchived={showArchived}
+      onToggleArchived={() => setShowArchived((v) => !v)}
+      onCreate={create}
+      onDeleted={onDeleted}
+      onClose={onClose}
       onPin={(s) => pinSession.mutate({ id: s.id, pinned: !s.pinned_at })}
       onArchive={(s) => {
         const nextArchived = !s.archived_at;
@@ -412,9 +465,15 @@ export function ChatView() {
   const listFailed = sessions.isError && !list;
   const logState = listFailed
     ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
-    : sessions.isPending || (!!list?.length && !openId) ? { status: "loading" as const } : conv.history;
+    : sessions.isPending || (!!list?.length && !openId)
+      ? { status: "loading" as const }
+      : conv.history;
   const voice = useVoice({
-    sessionId: openId, ready: !!openId && logState.status === "ready", running: conv.running, items: conv.items, pending: conv.pending,
+    sessionId: openId,
+    ready: !!openId && logState.status === "ready",
+    running: conv.running,
+    items: conv.items,
+    pending: conv.pending,
     send: (text, onRejected) => {
       log.current?.scrollToBottom();
       void conv.send(text, onRejected);
@@ -422,12 +481,19 @@ export function ChatView() {
     insertText: (text) => setInput(input.trim() ? `${input.trimEnd()} ${text}` : text),
   });
 
-  const pick = (text: string) => { setInput(text); setFocusTick((n) => n + 1); };
+  const pick = (text: string) => {
+    setInput(text);
+    setFocusTick((n) => n + 1);
+  };
   const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
-  const routing: "local" | "cloud" | undefined = profile ? (activeRuntime && isExternalRuntime(activeRuntime) ? "cloud" : "local") : undefined;
+  const routing: "local" | "cloud" | undefined = profile
+    ? activeRuntime && isExternalRuntime(activeRuntime)
+      ? "cloud"
+      : "local"
+    : undefined;
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
   const cloudBlocked = isCloudModelsBlocked(config.data);
@@ -437,157 +503,291 @@ export function ChatView() {
   const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
   const inspector = !simple ? (
     <InspectorBody
-      runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
-      respondingId={conv.respondingId} compactAt={compactAt} onRespond={conv.respond}
+      runState={conv.runState}
+      agent={agent}
+      profile={profile}
+      session={active}
+      pending={conv.pending}
+      running={conv.running}
+      respondingId={conv.respondingId}
+      compactAt={compactAt}
+      onRespond={conv.respond}
     />
   ) : null;
 
   return (
     <ChatActionsContext.Provider value={actions}>
-    <BrowserUiContext.Provider value={browserUi}>
-    <div className="ws">
-      <h1 className="sr-only">{tr("chat.workspace")}</h1>
-      {!compactSessions && <aside className="ws-sessions" aria-label={tr("chat.sessioni")}>{sessionList()}</aside>}
+      <BrowserUiContext.Provider value={browserUi}>
+        <div className="ws">
+          <h1 className="sr-only">{tr("chat.workspace")}</h1>
+          {!compactSessions && (
+            <aside className="ws-sessions" aria-label={tr("chat.sessioni")}>
+              {sessionList()}
+            </aside>
+          )}
 
-      <section className="ws-main" aria-label={tr("chat.workspace")}>
-        <ChatHeader
-          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
-          routing={routing} cloudMasked={cloudMasked}
-          routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
-          running={conv.running} simple={simple}
-          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
-          inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
-          browserLive={browser ? { open: browserShown, onToggle: toggleBrowser, status: shortStatus(browser), attention: browser.handover !== null && !browserShown, overlay: mode !== "inline" } : undefined}
-        />
-        {noSessions ? (
-          <div className="ws-nosession">
-            {(() => {
-              const first = (
-                <NoSessionState
-                  action={<Button variant="primary" icon="plus" disabled={!defaultAgent || createSession.isPending} onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}>{tr("chat.nuova_sessione")}</Button>}
-                />
-              );
-              return simple ? <SimpleEmpty noSession onPick={pick} fallback={first} /> : first;
-            })()}
-          </div>
-        ) : (
-          <ConversationLog
-            ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
-            onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
-            onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
-            footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
-            empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
-          />
-        )}
-        {lessonToReview && (
-          <div className="ws-note ws-lesson" role="status">
-            <Icon name="sparkle" size={18} />
-            <div className="ws-note-body">
-              <b>{tr("chat.ho_proposto_una_lezione_da")}</b>
-              <span className="ws-note-hint">{tr("chat.non_viene_scritta_finche_non", { title: lessonToReview.title })}</span>
-              {simple ? (
-                <button type="button" className="ws-note-link" aria-haspopup="dialog" onClick={() => setShowLessons(true)}>{t("chat.rivedi_la_lezione")}{" "}<Icon name="forward" size={12} /></button>
-              ) : (
-                <Link to="/" className="ws-note-link">{t("chat.rivedila_nella_panoramica")}{" "}<Icon name="forward" size={12} /></Link>
-              )}
-            </div>
-          </div>
-        )}
-        {simple && !noSessions && <DownloadsStrip />}
-        {simple && !noSessions && <DraftsStrip />}
-        {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
-        {/* Simple interface only. The protected field is a tool (`aiw_secret_request`): the button that asks for it is shown only when the
+          <section className="ws-main" aria-label={tr("chat.workspace")}>
+            <ChatHeader
+              session={active}
+              agent={agent}
+              profile={profile}
+              role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
+              routing={routing}
+              cloudMasked={cloudMasked}
+              routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
+              running={conv.running}
+              simple={simple}
+              onOpenMenu={simple ? openMenu : undefined}
+              onOpenOptions={simple ? () => setShowOptions(true) : undefined}
+              sessionsButton={
+                compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined
+              }
+              inspectorOpen={inspectorVisible}
+              onToggleInspector={toggleInspector}
+              onOpenWorktree={panel.show}
+              onOpenBrowser={browserButton}
+              browserLive={
+                browser
+                  ? {
+                      open: browserShown,
+                      onToggle: toggleBrowser,
+                      status: shortStatus(browser),
+                      attention: browser.handover !== null && !browserShown,
+                      overlay: mode !== "inline",
+                    }
+                  : undefined
+              }
+            />
+            {noSessions ? (
+              <div className="ws-nosession">
+                {(() => {
+                  const first = (
+                    <NoSessionState
+                      action={
+                        <Button
+                          variant="primary"
+                          icon="plus"
+                          disabled={!defaultAgent || createSession.isPending}
+                          onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}
+                        >
+                          {tr("chat.nuova_sessione")}
+                        </Button>
+                      }
+                    />
+                  );
+                  return simple ? <SimpleEmpty noSession onPick={pick} fallback={first} /> : first;
+                })()}
+              </div>
+            ) : (
+              <ConversationLog
+                ref={log}
+                items={conv.items}
+                state={logState}
+                onRetry={listFailed ? () => void sessions.refetch() : conv.reload}
+                busy={conv.running}
+                respondingId={conv.respondingId}
+                onRespond={conv.respond}
+                onAction={conv.sendAction}
+                notice={notice}
+                sessionKey={openId}
+                feedback={feedback}
+                onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
+                footer={
+                  memoryToConfirm && !conv.running ? (
+                    <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} />
+                  ) : undefined
+                }
+                empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
+              />
+            )}
+            {lessonToReview && (
+              <div className="ws-note ws-lesson" role="status">
+                <Icon name="sparkle" size={18} />
+                <div className="ws-note-body">
+                  <b>{tr("chat.ho_proposto_una_lezione_da")}</b>
+                  <span className="ws-note-hint">
+                    {tr("chat.non_viene_scritta_finche_non", { title: lessonToReview.title })}
+                  </span>
+                  {simple ? (
+                    <button
+                      type="button"
+                      className="ws-note-link"
+                      aria-haspopup="dialog"
+                      onClick={() => setShowLessons(true)}
+                    >
+                      {t("chat.rivedi_la_lezione")} <Icon name="forward" size={12} />
+                    </button>
+                  ) : (
+                    <Link to="/" className="ws-note-link">
+                      {t("chat.rivedila_nella_panoramica")} <Icon name="forward" size={12} />
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
+            {simple && !noSessions && <DownloadsStrip />}
+            {simple && !noSessions && <DraftsStrip />}
+            {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
+            {/* Simple interface only. The protected field is a tool (`aiw_secret_request`): the button that asks for it is shown only when the
             agent of this session has it (an old session of the Coder or the Operatore has not, and the button would ask for something
             it cannot do); the warning is shown anyway. */}
-        {simple && (
-          <SecretWarning
-            text={input}
-            remote={routing === "cloud"}
-            maskingActive={cloudMasked}
-            onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
-          />
-        )}
-        {openId && active?.topic_suggestion && (
-          <div className="ws-topic-bar" role="status">
-            <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
-            <span className="ws-topic-bar-text">
-              {tr("chat.cambio_argomento_rilevato")}
-              {active.topic_suggestion.topic ? ` · ${active.topic_suggestion.topic}` : ""}
-            </span>
-            <Button
-              size="sm" variant="ghost" className="ws-topic-bar-btn"
-              disabled={branchSession.isPending}
-              onClick={() => branchFrom(openId, active.topic_suggestion?.message_id, active.topic_suggestion?.topic)}
-            >
-              {tr("chat.separa_thread")}
-            </Button>
-            <IconButton
-              icon="close" size={14}
-              aria-label={tr("chat.ignora_suggerimento")} title={tr("chat.ignora_suggerimento")}
-              onClick={() => dismissTopicSuggestion.mutate(openId)}
+            {simple && (
+              <SecretWarning
+                text={input}
+                remote={routing === "cloud"}
+                maskingActive={cloudMasked}
+                onAskProtectedField={
+                  canRequestSecret(agent)
+                    ? () => {
+                        setInput(tr("chat.segreto_richiesta_testo"));
+                        setFocusTick((n) => n + 1);
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {openId && active?.topic_suggestion && (
+              <div className="ws-topic-bar" role="status">
+                <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
+                <span className="ws-topic-bar-text">
+                  {tr("chat.cambio_argomento_rilevato")}
+                  {active.topic_suggestion.topic ? ` · ${active.topic_suggestion.topic}` : ""}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ws-topic-bar-btn"
+                  disabled={branchSession.isPending}
+                  onClick={() =>
+                    branchFrom(openId, active.topic_suggestion?.message_id, active.topic_suggestion?.topic)
+                  }
+                >
+                  {tr("chat.separa_thread")}
+                </Button>
+                <IconButton
+                  icon="close"
+                  size={14}
+                  aria-label={tr("chat.ignora_suggerimento")}
+                  title={tr("chat.ignora_suggerimento")}
+                  onClick={() => dismissTopicSuggestion.mutate(openId)}
+                />
+              </div>
+            )}
+            <Composer
+              attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
+              value={input}
+              onChange={setInput}
+              onSend={send}
+              onBranchSend={openId ? sendInNewBranch : undefined}
+              onStop={conv.stop}
+              running={conv.running}
+              waitingPrompt={conv.hasOpenPrompt}
+              disabled={
+                openId
+                  ? logState.status !== "ready" || lazySending
+                  : !defaultAgent || listFailed || sessions.isPending || lazySending
+              }
+              onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
+              focusKey={`${openId ?? "__new__"}:${focusTick}`}
+              voice={voice}
+              simple={simple}
+              thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+              routing={routing}
+              cloudMasked={cloudMasked}
+              localOnly={localOnly}
+              privacySummary={privacySummary}
+              onOpenPrivacy={simple ? () => openMenu("privacy") : undefined}
+              modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
+              placeholder={
+                !openId
+                  ? tr("chat.scrivi_per_iniziare")
+                  : logState.status === "loading"
+                    ? tr("chat.carico_la_conversazione")
+                    : conv.hasOpenPrompt
+                      ? tr("chat.rispondi_o_cambia_argomento")
+                      : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })
+              }
             />
-          </div>
-        )}
-        <Composer
-          attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
-          value={input} onChange={setInput} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop}
-          running={conv.running} waitingPrompt={conv.hasOpenPrompt}
-          disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
-          onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
-          focusKey={`${openId ?? "__new__"}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
-          routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? () => openMenu("privacy") : undefined}
-          modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
-          placeholder={!openId ? tr("chat.scrivi_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
-        />
-        {promptPicker && mcpPrompts.data && (
-          <McpPromptPicker
-            prompts={mcpPrompts.data} onClose={() => setPromptPicker(false)}
-            onInsert={(text) => { setInput(input.trim() ? `${input.trimEnd()}\n\n${text}` : text); setFocusTick((n) => n + 1); }}
-          />
-        )}
-        <p className="sr-only" role="status" aria-live="polite">{announce}</p>
-      </section>
+            {promptPicker && mcpPrompts.data && (
+              <McpPromptPicker
+                prompts={mcpPrompts.data}
+                onClose={() => setPromptPicker(false)}
+                onInsert={(text) => {
+                  setInput(input.trim() ? `${input.trimEnd()}\n\n${text}` : text);
+                  setFocusTick((n) => n + 1);
+                }}
+              />
+            )}
+            <p className="sr-only" role="status" aria-live="polite">
+              {announce}
+            </p>
+          </section>
 
-      {mode === "inline" && inspectorVisible && <aside className="ws-inspector" aria-label={tr("chat.pannello_del_run")}>{inspector}</aside>}
-      {browserShown && (
-        <Suspense fallback={mode === "inline" ? <aside className="ws-browser" aria-busy="true" /> : null}>
-          <BrowserPanel mode={mode} onClose={closeBrowser} />
-        </Suspense>
-      )}
-      {mode === "drawer" && !simple && panel.open && !browserShown && <Drawer title={tr("chat.pannello_del_run")} onClose={panel.close}>{inspector}</Drawer>}
-      {mode === "sheet" && !simple && panel.open && !browserShown && <Sheet title={tr("chat.pannello_del_run")} onClose={panel.close}>{inspector}</Sheet>}
-      {compactSessions && showSessions && (
-        <ModalShell variant="drawer" title={tr("chat.sessioni")} className="ws-drawer-left" onClose={() => setShowSessions(false)}>
-          {sessionList(() => setShowSessions(false))}
-        </ModalShell>
-      )}
-      {simple && showOptions && (
-        <ConversationOptions
-          session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
-          memoryFit={memoryFitNotice(models.data?.find((m) => m.id === profile?.model))}
-          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
-          chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
-          chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
-          routing={{
-            override: active?.routing_mode,
-            workspaceDefault: workspaceRoutingDefault,
-            ceiling: routingCeiling,
-            blockedByPrivacy: cloudBlocked,
-            onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
-          }}
-          onDeleted={onDeleted} onClose={() => setShowOptions(false)}
-        />
-      )}
-      {simple && showLessons && (
-        <Drawer title={tr("learning.lezioni_da_rivedere")} onClose={() => setShowLessons(false)}>
-          <Suspense fallback={<SkeletonLines lines={4} />}>
-            <LessonsPanel />
-          </Suspense>
-        </Drawer>
-      )}
-      {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
-    </div>
-    </BrowserUiContext.Provider>
+          {mode === "inline" && inspectorVisible && (
+            <aside className="ws-inspector" aria-label={tr("chat.pannello_del_run")}>
+              {inspector}
+            </aside>
+          )}
+          {browserShown && (
+            <Suspense fallback={mode === "inline" ? <aside className="ws-browser" aria-busy="true" /> : null}>
+              <BrowserPanel mode={mode} onClose={closeBrowser} />
+            </Suspense>
+          )}
+          {mode === "drawer" && !simple && panel.open && !browserShown && (
+            <Drawer title={tr("chat.pannello_del_run")} onClose={panel.close}>
+              {inspector}
+            </Drawer>
+          )}
+          {mode === "sheet" && !simple && panel.open && !browserShown && (
+            <Sheet title={tr("chat.pannello_del_run")} onClose={panel.close}>
+              {inspector}
+            </Sheet>
+          )}
+          {compactSessions && showSessions && (
+            <ModalShell
+              variant="drawer"
+              title={tr("chat.sessioni")}
+              className="ws-drawer-left"
+              onClose={() => setShowSessions(false)}
+            >
+              {sessionList(() => setShowSessions(false))}
+            </ModalShell>
+          )}
+          {simple && showOptions && (
+            <ConversationOptions
+              session={active}
+              profile={profile}
+              role={profileRoleLabel(profile, models.data ?? [])}
+              agent={agent}
+              memoryFit={memoryFitNotice(models.data?.find((m) => m.id === profile?.model))}
+              thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+              voice={voice}
+              models={profiles.data}
+              chosenProfile={active?.profile}
+              onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
+              chosenMode={active?.mode}
+              onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
+              routing={{
+                override: active?.routing_mode,
+                workspaceDefault: workspaceRoutingDefault,
+                ceiling: routingCeiling,
+                blockedByPrivacy: cloudBlocked,
+                onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
+              }}
+              onDeleted={onDeleted}
+              onClose={() => setShowOptions(false)}
+            />
+          )}
+          {simple && showLessons && (
+            <Drawer title={tr("learning.lezioni_da_rivedere")} onClose={() => setShowLessons(false)}>
+              <Suspense fallback={<SkeletonLines lines={4} />}>
+                <LessonsPanel />
+              </Suspense>
+            </Drawer>
+          )}
+          {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
+        </div>
+      </BrowserUiContext.Provider>
     </ChatActionsContext.Provider>
   );
 }

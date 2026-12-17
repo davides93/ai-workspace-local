@@ -1,17 +1,17 @@
-import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { render, screen, waitFor, within, type RenderResult } from "@testing-library/react";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type RenderResult, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Fragment, type ReactElement, type ReactNode } from "react";
 import { expect } from "vitest";
 import { App } from "../app/App";
 import { Providers } from "../app/providers";
 import { ApiProvider } from "../shared/api/context";
-import { createQueryClient } from "../shared/query/client";
-import { useLocale } from "../shared/i18n";
 import { MockTransport } from "../shared/api/mock";
-import type { Transport } from "../shared/api/transport";
 import { applyMockScenario, applyMockUiMode, type MockScenario } from "../shared/api/mock/scenario";
+import type { Transport } from "../shared/api/transport";
+import { useLocale } from "../shared/i18n";
 import type { UiMode } from "../shared/lib/uiMode";
+import { createQueryClient } from "../shared/query/client";
 
 // The demo data are module state (`shared/api/mock/fixtures`); vitest gives every test file its own copy, so the
 // state a test leaves behind (a session created, a model installed) is seen by the next test of the same file:
@@ -42,7 +42,12 @@ export const setup = () => userEvent.setup({ delay: null });
  * Renders the whole app (shell, route table, the real view, the demo transport) on `route`, as the browser would after
  * `#/route`, and waits until the shell and the view are there. A view is a lazy chunk: the first test of a file pays for it.
  */
-export async function renderApp({ route = "/chat", mode = "simple", scenario, api = new MockTransport() }: AppOptions = {}): Promise<RenderResult & { api: Transport; user: ReturnType<typeof setup> }> {
+export async function renderApp({
+  route = "/chat",
+  mode = "simple",
+  scenario,
+  api = new MockTransport(),
+}: AppOptions = {}): Promise<RenderResult & { api: Transport; user: ReturnType<typeof setup> }> {
   if (scenario && !applied.has(scenario)) {
     applyMockScenario(scenario);
     applied.add(scenario);
@@ -50,7 +55,13 @@ export async function renderApp({ route = "/chat", mode = "simple", scenario, ap
   applyMockUiMode(mode);
   location.hash = route;
   const user = setup();
-  const result = render(<Providers api={api}><LocaleBoundary><App /></LocaleBoundary></Providers>);
+  const result = render(
+    <Providers api={api}>
+      <LocaleBoundary>
+        <App />
+      </LocaleBoundary>
+    </Providers>,
+  );
   await screen.findByRole("main");
   // The skeleton of a loading view is a `status` named «Caricamento».
   await waitFor(() => expect(screen.queryByLabelText("Caricamento")).toBeNull(), { timeout: 5000 });
@@ -66,7 +77,11 @@ export function renderIn(
   api: MockTransport = new MockTransport(),
   client: QueryClient = createQueryClient(),
 ): RenderResult & { user: ReturnType<typeof setup>; client: QueryClient; api: MockTransport } {
-  const wrap = (el: ReactElement) => <QueryClientProvider client={client}><ApiProvider api={api}>{el}</ApiProvider></QueryClientProvider>;
+  const wrap = (el: ReactElement) => (
+    <QueryClientProvider client={client}>
+      <ApiProvider api={api}>{el}</ApiProvider>
+    </QueryClientProvider>
+  );
   const result = render(wrap(ui));
   const rerender = result.rerender;
   // `rerender` keeps the providers around the new element.

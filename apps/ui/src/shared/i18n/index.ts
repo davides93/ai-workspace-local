@@ -1,17 +1,17 @@
 export * from "./locale";
 export {
+  type Catalog,
   ensureLocale,
   formatMessage,
   isLocaleLoaded,
   labelMap,
+  type MessageKey,
+  type Params,
   registerCatalog,
+  type TFunction,
   t,
   tFields,
   tList,
   tNode,
   useT,
-  type Catalog,
-  type MessageKey,
-  type Params,
-  type TFunction,
 } from "./t";

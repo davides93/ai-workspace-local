@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Drawer } from "../../../shared/ui";
 import type { ApprovalRequest } from "../../../shared/api/types";
+import { t, tNode } from "../../../shared/i18n";
+import { Drawer } from "../../../shared/ui";
 import { useRespondApproval } from "../api";
 import { approvalShortcut, isTypingTarget, moveSelection, pendingLabel } from "../model/shortcuts";
 import { ApprovalCard } from "./ApprovalCard";
-
-import { t, tNode } from "../../../shared/i18n";
 /**
  * Side drawer with every pending confirmation. Alt+Shift+A allows and Alt+Shift+N denies the
  * highlighted request (the first one to begin with), ↑/↓ change it, so a queue is cleared from the keyboard.
@@ -43,12 +42,16 @@ export function ApprovalDrawer({ items, onClose }: { items: ApprovalRequest[]; o
         <p className="apv-hints" aria-label={t("approvals.scorciatoie_da_tastiera")}>
           <span>{tNode("approvals.consenti", { kbd: <kbd>{t("approvals.a")}</kbd> })}</span>
           <span>{tNode("approvals.nega", { kbd: <kbd>{t("approvals.n")}</kbd> })}</span>
-          {items.length > 1 && <span>{tNode("approvals.cambia_richiesta", { kbd: <kbd>↑</kbd>, kbd2: <kbd>↓</kbd> })}</span>}
+          {items.length > 1 && (
+            <span>{tNode("approvals.cambia_richiesta", { kbd: <kbd>↑</kbd>, kbd2: <kbd>↓</kbd> })}</span>
+          )}
           <span>{tNode("approvals.chiudi", { kbd: <kbd>{t("approvals.esc")}</kbd> })}</span>
         </p>
       }
     >
-      <p className="sr-only" role="status">{pendingLabel(items.length)}</p>
+      <p className="sr-only" role="status">
+        {pendingLabel(items.length)}
+      </p>
       {items.map((a, i) => (
         <ApprovalCard
           key={a.id}

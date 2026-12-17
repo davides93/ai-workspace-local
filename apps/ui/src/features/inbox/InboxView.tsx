@@ -14,9 +14,16 @@ export function InboxView() {
   return (
     <Page className="ib">
       <PageHeader
-        eyebrow={t("nav.group_work")} title={t("inbox.proposte")}
+        eyebrow={t("nav.group_work")}
+        title={t("inbox.proposte")}
         subtitle={t("inbox.cose_che_l_assistente_ha")}
-        actions={!off && <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>{t("inbox.controlla_adesso")}</Button>}
+        actions={
+          !off && (
+            <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>
+              {t("inbox.controlla_adesso")}
+            </Button>
+          )
+        }
       />
       <AutomationSafetyBar showNextWake />
       <TasksPanel />
@@ -32,7 +39,9 @@ export function InboxView() {
           <EmptyState
             icon="check"
             title={t("inbox.nessuna_proposta_per_ora")}
-            description={off ? t("inbox.accendi_l_assistente_proattivo_dalle") : t("inbox.quando_l_assistente_nota_qualcosa")}
+            description={
+              off ? t("inbox.accendi_l_assistente_proattivo_dalle") : t("inbox.quando_l_assistente_nota_qualcosa")
+            }
           />
         }
       />

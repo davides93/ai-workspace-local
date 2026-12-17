@@ -1,16 +1,23 @@
 import { useMutation } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { Button, Chip, CopyField, Dialog, Field, Icon, Input } from "../../../shared/ui";
 import { useApi } from "../../../shared/api/context";
+import type { LocalModel } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { formatBytes, formatContext, formatParams } from "../../../shared/lib/format";
-import type { LocalModel } from "../../../shared/api/types";
+import { Button, Chip, CopyField, Dialog, Field, Icon, Input } from "../../../shared/ui";
 import { originInfo } from "../model/origin";
 import { CapabilityChips, ChipRow, FitPill, OriginChip, RuntimeChips, Stat, Stats } from "./common";
-
-import { t, t as tr } from "../../../shared/i18n";
 /** One installed model as an instrument module: identity, readouts, fit, runtimes and the three actions. */
-export function InstalledCard({ model: m, onUse, onDelete }: { model: LocalModel; onUse: () => void; onDelete: () => void }) {
+export function InstalledCard({
+  model: m,
+  onUse,
+  onDelete,
+}: {
+  model: LocalModel;
+  onUse: () => void;
+  onDelete: () => void;
+}) {
   const [preview, setPreview] = useState(false);
   const [details, setDetails] = useState(false);
   const detailsId = useId();
@@ -19,8 +26,12 @@ export function InstalledCard({ model: m, onUse, onDelete }: { model: LocalModel
     <article className="mh-card" data-fit={m.fit || undefined} aria-label={m.name}>
       <header className="mh-card-head">
         <div className="mh-title">
-          <h3 className="ellipsis" title={m.name}>{m.name}</h3>
-          <span className="mono faint text-xs ellipsis" title={m.id}>{m.id}</span>
+          <h3 className="ellipsis" title={m.name}>
+            {m.name}
+          </h3>
+          <span className="mono faint text-xs ellipsis" title={m.id}>
+            {m.id}
+          </span>
         </div>
         <OriginChip origin={m.origin} />
       </header>
@@ -36,21 +47,45 @@ export function InstalledCard({ model: m, onUse, onDelete }: { model: LocalModel
       </Stats>
 
       <div className="stack stack-sm">
-        <div className="row"><FitPill fit={m.fit} detail={m.fit_detail} /></div>
+        <div className="row">
+          <FitPill fit={m.fit} detail={m.fit_detail} />
+        </div>
         {m.fit_detail && <span className="faint text-xs">{m.fit_detail}</span>}
       </div>
       <CapabilityChips items={m.capabilities} />
       <RuntimeChips runtimes={m.runtime_compat} explain />
 
       <div className="mh-card-foot">
-        {m.origin === "system" && <Button variant="primary" size="sm" onClick={() => setPreview(true)}>{t("models.prova_in_chat")}</Button>}
+        {m.origin === "system" && (
+          <Button variant="primary" size="sm" onClick={() => setPreview(true)}>
+            {t("models.prova_in_chat")}
+          </Button>
+        )}
         {preview && <SystemPreview model={m} onClose={() => setPreview(false)} />}
-        <Button variant={m.origin === "system" ? undefined : "primary"} size="sm" icon="link" onClick={onUse}>{t("models.usa_nel_profilo")}</Button>
-        {m.origin !== "system" && <Button size="sm" icon="file" aria-expanded={details} aria-controls={detailsId} onClick={() => setDetails((v) => !v)}>
-          {details ? t("models.nascondi_percorso") : t("models.mostra_percorso")}
-        </Button>}
+        <Button variant={m.origin === "system" ? undefined : "primary"} size="sm" icon="link" onClick={onUse}>
+          {t("models.usa_nel_profilo")}
+        </Button>
+        {m.origin !== "system" && (
+          <Button
+            size="sm"
+            icon="file"
+            aria-expanded={details}
+            aria-controls={detailsId}
+            onClick={() => setDetails((v) => !v)}
+          >
+            {details ? t("models.nascondi_percorso") : t("models.mostra_percorso")}
+          </Button>
+        )}
         {m.removable ? (
-          <Button size="sm" variant="danger" icon="trash" onClick={onDelete} aria-label={tr("models.elimina_2", { name: m.name })}>{t("models.elimina")}</Button>
+          <Button
+            size="sm"
+            variant="danger"
+            icon="trash"
+            onClick={onDelete}
+            aria-label={tr("models.elimina_2", { name: m.name })}
+          >
+            {t("models.elimina")}
+          </Button>
         ) : (
           <span className="mh-readonly faint text-xs" title={origin.description}>
             <Icon name="lock" size={13} /> {t("models.sola_lettura_gestito_da", { owner: origin.owner })}
@@ -60,7 +95,11 @@ export function InstalledCard({ model: m, onUse, onDelete }: { model: LocalModel
 
       {details && (
         <div id={detailsId} className="stack">
-          {m.path ? <CopyField label={t("models.percorso_del_file")} value={m.path} /> : <p className="faint text-sm">{t("models.il_percorso_non_e_disponibile")}</p>}
+          {m.path ? (
+            <CopyField label={t("models.percorso_del_file")} value={m.path} />
+          ) : (
+            <p className="faint text-sm">{t("models.il_percorso_non_e_disponibile")}</p>
+          )}
           <CopyField label={t("models.id_da_usare_nei_profili")} value={m.id} />
           {m.source && <CopyField label={t("models.provenienza")} value={m.source} />}
         </div>
@@ -77,20 +116,40 @@ export function SystemPreview({ model, onClose }: { model: LocalModel; onClose: 
     meta: { handled: true },
   });
   return (
-    <Dialog title={t("models.prova_2", { name: model.name })} onClose={onClose} footer={<Button onClick={onClose}>{t("models.chiudi")}</Button>}>
-      <form className="stack" onSubmit={(event) => {
-        event.preventDefault();
-        if (prompt.trim() && !run.isPending) run.mutate(prompt.trim());
-      }}>
+    <Dialog
+      title={t("models.prova_2", { name: model.name })}
+      onClose={onClose}
+      footer={<Button onClick={onClose}>{t("models.chiudi")}</Button>}
+    >
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (prompt.trim() && !run.isPending) run.mutate(prompt.trim());
+        }}
+      >
         <Field label={t("models.messaggio")} htmlFor="system-preview-prompt">
-          <Input id="system-preview-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)}
-            maxLength={2000} data-autofocus />
+          <Input
+            id="system-preview-prompt"
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            maxLength={2000}
+            data-autofocus
+          />
         </Field>
         <Button type="submit" variant="primary" disabled={!prompt.trim() || run.isPending}>
           {run.isPending ? t("models.attendo_la_risposta") : t("models.invia")}
         </Button>
-        {run.isError && <p role="alert" className="crit-text">{errorMessage(run.error)}</p>}
-        {run.data && <p className="prewrap" aria-live="polite">{run.data}</p>}
+        {run.isError && (
+          <p role="alert" className="crit-text">
+            {errorMessage(run.error)}
+          </p>
+        )}
+        {run.data && (
+          <p className="prewrap" aria-live="polite">
+            {run.data}
+          </p>
+        )}
       </form>
     </Dialog>
   );

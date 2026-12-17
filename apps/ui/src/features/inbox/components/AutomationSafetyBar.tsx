@@ -1,7 +1,7 @@
+import { t } from "../../../shared/i18n";
 import { Pill } from "../../../shared/ui";
 import { useProactiveStatus } from "../api";
 import { statusLine } from "../model/proposals";
-import { t } from "../../../shared/i18n";
 
 /**
  * Compact shared safety policy strip displayed in both `InboxView` and `CollaboratorsSheet`.
@@ -14,11 +14,7 @@ export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: b
   const stopped = status.stopped_by_kill_switch;
   const off = !stopped && status.level === "off";
   const badgeTone = stopped ? "crit" : off ? "neutral" : "ok";
-  const badgeLabel = stopped
-    ? t("inbox.safety_stopped")
-    : off
-      ? t("inbox.safety_off")
-      : t("inbox.safety_active");
+  const badgeLabel = stopped ? t("inbox.safety_stopped") : off ? t("inbox.safety_off") : t("inbox.safety_active");
 
   const quietLabel = status.quiet_hours
     ? status.in_quiet_hours
@@ -26,11 +22,12 @@ export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: b
       : t("inbox.safety_quiet_hours", { hours: status.quiet_hours })
     : t("inbox.safety_quiet_hours_off");
 
-  const powerLabel = status.on_power === true
-    ? t("inbox.safety_power_plugged")
-    : status.on_power === false
-      ? t("inbox.safety_power_battery")
-      : undefined;
+  const powerLabel =
+    status.on_power === true
+      ? t("inbox.safety_power_plugged")
+      : status.on_power === false
+        ? t("inbox.safety_power_battery")
+        : undefined;
 
   const used = Number.isInteger(status.budget_used_minutes)
     ? String(status.budget_used_minutes)
@@ -39,8 +36,7 @@ export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: b
 
   const notice = stopped
     ? t("inbox.safety_kill_notice")
-    : status.workflow_skipped_reason
-      ?? (showNextWake ? statusLine(status) : status.skipped_reason);
+    : (status.workflow_skipped_reason ?? (showNextWake ? statusLine(status) : status.skipped_reason));
 
   return (
     <section className={`asb${stopped ? " asb-stopped" : ""}`} role="status" aria-label={t("inbox.safety_title")}>
@@ -51,11 +47,15 @@ export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: b
           <span>{quietLabel}</span>
           {powerLabel && (
             <>
-              <span className="asb-sep" aria-hidden="true">·</span>
+              <span className="asb-sep" aria-hidden="true">
+                ·
+              </span>
               <span>{powerLabel}</span>
             </>
           )}
-          <span className="asb-sep" aria-hidden="true">·</span>
+          <span className="asb-sep" aria-hidden="true">
+            ·
+          </span>
           <span>{budgetLabel}</span>
         </div>
       </div>

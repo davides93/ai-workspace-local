@@ -1,32 +1,31 @@
 import { Suspense, useEffect, useRef, useState } from "react";
-import { PairingScreen } from "../features/pairing/PairingScreen";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
 import { ViewRequestPrompt } from "../features/browser/ViewRequestPrompt";
 import { McpElicitationCenter } from "../features/mcp/McpElicitationCenter";
 import { useDownloadsWatcher } from "../features/models/api";
+import { PairingScreen } from "../features/pairing/PairingScreen";
+import { t, useLocale } from "../shared/i18n";
 import { rememberChatSession } from "../shared/lib/navMemory";
 import { useHotkey } from "../shared/lib/useHotkey";
 import { useConnection } from "../shared/query/system";
 import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
 import { EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
+import { routeLabel } from "./navigation";
 import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
-import { onOpenMenu, type MenuSection } from "./shell/openMenu";
 import { useCommands } from "./palette/useCommands";
-import { routeLabel } from "./navigation";
 import { routeGate, SIMPLE_HOME } from "./routeGate";
-import { useUiMode } from "./useUiMode";
-import { RouteProvider, Link, navigate, useRoute } from "./router";
+import { Link, navigate, RouteProvider, useRoute } from "./router";
 import { ROUTES } from "./routes";
 import { ConnectionBanner, DemoBanner } from "./shell/Banners";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { MoreSheet } from "./shell/MoreSheet";
+import { type MenuSection, onOpenMenu } from "./shell/openMenu";
 import { Rail } from "./shell/Rail";
 import { TabBar } from "./shell/TabBar";
-
-import { t, useLocale } from "../shared/i18n";
 import { useLanguage } from "./useLanguage";
+import { useUiMode } from "./useUiMode";
 export function App() {
   const resolved = useRoute(ROUTES);
   const { needsPairing } = useConnection();
@@ -57,20 +56,22 @@ export function App() {
 
   // Anything in the app can ask for the palette (`openPalette()`), e.g. the tile of the Panoramica.
   useEffect(
-    () => onOpenPalette(() => {
-      setMoreOpen(false);
-      setPaletteOpen(true);
-    }),
+    () =>
+      onOpenPalette(() => {
+        setMoreOpen(false);
+        setPaletteOpen(true);
+      }),
     [],
   );
 
   // The chat header's «Menu» button (phones, simple mode) and composer privacy link open the sheet the same way.
   useEffect(
-    () => onOpenMenu((section) => {
-      setPaletteOpen(false);
-      setMoreSection(section);
-      setMoreOpen(true);
-    }),
+    () =>
+      onOpenMenu((section) => {
+        setPaletteOpen(false);
+        setMoreSection(section);
+        setMoreOpen(true);
+      }),
     [],
   );
 
@@ -82,15 +83,28 @@ export function App() {
 
   // Announce the page to assistive tech and in the tab title.
   useEffect(() => {
-    document.title = resolved ? t("shell.page_title", { section: routeLabel(resolved.route, mode) }) : t("shell.page_title_not_found");
+    document.title = resolved
+      ? t("shell.page_title", { section: routeLabel(resolved.route, mode) })
+      : t("shell.page_title_not_found");
   }, [resolved, mode, locale]);
 
   const View = resolved?.route.View;
   const simple = mode === "simple";
   return (
     <div className={simple ? "shell is-simple" : "shell"}>
-      <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>{t("shell.vai_al_contenuto")}</button>
-      {!simple && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => { setMoreSection(undefined); setMoreOpen(true); }} />}
+      <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>
+        {t("shell.vai_al_contenuto")}
+      </button>
+      {!simple && (
+        <Rail
+          current={current}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenMenu={() => {
+            setMoreSection(undefined);
+            setMoreOpen(true);
+          }}
+        />
+      )}
 
       <main className="main" ref={mainRef} tabIndex={-1} id="main">
         <DemoBanner />
@@ -110,15 +124,41 @@ export function App() {
               </RouteProvider>
             ) : (
               <div className="page">
-                <EmptyState icon="search" title={t("shell.pagina_non_trovata")} description={t("shell.questo_indirizzo_non_corrisponde_a")} action={<Link to="/" className="btn primary">{t("shell.vai_alla_panoramica")}</Link>} />
+                <EmptyState
+                  icon="search"
+                  title={t("shell.pagina_non_trovata")}
+                  description={t("shell.questo_indirizzo_non_corrisponde_a")}
+                  action={
+                    <Link to="/" className="btn primary">
+                      {t("shell.vai_alla_panoramica")}
+                    </Link>
+                  }
+                />
               </div>
             )}
           </Suspense>
         </ErrorBoundary>
       </main>
 
-      <TabBar current={current} moreOpen={moreOpen} onMore={() => { setMoreSection(undefined); setMoreOpen(true); }} />
-      {moreOpen && <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} />}
+      <TabBar
+        current={current}
+        moreOpen={moreOpen}
+        onMore={() => {
+          setMoreSection(undefined);
+          setMoreOpen(true);
+        }}
+      />
+      {moreOpen && (
+        <MoreSheet
+          current={current}
+          focusSection={moreSection}
+          onClose={() => {
+            setMoreOpen(false);
+            setMoreSection(undefined);
+          }}
+          onOpenPalette={() => setPaletteOpen(true)}
+        />
+      )}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
       <ViewRequestPrompt />
       <ToastHost />

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, afterEach } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { onOpenMenu } from "../../../app/shell/openMenu";
 import { ApiError } from "../../../shared/api/http";
 import { MockTransport } from "../../../shared/api/mock";
@@ -20,7 +20,9 @@ const makeProposal = (over: Partial<Proposal> & Pick<Proposal, "id" | "title" | 
   ...over,
 });
 
-const makeTask = (over: Partial<BackgroundTask> & Pick<BackgroundTask, "id" | "title" | "status" | "session_id">): BackgroundTask => ({
+const makeTask = (
+  over: Partial<BackgroundTask> & Pick<BackgroundTask, "id" | "title" | "status" | "session_id">,
+): BackgroundTask => ({
   agent_id: "operator",
   origin: "proposal",
   instruction: "Lavoro in corso",
@@ -61,13 +63,14 @@ afterEach(() => {
 
 describe("ProactiveDrawer", () => {
   it("keeps the drawer open after approving the last proposal and shows Background tasks and Done with chat links", async () => {
-    const proposals: Proposal[] = [
-      makeProposal({ id: "prp_last", title: "Riordinare le fatture", status: "open" }),
-    ];
+    const proposals: Proposal[] = [makeProposal({ id: "prp_last", title: "Riordinare le fatture", status: "open" })];
     const tasks: BackgroundTask[] = [];
 
     const api = new MockTransport();
-    api.proactiveStatus = async () => ({ ...statusOn, open_proposals: proposals.filter((p) => p.status === "open").length });
+    api.proactiveStatus = async () => ({
+      ...statusOn,
+      open_proposals: proposals.filter((p) => p.status === "open").length,
+    });
     api.proposals = async () => structuredClone(proposals);
     api.tasks = async () => structuredClone(tasks);
     api.approveProposal = async (id) => {
@@ -75,7 +78,15 @@ describe("ProactiveDrawer", () => {
       p.status = "approved";
       p.session_id = "ses_approved_1";
       p.decided_at = NOW;
-      tasks.push(makeTask({ id: "tsk_approved_1", title: p.title, status: "running", session_id: "ses_approved_1", proposal_id: id }));
+      tasks.push(
+        makeTask({
+          id: "tsk_approved_1",
+          title: p.title,
+          status: "running",
+          session_id: "ses_approved_1",
+          proposal_id: id,
+        }),
+      );
       return structuredClone(p);
     };
 
@@ -92,22 +103,40 @@ describe("ProactiveDrawer", () => {
 
     const tasksRegion = await within(drawer).findByRole("region", { name: "Lavori in background" });
     expect(within(tasksRegion).getByText("Riordinare le fatture")).toBeInTheDocument();
-    expect(within(tasksRegion).getByRole("link", { name: "Apri la chat" })).toHaveAttribute("href", "#/chat/ses_approved_1");
+    expect(within(tasksRegion).getByRole("link", { name: "Apri la chat" })).toHaveAttribute(
+      "href",
+      "#/chat/ses_approved_1",
+    );
 
     const doneRegion = within(drawer).getByRole("region", { name: "Fatte" });
     expect(within(doneRegion).getByText("Riordinare le fatture")).toBeInTheDocument();
-    expect(within(doneRegion).getByRole("link", { name: "Apri la chat" })).toHaveAttribute("href", "#/chat/ses_approved_1");
+    expect(within(doneRegion).getByRole("link", { name: "Apri la chat" })).toHaveAttribute(
+      "href",
+      "#/chat/ses_approved_1",
+    );
   });
 
   it("navigates to the chat and closes the drawer when clicking Open the chat on TaskCard, TaskDoneRow, and DoneRow", async () => {
     const api = new MockTransport();
     api.proactiveStatus = async () => ({ ...statusOn, open_proposals: 0 });
     api.proposals = async () => [
-      makeProposal({ id: "prp_done", title: "Proposta approvata", status: "done", session_id: "ses_done_row", decided_at: NOW }),
+      makeProposal({
+        id: "prp_done",
+        title: "Proposta approvata",
+        status: "done",
+        session_id: "ses_done_row",
+        decided_at: NOW,
+      }),
     ];
     api.tasks = async () => [
       makeTask({ id: "tsk_run", title: "Lavoro attivo", status: "running", session_id: "ses_task_card" }),
-      makeTask({ id: "tsk_fin", title: "Lavoro finito", status: "succeeded", session_id: "ses_task_done", finished_at: NOW }),
+      makeTask({
+        id: "tsk_fin",
+        title: "Lavoro finito",
+        status: "succeeded",
+        session_id: "ses_task_done",
+        finished_at: NOW,
+      }),
     ];
 
     const onClose = vi.fn();
@@ -140,7 +169,13 @@ describe("ProactiveDrawer", () => {
     const api = new MockTransport();
     api.proactiveStatus = async () => ({ ...statusOn, open_proposals: 0 });
     api.proposals = async () => [
-      makeProposal({ id: "prp_old_engine", title: "Sposta fatture", status: "approved", session_id: "ses_legacy", decided_at: NOW }),
+      makeProposal({
+        id: "prp_old_engine",
+        title: "Sposta fatture",
+        status: "approved",
+        session_id: "ses_legacy",
+        decided_at: NOW,
+      }),
     ];
     api.tasks = async () => {
       throw new ApiError(404, "not found");

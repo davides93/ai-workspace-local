@@ -1,13 +1,12 @@
-import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { useApi } from "../../shared/api/context";
+import type { KbCollectionCreate, KbCollectionPatch, KbJob, KbSearchBody } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { blobToBase64 } from "../../shared/lib/base64";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { KbCollectionCreate, KbCollectionPatch, KbJob, KbSearchBody } from "../../shared/api/types";
 import { runningJobs, splitBatches } from "./model/kb";
-
-import { t } from "../../shared/i18n";
 export function useKbCollections() {
   const api = useApi();
   return useQuery({ queryKey: qk.kb.collections(), queryFn: () => api.kbCollections() });
@@ -15,7 +14,11 @@ export function useKbCollections() {
 
 export function useKbDocuments(collectionId: string | null) {
   const api = useApi();
-  return useQuery({ queryKey: qk.kb.documents(collectionId ?? ""), queryFn: () => api.kbDocuments(collectionId!), enabled: collectionId !== null });
+  return useQuery({
+    queryKey: qk.kb.documents(collectionId ?? ""),
+    queryFn: () => api.kbDocuments(collectionId!),
+    enabled: collectionId !== null,
+  });
 }
 
 /** Jobs and the embedding model; asked every second while something is running, now and then otherwise. */
@@ -43,13 +46,19 @@ const refresh = (qc: ReturnType<typeof useQueryClient>) => qc.invalidateQueries(
 export function useCreateCollection() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (b: KbCollectionCreate) => api.createKbCollection(b), onSuccess: () => void refresh(qc) });
+  return useMutation({
+    mutationFn: (b: KbCollectionCreate) => api.createKbCollection(b),
+    onSuccess: () => void refresh(qc),
+  });
 }
 
 export function useUpdateCollection() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (v: { id: string; patch: KbCollectionPatch }) => api.updateKbCollection(v.id, v.patch), onSuccess: () => void refresh(qc) });
+  return useMutation({
+    mutationFn: (v: { id: string; patch: KbCollectionPatch }) => api.updateKbCollection(v.id, v.patch),
+    onSuccess: () => void refresh(qc),
+  });
 }
 
 export function useDeleteCollection() {
@@ -80,7 +89,13 @@ export function useAddFiles() {
       const { batches, errors } = splitBatches(v.files);
       const jobs: KbJob[] = [];
       for (const batch of batches) {
-        const files = await Promise.all(batch.map(async (f) => ({ name: f.name, mime: f.type || "application/octet-stream", data: await blobToBase64(f) })));
+        const files = await Promise.all(
+          batch.map(async (f) => ({
+            name: f.name,
+            mime: f.type || "application/octet-stream",
+            data: await blobToBase64(f),
+          })),
+        );
         jobs.push((await api.addKbFiles(v.collectionId, files)).job);
       }
       return { jobs, errors };
@@ -92,19 +107,28 @@ export function useAddFiles() {
 export function useAddPath() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (v: { collectionId: string; path: string }) => api.addKbPath(v.collectionId, v.path), onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }) });
+  return useMutation({
+    mutationFn: (v: { collectionId: string; path: string }) => api.addKbPath(v.collectionId, v.path),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }),
+  });
 }
 
 export function useReindex() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (collectionId: string) => api.reindexKbCollection(collectionId), onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }) });
+  return useMutation({
+    mutationFn: (collectionId: string) => api.reindexKbCollection(collectionId),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }),
+  });
 }
 
 export function useCancelJob() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (jobId: string) => api.cancelKbJob(jobId), onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }) });
+  return useMutation({
+    mutationFn: (jobId: string) => api.cancelKbJob(jobId),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }),
+  });
 }
 
 export function useKbSearch() {

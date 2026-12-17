@@ -1,13 +1,12 @@
-import { useEffect, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { useApi } from "../../shared/api/context";
+import type { DownloadProgress, ModelSearchParams, PullRequest } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { DownloadProgress, ModelSearchParams, PullRequest } from "../../shared/api/types";
 import { isActiveJob, type RetryPlan } from "./model/downloads";
 import { shouldRetryHub } from "./model/errors";
-
-import { t } from "../../shared/i18n";
 /** Downloads are polled once a second, but only while a job is waiting, transferring or verifying. */
 export const DOWNLOADS_POLL_MS = 1_000;
 
@@ -79,7 +78,8 @@ export function useDownloadsWatcher() {
         void qc.invalidateQueries({ queryKey: qk.models.recommend() });
         void qc.invalidateQueries({ queryKey: qk.models.remoteAll() });
       }
-      if (d.status === "error" && before !== undefined && before !== "error") toast(t("models.download_non_riuscito", { reason: d.error ?? d.model_ref }), "crit");
+      if (d.status === "error" && before !== undefined && before !== "error")
+        toast(t("models.download_non_riuscito", { reason: d.error ?? d.model_ref }), "crit");
     }
   }, [data, qc]);
 }
@@ -177,7 +177,8 @@ export function useSetProviderAuth() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; token?: string | null; endpoint?: string }) => api.setProviderAuth(v.id, v.token, v.endpoint),
+    mutationFn: (v: { id: string; token?: string | null; endpoint?: string }) =>
+      api.setProviderAuth(v.id, v.token, v.endpoint),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.models.providers() });
       // A gated repository that failed without a token can work now.

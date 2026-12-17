@@ -18,13 +18,19 @@ test.describe("chat", () => {
     await expect(meta.getByRole("link")).toHaveCount(0);
     await expect(meta.getByText("Sandbox")).toHaveCount(0);
     await meta.getByRole("button", { name: /^Opzioni della conversazione/ }).click();
-    await expect(page.getByRole("dialog", { name: "Opzioni della conversazione" }).getByText("Approvazione")).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: "Opzioni della conversazione" }).getByText("Approvazione"),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
 
     // Attach a small text file with the message.
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Allega un file o un'immagine" }).click();
-    await (await chooser).setFiles({ name: "appunti.txt", mimeType: "text/plain", buffer: Buffer.from("Comprare il latte\nChiamare il commercialista\n") });
+    await (await chooser).setFiles({
+      name: "appunti.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Comprare il latte\nChiamare il commercialista\n"),
+    });
     const chips = page.getByRole("list", { name: "Allegati del messaggio" });
     await expect(chips.getByText("appunti.txt")).toBeVisible();
     await box.fill("Che cosa c'è in questo file?");

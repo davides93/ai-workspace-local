@@ -10,7 +10,14 @@ describe("Models view", () => {
   it("opens on the models that can run here, with the tabs of the section and one card per model", async () => {
     await renderApp({ route: "/models", mode: "developer" });
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["Galleria", "Disponibili qui", "Profili", "Scopri", "Download", "Catalogo"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual([
+      "Galleria",
+      "Disponibili qui",
+      "Profili",
+      "Scopri",
+      "Download",
+      "Catalogo",
+    ]);
     expect(tab(/^Disponibili qui/)).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Modelli installati" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Qwen3.5 35B-A3B Instruct", level: 3 })).toBeInTheDocument();
@@ -63,7 +70,11 @@ describe("Models view", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("heading", { name: "Qwen3 0.6B", level: 3 })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Elimina Qwen3 0.6B" }));
-    await user.click(within(await screen.findByRole("dialog", { name: "Elimina il modello" })).getByRole("button", { name: "Elimina dal disco" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Elimina il modello" })).getByRole("button", {
+        name: "Elimina dal disco",
+      }),
+    );
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Qwen3 0.6B", level: 3 })).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
   });

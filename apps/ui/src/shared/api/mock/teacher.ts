@@ -6,7 +6,11 @@ import { rank, tokenize } from "./memories";
 // because the demo has no model to ask.
 
 export type TeacherStep =
-  | { tool: "memory_save"; args: { text: string; kind: MemoryKind; explicit: true; pinned?: boolean; due_at?: string }; summary: string }
+  | {
+      tool: "memory_save";
+      args: { text: string; kind: MemoryKind; explicit: true; pinned?: boolean; due_at?: string };
+      summary: string;
+    }
   | { tool: "memory_search"; args: { query: string }; summary: string }
   | { tool: "memory_update"; args: { id: string; text: string }; summary: string }
   | { tool: "memory_forget"; args: { id: string }; summary: string };
@@ -32,16 +36,18 @@ export function dueFrom(text: string, now: Date = new Date()): string | undefine
   if (/\bdopodomani\b/.test(t)) return at(2);
   if (/\bdomani\b/.test(t)) return at(1);
   const day = WEEKDAYS.findIndex((w) => t.includes(w));
-  return day < 0 ? undefined : at(((day - now.getDay() + 7) % 7) || 7);
+  return day < 0 ? undefined : at((day - now.getDay() + 7) % 7 || 7);
 }
 
 /** The kind of a sentence. */
 export function guessKind(s: string): MemoryKind {
   const t = s.toLowerCase();
   if (/\b(ricordami|promemoria|non dimenticare|scadenza|entro)\b/.test(t)) return "reminder";
-  if (/\b(rispondi|scrivi|usa|dammi|chiamami|quando (ti chiedo|lavori)|sempre|mai|prima di)\b/.test(t)) return "how_to_work";
+  if (/\b(rispondi|scrivi|usa|dammi|chiamami|quando (ti chiedo|lavori)|sempre|mai|prima di)\b/.test(t))
+    return "how_to_work";
   if (/\b(preferisco|mi piace|non mi piace|amo|odio|adoro|detesto)\b/.test(t)) return "preference";
-  if (/\b(mi chiamo|sono nat|ho \d+ anni|vivo|abito|lavoro come|sono un|sono una|la mia famiglia)\b/.test(t)) return "about_you";
+  if (/\b(mi chiamo|sono nat|ho \d+ anni|vivo|abito|lavoro come|sono un|sono una|la mia famiglia)\b/.test(t))
+    return "about_you";
   return "fact";
 }
 
@@ -82,7 +88,13 @@ export function teacherTurn(input: string, known: Memory[], now: Date = new Date
 
   if (/\b(cosa|che cosa|quel che|quello che) (sai|ricordi)\b/i.test(text) || /\bcosa ricordi\b/i.test(text)) {
     return {
-      steps: [{ tool: "memory_search", args: { query: text }, summary: active.length ? `${active.length} ricordi` : "nessun ricordo" }],
+      steps: [
+        {
+          tool: "memory_search",
+          args: { query: text },
+          summary: active.length ? `${active.length} ricordi` : "nessun ricordo",
+        },
+      ],
       reply: active.length
         ? `Ecco cosa so finora:\n${list(active.slice(0, 12))}\n\nTrovi tutto, diviso per argomento, nel pannello «Cosa so».`
         : "Non so ancora nulla di te: raccontami qualcosa e lo ricordo.",
@@ -104,7 +116,10 @@ export function teacherTurn(input: string, known: Memory[], now: Date = new Date
     const note = asNote(fix[1]);
     const hit = rank(fix[1], active)[0];
     if (hit) {
-      return { steps: [{ tool: "memory_update", args: { id: hit.id, text: note }, summary: note }], reply: `Corretto: «${note}»` };
+      return {
+        steps: [{ tool: "memory_update", args: { id: hit.id, text: note }, summary: note }],
+        reply: `Corretto: «${note}»`,
+      };
     }
   }
 
@@ -118,7 +133,17 @@ export function teacherTurn(input: string, known: Memory[], now: Date = new Date
     const note = asNote(f);
     const pinned = kind === "how_to_work" || /^si chiama/i.test(note) ? true : undefined;
     const due_at = kind === "reminder" ? dueFrom(f, now) : undefined;
-    return { tool: "memory_save", args: { text: note, kind, explicit: true, ...(pinned ? { pinned } : {}), ...(due_at ? { due_at } : {}) }, summary: note };
+    return {
+      tool: "memory_save",
+      args: { text: note, kind, explicit: true, ...(pinned ? { pinned } : {}), ...(due_at ? { due_at } : {}) },
+      summary: note,
+    };
   });
-  return { steps, reply: steps.length === 1 ? `Ricordato: ${(steps[0] as { summary: string }).summary}` : `Ricordate ${steps.length} cose:\n${steps.map((s) => `- ${s.summary}`).join("\n")}` };
+  return {
+    steps,
+    reply:
+      steps.length === 1
+        ? `Ricordato: ${(steps[0] as { summary: string }).summary}`
+        : `Ricordate ${steps.length} cose:\n${steps.map((s) => `- ${s.summary}`).join("\n")}`,
+  };
 }

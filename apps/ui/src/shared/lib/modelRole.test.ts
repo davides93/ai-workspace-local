@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { modelRoleId, modelRoleLabel, profileRoleLabel } from "./modelRole";
 import type { LocalModel } from "../api/types";
+import { modelRoleId, modelRoleLabel, profileRoleLabel } from "./modelRole";
 
 const m = (over: Partial<LocalModel>) => ({ id: "x", name: "X", format: "gguf", params_b: 4, ...over }) as LocalModel;
 

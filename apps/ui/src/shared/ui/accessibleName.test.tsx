@@ -26,7 +26,11 @@ describe("accessible-name primitives", () => {
     expect(btn).not.toHaveAttribute("aria-label");
     expect(btn.querySelector(".sr-only")?.textContent).toBe("Ollama");
 
-    rerender(<Button disabled srSuffix="Ollama">Starting…</Button>);
+    rerender(
+      <Button disabled srSuffix="Ollama">
+        Starting…
+      </Button>,
+    );
     expect(screen.getByRole("button", { name: "Starting… Ollama" })).toBeDisabled();
   });
 });

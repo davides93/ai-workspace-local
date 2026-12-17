@@ -1,14 +1,14 @@
-import { useMemo, type ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
+import type { AgentProfile, ApprovalRequest, InferenceProfile, RunState, Session } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
 import { Icon, KeyValue, Led, Meter, Pill } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
-import type { AgentProfile, ApprovalRequest, InferenceProfile, RunState, Session } from "../../../shared/api/types";
 import type { ApprovalItem } from "../model/items";
 import { modeInfo, sandboxInfo } from "../model/labels";
-import { WorktreePanel } from "./WorktreePanel";
 import { CheckpointPanel } from "./CheckpointPanel";
+import { WorktreePanel } from "./WorktreePanel";
 
-import { t as tr, t } from "../../../shared/i18n";
 const tokens = (n: number) => (n >= 1000 ? `${formatNumber(n / 1000, 1)}k` : String(n));
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -28,7 +28,17 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
  * the agent's plan and the worktree. Rendered inline on desktop, in a drawer on tablets and in a
  * sheet on phones (the wrappers live in `ChatView`).
  */
-export function InspectorBody({ runState, agent, profile, session, pending, running, respondingId, compactAt, onRespond }: {
+export function InspectorBody({
+  runState,
+  agent,
+  profile,
+  session,
+  pending,
+  running,
+  respondingId,
+  compactAt,
+  onRespond,
+}: {
   runState: RunState;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -53,12 +63,30 @@ export function InspectorBody({ runState, agent, profile, session, pending, runn
       {pending.length > 0 && (
         <Section title={tr("chat.conferme_in_attesa")} aside={<Pill tone="warn">{pending.length}</Pill>}>
           {pending.map((p) => (
-            <ApprovalCard key={p.req.id} request={p.req} variant="compact" pending={respondingId === p.req.id} onRespond={(d, remember) => onRespond(p.req, d, remember)} />
+            <ApprovalCard
+              key={p.req.id}
+              request={p.req}
+              variant="compact"
+              pending={respondingId === p.req.id}
+              onRespond={(d, remember) => onRespond(p.req, d, remember)}
+            />
           ))}
         </Section>
       )}
 
-      <Section title={tr("chat.run")} aside={running ? <Pill tone="run"><Led tone="run" small />{t("chat.in_esecuzione")}</Pill> : <span className="faint text-xs">{tr("chat.inattivo")}</span>}>
+      <Section
+        title={tr("chat.run")}
+        aside={
+          running ? (
+            <Pill tone="run">
+              <Led tone="run" small />
+              {t("chat.in_esecuzione")}
+            </Pill>
+          ) : (
+            <span className="faint text-xs">{tr("chat.inattivo")}</span>
+          )
+        }
+      >
         <KeyValue
           items={[
             [t("chat.runtime_2"), <span className="mono">{runState.runtime ?? profile?.runtime_id ?? "—"}</span>],
@@ -72,27 +100,65 @@ export function InspectorBody({ runState, agent, profile, session, pending, runn
 
       <Section title={tr("chat.prestazioni")}>
         <div className="ws-stats">
-          <div className="ws-stat"><b>{u?.tokens_per_s !== undefined ? formatNumber(u.tokens_per_s, 1) : "—"}</b><span>tok/s</span></div>
-          <div className="ws-stat"><b>{u ? tokens(u.prompt_tokens) : "—"}</b><span>{tr("chat.prompt")}</span></div>
-          <div className="ws-stat"><b>{u ? tokens(u.completion_tokens) : "—"}</b><span>{tr("chat.output")}</span></div>
+          <div className="ws-stat">
+            <b>{u?.tokens_per_s !== undefined ? formatNumber(u.tokens_per_s, 1) : "—"}</b>
+            <span>tok/s</span>
+          </div>
+          <div className="ws-stat">
+            <b>{u ? tokens(u.prompt_tokens) : "—"}</b>
+            <span>{tr("chat.prompt")}</span>
+          </div>
+          <div className="ws-stat">
+            <b>{u ? tokens(u.completion_tokens) : "—"}</b>
+            <span>{tr("chat.output")}</span>
+          </div>
         </div>
       </Section>
 
-      <Section title={tr("chat.contesto")} aside={<span className="mono faint text-xs num">{u?.context_used ?? 0} / {ctxMax ?? "—"}</span>}>
-        <Meter label={tr("chat.contesto_usato")} value={u?.context_used ?? 0} max={ctxMax ?? 1} tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined} />
+      <Section
+        title={tr("chat.contesto")}
+        aside={
+          <span className="mono faint text-xs num">
+            {u?.context_used ?? 0} / {ctxMax ?? "—"}
+          </span>
+        }
+      >
+        <Meter
+          label={tr("chat.contesto_usato")}
+          value={u?.context_used ?? 0}
+          max={ctxMax ?? 1}
+          tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined}
+        />
         <span className="faint text-xs">{tr("chat.compattazione_automatica_al", { p: formatPercent(compactAt) })}</span>
       </Section>
 
-      <Section title={tr("chat.piano")} aside={todos.length > 0 ? <span className="faint text-xs num">{tr("chat.di", { doneCount, length: todos.length })}</span> : undefined}>
+      <Section
+        title={tr("chat.piano")}
+        aside={
+          todos.length > 0 ? (
+            <span className="faint text-xs num">{tr("chat.di", { doneCount, length: todos.length })}</span>
+          ) : undefined
+        }
+      >
         {todos.length === 0 ? (
           <span className="faint text-sm">{tr("chat.l_agente_pubblica_qui_i")}</span>
         ) : (
           <ul className="ws-todos">
             {todos.map((t, i) => (
               <li key={i} className={`ws-todo ${t.status}`}>
-                {t.status === "completed" ? <Icon name="check" size={15} /> : <Led tone={t.status === "in_progress" ? "run" : "off"} className="ws-todo-led" />}
+                {t.status === "completed" ? (
+                  <Icon name="check" size={15} />
+                ) : (
+                  <Led tone={t.status === "in_progress" ? "run" : "off"} className="ws-todo-led" />
+                )}
                 <span>{t.content}</span>
-                <span className="sr-only">{t.status === "completed" ? tr("chat.completato") : t.status === "in_progress" ? tr("chat.in_corso") : tr("chat.da_fare")}</span>
+                <span className="sr-only">
+                  {t.status === "completed"
+                    ? tr("chat.completato")
+                    : t.status === "in_progress"
+                      ? tr("chat.in_corso")
+                      : tr("chat.da_fare")}
+                </span>
               </li>
             ))}
           </ul>
@@ -100,8 +166,22 @@ export function InspectorBody({ runState, agent, profile, session, pending, runn
       </Section>
 
       {shared.length > 0 && (
-        <Section title={tr("chat.stato_condiviso")} aside={<span className="faint text-xs num">{shared.length} {shared.length === 1 ? tr("chat.chiave") : tr("chat.chiavi")}</span>}>
-          <KeyValue items={shared.map(([k, v]): [string, ReactNode] => [k, <span className="mono text-xs" title={JSON.stringify(v, null, 2)}>{typeof v === "string" ? v : JSON.stringify(v)}</span>])} />
+        <Section
+          title={tr("chat.stato_condiviso")}
+          aside={
+            <span className="faint text-xs num">
+              {shared.length} {shared.length === 1 ? tr("chat.chiave") : tr("chat.chiavi")}
+            </span>
+          }
+        >
+          <KeyValue
+            items={shared.map(([k, v]): [string, ReactNode] => [
+              k,
+              <span className="mono text-xs" title={JSON.stringify(v, null, 2)}>
+                {typeof v === "string" ? v : JSON.stringify(v)}
+              </span>,
+            ])}
+          />
         </Section>
       )}
 

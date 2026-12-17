@@ -22,7 +22,11 @@ export function prettyJson(value: unknown): string {
   }
 }
 
-const oneLine = (s: string) => s.replace(/\s*\n\s*/g, " ⏎ ").replace(/\s+/g, " ").trim();
+const oneLine = (s: string) =>
+  s
+    .replace(/\s*\n\s*/g, " ⏎ ")
+    .replace(/\s+/g, " ")
+    .trim();
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, Math.max(0, max - 1))}…` : s);
 
 /** `key=value  key=value` on one line (strings as they are, other values as JSON), cut at `max` characters. */
@@ -31,6 +35,8 @@ export function summarizeArgs(args: unknown, max = 160): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "string") return clip(oneLine(v), max);
   if (typeof v !== "object" || Array.isArray(v)) return clip(oneLine(JSON.stringify(v) ?? ""), max);
-  const parts = Object.entries(v as Record<string, unknown>).map(([k, val]) => `${k}=${typeof val === "string" ? oneLine(val) : JSON.stringify(val)}`);
+  const parts = Object.entries(v as Record<string, unknown>).map(
+    ([k, val]) => `${k}=${typeof val === "string" ? oneLine(val) : JSON.stringify(val)}`,
+  );
   return clip(parts.join("  "), max);
 }

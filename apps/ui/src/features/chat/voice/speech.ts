@@ -5,7 +5,11 @@ import { t as tr } from "../../../shared/i18n";
  */
 
 /** The preferred voice by name, else the default (or first) one for the language. */
-export function pickVoice<V extends { name: string; lang: string; default?: boolean }>(voices: V[], language: string, preferred = ""): V | null {
+export function pickVoice<V extends { name: string; lang: string; default?: boolean }>(
+  voices: V[],
+  language: string,
+  preferred = "",
+): V | null {
   const byName = preferred && voices.find((v) => v.name === preferred);
   if (byName) return byName;
   const lang = language.toLowerCase().slice(0, 2);
@@ -23,7 +27,11 @@ export function plainText(md: string): string {
       if (t.includes("-") && /^\|?[\s:|-]+\|?$/.test(t)) return []; // table separator, rule
       if (/^([*_])(\s*\1){2,}$/.test(t)) return []; // *** or ___ rule
       if (t.split("|").length > 2) {
-        const cells = t.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()).filter(Boolean);
+        const cells = t
+          .replace(/^\||\|$/g, "")
+          .split("|")
+          .map((c) => c.trim())
+          .filter(Boolean);
         return cells.length ? [`${cells.join(", ")}.`] : [];
       }
       return [line];

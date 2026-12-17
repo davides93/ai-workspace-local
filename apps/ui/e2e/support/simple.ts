@@ -5,7 +5,11 @@ export const FAKE_KEY = ["sk", "TEST_ONLY_not_a_real_key_0000"].join("-");
 
 /** The `href` of every in-app link on the page (`#/…`): the ones a person could follow. */
 export const appLinks = (page: Page): Promise<string[]> =>
-  page.evaluate(() => [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("#/")));
+  page.evaluate(() =>
+    [...document.querySelectorAll("a[href]")]
+      .map((a) => a.getAttribute("href") ?? "")
+      .filter((h) => h.startsWith("#/")),
+  );
 
 /** Links that lead somewhere other than the chat: in the simple interface there must be none, in any state. */
 export const linksOutsideChat = (hrefs: string[]): string[] => hrefs.filter((h) => !/^#\/chat(\/|\?|$)/.test(h));

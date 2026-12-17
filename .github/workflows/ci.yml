@@ -129,7 +129,7 @@ jobs:
           '
 
   ui:
-    name: UI (typecheck, test, build, mockup)
+    name: UI (lint, typecheck, test, build, mockup)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -143,6 +143,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/ui/package-lock.json
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

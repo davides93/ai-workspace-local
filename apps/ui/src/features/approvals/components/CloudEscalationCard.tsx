@@ -67,7 +67,9 @@ export function CloudEscalationCard({
         </span>
         <div className="apv-cloud-titles">
           {!decided && <span className="apv-cloud-eyebrow">{t("approvals.cloud_eyebrow")}</span>}
-          <h3 id={`${id}-title`} className="apv-cloud-title">{t("approvals.cloud_title")}</h3>
+          <h3 id={`${id}-title`} className="apv-cloud-title">
+            {t("approvals.cloud_title")}
+          </h3>
         </div>
         {decided && (
           <Pill tone={resolved ? "ok" : "neutral"}>

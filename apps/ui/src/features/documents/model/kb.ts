@@ -1,10 +1,14 @@
 // Pure logic of the page "Documenti": what to send, in which batches, and the sentences that describe a job.
 // Limits mirror the engine (crates/aiw-engine/src/kb.rs and attachments.rs).
 
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES, humanSize } from "../../../shared/lib/attachments";
 import type { KbCollection, KbDocument, KbJob, KbStatus } from "../../../shared/api/types";
-
 import { t } from "../../../shared/i18n";
+import {
+  humanSize,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENTS_TOTAL_BYTES,
+} from "../../../shared/lib/attachments";
 /** Shown while no embedding model is running: search still works, by keywords. */
 export const keywordsOnlyBanner = (): string => t("documents.la_ricerca_funziona_per_parole");
 
@@ -27,7 +31,13 @@ export function splitBatches<T extends { name: string; size: number }>(files: T[
       continue;
     }
     if (f.size > MAX_ATTACHMENT_BYTES) {
-      errors.push(t("documents.e_troppo_grande_ogni_file", { name: f.name, size: humanSize(f.size), max: humanSize(MAX_ATTACHMENT_BYTES) }));
+      errors.push(
+        t("documents.e_troppo_grande_ogni_file", {
+          name: f.name,
+          size: humanSize(f.size),
+          max: humanSize(MAX_ATTACHMENT_BYTES),
+        }),
+      );
       continue;
     }
     if (cur.length >= MAX_ATTACHMENTS || total + f.size > MAX_ATTACHMENTS_TOTAL_BYTES) {
@@ -46,7 +56,9 @@ export const isRunning = (j: KbJob) => j.state === "running";
 
 /** Running jobs of a collection (all of them when no collection is given). */
 export function runningJobs(status: KbStatus | undefined, collectionId?: string): KbJob[] {
-  return (status?.jobs ?? []).filter((j) => isRunning(j) && (collectionId === undefined || j.collection_id === collectionId));
+  return (status?.jobs ?? []).filter(
+    (j) => isRunning(j) && (collectionId === undefined || j.collection_id === collectionId),
+  );
 }
 
 /** 0 to 100. */
@@ -54,7 +66,6 @@ export function jobPercent(j: KbJob): number {
   if (j.state === "done") return 100;
   return j.total <= 0 ? 0 : Math.min(100, Math.round((j.done / j.total) * 100));
 }
-
 
 /** One sentence with the outcome of a finished (or cancelled) job. */
 export function jobSummary(j: KbJob): string {
@@ -65,7 +76,9 @@ export function jobSummary(j: KbJob): string {
   if (j.failed > 0) parts.push(t("documents.job_failed", { n: j.failed }));
   if (j.skipped_total > 0) parts.push(t("documents.job_skipped", { n: j.skipped_total }));
   const body = parts.length > 0 ? parts.join(", ") : t("documents.nessuna_novita");
-  return j.state === "cancelled" ? t("documents.job_cancelled", { body }) : `${body.charAt(0).toUpperCase()}${body.slice(1)}.`;
+  return j.state === "cancelled"
+    ? t("documents.job_cancelled", { body })
+    : `${body.charAt(0).toUpperCase()}${body.slice(1)}.`;
 }
 
 /** What the job is doing now, for the progress line. */

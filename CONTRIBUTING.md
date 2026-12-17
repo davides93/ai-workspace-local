@@ -2,8 +2,8 @@
 
 **English summary.** AI Workspace Local (AIW) is a Rust workspace (daemon/CLI `aiw`, Tauri 2 desktop and mobile shell) with a
 React UI. Build the daemon with `cargo build --release -p aiw-cli`; run the UI in dev mode with `npm ci && npm run dev` in
-`apps/ui` (it proxies `/api` to a daemon on `127.0.0.1:7777`). CI runs `cargo fmt --all --check`, `cargo clippy --all-targets`,
-`cargo test`, and in `apps/ui` `npm run typecheck`, `npm test`, `npm run build`, `npm run build:mockup`, `npm run test:smoke`, `npm run test:e2e`, `npm run test:a11y`:
+`apps/ui` (it proxies `/api` to a daemon on `127.0.0.1:7777`). Enable local pre-commit hooks with `git config core.hooksPath .githooks`. CI runs `cargo fmt --all --check`, `cargo clippy --all-targets`,
+`cargo test`, and in `apps/ui` `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npm run build:mockup`, `npm run check:bundle`, `npm run test:smoke`, `npm run test:e2e`, `npm run test:a11y`:
 please run the same before opening a pull request. Code comments are in English; user-visible strings are in Italian **and**
 English through the i18n catalog under `apps/ui/src/shared/i18n/`. Update `CHANGELOG.md` ("Non rilasciato") and keep
 `docs/STATUS.md` honest: "written" is not "tested". Security problems go to [SECURITY.md](SECURITY.md), privately. **The
@@ -74,6 +74,12 @@ Funzioni opzionali dei motori: `--features llama-embedded` (llama.cpp incorporat
 
 ## Provare le modifiche
 
+Attiva una volta gli hook di pre-commit del repository per verificare automaticamente formattazione Rust (`cargo fmt`), lint/formattazione UI (Biome) e tipi (`npm run typecheck`) sui file in staging prima del commit:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 La CI (`.github/workflows/ci.yml`) esegue queste prove: fai lo stesso in locale prima di aprire una pull request.
 
 ```bash
@@ -87,7 +93,10 @@ cargo test -p aiw-engine nome_del_test      # o un solo test per nome
 Nella cartella `apps/ui`:
 
 ```bash
-npm run typecheck                           # tsc -b --noEmit
+npm run lint                                # biome check . (lint e formattazione in modalità strict)
+npm run check:fix                           # biome check --write . (corregge formattazione e fix sicuri)
+npm run format                              # biome format --write . (solo formattazione)
+npm run typecheck                           # tsc -b --noEmit && tsc -p tsconfig.e2e.json
 npm test                                    # vitest run: logica (node) e componenti (jsdom, *.test.tsx)
 npm run build                               # tsc -b + vite build + controllo «niente host esterni» nel risultato
 npm run build:mockup                        # la demo a file unico

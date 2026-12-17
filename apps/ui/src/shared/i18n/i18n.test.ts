@@ -1,10 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import smokeScript from "../../../scripts/smoke.mjs?raw";
+import { formatBytes, formatDuration, formatNumber, relTime } from "../lib/format";
 import { en } from "./en";
 import { it as itCatalog } from "./it";
-import { forceLocale, getLanguageSetting, getLocale, localeFromBrowser, resolveLocale, setLanguageSetting } from "./locale";
-import { __resetCatalogsForTest, ensureLocale, formatMessage, isLocaleLoaded, labelMap, registerCatalog, t, tFields, tNode } from "./t";
-import { formatBytes, formatDuration, formatNumber, relTime } from "../lib/format";
-import smokeScript from "../../../scripts/smoke.mjs?raw";
+import {
+  forceLocale,
+  getLanguageSetting,
+  getLocale,
+  localeFromBrowser,
+  resolveLocale,
+  setLanguageSetting,
+} from "./locale";
+import {
+  __resetCatalogsForTest,
+  ensureLocale,
+  formatMessage,
+  isLocaleLoaded,
+  labelMap,
+  registerCatalog,
+  t,
+  tFields,
+  tNode,
+} from "./t";
 import tSource from "./t.ts?raw";
 
 afterEach(() => {
@@ -43,7 +60,8 @@ describe("catalogs", () => {
 describe("English catalog quality", () => {
   it("has no Italian left in it: no Italian function words, no accented letters", () => {
     // Words that are Italian and not English ("per", "come", "se" are English words too, so they are not on the list).
-    const italian = /(?<![\w'-])(il|lo|gli|di|del|della|dei|delle|che|non|con|una|uno|sono|più|già|perché|nel|nella|nei|dal|dalla|alla|sul|sulla|questo|questa|quando|anche|ma|dove|tutti|tutte|ogni|senza|prima|dopo)(?![\w'-])/i;
+    const italian =
+      /(?<![\w'-])(il|lo|gli|di|del|della|dei|delle|che|non|con|una|uno|sono|più|già|perché|nel|nella|nei|dal|dalla|alla|sul|sulla|questo|questa|quando|anche|ma|dove|tutti|tutte|ogni|senza|prima|dopo)(?![\w'-])/i;
     const accented = /[àèéìòù]/i;
     const bad: string[] = [];
     for (const [k, v] of Object.entries(en)) {
@@ -53,7 +71,9 @@ describe("English catalog quality", () => {
     expect(bad).toEqual([]);
   });
   it("uses the single-character ellipsis (…), never three dots", () => {
-    const bad = Object.entries(en).filter(([, v]) => v.includes("...")).map(([k]) => k);
+    const bad = Object.entries(en)
+      .filter(([, v]) => v.includes("..."))
+      .map(([k]) => k);
     expect(bad).toEqual([]);
   });
   it("keeps the texts that the smoke and end-to-end scripts look for (they match the visible words, in both languages)", () => {
@@ -105,7 +125,9 @@ describe("t()", () => {
     expect(formatMessage(e, { n: 1234 }, "en")).toBe("1,234 files");
   });
   it("plural branches can hold parameters", () => {
-    expect(formatMessage("{n, plural, one {{who} ha # voto} other {{who} ha # voti}}", { n: 2, who: "Gino" }, "it")).toBe("Gino ha 2 voti");
+    expect(
+      formatMessage("{n, plural, one {{who} ha # voto} other {{who} ha # voti}}", { n: 2, who: "Gino" }, "it"),
+    ).toBe("Gino ha 2 voti");
   });
   it("labelMap follows the language at every read", () => {
     const labels = labelMap({ a: "common.language", b: "common.language_auto_short" });
@@ -188,7 +210,12 @@ describe("lazy catalog loading", () => {
 
   it("ensureLocale deduplicates concurrent calls and retries after a failure", async () => {
     let resolveLoad!: (c: typeof en) => void;
-    const enLoader = vi.fn(() => new Promise<typeof en>((resolve) => { resolveLoad = resolve; }));
+    const enLoader = vi.fn(
+      () =>
+        new Promise<typeof en>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
     __resetCatalogsForTest({ en: enLoader });
 
     const first = ensureLocale("en");
@@ -220,8 +247,18 @@ describe("lazy catalog loading", () => {
   it("setLanguageSetting waits for catalog load and prevents out-of-order switches", async () => {
     let resolveEn!: (c: typeof en) => void;
     let resolveIt!: (c: typeof itCatalog) => void;
-    const enLoader = vi.fn(() => new Promise<typeof en>((resolve) => { resolveEn = resolve; }));
-    const itLoader = vi.fn(() => new Promise<typeof itCatalog>((resolve) => { resolveIt = resolve; }));
+    const enLoader = vi.fn(
+      () =>
+        new Promise<typeof en>((resolve) => {
+          resolveEn = resolve;
+        }),
+    );
+    const itLoader = vi.fn(
+      () =>
+        new Promise<typeof itCatalog>((resolve) => {
+          resolveIt = resolve;
+        }),
+    );
     __resetCatalogsForTest({ en: enLoader, it: itLoader });
 
     // Start on Italian with only `it` loaded.
@@ -247,8 +284,14 @@ describe("lazy catalog loading", () => {
     let resolveEn2!: (c: typeof en) => void;
     let resolveIt2!: (c: typeof itCatalog) => void;
     __resetCatalogsForTest({
-      en: () => new Promise<typeof en>((resolve) => { resolveEn2 = resolve; }),
-      it: () => new Promise<typeof itCatalog>((resolve) => { resolveIt2 = resolve; }),
+      en: () =>
+        new Promise<typeof en>((resolve) => {
+          resolveEn2 = resolve;
+        }),
+      it: () =>
+        new Promise<typeof itCatalog>((resolve) => {
+          resolveIt2 = resolve;
+        }),
     });
 
     const firstSwitch = setLanguageSetting("en");

@@ -20,7 +20,9 @@ describe("buildClientGuides", () => {
     expect(code(local, "opendots")).not.toContain("COPILOTKIT_OPENAI_API=responses");
   });
   it("lists the agent address as host:port, never as a URL (OpenBot stops at startup on an entry written as a URL)", () => {
-    const line = code(local, "openbot").split("\n").find((l) => l.startsWith("AGENT_ENDPOINT_ALLOWED_HOSTS="))!;
+    const line = code(local, "openbot")
+      .split("\n")
+      .find((l) => l.startsWith("AGENT_ENDPOINT_ALLOWED_HOSTS="))!;
     expect(line).toBe("AGENT_ENDPOINT_ALLOWED_HOSTS=192.168.1.20:7777");
     expect(line).not.toMatch(/https?:\/\/|\*/);
     expect(code(local, "openbot")).toContain(`${BASE}/agui/assistant`);

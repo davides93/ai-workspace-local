@@ -1,7 +1,28 @@
-import { RUN_ERROR_MESSAGE, type ChatMessage } from "../../../shared/api/types";
+import { type ChatMessage, RUN_ERROR_MESSAGE } from "../../../shared/api/types";
+import {
+  ASK_TOOL,
+  HANDOVER_TOOL,
+  parseHandoverArgs,
+  parseQuestionArgs,
+  parseQuestionResult,
+  parseSecretArgs,
+  parseSecretResult,
+  SECRET_TOOL,
+} from "../../ask/model";
 import { A2UI_ACTION_NAME, applyA2ui, describeAction, renderUiToMessages } from "../a2ui";
-import { ASK_TOOL, HANDOVER_TOOL, parseHandoverArgs, parseQuestionArgs, parseQuestionResult, parseSecretArgs, parseSecretResult, SECRET_TOOL } from "../../ask/model";
-import { CHECK, checkText, FORMAT_CHECK, formatCheckText, HANDOFF, handoffText, SELF_CHECK, selfCheckText, type Item, type ToolImage, type ToolItem } from "./items";
+import {
+  CHECK,
+  checkText,
+  FORMAT_CHECK,
+  formatCheckText,
+  HANDOFF,
+  handoffText,
+  type Item,
+  SELF_CHECK,
+  selfCheckText,
+  type ToolImage,
+  type ToolItem,
+} from "./items";
 import { runErrorCode } from "./runNotice";
 import { resultStatus } from "./tools";
 
@@ -36,16 +57,30 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
       items.push({ kind: "note", id: m.id, text: formatCheckText(errors) });
     } else if (m.role === "user" && m.name === HANDOFF) {
       items.push({ kind: "note", id: m.id, text: handoffText(m.content) });
-    } else if (m.role === "user") items.push({ kind: "user", id: m.id, text: m.content, ...(m.attachments?.length ? { attachments: m.attachments } : {}) });
+    } else if (m.role === "user")
+      items.push({
+        kind: "user",
+        id: m.id,
+        text: m.content,
+        ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+      });
     else if (m.role === "assistant") {
       if (m.reasoning) items.push({ kind: "reasoning", id: `${m.id}-r`, text: m.reasoning, streaming: false });
       if (m.content) items.push({ kind: "text", id: m.id, text: m.content, streaming: false });
       for (const tc of m.tool_calls ?? []) {
         const images = opts.images?.(tc.id);
-        items.push({ kind: "tool", id: tc.id, name: tc.name, args: tc.arguments, status: "interrupted", ...(images?.length ? { images } : {}) });
+        items.push({
+          kind: "tool",
+          id: tc.id,
+          name: tc.name,
+          args: tc.arguments,
+          status: "interrupted",
+          ...(images?.length ? { images } : {}),
+        });
       }
     } else if (m.role === "system") {
-      if (m.name === RUN_ERROR_MESSAGE) items.push({ kind: "error", id: m.id, message: m.content, code: runErrorCode(m.content), stored: true });
+      if (m.name === RUN_ERROR_MESSAGE)
+        items.push({ kind: "error", id: m.id, message: m.content, code: runErrorCode(m.content), stored: true });
       else if (m.name === HANDOFF) items.push({ kind: "note", id: m.id, text: m.content });
     } else if (m.role === "tool") {
       const idx = items.findIndex((i) => i.kind === "tool" && i.id === m.tool_call_id);
@@ -63,8 +98,10 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
   }
   // A question that never got its answer (the run was stopped while it waited) is a closed line, not a running tool.
   items.forEach((it, idx) => {
-    if (it.kind === "tool" && it.result === undefined && (it.name === ASK_TOOL || it.name === HANDOVER_TOOL)) replaceWithQuestion(items, idx, it);
-    else if (it.kind === "tool" && it.result === undefined && it.name === SECRET_TOOL) replaceWithSecret(items, idx, it);
+    if (it.kind === "tool" && it.result === undefined && (it.name === ASK_TOOL || it.name === HANDOVER_TOOL))
+      replaceWithQuestion(items, idx, it);
+    else if (it.kind === "tool" && it.result === undefined && it.name === SECRET_TOOL)
+      replaceWithSecret(items, idx, it);
   });
   return items;
 }
@@ -76,7 +113,8 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
 function replaceWithQuestion(items: Item[], idx: number, card: ToolItem): void {
   const q = card.name === HANDOVER_TOOL ? parseHandoverArgs(card.id, card.args) : parseQuestionArgs(card.id, card.args);
   if (!q) return;
-  const r = card.result === undefined ? { outcome: "cancelled" as const, answer: null } : parseQuestionResult(card.result);
+  const r =
+    card.result === undefined ? { outcome: "cancelled" as const, answer: null } : parseQuestionResult(card.result);
   if (!r || r.outcome === "unsupported") return;
   items[idx] = { kind: "question", id: card.id, callId: card.id, q, outcome: r.outcome, answer: r.answer };
 }

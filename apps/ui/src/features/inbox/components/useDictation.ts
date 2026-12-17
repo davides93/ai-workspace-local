@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../../shared/i18n";
 import { toast } from "../../../shared/lib/toast";
 import { useTranscribe, useVoiceStatus } from "../../chat/api";
-import { micSupported, record, voiceError, type Recording } from "../../chat/voice/capture";
-
-import { t } from "../../../shared/i18n";
+import { micSupported, type Recording, record, voiceError } from "../../chat/voice/capture";
 export type Dictation = "off" | "rec" | "busy";
 
 /**
@@ -33,7 +32,8 @@ export function useDictation(onText: (text: string) => void) {
   const toggle = async () => {
     if (state === "rec") return recording.current?.stop();
     if (state === "busy") return;
-    if (status.data && !status.data.available) return toast(t("chat.voce_non_disponibile", { p: status.data.detail ?? "" }), "crit");
+    if (status.data && !status.data.available)
+      return toast(t("chat.voce_non_disponibile", { p: status.data.detail ?? "" }), "crit");
     try {
       const rec = await record({ silenceMs: 2500 });
       recording.current = rec;
@@ -55,5 +55,11 @@ export function useDictation(onText: (text: string) => void) {
     }
   };
 
-  return { state, supported: micSupported(), available, detail: status.data?.detail ?? undefined, toggle: () => void toggle() };
+  return {
+    state,
+    supported: micSupported(),
+    available,
+    detail: status.data?.detail ?? undefined,
+    toggle: () => void toggle(),
+  };
 }

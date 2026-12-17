@@ -69,7 +69,11 @@ describe("glob (globset dialect)", () => {
   });
 });
 
-const rule = (tool: string, pattern: string | null, action: PolicyRule["action"]): PolicyRule => ({ tool, pattern, action });
+const rule = (tool: string, pattern: string | null, action: PolicyRule["action"]): PolicyRule => ({
+  tool,
+  pattern,
+  action,
+});
 
 describe("rule matching", () => {
   it("needs a subject when the rule has a pattern", () => {
@@ -107,7 +111,11 @@ describe("evaluate (mirror of policy.rs)", () => {
     expect(kind("boh", "write_file", "write")).toBe("ask");
   });
 
-  const rules = [rule("shell", "git status*", "allow"), rule("shell", "rm *", "deny"), rule("mcp__github__*", null, "ask")];
+  const rules = [
+    rule("shell", "git status*", "allow"),
+    rule("shell", "rm *", "deny"),
+    rule("mcp__github__*", null, "ask"),
+  ];
 
   it("lets rules override the mode and deny win", () => {
     const d1 = evaluate({ mode: "ask", rules, tool: "shell", risk: "exec", subject: "git status --short" });
@@ -115,16 +123,30 @@ describe("evaluate (mirror of policy.rs)", () => {
     const d2 = evaluate({ mode: "ask", rules, tool: "shell", risk: "exec", subject: "rm -rf /" });
     expect(d2).toMatchObject({ kind: "deny", by: "rule", ruleIndex: 1 });
     expect(d2.reason).toBe("regola: shell(rm *)");
-    expect(evaluate({ mode: "ask", rules, tool: "shell", risk: "exec", subject: "rm -rf /", sessionAllowed: true }).kind).toBe("deny");
-    expect(evaluate({ mode: "ask", rules, tool: "mcp__github__list_issues", risk: "read" })).toMatchObject({ kind: "ask", ruleIndex: 2 });
+    expect(
+      evaluate({ mode: "ask", rules, tool: "shell", risk: "exec", subject: "rm -rf /", sessionAllowed: true }).kind,
+    ).toBe("deny");
+    expect(evaluate({ mode: "ask", rules, tool: "mcp__github__list_issues", risk: "read" })).toMatchObject({
+      kind: "ask",
+      ruleIndex: 2,
+    });
   });
 
   it("ignores the order of the rules: deny beats allow beats ask", () => {
     const both = [rule("shell", null, "allow"), rule("shell", "rm *", "deny"), rule("shell", null, "ask")];
     expect(evaluate({ mode: "ask", rules: both, tool: "shell", risk: "exec", subject: "rm x" }).kind).toBe("deny");
-    expect(evaluate({ mode: "ask", rules: [...both].reverse(), tool: "shell", risk: "exec", subject: "rm x" }).kind).toBe("deny");
+    expect(
+      evaluate({ mode: "ask", rules: [...both].reverse(), tool: "shell", risk: "exec", subject: "rm x" }).kind,
+    ).toBe("deny");
     expect(evaluate({ mode: "plan", rules: both, tool: "shell", risk: "exec", subject: "ls" }).kind).toBe("allow");
-    expect(evaluate({ mode: "ask", rules: [rule("shell", null, "ask"), rule("shell", null, "allow")], tool: "shell", risk: "exec" }).kind).toBe("allow");
+    expect(
+      evaluate({
+        mode: "ask",
+        rules: [rule("shell", null, "ask"), rule("shell", null, "allow")],
+        tool: "shell",
+        risk: "exec",
+      }).kind,
+    ).toBe("allow");
   });
 
   it("uses the first matching rule among equal actions", () => {
@@ -134,8 +156,20 @@ describe("evaluate (mirror of policy.rs)", () => {
 });
 
 describe("rule tester", () => {
-  const probe = { tool: "shell", subject: "", mode: "ask" as const, risk: "exec" as const, sessionAllowed: false, sandboxAvailable: true };
-  const rules = [rule("shell", "git status*", "allow"), rule("shell", "rm *", "deny"), rule("shell*", null, "ask"), rule("", null, "deny")];
+  const probe = {
+    tool: "shell",
+    subject: "",
+    mode: "ask" as const,
+    risk: "exec" as const,
+    sessionAllowed: false,
+    sandboxAvailable: true,
+  };
+  const rules = [
+    rule("shell", "git status*", "allow"),
+    rule("shell", "rm *", "deny"),
+    rule("shell*", null, "ask"),
+    rule("", null, "deny"),
+  ];
 
   it("says nothing without a tool", () => {
     expect(runProbe(rules, { ...probe, tool: "  " })).toBeNull();
@@ -169,21 +203,50 @@ describe("rule list helpers", () => {
 
   it("blocks saving on what the backend refuses (no tool, unknown action, invalid glob) and only warns about duplicates", () => {
     const bad = (g: string) => (g === "[abc" ? "classe [ non chiusa" : null);
-    const issues = checkRules([rule("", null, "ask"), rule("shell", "[abc", "deny"), rule("read_file", null, "allow"), rule("read_file", null, "allow"), rule("[abc", null, "ask")], bad);
+    const issues = checkRules(
+      [
+        rule("", null, "ask"),
+        rule("shell", "[abc", "deny"),
+        rule("read_file", null, "allow"),
+        rule("read_file", null, "allow"),
+        rule("[abc", null, "ask"),
+      ],
+      bad,
+    );
     expect(issues.filter((i) => i.level === "error").map((i) => i.index)).toEqual([0, 1, 4]);
     expect(issues.filter((i) => i.level === "warn").map((i) => i.index)).toEqual([3]);
-    expect(issues.find((i) => i.index === 1)?.message).toBe("Il pattern «[abc» non è un glob valido (classe [ non chiusa).");
-    expect(issues.find((i) => i.index === 4)?.message).toBe("Il tool «[abc» non è un glob valido (classe [ non chiusa).");
+    expect(issues.find((i) => i.index === 1)?.message).toBe(
+      "Il pattern «[abc» non è un glob valido (classe [ non chiusa).",
+    );
+    expect(issues.find((i) => i.index === 4)?.message).toBe(
+      "Il tool «[abc» non è un glob valido (classe [ non chiusa).",
+    );
     const action = checkRules([{ tool: "shell", pattern: null, action: "maybe" as never }], () => null);
-    expect(action).toEqual([{ index: 0, level: "error", message: "Azione «maybe» non valida: usa allow, ask o deny." }]);
+    expect(action).toEqual([
+      { index: 0, level: "error", message: "Azione «maybe» non valida: usa allow, ask o deny." },
+    ]);
   });
 
   it("accepts the globs the backend accepts", () => {
-    expect(checkRules([rule("mcp__github__*", null, "ask"), rule("shell", "git status*", "allow"), rule("write_file", "src/**/*.rs", "deny")], globProblem)).toEqual([]);
+    expect(
+      checkRules(
+        [
+          rule("mcp__github__*", null, "ask"),
+          rule("shell", "git status*", "allow"),
+          rule("write_file", "src/**/*.rs", "deny"),
+        ],
+        globProblem,
+      ),
+    ).toEqual([]);
   });
 
   it("normalizes what is sent to the backend", () => {
-    expect(normalizeRules([{ tool: " shell ", pattern: "  ", action: "ask" }, { tool: "a", pattern: " b* ", action: "deny" }])).toEqual([
+    expect(
+      normalizeRules([
+        { tool: " shell ", pattern: "  ", action: "ask" },
+        { tool: "a", pattern: " b* ", action: "deny" },
+      ]),
+    ).toEqual([
       { tool: "shell", pattern: null, action: "ask" },
       { tool: "a", pattern: "b*", action: "deny" },
     ]);
@@ -197,18 +260,37 @@ describe("shell command lines are read part by part", () => {
   const a = (commands: string[], confident = true, also: string[] = []) => ({ commands, also, confident });
 
   it("allows a compound line only when every part is allowed", () => {
-    const all = evaluate({ ...base, rules: [allowGit], subject: "git status && git log", analysis: a(["git status", "git log"]) });
+    const all = evaluate({
+      ...base,
+      rules: [allowGit],
+      subject: "git status && git log",
+      analysis: a(["git status", "git log"]),
+    });
     expect(all.kind).toBe("allow");
-    const part = evaluate({ ...base, rules: [allowGit], subject: "git status && curl x", analysis: a(["git status", "curl x"]) });
+    const part = evaluate({
+      ...base,
+      rules: [allowGit],
+      subject: "git status && curl x",
+      analysis: a(["git status", "curl x"]),
+    });
     expect(part.kind).toBe("ask");
     expect(part.reason).toContain("ogni parte");
   });
   it("denies when any part matches a deny rule", () => {
-    const d = evaluate({ ...base, rules: [allowGit, denyRm], subject: "git status; rm -rf x", analysis: a(["git status", "rm -rf x"]) });
+    const d = evaluate({
+      ...base,
+      rules: [allowGit, denyRm],
+      subject: "git status; rm -rf x",
+      analysis: a(["git status", "rm -rf x"]),
+    });
     expect(d.kind).toBe("deny");
   });
   it("never lets an allow rule apply to a line it could not parse, but still denies", () => {
-    expect(evaluate({ ...base, rules: [allowGit], subject: "git status $(x)", analysis: a(["git status"], false) }).kind).toBe("ask");
-    expect(evaluate({ ...base, rules: [allowGit, denyRm], subject: "eval x", analysis: a([], false, ["rm x"]) }).kind).toBe("deny");
+    expect(
+      evaluate({ ...base, rules: [allowGit], subject: "git status $(x)", analysis: a(["git status"], false) }).kind,
+    ).toBe("ask");
+    expect(
+      evaluate({ ...base, rules: [allowGit, denyRm], subject: "eval x", analysis: a([], false, ["rm x"]) }).kind,
+    ).toBe("deny");
   });
 });

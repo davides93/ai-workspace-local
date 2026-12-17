@@ -1,17 +1,33 @@
-import { MAX_LESSON_CONTENT_CHARS, MAX_LESSON_TITLE_CHARS, type Lesson, type LessonKind } from "../../../shared/api/types";
+import {
+  type Lesson,
+  type LessonKind,
+  MAX_LESSON_CONTENT_CHARS,
+  MAX_LESSON_TITLE_CHARS,
+} from "../../../shared/api/types";
 
 import { t as tr } from "../../../shared/i18n";
-export const KIND_LABEL: Record<LessonKind, string> = { get memory() { return tr("learning.memoria"); }, skill: "Skill" };
+export const KIND_LABEL: Record<LessonKind, string> = {
+  get memory() {
+    return tr("learning.memoria");
+  },
+  skill: "Skill",
+};
 
 /** Where an approved lesson ends up, in words the user can check. */
 export const KIND_DESTINATION: Record<LessonKind, string> = {
-  get memory() { return tr("learning.verra_aggiunta_a_aiw_agents"); },
-  get skill() { return tr("learning.diventera_una_nuova_skill_in"); },
+  get memory() {
+    return tr("learning.verra_aggiunta_a_aiw_agents");
+  },
+  get skill() {
+    return tr("learning.diventera_una_nuova_skill_in");
+  },
 };
 
 /** The toast after an approval. */
 export const approvedMessage = (l: Pick<Lesson, "kind" | "title">): string =>
-  l.kind === "skill" ? tr("learning.lezione_approvata_e_una_nuova", { title: l.title }) : tr("learning.lezione_approvata_e_in_agents", { title: l.title });
+  l.kind === "skill"
+    ? tr("learning.lezione_approvata_e_una_nuova", { title: l.title })
+    : tr("learning.lezione_approvata_e_in_agents", { title: l.title });
 
 /**
  * The toast after the agent proposed a lesson on a conversation. The Panoramica is not there in the simple interface: the lesson waits
@@ -19,7 +35,9 @@ export const approvedMessage = (l: Pick<Lesson, "kind" | "title">): string =>
  */
 export const reflectedMessage = (l: Pick<Lesson, "kind">, simple: boolean): string =>
   simple
-    ? tr("learning.ho_proposto_una_lezione_nella", { action: l.kind === "skill" ? tr("chat.rivedi_la_lezione") : tr("learning.vuoi_che_lo_ricordi") })
+    ? tr("learning.ho_proposto_una_lezione_nella", {
+        action: l.kind === "skill" ? tr("chat.rivedi_la_lezione") : tr("learning.vuoi_che_lo_ricordi"),
+      })
     : tr("learning.ho_proposto_una_lezione_la");
 
 export type LessonEditCheck = { ok: true; title: string; content: string } | { ok: false; error: string };
@@ -30,13 +48,19 @@ export function checkLessonEdit(title: string, content: string): LessonEditCheck
   const c = content.trim();
   if (!t) return { ok: false, error: tr("learning.il_titolo_non_puo_essere") };
   if (!c) return { ok: false, error: tr("learning.il_contenuto_non_puo_essere") };
-  if ([...t].length > MAX_LESSON_TITLE_CHARS) return { ok: false, error: tr("learning.il_titolo_supera_i_caratteri", { max: MAX_LESSON_TITLE_CHARS }) };
-  if ([...c].length > MAX_LESSON_CONTENT_CHARS) return { ok: false, error: tr("learning.il_contenuto_supera_i_caratteri", { max: MAX_LESSON_CONTENT_CHARS }) };
+  if ([...t].length > MAX_LESSON_TITLE_CHARS)
+    return { ok: false, error: tr("learning.il_titolo_supera_i_caratteri", { max: MAX_LESSON_TITLE_CHARS }) };
+  if ([...c].length > MAX_LESSON_CONTENT_CHARS)
+    return { ok: false, error: tr("learning.il_contenuto_supera_i_caratteri", { max: MAX_LESSON_CONTENT_CHARS }) };
   return { ok: true, title: t, content: c };
 }
 
 /** Only what the user changed goes to the engine; nothing when the lesson is approved as it is. */
-export function editOf(lesson: Pick<Lesson, "title" | "content">, title: string, content: string): { title?: string; content?: string } {
+export function editOf(
+  lesson: Pick<Lesson, "title" | "content">,
+  title: string,
+  content: string,
+): { title?: string; content?: string } {
   const edit: { title?: string; content?: string } = {};
   if (title.trim() !== lesson.title) edit.title = title.trim();
   if (content.trim() !== lesson.content) edit.content = content.trim();
@@ -55,7 +79,9 @@ export function withDecided(list: Lesson[] | undefined, lesson: Lesson, pendingO
 
 /** The memory lesson waiting for an answer in this session: the one the "Vuoi che lo ricordi?" card shows (skills stay in the Panoramica). */
 export const memoryPendingFor = (lessons: Lesson[] | undefined, sessionId: string | null): Lesson | undefined =>
-  sessionId ? lessons?.find((l) => l.session_id === sessionId && l.status === "pending" && l.kind === "memory") : undefined;
+  sessionId
+    ? lessons?.find((l) => l.session_id === sessionId && l.status === "pending" && l.kind === "memory")
+    : undefined;
 
 /** The sentence the card shows: the content of the lesson on one line, cut when it is long. */
 export function rememberText(l: Pick<Lesson, "title" | "content">): string {

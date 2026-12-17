@@ -20,28 +20,111 @@ export interface InternalTool {
 }
 
 export const INTERNAL_TOOLS: InternalTool[] = [
-  { name: "todo", risk: "read", get description() { return tr("agents.pubblica_e_aggiorna_il_piano"); } },
-  { name: "agent", risk: "read", get description() { return tr("agents.delega_un_sotto_compito_a"); } },
-  { name: "skill", risk: "read", get description() { return tr("agents.carica_le_istruzioni_di_una"); } },
-  { name: "render_ui", risk: "read", get description() { return tr("agents.mostra_un_interfaccia_interattiva_a2ui"); } },
-  { name: "code", risk: "read", get description() { return tr("agents.orchestra_piu_tool_con_uno"); } },
-  { name: "handoff", risk: "read", get description() { return tr("agents.passa_la_conversazione_a_un"); } },
-  { name: "team_state", risk: "read", get description() { return tr("agents.legge_e_scrive_lo_stato"); } },
-  { name: "memory_save", risk: "read", get description() { return tr("agents.salva_un_ricordo_a_lungo"); } },
-  { name: "memory_search", risk: "read", get description() { return tr("agents.cerca_tra_i_ricordi_per"); } },
-  { name: "memory_update", risk: "read", get description() { return tr("agents.corregge_un_ricordo_esistente"); } },
-  { name: "memory_forget", risk: "read", get description() { return tr("agents.dimentica_un_ricordo_puoi_sempre"); } },
-  { name: "kb_search", risk: "read", get description() { return tr("agents.cerca_nei_tuoi_documenti_le"); } },
+  {
+    name: "todo",
+    risk: "read",
+    get description() {
+      return tr("agents.pubblica_e_aggiorna_il_piano");
+    },
+  },
+  {
+    name: "agent",
+    risk: "read",
+    get description() {
+      return tr("agents.delega_un_sotto_compito_a");
+    },
+  },
+  {
+    name: "skill",
+    risk: "read",
+    get description() {
+      return tr("agents.carica_le_istruzioni_di_una");
+    },
+  },
+  {
+    name: "render_ui",
+    risk: "read",
+    get description() {
+      return tr("agents.mostra_un_interfaccia_interattiva_a2ui");
+    },
+  },
+  {
+    name: "code",
+    risk: "read",
+    get description() {
+      return tr("agents.orchestra_piu_tool_con_uno");
+    },
+  },
+  {
+    name: "handoff",
+    risk: "read",
+    get description() {
+      return tr("agents.passa_la_conversazione_a_un");
+    },
+  },
+  {
+    name: "team_state",
+    risk: "read",
+    get description() {
+      return tr("agents.legge_e_scrive_lo_stato");
+    },
+  },
+  {
+    name: "memory_save",
+    risk: "read",
+    get description() {
+      return tr("agents.salva_un_ricordo_a_lungo");
+    },
+  },
+  {
+    name: "memory_search",
+    risk: "read",
+    get description() {
+      return tr("agents.cerca_tra_i_ricordi_per");
+    },
+  },
+  {
+    name: "memory_update",
+    risk: "read",
+    get description() {
+      return tr("agents.corregge_un_ricordo_esistente");
+    },
+  },
+  {
+    name: "memory_forget",
+    risk: "read",
+    get description() {
+      return tr("agents.dimentica_un_ricordo_puoi_sempre");
+    },
+  },
+  {
+    name: "kb_search",
+    risk: "read",
+    get description() {
+      return tr("agents.cerca_nei_tuoi_documenti_le");
+    },
+  },
 ];
 
 export const INTERNAL_NAMES: ReadonlySet<string> = new Set(INTERNAL_TOOLS.map((t) => t.name));
 
 /** An internal tool of the agent loop: by the catalogue's `source`, or by name for the ones that are known. */
-const isInternal = (t: Pick<ToolInfo, "name"> & Partial<Pick<ToolInfo, "source">>): boolean => t.source === "internal" || INTERNAL_NAMES.has(t.name);
+const isInternal = (t: Pick<ToolInfo, "name"> & Partial<Pick<ToolInfo, "source">>): boolean =>
+  t.source === "internal" || INTERNAL_NAMES.has(t.name);
 
 export type CategoryId = "file" | "shell" | "web" | "browser" | "computer" | "internal" | "other" | `mcp:${string}`;
 
-const FILE_TOOLS = new Set(["read_file", "write_file", "edit_file", "move_file", "copy_file", "delete_file", "list_dir", "glob", "grep"]);
+const FILE_TOOLS = new Set([
+  "read_file",
+  "write_file",
+  "edit_file",
+  "move_file",
+  "copy_file",
+  "delete_file",
+  "list_dir",
+  "glob",
+  "grep",
+]);
 
 /** One entry of the picker: a catalogue tool or an internal one, already classified. */
 export interface PickerTool {
@@ -73,16 +156,33 @@ export function categoryOf(t: Pick<ToolInfo, "name" | "source" | "server">): Cat
 }
 
 export const CATEGORY_LABEL: Record<Exclude<CategoryId, `mcp:${string}`>, string> = {
-  get file() { return tr("agents.cat_files"); },
-  get shell() { return tr("agents.shell"); },
-  get web() { return tr("agents.cat_web"); },
-  get browser() { return tr("agents.browser"); },
-  get computer() { return tr("agents.cat_computer"); },
-  get internal() { return tr("agents.interni"); },
-  get other() { return tr("agents.altri_tool"); },
+  get file() {
+    return tr("agents.cat_files");
+  },
+  get shell() {
+    return tr("agents.shell");
+  },
+  get web() {
+    return tr("agents.cat_web");
+  },
+  get browser() {
+    return tr("agents.browser");
+  },
+  get computer() {
+    return tr("agents.cat_computer");
+  },
+  get internal() {
+    return tr("agents.interni");
+  },
+  get other() {
+    return tr("agents.altri_tool");
+  },
 };
 
-export const categoryLabel = (c: CategoryId): string => (c.startsWith("mcp:") ? tr("agents.server_mcp", { server: c.slice(4) }) : CATEGORY_LABEL[c as keyof typeof CATEGORY_LABEL]);
+export const categoryLabel = (c: CategoryId): string =>
+  c.startsWith("mcp:")
+    ? tr("agents.server_mcp", { server: c.slice(4) })
+    : CATEGORY_LABEL[c as keyof typeof CATEGORY_LABEL];
 
 const ORDER: CategoryId[] = ["file", "shell", "web", "browser", "computer"];
 const rank = (c: CategoryId): number => {
@@ -99,12 +199,17 @@ const rank = (c: CategoryId): number => {
  */
 export function buildCatalog(tools: readonly ToolInfo[]): PickerTool[] {
   const out: PickerTool[] = tools.map((t) => ({
-    name: t.name, description: t.description, risk: t.risk, category: categoryOf(t),
-    disabled: isInternal(t) ? false : !t.enabled, unavailable: t.available ? undefined : t.unavailable_reason || tr("agents.unavailable_default"),
+    name: t.name,
+    description: t.description,
+    risk: t.risk,
+    category: categoryOf(t),
+    disabled: isInternal(t) ? false : !t.enabled,
+    unavailable: t.available ? undefined : t.unavailable_reason || tr("agents.unavailable_default"),
   }));
   const listed = new Set(out.map((t) => t.name));
   for (const t of INTERNAL_TOOLS) {
-    if (!listed.has(t.name)) out.push({ name: t.name, description: t.description, risk: t.risk, category: "internal", disabled: false });
+    if (!listed.has(t.name))
+      out.push({ name: t.name, description: t.description, risk: t.risk, category: "internal", disabled: false });
   }
   return out;
 }
@@ -116,7 +221,10 @@ export interface ToolGroup {
 }
 
 const matches = (t: PickerTool, q: string): boolean =>
-  !q || t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q) || categoryLabel(t.category).toLowerCase().includes(q);
+  !q ||
+  t.name.toLowerCase().includes(q) ||
+  t.description.toLowerCase().includes(q) ||
+  categoryLabel(t.category).toLowerCase().includes(q);
 
 /** Tools grouped by category in a fixed order; `query` filters by name, description or group. */
 export function groupTools(catalog: readonly PickerTool[], query = ""): ToolGroup[] {
@@ -148,7 +256,8 @@ export function normalizeTools(tools: readonly string[]): string[] {
 
 export const isAllTools = (tools: readonly string[]): boolean => tools.includes(ALL);
 
-export const isSelected = (tools: readonly string[], name: string): boolean => tools.includes(name) || (!isExplicitTool(name) && tools.includes(ALL));
+export const isSelected = (tools: readonly string[], name: string): boolean =>
+  tools.includes(name) || (!isExplicitTool(name) && tools.includes(ALL));
 
 /** Turns `"*"` into the explicit list of every tool of the catalogue (internal ones included). */
 export function expandAll(catalog: readonly PickerTool[]): string[] {
@@ -201,13 +310,25 @@ export function summarizeTools(tools: readonly string[], catalog: readonly Picke
 }
 
 /** Selected tools the agent could never use because of its own mode or sandbox. */
-export function blockedTools(tools: readonly string[], catalog: readonly PickerTool[], mode: PolicyMode, sandbox: SandboxMode): { name: string; why: string }[] {
+export function blockedTools(
+  tools: readonly string[],
+  catalog: readonly PickerTool[],
+  mode: PolicyMode,
+  sandbox: SandboxMode,
+): { name: string; why: string }[] {
   const out: { name: string; why: string }[] = [];
   for (const t of catalog) {
     if (!isSelected(tools, t.name)) continue;
     if (mode === "plan" && (t.risk === "write" || t.risk === "exec" || t.risk === "computer")) {
       out.push({ name: t.name, why: tr("agents.la_modalita_piano_nega_scritture") });
-    } else if (sandbox === "read-only" && (t.name === "write_file" || t.name === "edit_file" || t.name === "move_file" || t.name === "copy_file" || t.name === "delete_file")) {
+    } else if (
+      sandbox === "read-only" &&
+      (t.name === "write_file" ||
+        t.name === "edit_file" ||
+        t.name === "move_file" ||
+        t.name === "copy_file" ||
+        t.name === "delete_file")
+    ) {
       out.push({ name: t.name, why: tr("agents.la_sandbox_in_sola_lettura") });
     }
   }

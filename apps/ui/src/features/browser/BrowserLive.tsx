@@ -1,12 +1,40 @@
 // Live view of the controlled browser and the human takeover (issue #73). Limits, in short: the page is an image; a screen reader gets the state,
 // the title and the host of the page, the control that has the focus in it (never its value) and the commands, not a list of its elements.
-import { useCallback, useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { BrowserDialog, BrowserState } from "../../shared/api/types";
 import { cx } from "../../shared/lib/cx";
 import { Button, Icon } from "../../shared/ui";
 import { useAnnounce } from "../ask/useAskFocus";
-import { onFlushBrowserInput, useBrowserActions, useBrowserFrames, useDocumentHidden, type FrameView } from "./api";
-import { clickInput, clipDialogMessage, connectionText, controlsFor, dialogShape, fractionIn, frameAlt, frameDelay, keyAction, keyInput, notes, pageLine, scrollInput, splitText, statusPhrase, wheelPixels, type ButtonKey } from "./model";
+import { type FrameView, onFlushBrowserInput, useBrowserActions, useBrowserFrames, useDocumentHidden } from "./api";
+import {
+  type ButtonKey,
+  clickInput,
+  clipDialogMessage,
+  connectionText,
+  controlsFor,
+  dialogShape,
+  fractionIn,
+  frameAlt,
+  frameDelay,
+  keyAction,
+  keyInput,
+  notes,
+  pageLine,
+  scrollInput,
+  splitText,
+  statusPhrase,
+  wheelPixels,
+} from "./model";
 import "./browser.css";
 
 import { t } from "../../shared/i18n";
@@ -25,12 +53,26 @@ import { t } from "../../shared/i18n";
  * types in are not controlled by React: what is typed is in the field and nowhere else (not in the `value` attribute of the markup, not in a
  * state), and the field is emptied when it is sent.
  */
-export function BrowserLive({ state, variant, hideGiveBack = false }: { state: BrowserState; variant: "panel" | "card"; hideGiveBack?: boolean }) {
+export function BrowserLive({
+  state,
+  variant,
+  hideGiveBack = false,
+}: {
+  state: BrowserState;
+  variant: "panel" | "card";
+  hideGiveBack?: boolean;
+}) {
   const uid = useId();
   const hidden = useDocumentHidden();
   const actions = useBrowserActions();
   const { refreshState, gone } = actions;
-  const delay = frameDelay({ running: state.running, mode: state.mode, agentBusy: state.agent_busy, hidden, dialog: state.dialog !== null });
+  const delay = frameDelay({
+    running: state.running,
+    mode: state.mode,
+    agentBusy: state.agent_busy,
+    hidden,
+    dialog: state.dialog !== null,
+  });
   const frames = useBrowserFrames(delay, { running: state.running, onBlocked: refreshState, onGone: gone });
   const { refresh } = frames;
   const c = controlsFor(state);
@@ -45,9 +87,12 @@ export function BrowserLive({ state, variant, hideGiveBack = false }: { state: B
       refreshState();
     }, 250);
   }, [refresh, refreshState]);
-  useEffect(() => () => {
-    if (soon.current !== undefined) clearTimeout(soon.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (soon.current !== undefined) clearTimeout(soon.current);
+    },
+    [],
+  );
 
   const press = (key: ButtonKey, shift = false) => {
     actions.send(keyInput(key, shift));
@@ -57,7 +102,9 @@ export function BrowserLive({ state, variant, hideGiveBack = false }: { state: B
   if (!state.running) {
     return (
       <div className={cx("bl", `bl-${variant}`)}>
-        <p className="bl-status" role="status">{statusPhrase(state)}</p>
+        <p className="bl-status" role="status">
+          {statusPhrase(state)}
+        </p>
         <p className="bl-empty">{t("browser.non_aperto_aiuto")}</p>
       </div>
     );
@@ -69,7 +116,9 @@ export function BrowserLive({ state, variant, hideGiveBack = false }: { state: B
   return (
     <div className={cx("bl", `bl-${variant}`)} data-mode={state.mode} aria-busy={actions.pending !== null || undefined}>
       <div className="bl-head">
-        <p className={cx("bl-status", `is-${state.mode}`)} role="status">{statusPhrase(state)}</p>
+        <p className={cx("bl-status", `is-${state.mode}`)} role="status">
+          {statusPhrase(state)}
+        </p>
         <p className="bl-page">
           <span className={cx("bl-conn", state.page?.secure ? "is-secure" : "is-insecure")}>
             <Icon name={state.page?.secure ? "lock" : "alert"} size={13} />
@@ -81,48 +130,83 @@ export function BrowserLive({ state, variant, hideGiveBack = false }: { state: B
       </div>
 
       {reason && (
-        <p className="bl-reason"><b>{t("browser.richiesta_agente")}</b> {reason}</p>
+        <p className="bl-reason">
+          <b>{t("browser.richiesta_agente")}</b> {reason}
+        </p>
       )}
 
       <div className="bl-actions" role="group" aria-label={t("browser.comandi")}>
         <Button
-          icon={c.canResume ? "play" : "pause"} disabled={!(c.canPause || c.canResume)}
+          icon={c.canResume ? "play" : "pause"}
+          disabled={!(c.canPause || c.canResume)}
           title={c.canResume ? t("browser.riprendi_hint") : t("browser.pausa_hint")}
-          onClick={() => { if (actions.pending === null) void actions.control(c.canResume ? "resume" : "pause"); }}
+          onClick={() => {
+            if (actions.pending === null) void actions.control(c.canResume ? "resume" : "pause");
+          }}
         >
           {c.canResume ? t("browser.riprendi") : t("browser.pausa")}
         </Button>
         {!(human && hideGiveBack) && (
           <Button
-            icon={c.canGiveBack ? "agent" : "mouse"} variant={c.canGiveBack ? "primary" : "default"}
+            icon={c.canGiveBack ? "agent" : "mouse"}
+            variant={c.canGiveBack ? "primary" : "default"}
             title={c.canGiveBack ? t("browser.restituisci_hint") : t("browser.prendi_hint")}
-            onClick={() => { if (actions.pending === null) void actions.control(c.canGiveBack ? "give_back" : "take"); }}
+            onClick={() => {
+              if (actions.pending === null) void actions.control(c.canGiveBack ? "give_back" : "take");
+            }}
           >
             {c.canGiveBack ? t("browser.restituisci") : t("browser.prendi")}
           </Button>
         )}
       </div>
 
-      {actions.problem && <p className="bl-problem" role="alert">{actions.problem}</p>}
+      {actions.problem && (
+        <p className="bl-problem" role="alert">
+          {actions.problem}
+        </p>
+      )}
 
       {state.dialog && (
         <SiteDialog
-          dialog={state.dialog} canAnswer={c.canAnswerDialog && !actions.answering}
-          onAnswer={(accept, text) => void actions.answerDialog({ action: accept ? "accept" : "dismiss", ...(text !== undefined ? { text } : {}) })}
+          dialog={state.dialog}
+          canAnswer={c.canAnswerDialog && !actions.answering}
+          onAnswer={(accept, text) =>
+            void actions.answerDialog({
+              action: accept ? "accept" : "dismiss",
+              ...(text !== undefined ? { text } : {}),
+            })
+          }
         />
       )}
 
-      <Viewer frame={frames.frame} state={state} interactive={c.canType} hintId={hintId} send={actions.send} afterInput={afterInput} />
+      <Viewer
+        frame={frames.frame}
+        state={state}
+        interactive={c.canType}
+        hintId={hintId}
+        send={actions.send}
+        afterInput={afterInput}
+      />
       {frames.error && <p className="bl-problem">{t("browser.vista_errore", { error: frames.error })}</p>}
-      {human && <p id={hintId} className="bl-hint">{t("browser.visore_istruzioni")}</p>}
+      {human && (
+        <p id={hintId} className="bl-hint">
+          {t("browser.visore_istruzioni")}
+        </p>
+      )}
 
       {human && <TypeBar disabled={!c.canType} press={press} send={actions.send} afterInput={afterInput} />}
       {human && (
-        <p className="bl-focus" role="status" aria-live="polite">{state.focus ? t("browser.focus_pagina", { focus: state.focus }) : ""}</p>
+        <p className="bl-focus" role="status" aria-live="polite">
+          {state.focus ? t("browser.focus_pagina", { focus: state.focus }) : ""}
+        </p>
       )}
 
       <ul className="bl-notes">
-        {notes(state).map((n) => <li key={n.id} data-note={n.id}>{n.text}</li>)}
+        {notes(state).map((n) => (
+          <li key={n.id} data-note={n.id}>
+            {n.text}
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -135,7 +219,14 @@ const TOUCH_SLOP = 6;
 /** The wheel and the finger are gathered for this long: one request with the sum, not one per event. */
 const SCROLL_BATCH_MS = 100;
 
-function Viewer({ frame, state, interactive, hintId, send, afterInput }: {
+function Viewer({
+  frame,
+  state,
+  interactive,
+  hintId,
+  send,
+  afterInput,
+}: {
   frame: FrameView | null;
   state: BrowserState;
   interactive: boolean;
@@ -151,7 +242,12 @@ function Viewer({ frame, state, interactive, hintId, send, afterInput }: {
   const height = frame?.height ?? 600;
 
   // Wheel and finger are gathered into one scroll request every moment: the sum of the distances, at the last place they were.
-  const gathered = useRef<{ sum: number; x: number; y: number; timer: ReturnType<typeof setTimeout> | undefined }>({ sum: 0, x: 0.5, y: 0.5, timer: undefined });
+  const gathered = useRef<{ sum: number; x: number; y: number; timer: ReturnType<typeof setTimeout> | undefined }>({
+    sum: 0,
+    x: 0.5,
+    y: 0.5,
+    timer: undefined,
+  });
   const flushScroll = useCallback(() => {
     const g = gathered.current;
     if (g.timer !== undefined) clearTimeout(g.timer);
@@ -254,11 +350,22 @@ function Viewer({ frame, state, interactive, hintId, send, afterInput }: {
 
   return (
     <div
-      ref={box} className={cx("bl-viewer", interactive && "is-live", !frame && "is-empty")}
+      ref={box}
+      className={cx("bl-viewer", interactive && "is-live", !frame && "is-empty")}
       {...(interactive
         ? {
-            role: "application", tabIndex: 0, "data-own-keys": "", "aria-label": t("browser.visore_nome", { page: pageLine(state.page) }), "aria-describedby": hintId,
-            onKeyDown, onPaste, onClick, onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd,
+            role: "application",
+            tabIndex: 0,
+            "data-own-keys": "",
+            "aria-label": t("browser.visore_nome", { page: pageLine(state.page) }),
+            "aria-describedby": hintId,
+            onKeyDown,
+            onPaste,
+            onClick,
+            onPointerDown,
+            onPointerMove,
+            onPointerUp: onPointerEnd,
+            onPointerCancel: onPointerEnd,
           }
         : {})}
     >
@@ -273,7 +380,12 @@ function Viewer({ frame, state, interactive, hintId, send, afterInput }: {
 
 // ---------------------------------------------------------------- the keyboard of the phone and of the password manager
 
-function TypeBar({ disabled, press, send, afterInput }: {
+function TypeBar({
+  disabled,
+  press,
+  send,
+  afterInput,
+}: {
   disabled: boolean;
   press: (key: ButtonKey, shift?: boolean) => void;
   send: ReturnType<typeof useBrowserActions>["send"];
@@ -308,17 +420,47 @@ function TypeBar({ disabled, press, send, afterInput }: {
   return (
     <div className="bl-keys" role="group" aria-label={t("browser.tastiera")}>
       <div className="bl-keybtns">
-        <Button size="sm" disabled={disabled} title={t("browser.tasto_tab_hint")} onClick={() => press("Tab")}>{t("browser.tasto_tab")}</Button>
-        <Button size="sm" disabled={disabled} title={t("browser.tasto_maiusc_tab_hint")} onClick={() => press("Tab", true)}>{t("browser.tasto_maiusc_tab")}</Button>
-        <Button size="sm" disabled={disabled} title={t("browser.tasto_invio_hint")} onClick={() => press("Enter")}>{t("browser.tasto_invio")}</Button>
-        <Button size="sm" disabled={disabled} title={t("browser.tasto_cancella_hint")} onClick={() => press("Backspace")}>{t("browser.tasto_cancella")}</Button>
+        <Button size="sm" disabled={disabled} title={t("browser.tasto_tab_hint")} onClick={() => press("Tab")}>
+          {t("browser.tasto_tab")}
+        </Button>
+        <Button
+          size="sm"
+          disabled={disabled}
+          title={t("browser.tasto_maiusc_tab_hint")}
+          onClick={() => press("Tab", true)}
+        >
+          {t("browser.tasto_maiusc_tab")}
+        </Button>
+        <Button size="sm" disabled={disabled} title={t("browser.tasto_invio_hint")} onClick={() => press("Enter")}>
+          {t("browser.tasto_invio")}
+        </Button>
+        <Button
+          size="sm"
+          disabled={disabled}
+          title={t("browser.tasto_cancella_hint")}
+          onClick={() => press("Backspace")}
+        >
+          {t("browser.tasto_cancella")}
+        </Button>
       </div>
       <div className="bl-type">
         <label htmlFor={`${uid}-t`}>{t("browser.scrivi_etichetta")}</label>
         <div className="bl-type-row">
           <input
-            ref={field} id={`${uid}-t`} className="input" type={shown ? "text" : "password"} disabled={disabled} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-            data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other" aria-describedby={`${uid}-p`}
+            ref={field}
+            id={`${uid}-t`}
+            className="input"
+            type={shown ? "text" : "password"}
+            disabled={disabled}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
+            aria-describedby={`${uid}-p`}
             onInput={(e) => setFilled(e.currentTarget.value !== "")}
             onKeyDown={(e) => {
               if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
@@ -327,10 +469,16 @@ function TypeBar({ disabled, press, send, afterInput }: {
               submit();
             }}
           />
-          <Button size="sm" disabled={disabled} onClick={() => setShown(!shown)}>{shown ? t("browser.nascondi_testo") : t("browser.mostra_testo")}</Button>
-          <Button variant="primary" icon="send" disabled={disabled || !filled} onClick={submit}>{t("browser.invia")}</Button>
+          <Button size="sm" disabled={disabled} onClick={() => setShown(!shown)}>
+            {shown ? t("browser.nascondi_testo") : t("browser.mostra_testo")}
+          </Button>
+          <Button variant="primary" icon="send" disabled={disabled || !filled} onClick={submit}>
+            {t("browser.invia")}
+          </Button>
         </div>
-        <p id={`${uid}-p`} className="bl-privacy"><Icon name="lock" size={13} /> <span>{t("browser.privacy")}</span></p>
+        <p id={`${uid}-p`} className="bl-privacy">
+          <Icon name="lock" size={13} /> <span>{t("browser.privacy")}</span>
+        </p>
       </div>
     </div>
   );
@@ -344,22 +492,38 @@ export function focusIsInView(active: Element | null): boolean {
   return active.closest(".bl, .ws-browser, .bl-sheet, .bl-drawer") !== null;
 }
 
-function SiteDialog({ dialog, canAnswer, onAnswer }: { dialog: BrowserDialog; canAnswer: boolean; onAnswer: (accept: boolean, text?: string) => void }) {
+function SiteDialog({
+  dialog,
+  canAnswer,
+  onAnswer,
+}: {
+  dialog: BrowserDialog;
+  canAnswer: boolean;
+  onAnswer: (accept: boolean, text?: string) => void;
+}) {
   const uid = useId();
   const shape = dialogShape(dialog);
   const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const said = useAnnounce(t("browser.finestra_annuncio", { title: shape.title, message: clipDialogMessage(dialog.message) }));
+  const said = useAnnounce(
+    t("browser.finestra_annuncio", { title: shape.title, message: clipDialogMessage(dialog.message) }),
+  );
   // A window of the site stops the page: the person is taken to its answer (the field of a prompt, else «OK»), but only from the view or from
   // nowhere. From anywhere else (the message box, say) the focus stays and the live region above says that a window waits.
   useEffect(() => {
-    if (canAnswer && focusIsInView(document.activeElement)) root.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+    if (canAnswer && focusIsInView(document.activeElement))
+      root.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
   }, [canAnswer, dialog.kind, dialog.message]);
 
-  const accept = () => onAnswer(true, shape.field ? field.current?.value ?? dialog.default_text : undefined);
+  const accept = () => onAnswer(true, shape.field ? (field.current?.value ?? dialog.default_text) : undefined);
   return (
     <div
-      ref={root} className="bl-dialog" role="alertdialog" data-own-keys="" aria-labelledby={`${uid}-t`} aria-describedby={`${uid}-m`}
+      ref={root}
+      className="bl-dialog"
+      role="alertdialog"
+      data-own-keys=""
+      aria-labelledby={`${uid}-t`}
+      aria-describedby={`${uid}-m`}
       onKeyDown={(e) => {
         if (!canAnswer || e.nativeEvent.isComposing) return;
         if (e.key === "Escape" && shape.cancel) {
@@ -369,14 +533,26 @@ function SiteDialog({ dialog, canAnswer, onAnswer }: { dialog: BrowserDialog; ca
         }
       }}
     >
-      <p className="sr-only" role="status">{said}</p>
-      <strong id={`${uid}-t`} className="bl-dialog-title">{shape.title}</strong>
-      <p id={`${uid}-m`} className="bl-dialog-msg">{clipDialogMessage(dialog.message)}</p>
+      <p className="sr-only" role="status">
+        {said}
+      </p>
+      <strong id={`${uid}-t`} className="bl-dialog-title">
+        {shape.title}
+      </strong>
+      <p id={`${uid}-m`} className="bl-dialog-msg">
+        {clipDialogMessage(dialog.message)}
+      </p>
       {shape.field && (
         // Not controlled, and a new window is a new field: what is typed is in the field and nowhere else.
         <input
-          key={`${dialog.kind}|${dialog.message}|${dialog.default_text}`} ref={field} className="input" aria-label={t("browser.finestra_campo")}
-          defaultValue={dialog.default_text} disabled={!canAnswer} autoComplete="off" spellCheck={false}
+          key={`${dialog.kind}|${dialog.message}|${dialog.default_text}`}
+          ref={field}
+          className="input"
+          aria-label={t("browser.finestra_campo")}
+          defaultValue={dialog.default_text}
+          disabled={!canAnswer}
+          autoComplete="off"
+          spellCheck={false}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
             e.preventDefault();
@@ -385,8 +561,14 @@ function SiteDialog({ dialog, canAnswer, onAnswer }: { dialog: BrowserDialog; ca
         />
       )}
       <div className="bl-dialog-actions">
-        <Button variant="primary" icon="check" disabled={!canAnswer} onClick={accept}>{t("browser.finestra_ok")}</Button>
-        {shape.cancel && <Button disabled={!canAnswer} onClick={() => onAnswer(false)}>{t("browser.finestra_annulla")}</Button>}
+        <Button variant="primary" icon="check" disabled={!canAnswer} onClick={accept}>
+          {t("browser.finestra_ok")}
+        </Button>
+        {shape.cancel && (
+          <Button disabled={!canAnswer} onClick={() => onAnswer(false)}>
+            {t("browser.finestra_annulla")}
+          </Button>
+        )}
       </div>
     </div>
   );

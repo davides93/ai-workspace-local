@@ -1,14 +1,13 @@
-import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { t as tr } from "../../../shared/i18n";
 import { qk } from "../../../shared/query/keys";
 import { Composer } from "../../chat/components/Composer";
 import { ConversationLog, type ConversationLogHandle } from "../../chat/components/ConversationLog";
-import { useDraft } from "../../chat/useLayout";
 import { useConversation } from "../../chat/useConversation";
+import { useDraft } from "../../chat/useLayout";
 import { useRefreshMemories } from "../api";
 import { EXAMPLES } from "../model/memories";
-
-import { t as tr } from "../../../shared/i18n";
 /** The name of the CUSTOM event the engine sends after a memory tool ran (crates/aiw-agent/src/runner.rs `MEMORY_EVENT`). */
 export const MEMORY_EVENT = "aiw.memory";
 
@@ -39,22 +38,39 @@ export function TeachChat({ sessionId }: { sessionId: string }) {
   return (
     <>
       <ConversationLog
-        ref={log} items={conv.items} state={conv.history} onRetry={conv.reload} busy={conv.running} respondingId={conv.respondingId}
-        onRespond={conv.respond} onAction={conv.sendAction} notice={null} sessionKey={sessionId}
+        ref={log}
+        items={conv.items}
+        state={conv.history}
+        onRetry={conv.reload}
+        busy={conv.running}
+        respondingId={conv.respondingId}
+        onRespond={conv.respond}
+        onAction={conv.sendAction}
+        notice={null}
+        sessionKey={sessionId}
         empty={
           <div className="ws-hero">
             <h2>{tr("teach.cosa_devo_ricordare")}</h2>
             <p className="muted">{tr("teach.scrivimi_cose_su_di_te")}</p>
             <ul className="ws-suggestions" aria-label={tr("teach.frasi_di_esempio")}>
               {EXAMPLES.map((s) => (
-                <li key={s}><button type="button" className="btn" disabled={!ready || conv.running} onClick={() => send(s)}>{s}</button></li>
+                <li key={s}>
+                  <button type="button" className="btn" disabled={!ready || conv.running} onClick={() => send(s)}>
+                    {s}
+                  </button>
+                </li>
               ))}
             </ul>
           </div>
         }
       />
       <Composer
-        value={input} onChange={setInput} onStop={conv.stop} running={conv.running} disabled={!ready} focusKey={`${sessionId}:${focusTick}`}
+        value={input}
+        onChange={setInput}
+        onStop={conv.stop}
+        running={conv.running}
+        disabled={!ready}
+        focusKey={`${sessionId}:${focusTick}`}
         onSend={() => {
           const text = input;
           setInput("");

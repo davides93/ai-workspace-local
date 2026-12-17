@@ -3,9 +3,8 @@
 // Keep it in step with the Rust file: the test panel of the Security page relies on it.
 
 import type { CommandAnalysis, PolicyAction, PolicyMode, PolicyRule, ToolRisk } from "../../../shared/api/types";
-import { globMatches } from "./glob";
-
 import { t, t as tr } from "../../../shared/i18n";
+import { globMatches } from "./glob";
 export type DecisionKind = "allow" | "ask" | "deny";
 
 export interface Decision {
@@ -64,14 +63,26 @@ const SHELL_TOOL = "shell";
 export function evaluate(input: EvaluateInput): Decision {
   const { mode, rules, tool, risk, subject, sessionAllowed = false, sandboxAvailable = true } = input;
   const split: CommandAnalysis | null =
-    tool === SHELL_TOOL && typeof subject === "string" ? (input.analysis ?? { commands: [subject.trim()].filter(Boolean), also: [], confident: true }) : null;
+    tool === SHELL_TOOL && typeof subject === "string"
+      ? (input.analysis ?? { commands: [subject.trim()].filter(Boolean), also: [], confident: true })
+      : null;
   const toolMatches = (r: PolicyRule) => globMatches(r.tool, tool);
   const hasPattern = (r: PolicyRule) => r.pattern !== undefined && r.pattern !== null;
   const hits = (r: PolicyRule): boolean =>
-    ruleMatches(r, tool, subject) || (split !== null && hasPattern(r) && toolMatches(r) && [...split.commands, ...split.also].some((c) => ruleMatches(r, tool, c)));
+    ruleMatches(r, tool, subject) ||
+    (split !== null &&
+      hasPattern(r) &&
+      toolMatches(r) &&
+      [...split.commands, ...split.also].some((c) => ruleMatches(r, tool, c)));
 
   const denied = rules.findIndex((r) => r.action === "deny" && hits(r));
-  if (denied >= 0) return { kind: "deny", reason: t("security.regola", { rule: ruleLabel(rules[denied]) }), by: "rule", ruleIndex: denied };
+  if (denied >= 0)
+    return {
+      kind: "deny",
+      reason: t("security.regola", { rule: ruleLabel(rules[denied]) }),
+      by: "rule",
+      ruleIndex: denied,
+    };
 
   let allowed = -1;
   if (split === null) {
@@ -79,18 +90,28 @@ export function evaluate(input: EvaluateInput): Decision {
   } else {
     allowed = rules.findIndex((r) => r.action === "allow" && toolMatches(r) && !hasPattern(r));
     if (allowed < 0 && split.confident && split.commands.length > 0) {
-      const covering = split.commands.map((c) => rules.findIndex((r) => r.action === "allow" && toolMatches(r) && hasPattern(r) && ruleMatches(r, tool, c)));
+      const covering = split.commands.map((c) =>
+        rules.findIndex((r) => r.action === "allow" && toolMatches(r) && hasPattern(r) && ruleMatches(r, tool, c)),
+      );
       if (covering.every((i) => i >= 0)) allowed = covering[0];
     }
   }
-  if (allowed >= 0) return { kind: "allow", reason: t("security.regola", { rule: ruleLabel(rules[allowed]) }), by: "rule", ruleIndex: allowed };
+  if (allowed >= 0)
+    return {
+      kind: "allow",
+      reason: t("security.regola", { rule: ruleLabel(rules[allowed]) }),
+      by: "rule",
+      ruleIndex: allowed,
+    };
 
   const asked = rules.findIndex((r) => r.action === "ask" && hits(r));
   if (asked >= 0) return { kind: "ask", reason: t("security.regola_di_conferma"), by: "rule", ruleIndex: asked };
   if (sessionAllowed) return { kind: "allow", reason: t("security.gia_consentito_per_questa_sessione"), by: "session" };
   const allow = (reason: string): Decision => ({ kind: "allow", reason, by: "mode" });
   const partial =
-    split !== null && rules.some((r) => r.action === "allow" && toolMatches(r) && hasPattern(r)) && (!split.confident || split.commands.length !== 1);
+    split !== null &&
+    rules.some((r) => r.action === "allow" && toolMatches(r) && hasPattern(r)) &&
+    (!split.confident || split.commands.length !== 1);
   const ask = (reason: string): Decision => ({ kind: "ask", reason: partial ? partialCover() : reason, by: "mode" });
   switch (mode) {
     case "yolo":
@@ -133,21 +154,56 @@ export interface ProbeResult {
 }
 
 /** Runs the draft rules against a probe; null while no tool is named. */
-export function runProbe(rules: readonly PolicyRule[], probe: Probe, analysis?: CommandAnalysis | null): ProbeResult | null {
+export function runProbe(
+  rules: readonly PolicyRule[],
+  probe: Probe,
+  analysis?: CommandAnalysis | null,
+): ProbeResult | null {
   const tool = probe.tool.trim();
   if (!tool) return null;
   const subject = probe.subject.trim() === "" ? null : probe.subject;
   // Rules still being written (no tool yet) take no part in the test.
   const live = rules.map((r) => (r.tool.trim() ? r : { ...r, tool: "\u0000" }));
-  const decision = evaluate({ mode: probe.mode, rules: live, tool, risk: probe.risk, subject, sessionAllowed: probe.sessionAllowed, sandboxAvailable: probe.sandboxAvailable, analysis });
+  const decision = evaluate({
+    mode: probe.mode,
+    rules: live,
+    tool,
+    risk: probe.risk,
+    subject,
+    sessionAllowed: probe.sessionAllowed,
+    sandboxAvailable: probe.sandboxAvailable,
+    analysis,
+  });
   const parts = tool === SHELL_TOOL && analysis ? [...analysis.commands, ...analysis.also] : [];
-  const matches = live.flatMap((r, i) => (ruleMatches(r, tool, subject) || (r.pattern && parts.some((c) => ruleMatches(r, tool, c))) ? [i] : []));
+  const matches = live.flatMap((r, i) =>
+    ruleMatches(r, tool, subject) || (r.pattern && parts.some((c) => ruleMatches(r, tool, c))) ? [i] : [],
+  );
   return { decision, matches };
 }
 
-export const DECISION_LABEL: Record<DecisionKind, string> = { get allow() { return tr("security.consentito"); }, get ask() { return tr("security.chiede_conferma"); }, get deny() { return tr("security.negato"); } };
+export const DECISION_LABEL: Record<DecisionKind, string> = {
+  get allow() {
+    return tr("security.consentito");
+  },
+  get ask() {
+    return tr("security.chiede_conferma");
+  },
+  get deny() {
+    return tr("security.negato");
+  },
+};
 
-export const ACTION_LABEL: Record<PolicyAction, string> = { get allow() { return tr("security.consenti"); }, get ask() { return tr("security.chiedi"); }, get deny() { return tr("security.nega"); } };
+export const ACTION_LABEL: Record<PolicyAction, string> = {
+  get allow() {
+    return tr("security.consenti");
+  },
+  get ask() {
+    return tr("security.chiedi");
+  },
+  get deny() {
+    return tr("security.nega");
+  },
+};
 
 /** Moves the item at `from` by `delta` positions (clamped); returns a new array. */
 export function moveItem<T>(list: readonly T[], from: number, delta: number): T[] {
@@ -180,7 +236,12 @@ export function checkRules(rules: readonly PolicyRule[], problem: (glob: string)
       const p = problem(tool);
       if (p) issues.push({ index, level: "error", message: t("security.il_tool_non_e_un", { tool, error: p }) });
     }
-    if (!ACTIONS.includes(r.action)) issues.push({ index, level: "error", message: t("security.azione_non_valida_usa_allow", { action: String(r.action) }) });
+    if (!ACTIONS.includes(r.action))
+      issues.push({
+        index,
+        level: "error",
+        message: t("security.azione_non_valida_usa_allow", { action: String(r.action) }),
+      });
     const pattern = r.pattern?.trim();
     if (pattern) {
       const p = problem(pattern);
@@ -199,5 +260,9 @@ export function checkRules(rules: readonly PolicyRule[], problem: (glob: string)
 
 /** Rules as sent to the backend: trimmed, empty pattern as null. */
 export function normalizeRules(rules: readonly PolicyRule[]): PolicyRule[] {
-  return rules.map((r) => ({ tool: r.tool.trim(), pattern: r.pattern?.trim() ? r.pattern.trim() : null, action: r.action }));
+  return rules.map((r) => ({
+    tool: r.tool.trim(),
+    pattern: r.pattern?.trim() ? r.pattern.trim() : null,
+    action: r.action,
+  }));
 }

@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../../shared/i18n";
 import { isNotFound } from "../../../shared/lib/errors";
 import { ErrorState, Icon, Panel, SkeletonLines } from "../../../shared/ui";
-import { useCancelTask, usePauseTask, useRespondTaskApproval, useResumeTask, useSendTaskInstruction, useTasks } from "../api";
+import {
+  useCancelTask,
+  usePauseTask,
+  useRespondTaskApproval,
+  useResumeTask,
+  useSendTaskInstruction,
+  useTasks,
+} from "../api";
 import { announcements, finishedCount, finishedTasks, openTasks, snapshots, type TaskSnapshots } from "../model/tasks";
-import { TaskCard, TaskDoneRow, type Done, type TaskActions } from "./TaskCard";
-
-import { t } from "../../../shared/i18n";
+import { type Done, type TaskActions, TaskCard, TaskDoneRow } from "./TaskCard";
 /**
  * «Lavori in background»: what the assistant does while the person is elsewhere, above the proposals. Each task can be
  * paused, resumed, told something and cancelled; the confirmation a task waits for is answered here too. A hidden live
  * region says in words when a task changes state (paused, waiting for a confirmation, finished…).
  */
-export function TasksPanel({ onNavigate, compact = false, hideWhenEmpty = false }: {
+export function TasksPanel({
+  onNavigate,
+  compact = false,
+  hideWhenEmpty = false,
+}: {
   onNavigate?: () => void;
   /** Lightweight section layout for slide-over drawers (no outer Panel chrome or verbose hint). */
   compact?: boolean;
@@ -42,12 +52,20 @@ export function TasksPanel({ onNavigate, compact = false, hideWhenEmpty = false 
   // Every command is awaited by itself: the per-call callbacks of a mutation are dropped when another call of the same one
   // starts (a second task paused while the first is still answering), and the screen must still react to how each ended.
   const run = <T,>(call: Promise<T>, done?: Done) => {
-    call.then(() => done?.onSuccess?.(), (e) => done?.onError?.(e)).finally(() => done?.onSettled?.());
+    call
+      .then(
+        () => done?.onSuccess?.(),
+        (e) => done?.onError?.(e),
+      )
+      .finally(() => done?.onSettled?.());
   };
   const busy = new Set<string>(
-    [pause.isPending && pause.variables, resume.isPending && resume.variables?.id, cancel.isPending && cancel.variables, send.isPending && send.variables?.id].filter(
-      (id): id is string => typeof id === "string",
-    ),
+    [
+      pause.isPending && pause.variables,
+      resume.isPending && resume.variables?.id,
+      cancel.isPending && cancel.variables,
+      send.isPending && send.variables?.id,
+    ].filter((id): id is string => typeof id === "string"),
   );
   const actions: TaskActions = {
     pause: (id, done) => run(pause.mutateAsync(id), done),
@@ -66,13 +84,26 @@ export function TasksPanel({ onNavigate, compact = false, hideWhenEmpty = false 
     <div className={compact ? "stack" : "stack stack-lg"}>
       {!compact && <p className="muted text-sm tk-hint">{t("inbox.task_panel_hint")}</p>}
       {!list && tasks.isPending && <SkeletonLines lines={2} />}
-      {!list && tasks.isError && <ErrorState title={t("inbox.task_list_error")} error={tasks.error} onRetry={() => void tasks.refetch()} retrying={tasks.isFetching} />}
+      {!list && tasks.isError && (
+        <ErrorState
+          title={t("inbox.task_list_error")}
+          error={tasks.error}
+          onRetry={() => void tasks.refetch()}
+          retrying={tasks.isFetching}
+        />
+      )}
       {list && open.length === 0 && done.length === 0 && <p className="muted text-sm">{t("inbox.task_none")}</p>}
       {open.length > 0 && (
         <ul className="tk-list" aria-label={t("inbox.task_open_label")}>
           {open.map((task) => (
             <li key={task.id}>
-              <TaskCard task={task} busy={busy.has(task.id)} answering={approval.pending} actions={actions} onNavigate={onNavigate} />
+              <TaskCard
+                task={task}
+                busy={busy.has(task.id)}
+                answering={approval.pending}
+                actions={actions}
+                onNavigate={onNavigate}
+              />
             </li>
           ))}
         </ul>
@@ -84,8 +115,14 @@ export function TasksPanel({ onNavigate, compact = false, hideWhenEmpty = false 
           ) : (
             <h3 className="tk-sub">{t("inbox.task_finished_title")}</h3>
           )}
-          <ul className="tk-done-list">{done.map((task) => <TaskDoneRow key={task.id} task={task} onNavigate={onNavigate} />)}</ul>
-          {total > done.length && <p className="faint text-xs">{t("inbox.task_finished_latest", { shown: done.length, total })}</p>}
+          <ul className="tk-done-list">
+            {done.map((task) => (
+              <TaskDoneRow key={task.id} task={task} onNavigate={onNavigate} />
+            ))}
+          </ul>
+          {total > done.length && (
+            <p className="faint text-xs">{t("inbox.task_finished_latest", { shown: done.length, total })}</p>
+          )}
         </div>
       )}
     </div>

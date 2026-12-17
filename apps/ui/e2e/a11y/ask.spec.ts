@@ -87,7 +87,9 @@ for (const size of SIZES) {
         await expectNoBlockingViolations(page, info);
       });
 
-      test("closed rows: an answered question, a request for a secret that was stored, and the confirmation of a management tool", async ({ page }, info) => {
+      test("closed rows: an answered question, a request for a secret that was stored, and the confirmation of a management tool", async ({
+        page,
+      }, info) => {
         await chatWith(page, "Scarica un modello", { theme, session: SESSION });
         const card = log(page).getByRole("form", { name: "Quale modello?" });
         await card.getByRole("radio", { name: "Q5_K_M · 5,6 GB" }).check();
@@ -114,7 +116,9 @@ for (const size of SIZES) {
         await chatWith(page, "Scarica un modello", { theme, session: SESSION });
         await expect(log(page).getByRole("form", { name: "Quale modello?" })).toBeVisible();
         // Another conversation of the chat (the simple interface has no other section to go to).
-        await page.evaluate(() => { location.hash = "/chat/ses_cv"; });
+        await page.evaluate(() => {
+          location.hash = "/chat/ses_cv";
+        });
         const banner = page.getByRole("status").filter({ hasText: "L'assistente ha una domanda in attesa" });
         await expect(banner).toBeVisible();
         await expectNoBlockingViolations(page, info);

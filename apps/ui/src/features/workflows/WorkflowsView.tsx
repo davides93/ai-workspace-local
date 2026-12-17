@@ -20,21 +20,42 @@ export function WorkflowsView() {
   return (
     <Page className="wf-page">
       <PageHeader
-        eyebrow={t("nav.group_work")} title={t("workflows.workflow")}
+        eyebrow={t("nav.group_work")}
+        title={t("workflows.workflow")}
         subtitle={t("workflows.task_operativi_ripetibili_trigger_passi")}
-        actions={<Link to={`/workflows/${NEW_WORKFLOW}`} className="btn primary"><Icon name="plus" size={15} /> {t("workflows.nuovo_workflow")}</Link>}
+        actions={
+          <Link to={`/workflows/${NEW_WORKFLOW}`} className="btn primary">
+            <Icon name="plus" size={15} /> {t("workflows.nuovo_workflow")}
+          </Link>
+        }
       />
       <QueryState
-        query={wfs} isEmpty={(w) => w.length === 0 && !workflowId}
-        empty={<EmptyState icon="flow" title={t("workflows.nessun_workflow")} description={t("workflows.un_workflow_concatena_passi_tool")} action={<Link to={`/workflows/${NEW_WORKFLOW}`} className="btn primary">{t("workflows.nuovo_workflow")}</Link>} />}
+        query={wfs}
+        isEmpty={(w) => w.length === 0 && !workflowId}
+        empty={
+          <EmptyState
+            icon="flow"
+            title={t("workflows.nessun_workflow")}
+            description={t("workflows.un_workflow_concatena_passi_tool")}
+            action={
+              <Link to={`/workflows/${NEW_WORKFLOW}`} className="btn primary">
+                {t("workflows.nuovo_workflow")}
+              </Link>
+            }
+          />
+        }
       >
         {(all) => (
           <MasterDetail
-            ratio="wide" className="wf-ws" detailOpen={!!workflowId}
+            ratio="wide"
+            className="wf-ws"
+            detailOpen={!!workflowId}
             list={
               <WorkflowList
-                workflows={all} runs={runs.data ?? []} selectedId={selectedId}
-                togglingId={toggle.isPending ? toggle.variables?.id ?? null : null}
+                workflows={all}
+                runs={runs.data ?? []}
+                selectedId={selectedId}
+                togglingId={toggle.isPending ? (toggle.variables?.id ?? null) : null}
                 onToggle={(w, enabled) => toggle.mutate({ ...w, enabled })}
               />
             }

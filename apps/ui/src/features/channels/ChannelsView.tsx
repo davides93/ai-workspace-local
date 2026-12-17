@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Button, EmptyState, Page, PageHeader, QueryState } from "../../shared/ui";
 import { useAgents } from "../agents/api";
+import { useChannels } from "./api";
 import { AddChannel } from "./components/AddChannel";
 import { ChannelCard } from "./components/ChannelCard";
 import { ContextsPanel } from "./components/ContextsPanel";
 import { DraftsPanel } from "./components/DraftsPanel";
-import { useChannels } from "./api";
 import { alwaysOnNote } from "./model/channels";
 import "./channels.css";
 
@@ -21,19 +21,38 @@ export function ChannelsView() {
   return (
     <Page>
       <PageHeader
-        eyebrow={t("nav.group_work")} title={t("channels.canali")}
+        eyebrow={t("nav.group_work")}
+        title={t("channels.canali")}
         subtitle={t("channels.parla_con_l_assistente_da")}
-        actions={!adding && <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>{t("channels.aggiungi_un_canale")}</Button>}
+        actions={
+          !adding && (
+            <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
+              {t("channels.aggiungi_un_canale")}
+            </Button>
+          )
+        }
       />
       <p className="muted text-sm">{alwaysOnNote()}</p>
       {adding && <AddChannel onDone={() => setAdding(false)} />}
       <QueryState query={channels}>
         {(list) =>
           list.length === 0 && !adding ? (
-            <EmptyState headingLevel={2} icon="send" title={t("channels.nessun_canale_collegato")} description={t("channels.collega_telegram_slack_o_una")} action={<Button variant="primary" onClick={() => setAdding(true)}>{t("channels.aggiungi_un_canale")}</Button>} />
+            <EmptyState
+              headingLevel={2}
+              icon="send"
+              title={t("channels.nessun_canale_collegato")}
+              description={t("channels.collega_telegram_slack_o_una")}
+              action={
+                <Button variant="primary" onClick={() => setAdding(true)}>
+                  {t("channels.aggiungi_un_canale")}
+                </Button>
+              }
+            />
           ) : (
             <div className="stack stack-lg">
-              {list.map((c) => <ChannelCard key={c.id} channel={c} agents={agents.data ?? []} />)}
+              {list.map((c) => (
+                <ChannelCard key={c.id} channel={c} agents={agents.data ?? []} />
+              ))}
             </div>
           )
         }

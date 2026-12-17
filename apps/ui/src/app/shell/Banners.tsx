@@ -1,8 +1,7 @@
 import { useApi } from "../../shared/api/context";
+import { t, tNode } from "../../shared/i18n";
 import { useConnection } from "../../shared/query/system";
 import { Button, Icon } from "../../shared/ui";
-
-import { t, tNode } from "../../shared/i18n";
 /** Shown on a demo transport (mockup or fallback), driven by `capabilities.demo`, not by the system mode. */
 export function DemoBanner() {
   const api = useApi();
@@ -25,8 +24,12 @@ export function ConnectionBanner() {
       {lost && (
         <div className="banner banner-crit">
           <Icon name="alert" size={16} />
-          <span><b>{t("shell.connessione_al_workspace_persa")}</b> · {t("shell.connection_lost_text")}</span>
-          <Button size="sm" className="banner-cta" icon="refresh" onClick={retry} disabled={retrying}>{retrying ? t("shell.provo") : t("shell.riprova")}</Button>
+          <span>
+            <b>{t("shell.connessione_al_workspace_persa")}</b> · {t("shell.connection_lost_text")}
+          </span>
+          <Button size="sm" className="banner-cta" icon="refresh" onClick={retry} disabled={retrying}>
+            {retrying ? t("shell.provo") : t("shell.riprova")}
+          </Button>
         </div>
       )}
     </div>

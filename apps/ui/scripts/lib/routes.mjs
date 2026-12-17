@@ -27,7 +27,8 @@ export const EXTRA_PATHS = ["/questa-pagina-non-esiste"];
 function readRouteTable(root) {
   const src = readFileSync(path.join(root, "src", "app", "routes.tsx"), "utf8");
   const routes = [...src.matchAll(/\{\s*id:\s*"(\w+)",\s*path:\s*"([^"]+)"/g)].map((m) => ({ id: m[1], path: m[2] }));
-  if (routes.length === 0) throw new Error("Nessuna rotta trovata in src/app/routes.tsx: il formato della tabella è cambiato?");
+  if (routes.length === 0)
+    throw new Error("Nessuna rotta trovata in src/app/routes.tsx: il formato della tabella è cambiato?");
   return routes;
 }
 
@@ -51,7 +52,6 @@ function expandRoute({ id, path: pattern }, warnings) {
   }
   return [...out];
 }
-
 
 /**
  * Every path to visit: the routes of the table with sample parameters, plus the "not found" page.

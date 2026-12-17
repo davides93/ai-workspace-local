@@ -1,12 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type {
+  EvalReport,
+  EvalRunRequest,
+  EvalSuite,
+  OptimizeRequest,
+  PromptOptimization,
+} from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { EvalReport, EvalRunRequest, EvalSuite, OptimizeRequest, PromptOptimization } from "../../shared/api/types";
 import { EVAL_POLL_MS, isRunning } from "./model/evals";
 import { isOptimizing, OPT_POLL_MS } from "./model/optimizations";
-
-import { t } from "../../shared/i18n";
 export function useEvalSuites() {
   const api = useApi();
   return useQuery({ queryKey: qk.evals.suites(), queryFn: () => api.evalSuites() });
@@ -85,7 +90,10 @@ export function useStartEval() {
     meta: { handled: true },
     onSuccess: (report) => {
       toast(t("evals.valutazione_avviata"));
-      qc.setQueryData<EvalReport[]>(qk.evals.reports(), (list) => [report, ...(list ?? []).filter((r) => r.id !== report.id)]);
+      qc.setQueryData<EvalReport[]>(qk.evals.reports(), (list) => [
+        report,
+        ...(list ?? []).filter((r) => r.id !== report.id),
+      ]);
       void qc.invalidateQueries({ queryKey: qk.evals.reports() });
     },
   });
@@ -113,7 +121,10 @@ export function useStartOptimization() {
     meta: { handled: true },
     onSuccess: (o) => {
       toast(t("evals.ottimizzazione_avviata"));
-      qc.setQueryData<PromptOptimization[]>(qk.evals.optimizations(), (list) => [o, ...(list ?? []).filter((x) => x.id !== o.id)]);
+      qc.setQueryData<PromptOptimization[]>(qk.evals.optimizations(), (list) => [
+        o,
+        ...(list ?? []).filter((x) => x.id !== o.id),
+      ]);
       void qc.invalidateQueries({ queryKey: qk.evals.optimizations() });
     },
   });
@@ -128,7 +139,9 @@ export function useApplyOptimization() {
     meta: { handled: true },
     onSuccess: (o) => {
       toast(t("evals.prompt_applicato_all_agente"));
-      qc.setQueryData<PromptOptimization[]>(qk.evals.optimizations(), (list) => list?.map((x) => (x.id === o.id ? o : x)));
+      qc.setQueryData<PromptOptimization[]>(qk.evals.optimizations(), (list) =>
+        list?.map((x) => (x.id === o.id ? o : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.evals.optimizations() });
       void qc.invalidateQueries({ queryKey: qk.agents() });
     },

@@ -1,7 +1,14 @@
-import type { ApprovalRequest, Attachment, Question, QuestionAnswer, QuestionOutcome, SecretOutcome, SecretRequest } from "../../../shared/api/types";
-import type { SurfaceState } from "../a2ui";
-
+import type {
+  ApprovalRequest,
+  Attachment,
+  Question,
+  QuestionAnswer,
+  QuestionOutcome,
+  SecretOutcome,
+  SecretRequest,
+} from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import type { SurfaceState } from "../a2ui";
 /** `interrupted`: the run ended (stopped, crashed) before the tool answered. */
 export type ToolStatus = "running" | "done" | "failed" | "denied" | "interrupted";
 
@@ -34,17 +41,41 @@ export type Item =
   | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
   | { kind: "text"; id: string; text: string; streaming: boolean }
   | { kind: "reasoning"; id: string; text: string; streaming: boolean; startedAt?: number; endedAt?: number }
-  | { kind: "tool"; id: string; name: string; args: string; result?: string; status: ToolStatus; images?: ToolImage[]; startedAt?: number; endedAt?: number }
+  | {
+      kind: "tool";
+      id: string;
+      name: string;
+      args: string;
+      result?: string;
+      status: ToolStatus;
+      images?: ToolImage[];
+      startedAt?: number;
+      endedAt?: number;
+    }
   /** `afterExternal`: the turn had read content from outside (web, browser, mail, MCP, a sub-agent) before this request. */
   | { kind: "approval"; req: ApprovalRequest; resolved?: boolean; afterExternal?: boolean }
   /**
    * A question of the agent (`ask_user`, event `aiw.question`). `callId`: the tool call it stands for (its card is not shown).
    * While `outcome` is missing the question waits for an answer; afterwards the row is a one-line summary.
    */
-  | { kind: "question"; id: string; callId?: string; q: Question; outcome?: QuestionOutcome; answer?: QuestionAnswer | null }
+  | {
+      kind: "question";
+      id: string;
+      callId?: string;
+      q: Question;
+      outcome?: QuestionOutcome;
+      answer?: QuestionAnswer | null;
+    }
   /** A request for a secret (`aiw_secret_request`, event `aiw.secret_request`). It never holds a value: there is none to hold. */
   | { kind: "secret"; id: string; callId?: string; req: SecretRequest; outcome?: SecretOutcome }
-  | { kind: "subagent"; id: string; name: string; /** Run of the sub-agent, when the backend named it: its events are its trace. */ runId?: string; result?: string; interrupted?: boolean }
+  | {
+      kind: "subagent";
+      id: string;
+      name: string /** Run of the sub-agent, when the backend named it: its events are its trace. */;
+      runId?: string;
+      result?: string;
+      interrupted?: boolean;
+    }
   | { kind: "note"; id: string; text: string }
   /** Count-only cloud privacy telemetry (`aiw.privacy`): secrets redacted, PII masked, images stripped/sent. */
   | { kind: "privacy"; id: string; notice: PrivacyNotice }
@@ -58,7 +89,13 @@ export type Item =
   | { kind: "cloud_notice"; id: string; provider: string; model?: string; reason?: string }
   | { kind: "surface"; id: string; surface: SurfaceState }
   | { kind: "action"; id: string; name: string; context: Record<string, unknown> }
-  | { kind: "error"; id: string; message: string; code?: string; /** Rebuilt from the stored history (not announced as a live alert). */ stored?: boolean };
+  | {
+      kind: "error";
+      id: string;
+      message: string;
+      code?: string /** Rebuilt from the stored history (not announced as a live alert). */;
+      stored?: boolean;
+    };
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
 export type ApprovalItem = Extract<Item, { kind: "approval" }>;
@@ -90,7 +127,8 @@ export function reasoningLabel(it: Extract<Item, { kind: "reasoning" }>): string
 }
 
 /** Stable React key of a row. */
-export const itemKey = (it: Item, index: number): string => `${it.kind}-${it.kind === "approval" ? it.req.id : it.id}-${index}`;
+export const itemKey = (it: Item, index: number): string =>
+  `${it.kind}-${it.kind === "approval" ? it.req.id : it.id}-${index}`;
 
 /** Stored user messages written by the agent loop's self-check (not typed by the user). */
 export const SELF_CHECK = "aiw.self_check";
@@ -127,7 +165,9 @@ export const handoffText = (content: string) => {
 };
 
 export const formatCheckText = (errors: string[]) =>
-  t("chat.controllo_del_formato_la_risposta", { errors: errors.slice(0, 3).join("; ") + (errors.length > 3 ? "; …" : "") });
+  t("chat.controllo_del_formato_la_risposta", {
+    errors: errors.slice(0, 3).join("; ") + (errors.length > 3 ? "; …" : ""),
+  });
 
 export const selfCheckText = (failed: string[]) =>
   t(failed.length === 1 ? "chat.self_check_one" : "chat.self_check_many", { list: failed.join(", ") });
@@ -135,7 +175,20 @@ export const selfCheckText = (failed: string[]) =>
 /** `name` of the stored user messages that hand the final check's objection back to the model (crates/aiw-agent `CHECK_NAME`). */
 export const CHECK = "aiw.check";
 
-const ROLE_LABEL: Record<string, string> = { get plan() { return t("chat.pianifica"); }, get act() { return t("chat.esegue"); }, get check() { return t("chat.verifica"); }, get summarize() { return t("chat.riassume"); } };
+const ROLE_LABEL: Record<string, string> = {
+  get plan() {
+    return t("chat.pianifica");
+  },
+  get act() {
+    return t("chat.esegue");
+  },
+  get check() {
+    return t("chat.verifica");
+  },
+  get summarize() {
+    return t("chat.riassume");
+  },
+};
 
 /** The small label of a call in a run with model roles: «Pianifica · qwen3-8b». */
 export function modelLabel(role: string | null | undefined, model: string | undefined): string {
@@ -145,7 +198,9 @@ export function modelLabel(role: string | null | undefined, model: string | unde
 
 /** The note for the result of the final check. */
 export const checkText = (passed: boolean, note?: string | null) =>
-  passed ? t("chat.verifica_finale_tutto_a_posto") : t("chat.final_check_failed", { note: note ?? t("chat.qualcosa_non_torna") });
+  passed
+    ? t("chat.verifica_finale_tutto_a_posto")
+    : t("chat.final_check_failed", { note: note ?? t("chat.qualcosa_non_torna") });
 
 /** The note for a run that uses one model although the agent asks for roles (a model does not fit, or the engine holds one at a time). */
 export const rolesNoteText = (notes: string[]) => notes.join(" ");

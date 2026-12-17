@@ -1,4 +1,5 @@
 import { t } from "../../../shared/i18n";
+
 /** Copyable examples for every endpoint AI Workspace exposes to other programs. Pure, so they are testable. */
 
 const HELLO = (): string => t("integrations.snippet_hello");
@@ -62,13 +63,15 @@ export function buildEndpoints(baseUrl: string, opts: BuildOptions = {}): Endpoi
       guarded: true,
       snippets: [
         {
-          lang: "curl", label: "curl",
+          lang: "curl",
+          label: "curl",
           code: `curl ${base}/v1/chat/completions \\
   -H "Content-Type: application/json" \\
 ${curlAuth}  -d '{"model": "balanced", "messages": [{"role": "user", "content": "${HELLO()}"}]}'`,
         },
         {
-          lang: "python", label: t("integrations.python_sdk_openai"),
+          lang: "python",
+          label: t("integrations.python_sdk_openai"),
           code: `from openai import OpenAI
 
 client = OpenAI(base_url="${base}/v1", api_key="${apiKey}")
@@ -79,7 +82,8 @@ r = client.chat.completions.create(
 print(r.choices[0].message.content)`,
         },
         {
-          lang: "javascript", label: t("integrations.javascript_fetch"),
+          lang: "javascript",
+          label: t("integrations.javascript_fetch"),
           code: `const res = await fetch("${base}/v1/chat/completions", {
   method: "POST",
   headers: ${jsHeaders(withBearer)},
@@ -102,14 +106,16 @@ console.log(data.choices[0].message.content);`,
       guarded: true,
       snippets: [
         {
-          lang: "curl", label: "curl",
+          lang: "curl",
+          label: "curl",
           code: `curl ${base}/v1/messages \\
   -H "Content-Type: application/json" \\
   -H "anthropic-version: 2023-06-01" \\
 ${tok ? `  -H "x-api-key: ${TOKEN_PLACEHOLDER}" \\\n` : ""}  -d '{"model": "balanced", "max_tokens": 256, "messages": [{"role": "user", "content": "${HELLO()}"}]}'`,
         },
         {
-          lang: "python", label: t("integrations.python_sdk_anthropic"),
+          lang: "python",
+          label: t("integrations.python_sdk_anthropic"),
           code: `import anthropic
 
 client = anthropic.Anthropic(base_url="${base}", api_key="${apiKey}")
@@ -121,7 +127,8 @@ m = client.messages.create(
 print(m.content[0].text)`,
         },
         {
-          lang: "javascript", label: t("integrations.javascript_fetch"),
+          lang: "javascript",
+          label: t("integrations.javascript_fetch"),
           code: `const res = await fetch("${base}/v1/messages", {
   method: "POST",
   headers: ${jsHeaders([...jsonHeader, ["anthropic-version", "2023-06-01"], ...(tok ? ([["x-api-key", TOKEN_PLACEHOLDER]] as [string, string][]) : [])])},
@@ -144,13 +151,15 @@ console.log(data.content[0].text);`,
       guarded: true,
       snippets: [
         {
-          lang: "curl", label: "curl",
+          lang: "curl",
+          label: "curl",
           code: `curl -N ${base}/agui/assistant \\
   -H "Content-Type: application/json" \\
 ${curlAuth}  -d '{"threadId": "chat-1", "runId": "run-1", "messages": [{"id": "m1", "role": "user", "content": "${HELLO()}"}]}'`,
         },
         {
-          lang: "javascript", label: t("integrations.javascript_ag_ui_client"),
+          lang: "javascript",
+          label: t("integrations.javascript_ag_ui_client"),
           code: `const { HttpAgent } = await import("@ag-ui/client");
 
 const agent = new HttpAgent({
@@ -163,7 +172,8 @@ await agent.runAgent({ runId: crypto.randomUUID() });
 console.log(agent.messages.at(-1).content);`,
         },
         {
-          lang: "typescript", label: t("integrations.copilotkit_runtime"),
+          lang: "typescript",
+          label: t("integrations.copilotkit_runtime"),
           code: `import { CopilotRuntime } from "@copilotkit/runtime/v2";
 import { HttpAgent } from "@ag-ui/client";
 
@@ -185,7 +195,8 @@ const runtime = new CopilotRuntime({
       guarded: true,
       snippets: [
         {
-          lang: "config", label: t("integrations.configurazione_del_client"),
+          lang: "config",
+          label: t("integrations.configurazione_del_client"),
           code: `{
   "mcpServers": {
     "ai-workspace": {
@@ -195,14 +206,16 @@ const runtime = new CopilotRuntime({
 }`,
         },
         {
-          lang: "curl", label: "curl",
+          lang: "curl",
+          label: "curl",
           code: `curl ${base}/mcp \\
   -H "Content-Type: application/json" \\
   -H "Accept: application/json, text/event-stream" \\
 ${curlAuth}  -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}'`,
         },
         {
-          lang: "javascript", label: t("integrations.javascript_fetch"),
+          lang: "javascript",
+          label: t("integrations.javascript_fetch"),
           code: `const res = await fetch("${base}/mcp", {
   method: "POST",
   headers: ${jsHeaders([...jsonHeader, ["Accept", "application/json, text/event-stream"], ...(tok ? ([["Authorization", bearer]] as [string, string][]) : [])])},
@@ -221,7 +234,8 @@ console.log(await res.text());`,
       guarded: true,
       snippets: [
         {
-          lang: "curl", label: "curl",
+          lang: "curl",
+          label: "curl",
           code: `# ${t("integrations.snippet_card_public")}
 curl ${base}/.well-known/agent-card.json
 
@@ -231,7 +245,8 @@ curl ${base}/a2a \\
 ${curlAuth}  -d '{"jsonrpc": "2.0", "id": 1, "method": "message/send", "params": {"message": {"role": "user", "parts": [{"text": "${t("integrations.snippet_a2a_prompt")}"}], "messageId": "m1"}}}'`,
         },
         {
-          lang: "python", label: t("integrations.python_requests"),
+          lang: "python",
+          label: t("integrations.python_requests"),
           code: `import requests
 
 card = requests.get("${base}/.well-known/agent-card.json").json()
@@ -246,7 +261,8 @@ r = requests.post(
 print(card["name"], r.json())`,
         },
         {
-          lang: "javascript", label: t("integrations.javascript_fetch"),
+          lang: "javascript",
+          label: t("integrations.javascript_fetch"),
           code: `const card = await (await fetch("${base}/.well-known/agent-card.json")).json();
 const res = await fetch("${base}/a2a", {
   method: "POST",
@@ -268,14 +284,16 @@ console.log(card.name, await res.json());`,
       guarded: false,
       snippets: [
         {
-          lang: "curl", label: "curl",
+          lang: "curl",
+          label: "curl",
           code: `curl -X POST ${base}/hooks/ordine-ricevuto \\
   -H "Content-Type: application/json" \\
   -H "X-AIW-Secret: ${SECRET()}" \\
   -d '{"order_id": "A-1042", "customer": "Rossi Srl"}'`,
         },
         {
-          lang: "python", label: t("integrations.python_requests"),
+          lang: "python",
+          label: t("integrations.python_requests"),
           code: `import requests
 
 r = requests.post(
@@ -286,7 +304,8 @@ r = requests.post(
 print(r.status_code, r.text)`,
         },
         {
-          lang: "javascript", label: t("integrations.javascript_fetch"),
+          lang: "javascript",
+          label: t("integrations.javascript_fetch"),
           code: `const res = await fetch("${base}/hooks/ordine-ricevuto", {
   method: "POST",
   headers: ${jsHeaders([...jsonHeader, ["X-AIW-Secret", SECRET()]])},

@@ -35,20 +35,57 @@ describe("tailSignature (what makes the «Nuovi messaggi» pill appear)", () => 
   });
 
   it("follows a tool card at the end through its states, and a confirmation or question through its answer", () => {
-    const tool = (status: "running" | "done", result?: string): Item => ({ kind: "tool", id: "t", name: "shell", args: "{}", status, result });
+    const tool = (status: "running" | "done", result?: string): Item => ({
+      kind: "tool",
+      id: "t",
+      name: "shell",
+      args: "{}",
+      status,
+      result,
+    });
     expect(tailSignature([tool("running")])).not.toBe(tailSignature([tool("done", "ok")]));
-    const q = (outcome?: "answered"): Item => ({ kind: "question", id: "q", q: { id: "q", run_id: "r", kind: "choice", title: "?", message: "", options: [], multiple: false, allow_other: false, fields: [], confirm_label: null, deny_label: null }, outcome });
+    const q = (outcome?: "answered"): Item => ({
+      kind: "question",
+      id: "q",
+      q: {
+        id: "q",
+        run_id: "r",
+        kind: "choice",
+        title: "?",
+        message: "",
+        options: [],
+        multiple: false,
+        allow_other: false,
+        fields: [],
+        confirm_label: null,
+        deny_label: null,
+      },
+      outcome,
+    });
     expect(tailSignature([q()])).not.toBe(tailSignature([q("answered")]));
   });
 
   it("follows the other kinds of last row too: a sub-agent that ends, a surface the server updates, a note or an error that appears", () => {
     const sub = (result?: string): Item => ({ kind: "subagent", id: "s", name: "browser", result });
     expect(tailSignature([sub()])).not.toBe(tailSignature([sub("fatto")]));
-    const surface = (rev: number, n: number): Item => ({ kind: "surface", id: "u", surface: { surfaceId: "u", components: Object.fromEntries(Array.from({ length: n }, (_, i) => [`c${i}`, {} as never])), data: {}, rev } });
+    const surface = (rev: number, n: number): Item => ({
+      kind: "surface",
+      id: "u",
+      surface: {
+        surfaceId: "u",
+        components: Object.fromEntries(Array.from({ length: n }, (_, i) => [`c${i}`, {} as never])),
+        data: {},
+        rev,
+      },
+    });
     expect(tailSignature([surface(1, 2)])).not.toBe(tailSignature([surface(2, 2)]));
     expect(tailSignature([surface(1, 2)])).not.toBe(tailSignature([surface(1, 3)]));
-    expect(tailSignature([{ kind: "error", id: "e", message: "" }])).not.toBe(tailSignature([{ kind: "error", id: "e", message: "il runtime si è chiuso" }]));
-    expect(tailSignature([{ kind: "note", id: "n", text: "a" }])).not.toBe(tailSignature([{ kind: "note", id: "n", text: "ab" }]));
+    expect(tailSignature([{ kind: "error", id: "e", message: "" }])).not.toBe(
+      tailSignature([{ kind: "error", id: "e", message: "il runtime si è chiuso" }]),
+    );
+    expect(tailSignature([{ kind: "note", id: "n", text: "a" }])).not.toBe(
+      tailSignature([{ kind: "note", id: "n", text: "ab" }]),
+    );
   });
 
   it("is the same for an empty conversation every time", () => {

@@ -1,9 +1,9 @@
-import { Button, Pill } from "../../../shared/ui";
+import { t } from "../../../shared/i18n";
 import { formatDateTime } from "../../../shared/lib/format";
+import { Button, Pill } from "../../../shared/ui";
 import { useCancelWorkflowRun, useResumeWorkflowRun, useWorkflowRuns, useWorkflows } from "../../workflows/api";
 import { summarizeTrigger } from "../../workflows/model/triggers";
 import { useProactiveStatus } from "../api";
-import { t } from "../../../shared/i18n";
 
 /**
  * Compact shared card showing paused workflow runs (with explicit Resume / Cancel controls)
@@ -22,9 +22,7 @@ export function ScheduledRoutinesPanel() {
   const killed = status.data?.stopped_by_kill_switch === true;
 
   const pausedRuns = runList.filter((r) => r.status === "paused");
-  const scheduled = wfList.filter(
-    (w) => w.enabled && (w.trigger.kind === "cron" || w.trigger.kind === "interval"),
-  );
+  const scheduled = wfList.filter((w) => w.enabled && (w.trigger.kind === "cron" || w.trigger.kind === "interval"));
 
   // Avoid showing duplicate entries when a scheduled workflow already appears in pausedRuns.
   const pausedWfIds = new Set(pausedRuns.map((r) => r.workflow_id));
@@ -33,20 +31,17 @@ export function ScheduledRoutinesPanel() {
   if (pausedRuns.length === 0 && upcoming.length === 0) return null;
 
   const nameOf = (wfId: string) => wfList.find((w) => w.id === wfId)?.name ?? wfId;
-  const busyId = resumeRun.isPending
-    ? resumeRun.variables?.id
-    : cancelRun.isPending
-      ? cancelRun.variables
-      : undefined;
+  const busyId = resumeRun.isPending ? resumeRun.variables?.id : cancelRun.isPending ? cancelRun.variables : undefined;
 
   return (
     <section className="sr-card" aria-label={t("inbox.routines_title")}>
       <div className="sr-eyebrow">{t("inbox.routines_title")}</div>
       <ul className="sr-list">
         {pausedRuns.map((run) => {
-          const reason = run.pause_reason === "restart"
-            ? t("inbox.routines_paused_restart")
-            : run.pause_text ?? t("inbox.routines_paused_generic");
+          const reason =
+            run.pause_reason === "restart"
+              ? t("inbox.routines_paused_restart")
+              : (run.pause_text ?? t("inbox.routines_paused_generic"));
           const busy = busyId === run.id;
           return (
             <li key={run.id} className="sr-item" data-run={run.id} data-status="paused">
@@ -66,12 +61,7 @@ export function ScheduledRoutinesPanel() {
                 >
                   {t("inbox.routines_resume")}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => cancelRun.mutate(run.id)}
-                >
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => cancelRun.mutate(run.id)}>
                   {t("inbox.routines_cancel")}
                 </Button>
               </div>

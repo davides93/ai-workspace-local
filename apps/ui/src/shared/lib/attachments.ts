@@ -16,7 +16,35 @@ export function humanSize(bytes: number): string {
 
 const IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const TEXT_EXTENSIONS = new Set([
-  "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "css", "js", "mjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "c", "h", "cpp", "sh", "yaml", "yml", "toml", "ini", "log", "sql",
+  "txt",
+  "md",
+  "markdown",
+  "csv",
+  "tsv",
+  "json",
+  "xml",
+  "html",
+  "htm",
+  "css",
+  "js",
+  "mjs",
+  "ts",
+  "tsx",
+  "jsx",
+  "py",
+  "rs",
+  "go",
+  "java",
+  "c",
+  "h",
+  "cpp",
+  "sh",
+  "yaml",
+  "yml",
+  "toml",
+  "ini",
+  "log",
+  "sql",
 ]);
 
 const extensionOf = (name: string) => (name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "");
@@ -35,7 +63,11 @@ export function guessKind(name: string, mime: string): AttachmentKind {
 
 /** A name for a pasted image, which has none of its own («Immagine 14-32-05.png»). */
 export function pastedName(mime: string, at: Date = new Date()): string {
-  const ext = mime.split("/")[1]?.replace("jpeg", "jpg").replace(/[^a-z0-9]/gi, "") || "png";
+  const ext =
+    mime
+      .split("/")[1]
+      ?.replace("jpeg", "jpg")
+      .replace(/[^a-z0-9]/gi, "") || "png";
   const pad = (n: number) => String(n).padStart(2, "0");
   return `Immagine ${pad(at.getHours())}-${pad(at.getMinutes())}-${pad(at.getSeconds())}.${ext}`;
 }
@@ -63,7 +95,13 @@ export function addWithLimits<T extends Candidate>(current: T[], incoming: T[]):
     } else if (f.size === 0) {
       errors.push(t("lib.e_vuoto_non_c_e", { name: f.name }));
     } else if (f.size > MAX_ATTACHMENT_BYTES) {
-      errors.push(t("lib.e_troppo_grande_ogni_file", { name: f.name, size: humanSize(f.size), max: humanSize(MAX_ATTACHMENT_BYTES) }));
+      errors.push(
+        t("lib.e_troppo_grande_ogni_file", {
+          name: f.name,
+          size: humanSize(f.size),
+          max: humanSize(MAX_ATTACHMENT_BYTES),
+        }),
+      );
     } else if (total + f.size > MAX_ATTACHMENTS_TOTAL_BYTES) {
       errors.push(t("lib.non_entra_in_totale_gli", { name: f.name, max: humanSize(MAX_ATTACHMENTS_TOTAL_BYTES) }));
     } else {

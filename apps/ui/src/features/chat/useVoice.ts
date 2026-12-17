@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useHotkey } from "../../shared/lib/useHotkey";
-import { toast } from "../../shared/lib/toast";
-import type { ApprovalItem, Item } from "./model/items";
-import { approvalAnnouncement, replyToSpeak, type Convo } from "./model/voiceReply";
-import { useTranscribe, useVoiceStatus } from "./api";
-import { micSupported, record, voiceError, type Recording } from "./voice/capture";
-import { useReader } from "./useReader";
-
 import { t as tr } from "../../shared/i18n";
+import { toast } from "../../shared/lib/toast";
+import { useHotkey } from "../../shared/lib/useHotkey";
+import { useTranscribe, useVoiceStatus } from "./api";
+import type { ApprovalItem, Item } from "./model/items";
+import { approvalAnnouncement, type Convo, replyToSpeak } from "./model/voiceReply";
+import { useReader } from "./useReader";
+import { micSupported, type Recording, record, voiceError } from "./voice/capture";
 export type Dictation = "off" | "rec" | "busy";
 
 export interface VoiceInput {
@@ -82,7 +81,10 @@ export function useVoice(input: VoiceInput) {
   );
 
   /** Reads `text` aloud with the engine's neural voice, else the preferred local system voice, if there is one. */
-  const say = useCallback((text: string, abort?: AbortController) => reader.read(text, { own: abort ?? new AbortController(), quiet: true }), [reader.read]);
+  const say = useCallback(
+    (text: string, abort?: AbortController) => reader.read(text, { own: abort ?? new AbortController(), quiet: true }),
+    [reader.read],
+  );
 
   const dictate = async () => {
     if (dictation === "rec") return recording.current?.stop();

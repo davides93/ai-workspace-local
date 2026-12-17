@@ -1,7 +1,23 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/app";
 import { whereIs } from "../support/ask";
-import { browserButton, clickFrame, dots, frameImage, frameSvg, handoverCard, header, log, openBrowserSession, openHandover, panel, signInThroughViewer, statusLine, viewer, withApi } from "../support/browser";
+import {
+  browserButton,
+  clickFrame,
+  dots,
+  frameImage,
+  frameSvg,
+  handoverCard,
+  header,
+  log,
+  openBrowserSession,
+  openHandover,
+  panel,
+  signInThroughViewer,
+  statusLine,
+  viewer,
+  withApi,
+} from "../support/browser";
 
 // The live view of the controlled browser, from the chat (also in the simple interface): the «Browser» button, the panel (a column at 1440, a
 // full-screen sheet at 390), pausing the agent, taking the browser to log in, giving it back, the card of a request for help. The demo's browser
@@ -19,7 +35,9 @@ for (const size of SIZES) {
   test.describe(`${size.name} px`, () => {
     test.use({ viewport: size.viewport });
 
-    test("the button is there only while a browser runs; it opens the panel with the page, the state and the focus inside; Esc closes it and the focus goes back", async ({ page }) => {
+    test("the button is there only while a browser runs; it opens the panel with the page, the state and the focus inside; Esc closes it and the focus goes back", async ({
+      page,
+    }) => {
       await openBrowserSession(page);
       // Before the agent opened a page there was no button (the session was opened without one): now it says who has the browser.
       await expect(browserButton(page)).toHaveAccessibleName("Browser: l'agente lo sta usando");
@@ -36,9 +54,13 @@ for (const size of SIZES) {
       await expect(view.getByText("Connessione sicura (https)")).toBeAttached();
       // The frame has a text alternative with the title and the host; the page is an image, not a control.
       await expect(frameImage(view)).toHaveAttribute("alt", "Pagina «Preventivi fornitori» su fornitori.example.com");
-      await expect(view.getByRole("img", { name: "Pagina «Preventivi fornitori» su fornitori.example.com" })).toBeVisible();
+      await expect(
+        view.getByRole("img", { name: "Pagina «Preventivi fornitori» su fornitori.example.com" }),
+      ).toBeVisible();
       await expect(viewer(view)).toHaveCount(0);
-      await expect(view.getByText("Stai solo guardando. Per cliccare o scrivere nella pagina prendi il controllo.")).toBeVisible();
+      await expect(
+        view.getByText("Stai solo guardando. Per cliccare o scrivere nella pagina prendi il controllo."),
+      ).toBeVisible();
       await expect(view.getByText("Puoi anche usare la finestra del browser sul computer.")).toBeVisible();
 
       await page.keyboard.press("Escape");
@@ -68,7 +90,9 @@ for (const size of SIZES) {
       await expect(view.getByRole("button", { name: "Pausa agente" })).toBeVisible();
     });
 
-    test("Prendi il controllo → the agent waits and «Scrivi nella pagina» appears; Restituisci all'agente → the agent again, and it will read the page again", async ({ page }) => {
+    test("Prendi il controllo → the agent waits and «Scrivi nella pagina» appears; Restituisci all'agente → the agent again, and it will read the page again", async ({
+      page,
+    }) => {
       await openBrowserSession(page);
       await browserButton(page).click();
       const view = panel(page);
@@ -87,7 +111,9 @@ for (const size of SIZES) {
       await expect(view.getByText("L'agente rilegge la pagina prima di agire")).toBeVisible();
     });
 
-    test("a request for help, answered from the panel: what is typed goes to the page and nowhere else; giving the browser back closes the card", async ({ page }) => {
+    test("a request for help, answered from the panel: what is typed goes to the page and nowhere else; giving the browser back closes the card", async ({
+      page,
+    }) => {
       await openHandover(page);
       // The panel, from the button. The card then points to it instead of showing a second view.
       await browserButton(page).click();
@@ -95,7 +121,9 @@ for (const size of SIZES) {
       await expect(statusLine(view, "Stai guidando il browser: l'agente aspetta")).toBeVisible();
       await expect(view.getByText("L'agente ti chiede di intervenire:")).toBeVisible();
       await expect(view.getByRole("button", { name: "Pausa agente" })).toBeDisabled();
-      await expect(view.getByText("va solo alla pagina del sito: l'assistente non lo vede e non viene salvato")).toBeVisible();
+      await expect(
+        view.getByText("va solo alla pagina del sito: l'assistente non lo vede e non viene salvato"),
+      ).toBeVisible();
 
       // A virtual keyboard or a password manager: the field and «Invia». It is masked until shown, and cleared when sent.
       const field = view.getByLabel("Scrivi nella pagina");
@@ -106,7 +134,9 @@ for (const size of SIZES) {
       await expect(field).toHaveAttribute("type", "password");
       await view.getByRole("button", { name: "Tab", exact: true }).click();
       // The control that has the focus in the page is said in a live region (the kind and the label, never a value).
-      await expect(view.getByRole("status").filter({ hasText: "Nella pagina è selezionato: campo di testo «Email»" })).toBeVisible();
+      await expect(
+        view.getByRole("status").filter({ hasText: "Nella pagina è selezionato: campo di testo «Email»" }),
+      ).toBeVisible();
       const secret = "TEST-ONLY-anna-9f3k2";
       await field.fill(secret);
       await view.getByRole("button", { name: "Invia" }).click();
@@ -144,13 +174,21 @@ for (const size of SIZES) {
       await nowhere(page, password);
     });
 
-    test("the card of the request: it takes the focus on its text, shows the view with the controls, and «Ho finito» gives the browser back", async ({ page }) => {
+    test("the card of the request: it takes the focus on its text, shows the view with the controls, and «Ho finito» gives the browser back", async ({
+      page,
+    }) => {
       await openHandover(page);
       const card = handoverCard(page);
       // The focus is on the request, never on the viewer or a button (a person typing in the message box must not send keys to a page).
       await expect(card.locator("[data-ask-first]")).toBeFocused();
-      await expect(card.getByText("Accedi a fornitori.example.com con la tua email e la tua password.", { exact: true })).toBeVisible();
-      await expect(card.getByRole("status").filter({ hasText: "Serve il tuo intervento nel browser: Accedi a fornitori.example.com" })).toBeAttached();
+      await expect(
+        card.getByText("Accedi a fornitori.example.com con la tua email e la tua password.", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        card
+          .getByRole("status")
+          .filter({ hasText: "Serve il tuo intervento nel browser: Accedi a fornitori.example.com" }),
+      ).toBeAttached();
       await expect(browserButton(page)).toHaveAccessibleName("Browser: serve il tuo intervento");
 
       await expect(statusLine(card, "Stai guidando il browser: l'agente aspetta")).toBeVisible();
@@ -176,17 +214,25 @@ for (const size of SIZES) {
       await nowhere(page, secret);
     });
 
-    test("«Non posso ora» closes the request, gives the browser back, and the agent says what it needs", async ({ page }) => {
+    test("«Non posso ora» closes the request, gives the browser back, and the agent says what it needs", async ({
+      page,
+    }) => {
       await openHandover(page);
       await handoverCard(page).getByRole("button", { name: "Non posso ora" }).click();
       await expect(handoverCard(page)).toBeHidden();
       await expect(log(page).getByText("Hai detto che non potevi intervenire ora.")).toBeVisible();
-      await expect(log(page).getByText("senza l'accesso non posso leggere i preventivi riservati", { exact: false })).toBeVisible();
+      await expect(
+        log(page).getByText("senza l'accesso non posso leggere i preventivi riservati", { exact: false }),
+      ).toBeVisible();
       await expect(browserButton(page)).toHaveAccessibleName("Browser: l'agente lo sta usando");
       // Another conversation, and back: the conversation is rebuilt from the stored messages, with the same closed row (not a tool card with raw JSON).
-      await page.evaluate(() => { location.hash = "/chat/ses_pdf"; });
+      await page.evaluate(() => {
+        location.hash = "/chat/ses_pdf";
+      });
       await expect(log(page).getByText("Hai detto che non potevi intervenire ora.")).toBeHidden();
-      await page.evaluate(() => { location.hash = "/chat/ses_cv"; });
+      await page.evaluate(() => {
+        location.hash = "/chat/ses_cv";
+      });
       await expect(log(page).getByText("Hai detto che non potevi intervenire ora.")).toBeVisible();
       await expect(log(page).getByRole("button", { name: /browser_handover/ })).toHaveCount(0);
     });
@@ -199,7 +245,9 @@ for (const layout of LAYOUTS) {
   test.describe(`keyboard and pointer in the viewer (${layout.name})`, () => {
     test.use({ viewport: layout.viewport });
 
-    test("the viewer takes clicks, keys and paste; Tab leaves it, Esc is the page's; Esc elsewhere closes the panel", async ({ page }) => {
+    test("the viewer takes clicks, keys and paste; Tab leaves it, Esc is the page's; Esc elsewhere closes the panel", async ({
+      page,
+    }) => {
       await openHandover(page);
       await browserButton(page).click();
       const view = panel(page);
@@ -258,7 +306,9 @@ test.describe("keyboard and pointer in the viewer (1440)", () => {
     expect(await page_.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe("none");
   });
 
-  test("a window of the site that asks something is answered in the panel, from the keyboard too; the frame keeps the last page meanwhile", async ({ page }) => {
+  test("a window of the site that asks something is answered in the panel, from the keyboard too; the frame keeps the last page meanwhile", async ({
+    page,
+  }) => {
     await openHandover(page);
     await browserButton(page).click();
     const view = panel(page);
@@ -278,7 +328,9 @@ test.describe("keyboard and pointer in the viewer (1440)", () => {
     await expect(dialog.getByText("Vuoi davvero uscire dall'area riservata?")).toBeVisible();
     // The person is taken to the answer; the page behind it cannot be typed into meanwhile.
     await expect(dialog.getByRole("button", { name: "OK" })).toBeFocused();
-    await expect(view.getByText("Una finestra del sito aspetta una risposta: rispondi qui sopra prima di scrivere nella pagina.")).toBeVisible();
+    await expect(
+      view.getByText("Una finestra del sito aspetta una risposta: rispondi qui sopra prima di scrivere nella pagina."),
+    ).toBeVisible();
     await expect(viewer(view)).toHaveCount(0);
     await expect(frameImage(view)).toBeVisible();
     // Esc is «Annulla» (and does not close the panel).
@@ -299,13 +351,16 @@ test.describe("keyboard and pointer in the viewer (1440)", () => {
 const nowhereInAttributes = (page: Page, secret: string) =>
   page.evaluate((value) => {
     const found: string[] = [];
-    for (const el of document.querySelectorAll("*")) for (const a of el.attributes) if (a.value.includes(value)) found.push(`${el.tagName.toLowerCase()}[${a.name}]`);
+    for (const el of document.querySelectorAll("*"))
+      for (const a of el.attributes) if (a.value.includes(value)) found.push(`${el.tagName.toLowerCase()}[${a.name}]`);
     if (document.documentElement.outerHTML.includes(value)) found.push("outerHTML");
     return found;
   }, secret);
 
 test.describe("what is typed, a window of the site, the queue of the keys (1440)", () => {
-  test("what is typed in the field of the page is in the field and nowhere else: not in an attribute of the markup, also with the text shown", async ({ page }) => {
+  test("what is typed in the field of the page is in the field and nowhere else: not in an attribute of the markup, also with the text shown", async ({
+    page,
+  }) => {
     await openHandover(page);
     await browserButton(page).click();
     const view = panel(page);
@@ -330,7 +385,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     expect(await nowhereInAttributes(page, secret)).toEqual([]);
   });
 
-  test("a window answered twice: the second answer is refused with 409 and says so; the «Browser» button and the panel stay", async ({ page }) => {
+  test("a window answered twice: the second answer is refused with 409 and says so; the «Browser» button and the panel stay", async ({
+    page,
+  }) => {
     await openHandover(page);
     await browserButton(page).click();
     const view = panel(page);
@@ -341,7 +398,8 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     // The window is answered elsewhere (the real window of the browser) just before the click on «OK»: the view still shows it.
     await withApi(page, async (api) => {
       await api.browserDialog({ action: "dismiss" } as never);
-      for (const b of document.querySelectorAll('[role="alertdialog"] button')) if (b.textContent?.trim() === "OK") (b as HTMLButtonElement).click();
+      for (const b of document.querySelectorAll('[role="alertdialog"] button'))
+        if (b.textContent?.trim() === "OK") (b as HTMLButtonElement).click();
     });
     const alert = view.getByRole("alert").filter({ hasText: "nessuna finestra del sito aspetta una risposta" });
     await expect(alert).toBeVisible();
@@ -355,7 +413,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     await expect(alert).toBeHidden({ timeout: 12_000 });
   });
 
-  test("a 404 from the answer to a window does not hide the browser either: its message, the state asked again, the panel and the button stay", async ({ page }) => {
+  test("a 404 from the answer to a window does not hide the browser either: its message, the state asked again, the panel and the button stay", async ({
+    page,
+  }) => {
     await openHandover(page);
     await browserButton(page).click();
     const view = panel(page);
@@ -364,7 +424,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     const dialog = view.getByRole("alertdialog", { name: "Il sito chiede una conferma" });
     await expect(dialog).toBeVisible();
     await withApi(page, (api) => {
-      api.browserDialog = async () => { throw Object.assign(new Error("finestra non trovata"), { status: 404 }); };
+      api.browserDialog = async () => {
+        throw Object.assign(new Error("finestra non trovata"), { status: 404 });
+      };
     });
     await dialog.getByRole("button", { name: "OK" }).click();
     await expect(view.getByRole("alert").filter({ hasText: "finestra non trovata" })).toBeVisible();
@@ -377,7 +439,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     await expect(dialog.getByRole("button", { name: "OK" })).toBeEnabled();
   });
 
-  test("while an answer to a window is on its way «OK» and «Annulla» are off, and a double click sends one answer", async ({ page }) => {
+  test("while an answer to a window is on its way «OK» and «Annulla» are off, and a double click sends one answer", async ({
+    page,
+  }) => {
     await openHandover(page);
     await browserButton(page).click();
     const view = panel(page);
@@ -404,7 +468,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     await expect(view.getByRole("alert")).toHaveCount(0);
   });
 
-  test("the frames stop while a window of the site waits (the last one stays) and go on when it is gone", async ({ page }) => {
+  test("the frames stop while a window of the site waits (the last one stays) and go on when it is gone", async ({
+    page,
+  }) => {
     await openHandover(page);
     await browserButton(page).click();
     const view = panel(page);
@@ -426,7 +492,7 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     const during = await frames();
     await page.waitForTimeout(3_000);
     // At most the frame that found the window out (a 409); not one every half second.
-    expect(await frames() - during).toBe(0);
+    expect((await frames()) - during).toBe(0);
     expect(during).toBeLessThanOrEqual(4);
     await expect(frameImage(view)).toBeVisible();
     expect(await frameSvg(view)).toContain("Area riservata");
@@ -435,7 +501,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     await expect.poll(frames, { timeout: 5_000 }).toBeGreaterThan(during + 2);
   });
 
-  test("a window of the site does not take the focus from the message box: it is announced, and the focus stays where the person is typing", async ({ page }) => {
+  test("a window of the site does not take the focus from the message box: it is announced, and the focus stays where the person is typing", async ({
+    page,
+  }) => {
     await openHandover(page);
     const card = handoverCard(page);
     await signInThroughViewer(page, card);
@@ -444,10 +512,14 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     await composer.fill("scrivo una cosa");
     await expect(composer).toBeFocused();
     // The window opens without a click of the person in the view (the real page did it, say).
-    await withApi(page, (api) => api.browserInput({ type: "click", x: 0.9, y: 0.9, button: "left", count: 1 } as never));
+    await withApi(page, (api) =>
+      api.browserInput({ type: "click", x: 0.9, y: 0.9, button: "left", count: 1 } as never),
+    );
     const dialog = card.getByRole("alertdialog", { name: "Il sito chiede una conferma" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("status")).toHaveText("Il sito chiede una conferma: Vuoi davvero uscire dall'area riservata?");
+    await expect(dialog.getByRole("status")).toHaveText(
+      "Il sito chiede una conferma: Vuoi davvero uscire dall'area riservata?",
+    );
     await page.waitForTimeout(400);
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("scrivo una cosa");
@@ -457,7 +529,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     await expect(dialog).toBeHidden();
   });
 
-  test("«Ho finito» waits for the keys still on their way: the last ones are in the page before it goes back", async ({ page }) => {
+  test("«Ho finito» waits for the keys still on their way: the last ones are in the page before it goes back", async ({
+    page,
+  }) => {
     await openHandover(page);
     const card = handoverCard(page);
     await withApi(page, (api) => {
@@ -489,7 +563,9 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
     await openHandover(page);
     await browserButton(page).click();
     const view = panel(page);
-    await expect.poll(() => frameImage(view).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    await expect
+      .poll(() => frameImage(view).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
+      .toBe(true);
     await withApi(page, (api) => {
       const scrolls: number[] = [];
       (window as unknown as { __scrolls: number[] }).__scrolls = scrolls;
@@ -503,14 +579,25 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
       const img = el.querySelector("img")!;
       const r = img.getBoundingClientRect();
       const touch = (type: string, y: number) =>
-        el.dispatchEvent(new PointerEvent(type, { pointerType: "touch", pointerId: 7, clientX: r.left + r.width / 2, clientY: y, bubbles: true, cancelable: true }));
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            pointerType: "touch",
+            pointerId: 7,
+            clientX: r.left + r.width / 2,
+            clientY: y,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
       touch("pointerdown", r.top + 120);
       // Twelve moves of 8 px, one after the other, without a pause: 96 px of the screen.
       for (let i = 1; i <= 12; i++) touch("pointermove", r.top + 120 - i * 8);
       touch("pointerup", r.top + 24);
-      return { page: 96 * (img.naturalWidth || 1000) / r.width };
+      return { page: (96 * (img.naturalWidth || 1000)) / r.width };
     });
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __scrolls: number[] }).__scrolls.length)).toBeGreaterThan(0);
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __scrolls: number[] }).__scrolls.length))
+      .toBeGreaterThan(0);
     await page.waitForTimeout(400);
     const scrolls = await page.evaluate(() => (window as unknown as { __scrolls: number[] }).__scrolls);
     expect(scrolls.length, "a request for each move would be 12").toBeLessThanOrEqual(2);
@@ -520,11 +607,15 @@ test.describe("what is typed, a window of the site, the queue of the keys (1440)
 });
 
 test.describe("a device that may not see the browser (1440)", () => {
-  test("a paired device (`?scope=device`) does not see the button or the panel; the request still shows its card, with the way to go on", async ({ page }) => {
+  test("a paired device (`?scope=device`) does not see the button or the panel; the request still shows its card, with the way to go on", async ({
+    page,
+  }) => {
     await openHandover(page, { query: "scope=device" });
     await expect(browserButton(page)).toHaveCount(0);
     const card = handoverCard(page);
-    await expect(card.getByText("Da questo dispositivo non posso mostrarti il browser.", { exact: false })).toBeVisible();
+    await expect(
+      card.getByText("Da questo dispositivo non posso mostrarti il browser.", { exact: false }),
+    ).toBeVisible();
     await expect(viewer(card)).toHaveCount(0);
     await expect(header(page).getByRole("button", { name: /^Browser/ })).toHaveCount(0);
     await card.getByRole("button", { name: "Ho finito: restituisci il controllo" }).click();
@@ -559,7 +650,9 @@ test.describe("developer interface and English", () => {
       await expect(view.getByText("You are driving the browser: the agent waits")).toBeVisible();
       await expect(view.getByRole("button", { name: "Give back to the agent" })).toBeVisible();
       await expect(view.getByLabel("Type into the page")).toBeVisible();
-      await expect(view.getByText("What you type here (passwords, codes) goes only to the website's page")).toBeVisible();
+      await expect(
+        view.getByText("What you type here (passwords, codes) goes only to the website's page"),
+      ).toBeVisible();
       // With the panel open the card points to it, and names its button as the button is named.
       if ((page.viewportSize()?.width ?? 0) >= 1320) {
         await expect(card.getByText("press “I'm done: give back control”", { exact: false })).toBeVisible();

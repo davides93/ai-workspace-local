@@ -3,7 +3,8 @@ import type { teamsIt } from "../it/teams";
 
 export const teamsEn: Record<keyof typeof teamsIt, string> = {
   "teams.team": "Team",
-  "teams.un_team_riunisce_piu_agenti": "A team brings several agents together: a supervisor that delegates, members working in parallel, or a chain of steps. You use it in a chat like an agent.",
+  "teams.un_team_riunisce_piu_agenti":
+    "A team brings several agents together: a supervisor that delegates, members working in parallel, or a chain of steps. You use it in a chat like an agent.",
   "teams.nuovo_team": "New team",
   "teams.nessun_team": "No teams",
   "teams.crea_il_primo_team_scegli": "Create your first team: pick a strategy and the agents in it.",
@@ -12,7 +13,8 @@ export const teamsEn: Record<keyof typeof teamsIt, string> = {
   "teams.strategia": "Strategy",
   "teams.strategia_del_team": "Team strategy",
   "teams.supervisore": "Supervisor",
-  "teams.il_suo_profilo_guida_il": "Its profile guides the work: the members are its subagents. It can't also be a member.",
+  "teams.il_suo_profilo_guida_il":
+    "Its profile guides the work: the members are its subagents. It can't also be a member.",
   "teams.scegli_l_agente": "Choose an agent…",
   "teams.ruolo_di": "Role of {agent}",
   "teams.ruolo_che_cosa_fa_nel": "Role: what it does in the team",
@@ -21,7 +23,8 @@ export const teamsEn: Record<keyof typeof teamsIt, string> = {
   "teams.aggiungi_un_membro_2": "Add a member…",
   "teams.si_possono_usare_anche_agenti": "Remote agents can be used too, if they're registered in Integrations.",
   "teams.aggregatore_facoltativo": "Aggregator (optional)",
-  "teams.un_agente_che_unisce_i": "An agent that merges the members' results into a single answer. Without one, the answer is the list of results with a heading per role.",
+  "teams.un_agente_che_unisce_i":
+    "An agent that merges the members' results into a single answer. Without one, the answer is the list of results with a heading per role.",
   "teams.aggregatore": "Aggregator",
   "teams.nessun_aggregatore": "No aggregator",
   "teams.team_non_trovato": "Team not found",
@@ -55,7 +58,8 @@ export const teamsEn: Record<keyof typeof teamsIt, string> = {
   "teams.non_ancora_salvato": "Not saved yet",
   "teams.membri": "Members",
   "teams.senza_nome_inline": "unnamed",
-  "teams.members_hint_pipeline": "Members work in the order shown: each one receives the request and the previous result.",
+  "teams.members_hint_pipeline":
+    "Members work in the order shown: each one receives the request and the previous result.",
   "teams.members_hint_roles": "The role is the description the supervisor (or aggregator) sees for each member.",
   "teams.vuoi_eliminare": "Delete {name}? Its agents stay, but chats created with the team won't be able to continue.",
   "teams.team_salvato": "Team “{name}” saved",
@@ -71,12 +75,16 @@ export const teamsEn: Record<keyof typeof teamsIt, string> = {
   "teams.il_supervisore_non_esiste_piu": "The supervisor “{supervisor}” no longer exists.",
   "teams.il_supervisore_non_puo_essere": "The supervisor can't also be a member.",
   "teams.l_aggregatore_non_esiste_piu": "The aggregator “{aggregator}” no longer exists.",
-  "teams.i_limiti_del_budget_sono": "Budget limits must be whole numbers, 1 or greater. Leave a field empty for no limit.",
+  "teams.i_limiti_del_budget_sono":
+    "Budget limits must be whole numbers, 1 or greater. Leave a field empty for no limit.",
   "teams.strategy_supervisor": "Supervisor",
-  "teams.strategy_supervisor_hint": "One agent breaks the work down and delegates it to the members; independent jobs run in parallel.",
+  "teams.strategy_supervisor_hint":
+    "One agent breaks the work down and delegates it to the members; independent jobs run in parallel.",
   "teams.strategy_parallel": "Parallel",
-  "teams.strategy_parallel_hint": "All members work on the same request together; an optional aggregator merges the results.",
+  "teams.strategy_parallel_hint":
+    "All members work on the same request together; an optional aggregator merges the results.",
   "teams.strategy_pipeline": "Chain",
-  "teams.strategy_pipeline_hint": "Members work one after the other: each receives the request and the previous result.",
+  "teams.strategy_pipeline_hint":
+    "Members work one after the other: each receives the request and the previous result.",
   "teams.copy_of": "Copy of {name}",
 };

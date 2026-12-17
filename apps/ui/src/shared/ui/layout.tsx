@@ -4,7 +4,13 @@ import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
 /** Page title block: eyebrow (group), title, subtitle and the page actions. */
-export function PageHeader({ eyebrow, title, subtitle, actions, back }: {
+export function PageHeader({
+  eyebrow,
+  title,
+  subtitle,
+  actions,
+  back,
+}: {
   eyebrow?: string;
   title: string;
   subtitle?: ReactNode;
@@ -31,7 +37,14 @@ export function Page({ children, className }: { children: ReactNode; className?:
 }
 
 /** Bordered surface with an optional header row. */
-export function Panel({ title, icon, actions, children, padded = true, className }: {
+export function Panel({
+  title,
+  icon,
+  actions,
+  children,
+  padded = true,
+  className,
+}: {
   title?: ReactNode;
   icon?: string;
   actions?: ReactNode;
@@ -54,7 +67,13 @@ export function Panel({ title, icon, actions, children, padded = true, className
 }
 
 /** Titled group of content inside a page. */
-export function Section({ title, hint, actions, children, className }: {
+export function Section({
+  title,
+  hint,
+  actions,
+  children,
+  className,
+}: {
   title: string;
   hint?: ReactNode;
   actions?: ReactNode;
@@ -78,7 +97,13 @@ export function Section({ title, hint, actions, children, className }: {
  * nothing is selected, the detail as its own page once an item is open (`detailOpen`), with a
  * back link rendered by the caller through `PageHeader back` or `BackLink`.
  */
-export function MasterDetail({ list, detail, detailOpen, ratio = "narrow", className }: {
+export function MasterDetail({
+  list,
+  detail,
+  detailOpen,
+  ratio = "narrow",
+  className,
+}: {
   list: ReactNode;
   detail: ReactNode;
   /** True when the URL names a selected item. */
@@ -95,7 +120,12 @@ export function MasterDetail({ list, detail, detailOpen, ratio = "narrow", class
 }
 
 /** Phone back link for master-detail editors; visible text stays at the start of the accessible name. */
-export function BackLink({ to, label, srSuffix, className }: {
+export function BackLink({
+  to,
+  label,
+  srSuffix,
+  className,
+}: {
   to: string;
   /** Short visible label shown next to the back arrow. */
   label: string;
@@ -106,13 +136,24 @@ export function BackLink({ to, label, srSuffix, className }: {
   return (
     <Link to={to} className={cx("md-back only-phone", className)}>
       <Icon name="back" size={16} /> {label}
-      {srSuffix && <>{" "}<span className="sr-only">{`— ${srSuffix}`}</span></>}
+      {srSuffix && (
+        <>
+          {" "}
+          <span className="sr-only">{`— ${srSuffix}`}</span>
+        </>
+      )}
     </Link>
   );
 }
 
 /** Key/value list (`dl`). Pass `[label, value]` pairs; falsy values are skipped. */
-export function KeyValue({ items, className }: { items: ([string, ReactNode] | false | null | undefined)[]; className?: string }) {
+export function KeyValue({
+  items,
+  className,
+}: {
+  items: ([string, ReactNode] | false | null | undefined)[];
+  className?: string;
+}) {
   return (
     <dl className={cx("kv", className)}>
       {items.map((it) =>

@@ -1,11 +1,31 @@
 import { describe, expect, it } from "vitest";
 import type { Memory, Session } from "../../../shared/api/types";
 import {
-  activated, byImportance, dueLabel, EXAMPLES, exportFileName, exportJson, forgotten, KIND_LABEL, kindLabel, patched, splitMemories, teachSession, without,
+  activated,
+  byImportance,
+  dueLabel,
+  EXAMPLES,
+  exportFileName,
+  exportJson,
+  forgotten,
+  KIND_LABEL,
+  kindLabel,
+  patched,
+  splitMemories,
+  teachSession,
+  without,
 } from "./memories";
 
 const mem = (id: string, over: Partial<Memory> = {}): Memory => ({
-  id, text: `testo ${id}`, kind: "fact", scope: "all", pinned: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", status: "active", ...over,
+  id,
+  text: `testo ${id}`,
+  kind: "fact",
+  scope: "all",
+  pinned: false,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  status: "active",
+  ...over,
 });
 
 describe("group names", () => {
@@ -97,18 +117,41 @@ describe("export", () => {
     expect(exportFileName(new Date("2026-11-11T08:00:00Z"))).toBe("ricordi-2026-11-11.json");
   });
   it("exports what is in use and the proposals, not the forgotten ones", () => {
-    const out = JSON.parse(exportJson([mem("a", { pinned: true, kind: "about_you" }), mem("b", { status: "proposed" }), mem("c", { status: "forgotten" })]));
+    const out = JSON.parse(
+      exportJson([
+        mem("a", { pinned: true, kind: "about_you" }),
+        mem("b", { status: "proposed" }),
+        mem("c", { status: "forgotten" }),
+      ]),
+    );
     expect(out.versione).toBe(1);
     expect(out.ricordi.map((r: { id: string }) => r.id)).toEqual(["a", "b"]);
-    expect(out.ricordi[0]).toMatchObject({ testo: "testo a", tipo: "Su di te", sempre_presente: true, stato: "attivo" });
+    expect(out.ricordi[0]).toMatchObject({
+      testo: "testo a",
+      tipo: "Su di te",
+      sempre_presente: true,
+      stato: "attivo",
+    });
     expect(out.ricordi[1].stato).toBe("da confermare");
   });
 });
 
 describe("teachSession", () => {
-  const s = (id: string, agent: string, updated: string): Session => ({ id, title: id, agent_id: agent, created_at: updated, updated_at: updated });
+  const s = (id: string, agent: string, updated: string): Session => ({
+    id,
+    title: id,
+    agent_id: agent,
+    created_at: updated,
+    updated_at: updated,
+  });
   it("is the latest session of the teacher, never another agent's", () => {
-    expect(teachSession([s("x", "operator", "2026-05-01"), s("t1", "teacher", "2026-02-01"), s("t2", "teacher", "2026-03-01")])?.id).toBe("t2");
+    expect(
+      teachSession([
+        s("x", "operator", "2026-05-01"),
+        s("t1", "teacher", "2026-02-01"),
+        s("t2", "teacher", "2026-03-01"),
+      ])?.id,
+    ).toBe("t2");
     expect(teachSession([s("x", "operator", "2026-05-01")])).toBeUndefined();
     expect(teachSession(undefined)).toBeUndefined();
   });

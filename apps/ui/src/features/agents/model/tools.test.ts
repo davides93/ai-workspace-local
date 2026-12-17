@@ -2,18 +2,47 @@ import { describe, expect, it } from "vitest";
 import { agents, tools as mockTools } from "../../../shared/api/mock/fixtures";
 import type { ToolInfo } from "../../../shared/api/types";
 import {
-  ALL, INTERNAL_NAMES, INTERNAL_TOOLS, blockedTools, buildCatalog, categoryLabel, categoryOf, expandAll, groupState, groupTools, isAllTools, isSelected,
-  isExplicitTool, normalizeTools, orphanTools, setAllTools, setGroup, summarizeTools, toggleTool,
+  ALL,
+  blockedTools,
+  buildCatalog,
+  categoryLabel,
+  categoryOf,
+  expandAll,
+  groupState,
+  groupTools,
+  INTERNAL_NAMES,
+  INTERNAL_TOOLS,
+  isAllTools,
+  isExplicitTool,
+  isSelected,
+  normalizeTools,
+  orphanTools,
+  setAllTools,
+  setGroup,
+  summarizeTools,
+  toggleTool,
 } from "./tools";
 
 const tool = (name: string, over: Partial<ToolInfo> = {}): ToolInfo => ({
-  name, description: `${name} desc`, source: "builtin", risk: "read", enabled: true, available: true, parameters: {}, ...over,
+  name,
+  description: `${name} desc`,
+  source: "builtin",
+  risk: "read",
+  enabled: true,
+  available: true,
+  parameters: {},
+  ...over,
 });
 
 /** What an older backend lists: no internal tools (the current one adds them with `source: "internal"`). */
 const real: ToolInfo[] = [
-  tool("read_file"), tool("write_file", { risk: "write" }), tool("list_dir"), tool("shell", { risk: "exec" }), tool("web_fetch", { risk: "network" }),
-  tool("browser_click", { risk: "computer" }), tool("computer_click", { risk: "computer" }),
+  tool("read_file"),
+  tool("write_file", { risk: "write" }),
+  tool("list_dir"),
+  tool("shell", { risk: "exec" }),
+  tool("web_fetch", { risk: "network" }),
+  tool("browser_click", { risk: "computer" }),
+  tool("computer_click", { risk: "computer" }),
   tool("mcp__github__list_issues", { source: "mcp", server: "github", risk: "network" }),
   tool("mcp__fs__search_files", { source: "mcp", server: "fs", enabled: false }),
   tool("browser_navigate", { available: false, unavailable_reason: "Chrome non trovato" }),
@@ -52,10 +81,23 @@ describe("catalogue", () => {
   });
 
   it("takes the internal tools from the catalogue when it lists them (source internal), with its own text", () => {
-    const listed = [...real, tool("todo", { source: "internal", description: "Piano di lavoro (dal backend)" }), tool("code", { source: "internal", risk: "read" })];
+    const listed = [
+      ...real,
+      tool("todo", { source: "internal", description: "Piano di lavoro (dal backend)" }),
+      tool("code", { source: "internal", risk: "read" }),
+    ];
     const cat = buildCatalog(listed);
-    expect(cat.find((t) => t.name === "todo")).toMatchObject({ category: "internal", description: "Piano di lavoro (dal backend)", disabled: false });
-    expect(cat.filter((t) => t.category === "internal").map((t) => t.name).sort()).toEqual([...INTERNAL_NAMES].sort());
+    expect(cat.find((t) => t.name === "todo")).toMatchObject({
+      category: "internal",
+      description: "Piano di lavoro (dal backend)",
+      disabled: false,
+    });
+    expect(
+      cat
+        .filter((t) => t.category === "internal")
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual([...INTERNAL_NAMES].sort());
     expect(new Set(cat.map((t) => t.name)).size).toBe(cat.length);
   });
 
@@ -76,7 +118,16 @@ describe("groups", () => {
   const cat = buildCatalog(real);
 
   it("orders families, MCP servers, internal tools", () => {
-    expect(groupTools(cat).map((g) => g.id)).toEqual(["file", "shell", "web", "browser", "computer", "mcp:fs", "mcp:github", "internal"]);
+    expect(groupTools(cat).map((g) => g.id)).toEqual([
+      "file",
+      "shell",
+      "web",
+      "browser",
+      "computer",
+      "mcp:fs",
+      "mcp:github",
+      "internal",
+    ]);
   });
 
   it("filters by name, description or group label", () => {
@@ -104,7 +155,11 @@ describe("selection", () => {
     expect(isSelected(["*"], "browser_eval")).toBe(false);
     expect(isSelected(["*", "browser_eval"], "browser_eval")).toBe(true);
     expect(isSelected(["*"], "browser_tabs")).toBe(true);
-    expect(normalizeTools(["*", "browser_eval", "read_file", "training_harness"])).toEqual(["*", "training_harness", "browser_eval"]);
+    expect(normalizeTools(["*", "browser_eval", "read_file", "training_harness"])).toEqual([
+      "*",
+      "training_harness",
+      "browser_eval",
+    ]);
     expect(normalizeTools(["browser_eval", "browser_eval"])).toEqual(["browser_eval"]);
   });
 
@@ -119,10 +174,24 @@ describe("selection", () => {
 
   it("knows every browser tool of the demo catalogue and groups them under Browser", () => {
     const browser = mockTools.filter((t) => t.name.startsWith("browser_"));
-    expect(browser.map((t) => t.name)).toEqual(expect.arrayContaining([
-      "browser_scroll", "browser_back", "browser_press", "browser_wait", "browser_tabs", "browser_tab_new", "browser_tab_select", "browser_tab_close",
-      "browser_select", "browser_hover", "browser_upload", "browser_downloads", "browser_eval", "browser_console",
-    ]));
+    expect(browser.map((t) => t.name)).toEqual(
+      expect.arrayContaining([
+        "browser_scroll",
+        "browser_back",
+        "browser_press",
+        "browser_wait",
+        "browser_tabs",
+        "browser_tab_new",
+        "browser_tab_select",
+        "browser_tab_close",
+        "browser_select",
+        "browser_hover",
+        "browser_upload",
+        "browser_downloads",
+        "browser_eval",
+        "browser_console",
+      ]),
+    );
     expect(browser.every((t) => categoryOf(t) === "browser")).toBe(true);
     expect(browser.find((t) => t.name === "browser_eval")?.risk).toBe("exec");
     expect(browser.find((t) => t.name === "browser_tabs")?.risk).toBe("read");
@@ -168,12 +237,19 @@ describe("tools an agent can never use", () => {
   const cat = buildCatalog(real);
 
   it("lists write, exec and computer tools in Piano mode", () => {
-    const names = blockedTools(["read_file", "write_file", "shell", "browser_click"], cat, "plan", "workspace-write").map((b) => b.name);
+    const names = blockedTools(
+      ["read_file", "write_file", "shell", "browser_click"],
+      cat,
+      "plan",
+      "workspace-write",
+    ).map((b) => b.name);
     expect(names).toEqual(["write_file", "shell", "browser_click"]);
   });
 
   it("lists file writers in a read-only sandbox", () => {
-    expect(blockedTools(["read_file", "write_file"], cat, "ask", "read-only").map((b) => b.name)).toEqual(["write_file"]);
+    expect(blockedTools(["read_file", "write_file"], cat, "ask", "read-only").map((b) => b.name)).toEqual([
+      "write_file",
+    ]);
   });
 
   it("lists copy and delete among the file writers in a read-only sandbox", () => {

@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { parseBlocks, parseInline, parseMarkdown, safeHref, stableCut, type Block, type Inline } from "./markdownParse";
+import { type Block, type Inline, parseBlocks, parseInline, parseMarkdown, safeHref, stableCut } from "./markdownParse";
 
 const text = (v: string): Inline => ({ t: "text", v });
 
 describe("inline", () => {
   it("parses bold, italic, strike and code", () => {
     expect(parseInline("a **b** *c* ~~d~~ `e`")).toEqual([
-      text("a "), { t: "strong", c: [text("b")] }, text(" "), { t: "em", c: [text("c")] }, text(" "),
-      { t: "del", c: [text("d")] }, text(" "), { t: "code", v: "e" },
+      text("a "),
+      { t: "strong", c: [text("b")] },
+      text(" "),
+      { t: "em", c: [text("c")] },
+      text(" "),
+      { t: "del", c: [text("d")] },
+      text(" "),
+      { t: "code", v: "e" },
     ]);
   });
   it("nests emphasis in both directions and handles triple markers", () => {
-    expect(parseInline("**a *b* c**")).toEqual([{ t: "strong", c: [text("a "), { t: "em", c: [text("b")] }, text(" c")] }]);
-    expect(parseInline("*a **b** c*")).toEqual([{ t: "em", c: [text("a "), { t: "strong", c: [text("b")] }, text(" c")] }]);
+    expect(parseInline("**a *b* c**")).toEqual([
+      { t: "strong", c: [text("a "), { t: "em", c: [text("b")] }, text(" c")] },
+    ]);
+    expect(parseInline("*a **b** c*")).toEqual([
+      { t: "em", c: [text("a "), { t: "strong", c: [text("b")] }, text(" c")] },
+    ]);
     expect(parseInline("***x***")).toEqual([{ t: "strong", c: [{ t: "em", c: [text("x")] }] }]);
   });
   it("does not italicize snake_case or arithmetic", () => {
@@ -30,7 +40,9 @@ describe("inline", () => {
     expect(parseInline("a\nb")).toEqual([text("a"), { t: "br" }, text("b")]);
   });
   it("links http, https and mailto only", () => {
-    expect(parseInline("[sito](https://example.com/a?b=1)")).toEqual([{ t: "link", href: "https://example.com/a?b=1", c: [text("sito")] }]);
+    expect(parseInline("[sito](https://example.com/a?b=1)")).toEqual([
+      { t: "link", href: "https://example.com/a?b=1", c: [text("sito")] },
+    ]);
     expect(parseInline("[scrivi](mailto:a@b.it)")).toEqual([{ t: "link", href: "mailto:a@b.it", c: [text("scrivi")] }]);
     expect(parseInline("[x](javascript:alert(1))")).toEqual([text("x")]);
     expect(parseInline("[x](data:text/html;base64,AAAA)")).toEqual([text("x")]);
@@ -38,13 +50,25 @@ describe("inline", () => {
     expect(safeHref("ftp://a.b")).toBeNull();
   });
   it("shows images as links, never as <img>", () => {
-    expect(parseInline("![logo](https://example.com/x.png)")).toEqual([{ t: "link", href: "https://example.com/x.png", c: [text("logo")] }]);
+    expect(parseInline("![logo](https://example.com/x.png)")).toEqual([
+      { t: "link", href: "https://example.com/x.png", c: [text("logo")] },
+    ]);
     expect(parseInline("![x](javascript:1)")).toEqual([text("x")]);
   });
   it("auto-links bare URLs without their trailing punctuation", () => {
-    expect(parseInline("vedi https://example.com/a.")).toEqual([text("vedi "), { t: "link", href: "https://example.com/a", c: [text("https://example.com/a")] }, text(".")]);
-    expect(parseInline("(https://example.com/a)")).toEqual([text("("), { t: "link", href: "https://example.com/a", c: [text("https://example.com/a")] }, text(")")]);
-    expect(parseInline("<https://example.com>")).toEqual([{ t: "link", href: "https://example.com", c: [text("https://example.com")] }]);
+    expect(parseInline("vedi https://example.com/a.")).toEqual([
+      text("vedi "),
+      { t: "link", href: "https://example.com/a", c: [text("https://example.com/a")] },
+      text("."),
+    ]);
+    expect(parseInline("(https://example.com/a)")).toEqual([
+      text("("),
+      { t: "link", href: "https://example.com/a", c: [text("https://example.com/a")] },
+      text(")"),
+    ]);
+    expect(parseInline("<https://example.com>")).toEqual([
+      { t: "link", href: "https://example.com", c: [text("https://example.com")] },
+    ]);
   });
   it("never passes HTML through", () => {
     const nodes = parseInline("<script>alert(1)</script> <img src=x onerror=alert(1)> <b>x</b>");
@@ -83,7 +107,11 @@ describe("blocks", () => {
   });
   it("accepts tilde fences, longer fences and an unclosed fence (streaming)", () => {
     expect(parseBlocks("~~~\nx\n~~~")[0]).toMatchObject({ t: "code", v: "x" });
-    expect(parseBlocks("````md\n```\ninner\n```\n````")[0]).toMatchObject({ t: "code", lang: "md", v: "```\ninner\n```" });
+    expect(parseBlocks("````md\n```\ninner\n```\n````")[0]).toMatchObject({
+      t: "code",
+      lang: "md",
+      v: "```\ninner\n```",
+    });
     expect(parseBlocks("```py\nprint(1)")[0]).toMatchObject({ t: "code", lang: "py", v: "print(1)" });
   });
   it("sanitizes the language label", () => {
@@ -114,7 +142,10 @@ describe("blocks", () => {
     expect(l.tight).toBe(false);
   });
   it("puts an indented paragraph and a code fence inside the list item", () => {
-    const [l] = parseBlocks("- passo\n\n  dettaglio\n\n  ```sh\n  ls\n  ```\n- fine") as Extract<Block, { t: "list" }>[];
+    const [l] = parseBlocks("- passo\n\n  dettaglio\n\n  ```sh\n  ls\n  ```\n- fine") as Extract<
+      Block,
+      { t: "list" }
+    >[];
     expect(l.items[0].blocks.map((b) => b.t)).toEqual(["p", "p", "code"]);
     expect(l.items[0].blocks[2]).toMatchObject({ lang: "sh", v: "ls" });
     expect(l.items).toHaveLength(2);
@@ -139,7 +170,9 @@ describe("blocks", () => {
     expect(kinds(parseBlocks("- a"))).toEqual(["list"]);
   });
   it("parses GFM tables with alignment and escaped pipes", () => {
-    const [t] = parseBlocks("| Anno | File | Note |\n|:---|---:|:---:|\n| 2024 | 2 | a \\| b |\n| 2025 | 3 |") as Extract<Block, { t: "table" }>[];
+    const [t] = parseBlocks(
+      "| Anno | File | Note |\n|:---|---:|:---:|\n| 2024 | 2 | a \\| b |\n| 2025 | 3 |",
+    ) as Extract<Block, { t: "table" }>[];
     expect(t.t).toBe("table");
     expect(t.align).toEqual(["left", "right", "center"]);
     expect(t.head).toHaveLength(3);
@@ -164,8 +197,30 @@ describe("blocks", () => {
 
 describe("caching and streaming", () => {
   const doc = [
-    "# Titolo", "", "Un paragrafo con **grassetto**.", "", "- uno", "- due", "", "```ts", "const a = 1;", "", "const b = 2;", "```", "",
-    "1. primo", "", "2. secondo", "", "> citazione", "", "| a | b |", "|---|---|", "| 1 | 2 |", "", "Fine.",
+    "# Titolo",
+    "",
+    "Un paragrafo con **grassetto**.",
+    "",
+    "- uno",
+    "- due",
+    "",
+    "```ts",
+    "const a = 1;",
+    "",
+    "const b = 2;",
+    "```",
+    "",
+    "1. primo",
+    "",
+    "2. secondo",
+    "",
+    "> citazione",
+    "",
+    "| a | b |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "",
+    "Fine.",
   ].join("\n");
 
   it("returns the same blocks as a direct parse", () => {

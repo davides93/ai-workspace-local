@@ -1,10 +1,40 @@
 import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
-import { applyA2ui, type A2uiMessage } from "../a2ui";
-import { asQuestionOutcome, asSecretOutcome, parseQuestion, parseQuestionResult, parseSecret, parseSecretResult, QUESTION_EVENT, QUESTION_RESOLVED_EVENT, SECRET_EVENT, SECRET_RESOLVED_EVENT, SECRET_TOOL, toAnswer, toolOfQuestion } from "../../ask/model";
-import { ATTACHMENTS_EVENT, CHECK, checkText, FORMAT_CHECK, formatCheckText, HANDOFF, modelLabel, PRIVACY_EVENT, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type PrivacyNotice, type ToolImage } from "./items";
+import { t, t as tr } from "../../../shared/i18n";
+import {
+  asQuestionOutcome,
+  asSecretOutcome,
+  parseQuestion,
+  parseQuestionResult,
+  parseSecret,
+  parseSecretResult,
+  QUESTION_EVENT,
+  QUESTION_RESOLVED_EVENT,
+  SECRET_EVENT,
+  SECRET_RESOLVED_EVENT,
+  SECRET_TOOL,
+  toAnswer,
+  toolOfQuestion,
+} from "../../ask/model";
+import { type A2uiMessage, applyA2ui } from "../a2ui";
+import {
+  ATTACHMENTS_EVENT,
+  CHECK,
+  checkText,
+  FORMAT_CHECK,
+  formatCheckText,
+  HANDOFF,
+  type Item,
+  modelLabel,
+  PRIVACY_EVENT,
+  type PrivacyNotice,
+  readsExternalContent,
+  rolesNoteText,
+  SELF_CHECK,
+  selfCheckText,
+  type ToolImage,
+} from "./items";
 import { resultStatus } from "./tools";
 
-import { t, t as tr } from "../../../shared/i18n";
 type Of<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 
 /** Index of the row of `kind` with this id, searching from the end (the live rows are the last ones). */
@@ -16,7 +46,12 @@ function indexOf(items: Item[], kind: Item["kind"], id: string): number {
   return -1;
 }
 
-function update<K extends "text" | "reasoning" | "tool" | "subagent">(items: Item[], kind: K, id: string, fn: (it: Of<K>) => Of<K>): Item[] {
+function update<K extends "text" | "reasoning" | "tool" | "subagent">(
+  items: Item[],
+  kind: K,
+  id: string,
+  fn: (it: Of<K>) => Of<K>,
+): Item[] {
   const i = indexOf(items, kind, id);
   if (i < 0) return items;
   const next = items.slice();
@@ -97,7 +132,8 @@ export function reduce(items: Item[], e: AgEvent): Item[] {
     case "TEXT_MESSAGE_START":
       return [...items, { kind: "text", id: e.messageId, text: "", streaming: true }];
     case "TEXT_MESSAGE_CONTENT":
-      if (indexOf(items, "text", e.messageId) < 0) return [...items, { kind: "text", id: e.messageId, text: e.delta, streaming: true }];
+      if (indexOf(items, "text", e.messageId) < 0)
+        return [...items, { kind: "text", id: e.messageId, text: e.delta, streaming: true }];
       return update(items, "text", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
     case "TEXT_MESSAGE_END":
       return update(items, "text", e.messageId, (it) => ({ ...it, streaming: false }));
@@ -108,11 +144,22 @@ export function reduce(items: Item[], e: AgEvent): Item[] {
     case "REASONING_END":
       return update(items, "reasoning", e.messageId, (it) => ({ ...it, streaming: false, endedAt: e.timestamp }));
     case "TOOL_CALL_START":
-      return [...items, { kind: "tool", id: e.toolCallId, name: e.toolCallName, args: "", status: "running", startedAt: e.timestamp }];
+      return [
+        ...items,
+        { kind: "tool", id: e.toolCallId, name: e.toolCallName, args: "", status: "running", startedAt: e.timestamp },
+      ];
     case "TOOL_CALL_ARGS":
       return update(items, "tool", e.toolCallId, (it) => ({ ...it, args: it.args + e.delta }));
     case "TOOL_CALL_RESULT":
-      return closeAsk(items, e.toolCallId, e.content) ?? update(items, "tool", e.toolCallId, (it) => ({ ...it, result: e.content, status: resultStatus(e.content), endedAt: e.timestamp }));
+      return (
+        closeAsk(items, e.toolCallId, e.content) ??
+        update(items, "tool", e.toolCallId, (it) => ({
+          ...it,
+          result: e.content,
+          status: resultStatus(e.content),
+          endedAt: e.timestamp,
+        }))
+      );
     case "SUBAGENT_STARTED":
       return [...items, { kind: "subagent", id: e.subagentId, name: e.name, ...(e.runId ? { runId: e.runId } : {}) }];
     case "SUBAGENT_FINISHED":
@@ -157,10 +204,11 @@ export function reduceRuntime(items: Item[], value: unknown): Item[] {
     lines: routeLines(v),
   };
   if (v.escalated) {
-    const reason = (typeof v.escalation_reason === "string" && v.escalation_reason.trim())
-      || (typeof v.fallback?.note === "string" && v.fallback.note.trim())
-      || (typeof v.reason === "string" && v.reason.trim())
-      || undefined;
+    const reason =
+      (typeof v.escalation_reason === "string" && v.escalation_reason.trim()) ||
+      (typeof v.fallback?.note === "string" && v.fallback.note.trim()) ||
+      (typeof v.reason === "string" && v.reason.trim()) ||
+      undefined;
     const notice: Item = {
       kind: "cloud_notice",
       id: `cn-${items.length}`,
@@ -177,9 +225,16 @@ export function reduceRuntime(items: Item[], value: unknown): Item[] {
 }
 
 function routeLines(v: RuntimeEvent): string[] {
-  const lines = [v.reason ? tr("chat.perche", { reason: v.reason }) : "", v.model ? tr(v.context ? "chat.model_with_context" : "chat.model_line", { model: v.model, context: v.context ?? "" }) : ""];
-  for (const a of v.alternatives ?? []) lines.push(tr("chat.alternativa", { name: a.name ?? a.runtime ?? "", reason: a.reason ?? "" }));
-  for (const x of v.excluded ?? []) lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: x.reason ?? "" }));
+  const lines = [
+    v.reason ? tr("chat.perche", { reason: v.reason }) : "",
+    v.model
+      ? tr(v.context ? "chat.model_with_context" : "chat.model_line", { model: v.model, context: v.context ?? "" })
+      : "",
+  ];
+  for (const a of v.alternatives ?? [])
+    lines.push(tr("chat.alternativa", { name: a.name ?? a.runtime ?? "", reason: a.reason ?? "" }));
+  for (const x of v.excluded ?? [])
+    lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: x.reason ?? "" }));
   return lines.filter((l) => l !== "");
 }
 
@@ -243,39 +298,75 @@ function reduceCustom(items: Item[], name: string, value: unknown): Item[] {
       return surface ? [...items, { kind: "surface", id: v.surfaceId, surface }] : items;
     }
     case SELF_CHECK:
-      return [...items, { kind: "note", id: `sc-${items.length}`, text: selfCheckText((value as { failed?: string[] }).failed ?? []) }];
+      return [
+        ...items,
+        { kind: "note", id: `sc-${items.length}`, text: selfCheckText((value as { failed?: string[] }).failed ?? []) },
+      ];
     case "aiw.model": {
       const v = value as { role?: string | null; model?: string; runtime?: string };
       const label = modelLabel(v.role, v.model);
       // Only when it changes within this turn: a run of calls by the same model gets one label.
       const turnStart = items.map((x) => x.kind).lastIndexOf("user") + 1;
-      const last = items.slice(turnStart).filter((x) => x.kind === "model").pop();
+      const last = items
+        .slice(turnStart)
+        .filter((x) => x.kind === "model")
+        .pop();
       if (last && last.kind === "model" && last.label === label) return items;
-      return [...items, { kind: "model", id: `md-${items.length}`, label, title: [v.runtime, v.model].filter(Boolean).join(" · ") }];
+      return [
+        ...items,
+        { kind: "model", id: `md-${items.length}`, label, title: [v.runtime, v.model].filter(Boolean).join(" · ") },
+      ];
     }
     case "aiw.runtime":
       return reduceRuntime(items, value);
     case "aiw.roles": {
       const notes = (value as { notes?: string[] }).notes ?? [];
-      return notes.length > 0 ? [...items, { kind: "note", id: `rl-${items.length}`, text: rolesNoteText(notes) }] : items;
+      return notes.length > 0
+        ? [...items, { kind: "note", id: `rl-${items.length}`, text: rolesNoteText(notes) }]
+        : items;
     }
     case CHECK: {
       const v = value as { passed?: boolean; note?: string | null };
       return [...items, { kind: "note", id: `ck-${items.length}`, text: checkText(v.passed !== false, v.note) }];
     }
     case FORMAT_CHECK:
-      return [...items, { kind: "note", id: `fc-${items.length}`, text: formatCheckText((value as { errors?: string[] }).errors ?? []) }];
+      return [
+        ...items,
+        {
+          kind: "note",
+          id: `fc-${items.length}`,
+          text: formatCheckText((value as { errors?: string[] }).errors ?? []),
+        },
+      ];
     case HANDOFF: {
       const v = value as { to?: string; to_name?: string };
-      return [...items, { kind: "note", id: `ho-${items.length}`, text: tr("chat.la_conversazione_passa_a", { name: v.to_name ?? v.to ?? tr("chat.un_altro_agente") }) }];
+      return [
+        ...items,
+        {
+          kind: "note",
+          id: `ho-${items.length}`,
+          text: tr("chat.la_conversazione_passa_a", { name: v.to_name ?? v.to ?? tr("chat.un_altro_agente") }),
+        },
+      ];
     }
     case "aiw.budget_exceeded": {
       const reason = (value as { reason?: string }).reason;
-      return [...items, { kind: "note", id: `bx-${items.length}`, text: tr(reason ? "chat.budget_exhausted_reason" : "chat.budget_del_run_esaurito_l", { reason: reason ?? "" }) }];
+      return [
+        ...items,
+        {
+          kind: "note",
+          id: `bx-${items.length}`,
+          text: tr(reason ? "chat.budget_exhausted_reason" : "chat.budget_del_run_esaurito_l", {
+            reason: reason ?? "",
+          }),
+        },
+      ];
     }
     case ATTACHMENTS_EVENT: {
       const warning = (value as { warning?: unknown } | null)?.warning;
-      return typeof warning === "string" && warning ? [...items, { kind: "warning", id: `aw-${items.length}`, text: warning }] : items;
+      return typeof warning === "string" && warning
+        ? [...items, { kind: "warning", id: `aw-${items.length}`, text: warning }]
+        : items;
     }
     case PRIVACY_EVENT: {
       const notice = parsePrivacyEvent(value);
@@ -285,28 +376,49 @@ function reduceCustom(items: Item[], name: string, value: unknown): Item[] {
     case "aiw.format_error":
       return [...items, { kind: "note", id: `fe-${items.length}`, text: tr("chat.la_risposta_non_rispetta_lo") }];
     case "aiw.approval_request":
-      return [...items, { kind: "approval", req: value as ApprovalRequest, ...(readsExternalContent(items) ? { afterExternal: true } : {}) }];
+      return [
+        ...items,
+        {
+          kind: "approval",
+          req: value as ApprovalRequest,
+          ...(readsExternalContent(items) ? { afterExternal: true } : {}),
+        },
+      ];
     case QUESTION_EVENT: {
       const q = parseQuestion(value);
       // The same question again (the events of a run replayed on re-attach): the row is already there.
       if (!q || items.some((x) => x.kind === "question" && x.id === q.id)) return items;
-      return openAsk(items, toolOfQuestion(q), (callId) => ({ kind: "question", id: q.id, ...(callId ? { callId } : {}), q }));
+      return openAsk(items, toolOfQuestion(q), (callId) => ({
+        kind: "question",
+        id: q.id,
+        ...(callId ? { callId } : {}),
+        q,
+      }));
     }
     case QUESTION_RESOLVED_EVENT: {
       const v = (value ?? {}) as { id?: string; outcome?: string; answer?: unknown };
       return items.map((x) =>
-        x.kind === "question" && x.id === v.id && x.outcome === undefined ? { ...x, outcome: asQuestionOutcome(v.outcome) ?? "cancelled", answer: toAnswer(v.answer) } : x,
+        x.kind === "question" && x.id === v.id && x.outcome === undefined
+          ? { ...x, outcome: asQuestionOutcome(v.outcome) ?? "cancelled", answer: toAnswer(v.answer) }
+          : x,
       );
     }
     case SECRET_EVENT: {
       const req = parseSecret(value);
       if (!req || items.some((x) => x.kind === "secret" && x.id === req.id)) return items;
-      return openAsk(items, SECRET_TOOL, (callId) => ({ kind: "secret", id: req.id, ...(callId ? { callId } : {}), req }));
+      return openAsk(items, SECRET_TOOL, (callId) => ({
+        kind: "secret",
+        id: req.id,
+        ...(callId ? { callId } : {}),
+        req,
+      }));
     }
     case SECRET_RESOLVED_EVENT: {
       const v = (value ?? {}) as { id?: string; outcome?: string };
       return items.map((x) =>
-        x.kind === "secret" && x.id === v.id && x.outcome === undefined ? { ...x, outcome: asSecretOutcome(v.outcome) ?? "cancelled" } : x,
+        x.kind === "secret" && x.id === v.id && x.outcome === undefined
+          ? { ...x, outcome: asSecretOutcome(v.outcome) ?? "cancelled" }
+          : x,
       );
     }
     case "aiw.approval_resolved": {

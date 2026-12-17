@@ -49,11 +49,13 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   return (
     <Drawer
       title={t("inbox.dal_tuo_assistente")}
-      actions={!off && !killed ? (
-        <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>
-          {t("inbox.controlla_adesso")}
-        </Button>
-      ) : undefined}
+      actions={
+        !off && !killed ? (
+          <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>
+            {t("inbox.controlla_adesso")}
+          </Button>
+        ) : undefined
+      }
       onClose={onClose}
     >
       <div className="ib-drawer">
@@ -80,12 +82,16 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
             <EmptyState
               icon="check"
               title={t("inbox.nessuna_proposta_per_ora")}
-              description={off ? t("inbox.proactive_drawer_off_description") : t("inbox.quando_l_assistente_nota_qualcosa")}
-              action={off ? (
-                <Button size="sm" variant="primary" onClick={openSettings}>
-                  {t("inbox.proactive_open_menu")}
-                </Button>
-              ) : undefined}
+              description={
+                off ? t("inbox.proactive_drawer_off_description") : t("inbox.quando_l_assistente_nota_qualcosa")
+              }
+              action={
+                off ? (
+                  <Button size="sm" variant="primary" onClick={openSettings}>
+                    {t("inbox.proactive_open_menu")}
+                  </Button>
+                ) : undefined
+              }
             />
           }
           middleSlot={<TasksPanel compact hideWhenEmpty onNavigate={onClose} />}

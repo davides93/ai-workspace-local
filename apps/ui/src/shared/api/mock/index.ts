@@ -1,40 +1,179 @@
-import type { Transport, TransportCapabilities } from "../transport";
-import { ApiError } from "../http";
-import { isSecretName } from "../../lib/secrets";
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES, guessKind, humanSize } from "../../lib/attachments";
-import { analyzeCommand } from "./analyze";
-import { mockRecommend } from "./recommend";
-import { mockRoute } from "./route";
-import { mockSpeak, mockTtsStatus } from "./voice";
-import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
-import type { BrowserViewRequests, BrowserViewStatus } from "../types";
-import type {
-  AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
-  ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
-  SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
-  BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
-  BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
-  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
-} from "../types";
 import {
-  agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
-  folderGrants, remoteAgents, runtimes, sessionMessages, sessions, sleep, system, teams, tools, workflowRuns, workflows, MOCK_DIFF, GB, fitFor,
-} from "./fixtures";
-import { demoLesson, lessonProblem, lessons } from "./lessons";
-import * as mem from "./memories";
-import * as kb from "./kb";
+  guessKind,
+  humanSize,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENTS_TOTAL_BYTES,
+} from "../../lib/attachments";
+import { isSecretName } from "../../lib/secrets";
+import { ApiError } from "../http";
+import type { Transport, TransportCapabilities } from "../transport";
+import type {
+  AgEvent,
+  AgentProfile,
+  AiwImage,
+  ApiTokenCreate,
+  ApiTokenCreated,
+  ApiTokenInfo,
+  ApprovalRequest,
+  Attachment,
+  AttachmentData,
+  AttachmentUpload,
+  BackgroundRequest,
+  BackgroundStatus,
+  BackgroundSummary,
+  BackgroundTask,
+  BackupFile,
+  BackupInspect,
+  BrowserControlAction,
+  BrowserDialogReply,
+  BrowserFrame,
+  BrowserInput,
+  BrowserState,
+  BrowserViewRequests,
+  BrowserViewStatus,
+  ChannelCreate,
+  ChannelPatch,
+  CheckpointInfo,
+  ContainerStatus,
+  ContextCreate,
+  ContextPatch,
+  DatasetSpec,
+  DownloadProgress,
+  DraftStatus,
+  EmailDraftCreate,
+  EmailDraftPatch,
+  EmailDraftSend,
+  EvalComparison,
+  EvalReport,
+  EvalRunRequest,
+  EvalSuite,
+  Feedback,
+  FoldersAdded,
+  FoldersInfo,
+  HookConfig,
+  InferenceProfile,
+  InstallJob,
+  InstallPlan,
+  KbCollectionCreate,
+  KbCollectionPatch,
+  KbSearchBody,
+  Lesson,
+  LessonStatus,
+  MailAccount,
+  McpElicitation,
+  McpElicitationAnswer,
+  McpPromptInfo,
+  McpPromptResult,
+  McpServer,
+  Memory,
+  MemoryCreate,
+  MemoryPatch,
+  MemoryQuery,
+  MeshState,
+  ModelProviderInfo,
+  ModelSearchParams,
+  ModelVariant,
+  OptimizeRequest,
+  PolicyMode,
+  PolicyRule,
+  ProactiveStatus,
+  PromptOptimization,
+  Proposal,
+  ProposalQuery,
+  PullRequest,
+  Question,
+  QuestionReply,
+  RemoteAgent,
+  RemoteFile,
+  RemoteModel,
+  RemoteModelDetail,
+  RewindResult,
+  RoutingCandidate,
+  RoutingStats,
+  RunState,
+  SearchPage,
+  SecretReply,
+  SecretRequest,
+  SecretsAtRest,
+  Session,
+  SessionImage,
+  SpeakRequest,
+  Speech,
+  TaskCreate,
+  TaskQuery,
+  TaskResume,
+  TeamDef,
+  ThinkingMode,
+  TickResult,
+  TlsStatus,
+  ToolInfo,
+  TrainJobRequest,
+  Transcript,
+  UpdateStatus,
+  VoiceStatus,
+  WorkflowDef,
+  WorkflowRun,
+  WorkspaceEvent,
+  WorkspaceTopic,
+  WorktreeStatus,
+} from "../types";
+import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
+import { analyzeCommand } from "./analyze";
+import { AskStore, type AssistantScript, assistantScript, checkProviderToken, runAssistantScript } from "./assistant";
+import { BrowserDemo } from "./browser";
 import * as chan from "./channels";
 import * as ctxs from "./contexts";
 import * as drafts from "./drafts";
-import { proactiveState, PROPOSAL_KINDS, PROPOSAL_STATUSES, proposals } from "./proposals";
+import { compareReports, evalReports, evalSuites, refreshSummary, suiteProblem } from "./evals";
+import {
+  agents,
+  appliedWorktrees,
+  audit,
+  CONNECTOR_TOOLS,
+  catalog,
+  compatForFormat,
+  configLayers,
+  configSchema,
+  DEMO_SCREENSHOT_PNG,
+  effective,
+  fitFor,
+  folderGrants,
+  GB,
+  hookConfigs,
+  INTERNAL_TOOL_NAMES,
+  MOCK_DIFF,
+  maskConfigSecrets,
+  mcp,
+  models,
+  nid,
+  now,
+  policyRules,
+  profiles,
+  remoteAgents,
+  rewoundRuns,
+  runtimes,
+  sessionMessages,
+  sessions,
+  sleep,
+  system,
+  teams,
+  tools,
+  workflowRuns,
+  workflows,
+} from "./fixtures";
+import { buildDetail, corpus, fakeSha, providers, searchCorpus } from "./hub";
+import * as kb from "./kb";
+import { demoLesson, lessonProblem, lessons } from "./lessons";
+import * as mem from "./memories";
+import { DEMO_SCORES, demoPrompts, optimizations, variant } from "./optimizations";
+import { PROPOSAL_KINDS, PROPOSAL_STATUSES, proactiveState, proposals } from "./proposals";
+import { mockRecommend } from "./recommend";
+import { mockRoute } from "./route";
 import { TaskStore, taskScenario } from "./tasks";
 import { teacherTurn } from "./teacher";
-import { DEMO_SCORES, demoPrompts, optimizations, variant } from "./optimizations";
-import { compareReports, evalReports, evalSuites, refreshSummary, suiteProblem } from "./evals";
-import { buildDetail, corpus, fakeSha, providers, searchCorpus } from "./hub";
 import * as training from "./training";
-import { BrowserDemo } from "./browser";
-import { AskStore, assistantScript, checkProviderToken, runAssistantScript, type AssistantScript } from "./assistant";
+import { mockSpeak, mockTtsStatus } from "./voice";
 
 /** A simulated download: files transferred one after the other, then verified. */
 interface MockJob {
@@ -61,18 +200,25 @@ export function urlDest(url: string, file: string): string {
   try {
     const u = new URL(url);
     host = u.port ? `${u.hostname}_${u.port}` : u.hostname;
-  } catch { /* not a URL: the form already refused it */ }
+  } catch {
+    /* not a URL: the form already refused it */
+  }
   return `~/.aiw/models/url/${host}/${file.replace(/\.[^.]+$/, "")}-${fakeSha(url).slice(0, 8)}/${file}`;
 }
 
 /** The headers and variables the engine hides when it lists a server, as `GET /api/mcp/servers` does. */
 function maskSecrets(rec: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!rec) return rec;
-  return Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, isSecretName(k) && v !== null && v !== "" ? SECRET_MASK : v]));
+  return Object.fromEntries(
+    Object.entries(rec).map(([k, v]) => [k, isSecretName(k) && v !== null && v !== "" ? SECRET_MASK : v]),
+  );
 }
 
 /** What a client sent with the masks it received put back to the stored value (a mask with nothing behind it is dropped). */
-function restoreSecrets(sent: Record<string, unknown> | undefined, stored: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+function restoreSecrets(
+  sent: Record<string, unknown> | undefined,
+  stored: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
   if (!sent) return sent;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(sent)) {
@@ -91,7 +237,10 @@ function validateMcp(s: { name: string; transport: string; command?: string; url
       throw new ApiError(400, `isolamento \`${s.sandbox}\` non valido: usa off, read-only o workspace-write`);
     }
     if (s.sandbox && s.sandbox !== "off" && !system.mcp_sandbox) {
-      throw new ApiError(501, "su questo sistema i server MCP non si possono isolare (su Windows non è disponibile, su Linux serve bubblewrap): scegli «Nessuno»");
+      throw new ApiError(
+        501,
+        "su questo sistema i server MCP non si possono isolare (su Windows non è disponibile, su Linux serve bubblewrap): scegli «Nessuno»",
+      );
     }
   } else if (s.transport === "http") {
     const url = s.url?.trim();
@@ -100,7 +249,9 @@ function validateMcp(s: { name: string; transport: string; command?: string; url
     try {
       const u = new URL(url);
       ok = (u.protocol === "http:" || u.protocol === "https:") && u.hostname !== "";
-    } catch { /* not a URL */ }
+    } catch {
+      /* not a URL */
+    }
     if (!ok) throw new ApiError(400, `indirizzo MCP non valido: ${url} (serve un URL http o https)`);
   } else {
     throw new ApiError(400, `trasporto MCP \`${s.transport}\` non valido: usa stdio o http`);
@@ -113,7 +264,8 @@ const mcpHash = (m: Pick<McpServer, "transport" | "command" | "args" | "env">) =
   JSON.stringify([m.transport, (m.command ?? "").trim(), m.args ?? [], Object.keys(m.env ?? {}).sort()]);
 for (const m of mcp) if (m.transport === "stdio") approvedMcp.set(m.id, mcpHash(m));
 
-const mcpCommandLine = (m: McpServer) => [m.command ?? "", ...(m.args ?? [])].map((w) => (w === "" || /\s/.test(w) ? `"${w}"` : w)).join(" ");
+const mcpCommandLine = (m: McpServer) =>
+  [m.command ?? "", ...(m.args ?? [])].map((w) => (w === "" || /\s/.test(w) ? `"${w}"` : w)).join(" ");
 
 /** A server as the API shows it: secrets masked, and the confirmation the person still owes for a stdio command. */
 function mcpView(m: McpServer): McpServer {
@@ -121,7 +273,11 @@ function mcpView(m: McpServer): McpServer {
   if (m.transport === "stdio" && m.enabled && approvedMcp.get(m.id) !== mcpHash(m)) {
     const line = mcpCommandLine(m);
     return {
-      ...out, status: "approval_required", approval_required: true, approval_hash: mcpHash(m), command_line: line,
+      ...out,
+      status: "approval_required",
+      approval_required: true,
+      approval_hash: mcpHash(m),
+      command_line: line,
       error: `Questo server esegue il comando \`${line}\` su questo computer: confermalo per avviarlo`,
     };
   }
@@ -129,10 +285,16 @@ function mcpView(m: McpServer): McpServer {
 }
 
 /** What the demo "hears", one sentence per request. */
-const VOICE_DEMO_SENTENCES = ["Quali file ho modificato oggi nel workspace?", "Riassumi in due righe il preventivo più recente", "Grazie, per ora è tutto"];
+const VOICE_DEMO_SENTENCES = [
+  "Quali file ho modificato oggi nel workspace?",
+  "Riassumi in due righe il preventivo più recente",
+  "Grazie, per ora è tutto",
+];
 
 /** Demo statistics of the router, by `agent|profile`. */
-const routingStats = new Map<string, RoutingCandidate>([["operator|balanced", { profile: "balanced", n: 12, reward_sum: 9, mean: 0.75 }]]);
+const routingStats = new Map<string, RoutingCandidate>([
+  ["operator|balanced", { profile: "balanced", n: 12, reward_sum: 9, mean: 0.75 }],
+]);
 
 /** What the demo of the macOS panel offers, in order. */
 const DEMO_FOLDERS = [
@@ -160,21 +322,29 @@ export class MockTransport implements Transport {
     return typeof this.noticeSource === "function" ? this.noticeSource() : this.noticeSource;
   }
 
-  async system() { return structuredClone(system); }
+  async system() {
+    return structuredClone(system);
+  }
   /** Demo: Docker installed but not running, the case the guided setup is for. */
   async containers(): Promise<ContainerStatus> {
     return {
-      state: "engine_stopped", engine: "docker", hint: "start_docker", os: "macos",
+      state: "engine_stopped",
+      engine: "docker",
+      hint: "start_docker",
+      os: "macos",
       engines: [
         { engine: "docker", installed: true, version: "27.3.1", running: false, compose: false },
         { engine: "podman", installed: false, running: false, compose: false },
       ],
     };
   }
-  async folders(): Promise<FoldersInfo> { return { supported: system.folder_access === true, folders: structuredClone(folderGrants) }; }
+  async folders(): Promise<FoldersInfo> {
+    return { supported: system.folder_access === true, folders: structuredClone(folderGrants) };
+  }
   /** Demo of the macOS panel: the next of a few folders of the demo user, never the same twice. */
   async addFolders(_message: string, _prompt: string): Promise<FoldersAdded> {
-    if (!system.folder_access) throw new ApiError(422, "questa versione lavora in una cartella sola: si sceglie in Impostazioni");
+    if (!system.folder_access)
+      throw new ApiError(422, "questa versione lavora in una cartella sola: si sceglie in Impostazioni");
     await sleep(250);
     const next = DEMO_FOLDERS.find((f) => !folderGrants.some((g) => g.path === f.path));
     if (next) folderGrants.push({ id: nid("fld"), name: next.name, path: next.path, available: true, added: now() });
@@ -194,7 +364,8 @@ export class MockTransport implements Transport {
       if (r.status === "running" || r.status === "waiting_approval") {
         r.status = "cancelled";
         r.pause_reason = "kill_switch";
-        r.pause_text = "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        r.pause_text =
+          "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
         r.finished_at = now();
       }
     }
@@ -207,17 +378,28 @@ export class MockTransport implements Transport {
     this.emitWorkspaceEvent("system");
   }
 
-  async runtimes() { return structuredClone(runtimes); }
+  async runtimes() {
+    return structuredClone(runtimes);
+  }
   async refreshRuntimes() {
     await sleep(700);
-    audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "runtime.refresh", detail: "Rilevamento di tutti i runtime" });
+    audit.unshift({
+      id: nid("a"),
+      ts: now(),
+      actor: "user",
+      action: "runtime.refresh",
+      detail: "Rilevamento di tutti i runtime",
+    });
     return structuredClone(runtimes);
   }
   async runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) {
     const r = runtimes.find((x) => x.id === id);
     if (!r) throw new Error(`runtime ${id} non trovato`);
     if (action === "start") {
-      if (r.status === "unsupported" || r.status === "installable") throw new Error(`${r.name}: ${r.status === "unsupported" ? "non supportato su questo device" : "non installato"}`);
+      if (r.status === "unsupported" || r.status === "installable")
+        throw new Error(
+          `${r.name}: ${r.status === "unsupported" ? "non supportato su questo device" : "non installato"}`,
+        );
       r.status = "starting";
       await sleep(900);
       r.status = "running";
@@ -237,15 +419,27 @@ export class MockTransport implements Transport {
     return structuredClone(r);
   }
 
-  async models() { return structuredClone(models); }
-  async catalog() { return structuredClone(catalog); }
-  async recommend() { return mockRecommend(); }
-  async route(model: string, context?: number, remote?: boolean) { return mockRoute(model, context, remote); }
+  async models() {
+    return structuredClone(models);
+  }
+  async catalog() {
+    return structuredClone(catalog);
+  }
+  async recommend() {
+    return mockRecommend();
+  }
+  async route(model: string, context?: number, remote?: boolean) {
+    return mockRoute(model, context, remote);
+  }
 
   // ---------------------------------------------------------------- model hub
 
   async modelProviders(): Promise<ModelProviderInfo[]> {
-    return providers.map((p) => ({ ...p, auth_configured: this.providerAuth.get(p.id)?.configured ?? p.auth_configured, endpoint: this.providerAuth.get(p.id)?.endpoint ?? p.endpoint }));
+    return providers.map((p) => ({
+      ...p,
+      auth_configured: this.providerAuth.get(p.id)?.configured ?? p.auth_configured,
+      endpoint: this.providerAuth.get(p.id)?.endpoint ?? p.endpoint,
+    }));
   }
   /** Same semantics as the server: token absent = unchanged, null = removed; endpoint absent = unchanged, "" = default. */
   async setProviderAuth(id: string, token: string | null | undefined, endpoint?: string): Promise<ModelProviderInfo> {
@@ -265,8 +459,18 @@ export class MockTransport implements Transport {
   /** Catalog entries as remote models, so the curated list is searchable like any provider. */
   private catalogAsRemote(): RemoteModel[] {
     return catalog.map((c) => ({
-      provider: "catalog", id: c.id, name: c.name, publisher: c.publisher, description: c.description, formats: [c.format], tags: c.tags,
-      capabilities: c.capabilities, license: c.license, gated: false, params_b: c.params_b, url: "",
+      provider: "catalog",
+      id: c.id,
+      name: c.name,
+      publisher: c.publisher,
+      description: c.description,
+      formats: [c.format],
+      tags: c.tags,
+      capabilities: c.capabilities,
+      license: c.license,
+      gated: false,
+      params_b: c.params_b,
+      url: "",
     }));
   }
 
@@ -276,7 +480,11 @@ export class MockTransport implements Transport {
     const items = p.provider === "catalog" ? this.catalogAsRemote() : corpus.filter((m) => m.provider === p.provider);
     const page = searchCorpus(items, p);
     // ModelScope's search is best effort: an exact `owner/name` is always accepted.
-    if (page.items.length === 0 && (p.provider === "hf" || p.provider === "modelscope") && /^[\w.-]+\/[\w.-]+$/.test(p.q.trim())) {
+    if (
+      page.items.length === 0 &&
+      (p.provider === "hf" || p.provider === "modelscope") &&
+      /^[\w.-]+\/[\w.-]+$/.test(p.q.trim())
+    ) {
       const d = buildDetail(items, p.provider, p.q.trim(), this.installedVariants);
       return { items: [d.model] };
     }
@@ -289,20 +497,33 @@ export class MockTransport implements Transport {
       const c = catalog.find((x) => x.id === model);
       if (!c) throw new Error(`Modello ${model} non trovato nel catalogo`);
       const variant: ModelVariant = {
-        id: c.quant || "default", label: `${c.quant || "default"} · ${c.format}`, format: c.format, quant: c.quant, size_bytes: c.size_bytes, fit: c.fit, fit_detail: c.fit_detail, recommended: c.fit === "great",
-        files: c.source.kind === "hf" ? [{ path: c.source.file, size_bytes: c.size_bytes, role: "weights" }] : [], runtimes: c.runtime_compat, installed: c.installed,
+        id: c.quant || "default",
+        label: `${c.quant || "default"} · ${c.format}`,
+        format: c.format,
+        quant: c.quant,
+        size_bytes: c.size_bytes,
+        fit: c.fit,
+        fit_detail: c.fit_detail,
+        recommended: c.fit === "great",
+        files: c.source.kind === "hf" ? [{ path: c.source.file, size_bytes: c.size_bytes, role: "weights" }] : [],
+        runtimes: c.runtime_compat,
+        installed: c.installed,
       };
       return { model: this.catalogAsRemote().find((m) => m.id === c.id)!, revision: "catalogo", variants: [variant] };
     }
     // A gated repository lists no files without a token (HTTP 401), as the real Hub does.
     const hit = corpus.find((x) => x.provider === provider && x.id === model);
     if (hit?.gated && !this.providerAuth.get(provider)?.configured) {
-      throw Object.assign(new Error("repository gated: serve un token Hugging Face con accesso a questo modello"), { status: 401 });
+      throw Object.assign(new Error("repository gated: serve un token Hugging Face con accesso a questo modello"), {
+        status: 401,
+      });
     }
     return buildDetail(corpus, provider, model, this.installedVariants, revision);
   }
 
-  async downloads() { return this.jobs.map((j) => structuredClone(j.progress)); }
+  async downloads() {
+    return this.jobs.map((j) => structuredClone(j.progress));
+  }
 
   async pullModel(req: string | PullRequest): Promise<DownloadProgress> {
     const job = this.newJob(typeof req === "string" ? { id: req } : req);
@@ -316,59 +537,186 @@ export class MockTransport implements Transport {
     if ("id" in req) {
       const c = catalog.find((x) => x.id === req.id);
       if (!c) throw new Error(`Modello ${req.id} non trovato nel catalogo`);
-      if (c.source.kind === "system") throw new Error("Questo è un modello di sistema: viene fornito dal runtime e non si scarica.");
+      if (c.source.kind === "system")
+        throw new Error("Questo è un modello di sistema: viene fornito dal runtime e non si scarica.");
       if (c.fit === "no") throw new Error(`${c.name} non ci sta su questo device: ${c.fit_detail}`);
       const repo = c.source.repo;
       const files: RemoteFile[] = [{ path: c.source.file, size_bytes: c.size_bytes, role: "weights" }];
-      return this.makeJob({ ...base, id: nid("dl"), model_id: c.id, provider: "catalog", model_ref: repo, variant: c.quant, file: files[0].path, total: c.size_bytes, files_total: 1, dest: `~/.aiw/models/hf/${repo}`, files },
+      return this.makeJob(
+        {
+          ...base,
+          id: nid("dl"),
+          model_id: c.id,
+          provider: "catalog",
+          model_ref: repo,
+          variant: c.quant,
+          file: files[0].path,
+          total: c.size_bytes,
+          files_total: 1,
+          dest: `~/.aiw/models/hf/${repo}`,
+          files,
+        },
         () => {
           c.installed = true;
           models.push({
-            id: `${c.id}-${c.quant.toLowerCase()}`, name: c.name, format: c.format, quant: c.quant, size_bytes: c.size_bytes, params_b: c.params_b, context_length: c.context_length, capabilities: c.capabilities,
-            runtimes: c.runtime_compat.filter((r) => r.available).map((r) => r.id), source: `hf:${repo}`, origin: "aiw", removable: true, runtime_compat: c.runtime_compat, fit: c.fit, fit_detail: c.fit_detail,
+            id: `${c.id}-${c.quant.toLowerCase()}`,
+            name: c.name,
+            format: c.format,
+            quant: c.quant,
+            size_bytes: c.size_bytes,
+            params_b: c.params_b,
+            context_length: c.context_length,
+            capabilities: c.capabilities,
+            runtimes: c.runtime_compat.filter((r) => r.available).map((r) => r.id),
+            source: `hf:${repo}`,
+            origin: "aiw",
+            removable: true,
+            runtime_compat: c.runtime_compat,
+            fit: c.fit,
+            fit_detail: c.fit_detail,
           });
-        });
+        },
+      );
     }
     if ("provider" in req) {
       const detail = buildDetail(corpus, req.provider, req.model, this.installedVariants, req.revision);
       const v = detail.variants.find((x) => x.id === req.variant);
       if (!v) throw new Error(`Variante ${req.variant} non trovata in ${req.model}`);
       if (detail.model.gated && !this.providerAuth.get(req.provider)?.configured) {
-        const job = this.makeJob({ ...base, id: nid("dl"), model_id: `${req.provider}/${req.model}`, provider: req.provider, model_ref: req.model, variant: v.id, file: v.files[0]?.path ?? "", total: v.size_bytes, files_total: v.files.length, dest: "", files: v.files }, () => undefined);
-        job.failAfter = { tick: 0, message: "repository gated: serve un token Hugging Face (Modelli → Scopri → provider)" };
+        const job = this.makeJob(
+          {
+            ...base,
+            id: nid("dl"),
+            model_id: `${req.provider}/${req.model}`,
+            provider: req.provider,
+            model_ref: req.model,
+            variant: v.id,
+            file: v.files[0]?.path ?? "",
+            total: v.size_bytes,
+            files_total: v.files.length,
+            dest: "",
+            files: v.files,
+          },
+          () => undefined,
+        );
+        job.failAfter = {
+          tick: 0,
+          message: "repository gated: serve un token Hugging Face (Modelli → Scopri → provider)",
+        };
         return job;
       }
       const key = `${req.provider}/${req.model}/${v.id}`;
-      return this.makeJob({ ...base, id: nid("dl"), model_id: key, provider: req.provider, model_ref: req.model, variant: v.id, file: v.files[0]?.path ?? "", total: v.size_bytes, files_total: v.files.length, dest: `~/.aiw/models/${req.provider}/${req.model}`, files: v.files },
+      return this.makeJob(
+        {
+          ...base,
+          id: nid("dl"),
+          model_id: key,
+          provider: req.provider,
+          model_ref: req.model,
+          variant: v.id,
+          file: v.files[0]?.path ?? "",
+          total: v.size_bytes,
+          files_total: v.files.length,
+          dest: `~/.aiw/models/${req.provider}/${req.model}`,
+          files: v.files,
+        },
         () => {
           this.installedVariants.add(key);
           const compatRt = v.runtimes;
           const localId = `${detail.model.name}-${v.id}`.toLowerCase();
           this.variantByModel.set(localId, key);
           models.push({
-            id: localId, name: `${detail.model.name} (${v.label})`, format: v.format, quant: v.quant, size_bytes: v.size_bytes, params_b: detail.model.params_b,
-            context_length: 32768, capabilities: detail.model.capabilities, runtimes: compatRt.filter((r) => r.available).map((r) => r.id), source: `${req.provider}:${req.model}`, origin: "aiw", removable: true,
-            runtime_compat: compatRt, fit: v.fit, fit_detail: v.fit_detail,
+            id: localId,
+            name: `${detail.model.name} (${v.label})`,
+            format: v.format,
+            quant: v.quant,
+            size_bytes: v.size_bytes,
+            params_b: detail.model.params_b,
+            context_length: 32768,
+            capabilities: detail.model.capabilities,
+            runtimes: compatRt.filter((r) => r.available).map((r) => r.id),
+            source: `${req.provider}:${req.model}`,
+            origin: "aiw",
+            removable: true,
+            runtime_compat: compatRt,
+            fit: v.fit,
+            fit_detail: v.fit_detail,
           });
-        });
+        },
+      );
     }
     if ("repo" in req) {
       const size = 4.4 * GB;
-      return this.makeJob({ ...base, id: nid("dl"), model_id: `hf/${req.repo}/${req.file}`, provider: "hf", model_ref: req.repo, variant: req.file, file: req.file, total: size, files_total: 1, dest: `~/.aiw/models/hf/${req.repo}`, files: [{ path: req.file, size_bytes: size, role: "weights" }] },
+      return this.makeJob(
+        {
+          ...base,
+          id: nid("dl"),
+          model_id: `hf/${req.repo}/${req.file}`,
+          provider: "hf",
+          model_ref: req.repo,
+          variant: req.file,
+          file: req.file,
+          total: size,
+          files_total: 1,
+          dest: `~/.aiw/models/hf/${req.repo}`,
+          files: [{ path: req.file, size_bytes: size, role: "weights" }],
+        },
         () => {
           const f = fitFor(size);
-          models.push({ id: req.file.replace(/\.gguf$/i, "").toLowerCase(), name: req.file, format: "gguf", size_bytes: size, capabilities: ["chat"], runtimes: ["llama-server"], source: `hf:${req.repo}`, origin: "aiw", removable: true, runtime_compat: compatForFormat("gguf"), fit: f.fit, fit_detail: f.detail });
-        });
+          models.push({
+            id: req.file.replace(/\.gguf$/i, "").toLowerCase(),
+            name: req.file,
+            format: "gguf",
+            size_bytes: size,
+            capabilities: ["chat"],
+            runtimes: ["llama-server"],
+            source: `hf:${req.repo}`,
+            origin: "aiw",
+            removable: true,
+            runtime_compat: compatForFormat("gguf"),
+            fit: f.fit,
+            fit_detail: f.detail,
+          });
+        },
+      );
     }
     const name = req.file_name ?? (req.url.split("/").pop() || "modello.gguf");
     const size = 2.1 * GB;
-    const job = this.makeJob({ ...base, id: nid("dl"), model_id: `url/${name}`, provider: "url", model_ref: req.url, variant: "", file: name, total: size, files_total: 1, dest: urlDest(req.url, name), files: [{ path: name, size_bytes: size, sha256: req.sha256, role: "weights" }] },
+    const job = this.makeJob(
+      {
+        ...base,
+        id: nid("dl"),
+        model_id: `url/${name}`,
+        provider: "url",
+        model_ref: req.url,
+        variant: "",
+        file: name,
+        total: size,
+        files_total: 1,
+        dest: urlDest(req.url, name),
+        files: [{ path: name, size_bytes: size, sha256: req.sha256, role: "weights" }],
+      },
       () => {
         const f = fitFor(size);
-        models.push({ id: name.replace(/\.gguf$/i, "").toLowerCase(), name, format: "gguf", size_bytes: size, capabilities: ["chat"], runtimes: ["llama-server"], source: `url:${req.url}`, origin: "aiw", removable: true, runtime_compat: compatForFormat("gguf"), fit: f.fit, fit_detail: f.detail });
-      });
+        models.push({
+          id: name.replace(/\.gguf$/i, "").toLowerCase(),
+          name,
+          format: "gguf",
+          size_bytes: size,
+          capabilities: ["chat"],
+          runtimes: ["llama-server"],
+          source: `url:${req.url}`,
+          origin: "aiw",
+          removable: true,
+          runtime_compat: compatForFormat("gguf"),
+          fit: f.fit,
+          fit_detail: f.detail,
+        });
+      },
+    );
     // Demo of a failing transfer: any URL containing "fail".
-    if (/fail/i.test(req.url)) job.failAfter = { tick: 6, message: "connessione interrotta dal server (dopo 3 tentativi)" };
+    if (/fail/i.test(req.url))
+      job.failAfter = { tick: 6, message: "connessione interrotta dal server (dopo 3 tentativi)" };
     return job;
   }
 
@@ -381,7 +729,11 @@ export class MockTransport implements Transport {
   private pump() {
     for (const job of this.jobs.slice().reverse()) {
       if (job.progress.status !== "queued") continue;
-      if (this.jobs.filter((j) => j.progress.status === "running" || j.progress.status === "verifying").length >= MAX_ACTIVE_JOBS) break;
+      if (
+        this.jobs.filter((j) => j.progress.status === "running" || j.progress.status === "verifying").length >=
+        MAX_ACTIVE_JOBS
+      )
+        break;
       this.startJob(job);
     }
   }
@@ -451,7 +803,8 @@ export class MockTransport implements Transport {
     const i = this.jobs.findIndex((j) => j.progress.id === id);
     if (i < 0) return;
     const s = this.jobs[i].progress.status;
-    if (s === "queued" || s === "running" || s === "verifying") throw new Error("Il download è ancora in corso: annullalo prima di rimuoverlo");
+    if (s === "queued" || s === "running" || s === "verifying")
+      throw new Error("Il download è ancora in corso: annullalo prima di rimuoverlo");
     this.jobs.splice(i, 1);
   }
 
@@ -468,10 +821,13 @@ export class MockTransport implements Transport {
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "model.delete", detail: m.name });
   }
 
-  async profiles() { return structuredClone(profiles); }
+  async profiles() {
+    return structuredClone(profiles);
+  }
   async saveProfile(p: InferenceProfile) {
     const i = profiles.findIndex((x) => x.id === p.id);
-    if (i >= 0) profiles[i] = p; else profiles.push(p);
+    if (i >= 0) profiles[i] = p;
+    else profiles.push(p);
     return p;
   }
   async deleteProfile(id: string) {
@@ -480,15 +836,24 @@ export class MockTransport implements Transport {
     const i = profiles.findIndex((p) => p.id === id);
     if (i >= 0) profiles.splice(i, 1);
   }
-  async agents() { return structuredClone(agents); }
+  async agents() {
+    return structuredClone(agents);
+  }
   async saveAgent(a: AgentProfile) {
     // `save_agent` of the engine, with its messages.
-    if (!["plan", "ask", "auto-edit", "auto", "yolo"].includes(a.mode)) throw new ApiError(400, `modalità non valida: ${a.mode}`);
-    if (!["read-only", "workspace-write", "off"].includes(a.sandbox)) throw new ApiError(400, `sandbox non valida: ${a.sandbox}`);
+    if (!["plan", "ask", "auto-edit", "auto", "yolo"].includes(a.mode))
+      throw new ApiError(400, `modalità non valida: ${a.mode}`);
+    if (!["read-only", "workspace-write", "off"].includes(a.sandbox))
+      throw new ApiError(400, `sandbox non valida: ${a.sandbox}`);
     if (a.max_turns < 1) throw new ApiError(400, "max_turns deve essere almeno 1");
-    if (!profiles.some((p) => p.id === a.inference_profile)) throw new ApiError(400, `il profilo di inferenza \`${a.inference_profile}\` non esiste`);
+    if (!profiles.some((p) => p.id === a.inference_profile))
+      throw new ApiError(400, `il profilo di inferenza \`${a.inference_profile}\` non esiste`);
     const unknown = a.tools.filter((t) => t !== "*" && !t.startsWith("mcp__") && !tools.some((x) => x.name === t));
-    if (unknown.length > 0) throw new ApiError(400, `strumenti sconosciuti: ${unknown.join(", ")} (usa "*" oppure i nomi elencati in Strumenti)`);
+    if (unknown.length > 0)
+      throw new ApiError(
+        400,
+        `strumenti sconosciuti: ${unknown.join(", ")} (usa "*" oppure i nomi elencati in Strumenti)`,
+      );
     const dup = (a.candidate_profiles ?? []).find((p, i, all) => all.indexOf(p) !== i);
     if (dup) throw new ApiError(400, `il profilo candidato \`${dup}\` è elencato due volte`);
     const missing = (a.candidate_profiles ?? []).find((p) => !profiles.some((x) => x.id === p));
@@ -496,14 +861,20 @@ export class MockTransport implements Transport {
     const noCollection = (a.knowledge ?? []).find((k) => !kb.collectionExists(k));
     if (noCollection) throw new ApiError(400, `documenti: la raccolta «${noCollection}» non esiste`);
     const i = agents.findIndex((x) => x.id === a.id);
-    if (i >= 0) agents[i] = a; else agents.push(a);
+    if (i >= 0) agents[i] = a;
+    else agents.push(a);
     return a;
   }
 
   async agentRouting(id: string): Promise<RoutingStats> {
     const a = agents.find((x) => x.id === id);
     if (!a) throw new ApiError(404, `agente ${id} non trovato`);
-    return { enabled: false, candidates: (a.candidate_profiles ?? []).filter((p) => profiles.some((x) => x.id === p)).map((p) => routingStats.get(`${id}|${p}`) ?? { profile: p, n: 0, reward_sum: 0 }) };
+    return {
+      enabled: false,
+      candidates: (a.candidate_profiles ?? [])
+        .filter((p) => profiles.some((x) => x.id === p))
+        .map((p) => routingStats.get(`${id}|${p}`) ?? { profile: p, n: 0, reward_sum: 0 }),
+    };
   }
   async resetAgentRouting(id: string) {
     if (!agents.some((x) => x.id === id)) throw new ApiError(404, `agente ${id} non trovato`);
@@ -513,19 +884,32 @@ export class MockTransport implements Transport {
     return structuredClone(this.runLog.get(runId) ?? []);
   }
 
-  async remoteAgents() { return remoteAgents.map((r) => ({ ...r, token: r.token ? SECRET_MASK : "" })); }
+  async remoteAgents() {
+    return remoteAgents.map((r) => ({ ...r, token: r.token ? SECRET_MASK : "" }));
+  }
   async saveRemoteAgent(r: RemoteAgent) {
     // `save_remote_agent` of the engine, with its messages.
     const id = r.id.trim();
-    if (!/^[A-Za-z0-9_-]{1,48}$/.test(id)) throw new ApiError(400, "id dell'agente remoto non valido (lettere, cifre, - e _, al massimo 48)");
-    if (id.startsWith("peer-")) throw new ApiError(400, "gli id che iniziano con `peer-` sono riservati ai dispositivi accoppiati");
+    if (!/^[A-Za-z0-9_-]{1,48}$/.test(id))
+      throw new ApiError(400, "id dell'agente remoto non valido (lettere, cifre, - e _, al massimo 48)");
+    if (id.startsWith("peer-"))
+      throw new ApiError(400, "gli id che iniziano con `peer-` sono riservati ai dispositivi accoppiati");
     if (!r.name.trim()) throw new ApiError(400, "il nome dell'agente remoto è obbligatorio");
-    if (!/^https?:\/\/[^/\s]+/.test(r.url.trim())) throw new ApiError(400, "l'URL dell'agente remoto deve essere http(s)");
+    if (!/^https?:\/\/[^/\s]+/.test(r.url.trim()))
+      throw new ApiError(400, "l'URL dell'agente remoto deve essere http(s)");
     const old = remoteAgents.find((x) => x.id === id);
-    const saved: RemoteAgent = { ...r, id, name: r.name.trim(), url: r.url.trim(), skill: r.skill?.trim() || undefined, token: r.token === SECRET_MASK ? (old?.token ?? "") : r.token };
+    const saved: RemoteAgent = {
+      ...r,
+      id,
+      name: r.name.trim(),
+      url: r.url.trim(),
+      skill: r.skill?.trim() || undefined,
+      token: r.token === SECRET_MASK ? (old?.token ?? "") : r.token,
+    };
     delete saved.paired;
     const i = remoteAgents.findIndex((x) => x.id === id);
-    if (i >= 0) remoteAgents[i] = saved; else remoteAgents.push(saved);
+    if (i >= 0) remoteAgents[i] = saved;
+    else remoteAgents.push(saved);
     return { ...saved, token: saved.token ? SECRET_MASK : "" };
   }
   async deleteRemoteAgent(id: string) {
@@ -535,11 +919,14 @@ export class MockTransport implements Transport {
     if (using.length > 0) throw new ApiError(409, `«${r.name}» è usato dai team: ${using.join(", ")}`);
     remoteAgents.splice(remoteAgents.indexOf(r), 1);
   }
-  async teams() { return structuredClone(teams); }
+  async teams() {
+    return structuredClone(teams);
+  }
   async saveTeam(t: TeamDef) {
     // `save_team` of the engine, with its messages.
     if (!t.id.trim() || !t.name.trim()) throw new ApiError(400, "il team ha bisogno di un id e di un nome");
-    if (!["supervisor", "parallel", "pipeline"].includes(t.strategy)) throw new ApiError(400, `strategia non valida: ${t.strategy} (supervisor, parallel o pipeline)`);
+    if (!["supervisor", "parallel", "pipeline"].includes(t.strategy))
+      throw new ApiError(400, `strategia non valida: ${t.strategy} (supervisor, parallel o pipeline)`);
     if (t.members.length < 1 || t.members.length > 8) throw new ApiError(400, "un team ha da 1 a 8 membri");
     const exists = (id: string) => id.startsWith("remote:") || agents.some((a) => a.id === id);
     const seen = new Set<string>();
@@ -548,15 +935,19 @@ export class MockTransport implements Transport {
       seen.add(m.agent);
       if (!exists(m.agent)) throw new ApiError(400, `l'agente \`${m.agent}\` non esiste`);
     }
-    if (t.strategy === "supervisor" && !t.supervisor) throw new ApiError(400, "la strategia supervisor richiede un supervisore");
+    if (t.strategy === "supervisor" && !t.supervisor)
+      throw new ApiError(400, "la strategia supervisor richiede un supervisore");
     if (t.supervisor) {
       if (!exists(t.supervisor)) throw new ApiError(400, `l'agente \`${t.supervisor}\` non esiste`);
-      if (seen.has(t.supervisor)) throw new ApiError(400, `il supervisore \`${t.supervisor}\` non può essere anche un membro`);
+      if (seen.has(t.supervisor))
+        throw new ApiError(400, `il supervisore \`${t.supervisor}\` non può essere anche un membro`);
     }
     if (t.aggregator && !exists(t.aggregator)) throw new ApiError(400, `l'agente \`${t.aggregator}\` non esiste`);
-    for (const [k, v] of Object.entries(t.budget ?? {})) if (v === 0) throw new ApiError(400, `budget.${k} deve essere almeno 1 (ometti il campo per nessun limite)`);
+    for (const [k, v] of Object.entries(t.budget ?? {}))
+      if (v === 0) throw new ApiError(400, `budget.${k} deve essere almeno 1 (ometti il campo per nessun limite)`);
     const i = teams.findIndex((x) => x.id === t.id);
-    if (i >= 0) teams[i] = t; else teams.push(t);
+    if (i >= 0) teams[i] = t;
+    else teams.push(t);
     return structuredClone(t);
   }
   async deleteTeam(id: string) {
@@ -566,8 +957,14 @@ export class MockTransport implements Transport {
   }
 
   async deleteAgent(id: string) {
-    const using = teams.filter((t) => t.supervisor === id || t.aggregator === id || t.members.some((m) => m.agent === id)).map((t) => t.name);
-    if (using.length > 0) throw new ApiError(409, `L'agente «${agents.find((a) => a.id === id)?.name ?? id}» è usato dai team: ${using.join(", ")}. Modificali prima di eliminarlo.`);
+    const using = teams
+      .filter((t) => t.supervisor === id || t.aggregator === id || t.members.some((m) => m.agent === id))
+      .map((t) => t.name);
+    if (using.length > 0)
+      throw new ApiError(
+        409,
+        `L'agente «${agents.find((a) => a.id === id)?.name ?? id}» è usato dai team: ${using.join(", ")}. Modificali prima di eliminarlo.`,
+      );
     if (sessions.some((s) => s.agent_id === id)) throw new Error("L'agente ha delle sessioni: eliminale prima");
     const i = agents.findIndex((a) => a.id === id);
     if (i >= 0) agents.splice(i, 1);
@@ -603,7 +1000,17 @@ export class MockTransport implements Transport {
   async setSessionProfile(id: string, profile: string | null) {
     return this.patchSession(id, { profile });
   }
-  async patchSession(id: string, patch: { title?: string; profile?: string | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) {
+  async patchSession(
+    id: string,
+    patch: {
+      title?: string;
+      profile?: string | null;
+      pinned?: boolean;
+      archived?: boolean;
+      topic?: string | null;
+      dismiss_topic_suggestion?: boolean;
+    },
+  ) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new ApiError(404, "Sessione non trovata");
     if (patch.title !== undefined) {
@@ -612,7 +1019,8 @@ export class MockTransport implements Transport {
       s.title = t;
     }
     if (patch.profile !== undefined) {
-      if (patch.profile !== null && !profiles.some((p) => p.id === patch.profile)) throw new Error(`Il profilo di inferenza \`${patch.profile}\` non esiste`);
+      if (patch.profile !== null && !profiles.some((p) => p.id === patch.profile))
+        throw new Error(`Il profilo di inferenza \`${patch.profile}\` non esiste`);
       if (patch.profile === null) delete s.profile;
       else s.profile = patch.profile;
     }
@@ -669,7 +1077,8 @@ export class MockTransport implements Transport {
   async setSessionMode(id: string, mode: PolicyMode | null) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new Error("Sessione non trovata");
-    if (mode !== null && !["plan", "ask", "auto-edit", "auto", "yolo"].includes(mode)) throw new Error(`Modalità di approvazione \`${mode}\` non valida`);
+    if (mode !== null && !["plan", "ask", "auto-edit", "auto", "yolo"].includes(mode))
+      throw new Error(`Modalità di approvazione \`${mode}\` non valida`);
     if (mode === null) delete s.mode;
     else s.mode = mode;
     s.updated_at = now();
@@ -682,8 +1091,8 @@ export class MockTransport implements Transport {
     if (mode !== null) {
       if (!order.includes(mode)) throw new Error(`Modalità di routing sconosciuta \`${mode}\``);
       const wsMode = configLayers.find((l) => l.name === "workspace")?.values["routing.mode"];
-      if (typeof wsMode === "string" && order.includes(wsMode as typeof order[number])) {
-        if (order.indexOf(mode) > order.indexOf(wsMode as typeof order[number])) {
+      if (typeof wsMode === "string" && order.includes(wsMode as (typeof order)[number])) {
+        if (order.indexOf(mode) > order.indexOf(wsMode as (typeof order)[number])) {
           throw new Error(`La configurazione del workspace limita routing.mode a \`${wsMode}\``);
         }
       }
@@ -698,10 +1107,22 @@ export class MockTransport implements Transport {
     const id = nid("ses");
     const short = Math.random().toString(16).slice(2, 10);
     const s: Session = {
-      id, title: input.title ?? "Nuova sessione", agent_id: input.agent_id, created_at: now(), updated_at: now(), kind: "user",
-      worktree: input.isolation === "worktree"
-        ? { path: `~/.aiw/worktrees/progetto-${short}`, root: `~/.aiw/worktrees/progetto-${short}`, branch: `aiw/${short}`, base: "9c39159", repo: "~/progetto" }
-        : undefined,
+      id,
+      title: input.title ?? "Nuova sessione",
+      agent_id: input.agent_id,
+      created_at: now(),
+      updated_at: now(),
+      kind: "user",
+      worktree:
+        input.isolation === "worktree"
+          ? {
+              path: `~/.aiw/worktrees/progetto-${short}`,
+              root: `~/.aiw/worktrees/progetto-${short}`,
+              branch: `aiw/${short}`,
+              base: "9c39159",
+              repo: "~/progetto",
+            }
+          : undefined,
     };
     sessions.unshift(s);
     return s;
@@ -712,8 +1133,15 @@ export class MockTransport implements Transport {
     const changed = sessionId === "ses_bug" && !appliedWorktrees.has(sessionId);
     return {
       ...s.worktree,
-      files: changed ? [{ status: "M", path: "crates/aiw-models/src/gguf.rs" }, { status: "A", path: "crates/aiw-models/tests/header.rs" }] : [],
-      diff_stat: changed ? " crates/aiw-models/src/gguf.rs   | 5 +++--\n crates/aiw-models/tests/header.rs | 6 ++++++\n 2 files changed, 9 insertions(+), 2 deletions(-)\n" : "",
+      files: changed
+        ? [
+            { status: "M", path: "crates/aiw-models/src/gguf.rs" },
+            { status: "A", path: "crates/aiw-models/tests/header.rs" },
+          ]
+        : [],
+      diff_stat: changed
+        ? " crates/aiw-models/src/gguf.rs   | 5 +++--\n crates/aiw-models/tests/header.rs | 6 ++++++\n 2 files changed, 9 insertions(+), 2 deletions(-)\n"
+        : "",
       diff: changed ? MOCK_DIFF : "",
       truncated: false,
     };
@@ -730,18 +1158,26 @@ export class MockTransport implements Transport {
   }
   async sessionCheckpoints(sessionId: string): Promise<CheckpointInfo[]> {
     if (sessionId !== "ses_bug" || rewoundRuns.has("run_bug")) return [];
-    return [{
-      run_id: "run_bug",
-      root: "~/progetto",
-      restore: ["crates/aiw-models/src/gguf.rs"],
-      delete: ["crates/aiw-models/tests/header.rs"],
-      external: [],
-    }];
+    return [
+      {
+        run_id: "run_bug",
+        root: "~/progetto",
+        restore: ["crates/aiw-models/src/gguf.rs"],
+        delete: ["crates/aiw-models/tests/header.rs"],
+        external: [],
+      },
+    ];
   }
   async rewindRun(runId: string): Promise<RewindResult> {
     if (runId !== "run_bug" || rewoundRuns.has(runId)) throw new ApiError(404, `nessun checkpoint per il run ${runId}`);
     rewoundRuns.add(runId);
-    return { run_id: runId, restored: ["crates/aiw-models/src/gguf.rs"], deleted: ["crates/aiw-models/tests/header.rs"], external: [], failed: [] };
+    return {
+      run_id: runId,
+      restored: ["crates/aiw-models/src/gguf.rs"],
+      deleted: ["crates/aiw-models/tests/header.rs"],
+      external: [],
+      failed: [],
+    };
   }
   async deleteSession(id: string) {
     const i = sessions.findIndex((s) => s.id === id);
@@ -763,14 +1199,24 @@ export class MockTransport implements Transport {
   }
   async setFeedback(sessionId: string, messageId: string, rating: 1 | -1, note?: string) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
-    if (rating !== 1 && rating !== -1) throw new ApiError(400, "la valutazione deve essere 1 (utile) o -1 (da migliorare)");
+    if (rating !== 1 && rating !== -1)
+      throw new ApiError(400, "la valutazione deve essere 1 (utile) o -1 (da migliorare)");
     const text = note?.trim() || undefined;
-    if (text && [...text].length > MAX_FEEDBACK_NOTE_CHARS) throw new ApiError(400, `la nota supera i ${MAX_FEEDBACK_NOTE_CHARS} caratteri`);
+    if (text && [...text].length > MAX_FEEDBACK_NOTE_CHARS)
+      throw new ApiError(400, `la nota supera i ${MAX_FEEDBACK_NOTE_CHARS} caratteri`);
     // The replies of a run in progress are not stored in the demo: only a stored message can be refused.
     const stored = (sessionMessages[sessionId] ?? []).find((m) => m.id === messageId);
-    if (stored && stored.role !== "assistant") throw new ApiError(400, "si possono valutare solo le risposte dell'assistente");
+    if (stored && stored.role !== "assistant")
+      throw new ApiError(400, "si possono valutare solo le risposte dell'assistente");
     const prev = this.feedback.find((f) => f.session_id === sessionId && f.message_id === messageId);
-    const f: Feedback = { id: prev?.id ?? nid("fbk"), session_id: sessionId, message_id: messageId, rating, ...(text ? { note: text } : {}), created_at: now() };
+    const f: Feedback = {
+      id: prev?.id ?? nid("fbk"),
+      session_id: sessionId,
+      message_id: messageId,
+      rating,
+      ...(text ? { note: text } : {}),
+      created_at: now(),
+    };
     this.feedback = [...this.feedback.filter((x) => x !== prev), f];
     // A thumbs down makes the agent propose a lesson (setting `learning.reflect`), one waiting per session.
     const mode = String(effective()["learning.reflect"] ?? "on_feedback");
@@ -785,11 +1231,14 @@ export class MockTransport implements Transport {
     this.feedback = this.feedback.filter((f) => !(f.session_id === sessionId && f.message_id === messageId));
   }
 
-  async lessons(status?: LessonStatus) { return structuredClone(lessons.filter((l) => !status || l.status === status)); }
+  async lessons(status?: LessonStatus) {
+    return structuredClone(lessons.filter((l) => !status || l.status === status));
+  }
   private pendingLesson(id: string): Lesson {
     const l = lessons.find((x) => x.id === id);
     if (!l) throw new ApiError(404, `lezione ${id} non trovata`);
-    if (l.status !== "pending") throw new ApiError(409, `la lezione è già stata ${l.status === "approved" ? "approvata" : "scartata"}`);
+    if (l.status !== "pending")
+      throw new ApiError(409, `la lezione è già stata ${l.status === "approved" ? "approvata" : "scartata"}`);
     return l;
   }
   async approveLesson(id: string, edit: { title?: string; content?: string } = {}) {
@@ -833,53 +1282,131 @@ export class MockTransport implements Transport {
       throw new ApiError(400, e instanceof Error ? e.message : String(e));
     }
   }
-  async channels() { return chan.listChannels(); }
-  async createChannel(body: ChannelCreate) { const r = chan.createChannel(body); this.emitWorkspaceEvent("channels"); return r; }
-  async updateChannel(id: string, patch: ChannelPatch) { const r = chan.updateChannel(id, patch); this.emitWorkspaceEvent("channels"); return r; }
-  async deleteChannel(id: string) { chan.deleteChannel(id); this.emitWorkspaceEvent("channels"); }
-  async testChannel(id: string) { const r = chan.testChannel(id); this.emitWorkspaceEvent("channels"); return r; }
-  async pairChannel(id: string) { const r = chan.pairChannel(id); this.emitWorkspaceEvent("channels"); return r; }
-  async channelStatus(id: string) { return chan.channelStatus(id); }
-  async contexts() { return ctxs.listContexts(); }
-  async createContext(body: ContextCreate) { return ctxs.createContext(body); }
-  async updateContext(id: string, patch: ContextPatch) { return ctxs.updateContext(id, patch); }
-  async deleteContext(id: string) { ctxs.deleteContext(id); }
-  async emailDrafts(status?: DraftStatus) { return drafts.listDrafts(status); }
-  async createEmailDraft(body: EmailDraftCreate) { return drafts.createDraft(body); }
-  async updateEmailDraft(id: string, patch: EmailDraftPatch) { return drafts.updateDraft(id, patch); }
-  async deleteEmailDraft(id: string) { drafts.deleteDraft(id); }
-  async sendEmailDraft(id: string, body: EmailDraftSend) { return drafts.sendDraft(id, body); }
-  async rejectEmailDraft(id: string, reason?: string) { return drafts.rejectDraft(id, reason); }
-  async cancelEmailDraft(id: string) { return drafts.cancelDraft(id); }
-  async mailAccounts() { return chan.listMaskedMailAccounts(); }
-  async setMailAccounts(list: MailAccount[]) { return chan.setMailAccounts(list); }
+  async channels() {
+    return chan.listChannels();
+  }
+  async createChannel(body: ChannelCreate) {
+    const r = chan.createChannel(body);
+    this.emitWorkspaceEvent("channels");
+    return r;
+  }
+  async updateChannel(id: string, patch: ChannelPatch) {
+    const r = chan.updateChannel(id, patch);
+    this.emitWorkspaceEvent("channels");
+    return r;
+  }
+  async deleteChannel(id: string) {
+    chan.deleteChannel(id);
+    this.emitWorkspaceEvent("channels");
+  }
+  async testChannel(id: string) {
+    const r = chan.testChannel(id);
+    this.emitWorkspaceEvent("channels");
+    return r;
+  }
+  async pairChannel(id: string) {
+    const r = chan.pairChannel(id);
+    this.emitWorkspaceEvent("channels");
+    return r;
+  }
+  async channelStatus(id: string) {
+    return chan.channelStatus(id);
+  }
+  async contexts() {
+    return ctxs.listContexts();
+  }
+  async createContext(body: ContextCreate) {
+    return ctxs.createContext(body);
+  }
+  async updateContext(id: string, patch: ContextPatch) {
+    return ctxs.updateContext(id, patch);
+  }
+  async deleteContext(id: string) {
+    ctxs.deleteContext(id);
+  }
+  async emailDrafts(status?: DraftStatus) {
+    return drafts.listDrafts(status);
+  }
+  async createEmailDraft(body: EmailDraftCreate) {
+    return drafts.createDraft(body);
+  }
+  async updateEmailDraft(id: string, patch: EmailDraftPatch) {
+    return drafts.updateDraft(id, patch);
+  }
+  async deleteEmailDraft(id: string) {
+    drafts.deleteDraft(id);
+  }
+  async sendEmailDraft(id: string, body: EmailDraftSend) {
+    return drafts.sendDraft(id, body);
+  }
+  async rejectEmailDraft(id: string, reason?: string) {
+    return drafts.rejectDraft(id, reason);
+  }
+  async cancelEmailDraft(id: string) {
+    return drafts.cancelDraft(id);
+  }
+  async mailAccounts() {
+    return chan.listMaskedMailAccounts();
+  }
+  async setMailAccounts(list: MailAccount[]) {
+    return chan.setMailAccounts(list);
+  }
   async testMailAccount(a: MailAccount) {
-    if (a.password === SECRET_MASK && !chan.listMailAccounts().some((x) => x.id === a.id && x.password)) return chan.testMailAccount({ ...a, password: "" });
+    if (a.password === SECRET_MASK && !chan.listMailAccounts().some((x) => x.id === a.id && x.password))
+      return chan.testMailAccount({ ...a, password: "" });
     return chan.testMailAccount(a.password === SECRET_MASK ? { ...a, password: "demo" } : a);
   }
 
-  async kbCollections() { return kb.listCollections(); }
-  async createKbCollection(body: KbCollectionCreate) { return kb.createCollection(body); }
-  async updateKbCollection(id: string, patch: KbCollectionPatch) { return kb.updateCollection(id, patch); }
+  async kbCollections() {
+    return kb.listCollections();
+  }
+  async createKbCollection(body: KbCollectionCreate) {
+    return kb.createCollection(body);
+  }
+  async updateKbCollection(id: string, patch: KbCollectionPatch) {
+    return kb.updateCollection(id, patch);
+  }
   async deleteKbCollection(id: string) {
     kb.deleteCollection(id);
     // Like the engine: an agent no longer points at a collection that is gone.
     for (const a of agents) if (a.knowledge?.includes(id)) a.knowledge = a.knowledge.filter((k) => k !== id);
   }
-  async kbDocuments(collectionId: string) { return kb.listDocuments(collectionId); }
-  async addKbFiles(collectionId: string, files: AttachmentUpload[]) { return kb.addFiles(collectionId, files); }
-  async addKbPath(collectionId: string, path: string) { return kb.addPath(collectionId, path); }
-  async reindexKbCollection(collectionId: string) { return kb.reindex(collectionId); }
-  async deleteKbDocument(id: string) { kb.deleteDocument(id); }
-  async kbSearch(body: KbSearchBody) { return kb.search(body); }
-  async kbStatus() { return kb.status(); }
-  async cancelKbJob(jobId: string) { kb.cancelJob(jobId); }
+  async kbDocuments(collectionId: string) {
+    return kb.listDocuments(collectionId);
+  }
+  async addKbFiles(collectionId: string, files: AttachmentUpload[]) {
+    return kb.addFiles(collectionId, files);
+  }
+  async addKbPath(collectionId: string, path: string) {
+    return kb.addPath(collectionId, path);
+  }
+  async reindexKbCollection(collectionId: string) {
+    return kb.reindex(collectionId);
+  }
+  async deleteKbDocument(id: string) {
+    kb.deleteDocument(id);
+  }
+  async kbSearch(body: KbSearchBody) {
+    return kb.search(body);
+  }
+  async kbStatus() {
+    return kb.status();
+  }
+  async cancelKbJob(jobId: string) {
+    kb.cancelJob(jobId);
+  }
 
   async memories(query: MemoryQuery = {}) {
     const status = query.status;
-    if (status && status !== "all" && !["active", "proposed", "forgotten"].includes(status)) throw new ApiError(400, `stato non valido «${status}»: usa active, proposed, forgotten o all`);
-    this.invalid(() => { const p = mem.kindProblem(query.kind); if (p) throw new Error(p); });
-    let list = mem.memories.filter((m) => (status === "all" ? true : status ? m.status === status : m.status !== "forgotten"));
+    if (status && status !== "all" && !["active", "proposed", "forgotten"].includes(status))
+      throw new ApiError(400, `stato non valido «${status}»: usa active, proposed, forgotten o all`);
+    this.invalid(() => {
+      const p = mem.kindProblem(query.kind);
+      if (p) throw new Error(p);
+    });
+    let list = mem.memories.filter((m) =>
+      status === "all" ? true : status ? m.status === status : m.status !== "forgotten",
+    );
     if (query.kind) list = list.filter((m) => m.kind === query.kind);
     return structuredClone(query.q?.trim() ? mem.rank(query.q, list) : mem.ordered(list));
   }
@@ -899,9 +1426,15 @@ export class MockTransport implements Transport {
     Object.assign(m, { status: to, updated_at: new Date().toISOString() });
     return m;
   }
-  async forgetMemory(id: string) { return structuredClone(this.setStatus(id, ["active", "proposed"], "forgotten", "attivo")); }
-  async restoreMemory(id: string) { return structuredClone(this.setStatus(id, ["forgotten"], "active", "dimenticato")); }
-  async approveMemory(id: string) { return structuredClone(this.setStatus(id, ["proposed"], "active", "in attesa di conferma")); }
+  async forgetMemory(id: string) {
+    return structuredClone(this.setStatus(id, ["active", "proposed"], "forgotten", "attivo"));
+  }
+  async restoreMemory(id: string) {
+    return structuredClone(this.setStatus(id, ["forgotten"], "active", "dimenticato"));
+  }
+  async approveMemory(id: string) {
+    return structuredClone(this.setStatus(id, ["proposed"], "active", "in attesa di conferma"));
+  }
   async rejectMemory(id: string) {
     const m = this.memory(id);
     if (m.status !== "proposed") throw new ApiError(409, "il ricordo non è in attesa di conferma");
@@ -924,9 +1457,13 @@ export class MockTransport implements Transport {
     return p;
   }
   async proposals(query: ProposalQuery = {}) {
-    if (query.status && !PROPOSAL_STATUSES.includes(query.status)) throw new ApiError(400, `stato non valido «${query.status}»: usa ${PROPOSAL_STATUSES.join(", ")}`);
-    if (query.kind && !PROPOSAL_KINDS.includes(query.kind)) throw new ApiError(400, `tipo non valido «${query.kind}»: usa ${PROPOSAL_KINDS.join(", ")}`);
-    const list = proposals.filter((p) => (!query.status || p.status === query.status) && (!query.kind || p.kind === query.kind));
+    if (query.status && !PROPOSAL_STATUSES.includes(query.status))
+      throw new ApiError(400, `stato non valido «${query.status}»: usa ${PROPOSAL_STATUSES.join(", ")}`);
+    if (query.kind && !PROPOSAL_KINDS.includes(query.kind))
+      throw new ApiError(400, `tipo non valido «${query.kind}»: usa ${PROPOSAL_KINDS.join(", ")}`);
+    const list = proposals.filter(
+      (p) => (!query.status || p.status === query.status) && (!query.kind || p.kind === query.kind),
+    );
     return structuredClone(list.sort((a, b) => b.created_at.localeCompare(a.created_at)));
   }
   async approveProposal(id: string, instruction?: string) {
@@ -954,8 +1491,13 @@ export class MockTransport implements Transport {
     const onlyOnPower = eff["proactive.only_on_power"] === undefined ? true : Boolean(eff["proactive.only_on_power"]);
     const budgetMinutes = Number(eff["proactive.daily_budget_minutes"] ?? 15);
     return {
-      level, last_tick: proactiveState.lastTick, next_wake: level === "off" || proactiveState.killed ? undefined : new Date(Date.now() + 30 * 60_000).toISOString(),
-      budget_used_minutes: 4, budget_minutes: Number.isFinite(budgetMinutes) ? budgetMinutes : 15, open_proposals: proposals.filter((p) => p.kind === "proposal" && p.status === "open").length,
+      level,
+      last_tick: proactiveState.lastTick,
+      next_wake:
+        level === "off" || proactiveState.killed ? undefined : new Date(Date.now() + 30 * 60_000).toISOString(),
+      budget_used_minutes: 4,
+      budget_minutes: Number.isFinite(budgetMinutes) ? budgetMinutes : 15,
+      open_proposals: proposals.filter((p) => p.kind === "proposal" && p.status === "open").length,
       stopped_by_kill_switch: proactiveState.killed,
       on_power: true,
       quiet_hours: quiet || undefined,
@@ -965,9 +1507,24 @@ export class MockTransport implements Transport {
   }
   async proactiveTick(): Promise<TickResult> {
     const level = String(effective()["proactive.level"] ?? proactiveState.level);
-    const r: TickResult = level === "off"
-      ? { wake: "manual", outcome: "skipped", reason: "L'assistente proattivo è spento: lo accendi dalle impostazioni.", proposals: [], model_called: false, at: now() }
-      : { wake: "manual", outcome: "nothing", reason: "Niente di nuovo da guardare.", proposals: [], model_called: false, at: now() };
+    const r: TickResult =
+      level === "off"
+        ? {
+            wake: "manual",
+            outcome: "skipped",
+            reason: "L'assistente proattivo è spento: lo accendi dalle impostazioni.",
+            proposals: [],
+            model_called: false,
+            at: now(),
+          }
+        : {
+            wake: "manual",
+            outcome: "nothing",
+            reason: "Niente di nuovo da guardare.",
+            proposals: [],
+            model_called: false,
+            at: now(),
+          };
     proactiveState.lastTick = r;
     this.emitWorkspaceEvent("proposals");
     return r;
@@ -977,12 +1534,19 @@ export class MockTransport implements Transport {
   private taskStoreInstance?: TaskStore;
   /** Made on first use, so that a scenario (`?scenario=first-run`) applied before the first request is the one it starts from. */
   private get taskStore(): TaskStore {
-    return (this.taskStoreInstance ??= new TaskStore(!taskScenario.empty, (topics) => {
-      for (const topic of topics) this.emitWorkspaceEvent(topic);
-    }));
+    if (!this.taskStoreInstance) {
+      this.taskStoreInstance = new TaskStore(!taskScenario.empty, (topics) => {
+        for (const topic of topics) this.emitWorkspaceEvent(topic);
+      });
+    }
+    return this.taskStoreInstance;
   }
-  async tasks(query: TaskQuery = {}): Promise<BackgroundTask[]> { return this.taskStore.list(query); }
-  async task(id: string) { return this.taskStore.get(id); }
+  async tasks(query: TaskQuery = {}): Promise<BackgroundTask[]> {
+    return this.taskStore.list(query);
+  }
+  async task(id: string) {
+    return this.taskStore.get(id);
+  }
   async createTask(body: TaskCreate) {
     const agentId = body.agent_id ?? "operator";
     const { title } = TaskStore.check(body);
@@ -1021,42 +1585,63 @@ export class MockTransport implements Transport {
     const reason = req.reason ?? "interval";
     const base = { reason, new_proposals: 0, timed_out: false, elapsed_ms: 12, at: now() };
     if (level === "off") {
-      return { ...base, outcome: "skipped", model_step: "skipped", model_note: "L'assistente proattivo è spento: lo accendi dalle impostazioni.", skipped_reason: "L'assistente proattivo è spento: lo accendi dalle impostazioni." };
+      return {
+        ...base,
+        outcome: "skipped",
+        model_step: "skipped",
+        model_note: "L'assistente proattivo è spento: lo accendi dalle impostazioni.",
+        skipped_reason: "L'assistente proattivo è spento: lo accendi dalle impostazioni.",
+      };
     }
     const briefing = proposals.find((p) => p.kind === "briefing");
     return {
-      ...base, outcome: "nothing", model_step: "not_needed",
-      briefing: reason === "interval" ? undefined : briefing?.noticed ?? "Niente da segnalare per oggi.",
+      ...base,
+      outcome: "nothing",
+      model_step: "not_needed",
+      briefing: reason === "interval" ? undefined : (briefing?.noticed ?? "Niente da segnalare per oggi."),
     };
   }
 
   // ---- the phone's side of the background checks. The demo runs on a computer: `phone` switches it to a phone for tests.
   phone: "ios" | "android" | null = null;
-  private background: { notifications: BackgroundStatus["notifications"]; scheduled: boolean } = { notifications: "not_determined", scheduled: false };
+  private background: { notifications: BackgroundStatus["notifications"]; scheduled: boolean } = {
+    notifications: "not_determined",
+    scheduled: false,
+  };
   private backgroundNow(): BackgroundStatus {
     if (!this.phone) return { platform: "desktop", supported: false, notifications: "unsupported", scheduled: false };
     return {
-      platform: this.phone, supported: true, notifications: this.background.notifications, scheduled: this.background.scheduled,
-      detail: this.phone === "ios"
-        ? "iOS decide quando far partire i controlli: può farlo di rado. Per un orario preciso usa un'automazione dei Comandi rapidi."
-        : "Android decide quando far partire i controlli: di solito ogni 15-30 minuti, meno a batteria scarica.",
+      platform: this.phone,
+      supported: true,
+      notifications: this.background.notifications,
+      scheduled: this.background.scheduled,
+      detail:
+        this.phone === "ios"
+          ? "iOS decide quando far partire i controlli: può farlo di rado. Per un orario preciso usa un'automazione dei Comandi rapidi."
+          : "Android decide quando far partire i controlli: di solito ogni 15-30 minuti, meno a batteria scarica.",
     };
   }
-  async backgroundStatus() { return this.backgroundNow(); }
+  async backgroundStatus() {
+    return this.backgroundNow();
+  }
   async backgroundRequestNotifications() {
     if (this.phone && this.background.notifications === "not_determined") this.background.notifications = "granted";
     return this.backgroundNow();
   }
   async backgroundConfigure() {
-    this.background.scheduled = this.phone !== null && String(effective()["proactive.level"] ?? proactiveState.level) !== "off";
+    this.background.scheduled =
+      this.phone !== null && String(effective()["proactive.level"] ?? proactiveState.level) !== "off";
     return this.backgroundNow();
   }
-  async backgroundCheckNow() { return this.backgroundNow(); }
+  async backgroundCheckNow() {
+    return this.backgroundNow();
+  }
 
   /** The run of the Assistente that is going on in a session (`assistant.ts`): a conversation opened again re-attaches to it, like the live one. */
   private assistantRuns = new Map<string, string>();
   async activeRun(sessionId?: string) {
-    if (sessionId !== undefined && !sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (sessionId !== undefined && !sessions.some((s) => s.id === sessionId))
+      throw new ApiError(404, `sessione ${sessionId} non trovata`);
     return (sessionId !== undefined ? this.assistantRuns.get(sessionId) : undefined) ?? null;
   }
   /** The screenshots the demo emitted for the session's runs, in the order they were taken. */
@@ -1075,7 +1660,14 @@ export class MockTransport implements Transport {
     }
     return out;
   }
-  private update: UpdateStatus = { current: "0.5.0-beta.7", channel: "beta", configured: "auto", state: "idle", received: 0, total: 0 };
+  private update: UpdateStatus = {
+    current: "0.5.0-beta.7",
+    channel: "beta",
+    configured: "auto",
+    state: "idle",
+    received: 0,
+    total: 0,
+  };
   async updateStatus() {
     const configured = String((effective() as Record<string, unknown>)["update.channel"] ?? "auto");
     this.update.configured = configured;
@@ -1087,22 +1679,38 @@ export class MockTransport implements Transport {
     const u = this.update;
     await this.updateStatus();
     u.checked_at = new Date().toISOString();
-    u.available = u.channel === "stable" ? null : {
-      tag: "v0.5.0-beta.7", version: "0.5.0-beta.3", channel: "beta", page: "https://github.com/davides93/ai-workspace-local/releases/tag/v0.5.0-beta.3",
-      notes: "- Installazione automatica dei runtime.\n- Apple Foundation Models su macOS.\n- Aggiornamenti dalle release di GitHub.",
-      asset: { name: "AI_Workspace_Local_0.5.0-beta.7_universal.dmg", size: 96_000_000, url: "https://github.com/davides93/ai-workspace-local/releases/download/v0.5.0-beta.3/a.dmg" },
-    };
+    u.available =
+      u.channel === "stable"
+        ? null
+        : {
+            tag: "v0.5.0-beta.7",
+            version: "0.5.0-beta.3",
+            channel: "beta",
+            page: "https://github.com/davides93/ai-workspace-local/releases/tag/v0.5.0-beta.3",
+            notes:
+              "- Installazione automatica dei runtime.\n- Apple Foundation Models su macOS.\n- Aggiornamenti dalle release di GitHub.",
+            asset: {
+              name: "AI_Workspace_Local_0.5.0-beta.7_universal.dmg",
+              size: 96_000_000,
+              url: "https://github.com/davides93/ai-workspace-local/releases/download/v0.5.0-beta.3/a.dmg",
+            },
+          };
     this.emitWorkspaceEvent("update");
     return this.updateStatus();
   }
   async downloadUpdate() {
     const u = this.update;
     if (!u.available) throw new ApiError(400, "nessun aggiornamento disponibile: controlla prima");
-    u.state = "downloading"; u.received = 0; u.total = u.available.asset?.size ?? 0;
+    u.state = "downloading";
+    u.received = 0;
+    u.total = u.available.asset?.size ?? 0;
     this.emitWorkspaceEvent("update");
     const step = () => {
       u.received = Math.min(u.total, u.received + u.total / 5);
-      if (u.received >= u.total) { u.state = "ready"; u.file = `~/.aiw/updates/${u.available?.version}/${u.available?.asset?.name}`; } else setTimeout(step, 350);
+      if (u.received >= u.total) {
+        u.state = "ready";
+        u.file = `~/.aiw/updates/${u.available?.version}/${u.available?.asset?.name}`;
+      } else setTimeout(step, 350);
       this.emitWorkspaceEvent("update");
     };
     setTimeout(step, 350);
@@ -1118,8 +1726,19 @@ export class MockTransport implements Transport {
   async createBackup(includeSecrets: boolean): Promise<BackupFile> {
     await sleep(300);
     const manifest = {
-      format: 1, app: "ai-workspace-local", app_version: this.update.current, schema_version: 6, created_at: new Date().toISOString(), os: "linux", arch: "x86_64",
-      sensitive: includeSecrets, excluded: includeSecrets ? [] : ["chiavi e certificati TLS", "token", "segreti e credenziali", "modelli", "cache e log"], skipped: [], files: [],
+      format: 1,
+      app: "ai-workspace-local",
+      app_version: this.update.current,
+      schema_version: 6,
+      created_at: new Date().toISOString(),
+      os: "linux",
+      arch: "x86_64",
+      sensitive: includeSecrets,
+      excluded: includeSecrets
+        ? []
+        : ["chiavi e certificati TLS", "token", "segreti e credenziali", "modelli", "cache e log"],
+      skipped: [],
+      files: [],
     };
     return { file_name: "aiw-backup-demo.tar.gz", size: 1024, sensitive: includeSecrets, manifest, data: btoa("demo") };
   }
@@ -1135,22 +1754,43 @@ export class MockTransport implements Transport {
     if (!r) throw new ApiError(404, `runtime ${id} non trovato`);
     const automatic = !!r.install_auto;
     return {
-      runtime_id: r.id, runtime_name: r.name, automatic,
-      steps: automatic ? [{ title: "Ambiente Python di AIW", command: "python3 -m venv ~/.aiw/pyenv" }, { title: `Installa ${r.name}`, command: `pip install --upgrade ${r.id}` }] : [],
+      runtime_id: r.id,
+      runtime_name: r.name,
+      automatic,
+      steps: automatic
+        ? [
+            { title: "Ambiente Python di AIW", command: "python3 -m venv ~/.aiw/pyenv" },
+            { title: `Installa ${r.name}`, command: `pip install --upgrade ${r.id}` },
+          ]
+        : [],
       prerequisites: automatic ? [{ name: "Python 3.10 o successivo", ok: true }] : [],
-      hint: r.install_hint, homepage: r.homepage ?? null,
-      note: automatic ? "Viene installato in un ambiente Python isolato di AIW (`~/.aiw/pyenv`): non tocca il Python di sistema." : "",
+      hint: r.install_hint,
+      homepage: r.homepage ?? null,
+      note: automatic
+        ? "Viene installato in un ambiente Python isolato di AIW (`~/.aiw/pyenv`): non tocca il Python di sistema."
+        : "",
     };
   }
-  async previewSystemModel(_id: string, _prompt: string) { return "Risposta di esempio del modello di sistema."; }
+  async previewSystemModel(_id: string, _prompt: string) {
+    return "Risposta di esempio del modello di sistema.";
+  }
 
   async installRuntime(id: string): Promise<InstallJob> {
     const r = runtimes.find((x) => x.id === id);
     if (!r) throw new ApiError(404, `runtime ${id} non trovato`);
     if (!r.install_auto) throw new ApiError(422, `${r.name}: installazione manuale. ${r.install_hint ?? ""}`);
-    const job: InstallJob = { runtime_id: id, state: "running", step: 1, steps: 2, log: ["$ python3 -m venv ~/.aiw/pyenv"] };
+    const job: InstallJob = {
+      runtime_id: id,
+      state: "running",
+      step: 1,
+      steps: 2,
+      log: ["$ python3 -m venv ~/.aiw/pyenv"],
+    };
     this.installs.set(id, job);
-    setTimeout(() => { job.step = 2; job.log.push("$ python -m pip install --upgrade " + id, `Collecting ${id}`, "Downloading wheel (214 MB)"); }, 700);
+    setTimeout(() => {
+      job.step = 2;
+      job.log.push("$ python -m pip install --upgrade " + id, `Collecting ${id}`, "Downloading wheel (214 MB)");
+    }, 700);
     setTimeout(() => {
       job.log.push("✓ Installazione completata");
       job.state = "done";
@@ -1166,15 +1806,31 @@ export class MockTransport implements Transport {
   }
   async runtimeLogs(id: string) {
     return id === "llama-server"
-      ? ["main: server is listening on http://127.0.0.1:39281", "srv  load_model: loaded qwen3.5-35b-a3b-q4_k_m (CUDA0: 21.4 GiB)", "slot launch_slot_: id 0 | task 12 | processing task", "slot print_timing: eval time = 1912 ms / 214 tokens (112.0 tokens per second)"]
+      ? [
+          "main: server is listening on http://127.0.0.1:39281",
+          "srv  load_model: loaded qwen3.5-35b-a3b-q4_k_m (CUDA0: 21.4 GiB)",
+          "slot launch_slot_: id 0 | task 12 | processing task",
+          "slot print_timing: eval time = 1912 ms / 214 tokens (112.0 tokens per second)",
+        ]
       : [];
   }
-  async approvals() { return [...[...this.pendingApprovals.values()].map((p) => p.req), ...this.taskStore.waitingApprovals()]; }
+  async approvals() {
+    return [...[...this.pendingApprovals.values()].map((p) => p.req), ...this.taskStore.waitingApprovals()];
+  }
   async respondApproval(id: string, decision: "allow" | "deny") {
     // A background task's confirmation is answered the same way as a run's.
     const asked = this.taskStore.respond(id, decision);
     if (asked) {
-      audit.unshift({ id: nid("a"), ts: now(), run_id: asked.run_id, actor: "user", action: "approval", tool: asked.tool, decision: decision === "allow" ? "approved" : "rejected", detail: JSON.stringify(asked.args) });
+      audit.unshift({
+        id: nid("a"),
+        ts: now(),
+        run_id: asked.run_id,
+        actor: "user",
+        action: "approval",
+        tool: asked.tool,
+        decision: decision === "allow" ? "approved" : "rejected",
+        detail: JSON.stringify(asked.args),
+      });
       this.emitWorkspaceEvent("approvals");
       this.emitWorkspaceEvent("tasks");
       return;
@@ -1182,7 +1838,16 @@ export class MockTransport implements Transport {
     const p = this.pendingApprovals.get(id);
     if (!p) return;
     this.pendingApprovals.delete(id);
-    audit.unshift({ id: nid("a"), ts: now(), run_id: p.req.run_id, actor: "user", action: "approval", tool: p.req.tool, decision: decision === "allow" ? "approved" : "rejected", detail: JSON.stringify(p.req.args) });
+    audit.unshift({
+      id: nid("a"),
+      ts: now(),
+      run_id: p.req.run_id,
+      actor: "user",
+      action: "approval",
+      tool: p.req.tool,
+      decision: decision === "allow" ? "approved" : "rejected",
+      detail: JSON.stringify(p.req.args),
+    });
     this.emitWorkspaceEvent("approvals");
     p.resolve(decision === "allow");
   }
@@ -1191,11 +1856,18 @@ export class MockTransport implements Transport {
   private readonly ask = new AskStore((topic) => this.emitWorkspaceEvent(topic));
   /** `device`: this browser is a paired device, which may not provide secrets (403, as the server answers); `?scope=device` in the address of the demo. */
   secretScope: "full" | "device" = "full";
-  async questions(): Promise<Question[]> { return this.ask.openQuestions(); }
-  async answerQuestion(id: string, reply: QuestionReply) { this.ask.answerQuestion(id, reply); }
-  async secretRequests(): Promise<SecretRequest[]> { return this.ask.openSecrets(); }
+  async questions(): Promise<Question[]> {
+    return this.ask.openQuestions();
+  }
+  async answerQuestion(id: string, reply: QuestionReply) {
+    this.ask.answerQuestion(id, reply);
+  }
+  async secretRequests(): Promise<SecretRequest[]> {
+    return this.ask.openSecrets();
+  }
   async answerSecretRequest(id: string, reply: SecretReply): Promise<{ stored?: boolean }> {
-    if (this.secretScope === "device") throw new ApiError(403, "questo dispositivo non può fornire segreti: serve l'accesso completo");
+    if (this.secretScope === "device")
+      throw new ApiError(403, "questo dispositivo non può fornire segreti: serve l'accesso completo");
     return this.ask.answerSecret(id, reply, (target, value) => this.storeSecret(target, value));
   }
   /** Writes a secret where its target says. The demo only marks the provider as set up: the value is checked and dropped, never kept. */
@@ -1211,27 +1883,54 @@ export class MockTransport implements Transport {
   // The controlled browser (`browser.ts`): the engine's rules. `?scope=device` (a paired device) makes every route a 403, which hides it all.
   private readonly browser = new BrowserDemo(() => this.emitWorkspaceEvent("browser"));
   private browserOwnerOnly(): void {
-    if (this.secretScope === "device") throw new ApiError(403, "questo dispositivo non può usare il browser: serve l'accesso completo");
+    if (this.secretScope === "device")
+      throw new ApiError(403, "questo dispositivo non può usare il browser: serve l'accesso completo");
   }
-  async browserState(): Promise<BrowserState> { this.browserOwnerOnly(); return this.browser.state(); }
-  async browserFrame(): Promise<BrowserFrame> { this.browserOwnerOnly(); return this.browser.frame(); }
+  async browserState(): Promise<BrowserState> {
+    this.browserOwnerOnly();
+    return this.browser.state();
+  }
+  async browserFrame(): Promise<BrowserFrame> {
+    this.browserOwnerOnly();
+    return this.browser.frame();
+  }
   async browserControl(action: BrowserControlAction): Promise<BrowserState> {
     this.browserOwnerOnly();
     return this.browser.control(action, (questionId) => {
       try {
-        this.ask.answerQuestion(questionId, { action: "answer", selected: null, other: null, confirmed: true, values: null });
+        this.ask.answerQuestion(questionId, {
+          action: "answer",
+          selected: null,
+          other: null,
+          confirmed: true,
+          values: null,
+        });
       } catch {
         /* the question was closed already */
       }
     });
   }
-  async browserInput(input: BrowserInput): Promise<void> { this.browserOwnerOnly(); this.browser.input(input); }
-  async browserDialog(reply: BrowserDialogReply): Promise<void> { this.browserOwnerOnly(); this.browser.answerDialog(reply); }
+  async browserInput(input: BrowserInput): Promise<void> {
+    this.browserOwnerOnly();
+    this.browser.input(input);
+  }
+  async browserDialog(reply: BrowserDialogReply): Promise<void> {
+    this.browserOwnerOnly();
+    this.browser.answerDialog(reply);
+  }
   /** The demo of a phone looking at the browser: one request, a yes from the computer's side lasting ten minutes, frames only. */
   private view: { state: "none" | "pending" | "granted"; until: number } = { state: "none", until: 0 };
   private viewStatus(): BrowserViewStatus {
     if (this.view.state === "granted" && Date.now() >= this.view.until) this.view = { state: "none", until: 0 };
-    return { state: this.view.state, seconds_left: this.view.state === "granted" ? Math.max(0, Math.round((this.view.until - Date.now()) / 1000)) : this.view.state === "pending" ? 120 : 0 };
+    return {
+      state: this.view.state,
+      seconds_left:
+        this.view.state === "granted"
+          ? Math.max(0, Math.round((this.view.until - Date.now()) / 1000))
+          : this.view.state === "pending"
+            ? 120
+            : 0,
+    };
   }
   async browserViewRequest(): Promise<BrowserViewStatus> {
     if (this.view.state === "none") {
@@ -1240,15 +1939,21 @@ export class MockTransport implements Transport {
     }
     return this.viewStatus();
   }
-  async browserViewStatus(): Promise<BrowserViewStatus> { return this.viewStatus(); }
+  async browserViewStatus(): Promise<BrowserViewStatus> {
+    return this.viewStatus();
+  }
   async browserViewFrame(): Promise<BrowserFrame> {
-    if (this.viewStatus().state !== "granted") throw new ApiError(403, "il computer non ha ancora dato il permesso di vedere il browser");
+    if (this.viewStatus().state !== "granted")
+      throw new ApiError(403, "il computer non ha ancora dato il permesso di vedere il browser");
     return this.browser.frame();
   }
   async browserViewRequests(): Promise<BrowserViewRequests> {
     this.browserOwnerOnly();
     const s = this.viewStatus().state;
-    return { requests: s === "pending" ? [{ id: "vw_demo", device: "iPhone di Dave", expires_in_s: 120 }] : [], viewers: s === "granted" ? ["iPhone di Dave"] : [] };
+    return {
+      requests: s === "pending" ? [{ id: "vw_demo", device: "iPhone di Dave", expires_in_s: 120 }] : [],
+      viewers: s === "granted" ? ["iPhone di Dave"] : [],
+    };
   }
   async browserViewDecide(id: string, approve: boolean): Promise<void> {
     this.browserOwnerOnly();
@@ -1301,9 +2006,10 @@ export class MockTransport implements Transport {
 
   /** Pushes a synthetic workspace invalidation event to all active subscribers (used in tests and demo flows). */
   emitWorkspaceEvent(topic: WorkspaceTopic) {
-    if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels")) return;
+    if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels"))
+      return;
     const ev: WorkspaceEvent = { topic, ts: Date.now() };
-    this.workspaceListeners.forEach((fn) => fn(ev));
+    for (const fn of this.workspaceListeners) fn(ev);
   }
   async cancelRun(runId: string) {
     this.ask.cancelRun(runId);
@@ -1316,7 +2022,10 @@ export class MockTransport implements Transport {
     const list = this.runLog.get(runId) ?? [];
     list.push(ev);
     this.runLog.set(runId, list);
-    this.runListeners.get(runId)?.forEach((fn) => fn(ev));
+    const listeners = this.runListeners.get(runId);
+    if (listeners) {
+      for (const fn of listeners) fn(ev);
+    }
   }
 
   /** Reasoning asked for each run, newest last (tests read it). */
@@ -1327,14 +2036,23 @@ export class MockTransport implements Transport {
 
   /** The limits of the backend, with its messages (crates/aiw-engine `attachments::prepare`). */
   private storeAttachments(sessionId: string, uploads: AttachmentUpload[]): Attachment[] {
-    if (uploads.length > MAX_ATTACHMENTS) throw new ApiError(400, `Puoi allegare al massimo ${MAX_ATTACHMENTS} file a un messaggio.`);
+    if (uploads.length > MAX_ATTACHMENTS)
+      throw new ApiError(400, `Puoi allegare al massimo ${MAX_ATTACHMENTS} file a un messaggio.`);
     let total = 0;
     const sizes = uploads.map((u) => Math.floor((u.data.replace(/=+$/, "").length * 3) / 4));
     uploads.forEach((u, i) => {
-      if (sizes[i] > MAX_ATTACHMENT_BYTES) throw new ApiError(400, `«${u.name}» è troppo grande: ogni file può pesare al massimo ${MAX_ATTACHMENT_BYTES >> 20} MB.`);
+      if (sizes[i] > MAX_ATTACHMENT_BYTES)
+        throw new ApiError(
+          400,
+          `«${u.name}» è troppo grande: ogni file può pesare al massimo ${MAX_ATTACHMENT_BYTES >> 20} MB.`,
+        );
       total += sizes[i];
     });
-    if (total > MAX_ATTACHMENTS_TOTAL_BYTES) throw new ApiError(400, `Gli allegati pesano troppo: in totale al massimo ${MAX_ATTACHMENTS_TOTAL_BYTES >> 20} MB per messaggio.`);
+    if (total > MAX_ATTACHMENTS_TOTAL_BYTES)
+      throw new ApiError(
+        400,
+        `Gli allegati pesano troppo: in totale al massimo ${MAX_ATTACHMENTS_TOTAL_BYTES >> 20} MB per messaggio.`,
+      );
     return uploads.map((u, i) => {
       const id = nid("att");
       const name = u.name.split(/[\\/]/).pop()?.trim() || "allegato";
@@ -1351,16 +2069,31 @@ export class MockTransport implements Transport {
     return structuredClone(f);
   }
 
-  async startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments: AttachmentUpload[] = []) {
+  async startRun(
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments: AttachmentUpload[] = [],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const stored = this.storeAttachments(sessionId, attachments);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
-    const msgs = sessionMessages[sessionId] ?? (sessionMessages[sessionId] = []);
-    msgs.push({ id: nid("m"), role: "user", content: input, name: kind, ...(stored.length > 0 ? { attachments: stored } : {}), created_at: now() });
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    const msgs = sessionMessages[sessionId];
+    msgs.push({
+      id: nid("m"),
+      role: "user",
+      content: input,
+      name: kind,
+      ...(stored.length > 0 ? { attachments: stored } : {}),
+      created_at: now(),
+    });
     const s = sessions.find((x) => x.id === sessionId);
-    if (s && s.title === "Nuova sessione" && !kind) s.title = (input.trim() || stored[0]?.name || "Sessione").slice(0, 48);
+    if (s && s.title === "Nuova sessione" && !kind)
+      s.title = (input.trim() || stored[0]?.name || "Sessione").slice(0, 48);
     if (kind === "a2ui.action") void this.actionReply(runId, sessionId, input);
     else if (stored.length > 0) void this.attachmentsReply(runId, sessionId, stored);
     else void this.scriptedRun(runId, sessionId, input);
@@ -1374,7 +2107,12 @@ export class MockTransport implements Transport {
     const list = atts.map((a) => `**${a.name}** (${humanSize(a.size)})`).join(", ");
     const m = nid("m");
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m, role: "assistant" });
-    await this.streamText(runId, m, `Ho ricevuto ${atts.length === 1 ? "l'allegato" : `${atts.length} allegati`}: ${list}. In modalità demo non li leggo davvero: con un modello collegato li potrei guardare e riassumere.`, "text");
+    await this.streamText(
+      runId,
+      m,
+      `Ho ricevuto ${atts.length === 1 ? "l'allegato" : `${atts.length} allegati`}: ${list}. In modalità demo non li leggo davvero: con un modello collegato li potrei guardare e riassumere.`,
+      "text",
+    );
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m });
     this.emit(runId, { type: "RUN_FINISHED", threadId, runId });
   }
@@ -1385,16 +2123,25 @@ export class MockTransport implements Transport {
     let ctx: Record<string, unknown> = {};
     let name = "";
     try {
-      const v = JSON.parse(input.replace(/^\[Azione A2UI\]\s*/, "")) as { action: { name: string; context: Record<string, unknown> } };
+      const v = JSON.parse(input.replace(/^\[Azione A2UI\]\s*/, "")) as {
+        action: { name: string; context: Record<string, unknown> };
+      };
       ctx = v.action.context ?? {};
       name = v.action.name;
-    } catch { /* demo */ }
+    } catch {
+      /* demo */
+    }
     const m = nid("m");
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m, role: "assistant" });
     const sala = Array.isArray(ctx.sala) ? String(ctx.sala[0] ?? "") : String(ctx.sala ?? "");
-    await this.streamText(runId, m, name === "prenota"
-      ? `Fatto: sala **${sala.charAt(0).toUpperCase() + sala.slice(1)}** prenotata per ${String(ctx.quando ?? "").replace("T", " alle ")}, ${String(ctx.persone ?? "")} persone${ctx.proiettore ? ", con proiettore" : ""}. Ho aggiunto l'evento al calendario locale.`
-      : "Va bene, non prenoto nulla.", "text");
+    await this.streamText(
+      runId,
+      m,
+      name === "prenota"
+        ? `Fatto: sala **${sala.charAt(0).toUpperCase() + sala.slice(1)}** prenotata per ${String(ctx.quando ?? "").replace("T", " alle ")}, ${String(ctx.persone ?? "")} persone${ctx.proiettore ? ", con proiettore" : ""}. Ho aggiunto l'evento al calendario locale.`
+        : "Va bene, non prenoto nulla.",
+      "text",
+    );
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m });
     this.emit(runId, { type: "RUN_FINISHED", threadId, runId });
   }
@@ -1403,21 +2150,46 @@ export class MockTransport implements Transport {
     const words = text.split(/(\s+)/);
     for (let i = 0; i < words.length; i += 3) {
       const delta = words.slice(i, i + 3).join("");
-      this.emit(runId, kind === "text" ? { type: "TEXT_MESSAGE_CONTENT", messageId, delta } : { type: "REASONING_MESSAGE_CONTENT", messageId, delta });
+      this.emit(
+        runId,
+        kind === "text"
+          ? { type: "TEXT_MESSAGE_CONTENT", messageId, delta }
+          : { type: "REASONING_MESSAGE_CONTENT", messageId, delta },
+      );
       await sleep(kind === "text" ? 28 : 18);
     }
   }
 
   /** `image`: a screenshot the tool produced, sent as the `aiw.image` custom event (base64 data, no `data:` prefix). */
-  private async toolCall(runId: string, name: string, args: unknown, result: string, approval?: { reason: string; risk: ApprovalRequest["risk"] }, image?: { mime: string; data: string }, callId?: string) {
+  private async toolCall(
+    runId: string,
+    name: string,
+    args: unknown,
+    result: string,
+    approval?: { reason: string; risk: ApprovalRequest["risk"] },
+    image?: { mime: string; data: string },
+    callId?: string,
+  ) {
     const toolCallId = callId ?? nid("call");
     this.emit(runId, { type: "TOOL_CALL_START", toolCallId, toolCallName: name });
     this.emit(runId, { type: "TOOL_CALL_ARGS", toolCallId, delta: JSON.stringify(args) });
     this.emit(runId, { type: "TOOL_CALL_END", toolCallId });
-    if (image) this.emit(runId, { type: "CUSTOM", name: "aiw.image", value: { toolCallId, mime: image.mime, data: image.data } });
+    if (image)
+      this.emit(runId, {
+        type: "CUSTOM",
+        name: "aiw.image",
+        value: { toolCallId, mime: image.mime, data: image.data },
+      });
     if (approval) {
       const id = nid("apr");
-      const req: ApprovalRequest = { id, run_id: runId, tool: name, args, reason: approval.reason, risk: approval.risk };
+      const req: ApprovalRequest = {
+        id,
+        run_id: runId,
+        tool: name,
+        args,
+        reason: approval.reason,
+        risk: approval.risk,
+      };
       const allowed = await new Promise<boolean>((resolve) => {
         this.pendingApprovals.set(id, { req, resolve });
         this.emitWorkspaceEvent("approvals");
@@ -1432,7 +2204,16 @@ export class MockTransport implements Transport {
       await sleep(350);
     }
     this.emit(runId, { type: "TOOL_CALL_RESULT", messageId: nid("m"), toolCallId, content: result });
-    audit.unshift({ id: nid("a"), ts: now(), run_id: runId, actor: "agent", action: "tool", tool: name, decision: approval ? "approved" : "allow", detail: JSON.stringify(args).slice(0, 120) });
+    audit.unshift({
+      id: nid("a"),
+      ts: now(),
+      run_id: runId,
+      actor: "agent",
+      action: "tool",
+      tool: name,
+      decision: approval ? "approved" : "allow",
+      detail: JSON.stringify(args).slice(0, 120),
+    });
     return true;
   }
 
@@ -1441,7 +2222,20 @@ export class MockTransport implements Transport {
     await sleep(150);
     const threadId = sessionId;
     this.emit(runId, { type: "RUN_STARTED", threadId, runId });
-    this.emit(runId, { type: "STATE_SNAPSHOT", snapshot: { runtime: "llama-server", model: "gemma-4-e4b-q4_k_m", usage: { prompt_tokens: 2210, completion_tokens: 160, tokens_per_s: 131, context_used: 2370, context_max: 16384 } } });
+    this.emit(runId, {
+      type: "STATE_SNAPSHOT",
+      snapshot: {
+        runtime: "llama-server",
+        model: "gemma-4-e4b-q4_k_m",
+        usage: {
+          prompt_tokens: 2210,
+          completion_tokens: 160,
+          tokens_per_s: 131,
+          context_used: 2370,
+          context_max: 16384,
+        },
+      },
+    });
 
     const m1 = nid("m");
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m1, role: "assistant" });
@@ -1451,12 +2245,30 @@ export class MockTransport implements Transport {
     // The browser runs from the first page on: the chat shows its «Browser» button, and the live view has something to show.
     await this.agentBrowser(async () => {
       this.browser.open("quotes");
-      await this.toolCall(runId, "browser_navigate", { url: "https://fornitori.example.com/preventivi" }, "Pagina aperta: «Preventivi fornitori» (200 OK, 3 tabelle).");
+      await this.toolCall(
+        runId,
+        "browser_navigate",
+        { url: "https://fornitori.example.com/preventivi" },
+        "Pagina aperta: «Preventivi fornitori» (200 OK, 3 tabelle).",
+      );
     });
-    await this.agentBrowser(() => this.toolCall(runId, "browser_screenshot", {}, "Screenshot della pagina acquisito (256×160, PNG).", undefined, { mime: "image/png", data: DEMO_SCREENSHOT_PNG }));
-    await this.agentBrowser(() => this.toolCall(runId, "browser_snapshot", {}, "table «Preventivi»\n  row: Rossi Srl · 12.400 € · 45 gg\n  row: Nordtech · 14.950 € · 20 gg\n  row: Alfa Impianti · 13.700 € · 30 gg"));
+    await this.agentBrowser(() =>
+      this.toolCall(runId, "browser_screenshot", {}, "Screenshot della pagina acquisito (256×160, PNG).", undefined, {
+        mime: "image/png",
+        data: DEMO_SCREENSHOT_PNG,
+      }),
+    );
+    await this.agentBrowser(() =>
+      this.toolCall(
+        runId,
+        "browser_snapshot",
+        {},
+        "table «Preventivi»\n  row: Rossi Srl · 12.400 € · 45 gg\n  row: Nordtech · 14.950 € · 20 gg\n  row: Alfa Impianti · 13.700 € · 30 gg",
+      ),
+    );
 
-    const final = "La pagina elenca tre preventivi: **Rossi Srl** è il più economico (12.400 €, 45 gg), **Nordtech** il più rapido (20 gg, 14.950 €). Lo screenshot qui sopra mostra la tabella com'è nel browser.";
+    const final =
+      "La pagina elenca tre preventivi: **Rossi Srl** è il più economico (12.400 €, 45 gg), **Nordtech** il più rapido (20 gg, 14.950 €). Lo screenshot qui sopra mostra la tabella com'è nel browser.";
     const m2 = nid("m");
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m2, role: "assistant" });
     await this.streamText(runId, m2, final, "text");
@@ -1474,9 +2286,21 @@ export class MockTransport implements Transport {
     let reply = turn.reply;
     for (const step of turn.steps) {
       if (step.tool === "memory_save") {
-        const { memory, created } = this.invalid(() => mem.build({ text: step.args.text, kind: step.args.kind, pinned: step.args.pinned, due_at: step.args.due_at }, nid("mem")));
+        const { memory, created } = this.invalid(() =>
+          mem.build(
+            { text: step.args.text, kind: step.args.kind, pinned: step.args.pinned, due_at: step.args.due_at },
+            nid("mem"),
+          ),
+        );
         if (created) mem.memories.unshift({ ...memory, session_id: sessionId });
-        await this.toolCall(runId, step.tool, step.args, created ? `Ricordato (id ${memory.id}): «${memory.text}».` : `Lo sapevo già (id ${memory.id}): «${memory.text}».`);
+        await this.toolCall(
+          runId,
+          step.tool,
+          step.args,
+          created
+            ? `Ricordato (id ${memory.id}): «${memory.text}».`
+            : `Lo sapevo già (id ${memory.id}): «${memory.text}».`,
+        );
         if (!created) reply = `Lo sapevo già: «${memory.text}».`;
       } else if (step.tool === "memory_update") {
         const m = this.memory(step.args.id);
@@ -1502,22 +2326,31 @@ export class MockTransport implements Transport {
   private async assistantRun(runId: string, sessionId: string, script: AssistantScript) {
     await sleep(150);
     this.assistantRuns.set(sessionId, runId);
-    await runAssistantScript({
-      runId, threadId: sessionId, ask: this.ask, nid, now,
-      emit: (e) => this.emit(runId, e),
-      say: async (text) => {
-        const m = nid("m");
-        this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m, role: "assistant" });
-        await this.streamText(runId, m, text, "text");
-        this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m });
+    await runAssistantScript(
+      {
+        runId,
+        threadId: sessionId,
+        ask: this.ask,
+        nid,
+        now,
+        emit: (e) => this.emit(runId, e),
+        say: async (text) => {
+          const m = nid("m");
+          this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m, role: "assistant" });
+          await this.streamText(runId, m, text, "text");
+          this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m });
+        },
+        tool: (name, args, result, id, approval) => this.toolCall(runId, name, args, result, approval, undefined, id),
+        browser: this.browser,
+        browserAct: (fn) => this.agentBrowser(fn),
+        finish: (stored, final) => {
+          if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+          sessionMessages[sessionId].push(...stored);
+          this.finish(sessionId, final);
+        },
       },
-      tool: (name, args, result, id, approval) => this.toolCall(runId, name, args, result, approval, undefined, id),
-      browser: this.browser, browserAct: (fn) => this.agentBrowser(fn),
-      finish: (stored, final) => {
-        (sessionMessages[sessionId] ??= []).push(...stored);
-        this.finish(sessionId, final);
-      },
-    }, script).finally(() => {
+      script,
+    ).finally(() => {
       if (this.assistantRuns.get(sessionId) === runId) this.assistantRuns.delete(sessionId);
     });
   }
@@ -1526,7 +2359,8 @@ export class MockTransport implements Transport {
     const script = assistantScript(input);
     if (script) return this.assistantRun(runId, sessionId, script);
     if (sessions.find((x) => x.id === sessionId)?.agent_id === "browser") return this.browserRun(runId, sessionId);
-    if (sessions.find((x) => x.id === sessionId)?.agent_id === "teacher") return this.teacherRun(runId, sessionId, input);
+    if (sessions.find((x) => x.id === sessionId)?.agent_id === "teacher")
+      return this.teacherRun(runId, sessionId, input);
     await sleep(150);
     const threadId = sessionId;
     this.emit(runId, { type: "RUN_STARTED", threadId, runId });
@@ -1536,19 +2370,45 @@ export class MockTransport implements Transport {
       { content: "Creare le cartelle per anno e spostare i file", status: "pending" },
       { content: "Scrivere l'indice INDEX.md", status: "pending" },
     ];
-    const state = () => ({ todos: structuredClone(todos), runtime: "llama-server", model: "qwen3.5-35b-a3b-q4_k_m", usage: { prompt_tokens: 1840 + Math.round(Math.random() * 400), completion_tokens: 220, tokens_per_s: 108 + Math.round(Math.random() * 10), context_used: 6100, context_max: 32768 } });
+    const state = () => ({
+      todos: structuredClone(todos),
+      runtime: "llama-server",
+      model: "qwen3.5-35b-a3b-q4_k_m",
+      usage: {
+        prompt_tokens: 1840 + Math.round(Math.random() * 400),
+        completion_tokens: 220,
+        tokens_per_s: 108 + Math.round(Math.random() * 10),
+        context_used: 6100,
+        context_max: 32768,
+      },
+    });
     this.emit(runId, { type: "STATE_SNAPSHOT", snapshot: state() });
     // An agent with model roles: who does what, announced like the engine does (`aiw.roles`, `aiw.model`).
     const withRoles = !!agents.find((a) => a.id === sessions.find((x) => x.id === sessionId)?.agent_id)?.roles;
     const label = (role: string, model: string) => ({ role, model, runtime: "llama-server" });
     if (withRoles) {
-      this.emit(runId, { type: "CUSTOM", name: "aiw.roles", value: { mode: "auto", plan: label("plan", "qwen3.5-35b-a3b-q4_k_m"), act: label("act", "llama-3.2-3b-instruct-q4_k_m"), single: false, notes: [] } });
+      this.emit(runId, {
+        type: "CUSTOM",
+        name: "aiw.roles",
+        value: {
+          mode: "auto",
+          plan: label("plan", "qwen3.5-35b-a3b-q4_k_m"),
+          act: label("act", "llama-3.2-3b-instruct-q4_k_m"),
+          single: false,
+          notes: [],
+        },
+      });
       this.emit(runId, { type: "CUSTOM", name: "aiw.model", value: label("plan", "qwen3.5-35b-a3b-q4_k_m") });
     }
 
     const r1 = nid("r");
     this.emit(runId, { type: "REASONING_START", messageId: r1 });
-    await this.streamText(runId, r1, `L'utente chiede: "${input.slice(0, 80)}". Prima elenco i PDF, poi li raggruppo per anno dalla data nel nome o di modifica, chiedo conferma per lo spostamento e infine scrivo l'indice.`, "reasoning");
+    await this.streamText(
+      runId,
+      r1,
+      `L'utente chiede: "${input.slice(0, 80)}". Prima elenco i PDF, poi li raggruppo per anno dalla data nel nome o di modifica, chiedo conferma per lo spostamento e infine scrivo l'indice.`,
+      "reasoning",
+    );
     this.emit(runId, { type: "REASONING_END", messageId: r1 });
 
     const m1 = nid("m");
@@ -1556,25 +2416,47 @@ export class MockTransport implements Transport {
     await this.streamText(runId, m1, "Inizio guardando cosa c'è nella cartella Downloads.", "text");
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m1 });
 
-    await this.toolCall(runId, "list_dir", { path: "~/Downloads", pattern: "*.pdf" },
-      "fattura-2024-11-acme.pdf  212 KB  2024-11-03\nfattura-2025-02-acme.pdf  198 KB  2025-02-07\nestratto-conto-2025-06.pdf  1.1 MB  2025-07-01\ncontratto-affitto-2024.pdf  640 KB  2024-01-15\nmanuale-router.pdf  4.2 MB  2025-09-22\nbiglietto-treno-2026-03.pdf  88 KB  2026-03-14\nprogetto-casa-2026.pdf  12.8 MB  2026-05-30");
+    await this.toolCall(
+      runId,
+      "list_dir",
+      { path: "~/Downloads", pattern: "*.pdf" },
+      "fattura-2024-11-acme.pdf  212 KB  2024-11-03\nfattura-2025-02-acme.pdf  198 KB  2025-02-07\nestratto-conto-2025-06.pdf  1.1 MB  2025-07-01\ncontratto-affitto-2024.pdf  640 KB  2024-01-15\nmanuale-router.pdf  4.2 MB  2025-09-22\nbiglietto-treno-2026-03.pdf  88 KB  2026-03-14\nprogetto-casa-2026.pdf  12.8 MB  2026-05-30",
+    );
     todos[0].status = "completed";
     todos[1].status = "in_progress";
     this.emit(runId, { type: "STATE_SNAPSHOT", snapshot: state() });
 
-    if (withRoles) this.emit(runId, { type: "CUSTOM", name: "aiw.model", value: label("act", "llama-3.2-3b-instruct-q4_k_m") });
+    if (withRoles)
+      this.emit(runId, { type: "CUSTOM", name: "aiw.model", value: label("act", "llama-3.2-3b-instruct-q4_k_m") });
     const m2 = nid("m");
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m2, role: "assistant" });
-    await this.streamText(runId, m2, "Ho trovato 7 PDF tra il 2024 e il 2026. Creo le cartelle `2024`, `2025` e `2026` e ci sposto i file. Per questo comando serve la tua conferma.", "text");
+    await this.streamText(
+      runId,
+      m2,
+      "Ho trovato 7 PDF tra il 2024 e il 2026. Creo le cartelle `2024`, `2025` e `2026` e ci sposto i file. Per questo comando serve la tua conferma.",
+      "text",
+    );
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m2 });
 
-    const ok = await this.toolCall(runId, "shell", { command: "mkdir 2024 2025 2026 && move *2024*.pdf 2024 && move *2025*.pdf 2025 && move *2026*.pdf 2026", cwd: "~/Downloads" },
+    const ok = await this.toolCall(
+      runId,
+      "shell",
+      {
+        command: "mkdir 2024 2025 2026 && move *2024*.pdf 2024 && move *2025*.pdf 2025 && move *2026*.pdf 2026",
+        cwd: "~/Downloads",
+      },
       "Cartelle create: 3 · File spostati: 6 · Ignorato: manuale-router.pdf (anno non presente nel nome)",
-      { reason: "Il comando sposta file nella cartella Downloads.", risk: "medium" });
+      { reason: "Il comando sposta file nella cartella Downloads.", risk: "medium" },
+    );
     if (!ok) {
       const m = nid("m");
       this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m, role: "assistant" });
-      await this.streamText(runId, m, "Ok, non sposto nulla. Posso solo preparare l'indice senza modificare la cartella, se vuoi.", "text");
+      await this.streamText(
+        runId,
+        m,
+        "Ok, non sposto nulla. Posso solo preparare l'indice senza modificare la cartella, se vuoi.",
+        "text",
+      );
       this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m });
       this.emit(runId, { type: "RUN_FINISHED", threadId, runId });
       this.finish(sessionId, "Ok, non sposto nulla.");
@@ -1589,24 +2471,54 @@ export class MockTransport implements Transport {
     const subRun = nid("run");
     this.emit(subRun, { type: "RUN_STARTED", threadId, runId: subRun });
     this.emit(subRun, { type: "TOOL_CALL_START", toolCallId: `${subRun}_t`, toolCallName: "read_file" });
-    this.emit(subRun, { type: "TOOL_CALL_ARGS", toolCallId: `${subRun}_t`, delta: JSON.stringify({ path: "~/Downloads/manuale-router.pdf" }) });
+    this.emit(subRun, {
+      type: "TOOL_CALL_ARGS",
+      toolCallId: `${subRun}_t`,
+      delta: JSON.stringify({ path: "~/Downloads/manuale-router.pdf" }),
+    });
     this.emit(subRun, { type: "TOOL_CALL_END", toolCallId: `${subRun}_t` });
-    this.emit(subRun, { type: "TOOL_CALL_RESULT", messageId: nid("m"), toolCallId: `${subRun}_t`, content: "PDF 1.7 · CreationDate: 2025-09-22" });
+    this.emit(subRun, {
+      type: "TOOL_CALL_RESULT",
+      messageId: nid("m"),
+      toolCallId: `${subRun}_t`,
+      content: "PDF 1.7 · CreationDate: 2025-09-22",
+    });
     this.emit(subRun, { type: "TEXT_MESSAGE_START", messageId: `${subRun}_m`, role: "assistant" });
-    this.emit(subRun, { type: "TEXT_MESSAGE_CONTENT", messageId: `${subRun}_m`, delta: "manuale-router.pdf: data documento 2025-09-22 → 2025" });
+    this.emit(subRun, {
+      type: "TEXT_MESSAGE_CONTENT",
+      messageId: `${subRun}_m`,
+      delta: "manuale-router.pdf: data documento 2025-09-22 → 2025",
+    });
     this.emit(subRun, { type: "TEXT_MESSAGE_END", messageId: `${subRun}_m` });
     this.emit(subRun, { type: "RUN_FINISHED", threadId, runId: subRun });
-    this.emit(runId, { type: "SUBAGENT_STARTED", subagentId: sub, name: "Lettore di metadati (Veloce)", runId: subRun });
+    this.emit(runId, {
+      type: "SUBAGENT_STARTED",
+      subagentId: sub,
+      name: "Lettore di metadati (Veloce)",
+      runId: subRun,
+    });
     await sleep(700);
-    this.emit(runId, { type: "SUBAGENT_FINISHED", subagentId: sub, result: "manuale-router.pdf: data documento 2025-09-22 → 2025" });
+    this.emit(runId, {
+      type: "SUBAGENT_FINISHED",
+      subagentId: sub,
+      result: "manuale-router.pdf: data documento 2025-09-22 → 2025",
+    });
 
-    await this.toolCall(runId, "write_file", { path: "~/Downloads/INDEX.md", content: "# Indice PDF\n\n## 2024\n- fattura-2024-11-acme.pdf\n- contratto-affitto-2024.pdf\n…" },
-      "Scritto INDEX.md (24 righe)");
+    await this.toolCall(
+      runId,
+      "write_file",
+      {
+        path: "~/Downloads/INDEX.md",
+        content: "# Indice PDF\n\n## 2024\n- fattura-2024-11-acme.pdf\n- contratto-affitto-2024.pdf\n…",
+      },
+      "Scritto INDEX.md (24 righe)",
+    );
     todos[2].status = "completed";
     this.emit(runId, { type: "STATE_SNAPSHOT", snapshot: state() });
 
     const m3 = nid("m");
-    const final = "Fatto. I PDF sono ordinati per anno e l'indice è in `Downloads/INDEX.md`.\n\n| Anno | File |\n|---|---|\n| 2024 | 2 |\n| 2025 | 3 (incluso il manuale, datato dai metadati) |\n| 2026 | 2 |\n\nPosso trasformarlo in un workflow che lo rifà ogni lunedì?";
+    const final =
+      "Fatto. I PDF sono ordinati per anno e l'indice è in `Downloads/INDEX.md`.\n\n| Anno | File |\n|---|---|\n| 2024 | 2 |\n| 2025 | 3 (incluso il manuale, datato dai metadati) |\n| 2026 | 2 |\n\nPosso trasformarlo in un workflow che lo rifà ogni lunedì?";
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m3, role: "assistant" });
     await this.streamText(runId, m3, final, "text");
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m3 });
@@ -1615,7 +2527,8 @@ export class MockTransport implements Transport {
   }
 
   private finish(sessionId: string, final: string) {
-    (sessionMessages[sessionId] ??= []).push({ id: nid("m"), role: "assistant", content: final, created_at: now() });
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    sessionMessages[sessionId].push({ id: nid("m"), role: "assistant", content: final, created_at: now() });
     const s = sessions.find((x) => x.id === sessionId);
     if (s) {
       s.updated_at = now();
@@ -1623,19 +2536,28 @@ export class MockTransport implements Transport {
     }
   }
 
-  async workflows() { return structuredClone(workflows); }
+  async workflows() {
+    return structuredClone(workflows);
+  }
   async saveWorkflow(w: WorkflowDef) {
     const i = workflows.findIndex((x) => x.id === w.id);
-    if (i >= 0) workflows[i] = w; else workflows.push(w);
+    if (i >= 0) workflows[i] = w;
+    else workflows.push(w);
     return w;
   }
   async deleteWorkflow(id: string) {
     const i = workflows.findIndex((w) => w.id === id);
     if (i >= 0) workflows.splice(i, 1);
   }
-  async workflowRuns() { return structuredClone(workflowRuns); }
+  async workflowRuns() {
+    return structuredClone(workflowRuns);
+  }
   async resumeWorkflowRun(id: string) {
-    if (proactiveState.killed) throw new ApiError(409, "Fermato dal pulsante di emergenza: riparte solo quando scegli di nuovo il livello nelle impostazioni.");
+    if (proactiveState.killed)
+      throw new ApiError(
+        409,
+        "Fermato dal pulsante di emergenza: riparte solo quando scegli di nuovo il livello nelle impostazioni.",
+      );
     const run = workflowRuns.find((r) => r.id === id);
     if (!run) throw new ApiError(404, `esecuzione workflow ${id} non trovata`);
     if (run.status !== "paused") throw new ApiError(409, `l'esecuzione ${id} non è in pausa`);
@@ -1678,10 +2600,19 @@ export class MockTransport implements Transport {
   }
   async runWorkflow(id: string, _inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }) {
     if (proactiveState.killed && !opts?.confirm_kill_switch) {
-      throw new ApiError(409, "Fermato dal pulsante di emergenza: riattiva l'automazione nelle impostazioni o conferma esplicitamente l'avvio.");
+      throw new ApiError(
+        409,
+        "Fermato dal pulsante di emergenza: riattiva l'automazione nelle impostazioni o conferma esplicitamente l'avvio.",
+      );
     }
     const w = workflows.find((x) => x.id === id)!;
-    const run: WorkflowRun = { id: nid("wfr"), workflow_id: id, status: "running", started_at: now(), steps: w.steps.map((s) => ({ id: s.id, status: "pending" })) };
+    const run: WorkflowRun = {
+      id: nid("wfr"),
+      workflow_id: id,
+      status: "running",
+      started_at: now(),
+      steps: w.steps.map((s) => ({ id: s.id, status: "pending" })),
+    };
     workflowRuns.unshift(run);
     void (async () => {
       for (const st of run.steps) {
@@ -1696,19 +2627,29 @@ export class MockTransport implements Transport {
     return structuredClone(run);
   }
 
-  async evalSuites() { return structuredClone(evalSuites); }
+  async evalSuites() {
+    return structuredClone(evalSuites);
+  }
   async saveEvalSuite(s: EvalSuite) {
     const problem = suiteProblem(s);
     if (problem) throw new ApiError(400, problem);
     for (const a of [s.agent, ...s.tasks.map((t) => t.agent)]) {
       if (a && !agents.some((x) => x.id === a)) throw new ApiError(400, `l'agente \`${a}\` della suite non esiste`);
     }
-    for (const p of [s.profile, ...s.tasks.flatMap((t) => [t.profile, ...t.graders.map((g) => (g.kind === "judge" ? (g.profile as string | undefined) : undefined))])]) {
-      if (p && !profiles.some((x) => x.id === p)) throw new ApiError(400, `il profilo di inferenza \`${p}\` non esiste`);
+    for (const p of [
+      s.profile,
+      ...s.tasks.flatMap((t) => [
+        t.profile,
+        ...t.graders.map((g) => (g.kind === "judge" ? (g.profile as string | undefined) : undefined)),
+      ]),
+    ]) {
+      if (p && !profiles.some((x) => x.id === p))
+        throw new ApiError(400, `il profilo di inferenza \`${p}\` non esiste`);
     }
     const i = evalSuites.findIndex((x) => x.id === s.id);
     const saved = structuredClone(s);
-    if (i >= 0) evalSuites[i] = saved; else evalSuites.push(saved);
+    if (i >= 0) evalSuites[i] = saved;
+    else evalSuites.push(saved);
     return structuredClone(saved);
   }
   async deleteEvalSuite(id: string) {
@@ -1719,13 +2660,24 @@ export class MockTransport implements Transport {
   async startEval(suiteId: string, req: EvalRunRequest = {}) {
     const suite = evalSuites.find((x) => x.id === suiteId);
     if (!suite) throw new ApiError(404, `suite di valutazione ${suiteId} non trovata`);
-    if (req.agent && !agents.some((a) => a.id === req.agent)) throw new ApiError(404, `agente ${req.agent} non trovato`);
-    if (req.profile && !profiles.some((p) => p.id === req.profile)) throw new ApiError(404, `profilo ${req.profile} non trovato`);
+    if (req.agent && !agents.some((a) => a.id === req.agent))
+      throw new ApiError(404, `agente ${req.agent} non trovato`);
+    if (req.profile && !profiles.some((p) => p.id === req.profile))
+      throw new ApiError(404, `profilo ${req.profile} non trovato`);
     const repeat = req.repeat ?? 1;
-    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 50) throw new ApiError(400, "repeat deve essere tra 1 e 50");
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 50)
+      throw new ApiError(400, "repeat deve essere tra 1 e 50");
     const report: EvalReport = {
-      id: nid("evr"), suite_id: suite.id, suite_name: suite.name, status: "running", started_at: now(), repeat, tasks: [],
-      summary: { passed: 0, total: 0, score: 0, pass_rate: 0 }, ...(req.agent ? { agent: req.agent } : {}), ...(req.profile ? { profile: req.profile } : {}),
+      id: nid("evr"),
+      suite_id: suite.id,
+      suite_name: suite.name,
+      status: "running",
+      started_at: now(),
+      repeat,
+      tasks: [],
+      summary: { passed: 0, total: 0, score: 0, pass_rate: 0 },
+      ...(req.agent ? { agent: req.agent } : {}),
+      ...(req.profile ? { profile: req.profile } : {}),
     };
     evalReports.unshift(report);
     void (async () => {
@@ -1735,8 +2687,20 @@ export class MockTransport implements Transport {
           await sleep(700);
           const passed = n++ % 3 !== 2;
           report.tasks.push({
-            task_id: t.id, attempt, passed, score: passed ? 1 : 0.5, duration_ms: 8000 + n * 900, tokens: 1500 + n * 120, turns: 3, run_id: nid("run"),
-            graders: t.graders.map((g) => ({ kind: g.kind, passed, score: passed ? 1 : 0, detail: passed ? "come atteso (demo)" : "risultato diverso da quello atteso (demo)" })),
+            task_id: t.id,
+            attempt,
+            passed,
+            score: passed ? 1 : 0.5,
+            duration_ms: 8000 + n * 900,
+            tokens: 1500 + n * 120,
+            turns: 3,
+            run_id: nid("run"),
+            graders: t.graders.map((g) => ({
+              kind: g.kind,
+              passed,
+              score: passed ? 1 : 0,
+              detail: passed ? "come atteso (demo)" : "risultato diverso da quello atteso (demo)",
+            })),
           });
           refreshSummary(report);
         }
@@ -1746,7 +2710,9 @@ export class MockTransport implements Transport {
     })();
     return structuredClone(report);
   }
-  async evalReports() { return structuredClone(evalReports); }
+  async evalReports() {
+    return structuredClone(evalReports);
+  }
   async evalReport(id: string) {
     const r = evalReports.find((x) => x.id === id);
     if (!r) throw new ApiError(404, `report di valutazione ${id} non trovato`);
@@ -1756,44 +2722,88 @@ export class MockTransport implements Transport {
     return compareReports(await this.evalReport(a), await this.evalReport(b));
   }
 
-  async trainDoctor() { return training.doctor(); }
+  async trainDoctor() {
+    return training.doctor();
+  }
   async installTrainer(id: string): Promise<InstallJob> {
     const t = training.trainers.find((x) => x.id === id);
     if (!t) throw new ApiError(404, `trainer ${id} non trovato`);
     if (t.state === "unsupported") throw new ApiError(422, `${t.name} non si può usare qui: ${t.reason ?? ""}`);
-    const job: InstallJob = { runtime_id: id, state: "running", step: 1, steps: 2, log: ["$ python3 -m venv ~/.aiw/pyenv"] };
+    const job: InstallJob = {
+      runtime_id: id,
+      state: "running",
+      step: 1,
+      steps: 2,
+      log: ["$ python3 -m venv ~/.aiw/pyenv"],
+    };
     this.installs.set(`trainer:${id}`, job);
-    setTimeout(() => { job.step = 2; job.log.push(`$ python -m pip install ${id}`, "Downloading wheel (312 MB)"); }, 700);
-    setTimeout(() => { job.log.push("✓ Installazione completata"); job.state = "done"; t.state = "ready"; }, 1800);
+    setTimeout(() => {
+      job.step = 2;
+      job.log.push(`$ python -m pip install ${id}`, "Downloading wheel (312 MB)");
+    }, 700);
+    setTimeout(() => {
+      job.log.push("✓ Installazione completata");
+      job.state = "done";
+      t.state = "ready";
+    }, 1800);
     return structuredClone(job);
   }
   async trainerInstall(id: string): Promise<InstallJob | null> {
     const j = this.installs.get(`trainer:${id}`);
     return j ? structuredClone(j) : null;
   }
-  async datasets() { return structuredClone(training.datasets); }
-  async importSftDataset(name: string, _jsonl: string) { return this.buildDataset({ name, method: "sft", sources: ["feedback"] }); }
-  async buildDataset(spec: DatasetSpec) { return training.buildDataset(spec); }
-  async deleteDataset(id: string) { training.deleteDataset(id); }
-  async trainJobs() { return structuredClone(training.jobs); }
-  async startTrainJob(req: TrainJobRequest) { return training.startJob(req); }
-  async cancelTrainJob(id: string) { return training.cancelJob(id); }
-  async trainJobLog(id: string, lines = 200) { return training.jobLog(id, lines); }
-  async adapters() { return structuredClone(training.adapters); }
-  async deleteAdapter(id: string) { training.deleteAdapter(id); }
+  async datasets() {
+    return structuredClone(training.datasets);
+  }
+  async importSftDataset(name: string, _jsonl: string) {
+    return this.buildDataset({ name, method: "sft", sources: ["feedback"] });
+  }
+  async buildDataset(spec: DatasetSpec) {
+    return training.buildDataset(spec);
+  }
+  async deleteDataset(id: string) {
+    training.deleteDataset(id);
+  }
+  async trainJobs() {
+    return structuredClone(training.jobs);
+  }
+  async startTrainJob(req: TrainJobRequest) {
+    return training.startJob(req);
+  }
+  async cancelTrainJob(id: string) {
+    return training.cancelJob(id);
+  }
+  async trainJobLog(id: string, lines = 200) {
+    return training.jobLog(id, lines);
+  }
+  async adapters() {
+    return structuredClone(training.adapters);
+  }
+  async deleteAdapter(id: string) {
+    training.deleteAdapter(id);
+  }
   async startPromptOptimization(suiteId: string, req: OptimizeRequest) {
     const suite = evalSuites.find((x) => x.id === suiteId);
     if (!suite) throw new ApiError(404, `suite di valutazione ${suiteId} non trovata`);
     const agent = agents.find((a) => a.id === req.agent);
     if (!agent) throw new ApiError(404, `agente ${req.agent} non trovato`);
-    if (req.profile && !profiles.some((p) => p.id === req.profile)) throw new ApiError(404, `profilo ${req.profile} non trovato`);
+    if (req.profile && !profiles.some((p) => p.id === req.profile))
+      throw new ApiError(404, `profilo ${req.profile} non trovato`);
     const n = req.variants ?? 3;
     if (!Number.isInteger(n) || n < 1 || n > 5) throw new ApiError(400, "variants deve essere tra 1 e 5");
     const repeat = req.repeat ?? 1;
-    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 50) throw new ApiError(400, "repeat deve essere tra 1 e 50");
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 50)
+      throw new ApiError(400, "repeat deve essere tra 1 e 50");
     const o: PromptOptimization = {
-      id: nid("opt"), suite_id: suite.id, agent_id: agent.id, status: "running", started_at: now(), base_prompt: agent.system_prompt,
-      baseline_score: 0, baseline_pass_rate: 0, variants: [],
+      id: nid("opt"),
+      suite_id: suite.id,
+      agent_id: agent.id,
+      status: "running",
+      started_at: now(),
+      base_prompt: agent.system_prompt,
+      baseline_score: 0,
+      baseline_pass_rate: 0,
+      variants: [],
     };
     optimizations.unshift(o);
     void (async () => {
@@ -1813,7 +2823,9 @@ export class MockTransport implements Transport {
     })();
     return structuredClone(o);
   }
-  async promptOptimizations() { return structuredClone(optimizations); }
+  async promptOptimizations() {
+    return structuredClone(optimizations);
+  }
   async promptOptimization(id: string) {
     const o = optimizations.find((x) => x.id === id);
     if (!o) throw new ApiError(404, `ottimizzazione del prompt ${id} non trovata`);
@@ -1822,16 +2834,34 @@ export class MockTransport implements Transport {
   async applyPromptOptimization(id: string, variantIndex: number) {
     const o = optimizations.find((x) => x.id === id);
     if (!o) throw new ApiError(404, `ottimizzazione del prompt ${id} non trovata`);
-    if (o.status !== "done") throw new ApiError(409, o.status === "applied" ? "questa ottimizzazione è già stata applicata" : o.status === "running" ? "l'ottimizzazione è ancora in corso" : "l'ottimizzazione non è finita: non c'è nulla da applicare");
+    if (o.status !== "done")
+      throw new ApiError(
+        409,
+        o.status === "applied"
+          ? "questa ottimizzazione è già stata applicata"
+          : o.status === "running"
+            ? "l'ottimizzazione è ancora in corso"
+            : "l'ottimizzazione non è finita: non c'è nulla da applicare",
+      );
     const v = o.variants[variantIndex];
     if (!v) throw new ApiError(400, `la variante ${variantIndex} non esiste`);
     const agent = agents.find((a) => a.id === o.agent_id);
     if (!agent) throw new ApiError(404, `agente ${o.agent_id} non trovato`);
-    if (agent.system_prompt !== o.base_prompt) throw new ApiError(409, `il prompt dell'agente «${agent.name}» è cambiato dopo l'ottimizzazione: rifalla con il prompt attuale`);
+    if (agent.system_prompt !== o.base_prompt)
+      throw new ApiError(
+        409,
+        `il prompt dell'agente «${agent.name}» è cambiato dopo l'ottimizzazione: rifalla con il prompt attuale`,
+      );
     agent.system_prompt = v.prompt;
     o.status = "applied";
     o.applied = variantIndex;
-    audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "prompt.apply", detail: `agente ${agent.id} · ottimizzazione ${o.id} · variante ${variantIndex + 1}` });
+    audit.unshift({
+      id: nid("a"),
+      ts: now(),
+      actor: "user",
+      action: "prompt.apply",
+      detail: `agente ${agent.id} · ottimizzazione ${o.id} · variante ${variantIndex + 1}`,
+    });
     return structuredClone(o);
   }
 
@@ -1839,11 +2869,31 @@ export class MockTransport implements Transport {
     const eff = effective() as Record<string, unknown>;
     const connectors = CONNECTOR_TOOLS.map((c): ToolInfo => {
       const on = eff[c.switch] === true;
-      return { name: c.name, description: c.description, source: "builtin", risk: "read", enabled: true, available: on, unavailable_reason: on ? undefined : "Spento: lo accendi in Impostazioni, «Calendario e posta».", parameters: {} };
+      return {
+        name: c.name,
+        description: c.description,
+        source: "builtin",
+        risk: "read",
+        enabled: true,
+        available: on,
+        unavailable_reason: on ? undefined : "Spento: lo accendi in Impostazioni, «Calendario e posta».",
+        parameters: {},
+      };
     });
     // The search tool is listed always and available unless the provider setting is `off`.
     const searchOn = eff["search.provider"] !== "off";
-    const all = tools.map((t): ToolInfo => (t.name === "web_search" ? { ...t, available: searchOn, unavailable_reason: searchOn ? undefined : "La ricerca web è spenta: la accendi in Impostazioni, «Ricerca web»." } : t));
+    const all = tools.map(
+      (t): ToolInfo =>
+        t.name === "web_search"
+          ? {
+              ...t,
+              available: searchOn,
+              unavailable_reason: searchOn
+                ? undefined
+                : "La ricerca web è spenta: la accendi in Impostazioni, «Ricerca web».",
+            }
+          : t,
+    );
     return structuredClone([...all, ...connectors]);
   }
   async setToolEnabled(name: string, enabled: boolean) {
@@ -1861,7 +2911,8 @@ export class MockTransport implements Transport {
     const m = mcp.find((x) => x.id === id);
     if (!m) throw new ApiError(404, `server MCP ${id} non trovato`);
     if (m.transport !== "stdio") throw new ApiError(400, "solo i server MCP stdio eseguono un comando da confermare");
-    if (mcpHash(m) !== hash) throw new ApiError(409, "il comando del server è cambiato: controllalo e conferma di nuovo");
+    if (mcpHash(m) !== hash)
+      throw new ApiError(409, "il comando del server è cambiato: controllalo e conferma di nuovo");
     approvedMcp.set(m.id, hash);
     if (m.enabled) {
       m.status = "connected";
@@ -1876,9 +2927,17 @@ export class MockTransport implements Transport {
     const i = s.id ? mcp.findIndex((m) => m.id === s.id) : -1;
     const prev = i >= 0 ? mcp[i] : undefined;
     const srv = {
-      id: prev?.id ?? nid("mcp"), status: prev?.status ?? "disconnected", tools: prev?.tools ?? [], error: prev?.error, enabled: true, ...s, name: s.name.trim().replace(/ /g, "_"),
-      env: restoreSecrets(s.env, prev?.env), headers: restoreSecrets(s.headers, prev?.headers),
-      sandbox: s.transport === "stdio" ? (s.sandbox ?? prev?.sandbox ?? "off") : "off", sandbox_network: s.sandbox_network ?? prev?.sandbox_network ?? true,
+      id: prev?.id ?? nid("mcp"),
+      status: prev?.status ?? "disconnected",
+      tools: prev?.tools ?? [],
+      error: prev?.error,
+      enabled: true,
+      ...s,
+      name: s.name.trim().replace(/ /g, "_"),
+      env: restoreSecrets(s.env, prev?.env),
+      headers: restoreSecrets(s.headers, prev?.headers),
+      sandbox: s.transport === "stdio" ? (s.sandbox ?? prev?.sandbox ?? "off") : "off",
+      sandbox_network: s.sandbox_network ?? prev?.sandbox_network ?? true,
     } as McpServer;
     // The client cannot approve anything: only `approveMcpServer` does.
     delete srv.approval_required;
@@ -1915,16 +2974,26 @@ export class MockTransport implements Transport {
   }
   async mcpPrompts(): Promise<McpPromptInfo[]> {
     return [
-      { server_id: "mcp_gh", server: "github", name: "rivedi_pr", description: "Prepara la revisione di una pull request", arguments: [
-        { name: "numero", description: "Numero della pull request", required: true }, { name: "attenzione", description: "Cosa guardare con più cura", required: false },
-      ] },
+      {
+        server_id: "mcp_gh",
+        server: "github",
+        name: "rivedi_pr",
+        description: "Prepara la revisione di una pull request",
+        arguments: [
+          { name: "numero", description: "Numero della pull request", required: true },
+          { name: "attenzione", description: "Cosa guardare con più cura", required: false },
+        ],
+      },
     ];
   }
   async mcpPromptGet(serverId: string, name: string, args: Record<string, string>): Promise<McpPromptResult> {
     if (!mcp.some((m) => m.id === serverId)) throw new ApiError(404, `server MCP ${serverId} non trovato`);
     if (name !== "rivedi_pr") throw new ApiError(404, "prompt non trovato");
     if (!args.numero) throw new ApiError(400, "manca l'argomento numero");
-    return { description: "Revisione di una pull request", text: `Rivedi la pull request #${args.numero}.${args.attenzione ? ` Guarda con più cura: ${args.attenzione}.` : ""}` };
+    return {
+      description: "Revisione di una pull request",
+      text: `Rivedi la pull request #${args.numero}.${args.attenzione ? ` Guarda con più cura: ${args.attenzione}.` : ""}`,
+    };
   }
   /** Demo: nobody asks questions (the live engine does, while an MCP tool is running). */
   async mcpElicitations(): Promise<McpElicitation[]> {
@@ -1939,14 +3008,20 @@ export class MockTransport implements Transport {
     mcp.splice(i, 1);
   }
 
-  async analyzeCommand(command: string) { return analyzeCommand(command); }
-  async policy() { return { rules: structuredClone(policyRules) }; }
+  async analyzeCommand(command: string) {
+    return analyzeCommand(command);
+  }
+  async policy() {
+    return { rules: structuredClone(policyRules) };
+  }
   async setPolicy(rules: PolicyRule[]) {
     policyRules.splice(0, policyRules.length, ...structuredClone(rules));
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "policy.set", detail: `${rules.length} regole` });
     return { rules: structuredClone(policyRules) };
   }
-  async hooks() { return { hooks: structuredClone(hookConfigs) }; }
+  async hooks() {
+    return { hooks: structuredClone(hookConfigs) };
+  }
   async setHooks(hooks: HookConfig[]) {
     hookConfigs.splice(0, hookConfigs.length, ...structuredClone(hooks));
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "hooks.set", detail: `${hooks.length} hook` });
@@ -1958,8 +3033,24 @@ export class MockTransport implements Transport {
       discovery: true,
       address: "http://192.168.1.10:7777",
       discovered: [
-        { id: "dev_nas", name: "Mini PC del soggiorno", os: "linux", tier: "m", version: "0.5.0-beta.7", address: "http://192.168.1.31:7777", last_seen: now() },
-        { id: "dev_mbp", name: "MacBook Pro M4 Max", os: "macos", tier: "xl", version: "0.5.0-beta.7", address: "http://192.168.1.42:7777", last_seen: now() },
+        {
+          id: "dev_nas",
+          name: "Mini PC del soggiorno",
+          os: "linux",
+          tier: "m",
+          version: "0.5.0-beta.7",
+          address: "http://192.168.1.31:7777",
+          last_seen: now(),
+        },
+        {
+          id: "dev_mbp",
+          name: "MacBook Pro M4 Max",
+          os: "macos",
+          tier: "xl",
+          version: "0.5.0-beta.7",
+          address: "http://192.168.1.42:7777",
+          last_seen: now(),
+        },
       ],
       peers: structuredClone(system.peers),
     };
@@ -1970,7 +3061,14 @@ export class MockTransport implements Transport {
     if (address.startsWith("https://") && !/^[0-9a-f]{2}([: -]?[0-9a-f]{2}){31}$/i.test((fingerprint ?? "").trim())) {
       throw new Error("Il dispositivo usa HTTPS: serve l'impronta del suo certificato");
     }
-    const peer = { id: nid("dev"), name: address.includes(".31") ? "Mini PC del soggiorno" : "Nuovo dispositivo", os: "linux" as const, address, status: "online" as const, shared_runtimes: ["llama-server"] };
+    const peer = {
+      id: nid("dev"),
+      name: address.includes(".31") ? "Mini PC del soggiorno" : "Nuovo dispositivo",
+      os: "linux" as const,
+      address,
+      status: "online" as const,
+      shared_runtimes: ["llama-server"],
+    };
     system.peers.push(peer);
     return peer;
   }
@@ -1983,17 +3081,47 @@ export class MockTransport implements Transport {
   }
 
   private tokenRows: ApiTokenInfo[] = [
-    { id: "tok_owner", name: "Questo computer (app e riga di comando)", kind: "owner", prefix: "aiw_k3Jd9xQ…", scopes: ["full"], created_at: "2026-05-02T09:00:00Z", last_used_at: now() },
-    { id: "tok_tel", name: "Telefono di Anna", kind: "device", device_id: "tel-anna", prefix: "aiw_Zp81LmT…", scopes: ["device"], created_at: "2026-06-01T18:20:00Z", last_used_at: "2026-06-10T08:12:00Z", last_used_ip: "192.168.1.52" },
+    {
+      id: "tok_owner",
+      name: "Questo computer (app e riga di comando)",
+      kind: "owner",
+      prefix: "aiw_k3Jd9xQ…",
+      scopes: ["full"],
+      created_at: "2026-05-02T09:00:00Z",
+      last_used_at: now(),
+    },
+    {
+      id: "tok_tel",
+      name: "Telefono di Anna",
+      kind: "device",
+      device_id: "tel-anna",
+      prefix: "aiw_Zp81LmT…",
+      scopes: ["device"],
+      created_at: "2026-06-01T18:20:00Z",
+      last_used_at: "2026-06-10T08:12:00Z",
+      last_used_ip: "192.168.1.52",
+    },
   ];
   private tlsMode: TlsStatus["mode"] = "off";
   async apiTokens(): Promise<ApiTokenInfo[]> {
     return structuredClone(this.tokenRows);
   }
-  private mintToken(name: string, kind: "gateway" | "device", days: number | undefined, scopes: string[], deviceId?: string): ApiTokenCreated {
+  private mintToken(
+    name: string,
+    kind: "gateway" | "device",
+    days: number | undefined,
+    scopes: string[],
+    deviceId?: string,
+  ): ApiTokenCreated {
     const secret = `aiw_${Array.from({ length: 43 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[Math.floor(Math.random() * 64)]).join("")}`;
     const info: ApiTokenInfo = {
-      id: nid("tok"), name, kind, device_id: deviceId, prefix: `${secret.slice(0, 12)}…`, scopes, created_at: now(),
+      id: nid("tok"),
+      name,
+      kind,
+      device_id: deviceId,
+      prefix: `${secret.slice(0, 12)}…`,
+      scopes,
+      created_at: now(),
       expires_at: days ? new Date(Date.now() + days * 86_400_000).toISOString() : undefined,
     };
     this.tokenRows.unshift(info);
@@ -2002,8 +3130,19 @@ export class MockTransport implements Transport {
   async createApiToken(req: ApiTokenCreate): Promise<ApiTokenCreated> {
     if (!req.name.trim()) throw new Error("Dai un nome al token (per esempio l'app che lo userà)");
     const kind = req.kind ?? "gateway";
-    const created = this.mintToken(req.name.trim(), kind, req.expires_in_days, kind === "device" ? ["device"] : ["gateway", ...(req.scopes ?? [])]);
-    audit.unshift({ id: nid("a"), ts: now(), actor: "system", action: "token_create", detail: `creato il token «${created.name}» (${kind})` });
+    const created = this.mintToken(
+      req.name.trim(),
+      kind,
+      req.expires_in_days,
+      kind === "device" ? ["device"] : ["gateway", ...(req.scopes ?? [])],
+    );
+    audit.unshift({
+      id: nid("a"),
+      ts: now(),
+      actor: "system",
+      action: "token_create",
+      detail: `creato il token «${created.name}» (${kind})`,
+    });
     return created;
   }
   async revokeApiToken(id: string) {
@@ -2011,7 +3150,13 @@ export class MockTransport implements Transport {
     if (!t) throw new ApiError(404, `token ${id} non trovato`);
     if (t.kind === "owner") throw new ApiError(403, "il token di questo computer non si revoca dall'API");
     t.revoked_at ??= now();
-    audit.unshift({ id: nid("a"), ts: now(), actor: "system", action: "token_revoke", detail: `revocato il token «${t.name}»` });
+    audit.unshift({
+      id: nid("a"),
+      ts: now(),
+      actor: "system",
+      action: "token_revoke",
+      detail: `revocato il token «${t.name}»`,
+    });
   }
   async rotateApiToken(id: string): Promise<ApiTokenCreated> {
     const t = this.tokenRows.find((x) => x.id === id);
@@ -2024,9 +3169,18 @@ export class MockTransport implements Transport {
   async tlsStatus(): Promise<TlsStatus> {
     const on = this.tlsMode !== "off";
     return {
-      mode: this.tlsMode, active: on, lan: true, port: 7777, names: on ? ["studio-pc", "localhost", "192.168.1.10"] : [],
-      fingerprint: on ? "3A:9F:C2:11:7B:E4:05:6D:88:AA:10:F3:42:9C:7E:21:B0:5D:E9:34:6A:C7:18:FF:0D:92:41:B6:73:2E:AD:60" : undefined,
-      fingerprint_of: on ? "ca" : undefined, expires_at: on ? "2027-06-20T00:00:00Z" : undefined, ca_available: this.tlsMode === "self_signed", warning: !on,
+      mode: this.tlsMode,
+      active: on,
+      lan: true,
+      port: 7777,
+      names: on ? ["studio-pc", "localhost", "192.168.1.10"] : [],
+      fingerprint: on
+        ? "3A:9F:C2:11:7B:E4:05:6D:88:AA:10:F3:42:9C:7E:21:B0:5D:E9:34:6A:C7:18:FF:0D:92:41:B6:73:2E:AD:60"
+        : undefined,
+      fingerprint_of: on ? "ca" : undefined,
+      expires_at: on ? "2027-06-20T00:00:00Z" : undefined,
+      ca_available: this.tlsMode === "self_signed",
+      warning: !on,
     };
   }
   async secretsAtRest(): Promise<SecretsAtRest> {
@@ -2040,8 +3194,15 @@ export class MockTransport implements Transport {
     const eff = effective();
     const lang = String(eff["voice.language"] ?? "auto");
     return {
-      available: true, runtime: "whisper-server", model: "ggml-large-v3-turbo-q5_0", backend: "whisper.cpp server · ggml-large-v3-turbo-q5_0",
-      detail: null, language: lang === "auto" ? "it" : lang, tts_voice: String(eff["voice.tts_voice"] ?? ""), models: ["ggml-large-v3-turbo-q5_0"], tts: mockTtsStatus(eff),
+      available: true,
+      runtime: "whisper-server",
+      model: "ggml-large-v3-turbo-q5_0",
+      backend: "whisper.cpp server · ggml-large-v3-turbo-q5_0",
+      detail: null,
+      language: lang === "auto" ? "it" : lang,
+      tts_voice: String(eff["voice.tts_voice"] ?? ""),
+      models: ["ggml-large-v3-turbo-q5_0"],
+      tts: mockTtsStatus(eff),
     };
   }
   /** Demo: a short tone per request (a real engine speaks the text). */
@@ -2054,7 +3215,13 @@ export class MockTransport implements Transport {
     await sleep(650);
     const text = VOICE_DEMO_SENTENCES[this.voiceTurn++ % VOICE_DEMO_SENTENCES.length];
     // 16 kHz mono 16-bit: 32 bytes per millisecond after the 44-byte header.
-    return { text, language: "it", backend: "whisper.cpp server · ggml-large-v3-turbo-q5_0", duration_ms: Math.round(Math.max(0, wav.size - 44) / 32), elapsed_ms: 640 };
+    return {
+      text,
+      language: "it",
+      backend: "whisper.cpp server · ggml-large-v3-turbo-q5_0",
+      duration_ms: Math.round(Math.max(0, wav.size - 44) / 32),
+      elapsed_ms: 640,
+    };
   }
 
   async config() {
@@ -2072,5 +3239,7 @@ export class MockTransport implements Transport {
     if (key === "proactive.level") proactiveState.killed = false;
     return this.config();
   }
-  async audit() { return structuredClone(audit); }
+  async audit() {
+    return structuredClone(audit);
+  }
 }

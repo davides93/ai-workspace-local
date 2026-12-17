@@ -1,13 +1,34 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Composer } from "./Composer";
 import type { VoiceController } from "../useVoice";
+import { Composer } from "./Composer";
 
 // Dictation in the simple interface is a labelled button; in the developer interface it stays the bare microphone icon.
-const voice = { supported: true, available: true, dictation: "off", level: 0, status: undefined, toggleDictation: vi.fn(), toggleConvo: vi.fn(), convo: "off" } as unknown as VoiceController;
-const mount = (simple: boolean) => render(
-  <Composer value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false} placeholder="" focusKey={null} voice={voice} simple={simple} />,
-);
+const voice = {
+  supported: true,
+  available: true,
+  dictation: "off",
+  level: 0,
+  status: undefined,
+  toggleDictation: vi.fn(),
+  toggleConvo: vi.fn(),
+  convo: "off",
+} as unknown as VoiceController;
+const mount = (simple: boolean) =>
+  render(
+    <Composer
+      value=""
+      onChange={() => {}}
+      onSend={() => {}}
+      onStop={() => {}}
+      running={false}
+      disabled={false}
+      placeholder=""
+      focusKey={null}
+      voice={voice}
+      simple={simple}
+    />,
+  );
 
 describe("Composer dictation", () => {
   it("shows a «Detta» button in the simple interface", () => {
@@ -24,9 +45,19 @@ describe("Composer dictation", () => {
     const onOpenPrivacy = vi.fn();
     render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
-        placeholder="" focusKey={null} voice={voice} simple
-        routing="cloud" cloudMasked localOnly={false}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        voice={voice}
+        simple
+        routing="cloud"
+        cloudMasked
+        localOnly={false}
         privacySummary="Privacy: Maschera · Immagini: Chiedi"
         onOpenPrivacy={onOpenPrivacy}
       />,
@@ -43,8 +74,15 @@ describe("Composer active run parallel action", () => {
     const onBranchSend = vi.fn();
     const { rerender } = render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
-        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onBranchSend={onBranchSend}
+        onStop={() => {}}
+        running={true}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
       />,
     );
     expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
@@ -53,8 +91,15 @@ describe("Composer active run parallel action", () => {
 
     rerender(
       <Composer
-        value="Quante fatture ci sono?" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
-        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+        value="Quante fatture ci sono?"
+        onChange={() => {}}
+        onSend={() => {}}
+        onBranchSend={onBranchSend}
+        onStop={() => {}}
+        running={true}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
       />,
     );
     const btn = screen.getByRole("button", { name: "Chiedi in un nuovo branch" });

@@ -28,7 +28,13 @@ const readyQuery = (data: Proposal[]): UseQueryResult<Proposal[]> =>
 
 describe("ProposalSections", () => {
   it("renders page variant with briefing, open proposals, and slices done rows to doneLimit (20)", async () => {
-    const briefing = makeProposal({ id: "brf_1", kind: "briefing", title: "Briefing del mattino", noticed: "Tutto tranquillo.", status: "open" });
+    const briefing = makeProposal({
+      id: "brf_1",
+      kind: "briefing",
+      title: "Briefing del mattino",
+      noticed: "Tutto tranquillo.",
+      status: "open",
+    });
     const open = makeProposal({ id: "prp_open", title: "Aggiorna archivio", status: "open" });
     const done = Array.from({ length: 25 }, (_, i) =>
       makeProposal({
@@ -87,7 +93,13 @@ describe("ProposalSections", () => {
   });
 
   it("renders drawer variant with briefing card, middleSlot, doneLimit (10), and onNavigate", async () => {
-    const briefing = makeProposal({ id: "brf_drawer", kind: "briefing", title: "Riepilogo", noticed: "Due cose pronte.", status: "open" });
+    const briefing = makeProposal({
+      id: "brf_drawer",
+      kind: "briefing",
+      title: "Riepilogo",
+      noticed: "Due cose pronte.",
+      status: "open",
+    });
     const done = Array.from({ length: 15 }, (_, i) =>
       makeProposal({
         id: `prp_d_${i}`,

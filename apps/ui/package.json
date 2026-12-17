@@ -8,6 +8,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build && node scripts/check-no-external.mjs dist",
     "build:mockup": "tsc -b && vite build --mode mockup && node scripts/check-no-external.mjs dist-mockup",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check:fix": "biome check --write .",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.e2e.json",
     "preview": "vite preview",
     "test": "vitest run",
@@ -29,6 +32,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
+    "@biomejs/biome": "2.6.11",
     "@fontsource-variable/bricolage-grotesque": "5.3.1",
     "@fontsource/ibm-plex-mono": "5.3.2",
     "@fontsource/ibm-plex-sans": "5.3.1",

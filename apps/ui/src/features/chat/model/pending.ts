@@ -31,5 +31,12 @@ export async function toUploads(files: PendingFile[]): Promise<AttachmentUpload[
 
 /** The attachments of a message just sent: what the row shows before the backend has stored it. */
 export function localAttachments(files: PendingFile[], uploads: AttachmentUpload[]): UserAttachment[] {
-  return files.map((f, i) => ({ id: f.key, name: f.name, mime: f.mime || "application/octet-stream", size: f.size, kind: f.kind, data: uploads[i]?.data }));
+  return files.map((f, i) => ({
+    id: f.key,
+    name: f.name,
+    mime: f.mime || "application/octet-stream",
+    size: f.size,
+    kind: f.kind,
+    data: uploads[i]?.data,
+  }));
 }

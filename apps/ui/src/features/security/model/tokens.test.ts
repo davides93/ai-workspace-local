@@ -11,7 +11,9 @@ describe("token state", () => {
   });
   it("describes use and expiry in plain Italian", () => {
     expect(describeLastUse({})).toBe("mai usato");
-    expect(describeLastUse({ last_used_at: "2026-06-10T10:00:00Z", last_used_ip: "192.168.1.5" })).toContain("da 192.168.1.5");
+    expect(describeLastUse({ last_used_at: "2026-06-10T10:00:00Z", last_used_ip: "192.168.1.5" })).toContain(
+      "da 192.168.1.5",
+    );
     expect(describeExpiry({})).toBe("non scade");
   });
   it("shows the OPENAI_BASE_URL example", () => {

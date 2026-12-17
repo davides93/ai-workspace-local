@@ -1,28 +1,41 @@
 import type { ReactNode } from "react";
 import { navigate } from "../../../app/router";
+import type { RuntimeCompat } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { Button, Chip, Led, Pill } from "../../../shared/ui";
 import { useInstallRuntime, useRuntimes } from "../../runtimes/api";
-import type { RuntimeCompat } from "../../../shared/api/types";
 import { FIT, isFit } from "../model/fit";
 import { originInfo } from "../model/origin";
 import { splitRuntimes } from "../model/variants";
-
-import { t } from "../../../shared/i18n";
 /** Row of chips; with a `label` it is a named group (an `aria-label` needs a role to be valid). */
 export function ChipRow({ label, children }: { label?: string; children: ReactNode }) {
-  return label ? <div className="chips" role="group" aria-label={label}>{children}</div> : <div className="chips">{children}</div>;
+  return label ? (
+    <div className="chips" role="group" aria-label={label}>
+      {children}
+    </div>
+  ) : (
+    <div className="chips">{children}</div>
+  );
 }
 
 /** How well a model fits this device; the detail is the tooltip. Nothing when the backend did not compute it. */
 export function FitPill({ fit, detail }: { fit: string | undefined; detail?: string }) {
   if (!isFit(fit)) return null;
-  return <Pill tone={FIT[fit].tone} title={detail || undefined}>{FIT[fit].label}</Pill>;
+  return (
+    <Pill tone={FIT[fit].tone} title={detail || undefined}>
+      {FIT[fit].label}
+    </Pill>
+  );
 }
 
 /** Where the model comes from (AIW, Ollama, LM Studio, Hugging Face cache, manual file). */
 export function OriginChip({ origin }: { origin: string | undefined }) {
   const info = originInfo(origin);
-  return <Chip hot={origin === "aiw"} title={info.description}>{info.label}</Chip>;
+  return (
+    <Chip hot={origin === "aiw"} title={info.description}>
+      {info.label}
+    </Chip>
+  );
 }
 
 /**
@@ -54,7 +67,9 @@ export function RuntimeChips({ runtimes, explain = false }: { runtimes: RuntimeC
       {explain && available.length === 0 && (
         <>
           <p className="mh-note">
-            {t("models.no_runtime_ready_on_device", { list: unavailable.map((r) => `${r.name}${r.reason ? ` (${r.reason})` : ""}`).join(", ") })}
+            {t("models.no_runtime_ready_on_device", {
+              list: unavailable.map((r) => `${r.name}${r.reason ? ` (${r.reason})` : ""}`).join(", "),
+            })}
           </p>
           <InstallRuntimeAction candidates={unavailable} />
         </>
@@ -75,7 +90,10 @@ function InstallRuntimeAction({ candidates }: { candidates: RuntimeCompat[] }) {
   return (
     <div className="row">
       <Button
-        variant="primary" size="sm" icon="download" disabled={install.isPending}
+        variant="primary"
+        size="sm"
+        icon="download"
+        disabled={install.isPending}
         onClick={() => install.mutate(target, { onSuccess: () => navigate(`/runtimes/${target.id}`) })}
       >
         {install.isPending ? t("models.avvio_l_installazione") : t("models.installa", { name: target.name })}
@@ -87,7 +105,13 @@ function InstallRuntimeAction({ candidates }: { candidates: RuntimeCompat[] }) {
 /** Capabilities (chat, tools, vision…) as chips. */
 export function CapabilityChips({ items }: { items: string[] }) {
   if (items.length === 0) return null;
-  return <ChipRow label={t("models.capacita")}>{items.map((c) => <Chip key={c}>{c}</Chip>)}</ChipRow>;
+  return (
+    <ChipRow label={t("models.capacita")}>
+      {items.map((c) => (
+        <Chip key={c}>{c}</Chip>
+      ))}
+    </ChipRow>
+  );
 }
 
 /** One labeled readout of an instrument-style row (size, parameters, context window…). */

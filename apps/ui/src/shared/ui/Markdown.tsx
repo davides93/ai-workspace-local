@@ -1,10 +1,11 @@
-import { createElement, Fragment, memo, useMemo, type ReactNode } from "react";
+import { createElement, Fragment, memo, type ReactNode, useMemo } from "react";
 import { cx } from "../lib/cx";
 import { CodeBlock } from "./CodeBlock";
-import { parseMarkdown, type Block, type Inline, type ListItem } from "./markdownParse";
+import { type Block, type Inline, type ListItem, parseMarkdown } from "./markdownParse";
 import "./markdown.css";
 
 import { t as tr } from "../i18n";
+
 function renderInline(nodes: Inline[]): ReactNode[] {
   return nodes.map((n, i) => {
     switch (n.t) {
@@ -21,7 +22,13 @@ function renderInline(nodes: Inline[]): ReactNode[] {
       case "br":
         return <br key={i} />;
       case "link":
-        return <a key={i} href={n.href} target="_blank" rel="noopener noreferrer">{renderInline(n.c)}</a>;
+        return (
+          <a key={i} href={n.href} target="_blank" rel="noopener noreferrer">
+            {renderInline(n.c)}
+          </a>
+        );
+      default:
+        return null;
     }
   });
 }
@@ -33,7 +40,12 @@ function ListItemView({ item, tight }: { item: ListItem; tight: boolean }) {
   if (item.checked === undefined) return <li>{content}</li>;
   return (
     <li className="md-task">
-      <input type="checkbox" checked={item.checked} disabled aria-label={item.checked ? tr("ui.completato") : tr("ui.da_fare")} />
+      <input
+        type="checkbox"
+        checked={item.checked}
+        disabled
+        aria-label={item.checked ? tr("ui.completato") : tr("ui.da_fare")}
+      />
       <div>{content}</div>
     </li>
   );
@@ -56,7 +68,13 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
       return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;
     }
     case "quote":
-      return <blockquote>{block.c.map((b, i) => <BlockView key={i} block={b} />)}</blockquote>;
+      return (
+        <blockquote>
+          {block.c.map((b, i) => (
+            <BlockView key={i} block={b} />
+          ))}
+        </blockquote>
+      );
     case "hr":
       return <hr />;
     case "table":
@@ -64,11 +82,23 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
         <div className="md-table">
           <table>
             <thead>
-              <tr>{block.head.map((h, i) => <th key={i} scope="col" className={block.align[i] ? `md-al-${block.align[i]}` : undefined}>{renderInline(h)}</th>)}</tr>
+              <tr>
+                {block.head.map((h, i) => (
+                  <th key={i} scope="col" className={block.align[i] ? `md-al-${block.align[i]}` : undefined}>
+                    {renderInline(h)}
+                  </th>
+                ))}
+              </tr>
             </thead>
             <tbody>
               {block.rows.map((r, ri) => (
-                <tr key={ri}>{r.map((c, i) => <td key={i} className={block.align[i] ? `md-al-${block.align[i]}` : undefined}>{renderInline(c)}</td>)}</tr>
+                <tr key={ri}>
+                  {r.map((c, i) => (
+                    <td key={i} className={block.align[i] ? `md-al-${block.align[i]}` : undefined}>
+                      {renderInline(c)}
+                    </td>
+                  ))}
+                </tr>
               ))}
             </tbody>
           </table>
@@ -82,11 +112,21 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
  * incremental, so a message that streams re-parses only its last block and the older messages
  * of the conversation cost nothing.
  */
-export const Markdown = memo(function Markdown({ text, streaming = false, className }: { text: string; streaming?: boolean; className?: string }) {
+export const Markdown = memo(function Markdown({
+  text,
+  streaming = false,
+  className,
+}: {
+  text: string;
+  streaming?: boolean;
+  className?: string;
+}) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <div className={cx("md", streaming && "is-streaming", className)}>
-      {blocks.map((b, i) => <BlockView key={i} block={b} />)}
+      {blocks.map((b, i) => (
+        <BlockView key={i} block={b} />
+      ))}
     </div>
   );
 });

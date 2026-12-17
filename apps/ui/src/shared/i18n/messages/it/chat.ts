@@ -1,7 +1,8 @@
 // Italian messages of "chat" (source of truth). One entry per line.
 export const chatIt = {
   "chat.non_riesco_ad_aprire_il": "Non riesco ad aprire il browser.",
-  "chat.questa_sessione_non_esiste_piu": "Questa sessione non esiste più: è stata eliminata da un altro dispositivo o client.",
+  "chat.questa_sessione_non_esiste_piu":
+    "Questa sessione non esiste più: è stata eliminata da un altro dispositivo o client.",
   "chat.impossibile_caricare_le_sessioni": "Impossibile caricare le sessioni",
   "chat.workspace": "Workspace",
   "chat.sessioni": "Sessioni",
@@ -28,7 +29,8 @@ export const chatIt = {
   "chat.non_riesco_a_scaricare": "Non riesco a scaricare «{name}»: {p}",
   "chat.scarica": "Scarica {name} ({p})",
   "chat.cosa_facciamo_in_locale": "Cosa facciamo, in locale?",
-  "chat.l_agente_lavora_con_i": "L'agente lavora con i modelli di questo dispositivo e chiede conferma prima di modificare file o eseguire comandi.",
+  "chat.l_agente_lavora_con_i":
+    "L'agente lavora con i modelli di questo dispositivo e chiede conferma prima di modificare file o eseguire comandi.",
   "chat.idee_per_iniziare": "Idee per iniziare",
   "chat.esito_dell_ultimo_run": "Esito dell'ultimo run",
   "chat.browser_dell_agente": "Browser dell'agente",
@@ -118,14 +120,16 @@ export const chatIt = {
   "chat.rinomina_la_sessione": "Rinomina la sessione",
   "chat.rifletti_su_questa_conversazione": "Rifletti su questa conversazione",
   "chat.l_agente_sta_scrivendo_una": "L'agente sta scrivendo una lezione…",
-  "chat.rifletti_su_questa_conversazione_l": "Rifletti su questa conversazione: l'agente propone una lezione da approvare",
+  "chat.rifletti_su_questa_conversazione_l":
+    "Rifletti su questa conversazione: l'agente propone una lezione da approvare",
   "chat.sessioni_2": "{length} sessioni",
   "chat.chiudi_l_elenco_delle_sessioni": "Chiudi l'elenco delle sessioni",
   "chat.agente_della_nuova_sessione": "Agente della nuova sessione",
   "chat.agenti": "Agenti",
   "chat.team": "Team",
   "chat.nuova": "Nuova",
-  "chat.l_agente_lavora_su_un": "L'agente lavora su un branch aiw/… in una copia separata del repository: rivedi le differenze e applicale quando vuoi.",
+  "chat.l_agente_lavora_su_un":
+    "L'agente lavora su un branch aiw/… in una copia separata del repository: rivedi le differenze e applicale quando vuoi.",
   "chat.cerca_nelle_sessioni": "Cerca nelle sessioni",
   "chat.cerca_per_titolo_o_agente": "Cerca per titolo o agente",
   "chat.scegli_un_agente_qui_sopra": "Scegli un agente qui sopra e premi Nuova per iniziare.",
@@ -181,35 +185,43 @@ export const chatIt = {
   "chat.runtime": "Runtime: {name}",
   "chat.runtime_automatico": "Runtime automatico: {name}",
   "chat.run_interrotto": "Run interrotto",
-  "chat.hai_fermato_l_esecuzione_quello": "Hai fermato l'esecuzione. Quello che l'agente aveva già prodotto resta nella conversazione.",
+  "chat.hai_fermato_l_esecuzione_quello":
+    "Hai fermato l'esecuzione. Quello che l'agente aveva già prodotto resta nella conversazione.",
   "chat.errore_del_runtime": "Errore del runtime",
-  "chat.il_modello_non_ha_risposto": "Il modello non ha risposto. Controlla che il runtime sia avviato e che il modello sia caricato, poi riprova.",
+  "chat.il_modello_non_ha_risposto":
+    "Il modello non ha risposto. Controlla che il runtime sia avviato e che il modello sia caricato, poi riprova.",
   "chat.apri_i_runtime": "Apri i runtime",
   "chat.bloccato_da_un_hook": "Bloccato da un hook",
   "chat.un_hook_di_sicurezza_ha": "Un hook di sicurezza ha respinto il messaggio prima che arrivasse al modello.",
   "chat.vedi_gli_hook": "Vedi gli hook",
   "chat.run_non_riuscito": "Run non riuscito",
   "chat.questo_modello_non_vede_le": "Questo modello non vede le immagini",
-  "chat.l_immagine_e_stata_allegata": "L'immagine è stata allegata ma il modello non la guarda. Scegline uno con visione in Modelli.",
+  "chat.l_immagine_e_stata_allegata":
+    "L'immagine è stata allegata ma il modello non la guarda. Scegline uno con visione in Modelli.",
   "chat.apri_modelli": "Apri Modelli",
   "chat.l_ultimo_run_e_stato": "L'ultimo run è stato interrotto",
-  "chat.il_lavoro_gia_svolto_e": "Il lavoro già svolto è conservato qui sopra: puoi proseguire scrivendo un nuovo messaggio.",
+  "chat.il_lavoro_gia_svolto_e":
+    "Il lavoro già svolto è conservato qui sopra: puoi proseguire scrivendo un nuovo messaggio.",
   "chat.l_ultimo_run_non_e": "L'ultimo run non è andato a buon fine",
-  "chat.qui_sopra_c_e_quello": "Qui sopra c'è quello che l'agente aveva prodotto prima dell'errore. Controlla il runtime e riprova.",
+  "chat.qui_sopra_c_e_quello":
+    "Qui sopra c'è quello che l'agente aveva prodotto prima dell'errore. Controlla il runtime e riprova.",
   "chat.non_riesco_a_leggere_gli": "Non riesco a leggere gli allegati: {error}",
   "chat.impossibile_avviare_il_run": "Impossibile avviare il run: {error}",
   "chat.impossibile_inviare_l_azione": "Impossibile inviare l'azione: {error}",
   "chat.voce_neurale_non_disponibile_leggo": "Voce neurale non disponibile ({why}): leggo con la voce del sistema",
-  "chat.nessuna_voce_disponibile_su_questo": "Nessuna voce disponibile su questo dispositivo: installa Piper o una voce di sistema",
+  "chat.nessuna_voce_disponibile_su_questo":
+    "Nessuna voce disponibile su questo dispositivo: installa Piper o una voce di sistema",
   "chat.non_ho_sentito_nulla_riprova": "Non ho sentito nulla: riprova più vicino al microfono",
   "chat.nessuna_parola_riconosciuta": "Nessuna parola riconosciuta",
   "chat.conversazione_a_voce_in_pausa": "Conversazione a voce in pausa: non ho sentito nulla",
   "chat.apri_o_crea_una_sessione": "Apri o crea una sessione per parlare con l'agente",
   "chat.microfono_non_supportato_in_questa": "Microfono non supportato in questa vista",
   "chat.il_browser_non_riesce_a": "il browser non riesce a riprodurre l'audio",
-  "chat.il_run_torna_com_era_prima": "Il run {run} torna com'era prima: le modifiche fatte dopo, a mano o da altri run, a questi file andranno perse.",
+  "chat.il_run_torna_com_era_prima":
+    "Il run {run} torna com'era prima: le modifiche fatte dopo, a mano o da altri run, a questi file andranno perse.",
   "chat.vuoi_eliminare_la_conversazione": "Vuoi eliminare {title}? La conversazione viene rimossa in modo definitivo.",
-  "chat.la_sessione_lavora_nel_worktree": "La sessione lavora nel worktree {branch}: viene rimosso insieme a lei e le modifiche non ancora applicate al workspace andranno perse.",
+  "chat.la_sessione_lavora_nel_worktree":
+    "La sessione lavora nel worktree {branch}: viene rimosso insieme a lei e le modifiche non ancora applicate al workspace andranno perse.",
   "chat.subagent_name": "Subagente {name}",
   "chat.risposta_completata": "Risposta completata",
   "chat.nessun_modello": "nessun modello",
@@ -223,7 +235,8 @@ export const chatIt = {
   "chat.tipo_cambiato": "tipo cambiato",
   "chat.sta_ragionando": "Sta ragionando…",
   "chat.ha_ragionato_per": "Ha ragionato per {seconds, plural, one {# secondo} other {# secondi}}",
-  "chat.controllo_del_formato_la_risposta": "Controllo del formato: la risposta non rispettava lo schema richiesto ({errors}). L'agente la corregge.",
+  "chat.controllo_del_formato_la_risposta":
+    "Controllo del formato: la risposta non rispettava lo schema richiesto ({errors}). L'agente la corregge.",
   "chat.pianifica": "Pianifica",
   "chat.esegue": "Esegue",
   "chat.verifica": "Verifica",
@@ -252,7 +265,8 @@ export const chatIt = {
   "chat.escluso": "Escluso · {name}: {reason}",
   "chat.un_altro_agente": "un altro agente",
   "chat.budget_del_run_esaurito_l": "Budget del run esaurito. L'agente si è fermato.",
-  "chat.la_risposta_non_rispetta_lo": "La risposta non rispetta lo schema richiesto dall'agente: è mostrata così com'è.",
+  "chat.la_risposta_non_rispetta_lo":
+    "La risposta non rispetta lo schema richiesto dall'agente: è mostrata così com'è.",
   "chat.oggi": "Oggi",
   "chat.ieri": "Ieri",
   "chat.questa_settimana": "Questa settimana",
@@ -276,15 +290,19 @@ export const chatIt = {
   "chat.ti_ascolto": "Ti ascolto…",
   "chat.l_agente_sta_lavorando": "L'agente sta lavorando…",
   "chat.non_sono_riuscito_a_completare": "Non sono riuscito a completare: {message}",
-  "chat.il_microfono_funziona_solo_in": "Il microfono funziona solo in un contesto sicuro: usa l'app, oppure apri l'interfaccia da http://127.0.0.1 o in HTTPS.",
-  "chat.permesso_del_microfono_negato_abilitalo": "Permesso del microfono negato: abilitalo nelle impostazioni del sistema o del browser.",
+  "chat.il_microfono_funziona_solo_in":
+    "Il microfono funziona solo in un contesto sicuro: usa l'app, oppure apri l'interfaccia da http://127.0.0.1 o in HTTPS.",
+  "chat.permesso_del_microfono_negato_abilitalo":
+    "Permesso del microfono negato: abilitalo nelle impostazioni del sistema o del browser.",
   "chat.nessun_microfono_disponibile_su_questo": "Nessun microfono disponibile su questo dispositivo.",
   "chat.il_microfono_e_occupato_da": "Il microfono è occupato da un'altra applicazione.",
   "chat.model_line": "Modello: {model}",
   "chat.model_with_context": "Modello: {model} · contesto {context}",
   "chat.handoff_text": "Passaggio di conversazione da {name}: {summary}",
-  "chat.self_check_one": "Controllo automatico: un'azione era fallita ({list}). L'agente le riprende prima di concludere.",
-  "chat.self_check_many": "Controllo automatico: alcune azioni erano fallite ({list}). L'agente le riprende prima di concludere.",
+  "chat.self_check_one":
+    "Controllo automatico: un'azione era fallita ({list}). L'agente le riprende prima di concludere.",
+  "chat.self_check_many":
+    "Controllo automatico: alcune azioni erano fallite ({list}). L'agente le riprende prima di concludere.",
   "chat.final_check_failed": "Verifica finale: {note}. L'agente corregge prima di concludere.",
   "chat.in_attesa_di_conferma": "In attesa di conferma",
   "chat.la_conversazione_passa_a": "La conversazione passa a {name}.",
@@ -298,16 +316,22 @@ export const chatIt = {
   "chat.suggerimento_cosa_sai_di_me": "Che cosa sai di me?",
   "chat.suggerimento_collega_un_servizio": "Collega un servizio",
   "chat.chiedi_all_assistente": "Chiedi all'assistente",
-  "chat.il_modello_non_ha_risposto_semplice": "Il modello non ha risposto. Riprova tra poco; se non cambia nulla, chiedi all'assistente di controllare il motore del modello.",
-  "chat.richiesta_controlla_il_motore": "Il modello non ha risposto: controlla perché il motore non funziona e, se serve, riavvialo.",
-  "chat.l_immagine_e_stata_allegata_semplice": "L'immagine è stata allegata ma il modello non la guarda. Chiedi all'assistente di scegliere un modello con visione.",
+  "chat.il_modello_non_ha_risposto_semplice":
+    "Il modello non ha risposto. Riprova tra poco; se non cambia nulla, chiedi all'assistente di controllare il motore del modello.",
+  "chat.richiesta_controlla_il_motore":
+    "Il modello non ha risposto: controlla perché il motore non funziona e, se serve, riavvialo.",
+  "chat.l_immagine_e_stata_allegata_semplice":
+    "L'immagine è stata allegata ma il modello non la guarda. Chiedi all'assistente di scegliere un modello con visione.",
   "chat.richiesta_modello_con_visione": "Scegli un modello che sappia leggere le immagini e usalo per questa chat.",
-  "chat.qui_sopra_c_e_quello_semplice": "Qui sopra c'è quello che l'agente aveva prodotto prima dell'errore. Riprova, o chiedi all'assistente di controllare il motore del modello.",
+  "chat.qui_sopra_c_e_quello_semplice":
+    "Qui sopra c'è quello che l'agente aveva prodotto prima dell'errore. Riprova, o chiedi all'assistente di controllare il motore del modello.",
   "chat.download_in_corso": "Download in corso",
   "chat.sto_scaricando": "Scarico {name}",
   "chat.download_di": "Download di {name}",
-  "chat.segreto_avviso": "Sembra una chiave o un token. Non incollarlo nella chat: resterebbe nella cronologia. Chiedi all'assistente di usare il campo protetto.",
-  "chat.segreto_avviso_cloud": "Sembra una chiave o un token e verrà inviato a un modello cloud remoto. Usa invece il campo protetto.",
+  "chat.segreto_avviso":
+    "Sembra una chiave o un token. Non incollarlo nella chat: resterebbe nella cronologia. Chiedi all'assistente di usare il campo protetto.",
+  "chat.segreto_avviso_cloud":
+    "Sembra una chiave o un token e verrà inviato a un modello cloud remoto. Usa invece il campo protetto.",
   "chat.segreto_chiedi_il_campo": "Togli il testo e chiedi il campo protetto",
   "chat.segreto_richiesta_testo": "Devo inserire una chiave o un token: chiedimelo con il campo protetto.",
   "chat.destinazione_modello": "Destinazione del modello",
@@ -316,14 +340,16 @@ export const chatIt = {
   "chat.badge_cloud": "Cloud",
   "chat.badge_cloud_hint": "Questa conversazione invia i messaggi a un runtime remoto.",
   "chat.rivedi_la_lezione": "Rivedi la lezione",
-  "chat.cartella_fuori_workspace": "Quella cartella è fuori dal workspace. Se vuoi che l'agente ci lavori, consentila tu:",
+  "chat.cartella_fuori_workspace":
+    "Quella cartella è fuori dal workspace. Se vuoi che l'agente ci lavori, consentila tu:",
   "chat.cartella_fuori_workspace_link": "Impostazioni → Cartelle consentite",
   "chat.cartella_fuori_workspace_mostra": "Mostra tutte le sezioni → Impostazioni → Cartelle consentite",
   "chat.dettatura_detta": "Detta",
   "chat.dettatura_ferma": "Smetti",
   "chat.bozze_da_rivedere_titolo": "Bozze di posta da rivedere",
   "chat.bozze_da_rivedere": "{n, plural, one {# bozza di posta da rivedere} other {# bozze di posta da rivedere}}",
-  "chat.bozze_da_rivedere_nota": "L'assistente le ha preparate, ma non è partito nulla: una bozza si invia solo quando la approvi tu.",
+  "chat.bozze_da_rivedere_nota":
+    "L'assistente le ha preparate, ma non è partito nulla: una bozza si invia solo quando la approvi tu.",
   "chat.compiti_cosa_vuoi_fare": "Cosa vuoi fare?",
   "chat.compiti_nota": "Puoi anche chiedermi di scaricare un modello o di collegare un servizio.",
   "chat.compito_posta_titolo": "Riassumi la mia posta",
@@ -384,9 +410,11 @@ export const chatIt = {
   "chat.routing_pill_auto": "Cloud: Auto",
   "chat.cloud_escalated_with_model": "Escalation su {provider} ({model})",
   "chat.cloud_escalated": "Escalation su {provider}",
-  "chat.segreto_avviso_cloud_masked": "Sembra una chiave o un token. Il mascheramento locale lo oscurerà prima dell'invio al cloud, oppure usa il campo protetto.",
+  "chat.segreto_avviso_cloud_masked":
+    "Sembra una chiave o un token. Il mascheramento locale lo oscurerà prima dell'invio al cloud, oppure usa il campo protetto.",
   "chat.badge_cloud_masked": "Cloud · Mascherato",
-  "chat.badge_cloud_masked_hint": "Questa conversazione invia i messaggi a un runtime remoto con mascheramento locale attivo.",
+  "chat.badge_cloud_masked_hint":
+    "Questa conversazione invia i messaggi a un runtime remoto con mascheramento locale attivo.",
   "chat.composer_privacy_summary": "Privacy: {mask} · Immagini: {images}",
   "chat.privacy_notice_title": "Privacy cloud",
   "chat.privacy_secrets_redacted": "{n, plural, one {# segreto oscurato} other {# segreti oscurati}}",
@@ -395,7 +423,8 @@ export const chatIt = {
   "chat.privacy_images_sent": "{n, plural, one {# immagine inviata} other {# immagini inviate}}",
   "chat.privacy_before_sending": "{summary} prima dell'invio",
   "chat.privacy_image_consent_title": "Privacy cloud · Immagine in attesa",
-  "chat.privacy_image_consent_body": "{n, plural, one {# immagine allegata è stata fermata dalla politica per le immagini cloud prima di inviarla a {target}.} other {# immagini allegate sono state fermate dalla politica per le immagini cloud prima di inviarle a {target}.}}",
+  "chat.privacy_image_consent_body":
+    "{n, plural, one {# immagine allegata è stata fermata dalla politica per le immagini cloud prima di inviarla a {target}.} other {# immagini allegate sono state fermate dalla politica per le immagini cloud prima di inviarle a {target}.}}",
   "chat.privacy_allow_image_once": "Consenti immagine una volta",
   "chat.privacy_keep_stripped": "Mantieni rimossa",
   "chat.privacy_image_allowed": "Immagine consentita una volta",

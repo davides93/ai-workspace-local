@@ -8,7 +8,19 @@ export function FormSections({ children, className }: { children: ReactNode; cla
 }
 
 /** One titled part of a form: a heading, a one-line hint and the fields. */
-export function FormSection({ id, title, hint, actions, children }: { id: string; title: string; hint?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+export function FormSection({
+  id,
+  title,
+  hint,
+  actions,
+  children,
+}: {
+  id: string;
+  title: string;
+  hint?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section className="form-section" aria-labelledby={`fs-${id}`}>
       <div className="form-section-head">

@@ -14,7 +14,10 @@ export function formatViolations(violations: Result[]): string {
   if (violations.length === 0) return "no violations";
   return violations
     .map((v) => {
-      const nodes = v.nodes.slice(0, 5).map((n) => `    - ${n.target.join(" ")}\n      ${n.failureSummary?.replace(/\n/g, "\n      ") ?? ""}`).join("\n");
+      const nodes = v.nodes
+        .slice(0, 5)
+        .map((n) => `    - ${n.target.join(" ")}\n      ${n.failureSummary?.replace(/\n/g, "\n      ") ?? ""}`)
+        .join("\n");
       return `[${v.impact}] ${v.id}: ${v.help} (${v.nodes.length} element${v.nodes.length === 1 ? "" : "s"})\n${nodes}`;
     })
     .join("\n");

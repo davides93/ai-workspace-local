@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MockTransport } from "./index";
 import { errorStatus } from "../../lib/errors";
+import { MockTransport } from "./index";
 
 // The demo carrier must follow the server's semantics for the provider settings the dialog relies on
 // (docs/architecture/model-hub.md §9) and reproduce the failures the models UI has to handle.
@@ -24,7 +24,9 @@ describe("provider settings on the demo transport", () => {
 
   it("Ollama takes an endpoint but no token", async () => {
     const api = new MockTransport();
-    expect((await api.setProviderAuth("ollama", undefined, "https://ollama-mirror.example")).endpoint).toBe("https://ollama-mirror.example");
+    expect((await api.setProviderAuth("ollama", undefined, "https://ollama-mirror.example")).endpoint).toBe(
+      "https://ollama-mirror.example",
+    );
     await expect(api.setProviderAuth("ollama", "x")).rejects.toThrow();
   });
 });
@@ -39,7 +41,9 @@ describe("failures of the demo hub", () => {
   });
 
   it("searching for 'offline' simulates an unreachable provider (502)", async () => {
-    const err = await new MockTransport().searchModels({ provider: "modelscope", q: "offline" }).catch((e: unknown) => e);
+    const err = await new MockTransport()
+      .searchModels({ provider: "modelscope", q: "offline" })
+      .catch((e: unknown) => e);
     expect(errorStatus(err)).toBe(502);
   });
 
@@ -55,6 +59,8 @@ describe("failures of the demo hub", () => {
     const models = await new MockTransport().models();
     expect(new Set(models.map((m) => m.origin))).toEqual(new Set(["aiw", "manual", "ollama", "lmstudio", "hf-cache"]));
     expect(models.filter((m) => m.origin === "aiw").every((m) => !!m.path)).toBe(true);
-    expect(models.filter((m) => !m.removable).every((m) => ["ollama", "lmstudio", "hf-cache"].includes(m.origin))).toBe(true);
+    expect(models.filter((m) => !m.removable).every((m) => ["ollama", "lmstudio", "hf-cache"].includes(m.origin))).toBe(
+      true,
+    );
   });
 });

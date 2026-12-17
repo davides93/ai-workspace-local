@@ -35,10 +35,15 @@ test.describe("allowed folders", () => {
     await expect(panel.getByRole("button", { name: "Aggiungi cartelle…" })).toBeEnabled();
   });
 
-  test("in the simple interface a refusal «fuori dal workspace» offers «Mostra tutte le sezioni → Impostazioni → Cartelle consentite»", async ({ page }) => {
+  test("in the simple interface a refusal «fuori dal workspace» offers «Mostra tutte le sezioni → Impostazioni → Cartelle consentite»", async ({
+    page,
+  }) => {
     // Settings is not in the simple interface, so the hint is a button that shows every section and opens Settings.
     await openApp(page, "/chat", { scenario: "mas" });
-    await page.getByRole("button", { name: /Guarda la cartella Download/ }).first().click();
+    await page
+      .getByRole("button", { name: /Guarda la cartella Download/ })
+      .first()
+      .click();
     const hint = page.getByRole("note").filter({ hasText: "fuori dal workspace" });
     await expect(hint).toBeVisible();
     await expect(hint.getByRole("link")).toHaveCount(0);
@@ -49,10 +54,16 @@ test.describe("allowed folders", () => {
 
   test("in the developer interface the same refusal links straight to Settings", async ({ page }) => {
     await openApp(page, "/chat", { scenario: "mas", mode: "developer" });
-    await page.getByRole("button", { name: /Guarda la cartella Download/ }).first().click();
+    await page
+      .getByRole("button", { name: /Guarda la cartella Download/ })
+      .first()
+      .click();
     const hint = page.getByRole("note").filter({ hasText: "fuori dal workspace" });
     await expect(hint).toBeVisible();
-    await expect(hint.getByRole("link", { name: "Impostazioni → Cartelle consentite" })).toHaveAttribute("href", "#/settings");
+    await expect(hint.getByRole("link", { name: "Impostazioni → Cartelle consentite" })).toHaveAttribute(
+      "href",
+      "#/settings",
+    );
   });
 });
 

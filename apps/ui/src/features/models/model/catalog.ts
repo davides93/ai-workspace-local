@@ -1,8 +1,7 @@
 import type { CatalogModel, DownloadProgress } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { formatBytes } from "../../../shared/lib/format";
 import { isActiveJob } from "./downloads";
-
-import { t } from "../../../shared/i18n";
 /** Entry that points to a whole repository instead of one file (the MLX entry): `source.file` is empty. */
 export function isWholeRepo(c: Pick<CatalogModel, "source">): boolean {
   return c.source.kind === "hf" && c.source.file === "";
@@ -51,9 +50,12 @@ export function platformNote(c: Pick<CatalogModel, "format" | "downloadable">): 
 /** Where a system model comes from, in a sentence. */
 export function systemNote(runtime: string | null): string {
   const where =
-    runtime === "apple-fm" ? t("models.da_apple_intelligence_su_iphone")
-    : runtime === "gemini-nano" ? t("models.da_android_aicore_sui_telefoni")
-    : runtime === "phi-silica" ? t("models.da_windows_sui_pc_copilot")
-    : t("models.dal_sistema_operativo");
+    runtime === "apple-fm"
+      ? t("models.da_apple_intelligence_su_iphone")
+      : runtime === "gemini-nano"
+        ? t("models.da_android_aicore_sui_telefoni")
+        : runtime === "phi-silica"
+          ? t("models.da_windows_sui_pc_copilot")
+          : t("models.dal_sistema_operativo");
   return t("models.viene_fornito_non_si_scarica", { where });
 }

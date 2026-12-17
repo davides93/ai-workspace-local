@@ -1,10 +1,15 @@
 import type { ReactNode } from "react";
+import { t } from "../i18n";
 import { IconButton } from "./Button";
 import { ModalShell } from "./modal";
-
-import { t } from "../i18n";
 /** Centered modal dialog (confirmations, short forms). */
-export function Dialog({ title, onClose, children, footer, size = "md" }: {
+export function Dialog({
+  title,
+  onClose,
+  children,
+  footer,
+  size = "md",
+}: {
   title: string;
   onClose: () => void;
   children: ReactNode;
@@ -24,7 +29,14 @@ export function Dialog({ title, onClose, children, footer, size = "md" }: {
 }
 
 /** Side panel (details, long forms). Same behaviour as Dialog: focus trap, Esc, focus restore, aria-modal. */
-export function Drawer({ title, subtitle, actions, onClose, children, footer }: {
+export function Drawer({
+  title,
+  subtitle,
+  actions,
+  onClose,
+  children,
+  footer,
+}: {
   title: string;
   subtitle?: string;
   actions?: ReactNode;
@@ -49,7 +61,17 @@ export function Drawer({ title, subtitle, actions, onClose, children, footer }: 
 }
 
 /** Bottom sheet on phones, centered dialog on wider screens. */
-export function Sheet({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Sheet({
+  title,
+  onClose,
+  children,
+  footer,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
   return (
     <ModalShell variant="sheet" title={title} onClose={onClose}>
       <div className="sheet-grip" aria-hidden="true" />

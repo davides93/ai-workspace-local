@@ -9,5 +9,7 @@
     --line: #5c7082;
     --code-bg: #060a0d;
   }
-  html:not([data-theme]) { background: #000000; }
+  html:not([data-theme]) {
+    background: #000000;
+  }
 }

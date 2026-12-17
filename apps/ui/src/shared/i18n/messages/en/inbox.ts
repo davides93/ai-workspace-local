@@ -3,11 +3,13 @@ import type { inboxIt } from "../it/inbox";
 
 export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.proposte": "Suggestions",
-  "inbox.cose_che_l_assistente_ha": "Things the assistant noticed while you were away. It does nothing on its own: it only goes ahead if you approve.",
+  "inbox.cose_che_l_assistente_ha":
+    "Things the assistant noticed while you were away. It does nothing on its own: it only goes ahead if you approve.",
   "inbox.controlla_adesso": "Check now",
   "inbox.fatto": "Done",
   "inbox.nessuna_proposta_per_ora": "No suggestions for now",
-  "inbox.accendi_l_assistente_proattivo_dalle": "Turn on the proactive assistant in Settings and it will start looking around.",
+  "inbox.accendi_l_assistente_proattivo_dalle":
+    "Turn on the proactive assistant in Settings and it will start looking around.",
   "inbox.quando_l_assistente_nota_qualcosa": "When the assistant notices something useful, you'll find it here.",
   "inbox.da_guardare": "To review",
   "inbox.fatte": "Done",
@@ -34,13 +36,16 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.scartata": "Dismissed",
   "inbox.scaduta": "Expired",
   "inbox.l_assistente_proattivo_e_spento": "The proactive assistant is off: turn it on in Settings.",
-  "inbox.fermato_dal_pulsante_di_emergenza": "Stopped by the kill switch: it resumes when you turn it back on in Settings.",
+  "inbox.fermato_dal_pulsante_di_emergenza":
+    "Stopped by the kill switch: it resumes when you turn it back on in Settings.",
   "inbox.riguarda_tra_circa_minuti": "Check again in about {min} minutes.",
   "inbox.riguarda_piu_tardi": "Check again later.",
   // ---- Background tasks
   "inbox.task_panel_title": "Background tasks",
-  "inbox.task_panel_hint": "What the assistant does while you are away. Every action that writes still asks for your confirmation.",
-  "inbox.task_none": "No background tasks. When you approve a suggestion you will find it here, with the controls to stop it or give it instructions.",
+  "inbox.task_panel_hint":
+    "What the assistant does while you are away. Every action that writes still asks for your confirmation.",
+  "inbox.task_none":
+    "No background tasks. When you approve a suggestion you will find it here, with the controls to stop it or give it instructions.",
   "inbox.task_list_error": "Cannot read the background tasks",
   "inbox.task_open_label": "Running and paused",
   "inbox.task_finished_title": "Finished",
@@ -61,8 +66,10 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.task_pause_battery": "The computer is on battery: it goes on by itself when you plug it in.",
   "inbox.task_pause_daily_budget": "It used up today's time for background tasks: it goes on by itself tomorrow.",
   "inbox.task_pause_task_budget": "It used all the budget you gave it: add time to let it go on.",
-  "inbox.task_pause_kill_switch": "Stopped by the emergency button: turn the assistant back on in settings, then resume it.",
-  "inbox.task_pause_restart": "It was interrupted because the app was restarted: it does not go on by itself, resume it when you like.",
+  "inbox.task_pause_kill_switch":
+    "Stopped by the emergency button: turn the assistant back on in settings, then resume it.",
+  "inbox.task_pause_restart":
+    "It was interrupted because the app was restarted: it does not go on by itself, resume it when you like.",
   "inbox.task_pause_error": "It could not start: try resuming it.",
   "inbox.task_progress_steps": "{n, plural, =0 {No steps yet} one {# step} other {# steps}}",
   "inbox.task_progress_tool": "last tool {tool}",
@@ -77,7 +84,7 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.task_add_time_anyway": "Add 10 minutes and resume anyway",
   "inbox.task_cancel": "Cancel",
   "inbox.task_cancel_title": "Cancel the task?",
-  "inbox.task_cancel_body": "\"{title}\" stops right away and does not start again. What it already did stays as it is.",
+  "inbox.task_cancel_body": '"{title}" stops right away and does not start again. What it already did stays as it is.',
   "inbox.task_cancel_confirm": "Cancel the task",
   "inbox.task_cancel_keep": "Leave it",
   "inbox.task_details": "Details",
@@ -111,15 +118,15 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.task_err_resume": "Could not resume the task: {error}",
   "inbox.task_err_instruction": "Could not send the instruction: {error}",
   "inbox.task_err_cancel": "Could not cancel the task: {error}",
-  "inbox.task_ann_new": "New task: \"{title}\".",
-  "inbox.task_ann_queued": "\"{title}\" is queued.",
-  "inbox.task_ann_running": "\"{title}\" is running.",
-  "inbox.task_ann_paused": "\"{title}\" is paused.",
-  "inbox.task_ann_stopping": "\"{title}\" stops after this step.",
-  "inbox.task_ann_waiting": "\"{title}\" is waiting for your confirmation for {tool}.",
-  "inbox.task_ann_succeeded": "\"{title}\" is finished.",
-  "inbox.task_ann_failed": "\"{title}\" failed.",
-  "inbox.task_ann_cancelled": "\"{title}\" was cancelled.",
+  "inbox.task_ann_new": 'New task: "{title}".',
+  "inbox.task_ann_queued": '"{title}" is queued.',
+  "inbox.task_ann_running": '"{title}" is running.',
+  "inbox.task_ann_paused": '"{title}" is paused.',
+  "inbox.task_ann_stopping": '"{title}" stops after this step.',
+  "inbox.task_ann_waiting": '"{title}" is waiting for your confirmation for {tool}.',
+  "inbox.task_ann_succeeded": '"{title}" is finished.',
+  "inbox.task_ann_failed": '"{title}" failed.',
+  "inbox.task_ann_cancelled": '"{title}" was cancelled.',
   "inbox.task_summary_running": "{n, plural, one {# task running} other {# tasks running}}",
   "inbox.task_summary_paused": "{n, plural, one {# task paused} other {# tasks paused}}",
   "inbox.task_overview_link": "See the tasks",
@@ -155,7 +162,8 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.proactive_proposals_waiting": "{n, plural, one {# proposal waiting} other {# proposals waiting}}",
   "inbox.proactive_confirmations_waiting": "{n, plural, one {# confirmation waiting} other {# confirmations waiting}}",
   "inbox.proactive_review": "Review",
-  "inbox.proactive_drawer_off_description": "Turn on the proactive assistant from the Menu and it will start looking around.",
+  "inbox.proactive_drawer_off_description":
+    "Turn on the proactive assistant from the Menu and it will start looking around.",
   "inbox.proactive_open_menu": "Open Menu",
   "inbox.proactive_halted_title": "Proactive assistant halted by Kill Switch",
   "inbox.proactive_halted_hint": "Background work stays paused until you resume it.",
@@ -166,7 +174,8 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.proactive_budget_today": "{used} of {total} min used today",
   "inbox.proactive_settings": "Settings",
   "inbox.proactive_optin_title": "Want morning briefings and suggestions?",
-  "inbox.proactive_optin_body": "In Propose mode the assistant checks for updates and prepares ready suggestions. Nothing runs until you approve.",
+  "inbox.proactive_optin_body":
+    "In Propose mode the assistant checks for updates and prepares ready suggestions. Nothing runs until you approve.",
   "inbox.proactive_optin_enable": "Enable Propose",
   "inbox.proactive_optin_dismiss": "Not now",
 };

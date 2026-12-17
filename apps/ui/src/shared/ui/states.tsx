@@ -1,13 +1,19 @@
-import type { CSSProperties, ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import type { CSSProperties, ReactNode } from "react";
+import { t, t as tr } from "../i18n";
 import { cx } from "../lib/cx";
 import { errorMessage } from "../lib/errors";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-
-import { t, t as tr } from "../i18n";
 /** Nothing to show yet: say why and offer the next step. */
-export function EmptyState({ icon, title, description, action, className, headingLevel = 3 }: {
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+  className,
+  headingLevel = 3,
+}: {
   icon?: string;
   title: string;
   /** `2` when the state sits straight under the page title (no section heading in between), so no level is skipped. */
@@ -27,7 +33,12 @@ export function EmptyState({ icon, title, description, action, className, headin
 }
 
 /** A request failed: show the reason and a retry button. */
-export function ErrorState({ error, onRetry, title = tr("ui.qualcosa_non_ha_funzionato"), retrying }: {
+export function ErrorState({
+  error,
+  onRetry,
+  title = tr("ui.qualcosa_non_ha_funzionato"),
+  retrying,
+}: {
   error: unknown;
   onRetry?: () => void;
   title?: string;
@@ -38,13 +49,25 @@ export function ErrorState({ error, onRetry, title = tr("ui.qualcosa_non_ha_funz
       <Icon name="alert" size={22} />
       <h3>{title}</h3>
       <p className="muted">{errorMessage(error)}</p>
-      {onRetry && <Button size="sm" icon="refresh" onClick={onRetry} disabled={retrying}>{t("ui.riprova")}</Button>}
+      {onRetry && (
+        <Button size="sm" icon="refresh" onClick={onRetry} disabled={retrying}>
+          {t("ui.riprova")}
+        </Button>
+      )}
     </div>
   );
 }
 
 /** Placeholder block shown while data loads. Sizes are layout values, not styling. */
-export function Skeleton({ width, height = 14, className }: { width?: number | string; height?: number | string; className?: string }) {
+export function Skeleton({
+  width,
+  height = 14,
+  className,
+}: {
+  width?: number | string;
+  height?: number | string;
+  className?: string;
+}) {
   const style: CSSProperties = { width, height };
   return <span className={cx("skeleton", className)} style={style} aria-hidden="true" />;
 }
@@ -55,7 +78,9 @@ export function SkeletonLines({ lines = 3 }: { lines?: number }) {
   return (
     <div className="skeleton-lines" role="status" aria-label={label}>
       <span className="sr-only">{label}</span>
-      {Array.from({ length: lines }, (_, i) => <Skeleton key={i} width={`${92 - ((i * 17) % 40)}%`} />)}
+      {Array.from({ length: lines }, (_, i) => (
+        <Skeleton key={i} width={`${92 - ((i * 17) % 40)}%`} />
+      ))}
     </div>
   );
 }
@@ -72,7 +97,9 @@ export function PageSkeleton() {
         <Skeleton width="min(520px, 90%)" />
       </div>
       <div className="skeleton-grid">
-        {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} height={96} className="skeleton-card" />)}
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton key={i} height={96} className="skeleton-card" />
+        ))}
       </div>
     </div>
   );
@@ -82,7 +109,13 @@ export function PageSkeleton() {
  * Uniform loading / error / empty handling of a query:
  * skeleton on the first load, error state with "Riprova", empty state when `isEmpty` says so.
  */
-export function QueryState<T>({ query, children, isEmpty, empty, skeleton }: {
+export function QueryState<T>({
+  query,
+  children,
+  isEmpty,
+  empty,
+  skeleton,
+}: {
   query: UseQueryResult<T>;
   children: (data: T) => ReactNode;
   isEmpty?: (data: T) => boolean;

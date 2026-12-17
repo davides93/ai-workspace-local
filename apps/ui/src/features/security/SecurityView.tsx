@@ -8,6 +8,7 @@ import { SandboxPanel } from "./components/SandboxPanel";
 import "./security.css";
 
 import { t as tr } from "../../shared/i18n";
+
 type Tab = "policy" | "hooks" | "sandbox" | "access" | "network";
 const TABS: Tab[] = ["policy", "hooks", "sandbox", "access", "network"];
 
@@ -17,12 +18,22 @@ export function SecurityView() {
   return (
     <Page>
       <PageHeader
-        eyebrow={tr("nav.group_control")} title={tr("security.sicurezza")}
+        eyebrow={tr("nav.group_control")}
+        title={tr("security.sicurezza")}
         subtitle={tr("security.cosa_puo_fare_un_agente")}
       />
       <Tabs
-        idPrefix="sec" label={tr("security.sicurezza")} value={tab} onChange={(t) => navigate(t === "policy" ? "/security" : `/security/${t}`)}
-        tabs={[{ id: "policy", label: tr("security.policy") }, { id: "hooks", label: tr("security.hook") }, { id: "sandbox", label: tr("security.sandbox") }, { id: "access", label: tr("security.accessi") }, { id: "network", label: tr("security.rete") }]}
+        idPrefix="sec"
+        label={tr("security.sicurezza")}
+        value={tab}
+        onChange={(t) => navigate(t === "policy" ? "/security" : `/security/${t}`)}
+        tabs={[
+          { id: "policy", label: tr("security.policy") },
+          { id: "hooks", label: tr("security.hook") },
+          { id: "sandbox", label: tr("security.sandbox") },
+          { id: "access", label: tr("security.accessi") },
+          { id: "network", label: tr("security.rete") },
+        ]}
       />
       <TabPanel idPrefix="sec" id={tab}>
         {tab === "policy" && (

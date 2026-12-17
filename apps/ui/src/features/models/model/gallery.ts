@@ -2,7 +2,8 @@ import type { CatalogModel, LocalModel } from "../../../shared/api/types";
 
 /** Models for a phone or tablet: the ones the OS provides plus the catalog entries tagged `mobile`. */
 export function isGalleryModel(c: Pick<CatalogModel, "tags" | "downloadable" | "source" | "format">): boolean {
-  if (c.format === "embeddings" || c.tags.includes("embeddings") || c.format === "ggml" || c.format === "piper") return false;
+  if (c.format === "embeddings" || c.tags.includes("embeddings") || c.format === "ggml" || c.format === "piper")
+    return false;
   if (!c.downloadable) return c.source.kind === "system" && c.source.runtime !== "phi-silica";
   return c.tags.includes("mobile");
 }
@@ -11,11 +12,17 @@ export function isGalleryModel(c: Pick<CatalogModel, "tags" | "downloadable" | "
 export function galleryModels(list: CatalogModel[]): CatalogModel[] {
   return list
     .filter(isGalleryModel)
-    .sort((a, b) => Number(a.downloadable) - Number(b.downloadable) || a.params_b - b.params_b || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        Number(a.downloadable) - Number(b.downloadable) || a.params_b - b.params_b || a.name.localeCompare(b.name),
+    );
 }
 
 /** The local model that a downloaded catalog entry became: matched by its file name. */
-export function findInstalled(c: Pick<CatalogModel, "source" | "downloadable">, models: LocalModel[]): LocalModel | undefined {
+export function findInstalled(
+  c: Pick<CatalogModel, "source" | "downloadable">,
+  models: LocalModel[],
+): LocalModel | undefined {
   if (!c.downloadable) return undefined;
   if (c.source.kind !== "hf" || !c.source.file) return undefined;
   const file = c.source.file;

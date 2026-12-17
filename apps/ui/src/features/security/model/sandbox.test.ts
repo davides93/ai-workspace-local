@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTAINMENT, KNOWN_LIMITS, containmentFor } from "./sandbox";
+import { CONTAINMENT, containmentFor, KNOWN_LIMITS } from "./sandbox";
 
 describe("sandbox facts", () => {
   it("covers every platform the app runs on, once", () => {

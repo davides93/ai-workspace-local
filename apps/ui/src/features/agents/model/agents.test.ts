@@ -2,12 +2,33 @@ import { describe, expect, it } from "vitest";
 import { agents, profiles } from "../../../shared/api/mock/fixtures";
 import type { AgentProfile } from "../../../shared/api/types";
 import {
-  BUILTIN_AGENT_IDS, NEW_AGENT, agentsUsingProfile, blankAgent, copyName, duplicateAgent, estimateTokens, hasErrors, idForNew, isBuiltinAgent,
-  cleanBudget, normalizeAgent, withKnowledge, parseSchemaText, schemaToText, slugify, uniqueId, unknownTools, validateAgent,
+  agentsUsingProfile,
+  BUILTIN_AGENT_IDS,
+  blankAgent,
+  cleanBudget,
+  copyName,
+  duplicateAgent,
+  estimateTokens,
+  hasErrors,
+  idForNew,
+  isBuiltinAgent,
+  NEW_AGENT,
+  normalizeAgent,
+  parseSchemaText,
+  schemaToText,
+  slugify,
+  uniqueId,
+  unknownTools,
+  validateAgent,
+  withKnowledge,
 } from "./agents";
 
 const ctx = { profileIds: profiles.map((p) => p.id), otherNames: [] as string[] };
-const valid = (over: Partial<AgentProfile> = {}): AgentProfile => ({ ...blankAgent("balanced"), name: "Revisore", ...over });
+const valid = (over: Partial<AgentProfile> = {}): AgentProfile => ({
+  ...blankAgent("balanced"),
+  name: "Revisore",
+  ...over,
+});
 
 describe("built-in agents", () => {
   it("are the seven seeded by the engine (the Assistente included)", () => {
@@ -74,7 +95,9 @@ describe("knowledge", () => {
 
 describe("normalizeAgent", () => {
   it("trims, dedupes the tools and clamps the turns", () => {
-    const n = normalizeAgent(valid({ name: "  Revisore ", description: " x ", tools: ["a", "a", "*"], max_turns: 9000 }));
+    const n = normalizeAgent(
+      valid({ name: "  Revisore ", description: " x ", tools: ["a", "a", "*"], max_turns: 9000 }),
+    );
     expect(n).toMatchObject({ name: "Revisore", description: "x", tools: ["*"], max_turns: 500 });
     expect(normalizeAgent(valid({ max_turns: 0 })).max_turns).toBe(1);
     // Candidate profiles are listed once, and an empty list is left out of the saved agent.
@@ -91,45 +114,79 @@ describe("validateAgent", () => {
 
   it("requires a name and a profile that exists", () => {
     const issues = validateAgent(valid({ name: " ", inference_profile: "ghost" }), ctx);
-    expect(issues.filter((i) => i.level === "error").map((i) => i.field).sort()).toEqual(["inference_profile", "name"]);
+    expect(
+      issues
+        .filter((i) => i.level === "error")
+        .map((i) => i.field)
+        .sort(),
+    ).toEqual(["inference_profile", "name"]);
     expect(hasErrors(issues)).toBe(true);
     expect(hasErrors(validateAgent(valid({ inference_profile: "" }), ctx))).toBe(true);
   });
 
   it("checks the turns", () => {
-    for (const max_turns of [0, 501, Number.NaN]) expect(hasErrors(validateAgent(valid({ max_turns }), ctx))).toBe(true);
+    for (const max_turns of [0, 501, Number.NaN])
+      expect(hasErrors(validateAgent(valid({ max_turns }), ctx))).toBe(true);
     expect(hasErrors(validateAgent(valid({ max_turns: 500 }), ctx))).toBe(false);
   });
 
   it("rejects a profile that does not exist even when no profile is left, once the list is loaded", () => {
-    const issues = validateAgent(valid({ inference_profile: "balanced" }), { profileIds: [], otherNames: [], profilesLoaded: true });
+    const issues = validateAgent(valid({ inference_profile: "balanced" }), {
+      profileIds: [],
+      otherNames: [],
+      profilesLoaded: true,
+    });
     expect(issues.map((i) => i.field)).toContain("inference_profile");
     expect(hasErrors(issues)).toBe(true);
     // Not loaded yet: nothing to say.
-    expect(validateAgent(valid({ inference_profile: "balanced" }), { profileIds: [], otherNames: [], profilesLoaded: false })).toEqual([]);
+    expect(
+      validateAgent(valid({ inference_profile: "balanced" }), {
+        profileIds: [],
+        otherNames: [],
+        profilesLoaded: false,
+      }),
+    ).toEqual([]);
   });
 
   it("accepts an automatic profile, which is not a stored one", () => {
     for (const id of ["auto:agent", "auto:chat", "auto:reasoning", "auto:vision"]) {
-      expect(validateAgent(valid({ inference_profile: id }), { profileIds: [], otherNames: [], profilesLoaded: true })).toEqual([]);
+      expect(
+        validateAgent(valid({ inference_profile: id }), { profileIds: [], otherNames: [], profilesLoaded: true }),
+      ).toEqual([]);
     }
     // Only the four tasks exist.
-    expect(hasErrors(validateAgent(valid({ inference_profile: "auto:nope" }), { profileIds: [], otherNames: [], profilesLoaded: true }))).toBe(true);
+    expect(
+      hasErrors(
+        validateAgent(valid({ inference_profile: "auto:nope" }), {
+          profileIds: [],
+          otherNames: [],
+          profilesLoaded: true,
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("lists the tools the catalogue does not know, as the backend does (MCP tools and * are always fine)", () => {
     const known = ["read_file", "todo"];
-    expect(unknownTools(["*", "read_file", "mcp__gone__x", "writ_file", "ghost"], known)).toEqual(["writ_file", "ghost"]);
+    expect(unknownTools(["*", "read_file", "mcp__gone__x", "writ_file", "ghost"], known)).toEqual([
+      "writ_file",
+      "ghost",
+    ]);
     const issues = validateAgent(valid({ tools: ["read_file", "writ_file", "ghost"] }), { ...ctx, knownTools: known });
     const bad = issues.find((i) => i.field === "tools" && i.level === "error");
     expect(bad?.message).toMatch(/writ_file, ghost/);
-    expect(hasErrors(validateAgent(valid({ tools: ["*", "mcp__gone__x"] }), { ...ctx, knownTools: known }))).toBe(false);
+    expect(hasErrors(validateAgent(valid({ tools: ["*", "mcp__gone__x"] }), { ...ctx, knownTools: known }))).toBe(
+      false,
+    );
     // Catalogue not loaded: nothing is flagged.
     expect(hasErrors(validateAgent(valid({ tools: ["ghost"] }), ctx))).toBe(false);
   });
 
   it("only warns about the risky choices", () => {
-    const issues = validateAgent(valid({ mode: "yolo", sandbox: "off", tools: [], system_prompt: "x".repeat(7000) }), { ...ctx, otherNames: ["revisore"] });
+    const issues = validateAgent(valid({ mode: "yolo", sandbox: "off", tools: [], system_prompt: "x".repeat(7000) }), {
+      ...ctx,
+      otherNames: ["revisore"],
+    });
     expect(hasErrors(issues)).toBe(false);
     expect(issues.map((i) => i.field).sort()).toEqual(["mode", "name", "sandbox", "system_prompt", "tools"]);
   });
@@ -171,9 +228,16 @@ describe("run budget", () => {
   });
   it("blocks saving on a limit the backend would refuse", () => {
     for (const bad of [{ max_turns: 0 }, { max_tokens: -5 }, { max_seconds: 1.5 }]) {
-      expect(validateAgent(valid({ budget: bad }), ctx).filter((i) => i.field === "budget" && i.level === "error"), JSON.stringify(bad)).toHaveLength(1);
+      expect(
+        validateAgent(valid({ budget: bad }), ctx).filter((i) => i.field === "budget" && i.level === "error"),
+        JSON.stringify(bad),
+      ).toHaveLength(1);
     }
-    expect(validateAgent(valid({ budget: { max_tokens: 1, max_turns: 3, max_seconds: 60 } }), ctx).filter((i) => i.field === "budget")).toEqual([]);
+    expect(
+      validateAgent(valid({ budget: { max_tokens: 1, max_turns: 3, max_seconds: 60 } }), ctx).filter(
+        (i) => i.field === "budget",
+      ),
+    ).toEqual([]);
     expect(validateAgent(valid(), ctx).filter((i) => i.field === "budget")).toEqual([]);
   });
 });

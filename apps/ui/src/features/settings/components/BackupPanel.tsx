@@ -1,11 +1,11 @@
-import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { useApi } from "../../../shared/api/context";
-import { errorMessage } from "../../../shared/lib/errors";
+import { t } from "../../../shared/i18n";
 import { downloadBase64, downloadFile } from "../../../shared/lib/download";
+import { errorMessage } from "../../../shared/lib/errors";
 import { formatBytes } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
-import { t } from "../../../shared/i18n";
 import { Button, Pill, Section } from "../../../shared/ui";
 
 /** Backup of the data folder and the exportable diagnostics. Restore is CLI-only (daemon stopped) and the panel says so. */
@@ -38,16 +38,30 @@ export function BackupPanel() {
           <span>{t("settings.backup_includi_segreti")}</span>
           {withSecrets && <Pill tone="warn">{t("settings.backup_sensibile")}</Pill>}
         </label>
-        {withSecrets && <p className="set-warn"><span>{t("settings.backup_segreti_avviso")}</span></p>}
+        {withSecrets && (
+          <p className="set-warn">
+            <span>{t("settings.backup_segreti_avviso")}</span>
+          </p>
+        )}
         <div className="bkp-actions">
-          <Button variant="primary" disabled={backup.isPending} onClick={() => backup.mutate()}>{t("settings.backup_crea")}</Button>
+          <Button variant="primary" disabled={backup.isPending} onClick={() => backup.mutate()}>
+            {t("settings.backup_crea")}
+          </Button>
         </div>
-        <p className="set-hint"><b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}</p>
+        <p className="set-hint">
+          <b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}
+        </p>
         <p className="set-hint">{t("settings.diagnostica_descrizione")}</p>
         <div className="bkp-actions">
-          <Button disabled={diag.isPending} onClick={() => diag.mutate()}>{t("settings.diagnostica_scarica")}</Button>
+          <Button disabled={diag.isPending} onClick={() => diag.mutate()}>
+            {t("settings.diagnostica_scarica")}
+          </Button>
         </div>
-        {error && <p role="alert" className="set-warn"><span>{error}</span></p>}
+        {error && (
+          <p role="alert" className="set-warn">
+            <span>{error}</span>
+          </p>
+        )}
       </div>
     </Section>
   );

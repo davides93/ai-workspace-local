@@ -1,12 +1,14 @@
 // Italian messages of "activity" (source of truth). One entry per line.
 export const activityIt = {
   "activity.attivita": "Attività",
-  "activity.audit_trail_di_ogni_decisione": "Audit trail di ogni decisione di policy, azione dei tool e comando di sistema.",
+  "activity.audit_trail_di_ogni_decisione":
+    "Audit trail di ogni decisione di policy, azione dei tool e comando di sistema.",
   "activity.esporta_json": "Esporta JSON",
   "activity.ultime_voci": "ultime {BACKEND_LIMIT} voci",
   "activity.l_elenco_e_al_limite": " L'elenco è al limite, quindi alcune voci più vecchie potrebbero mancare.",
   "activity.ancora_nessuna_attivita": "Ancora nessuna attività",
-  "activity.qui_compaiono_le_decisioni_di": "Qui compaiono le decisioni di policy, le azioni dei tool e i comandi di sistema.",
+  "activity.qui_compaiono_le_decisioni_di":
+    "Qui compaiono le decisioni di policy, le azioni dei tool e i comandi di sistema.",
   "activity.ancora_nessuna_attivita_2": "Ancora nessuna attività.",
   "activity.agenti": "Agenti",
   "activity.filtri_dell_attivita": "Filtri dell'attività",
@@ -45,7 +47,8 @@ export const activityIt = {
   "activity.conferma_richiesta": "Conferma richiesta",
   "activity.negato": "Negato",
   "activity.rifiutato": "Rifiutato",
-  "activity.il_workspace_restituisce_soltanto_le": "Il workspace restituisce soltanto le {latest} dell'audit: la cronologia più vecchia non è raggiungibile da questa pagina.",
+  "activity.il_workspace_restituisce_soltanto_le":
+    "Il workspace restituisce soltanto le {latest} dell'audit: la cronologia più vecchia non è raggiungibile da questa pagina.",
   "activity.righe_da_a_di_totale": "Righe {range} di {total}",
   "activity.audit_export_source": "Audit trail di AI Workspace Local (le ultime {BACKEND_LIMIT} voci)",
 } as const;

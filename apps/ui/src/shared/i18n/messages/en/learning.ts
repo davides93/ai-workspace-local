@@ -13,7 +13,8 @@ export const learningEn: Record<keyof typeof learningIt, string> = {
   "learning.scarta": "Dismiss",
   "learning.vedi_la_conversazione": "See the conversation",
   "learning.lezioni_da_rivedere": "Lessons to review",
-  "learning.nessuna_lezione_in_attesa_dopo": "No lessons waiting. After a thumbs down, the agent can propose what to remember: you decide.",
+  "learning.nessuna_lezione_in_attesa_dopo":
+    "No lessons waiting. After a thumbs down, the agent can propose what to remember: you decide.",
   "learning.vuoi_che_lo_ricordi": "Do you want me to remember it?",
   "learning.conferma": "Confirm",
   "learning.ho_proposto_una_lezione_la": "I proposed a lesson: you'll find it on Home",

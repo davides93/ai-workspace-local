@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { DOWNLOAD_STATUS, etaSeconds, filesLabel, formatEta, isActiveJob, jobName, progressRatio, retryPlan, sortJobs, summarizeQueue } from "./downloads";
+import {
+  DOWNLOAD_STATUS,
+  etaSeconds,
+  filesLabel,
+  formatEta,
+  isActiveJob,
+  jobName,
+  progressRatio,
+  retryPlan,
+  sortJobs,
+  summarizeQueue,
+} from "./downloads";
 import { job } from "./testdata";
 
 const MB = 1024 ** 2;
@@ -10,7 +21,14 @@ describe("isActiveJob", () => {
     expect((["done", "error", "cancelled"] as const).some((status) => isActiveJob({ status }))).toBe(false);
   });
   it("labels every status the backend can send", () => {
-    expect(Object.keys(DOWNLOAD_STATUS).sort()).toEqual(["cancelled", "done", "error", "queued", "running", "verifying"]);
+    expect(Object.keys(DOWNLOAD_STATUS).sort()).toEqual([
+      "cancelled",
+      "done",
+      "error",
+      "queued",
+      "running",
+      "verifying",
+    ]);
   });
 });
 
@@ -88,23 +106,37 @@ describe("retryPlan", () => {
   const catalog = new Set(["qwen3-4b"]);
 
   it("pulls a curated catalog entry again by its id", () => {
-    expect(retryPlan(job({ status: "error", model_id: "qwen3-4b", provider: "hf" }), catalog)).toEqual({ kind: "pull", request: "qwen3-4b" });
+    expect(retryPlan(job({ status: "error", model_id: "qwen3-4b", provider: "hf" }), catalog)).toEqual({
+      kind: "pull",
+      request: "qwen3-4b",
+    });
   });
 
   it("rebuilds a hub request from provider, model_ref and variant", () => {
-    expect(retryPlan(job({ status: "error", provider: "hf", model_ref: "Qwen/Qwen3-4B-GGUF", variant: "Q8_0" }), catalog)).toEqual({
+    expect(
+      retryPlan(job({ status: "error", provider: "hf", model_ref: "Qwen/Qwen3-4B-GGUF", variant: "Q8_0" }), catalog),
+    ).toEqual({
       kind: "pull",
       request: { provider: "hf", model: "Qwen/Qwen3-4B-GGUF", variant: "Q8_0" },
     });
-    expect(retryPlan(job({ status: "cancelled", provider: "ollama", model_ref: "qwen3:4b", variant: "" }), catalog)).toEqual({
+    expect(
+      retryPlan(job({ status: "cancelled", provider: "ollama", model_ref: "qwen3:4b", variant: "" }), catalog),
+    ).toEqual({
       kind: "pull",
       request: { provider: "ollama", model: "qwen3:4b", variant: "" },
     });
   });
 
   it("reopens the URL form instead of guessing the optional name and sha256", () => {
-    expect(retryPlan(job({ status: "error", provider: "url", model_ref: "https://x.org/a.gguf", model_id: "url/a" }), catalog)).toEqual({ kind: "url", url: "https://x.org/a.gguf" });
-    expect(retryPlan(job({ status: "error", provider: "url", model_ref: "not-a-url", model_id: "url/a" }), catalog)).toBeNull();
+    expect(
+      retryPlan(
+        job({ status: "error", provider: "url", model_ref: "https://x.org/a.gguf", model_id: "url/a" }),
+        catalog,
+      ),
+    ).toEqual({ kind: "url", url: "https://x.org/a.gguf" });
+    expect(
+      retryPlan(job({ status: "error", provider: "url", model_ref: "not-a-url", model_id: "url/a" }), catalog),
+    ).toBeNull();
   });
 
   it("offers nothing for active or finished jobs, or when the request cannot be rebuilt", () => {

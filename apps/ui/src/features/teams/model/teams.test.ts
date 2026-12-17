@@ -1,15 +1,37 @@
 import { describe, expect, it } from "vitest";
-import type { AgentProfile, TeamDef } from "../../../shared/api/types";
 import { agents as demoAgents, teams as demoTeams } from "../../../shared/api/mock/fixtures";
+import type { AgentProfile, TeamDef } from "../../../shared/api/types";
 import {
-  blankTeam, duplicateTeam, hasErrors, idForNew, isTeamAgentId, MAX_MEMBERS, normalizeTeam, remoteOptions, teamAgentId, teamAsAgent, teamIdOf, validateTeam,
+  blankTeam,
+  duplicateTeam,
+  hasErrors,
+  idForNew,
+  isTeamAgentId,
+  MAX_MEMBERS,
+  normalizeTeam,
+  remoteOptions,
+  teamAgentId,
+  teamAsAgent,
+  teamIdOf,
+  validateTeam,
 } from "./teams";
 
 const ctx = { agentIds: ["a", "b", "c"], agentsLoaded: true, otherNames: [] as string[] };
 const team = (patch: Partial<TeamDef> = {}): TeamDef => ({
-  id: "t", name: "Squadra", description: "", strategy: "pipeline", members: [{ agent: "a", role: "" }, { agent: "b", role: "" }], ...patch,
+  id: "t",
+  name: "Squadra",
+  description: "",
+  strategy: "pipeline",
+  members: [
+    { agent: "a", role: "" },
+    { agent: "b", role: "" },
+  ],
+  ...patch,
 });
-const messages = (t: TeamDef, c = ctx) => validateTeam(t, c).filter((i) => i.level === "error").map((i) => i.message);
+const messages = (t: TeamDef, c = ctx) =>
+  validateTeam(t, c)
+    .filter((i) => i.level === "error")
+    .map((i) => i.message);
 
 describe("team agent ids", () => {
   it("round-trips through the `team:` prefix", () => {
@@ -28,10 +50,28 @@ describe("team agent ids", () => {
 
 describe("normalizeTeam", () => {
   it("trims, and keeps only what the strategy uses", () => {
-    const n = normalizeTeam(team({ name: "  X ", strategy: "pipeline", supervisor: "c", aggregator: "c", members: [{ agent: " a ", role: " r " }] }));
-    expect(n).toEqual({ id: "t", name: "X", description: "", strategy: "pipeline", members: [{ agent: "a", role: "r" }] });
-    expect(normalizeTeam(team({ strategy: "supervisor", supervisor: "c", aggregator: "a" }))).toMatchObject({ supervisor: "c" });
-    expect(normalizeTeam(team({ strategy: "supervisor", supervisor: "c", aggregator: "a" }))).not.toHaveProperty("aggregator");
+    const n = normalizeTeam(
+      team({
+        name: "  X ",
+        strategy: "pipeline",
+        supervisor: "c",
+        aggregator: "c",
+        members: [{ agent: " a ", role: " r " }],
+      }),
+    );
+    expect(n).toEqual({
+      id: "t",
+      name: "X",
+      description: "",
+      strategy: "pipeline",
+      members: [{ agent: "a", role: "r" }],
+    });
+    expect(normalizeTeam(team({ strategy: "supervisor", supervisor: "c", aggregator: "a" }))).toMatchObject({
+      supervisor: "c",
+    });
+    expect(normalizeTeam(team({ strategy: "supervisor", supervisor: "c", aggregator: "a" }))).not.toHaveProperty(
+      "aggregator",
+    );
     expect(normalizeTeam(team({ strategy: "parallel", aggregator: "c" }))).toMatchObject({ aggregator: "c" });
   });
   it("drops empty budget limits", () => {
@@ -51,18 +91,33 @@ describe("validateTeam", () => {
     expect(messages(team({ members: [] }))).toEqual(["Aggiungi almeno un membro."]);
     const many = Array.from({ length: MAX_MEMBERS + 1 }, (_, i) => ({ agent: `remote:r${i}`, role: "" }));
     expect(messages(team({ members: many }))).toEqual([`Un team ha al massimo ${MAX_MEMBERS} membri.`]);
-    expect(messages(team({ members: [{ agent: "a", role: "" }, { agent: "a", role: "" }] }))).toEqual(["L'agente «a» compare più volte."]);
+    expect(
+      messages(
+        team({
+          members: [
+            { agent: "a", role: "" },
+            { agent: "a", role: "" },
+          ],
+        }),
+      ),
+    ).toEqual(["L'agente «a» compare più volte."]);
   });
   it("checks that the agents exist, except remote ones", () => {
-    expect(messages(team({ members: [{ agent: "zz", role: "" }] }))).toEqual(["L'agente «zz» non esiste più: toglilo o sostituiscilo."]);
+    expect(messages(team({ members: [{ agent: "zz", role: "" }] }))).toEqual([
+      "L'agente «zz» non esiste più: toglilo o sostituiscilo.",
+    ]);
     expect(messages(team({ members: [{ agent: "remote:r1", role: "" }] }))).toEqual([]);
     // The list of agents has not arrived: nothing is flagged.
     expect(messages(team({ members: [{ agent: "zz", role: "" }] }), { ...ctx, agentsLoaded: false })).toEqual([]);
   });
   it("needs a supervisor that is not a member, and an existing aggregator", () => {
     expect(messages(team({ strategy: "supervisor" }))).toEqual(["Scegli il supervisore."]);
-    expect(messages(team({ strategy: "supervisor", supervisor: "a" }))).toEqual(["Il supervisore non può essere anche un membro."]);
-    expect(messages(team({ strategy: "supervisor", supervisor: "zz" }))).toEqual(["Il supervisore «zz» non esiste più."]);
+    expect(messages(team({ strategy: "supervisor", supervisor: "a" }))).toEqual([
+      "Il supervisore non può essere anche un membro.",
+    ]);
+    expect(messages(team({ strategy: "supervisor", supervisor: "zz" }))).toEqual([
+      "Il supervisore «zz» non esiste più.",
+    ]);
     expect(messages(team({ strategy: "parallel", aggregator: "zz" }))).toEqual(["L'aggregatore «zz» non esiste più."]);
   });
   it("flags budget limits under 1", () => {
@@ -90,8 +145,17 @@ describe("blank and duplicate", () => {
 });
 
 describe("teamAsAgent", () => {
-  const agent = (id: string, mode: AgentProfile["mode"], sandbox: AgentProfile["sandbox"]): AgentProfile =>
-    ({ id, name: id, description: "", inference_profile: `p-${id}`, system_prompt: "", tools: ["*"], mode, sandbox, max_turns: 5 });
+  const agent = (id: string, mode: AgentProfile["mode"], sandbox: AgentProfile["sandbox"]): AgentProfile => ({
+    id,
+    name: id,
+    description: "",
+    inference_profile: `p-${id}`,
+    system_prompt: "",
+    tools: ["*"],
+    mode,
+    sandbox,
+    max_turns: 5,
+  });
   const all = [agent("a", "plan", "read-only"), agent("b", "auto", "workspace-write"), agent("c", "ask", "read-only")];
 
   it("runs a supervisor team as its supervisor, under the team's name", () => {
@@ -120,6 +184,10 @@ describe("remoteOptions", () => {
 describe("the demo teams", () => {
   it("are valid against the demo agents", () => {
     const c = { agentIds: demoAgents.map((a) => a.id), agentsLoaded: true, otherNames: [] };
-    for (const t of demoTeams) expect(validateTeam(t, c).filter((i) => i.level === "error"), t.id).toEqual([]);
+    for (const t of demoTeams)
+      expect(
+        validateTeam(t, c).filter((i) => i.level === "error"),
+        t.id,
+      ).toEqual([]);
   });
 });

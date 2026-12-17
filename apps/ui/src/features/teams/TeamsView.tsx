@@ -19,17 +19,35 @@ export function TeamsView() {
   return (
     <Page className="agents-page">
       <PageHeader
-        eyebrow={tr("nav.group_work")} title={tr("teams.team")}
+        eyebrow={tr("nav.group_work")}
+        title={tr("teams.team")}
         subtitle={tr("teams.un_team_riunisce_piu_agenti")}
-        actions={<Link to="/teams/new" className="btn primary"><Icon name="plus" size={15} /> {tr("teams.nuovo_team")}</Link>}
+        actions={
+          <Link to="/teams/new" className="btn primary">
+            <Icon name="plus" size={15} /> {tr("teams.nuovo_team")}
+          </Link>
+        }
       />
       <QueryState
-        query={teams} isEmpty={(t) => t.length === 0 && !teamId}
-        empty={<EmptyState icon="team" title={tr("teams.nessun_team")} description={tr("teams.crea_il_primo_team_scegli")} action={<Link to="/teams/new" className="btn primary">{tr("teams.nuovo_team")}</Link>} />}
+        query={teams}
+        isEmpty={(t) => t.length === 0 && !teamId}
+        empty={
+          <EmptyState
+            icon="team"
+            title={tr("teams.nessun_team")}
+            description={tr("teams.crea_il_primo_team_scegli")}
+            action={
+              <Link to="/teams/new" className="btn primary">
+                {tr("teams.nuovo_team")}
+              </Link>
+            }
+          />
+        }
       >
         {(all) => (
           <MasterDetail
-            className="agents-ws" detailOpen={!!teamId}
+            className="agents-ws"
+            detailOpen={!!teamId}
             list={<TeamList teams={all} selectedId={selectedId} />}
             detail={selectedId ? <TeamEditor teamId={selectedId} from={query.from} /> : null}
           />

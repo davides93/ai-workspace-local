@@ -4,7 +4,10 @@ import { ROUTES, routeHref, TAB_ROUTES } from "./routes";
 
 describe("parseHash", () => {
   it("splits path and query", () => {
-    expect(parseHash("#/models/discover?provider=hf&q=qwen%203")).toEqual({ path: "/models/discover", query: { provider: "hf", q: "qwen 3" } });
+    expect(parseHash("#/models/discover?provider=hf&q=qwen%203")).toEqual({
+      path: "/models/discover",
+      query: { provider: "hf", q: "qwen 3" },
+    });
   });
   it("treats an empty hash as the root", () => {
     expect(parseHash("")).toEqual({ path: "/", query: {} });
@@ -103,7 +106,17 @@ describe("legacyRedirect", () => {
     expect(legacyRedirect("#whatever")).toBe("#/whatever");
   });
   it("redirected hashes resolve to routes", () => {
-    for (const old of ["#chat", "#agents", "#workflows", "#runtimes", "#models", "#devices", "#tools", "#activity", "#preferences"]) {
+    for (const old of [
+      "#chat",
+      "#agents",
+      "#workflows",
+      "#runtimes",
+      "#models",
+      "#devices",
+      "#tools",
+      "#activity",
+      "#preferences",
+    ]) {
       expect(resolveRoute(ROUTES, legacyRedirect(old)!)).not.toBeNull();
     }
   });

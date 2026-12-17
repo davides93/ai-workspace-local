@@ -42,14 +42,24 @@ export function uniqueId(base: string, taken: Iterable<string>): string {
 }
 
 /** The profile with another model and runtime. A context larger than the model's window is brought back to it. */
-export function applyModelToProfile(profile: InferenceProfile, model: Pick<LocalModel, "id" | "context_length">, runtimeId: string): InferenceProfile {
+export function applyModelToProfile(
+  profile: InferenceProfile,
+  model: Pick<LocalModel, "id" | "context_length">,
+  runtimeId: string,
+): InferenceProfile {
   const params = { ...profile.params };
-  if (model.context_length && params.context && params.context > model.context_length) params.context = model.context_length;
+  if (model.context_length && params.context && params.context > model.context_length)
+    params.context = model.context_length;
   return { ...profile, model: model.id, runtime_id: runtimeId, params };
 }
 
 /** A new profile for the model with moderate defaults (the context never exceeds what the model supports). */
-export function newProfileFor(model: Pick<LocalModel, "id" | "name" | "context_length">, runtimeId: string, name: string, takenIds: Iterable<string>): InferenceProfile {
+export function newProfileFor(
+  model: Pick<LocalModel, "id" | "name" | "context_length">,
+  runtimeId: string,
+  name: string,
+  takenIds: Iterable<string>,
+): InferenceProfile {
   const clean = name.trim();
   const context = Math.min(model.context_length ?? 8192, 32768);
   return {

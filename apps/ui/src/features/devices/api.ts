@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useSystem } from "../../shared/query/system";
 
-import { t } from "../../shared/i18n";
 const MESH_POLL_MS = 8_000;
 
 export function useMesh() {
@@ -28,7 +28,8 @@ export function usePairPeer() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { address: string; code: string; fingerprint?: string }) => api.pairPeer(v.address, v.code, v.fingerprint),
+    mutationFn: (v: { address: string; code: string; fingerprint?: string }) =>
+      api.pairPeer(v.address, v.code, v.fingerprint),
     onSuccess: (p) => {
       toast(t("devices.accoppiato_con_i_suoi_modelli", { name: p.name }));
       void qc.invalidateQueries({ queryKey: qk.mesh() });

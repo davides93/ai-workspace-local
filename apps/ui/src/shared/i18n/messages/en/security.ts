@@ -3,7 +3,8 @@ import type { securityIt } from "../it/security";
 
 export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.sicurezza": "Security",
-  "security.cosa_puo_fare_un_agente": "What an agent can do without asking: tool rules, control hooks, command containment, device access and network encryption.",
+  "security.cosa_puo_fare_un_agente":
+    "What an agent can do without asking: tool rules, control hooks, command containment, device access and network encryption.",
   "security.policy": "Policy",
   "security.hook": "Hooks",
   "security.sandbox": "Sandbox",
@@ -13,8 +14,10 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.valgono_per_tutti_gli_agenti": "They apply to all agents, on top of their approval mode.",
   "security.hook_del_ciclo_di_vita": "Lifecycle hooks",
   "security.comandi_di_shell_che_ricevono": "Shell commands that receive the event as JSON and can block it.",
-  "security.chi_puo_usare_questo_computer": "Who can use this computer over the network: each device has its own token and can be disconnected individually.",
-  "security.come_questo_computer_e_raggiungibile": "How this computer can be reached and whether the traffic is encrypted.",
+  "security.chi_puo_usare_questo_computer":
+    "Who can use this computer over the network: each device has its own token and can be disconnected individually.",
+  "security.come_questo_computer_e_raggiungibile":
+    "How this computer can be reached and whether the traffic is encrypted.",
   "security.revocato": "revoked",
   "security.scaduto": "expired",
   "security.ruota": "Rotate",
@@ -33,19 +36,25 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.fatto": "Done",
   "security.nuovo_token_per_un_app": "New token for an app",
   "security.crea": "Create",
-  "security.il_token_permette_solo_le": "The token only allows OpenAI- and Anthropic-compatible requests ({span}): it can't change settings or read your chats.",
+  "security.il_token_permette_solo_le":
+    "The token only allows OpenAI- and Anthropic-compatible requests ({span}): it can't change settings or read your chats.",
   "security.nome_dell_app": "App name",
   "security.per_esempio_editor_script_di": "For example: editor, home script",
   "security.scadenza": "Expiration",
   "security.anche_il_server_mcp": "Also allow the MCP server",
   "security.anche_gli_agenti_a2a": "Also allow agents (A2A)",
   "security.gli_hook_eseguono_comandi_sul": "Hooks run commands on your computer",
-  "security.ogni_hook_e_un_comando": "Each hook is a shell command that runs with your privileges, as if you ran it yourself: it does not go through the sandbox or the policy rules. Only add commands and scripts you trust.",
-  "security.il_comando_riceve_l_evento": "The command receives the event as JSON on stdin. Exiting with code {code} blocks the action (the message on stderr becomes the reason).",
-  "security.se_il_comando_non_parte": "If the command doesn't start or exceeds the timeout, it's ignored and the action goes ahead: to block it, exit with code 2.",
-  "security.gli_hook_dello_stesso_evento": "Hooks for the same event run in list order; the first one that blocks stops the rest.",
+  "security.ogni_hook_e_un_comando":
+    "Each hook is a shell command that runs with your privileges, as if you ran it yourself: it does not go through the sandbox or the policy rules. Only add commands and scripts you trust.",
+  "security.il_comando_riceve_l_evento":
+    "The command receives the event as JSON on stdin. Exiting with code {code} blocks the action (the message on stderr becomes the reason).",
+  "security.se_il_comando_non_parte":
+    "If the command doesn't start or exceeds the timeout, it's ignored and the action goes ahead: to block it, exit with code 2.",
+  "security.gli_hook_dello_stesso_evento":
+    "Hooks for the same event run in list order; the first one that blocks stops the rest.",
   "security.nessun_hook": "No hooks",
-  "security.un_hook_esegue_un_comando": "A hook runs a command when something happens: you can check, modify or block the agents' actions.",
+  "security.un_hook_esegue_un_comando":
+    "A hook runs a command when something happens: you can check, modify or block the agents' actions.",
   "security.aggiungi_un_hook": "Add a hook",
   "security.evento_dell_hook": "Hook {n} event",
   "security.non_ancora_attivo": " (not active yet)",
@@ -62,19 +71,23 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.certificato_scaricato": "Certificate downloaded",
   "security.caricamento": "Loading…",
   "security.rete_in_chiaro": "Unencrypted network.",
-  "security.questo_computer_e_raggiungibile_dalla": "{b} This computer can be reached from the local network over HTTP without encryption: anyone on the same network can read the pairing code, the tokens and the conversations. Choose “AIW certificate” below and restart the service.",
+  "security.questo_computer_e_raggiungibile_dalla":
+    "{b} This computer can be reached from the local network over HTTP without encryption: anyone on the same network can read the pairing code, the tokens and the conversations. Choose “AIW certificate” below and restart the service.",
   "security.tls_non_disponibile": "TLS not available: {error}",
   "security.cifratura_della_rete": "Network encryption",
-  "security.indica_il_certificato_e_la": "Specify the certificate and key (PEM files) in Settings: “server.tls.cert_file” and “server.tls.key_file”.",
+  "security.indica_il_certificato_e_la":
+    "Specify the certificate and key (PEM files) in Settings: “server.tls.cert_file” and “server.tls.key_file”.",
   "security.impronta_del_certificato": "Certificate fingerprint",
   "security.impronta_sha_256_dell_autorita": "Fingerprint (SHA-256) of the AIW certificate authority",
   "security.impronta_sha_256_del_certificato": "Fingerprint (SHA-256) of the certificate",
   "security.scarica_il_certificato": "Download the certificate",
   "security.browser_su_un_altro_dispositivo": "Browser on another device:",
   "security.come_si_decide": "How decisions are made",
-  "security.nega_prevale_su_consenti_che": "Deny takes precedence over Allow, which takes precedence over Ask; with no rules, the mode decides.",
+  "security.nega_prevale_su_consenti_che":
+    "Deny takes precedence over Allow, which takes precedence over Ask; with no rules, the mode decides.",
   "security.nega": "Deny",
-  "security.una_regola_che_combacia_vince": "A matching {b} rule always wins, even over approvals already given in this session.",
+  "security.una_regola_che_combacia_vince":
+    "A matching {b} rule always wins, even over approvals already given in this session.",
   "security.consenti": "Allow",
   "security.chiedi": "Ask",
   "security.altrimenti_vince_una_regola_poi": "Otherwise an {b} rule wins, then an {b2} one.",
@@ -93,16 +106,20 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.eval": "eval",
   "security.ssh_host_comando": "ssh host command",
   "security.docker_run": "docker run",
-  "security.un_comando_di_shell_viene": "A shell command is first split into the simple commands it contains: those separated by {code}, {code2}, {code3}, {code4}, {code5} or by a new line, those inside {code6}, backticks, {code7} and parentheses, and those after {code8}, {code9}, {code10}, {code11} and {code12}. A {b} rule applies if it matches {b2} of these commands (or the whole text); an {b3} rule with a pattern applies only if {b4} command is allowed by some rule. So {code13} allows {code14} but not {code15}. Anything the program can't parse with certainty (unclosed quotes, {code16}, here-documents, a command name that comes from a variable, {code17} inside {code18}) is never allowed by a rule: it falls back to the approval mode, so you're usually asked. Deny and Ask rules still look at everything that was parsed. Programs that launch other programs in their own way aren't recognized (for example {code19} or {code20}): only the text of the call counts there. On Windows, commands are PowerShell commands and names are compared case-insensitively.",
-  "security.la_precedenza_dipende_dall_azione": "Precedence depends on the action, not the position: the order is just for reading the list and, among rules with the same action, determines which one is cited.",
+  "security.un_comando_di_shell_viene":
+    "A shell command is first split into the simple commands it contains: those separated by {code}, {code2}, {code3}, {code4}, {code5} or by a new line, those inside {code6}, backticks, {code7} and parentheses, and those after {code8}, {code9}, {code10}, {code11} and {code12}. A {b} rule applies if it matches {b2} of these commands (or the whole text); an {b3} rule with a pattern applies only if {b4} command is allowed by some rule. So {code13} allows {code14} but not {code15}. Anything the program can't parse with certainty (unclosed quotes, {code16}, here-documents, a command name that comes from a variable, {code17} inside {code18}) is never allowed by a rule: it falls back to the approval mode, so you're usually asked. Deny and Ask rules still look at everything that was parsed. Programs that launch other programs in their own way aren't recognized (for example {code19} or {code20}): only the text of the call counts there. On Windows, commands are PowerShell commands and names are compared case-insensitively.",
+  "security.la_precedenza_dipende_dall_azione":
+    "Precedence depends on the action, not the position: the order is just for reading the list and, among rules with the same action, determines which one is cited.",
   "security.nessuna_regola": "No rules",
-  "security.senza_regole_decide_solo_la": "With no rules, only the agent's approval mode decides. Add a rule to explicitly allow, deny or ask before using a tool.",
+  "security.senza_regole_decide_solo_la":
+    "With no rules, only the agent's approval mode decides. Add a rule to explicitly allow, deny or ask before using a tool.",
   "security.aggiungi_una_regola": "Add a rule",
   "security.tool_glob": "Tool (glob)",
   "security.pattern_glob_facoltativo": "Pattern (glob, optional)",
   "security.azione": "Action",
   "security.aggiungi_regola": "Add rule",
-  "security.il_pattern_confronta_il_comando": "The pattern is matched against the call's command, path or URL; a pattern ending with {code} also works as a prefix.",
+  "security.il_pattern_confronta_il_comando":
+    "The pattern is matched against the call's command, path or URL; a pattern ending with {code} also works as a prefix.",
   "security.correggi_le_regole_evidenziate": "Fix the highlighted rules",
   "security.salva_regole": "Save rules",
   "security.le_regole_di_policy": "the policy rules",
@@ -116,7 +133,8 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.combacia": "matches",
   "security.la_regola": "rule {n}",
   "security.prova_una_chiamata": "Try a call",
-  "security.indica_cosa_farebbe_un_agente": "Check what an agent would do: the test uses the rules above, including unsaved ones, and the same logic as the backend.",
+  "security.indica_cosa_farebbe_un_agente":
+    "Check what an agent would do: the test uses the rules above, including unsaved ones, and the same logic as the backend.",
   "security.tool": "Tool",
   "security.shell": "shell",
   "security.soggetto": "Subject",
@@ -136,31 +154,40 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.nessuna_regola_decide": "No rule decides: {reason}.",
   "security.indica_un_tool_per_vedere": "Choose a tool to see the outcome.",
   "security.valori_correnti": "Current values",
-  "security.dalla_configurazione_a_strati_ogni": "From the layered configuration. Each agent has its own mode and sandbox: these are the defaults.",
+  "security.dalla_configurazione_a_strati_ogni":
+    "From the layered configuration. Each agent has its own mode and sandbox: these are the defaults.",
   "security.tutti_i_domini_pubblici": "All public domains",
   "security.impostazioni": "Settings",
   "security.agenti": "Agents",
-  "security.le_predefinite_valgono_per_i": "The defaults apply to the “tool” steps of workflows and to external clients (MCP and API). To change them, open {link}; an agent's mode and sandbox are changed from its page in {link2}.",
+  "security.le_predefinite_valgono_per_i":
+    "The defaults apply to the “tool” steps of workflows and to external clients (MCP and API). To change them, open {link}; an agent's mode and sandbox are changed from its page in {link2}.",
   "security.novita_la_rete_dei_comandi": "What's new: you can now manage the command network from here.",
   "security.accesa": "on",
   "security.ho_capito": "Got it",
   "security.rete_e_credenziali_dei_comandi": "Command network and credentials",
-  "security.valgono_per_i_comandi_di": "They apply to shell commands and isolated MCP servers. These are machine settings: a repository can't loosen them.",
+  "security.valgono_per_i_comandi_di":
+    "They apply to shell commands and isolated MCP servers. These are machine settings: a repository can't loosen them.",
   "security.rete_dei_comandi": "Command network",
   "security.spenta": "Off",
   "security.accesa_2": "On",
-  "security.su_windows_la_rete_dei": "On Windows the command network can't be closed: this switch has no effect on shell commands (it still applies to the tools that read it). See the known limits below.",
-  "security.su_questo_dispositivo_i_comandi": "On this device, commands aren't contained (bubblewrap is missing or there is no sandbox): the switch has no effect until there is one.",
-  "security.spenta_i_comandi_non_raggiungono": "Off: commands can't reach the network. If a command fails because of this, the result says so. To install packages or download files, turn it on.",
-  "security.accesa_i_comandi_possono_usare": "On: commands can use the network. An agent can still close it for a single call, but never open it.",
+  "security.su_windows_la_rete_dei":
+    "On Windows the command network can't be closed: this switch has no effect on shell commands (it still applies to the tools that read it). See the known limits below.",
+  "security.su_questo_dispositivo_i_comandi":
+    "On this device, commands aren't contained (bubblewrap is missing or there is no sandbox): the switch has no effect until there is one.",
+  "security.spenta_i_comandi_non_raggiungono":
+    "Off: commands can't reach the network. If a command fails because of this, the result says so. To install packages or download files, turn it on.",
+  "security.accesa_i_comandi_possono_usare":
+    "On: commands can use the network. An agent can still close it for a single call, but never open it.",
   "security.cartelle_nascoste_ai_comandi": "Folders hidden from commands",
   "security.cartelle_nascoste": "Hidden folders",
   "security.git": "git",
-  "security.oltre_alla_cartella_dei_dati": "Besides the app's data folder (always hidden), commands can't see these folders (SSH keys, cloud credentials, registry tokens). The trade-off: even {code} over SSH won't find your key. To allow it, remove {code2} from the list (or use HTTPS with a token). The agents' file tools respect the same list.",
+  "security.oltre_alla_cartella_dei_dati":
+    "Besides the app's data folder (always hidden), commands can't see these folders (SSH keys, cloud credentials, registry tokens). The trade-off: even {code} over SSH won't find your key. To allow it, remove {code2} from the list (or use HTTPS with a token). The agents' file tools respect the same list.",
   "security.variabili_d_ambiente_consentite": "Allowed environment variables",
   "security.variabili_consentite": "Allowed variables",
   "security.password": "*PASSWORD*",
-  "security.ai_comandi_non_arrivano_le": "Variables that look like secrets ({code}, {code2}, {code3}, {code4}, {code5}, cloud credentials) aren't passed to commands. If a command really needs one, enter its exact name here.",
+  "security.ai_comandi_non_arrivano_le":
+    "Variables that look like secrets ({code}, {code2}, {code3}, {code4}, {code5}, cloud credentials) aren't passed to commands. If a command really needs one, enter its exact name here.",
   "security.modalita_della_sandbox": "Sandbox mode",
   "security.quanto_lontano_arrivano_i_comandi": "How far an agent's commands and file tools can go.",
   "security.cosa_contiene_un_comando_per": "How commands are contained, by system",
@@ -192,26 +219,36 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.il_pattern_non_e_un": "The pattern “{pattern}” isn't a valid glob ({error}).",
   "security.uguale_alla_regola": "Same as rule {number}.",
   "security.nessun_token_per_app": "No app tokens. Create one to use AI Workspace from another OpenAI-compatible app.",
-  "security.owner_token_note": "This computer's token ({prefix}) is used by the app and the command line here and can't be revoked from here: to change it, stop the service, delete the “token” file in the data folder and restart it.",
+  "security.owner_token_note":
+    "This computer's token ({prefix}) is used by the app and the command line here and can't be revoked from here: to change it, stop the service, delete the “token” file in the data folder and restart it.",
   "security.token_stops_working_now": "{name} stops working immediately and its open connections are closed.",
-  "security.token_value_replaced": "The value of {name} is replaced: the old one stops working immediately and the new one is shown only once.",
-  "security.token_shown_once": "This is the only time the token is visible: AI Workspace keeps only a fingerprint of it and can't show it again.",
+  "security.token_value_replaced":
+    "The value of {name} is replaced: the old one stops working immediately and the new one is shown only once.",
+  "security.token_shown_once":
+    "This is the only time the token is visible: AI Workspace keeps only a fingerprint of it and can't show it again.",
   "security.hook_receives": "Receives {stdin}.",
-  "security.network_address_note": "The address and port are changed in Settings (LAN access, API port). Encryption only applies when LAN access is on, and takes effect when the service restarts.",
-  "security.fingerprint_pairing_note": "When you pair another computer or a phone with the AI Workspace app, check that this fingerprint matches the one shown on the other device (the pairing QR code includes it): from then on, it trusts only this certificate.",
+  "security.network_address_note":
+    "The address and port are changed in Settings (LAN access, API port). Encryption only applies when LAN access is on, and takes effect when the service restarts.",
+  "security.fingerprint_pairing_note":
+    "When you pair another computer or a phone with the AI Workspace app, check that this fingerprint matches the one shown on the other device (the pairing QR code includes it): from then on, it trusts only this certificate.",
   "security.valid_for": "Valid for: {names}",
   "security.valid_for_renewed": "Valid for: {names} · renews automatically before {date}",
-  "security.browser_cannot_pin_note": "a browser can't “pin” a certificate, so it will show a warning until you install this certificate as a trusted authority on that device (and compare the fingerprint above). Without this step there is no guarantee you're talking to your own computer.",
+  "security.browser_cannot_pin_note":
+    "a browser can't “pin” a certificate, so it will show a warning until you install this certificate as a trusted authority on that device (and compare the fingerprint above). Without this step there is no guarantee you're talking to your own computer.",
   "security.rule_decides": "Rule {index} decides ({reason}).",
   "security.matching_rules": "Matching rules: {list}.",
-  "security.shell_network_notice_body": "To avoid changing how you work, this installation left it {on}, as it was before. New installations start with the network off, and we recommend turning it off unless you need it to install packages. From now on, the app's data folder and the credentials folders are hidden from commands, and environment variables that hold keys and tokens no longer reach them.",
+  "security.shell_network_notice_body":
+    "To avoid changing how you work, this installation left it {on}, as it was before. New installations start with the network off, and we recommend turning it off unless you need it to install packages. From now on, the app's data folder and the credentials folders are hidden from commands, and environment variables that hold keys and tokens no longer reach them.",
   "security.shell_network_notice_title": "Command network notice",
   "security.unclosed_brace": "opening brace { is never closed",
   "security.unopened_brace": "closing brace } has no opening brace",
   "security.hook_can_pre_tool": "Can block the call (exit code 2 or {decision}) or rewrite the arguments ({updated}).",
-  "security.hook_can_post_tool": "Can add context to the result ({context}), but can't undo a call that has already run.",
-  "security.hook_can_subagent_start": "Can block the delegation (exit code 2), rewrite the task ({updated}) or add context. The filter applies to the agent's name, not to a tool.",
-  "security.hook_can_subagent_stop": "Can add context to the subagent's result ({context}). The filter applies to the agent's name.",
+  "security.hook_can_post_tool":
+    "Can add context to the result ({context}), but can't undo a call that has already run.",
+  "security.hook_can_subagent_start":
+    "Can block the delegation (exit code 2), rewrite the task ({updated}) or add context. The filter applies to the agent's name, not to a tool.",
+  "security.hook_can_subagent_stop":
+    "Can add context to the subagent's result ({context}). The filter applies to the agent's name.",
   "security.invalid_hook_event": "Invalid event “{event}”: use {list}.",
   "security.mouse_keyboard_action": "mouse and keyboard action",
   "security.command_execution": "running a command",
@@ -244,14 +281,17 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.prima_di_un_tool": "Before a tool",
   "security.dopo_un_tool": "After a tool",
   "security.fine_del_run": "End of the run",
-  "security.solo_osservare_notifiche_log_un": "Can only observe (notifications, logs): a block is recorded but the agent doesn't resume.",
+  "security.solo_osservare_notifiche_log_un":
+    "Can only observe (notifications, logs): a block is recorded but the agent doesn't resume.",
   "security.avvio_sessione": "Session start",
-  "security.aggiungere_contesto_al_prompt_di": "Can add context to the system prompt (text on stdout); it only runs at the first message of a conversation and can't block.",
+  "security.aggiungere_contesto_al_prompt_di":
+    "Can add context to the system prompt (text on stdout); it only runs at the first message of a conversation and can't block.",
   "security.avvio_di_un_subagente": "Subagent start",
   "security.fine_di_un_subagente": "Subagent end",
   "security.prima_della_compattazione": "Before compaction",
   "security.saltare_la_compattazione_del_contesto": "Can skip context compaction for that turn (exit code 2).",
-  "security.comando_composto_o_non_analizzabile": "compound or unparseable command: every part must be allowed by a rule",
+  "security.comando_composto_o_non_analizzabile":
+    "compound or unparseable command: every part must be allowed by a rule",
   "security.modalita_senza_freni_nessuna_conferma": "no brakes mode: no approval needed",
   "security.modalita_piano_lettura_consentita": "plan mode: reading allowed",
   "security.comando_senza_sandbox_su_questo": "command without a sandbox on this system",
@@ -263,39 +303,55 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.negato": "Denied",
   "security.linux": "Linux",
   "security.bubblewrap_bwrap": "bubblewrap (bwrap)",
-  "security.radice_in_sola_lettura_tmp": "Read-only root, private /tmp; the working folder is writable only in “Workspace write”.",
-  "security.chiusa_di_default_unshare_net": "Closed by default (--unshare-net); the “Command network” setting opens it.",
-  "security.si_la_cartella_dei_dati": "Yes: the app's data folder and the credentials folders (.ssh, .aws, …) look empty to commands; the main process's /proc isn't visible.",
+  "security.radice_in_sola_lettura_tmp":
+    "Read-only root, private /tmp; the working folder is writable only in “Workspace write”.",
+  "security.chiusa_di_default_unshare_net":
+    "Closed by default (--unshare-net); the “Command network” setting opens it.",
+  "security.si_la_cartella_dei_dati":
+    "Yes: the app's data folder and the credentials folders (.ssh, .aws, …) look empty to commands; the main process's /proc isn't visible.",
   "security.si_con_lo_stesso_meccanismo": "Yes, with the same mechanism.",
-  "security.richiede_bubblewrap_installato_senza_i": "Requires bubblewrap to be installed: without it, commands run without containment and Auto mode asks for approval for each one.",
+  "security.richiede_bubblewrap_installato_senza_i":
+    "Requires bubblewrap to be installed: without it, commands run without containment and Auto mode asks for approval for each one.",
   "security.macos": "macOS",
   "security.sandbox_exec_profilo_seatbelt": "sandbox-exec (Seatbelt profile)",
-  "security.scritture_negate_ovunque_tranne_la": "Writes denied everywhere except the working folder (in “Workspace write”) and the temporary folders.",
-  "security.chiusa_di_default_deny_network": "Closed by default ((deny network*)); the “Command network” setting opens it.",
+  "security.scritture_negate_ovunque_tranne_la":
+    "Writes denied everywhere except the working folder (in “Workspace write”) and the temporary folders.",
+  "security.chiusa_di_default_deny_network":
+    "Closed by default ((deny network*)); the “Command network” setting opens it.",
   "security.si_con_regole_del_profilo": "Yes, with Seatbelt profile rules. Not verified on a real Mac in this version.",
   "security.si_con_lo_stesso_meccanismo_2": "Yes, with the same mechanism (not verified on a real Mac).",
   "security.windows": "Windows",
   "security.token_a_integrita_bassa_e": "low-integrity token and job object",
   "security.scrive_solo_nella_cartella_di": "Writes only to the working folder (in “Workspace write”).",
-  "security.non_isolata_su_windows_la": "Not isolated: on Windows the command network can't be closed, whatever the setting.",
-  "security.no_il_token_a_integrita": "No: the low-integrity token limits writes, not reads. Hidden folders only apply to the agents' file tools, not to shell commands.",
+  "security.non_isolata_su_windows_la":
+    "Not isolated: on Windows the command network can't be closed, whatever the setting.",
+  "security.no_il_token_a_integrita":
+    "No: the low-integrity token limits writes, not reads. Hidden folders only apply to the agents' file tools, not to shell commands.",
   "security.no_i_server_mcp_non": "No: MCP servers can't be isolated on Windows; they stay “not isolated”.",
-  "security.i_comandi_girano_in_powershell": "Commands run in PowerShell; containment is that of the aiw-winsandbox crate.",
+  "security.i_comandi_girano_in_powershell":
+    "Commands run in PowerShell; containment is that of the aiw-winsandbox crate.",
   "security.android": "Android",
   "security.nessun_contenimento_dei_comandi": "No command containment.",
-  "security.il_backend_non_rileva_una": "The backend doesn't detect a sandbox: commands run with the app's privileges and Auto mode asks for approval for each one.",
+  "security.il_backend_non_rileva_una":
+    "The backend doesn't detect a sandbox: commands run with the app's privileges and Auto mode asks for approval for each one.",
   "security.ios": "iOS",
   "security.ios_non_consente_di_eseguire": "iOS doesn't allow running processes: the shell tool isn't available.",
   "security.su_windows_la_rete_dei_2": "On Windows the command network can't be closed",
-  "security.su_linux_e_macos_la": "On Linux and macOS the command network is closed by default and you open it from here. On Windows, containment (low-integrity token) doesn't isolate the network or hide folders from read access: the switch has no effect on commands. An AppContainer or firewall rules would be needed, and neither is implemented. Allowed domains apply to web and browser, not to commands.",
+  "security.su_linux_e_macos_la":
+    "On Linux and macOS the command network is closed by default and you open it from here. On Windows, containment (low-integrity token) doesn't isolate the network or hide folders from read access: the switch has no effect on commands. An AppContainer or firewall rules would be needed, and neither is implemented. Allowed domains apply to web and browser, not to commands.",
   "security.senza_sandbox_i_comandi_hanno": "Without a sandbox, commands have your privileges",
-  "security.succede_con_la_sandbox_nessun": "This happens with the “No containment” sandbox, on Linux without bubblewrap and on Android. In those cases the only barrier is approval: keep the mode on “Ask” or “Edit”. Environment variables holding keys and tokens are removed from commands in every case.",
+  "security.succede_con_la_sandbox_nessun":
+    "This happens with the “No containment” sandbox, on Linux without bubblewrap and on Android. In those cases the only barrier is approval: keep the mode on “Ask” or “Edit”. Environment variables holding keys and tokens are removed from commands in every case.",
   "security.le_regole_della_policy_leggono": "Policy rules read the command text",
-  "security.un_comando_composto_con_e": "A compound command (with ;, &&, |, $(…)) is read one part at a time: “Allow” applies only if every part is allowed, “Deny” if any one is. But wrappers that hide the real command (ssh host “…”, docker run …, interpreters with their own scripts) aren't opened up: an “Allow” rule doesn't cover them, and the decision falls back to “Ask”. The policy doesn't replace the sandbox.",
-  "security.browser_controllato_hook_e_valutatori": "Controlled browser, hooks and evaluators don't go through this sandbox",
-  "security.i_tool_di_file_sono": "File tools are limited to the working folder by a path check (including through symbolic links) and respect hidden folders. The controlled browser, hooks and eval evaluators are processes started with your privileges. Stdio MCP servers can be isolated (Linux, macOS), but existing ones stay “not isolated” until you press “Isolate”.",
+  "security.un_comando_composto_con_e":
+    "A compound command (with ;, &&, |, $(…)) is read one part at a time: “Allow” applies only if every part is allowed, “Deny” if any one is. But wrappers that hide the real command (ssh host “…”, docker run …, interpreters with their own scripts) aren't opened up: an “Allow” rule doesn't cover them, and the decision falls back to “Ask”. The policy doesn't replace the sandbox.",
+  "security.browser_controllato_hook_e_valutatori":
+    "Controlled browser, hooks and evaluators don't go through this sandbox",
+  "security.i_tool_di_file_sono":
+    "File tools are limited to the working folder by a path check (including through symbolic links) and respect hidden folders. The controlled browser, hooks and eval evaluators are processes started with your privileges. Stdio MCP servers can be isolated (Linux, macOS), but existing ones stay “not isolated” until you press “Isolate”.",
   "security.senza_freni_piu_nessun_contenimento": "“No brakes” plus “No containment” leaves no protection",
-  "security.un_agente_con_entrambe_le": "An agent with both settings can do anything you can do, without asking. Only the policy's “Deny” rules and blocking hooks remain in force.",
+  "security.un_agente_con_entrambe_le":
+    "An agent with both settings can do anything you can do, without asking. Only the policy's “Deny” rules and blocking hooks remain in force.",
   "security.non_scade": "Never expires",
   "security.30_giorni": "30 days",
   "security.90_giorni": "90 days",
@@ -311,9 +367,13 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.segreti_stato_not_used": "Not encrypted: this copy of AIW does not use the keychain",
   "security.segreti_nessuno": "none",
   "security.segreti_conteggio": "{encrypted} encrypted · {plain} plain · {unreadable} unreadable",
-  "security.segreti_note_active": "Tokens, keys and passwords are stored in the database encrypted, and only the key lives in the system keychain. This protects against a copy of the disk, a backup or a synchronised folder; not against a program running as your own user.",
-  "security.segreti_note_plain": "Secrets stay stored as they are, in plain text in the database and in the settings files of this computer. Nothing is lost: as soon as a keychain is available, the next start encrypts them by itself. The reason: {detail}",
-  "security.segreti_note_off": "Encryption is switched off (the \"security.secrets_at_rest\" setting): secrets stay in plain text. To turn it back on set \"auto\" and restart.",
-  "security.segreti_note_key_lost": "The key is no longer in the keychain (it was deleted, or the data comes from another computer). The encrypted secrets cannot be read but have not been touched: enter them again where they belong, or remove the unreadable ones from the terminal with \"aiw secrets forget-unreadable\" (with the app closed).",
+  "security.segreti_note_active":
+    "Tokens, keys and passwords are stored in the database encrypted, and only the key lives in the system keychain. This protects against a copy of the disk, a backup or a synchronised folder; not against a program running as your own user.",
+  "security.segreti_note_plain":
+    "Secrets stay stored as they are, in plain text in the database and in the settings files of this computer. Nothing is lost: as soon as a keychain is available, the next start encrypts them by itself. The reason: {detail}",
+  "security.segreti_note_off":
+    'Encryption is switched off (the "security.secrets_at_rest" setting): secrets stay in plain text. To turn it back on set "auto" and restart.',
+  "security.segreti_note_key_lost":
+    'The key is no longer in the keychain (it was deleted, or the data comes from another computer). The encrypted secrets cannot be read but have not been touched: enter them again where they belong, or remove the unreadable ones from the terminal with "aiw secrets forget-unreadable" (with the app closed).',
   "security.segreti_unavailable_unknown": "unknown reason",
 };

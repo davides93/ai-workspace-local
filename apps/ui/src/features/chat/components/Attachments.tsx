@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApi } from "../../../shared/api/context";
 import type { AttachmentKind } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { humanSize } from "../../../shared/lib/attachments";
 import { downloadBase64 } from "../../../shared/lib/download";
 import { errorMessage, isNotFound } from "../../../shared/lib/errors";
@@ -11,7 +12,6 @@ import type { UserAttachment } from "../model/items";
 import type { PendingFile } from "../model/pending";
 import { ImageThumb } from "./ImageThumb";
 
-import { t } from "../../../shared/i18n";
 const iconFor = (kind: AttachmentKind) => (kind === "image" ? "image" : "file");
 
 /** A temporary address for a chosen file, released when the chip goes away. */
@@ -30,10 +30,24 @@ function PendingChip({ item, onRemove }: { item: PendingFile; onRemove: (key: st
   const preview = useObjectUrl(item.file, item.kind === "image");
   return (
     <li className="ws-att-chip">
-      {preview ? <img className="ws-att-thumb" src={preview} alt="" /> : <span className="ws-att-icon" aria-hidden="true"><Icon name={iconFor(item.kind)} size={16} /></span>}
-      <span className="ws-att-name" title={item.name}>{item.name}</span>
+      {preview ? (
+        <img className="ws-att-thumb" src={preview} alt="" />
+      ) : (
+        <span className="ws-att-icon" aria-hidden="true">
+          <Icon name={iconFor(item.kind)} size={16} />
+        </span>
+      )}
+      <span className="ws-att-name" title={item.name}>
+        {item.name}
+      </span>
       <span className="ws-att-size">{humanSize(item.size)}</span>
-      <IconButton icon="close" size={14} className="ws-att-remove" aria-label={t("chat.rimuovi_l_allegato", { name: item.name })} onClick={() => onRemove(item.key)} />
+      <IconButton
+        icon="close"
+        size={14}
+        className="ws-att-remove"
+        aria-label={t("chat.rimuovi_l_allegato", { name: item.name })}
+        onClick={() => onRemove(item.key)}
+      />
     </li>
   );
 }
@@ -43,7 +57,9 @@ export function PendingAttachments({ items, onRemove }: { items: PendingFile[]; 
   if (items.length === 0) return null;
   return (
     <ul className="ws-att-chips" aria-label={t("chat.allegati_del_messaggio")}>
-      {items.map((f) => <PendingChip key={f.key} item={f} onRemove={onRemove} />)}
+      {items.map((f) => (
+        <PendingChip key={f.key} item={f} onRemove={onRemove} />
+      ))}
     </ul>
   );
 }
@@ -55,7 +71,9 @@ function MessageImage({ sessionId, att }: { sessionId?: string; att: UserAttachm
   if (data) return <ImageThumb image={{ mime: att.mime, data }} label={att.name} filename={att.name} />;
   return (
     <span className="ws-att-chip ws-att-loading" role={stored.isError ? undefined : "status"}>
-      <span className="ws-att-icon" aria-hidden="true"><Icon name="image" size={16} /></span>
+      <span className="ws-att-icon" aria-hidden="true">
+        <Icon name="image" size={16} />
+      </span>
       <span className="ws-att-name">{att.name}</span>
       <span className="ws-att-size">{stored.isError ? t("chat.non_disponibile") : t("chat.carico")}</span>
     </span>
@@ -68,17 +86,34 @@ function MessageFile({ sessionId, att }: { sessionId?: string; att: UserAttachme
   const save = async () => {
     setBusy(true);
     try {
-      const d = att.data ? { name: att.name, mime: att.mime, data: att.data } : sessionId ? await api.getAttachment(sessionId, att.id) : null;
+      const d = att.data
+        ? { name: att.name, mime: att.mime, data: att.data }
+        : sessionId
+          ? await api.getAttachment(sessionId, att.id)
+          : null;
       if (d) downloadBase64(d.name, d.data, d.mime);
     } catch (e) {
-      toast(isNotFound(e) ? t("chat.il_file_non_c_e", { name: att.name }) : t("chat.non_riesco_a_scaricare", { name: att.name, p: errorMessage(e) }), "crit");
+      toast(
+        isNotFound(e)
+          ? t("chat.il_file_non_c_e", { name: att.name })
+          : t("chat.non_riesco_a_scaricare", { name: att.name, p: errorMessage(e) }),
+        "crit",
+      );
     } finally {
       setBusy(false);
     }
   };
   return (
-    <button type="button" className="ws-att-chip ws-att-file" onClick={() => void save()} disabled={busy} aria-label={t("chat.scarica", { name: att.name, p: humanSize(att.size) })}>
-      <span className="ws-att-icon" aria-hidden="true"><Icon name={iconFor(att.kind)} size={16} /></span>
+    <button
+      type="button"
+      className="ws-att-chip ws-att-file"
+      onClick={() => void save()}
+      disabled={busy}
+      aria-label={t("chat.scarica", { name: att.name, p: humanSize(att.size) })}
+    >
+      <span className="ws-att-icon" aria-hidden="true">
+        <Icon name={iconFor(att.kind)} size={16} />
+      </span>
       <span className="ws-att-name">{att.name}</span>
       <span className="ws-att-size">{humanSize(att.size)}</span>
       <Icon name="download" size={14} />
@@ -90,7 +125,13 @@ function MessageFile({ sessionId, att }: { sessionId?: string; att: UserAttachme
 export function MessageAttachments({ items, sessionId }: { items: UserAttachment[]; sessionId?: string }) {
   return (
     <div className="ws-user-atts" role="group" aria-label={t("chat.allegati_del_messaggio")}>
-      {items.map((a) => (a.kind === "image" ? <MessageImage key={a.id} sessionId={sessionId} att={a} /> : <MessageFile key={a.id} sessionId={sessionId} att={a} />))}
+      {items.map((a) =>
+        a.kind === "image" ? (
+          <MessageImage key={a.id} sessionId={sessionId} att={a} />
+        ) : (
+          <MessageFile key={a.id} sessionId={sessionId} att={a} />
+        ),
+      )}
     </div>
   );
 }

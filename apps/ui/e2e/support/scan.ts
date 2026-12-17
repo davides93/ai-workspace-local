@@ -1,7 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { DISABLED_RULES, formatViolations, isBlocking } from "./axe";
-import { evaluateAgainstBaseline, loadBaseline, shouldUpdateBaseline, updateBaselineEntry, type BaselineKey } from "./baseline";
+import {
+  type BaselineKey,
+  evaluateAgainstBaseline,
+  loadBaseline,
+  shouldUpdateBaseline,
+  updateBaselineEntry,
+} from "./baseline";
 
 export interface ScanOptions {
   route?: string;
@@ -15,7 +21,8 @@ async function resolveBaselineKey(page: Page, opts?: ScanOptions): Promise<Basel
     const isOled = dataTheme === "dark" && window.matchMedia("(pointer: coarse) and (hover: none)").matches;
     const isSimple = Boolean(document.querySelector(".shell.is-simple"));
     const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
-    const dialogLabel = dialog?.getAttribute("aria-label") || dialog?.querySelector("h1, h2, h3")?.textContent?.trim() || "";
+    const dialogLabel =
+      dialog?.getAttribute("aria-label") || dialog?.querySelector("h1, h2, h3")?.textContent?.trim() || "";
     const qualifiers: string[] = [];
     if (isSimple) qualifiers.push("simple");
     if (dialog) qualifiers.push(`dialog:${dialogLabel || "open"}`);
@@ -47,7 +54,8 @@ export async function expectNoBlockingViolations(page: Page, info: TestInfo, opt
     .disableRules(DISABLED_RULES.map((r) => r.id))
     .analyze();
   const others = result.violations.filter((v) => !isBlocking(v));
-  if (others.length > 0) await info.attach("axe-other.txt", { body: formatViolations(others), contentType: "text/plain" });
+  if (others.length > 0)
+    await info.attach("axe-other.txt", { body: formatViolations(others), contentType: "text/plain" });
   const blocking = result.violations.filter(isBlocking);
 
   const key = await resolveBaselineKey(page, opts);
@@ -67,9 +75,16 @@ export async function expectNoBlockingViolations(page: Page, info: TestInfo, opt
 export async function expectNoHorizontalScroll(page: Page, within = "#main"): Promise<void> {
   const wide = await page.evaluate((root) => {
     const out: string[] = [];
-    const name = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className ? `.${el.className.split(" ")[0]}` : ""}`;
-    for (const el of [document.documentElement, document.body, document.querySelector("#main"), document.querySelector(".page")]) {
-      if (el && el.scrollWidth > el.clientWidth) out.push(`${name(el)} scrolls sideways: ${el.scrollWidth} > ${el.clientWidth}`);
+    const name = (el: Element) =>
+      `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className ? `.${el.className.split(" ")[0]}` : ""}`;
+    for (const el of [
+      document.documentElement,
+      document.body,
+      document.querySelector("#main"),
+      document.querySelector(".page"),
+    ]) {
+      if (el && el.scrollWidth > el.clientWidth)
+        out.push(`${name(el)} scrolls sideways: ${el.scrollWidth} > ${el.clientWidth}`);
     }
     const edge = window.innerWidth;
     // What an ancestor clips (a line clamp, a scrolling code block) does not widen the page.
@@ -81,7 +96,8 @@ export async function expectNoHorizontalScroll(page: Page, within = "#main"): Pr
     };
     for (const el of document.querySelectorAll(`${root} *`)) {
       const r = el.getBoundingClientRect();
-      if (r.width > 1 && r.right > edge + 1 && getComputedStyle(el).position !== "fixed" && !clipped(el)) out.push(`${name(el)} ends at ${Math.round(r.right)} of ${edge}`);
+      if (r.width > 1 && r.right > edge + 1 && getComputedStyle(el).position !== "fixed" && !clipped(el))
+        out.push(`${name(el)} ends at ${Math.round(r.right)} of ${edge}`);
     }
     return out.slice(0, 10);
   }, within);
@@ -96,7 +112,9 @@ export async function expectNoPlaceholderLeaks(page: Page): Promise<void> {
     const bad = /(?<!\{)\{\w+\}(?!\})/;
     // A template written on purpose inside a code sample (`/agui/{agente}` in the guide of Integrazioni) is not a leak either:
     // the code samples are hidden for the scan of the text around them, then shown again.
-    const samples = [...document.querySelectorAll<HTMLElement>("code, pre")].map((el) => [el, el.style.display] as const);
+    const samples = [...document.querySelectorAll<HTMLElement>("code, pre")].map(
+      (el) => [el, el.style.display] as const,
+    );
     for (const [el] of samples) el.style.display = "none";
     const text = document.body.innerText.match(bad)?.[0];
     for (const [el, display] of samples) el.style.display = display;

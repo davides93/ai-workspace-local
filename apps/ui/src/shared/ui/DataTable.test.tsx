@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { DataTable, type Column } from "./DataTable";
+import { type Column, DataTable } from "./DataTable";
 
 interface Row {
   id: string;
@@ -130,7 +130,9 @@ describe("DataTable", () => {
   it("ignores row clicks while text is selected", async () => {
     const user = userEvent.setup();
     const onRowClick = vi.fn();
-    const getSelectionSpy = vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "Variante" } as Selection);
+    const getSelectionSpy = vi
+      .spyOn(window, "getSelection")
+      .mockReturnValue({ toString: () => "Variante" } as Selection);
     try {
       render(<DataTable label="Varianti" columns={COLUMNS} rows={ROWS} rowKey={(r) => r.id} onRowClick={onRowClick} />);
       await user.click(screen.getByText("—"));

@@ -5,11 +5,11 @@
  * Capture uses a ScriptProcessorNode: deprecated but available in every web view we ship on, and
  * unlike an AudioWorklet it needs no extra script URL (the app's CSP allows none).
  */
-import { errorMessage, errorStatus } from "../../../shared/lib/errors";
-import { Vad, rms, type VadOptions } from "./vad";
-import { TARGET_RATE, concat, encodeWav, resample } from "./wav";
 
-import { t as tr, t } from "../../../shared/i18n";
+import { t, t as tr } from "../../../shared/i18n";
+import { errorMessage, errorStatus } from "../../../shared/lib/errors";
+import { rms, Vad, type VadOptions } from "./vad";
+import { concat, encodeWav, resample, TARGET_RATE } from "./wav";
 export interface Recording {
   /** The trimmed speech as WAV, or null when nothing was said (or it was cancelled). */
   result: Promise<Blob | null>;
@@ -37,7 +37,8 @@ export function micSupported(): boolean {
 }
 
 export async function record(opts: RecordOptions = {}): Promise<Recording> {
-  if (!micSupported()) throw Object.assign(new Error(tr("chat.microfono_non_supportato_in_questa")), { name: "NotFoundError" });
+  if (!micSupported())
+    throw Object.assign(new Error(tr("chat.microfono_non_supportato_in_questa")), { name: "NotFoundError" });
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
@@ -62,7 +63,7 @@ export async function record(opts: RecordOptions = {}): Promise<Recording> {
     } catch {
       /* already disconnected */
     }
-    stream.getTracks().forEach((t) => t.stop());
+    for (const t of stream.getTracks()) t.stop();
     const rate = ctx.sampleRate;
     void ctx.close().catch(() => undefined);
     opts.onLevel?.(0);
@@ -93,7 +94,8 @@ export function micError(e: unknown): string {
   }
   const name = (e as { name?: string } | null)?.name;
   if (name === "NotAllowedError" || name === "SecurityError") return t("chat.permesso_del_microfono_negato_abilitalo");
-  if (name === "NotFoundError" || name === "OverconstrainedError") return t("chat.nessun_microfono_disponibile_su_questo");
+  if (name === "NotFoundError" || name === "OverconstrainedError")
+    return t("chat.nessun_microfono_disponibile_su_questo");
   if (name === "NotReadableError" || name === "AbortError") return t("chat.il_microfono_e_occupato_da");
   return String((e as Error)?.message ?? e);
 }

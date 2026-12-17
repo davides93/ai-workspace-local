@@ -1,12 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { BackgroundStatus, ConfigView, FoldersAdded, FoldersInfo } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
+import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { BackgroundStatus, ConfigView, FoldersAdded, FoldersInfo } from "../../shared/api/types";
-import { errorMessage } from "../../shared/lib/errors";
 import { LAYER_LABEL, type WritableLayer } from "./model/config";
-
-import { t } from "../../shared/i18n";
 export function useConfig() {
   const api = useApi();
   return useQuery({ queryKey: qk.config(), queryFn: () => api.config() });
@@ -20,13 +19,18 @@ export function useSetConfig() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { layer: WritableLayer; key: string; value: unknown; title: string }) => api.setConfig(v.layer, v.key, v.value),
+    mutationFn: (v: { layer: WritableLayer; key: string; value: unknown; title: string }) =>
+      api.setConfig(v.layer, v.key, v.value),
     onSuccess: (view: ConfigView, v) => {
       qc.setQueryData(qk.config(), view);
       // The voice settings (language, engine, model) change what the chat's microphone uses.
       if (v.key.startsWith("voice.")) void qc.invalidateQueries({ queryKey: qk.voice() });
       if (v.key.startsWith("proactive.")) void qc.invalidateQueries({ queryKey: qk.proactive() });
-      toast(v.value === null ? t("settings.ripristinato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }) : t("settings.salvato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }));
+      toast(
+        v.value === null
+          ? t("settings.ripristinato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] })
+          : t("settings.salvato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }),
+      );
     },
   });
 }
@@ -36,7 +40,8 @@ export function useBackgroundStatus(enabled: boolean) {
   const api = useApi();
   return useQuery({
     queryKey: ["background"] as const,
-    queryFn: () => (api.backgroundStatus ? api.backgroundStatus() : Promise.reject(new Error(t("settings.non_disponibile")))),
+    queryFn: () =>
+      api.backgroundStatus ? api.backgroundStatus() : Promise.reject(new Error(t("settings.non_disponibile"))),
     enabled: enabled && api.backgroundStatus !== undefined,
     retry: false,
   });
@@ -47,8 +52,14 @@ export function useBackgroundActions() {
   const qc = useQueryClient();
   const done = (s: BackgroundStatus) => qc.setQueryData(["background"], s);
   return {
-    askNotifications: useMutation({ mutationFn: async () => (api.backgroundRequestNotifications ? api.backgroundRequestNotifications() : undefined), onSuccess: (s) => s && done(s) }),
-    configure: useMutation({ mutationFn: async () => (api.backgroundConfigure ? api.backgroundConfigure() : undefined), onSuccess: (s) => s && done(s) }),
+    askNotifications: useMutation({
+      mutationFn: async () => (api.backgroundRequestNotifications ? api.backgroundRequestNotifications() : undefined),
+      onSuccess: (s) => s && done(s),
+    }),
+    configure: useMutation({
+      mutationFn: async () => (api.backgroundConfigure ? api.backgroundConfigure() : undefined),
+      onSuccess: (s) => s && done(s),
+    }),
     checkNow: useMutation({
       mutationFn: async () => (api.backgroundCheckNow ? api.backgroundCheckNow() : undefined),
       onSuccess: (s) => {

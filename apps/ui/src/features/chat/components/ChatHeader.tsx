@@ -1,18 +1,29 @@
-import { Link } from "../../../app/router";
 import type { ReactNode } from "react";
-import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
-import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
+import { Link } from "../../../app/router";
 import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
+import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { routingModeHint, routingPillLabel } from "../../../shared/lib/routing";
+import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
-
-import { t, t as tr } from "../../../shared/i18n";
 /** Id of the «Browser» button: the chat gives the focus back to it when the panel closes. */
 export const BROWSER_BUTTON_ID = "ws-browser-btn";
 /** One fact about the session: icon, text, a tooltip and a spoken label so the icon is not the only cue. */
-function Meta({ icon, label, tone = "neutral", title, children }: { icon: string; label: string; tone?: PillTone; title?: string; children: ReactNode }) {
+function Meta({
+  icon,
+  label,
+  tone = "neutral",
+  title,
+  children,
+}: {
+  icon: string;
+  label: string;
+  tone?: PillTone;
+  title?: string;
+  children: ReactNode;
+}) {
   return (
     <li>
       <Pill tone={tone} title={title ?? label}>
@@ -31,7 +42,25 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({
+  session,
+  agent,
+  profile,
+  role,
+  routing,
+  cloudMasked = false,
+  routingMode,
+  running,
+  simple = false,
+  sessionsButton,
+  onOpenOptions,
+  inspectorOpen,
+  onToggleInspector,
+  onOpenWorktree,
+  onOpenBrowser,
+  browserLive,
+  onOpenMenu,
+}: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -66,32 +95,79 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
   const mode = modeInfo(session?.mode ?? agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
   const openProposals = useOpenProposalCount();
-  const menuLabel = openProposals > 0
-    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
-    : t("shell.menu");
+  const menuLabel =
+    openProposals > 0
+      ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
+      : t("shell.menu");
   return (
     <header className="ws-head">
       <div className="ws-head-top">
-        {sessionsButton && <IconButton aria-label={t("chat.sessioni")} icon="list" aria-haspopup="dialog" aria-expanded={sessionsButton.expanded} onClick={sessionsButton.onClick} />}
-        <h2 className="ws-title" title={session?.title}>{session?.title ?? t("chat.workspace")}</h2>
-        {running && <Pill tone="run"><Led tone="run" small />{tr("chat.in_esecuzione")}</Pill>}
+        {sessionsButton && (
+          <IconButton
+            aria-label={t("chat.sessioni")}
+            icon="list"
+            aria-haspopup="dialog"
+            aria-expanded={sessionsButton.expanded}
+            onClick={sessionsButton.onClick}
+          />
+        )}
+        <h2 className="ws-title" title={session?.title}>
+          {session?.title ?? t("chat.workspace")}
+        </h2>
+        {running && (
+          <Pill tone="run">
+            <Led tone="run" small />
+            {tr("chat.in_esecuzione")}
+          </Pill>
+        )}
         {!running && session?.last_status && session.last_status !== "succeeded" && (
-          <Pill tone={session.last_status === "failed" ? "crit" : "neutral"} title={t("chat.esito_dell_ultimo_run")}>{RUN_STATUS_LABEL[session.last_status] ?? session.last_status}</Pill>
+          <Pill tone={session.last_status === "failed" ? "crit" : "neutral"} title={t("chat.esito_dell_ultimo_run")}>
+            {RUN_STATUS_LABEL[session.last_status] ?? session.last_status}
+          </Pill>
         )}
         {browserLive && (
           <Button
-            id={BROWSER_BUTTON_ID} size="sm" icon="globe" className={browserLive.open ? "ws-browser-btn is-on" : "ws-browser-btn"} title={browserLive.open ? t("browser.chiudi_vista") : t("browser.apri_vista")}
-            aria-label={`${t("browser.pulsante")}: ${browserLive.status}`} aria-expanded={browserLive.open} aria-haspopup={browserLive.overlay ? "dialog" : undefined} onClick={browserLive.onToggle}
+            id={BROWSER_BUTTON_ID}
+            size="sm"
+            icon="globe"
+            className={browserLive.open ? "ws-browser-btn is-on" : "ws-browser-btn"}
+            title={browserLive.open ? t("browser.chiudi_vista") : t("browser.apri_vista")}
+            aria-label={`${t("browser.pulsante")}: ${browserLive.status}`}
+            aria-expanded={browserLive.open}
+            aria-haspopup={browserLive.overlay ? "dialog" : undefined}
+            onClick={browserLive.onToggle}
           >
             <span className="ws-browser-label">{t("browser.pulsante")}</span>
             {browserLive.attention && <Led tone="warn" small />}
           </Button>
         )}
-        {onOpenBrowser && <IconButton aria-label={t("chat.browser_dell_agente")} title={t("chat.apri_il_browser_dell_agente")} icon="globe" onClick={onOpenBrowser} />}
-        {!simple && <IconButton aria-label={t("chat.pannello_del_run")} aria-pressed={inspectorOpen} icon="panel" onClick={onToggleInspector} className={inspectorOpen ? "is-on" : undefined} />}
+        {onOpenBrowser && (
+          <IconButton
+            aria-label={t("chat.browser_dell_agente")}
+            title={t("chat.apri_il_browser_dell_agente")}
+            icon="globe"
+            onClick={onOpenBrowser}
+          />
+        )}
+        {!simple && (
+          <IconButton
+            aria-label={t("chat.pannello_del_run")}
+            aria-pressed={inspectorOpen}
+            icon="panel"
+            onClick={onToggleInspector}
+            className={inspectorOpen ? "is-on" : undefined}
+          />
+        )}
         {onOpenMenu && (
           <span className="ws-menu-wrap">
-            <button type="button" className="icon-btn ws-menu-btn" aria-label={t("shell.menu")} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
+            <button
+              type="button"
+              className="icon-btn ws-menu-btn"
+              aria-label={t("shell.menu")}
+              title={menuLabel}
+              aria-haspopup="dialog"
+              onClick={onOpenMenu}
+            >
               <Icon name="more" size={18} />
             </button>
             <InboxBadge />
@@ -100,11 +176,18 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
       </div>
       {session && agent && (
         <ul className="ws-head-meta" aria-label={t("chat.come_lavora_questa_sessione")}>
-          {(!simple || agent.id !== SIMPLE_AGENT_ID) && <Meta icon="agent" label={t("chat.agente")} title={agent.description || agent.name}>{agent.name}</Meta>}
+          {(!simple || agent.id !== SIMPLE_AGENT_ID) && (
+            <Meta icon="agent" label={t("chat.agente")} title={agent.description || agent.name}>
+              {agent.name}
+            </Meta>
+          )}
           {profile && simple && onOpenOptions && (
             <li>
               <button
-                type="button" className="pill neutral pill-btn ws-model-btn" aria-haspopup="dialog" onClick={onOpenOptions}
+                type="button"
+                className="pill neutral pill-btn ws-model-btn"
+                aria-haspopup="dialog"
+                onClick={onOpenOptions}
                 title={t("chat.opzioni_conversazione")}
               >
                 <Icon name="cube" size={13} />
@@ -116,10 +199,22 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
             </li>
           )}
           {profile && !(simple && onOpenOptions) && (
-            <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || "nessun modello" })}>
-              {simple
-                ? <span className="ws-meta-text">{role ?? profile.name}</span>
-                : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}
+            <Meta
+              icon="cube"
+              label={t("chat.modello")}
+              title={t("chat.profilo", {
+                name: profile.name,
+                runtime_id: profile.runtime_id,
+                p: profile.model || "nessun modello",
+              })}
+            >
+              {simple ? (
+                <span className="ws-meta-text">{role ?? profile.name}</span>
+              ) : (
+                <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>
+                  {profile.name}
+                </Link>
+              )}
               {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
             </Meta>
           )}
@@ -130,15 +225,24 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
               tone={routing === "cloud" ? "warn" : "ok"}
               title={t(
                 routing === "cloud"
-                  ? (cloudMasked ? "chat.badge_cloud_masked_hint" : "chat.badge_cloud_hint")
+                  ? cloudMasked
+                    ? "chat.badge_cloud_masked_hint"
+                    : "chat.badge_cloud_hint"
                   : "chat.badge_locale_hint",
               )}
             >
-              {t(routing === "cloud" ? (cloudMasked ? "chat.badge_cloud_masked" : "chat.badge_cloud") : "chat.badge_locale")}
+              {t(
+                routing === "cloud"
+                  ? cloudMasked
+                    ? "chat.badge_cloud_masked"
+                    : "chat.badge_cloud"
+                  : "chat.badge_locale",
+              )}
             </Meta>
           )}
-          {routingMode && (routingMode.effective !== "local_only" || routingMode.overridden) && (
-            simple && onOpenOptions ? (
+          {routingMode &&
+            (routingMode.effective !== "local_only" || routingMode.overridden) &&
+            (simple && onOpenOptions ? (
               <li>
                 <button
                   type="button"
@@ -157,10 +261,17 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
               <Meta icon="cloud" label={t("chat.routing_pill_label")} title={routingModeHint(routingMode.effective)}>
                 <span data-testid="chat-routing-pill">{routingPillLabel(routingMode.effective)}</span>
               </Meta>
-            )
+            ))}
+          {!(simple && onOpenOptions) && (
+            <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>
+              {mode.label}
+            </Meta>
           )}
-          {!(simple && onOpenOptions) && <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>{mode.label}</Meta>}
-          {!simple && <Meta icon="lock" label={t("chat.sandbox")} tone={sandbox.tone} title={`${sandbox.label}: ${sandbox.hint}`}>{sandbox.label}</Meta>}
+          {!simple && (
+            <Meta icon="lock" label={t("chat.sandbox")} tone={sandbox.tone} title={`${sandbox.label}: ${sandbox.hint}`}>
+              {sandbox.label}
+            </Meta>
+          )}
           {session.topic && (
             <li>
               <span className="pill ws-topic-pill" title={`${t("chat.argomento")}: ${session.topic}`}>
@@ -171,9 +282,14 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
           )}
           {!simple && session.worktree && (
             <li>
-              <button type="button" className="pill neutral mono pill-btn" onClick={onOpenWorktree} title={t("chat.worktree_isolato", { path: session.worktree.path })}>
+              <button
+                type="button"
+                className="pill neutral mono pill-btn"
+                onClick={onOpenWorktree}
+                title={t("chat.worktree_isolato", { path: session.worktree.path })}
+              >
                 <Icon name="branch" size={13} />
-                <span className="sr-only">{tr("chat.worktree_3")}{" "}</span>
+                <span className="sr-only">{tr("chat.worktree_3")} </span>
                 {session.worktree.branch}
               </button>
             </li>

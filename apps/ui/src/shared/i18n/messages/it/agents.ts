@@ -1,12 +1,14 @@
 // Italian messages of "agents" (source of truth). One entry per line.
 export const agentsIt = {
   "agents.agenti": "Agenti",
-  "agents.un_agente_unisce_un_profilo": "Un agente unisce un profilo di inferenza, un set di tool e una politica di approvazione.",
+  "agents.un_agente_unisce_un_profilo":
+    "Un agente unisce un profilo di inferenza, un set di tool e una politica di approvazione.",
   "agents.nuovo_agente": "Nuovo agente",
   "agents.agenti_e_profili": "Agenti e profili",
   "agents.profili_di_inferenza": "Profili di inferenza",
   "agents.nessun_agente": "Nessun agente",
-  "agents.crea_il_primo_agente_scegli": "Crea il primo agente: scegli un profilo di inferenza, i tool e la modalità di approvazione.",
+  "agents.crea_il_primo_agente_scegli":
+    "Crea il primo agente: scegli un profilo di inferenza, i tool e la modalità di approvazione.",
   "agents.agente_non_trovato": "Agente non trovato",
   "agents.questo_agente_non_esiste_piu": "Questo agente non esiste (più). Sceglilo dall'elenco o creane uno nuovo.",
   "agents.torna_agli_agenti": "Torna agli agenti",
@@ -15,7 +17,8 @@ export const agentsIt = {
   "agents.duplica": "Duplica",
   "agents.elimina": "Elimina",
   "agents.gli_agenti_integrati_si_possono": "Gli agenti integrati si possono modificare e duplicare, ma non eliminare.",
-  "agents.copia_di_un_agente_esistente": "Copia di un agente esistente: il nuovo agente nasce con le stesse impostazioni.",
+  "agents.copia_di_un_agente_esistente":
+    "Copia di un agente esistente: il nuovo agente nasce con le stesse impostazioni.",
   "agents.identita": "Identità",
   "agents.chi_e_e_come_si": "Chi è e come si comporta.",
   "agents.modello": "Modello",
@@ -46,7 +49,8 @@ export const agentsIt = {
   "agents.agente_integrato_si_puo_modificare": "Agente integrato: si può modificare ma non eliminare",
   "agents.nessuna_descrizione": "Nessuna descrizione",
   "agents.nessun_agente_corrisponde": "Nessun agente corrisponde.",
-  "agents.facoltativo_quando_un_limite_si": "Facoltativo. Quando un limite si esaurisce il run si chiude con un avviso invece di fallire. Un campo vuoto usa il valore delle Impostazioni (o nessun limite).",
+  "agents.facoltativo_quando_un_limite_si":
+    "Facoltativo. Quando un limite si esaurisce il run si chiude con un avviso invece di fallire. Un campo vuoto usa il valore delle Impostazioni (o nessun limite).",
   "agents.nessun_limite": "nessun limite",
   "agents.nome": "Nome",
   "agents.revisore_di_codice": "Revisore di codice",
@@ -54,7 +58,8 @@ export const agentsIt = {
   "agents.si_ricava_dal_nome_al": "Si ricava dal nome al primo salvataggio.",
   "agents.lo_usano_workflow_e_sessioni": "Lo usano workflow e sessioni: non cambia.",
   "agents.descrizione": "Descrizione",
-  "agents.compare_nell_elenco_e_come": "Compare nell'elenco e come promemoria per gli altri agenti che possono delegargli un compito.",
+  "agents.compare_nell_elenco_e_come":
+    "Compare nell'elenco e come promemoria per gli altri agenti che possono delegargli un compito.",
   "agents.che_cosa_sa_fare_in": "Che cosa sa fare, in una riga",
   "agents.istruzioni_di_sistema": "Istruzioni di sistema",
   "agents.si_aggiungono_ad_agents_md": "Si aggiungono ad AGENTS.md del workspace e all'elenco delle skill disponibili.",
@@ -76,7 +81,8 @@ export const agentsIt = {
   "agents.scarichi_i_modelli_in": "· scarichi i modelli in",
   "agents.modelli": "Modelli",
   "agents.schema_della_risposta_json_schema": "Schema della risposta (JSON Schema)",
-  "agents.facoltativo_se_lo_imposti_la": "Facoltativo. Se lo imposti, la risposta finale dell'agente deve essere un JSON conforme (type, properties, required, items, enum, additionalProperties, minItems, maxItems); se non lo è, l'agente ha un tentativo per correggerla.",
+  "agents.facoltativo_se_lo_imposti_la":
+    "Facoltativo. Se lo imposti, la risposta finale dell'agente deve essere un JSON conforme (type, properties, required, items, enum, additionalProperties, minItems, maxItems); se non lo è, l'agente ha un tentativo per correggerla.",
   "agents.nuovo_profilo_di_inferenza": "Nuovo profilo di inferenza",
   "agents.modifica": "Modifica «{name}»",
   "agents.annulla": "Annulla",
@@ -92,7 +98,8 @@ export const agentsIt = {
   "agents.predefinito_del_modello": "Predefinito del modello",
   "agents.personalizzato": "Personalizzato",
   "agents.ragionamento": "Ragionamento",
-  "agents.questo_valore_si_corregge_nella": "{message} Questo valore si corregge nella vista Sviluppatore (Impostazioni).",
+  "agents.questo_valore_si_corregge_nella":
+    "{message} Questo valore si corregge nella vista Sviluppatore (Impostazioni).",
   "agents.runtime_e_parametri_avanzati": "Runtime e parametri avanzati",
   "agents.runtime_2": "Runtime",
   "agents.alla_partenza_aiw_sceglie_il": "Alla partenza AIW sceglie il runtime e, se non parte, prova il successivo",
@@ -104,7 +111,8 @@ export const agentsIt = {
   "agents.id_del_modello": "id del modello",
   "agents.dall_elenco": "Dall'elenco",
   "agents.altro_scrivi_l_id": "Altro… (scrivi l'id)",
-  "agents.consenti_un_dispositivo_accoppiato_o": "Consenti un dispositivo accoppiato o un server remoto (la conversazione lascia questo dispositivo)",
+  "agents.consenti_un_dispositivo_accoppiato_o":
+    "Consenti un dispositivo accoppiato o un server remoto (la conversazione lascia questo dispositivo)",
   "agents.parametri_di_generazione": "Parametri di generazione",
   "agents.temperatura": "Temperatura",
   "agents.0_prevedibile_2_molto_creativo": "0 = prevedibile, 2 = molto creativo",
@@ -131,15 +139,19 @@ export const agentsIt = {
   "agents.modifica_il_profilo": "Modifica il profilo {name}",
   "agents.elimina_il_profilo": "Elimina il profilo {name}",
   "agents.elimina_2": "Elimina {name}",
-  "agents.runtime_modello_e_parametri_riutilizzabili": "Runtime, modello e parametri riutilizzabili da agenti e workflow.",
+  "agents.runtime_modello_e_parametri_riutilizzabili":
+    "Runtime, modello e parametri riutilizzabili da agenti e workflow.",
   "agents.nuovo_profilo": "Nuovo profilo",
   "agents.nessun_profilo": "Nessun profilo",
   "agents.un_profilo_dice_quale_modello": "Un profilo dice quale modello usare e con quali parametri.",
-  "agents.scegli_un_modello_disponibile_in": "Scegli un modello disponibile in {link}. Un profilo usato da un agente non si può eliminare.",
+  "agents.scegli_un_modello_disponibile_in":
+    "Scegli un modello disponibile in {link}. Un profilo usato da un agente non si può eliminare.",
   "agents.elimina_il_profilo_2": "Elimina il profilo",
-  "agents.se_un_workflow_lo_usa_2": "Se un workflow lo usa ancora in un passo LLM, l'eliminazione viene rifiutata e vedrai quali.",
+  "agents.se_un_workflow_lo_usa_2":
+    "Se un workflow lo usa ancora in un passo LLM, l'eliminazione viene rifiutata e vedrai quali.",
   "agents.come_usare_i_modelli": "Come usare i modelli",
-  "agents.un_secondo_modello_si_carica": "Un secondo modello si carica solo se sta in memoria insieme al primo; se il motore regge un solo modello per volta, il run ne usa uno solo e lo scrive tra gli eventi.",
+  "agents.un_secondo_modello_si_carica":
+    "Un secondo modello si carica solo se sta in memoria insieme al primo; se il motore regge un solo modello per volta, il run ne usa uno solo e lo scrive tra gli eventi.",
   "agents.scegli_un_modello_il_runtime": "Scegli un modello: il runtime si decide quando parte una conversazione.",
   "agents.controllo_i_runtime": "Controllo i runtime…",
   "agents.non_riesco_a_stimare_la": "Non riesco a stimare la scelta adesso: il runtime verrà deciso all'avvio.",
@@ -148,7 +160,8 @@ export const agentsIt = {
   "agents.nessun_runtime_puo_eseguire_questo": "Nessun runtime può eseguire questo modello su questo dispositivo.",
   "agents.alternative": "Alternative ({length})",
   "agents.esclusi": "Esclusi ({length})",
-  "agents.facoltativo_elenca_i_profili_tra": "Facoltativo. Elenca i profili tra cui l'agente può scegliere a ogni nuovo run. Un pollice in su (o un task di valutazione superato) vale 1, un pollice in giù (o un task fallito) vale 0. Il router si attiva da Impostazioni → {span}; spento, l'agente usa sempre il profilo scelto in «Modello».",
+  "agents.facoltativo_elenca_i_profili_tra":
+    "Facoltativo. Elenca i profili tra cui l'agente può scegliere a ogni nuovo run. Un pollice in su (o un task di valutazione superato) vale 1, un pollice in giù (o un task fallito) vale 0. Il router si attiva da Impostazioni → {span}; spento, l'agente usa sempre il profilo scelto in «Modello».",
   "agents.profili_candidati": "Profili candidati",
   "agents.cosa_ha_imparato_finora": "Cosa ha imparato finora",
   "agents.router_attivo": "router attivo",
@@ -158,22 +171,26 @@ export const agentsIt = {
   "agents.profilo": "Profilo",
   "agents.valutazioni": "Valutazioni",
   "agents.reward_media": "Reward media",
-  "agents.le_statistiche_riguardano_l_agente": "Le statistiche riguardano l'agente salvato: i profili appena spuntati compaiono dopo il salvataggio.",
+  "agents.le_statistiche_riguardano_l_agente":
+    "Le statistiche riguardano l'agente salvato: i profili appena spuntati compaiono dopo il salvataggio.",
   "agents.modalita_di_approvazione": "Modalità di approvazione",
   "agents.sandbox_dei_comandi": "Sandbox dei comandi",
   "agents.turni_massimi": "Turni massimi",
-  "agents.dopo_questo_numero_di_giri": "Dopo questo numero di giri tra agente e modello il run si ferma (1–{MAX_TURNS_LIMIT}).",
+  "agents.dopo_questo_numero_di_giri":
+    "Dopo questo numero di giri tra agente e modello il run si ferma (1–{MAX_TURNS_LIMIT}).",
   "agents.disattivato": "disattivato",
   "agents.non_disponibile": "non disponibile",
   "agents.tutti": "Tutti",
   "agents.tutti_i_tool": "Tutti i tool",
   "agents.anche_quelli_aggiunti_in_futuro": "({code}) anche quelli aggiunti in futuro, MCP compresi",
-  "agents.con_tutti_i_tool_l": "Con «Tutti i tool» l'agente usa i tool ordinari attivi. Disattiva l'interruttore per sceglierne alcuni: l'elenco parte da tutti, nulla va perso.",
+  "agents.con_tutti_i_tool_l":
+    "Con «Tutti i tool» l'agente usa i tool ordinari attivi. Disattiva l'interruttore per sceglierne alcuni: l'elenco parte da tutti, nulla va perso.",
   "agents.consenti_addestramento": "Consenti addestramento",
   "agents.dataset_approvati_job_e_valutazione": "Dataset approvati, job e valutazione.",
   "agents.consenti_addestramento_2": "Consenti addestramento {span}",
   "agents.consenti_codice_nella_pagina": "Consenti codice nella pagina",
-  "agents.il_browser_esegue_javascript_scritto": "Il browser esegue JavaScript scritto dall'agente, con la sessione e i cookie della pagina.",
+  "agents.il_browser_esegue_javascript_scritto":
+    "Il browser esegue JavaScript scritto dall'agente, con la sessione e i cookie della pagina.",
   "agents.consenti_codice_nella_pagina_2": "Consenti codice nella pagina {span}",
   "agents.cerca_un_tool": "Cerca un tool",
   "agents.cerca_per_nome_descrizione_o": "Cerca per nome, descrizione o gruppo…",
@@ -181,14 +198,15 @@ export const agentsIt = {
   "agents.nessun_risultato_per": "Nessun risultato per «{query}».",
   "agents.tool_non_piu_disponibili": "Tool non più disponibili",
   "agents.non_piu_nel_catalogo": "Non più nel catalogo",
-  "agents.un_server_mcp_assente_non": "— un server MCP assente (non blocca il salvataggio) o un tool rinominato o inesistente (il backend lo rifiuta: toglilo dall'elenco).",
+  "agents.un_server_mcp_assente_non":
+    "— un server MCP assente (non blocca il salvataggio) o un tool rinominato o inesistente (il backend lo rifiuta: toglilo dall'elenco).",
   "agents.rimuovi_dall_elenco": "Rimuovi {n} dall'elenco",
   "agents.un_tool_selezionato_non_potra": "Un tool selezionato non potrà essere usato",
   "agents.tool_selezionati_non_potranno_essere": "{length} tool selezionati non potranno essere usati",
   "agents.statistiche_del_router_azzerate": "Statistiche del router azzerate",
-  "agents.agente_salvato": "Agente \"{name}\" salvato",
+  "agents.agente_salvato": 'Agente "{name}" salvato',
   "agents.agente_eliminato": "Agente eliminato",
-  "agents.profilo_salvato": "Profilo \"{name}\" salvato",
+  "agents.profilo_salvato": 'Profilo "{name}" salvato',
   "agents.profilo_eliminato": "Profilo eliminato",
   "agents.parametri": "Parametri",
   "agents.usato_da": "Usato da",
@@ -199,12 +217,16 @@ export const agentsIt = {
   "agents.scegli_un_profilo_di_inferenza": "Scegli un profilo di inferenza.",
   "agents.il_profilo_scelto_non_esiste": "Il profilo scelto non esiste più: sceglierne un altro.",
   "agents.i_turni_massimi_vanno_da": "I turni massimi vanno da 1 a {max}.",
-  "agents.i_limiti_del_budget_sono": "I limiti del budget sono numeri interi da 1 in su: lascia vuoto il campo per nessun limite.",
-  "agents.strumenti_sconosciuti_usa_oppure_i": "Strumenti sconosciuti: {names} (usa «*» oppure i nomi elencati in Tool). Toglili dall'elenco per salvare.",
-  "agents.un_prompt_molto_lungo_riduce": "Un prompt molto lungo riduce lo spazio di contesto disponibile per la conversazione.",
+  "agents.i_limiti_del_budget_sono":
+    "I limiti del budget sono numeri interi da 1 in su: lascia vuoto il campo per nessun limite.",
+  "agents.strumenti_sconosciuti_usa_oppure_i":
+    "Strumenti sconosciuti: {names} (usa «*» oppure i nomi elencati in Tool). Toglili dall'elenco per salvare.",
+  "agents.un_prompt_molto_lungo_riduce":
+    "Un prompt molto lungo riduce lo spazio di contesto disponibile per la conversazione.",
   "agents.senza_tool_l_agente_puo": "Senza tool l'agente può solo rispondere a parole.",
   "agents.senza_freni_l_agente_non": "Senza freni: l'agente non chiede mai conferma.",
-  "agents.senza_contenimento_i_comandi_agiscono": "Senza contenimento i comandi agiscono con i tuoi privilegi, anche fuori dal workspace.",
+  "agents.senza_contenimento_i_comandi_agiscono":
+    "Senza contenimento i comandi agiscono con i tuoi privilegi, anche fuori dal workspace.",
   "agents.dai_un_nome_al_profilo": "Dai un nome al profilo.",
   "agents.scegli_il_runtime": "Scegli il runtime.",
   "agents.scegli_il_modello": "Scegli il modello.",
@@ -212,9 +234,11 @@ export const agentsIt = {
   "agents.top_p_va_da_0": "Top-p va da 0 (escluso) a 1.",
   "agents.il_contesto_minimo_e_512": "Il contesto minimo è 512 token.",
   "agents.indica_almeno_1_token_di": "Indica almeno 1 token di risposta.",
-  "agents.la_risposta_massima_e_pari": "La risposta massima è pari o superiore al contesto: non resta spazio per la conversazione.",
+  "agents.la_risposta_massima_e_pari":
+    "La risposta massima è pari o superiore al contesto: non resta spazio per la conversazione.",
   "agents.indica_almeno_1_token_di_2": "Indica almeno 1 token di ragionamento.",
-  "agents.gli_adapter_si_caricano_all": "Gli adapter si caricano all'avvio di un runtime preciso: scegli il runtime invece di «Automatico».",
+  "agents.gli_adapter_si_caricano_all":
+    "Gli adapter si caricano all'avvio di un runtime preciso: scegli il runtime invece di «Automatico».",
   "agents.non_carica_adapter_lora_da": "{name} non carica adapter LoRA da un profilo.",
   "agents.la_scala_dell_adapter_deve": "La scala dell'adapter deve essere un numero maggiore di 0.",
   "agents.il_modello_non_e_compatibile": "Il modello non è compatibile con il runtime: {why}",
@@ -232,20 +256,26 @@ export const agentsIt = {
   "agents.json_non_valido": "JSON non valido: {message}",
   "agents.questo_runtime_non_apre_il": "Questo runtime non apre il formato del modello.",
   "agents.pianifica": "Pianifica",
-  "agents.il_primo_passo_e_quello": "Il primo passo e quello dopo un errore: il modello più capace, con il ragionamento acceso.",
+  "agents.il_primo_passo_e_quello":
+    "Il primo passo e quello dopo un errore: il modello più capace, con il ragionamento acceso.",
   "agents.come_l_agente": "Come l'agente",
   "agents.esegue": "Esegue",
-  "agents.i_passi_che_proseguono_dopo": "I passi che proseguono dopo un risultato riuscito: può essere un modello più veloce, senza ragionamento.",
+  "agents.i_passi_che_proseguono_dopo":
+    "I passi che proseguono dopo un risultato riuscito: può essere un modello più veloce, senza ragionamento.",
   "agents.verifica": "Verifica",
-  "agents.un_controllo_finale_prima_di": "Un controllo finale prima di concludere, solo se l'agente ha modificato qualcosa. Al massimo un giro in più.",
+  "agents.un_controllo_finale_prima_di":
+    "Un controllo finale prima di concludere, solo se l'agente ha modificato qualcosa. Al massimo un giro in più.",
   "agents.nessuna_verifica": "Nessuna verifica",
   "agents.riassume": "Riassume",
-  "agents.accorcia_la_conversazione_quando_diventa": "Accorcia la conversazione quando diventa lunga: il modello più piccolo che hai.",
+  "agents.accorcia_la_conversazione_quando_diventa":
+    "Accorcia la conversazione quando diventa lunga: il modello più piccolo che hai.",
   "agents.automatico": "Automatico",
-  "agents.decide_l_app_in_base": "Decide l'app in base al tuo dispositivo: su un computer piccolo usa un solo modello, su uno grande può usarne due che stanno insieme in memoria.",
+  "agents.decide_l_app_in_base":
+    "Decide l'app in base al tuo dispositivo: su un computer piccolo usa un solo modello, su uno grande può usarne due che stanno insieme in memoria.",
   "agents.un_solo_modello": "Un solo modello",
   "agents.tutto_il_lavoro_lo_fa": "Tutto il lavoro lo fa il modello scelto in «Modello». È il comportamento di sempre.",
-  "agents.scegli_tu_un_profilo_per": "Scegli tu un profilo per ogni ruolo; quelli lasciati vuoti usano il modello dell'agente.",
+  "agents.scegli_tu_un_profilo_per":
+    "Scegli tu un profilo per ogni ruolo; quelli lasciati vuoti usano il modello dell'agente.",
   "agents.ruoli_automatici": "Ruoli automatici",
   "agents.ruoli_personalizzati": "Ruoli personalizzati ({n})",
   "agents.preciso": "Preciso",
@@ -254,18 +284,25 @@ export const agentsIt = {
   "agents.un_buon_equilibrio_tra_precisione": "Un buon equilibrio tra precisione e varietà.",
   "agents.creativo": "Creativo",
   "agents.piu_varieta_e_idee_insolite": "Più varietà e idee insolite.",
-  "agents.pubblica_e_aggiorna_il_piano": "Pubblica e aggiorna il piano di lavoro: la lista dei passi che vedi nel pannello del run.",
+  "agents.pubblica_e_aggiorna_il_piano":
+    "Pubblica e aggiorna il piano di lavoro: la lista dei passi che vedi nel pannello del run.",
   "agents.delega_un_sotto_compito_a": "Delega un sotto-compito a un altro agente, con un contesto separato.",
   "agents.carica_le_istruzioni_di_una": "Carica le istruzioni di una skill elencata nel prompt di sistema.",
-  "agents.mostra_un_interfaccia_interattiva_a2ui": "Mostra un'interfaccia interattiva (A2UI) nella chat: moduli, scelte, riepiloghi.",
-  "agents.orchestra_piu_tool_con_uno": "Orchestra più tool con uno script in un solo passo. Ogni chiamata dello script passa da policy, conferme e hook come una diretta.",
-  "agents.passa_la_conversazione_a_un": "Passa la conversazione a un altro agente: il tuo run termina e prosegue lui con il tuo riassunto.",
-  "agents.legge_e_scrive_lo_stato": "Legge e scrive lo stato condiviso tra gli agenti di un team: serve solo dentro un team.",
-  "agents.salva_un_ricordo_a_lungo": "Salva un ricordo a lungo termine: subito se l'hai chiesto tu, come proposta da confermare se lo ha dedotto l'agente.",
+  "agents.mostra_un_interfaccia_interattiva_a2ui":
+    "Mostra un'interfaccia interattiva (A2UI) nella chat: moduli, scelte, riepiloghi.",
+  "agents.orchestra_piu_tool_con_uno":
+    "Orchestra più tool con uno script in un solo passo. Ogni chiamata dello script passa da policy, conferme e hook come una diretta.",
+  "agents.passa_la_conversazione_a_un":
+    "Passa la conversazione a un altro agente: il tuo run termina e prosegue lui con il tuo riassunto.",
+  "agents.legge_e_scrive_lo_stato":
+    "Legge e scrive lo stato condiviso tra gli agenti di un team: serve solo dentro un team.",
+  "agents.salva_un_ricordo_a_lungo":
+    "Salva un ricordo a lungo termine: subito se l'hai chiesto tu, come proposta da confermare se lo ha dedotto l'agente.",
   "agents.cerca_tra_i_ricordi_per": "Cerca tra i ricordi per parole e per significato.",
   "agents.corregge_un_ricordo_esistente": "Corregge un ricordo esistente.",
   "agents.dimentica_un_ricordo_puoi_sempre": "Dimentica un ricordo: puoi sempre ripristinarlo.",
-  "agents.cerca_nei_tuoi_documenti_le": "Cerca nei tuoi documenti (le raccolte della pagina Documenti) per parole e per significato.",
+  "agents.cerca_nei_tuoi_documenti_le":
+    "Cerca nei tuoi documenti (le raccolte della pagina Documenti) per parole e per significato.",
   "agents.shell": "Shell",
   "agents.browser": "Browser",
   "agents.interni": "Interni",
@@ -273,7 +310,8 @@ export const agentsIt = {
   "agents.server_mcp": "Server MCP · {server}",
   "agents.la_modalita_piano_nega_scritture": "la modalità Piano nega scritture, comandi e azioni sul computer",
   "agents.la_sandbox_in_sola_lettura": "la sandbox in sola lettura non consente di scrivere",
-  "agents.confirm_delete": "Vuoi eliminare {name}? Le sessioni già create con questo agente non potranno più proseguire.",
+  "agents.confirm_delete":
+    "Vuoi eliminare {name}? Le sessioni già create con questo agente non potranno più proseguire.",
   "agents.delete_profile_used": "Elimina il profilo {name} (usato da {agents})",
   "agents.profile_used_by": "Usato da {agents}: assegna loro un altro profilo",
   "agents.confirm_delete_profile": "Vuoi eliminare il profilo {name}?",

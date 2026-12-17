@@ -1,12 +1,23 @@
 import type { DiscoveredDevice, PeerDevice } from "../../../shared/api/types";
 
 import { t } from "../../../shared/i18n";
-export const OS_LABEL: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iOS" };
+export const OS_LABEL: Record<string, string> = {
+  windows: "Windows",
+  macos: "macOS",
+  linux: "Linux",
+  android: "Android",
+  ios: "iOS",
+};
 
 export const DEFAULT_PORT = 7777;
 
 /** Same normalisation as the engine's peer ids (`peers.rs`): lowercase, runs of other characters become `-`, 32 characters at most. */
-export const slug = (s: string) => s.replace(/[^A-Za-z0-9]+/g, "-").toLowerCase().replace(/^-+|-+$/g, "").slice(0, 32);
+export const slug = (s: string) =>
+  s
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .toLowerCase()
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
 
 /** Same normalisation as the engine's peer addresses: scheme `http://` and port 7777 by default, no trailing slash. */
 export function normAddress(a: string): string {
@@ -17,7 +28,10 @@ export function normAddress(a: string): string {
 }
 
 /** Is this device found on the network already one of the paired peers? */
-export function isPaired(peers: Pick<PeerDevice, "id" | "address">[], d: Pick<DiscoveredDevice, "id" | "address">): boolean {
+export function isPaired(
+  peers: Pick<PeerDevice, "id" | "address">[],
+  d: Pick<DiscoveredDevice, "id" | "address">,
+): boolean {
   return peers.some((p) => normAddress(p.address) === normAddress(d.address) || p.id === slug(d.id));
 }
 

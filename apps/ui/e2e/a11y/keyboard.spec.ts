@@ -15,7 +15,12 @@ async function focused(page: Page) {
     const outline = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0;
     const ring = cs.boxShadow !== "none";
     const label = el.getAttribute("aria-label") ?? el.textContent ?? "";
-    return { name: label.replace(/\s+/g, " ").trim(), tag: el.tagName.toLowerCase(), href: el.getAttribute("href"), visible: outline || ring };
+    return {
+      name: label.replace(/\s+/g, " ").trim(),
+      tag: el.tagName.toLowerCase(),
+      href: el.getAttribute("href"),
+      visible: outline || ring,
+    };
   });
 }
 
@@ -29,7 +34,9 @@ async function tabUntil(page: Page, done: (f: NonNullable<Awaited<ReturnType<typ
     stops.push(f);
     if (done(f)) return stops;
   }
-  throw new Error(`The focus never got there in ${max} Tab presses. Stops: ${stops.map((s) => `${s.tag}:${s.name}`).join(" > ")}`);
+  throw new Error(
+    `The focus never got there in ${max} Tab presses. Stops: ${stops.map((s) => `${s.tag}:${s.name}`).join(" > ")}`,
+  );
 }
 
 test.describe("keyboard", () => {
@@ -47,7 +54,10 @@ test.describe("keyboard", () => {
     });
     for (const h of wanted) expect(seen, `the link ${h} was reached`).toContain(h);
     const invisible = stops.filter((s) => !s.visible);
-    expect(invisible.map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
+    expect(
+      invisible.map((s) => `${s.tag}:${s.name}`),
+      "stops without a visible focus indicator",
+    ).toEqual([]);
 
     // Enter follows the focused link.
     await page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Impostazioni" }).focus();
@@ -78,11 +88,17 @@ test.describe("keyboard", () => {
     await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press("Tab");
-      expect(await dialog.evaluate((d) => d.contains(document.activeElement)), `Tab #${i + 1} stays in the dialog`).toBe(true);
+      expect(
+        await dialog.evaluate((d) => d.contains(document.activeElement)),
+        `Tab #${i + 1} stays in the dialog`,
+      ).toBe(true);
     }
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press("Shift+Tab");
-      expect(await dialog.evaluate((d) => d.contains(document.activeElement)), `Shift+Tab #${i + 1} stays in the dialog`).toBe(true);
+      expect(
+        await dialog.evaluate((d) => d.contains(document.activeElement)),
+        `Shift+Tab #${i + 1} stays in the dialog`,
+      ).toBe(true);
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -91,7 +107,11 @@ test.describe("keyboard", () => {
 
   test("a dialog traps the focus and closes with Esc", async ({ page }) => {
     await openApp(page, "/devices", { mode: "developer" });
-    await expectModal(page, page.getByRole("button", { name: "Nuovo token per un'app" }), page.getByRole("dialog", { name: "Nuovo token per un'app" }));
+    await expectModal(
+      page,
+      page.getByRole("button", { name: "Nuovo token per un'app" }),
+      page.getByRole("dialog", { name: "Nuovo token per un'app" }),
+    );
   });
 
   test("the approvals drawer traps the focus and closes with Esc", async ({ page }) => {
@@ -106,7 +126,9 @@ test.describe("keyboard", () => {
     await expectModal(page, banner, page.getByRole("dialog", { name: "Conferme in attesa (1)" }));
   });
 
-  test("the command palette opens with Ctrl+K, filters, navigates with the arrows and closes with Esc", async ({ page }) => {
+  test("the command palette opens with Ctrl+K, filters, navigates with the arrows and closes with Esc", async ({
+    page,
+  }) => {
     await openApp(page, "/", { mode: "developer" });
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Cerca e comandi" });
@@ -142,7 +164,9 @@ test.describe("keyboard", () => {
   });
 
   test.describe("simple interface", () => {
-    test("desktop: the skip link, the menu and the message box are reachable with Tab, in that order of use", async ({ page }) => {
+    test("desktop: the skip link, the menu and the message box are reachable with Tab, in that order of use", async ({
+      page,
+    }) => {
       await openApp(page, "/chat");
       // The skip link (the message box has the focus on a mouse device, so it is reached directly): Enter moves the focus to the content.
       const skip = page.getByRole("button", { name: "Vai al contenuto" });
@@ -154,8 +178,15 @@ test.describe("keyboard", () => {
       await skip.focus();
       const sidebar = page.getByRole("complementary", { name: "Sessioni" });
       const stops = await tabUntil(page, (f) => f.name === "Altro", 80);
-      expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
-      await expectModal(page, sidebar.getByRole("button", { name: "Altro" }), page.getByRole("dialog", { name: "Altro" }));
+      expect(
+        stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`),
+        "stops without a visible focus indicator",
+      ).toEqual([]);
+      await expectModal(
+        page,
+        sidebar.getByRole("button", { name: "Altro" }),
+        page.getByRole("dialog", { name: "Altro" }),
+      );
 
       // The message box is one Tab stop of the page.
       await page.locator("#main").focus();
@@ -165,27 +196,40 @@ test.describe("keyboard", () => {
 
     // The things a person must be able to do without a mouse, on every width: switch to the developer view, change language and
     // theme, stop everything.
-    for (const size of [{ name: "390", width: 390, height: 844 }, { name: "1440", width: 1440, height: 900 }]) {
-      test(`${size.name}: kill switch, language, theme and the developer view are reachable with Tab`, async ({ page }) => {
+    for (const size of [
+      { name: "390", width: 390, height: 844 },
+      { name: "1440", width: 1440, height: 900 },
+    ]) {
+      test(`${size.name}: kill switch, language, theme and the developer view are reachable with Tab`, async ({
+        page,
+      }) => {
         await page.setViewportSize({ width: size.width, height: size.height });
         await openApp(page, "/chat");
         const wanted = ["Kill switch", "Italiano", "English", "Sistema", "Chiaro", "Scuro", "Avanzate"];
         const seen = new Set<string>();
 
         // Open the menu with the keyboard.
-        const menu = size.width < 701
-          ? page.locator(".ws-menu-btn")
-          : page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro", exact: true });
+        const menu =
+          size.width < 701
+            ? page.locator(".ws-menu-btn")
+            : page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro", exact: true });
         await menu.focus();
         await page.keyboard.press("Enter");
         const dialog = page.getByRole("dialog", { name: "Altro" });
         await expect(dialog).toBeVisible();
-        const stops = await tabUntil(page, (f) => {
-          for (const w of wanted) if (f.name === w || f.name.startsWith(`${w} `) || f.name.startsWith(w)) seen.add(w);
-          return wanted.every((w) => seen.has(w));
-        }, 40);
+        const stops = await tabUntil(
+          page,
+          (f) => {
+            for (const w of wanted) if (f.name === w || f.name.startsWith(`${w} `) || f.name.startsWith(w)) seen.add(w);
+            return wanted.every((w) => seen.has(w));
+          },
+          40,
+        );
         expect([...seen].sort()).toEqual([...wanted].sort());
-        expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
+        expect(
+          stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`),
+          "stops without a visible focus indicator",
+        ).toEqual([]);
 
         // Expand Advanced and switch to Developer view with the keyboard: the section list appears.
         await dialog.locator("summary").focus();
@@ -203,14 +247,20 @@ test.describe("keyboard", () => {
     test("desktop: «Altro» is in the rail and holds the kill switch, one Tab stop each", async ({ page }) => {
       await openApp(page, "/chat");
       const seen = new Set<string>();
-      await tabUntil(page, (f) => {
-        seen.add(f.name);
-        return seen.has("Altro");
-      }, 80);
+      await tabUntil(
+        page,
+        (f) => {
+          seen.add(f.name);
+          return seen.has("Altro");
+        },
+        80,
+      );
       expect(seen.has("Altro")).toBe(true);
     });
 
-    test("the command palette offers the chat, a new session and the download of a model, and the last types the request in the message box", async ({ page }) => {
+    test("the command palette offers the chat, a new session and the download of a model, and the last types the request in the message box", async ({
+      page,
+    }) => {
       await openApp(page, "/chat");
       await page.keyboard.press("Control+k");
       const palette = page.getByRole("dialog", { name: "Cerca e comandi" });
@@ -223,7 +273,9 @@ test.describe("keyboard", () => {
       await page.keyboard.press("Enter");
       await expect(palette).toBeHidden();
       await expect(page).toHaveURL(/#\/chat/);
-      await expect(page.getByRole("textbox", { name: "Messaggio" })).toHaveValue("Scarica un modello adatto a questo computer");
+      await expect(page.getByRole("textbox", { name: "Messaggio" })).toHaveValue(
+        "Scarica un modello adatto a questo computer",
+      );
     });
   });
 });

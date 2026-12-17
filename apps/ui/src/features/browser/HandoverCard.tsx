@@ -1,5 +1,5 @@
-import { useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useId, useRef, useState } from "react";
 import { useApi } from "../../shared/api/context";
 import type { Question } from "../../shared/api/types";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
@@ -69,26 +69,58 @@ export function HandoverCard({ q }: { q: Question }) {
     }
   };
 
-  let view;
+  let view: React.ReactNode;
   if (state === undefined) view = <SkeletonLines lines={3} />;
-  else if (state === null) view = <p className="bl-empty" role="note">{t("browser.handover_non_disponibile")}</p>;
-  else if (panelOpen) view = <p className="bl-empty" role="note">{t("browser.handover_nel_pannello")}</p>;
+  else if (state === null)
+    view = (
+      <p className="bl-empty" role="note">
+        {t("browser.handover_non_disponibile")}
+      </p>
+    );
+  else if (panelOpen)
+    view = (
+      <p className="bl-empty" role="note">
+        {t("browser.handover_nel_pannello")}
+      </p>
+    );
   else view = <BrowserLive state={state} variant="card" hideGiveBack />;
 
   return (
-    <div ref={root} className="ask ask-open ask-handover" role="group" aria-labelledby={titleId} aria-busy={sending === "sending" || undefined}>
-      <p className="sr-only" role="status">{said}</p>
-      <span className="ask-eyebrow" aria-hidden="true">{t("browser.handover_eyebrow")}</span>
+    <div
+      ref={root}
+      className="ask ask-open ask-handover"
+      role="group"
+      aria-labelledby={titleId}
+      aria-busy={sending === "sending" || undefined}
+    >
+      <p className="sr-only" role="status">
+        {said}
+      </p>
+      <span className="ask-eyebrow" aria-hidden="true">
+        {t("browser.handover_eyebrow")}
+      </span>
       <header className="ask-head">
         <Icon name="globe" size={16} />
-        <strong id={titleId} className="ask-title">{t("browser.handover_titolo")}</strong>
+        <strong id={titleId} className="ask-title">
+          {t("browser.handover_titolo")}
+        </strong>
       </header>
-      <p className="ask-message" tabIndex={-1} data-ask-first>{q.message}</p>
+      <p className="ask-message" tabIndex={-1} data-ask-first>
+        {q.message}
+      </p>
       {view}
-      {error && <p className="ask-error" role="alert">{error}</p>}
+      {error && (
+        <p className="ask-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="ask-actions">
-        <Button variant="primary" icon="check" disabled={busy} onClick={() => void send(confirmReply(true))}>{t("browser.handover_fatto")}</Button>
-        <Button disabled={busy} onClick={() => void send({ action: "decline" })}>{t("browser.handover_non_posso")}</Button>
+        <Button variant="primary" icon="check" disabled={busy} onClick={() => void send(confirmReply(true))}>
+          {t("browser.handover_fatto")}
+        </Button>
+        <Button disabled={busy} onClick={() => void send({ action: "decline" })}>
+          {t("browser.handover_non_posso")}
+        </Button>
       </div>
     </div>
   );

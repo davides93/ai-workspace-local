@@ -1,16 +1,23 @@
 import { useEffect } from "react";
-import { Field, Input, Pill, Select, RowControls } from "../../../shared/ui";
-import type { Keyed } from "../../../shared/lib/keyedList";
 import type { PolicyAction, PolicyRule } from "../../../shared/api/types";
-import { ACTION_LABEL, type RuleIssue } from "../model/policy";
-
 import { t } from "../../../shared/i18n";
+import type { Keyed } from "../../../shared/lib/keyedList";
+import { Field, Input, Pill, RowControls, Select } from "../../../shared/ui";
+import { ACTION_LABEL, type RuleIssue } from "../model/policy";
 export type RuleMark = "winner" | "match";
 
 const ACTIONS: PolicyAction[] = ["allow", "ask", "deny"];
 
 /** Rules as editable rows: position, tool glob, pattern glob, action and the reorder/remove buttons. */
-export function RuleList({ rows, issues, marks, onChange, onMove, onRemove, focusUid }: {
+export function RuleList({
+  rows,
+  issues,
+  marks,
+  onChange,
+  onMove,
+  onRemove,
+  focusUid,
+}: {
   rows: Keyed<PolicyRule>[];
   issues: RuleIssue[];
   /** Rows highlighted by the rule tester, by position. */
@@ -33,25 +40,65 @@ export function RuleList({ rows, issues, marks, onChange, onMove, onRemove, focu
         const n = i + 1;
         return (
           <li key={uid} className="rule-row" data-action={r.action} data-mark={mark}>
-            <span className="rule-n" aria-hidden="true">{n}</span>
+            <span className="rule-n" aria-hidden="true">
+              {n}
+            </span>
             <Field label={t("security.tool_della_regola", { n })} htmlFor={`rule-tool-${uid}`} className="rule-tool">
-              <Input id={`rule-tool-${uid}`} mono placeholder={t("security.shell_mcp_github")} value={r.tool} onChange={(e) => onChange(uid, { tool: e.target.value })} />
+              <Input
+                id={`rule-tool-${uid}`}
+                mono
+                placeholder={t("security.shell_mcp_github")}
+                value={r.tool}
+                onChange={(e) => onChange(uid, { tool: e.target.value })}
+              />
             </Field>
-            <Field label={t("security.pattern_della_regola", { n })} htmlFor={`rule-pat-${uid}`} className="rule-pattern">
-              <Input id={`rule-pat-${uid}`} mono placeholder={t("security.qualsiasi_git_status_workspace")} value={r.pattern ?? ""} onChange={(e) => onChange(uid, { pattern: e.target.value })} />
+            <Field
+              label={t("security.pattern_della_regola", { n })}
+              htmlFor={`rule-pat-${uid}`}
+              className="rule-pattern"
+            >
+              <Input
+                id={`rule-pat-${uid}`}
+                mono
+                placeholder={t("security.qualsiasi_git_status_workspace")}
+                value={r.pattern ?? ""}
+                onChange={(e) => onChange(uid, { pattern: e.target.value })}
+              />
             </Field>
             <Field label={t("security.azione_della_regola", { n })} htmlFor={`rule-act-${uid}`} className="rule-action">
-              <Select id={`rule-act-${uid}`} value={r.action} onChange={(e) => onChange(uid, { action: e.target.value as PolicyAction })}>
-                {ACTIONS.map((a) => <option key={a} value={a}>{ACTION_LABEL[a]}</option>)}
+              <Select
+                id={`rule-act-${uid}`}
+                value={r.action}
+                onChange={(e) => onChange(uid, { action: e.target.value as PolicyAction })}
+              >
+                {ACTIONS.map((a) => (
+                  <option key={a} value={a}>
+                    {ACTION_LABEL[a]}
+                  </option>
+                ))}
               </Select>
             </Field>
             <div className="rule-buttons">
-              {mark && <Pill tone={mark === "winner" ? "run" : "neutral"}>{mark === "winner" ? t("security.decide") : t("security.combacia")}</Pill>}
-              <RowControls index={i} count={rows.length} noun={t("security.la_regola", { n })} onMove={(d) => onMove(uid, d)} onRemove={() => onRemove(uid)} />
+              {mark && (
+                <Pill tone={mark === "winner" ? "run" : "neutral"}>
+                  {mark === "winner" ? t("security.decide") : t("security.combacia")}
+                </Pill>
+              )}
+              <RowControls
+                index={i}
+                count={rows.length}
+                noun={t("security.la_regola", { n })}
+                onMove={(d) => onMove(uid, d)}
+                onRemove={() => onRemove(uid)}
+              />
             </div>
             {mine.length > 0 && (
               <ul className="rule-issues">
-                {mine.map((x) => <li key={x.message} className={x.level === "error" ? "field-error" : "row-warn"}>{x.message}</li>)}
+                {mine.map((x) => (
+                  <li key={x.message} className={x.level === "error" ? "field-error" : "row-warn"}>
+                    {x.message}
+                  </li>
+                ))}
               </ul>
             )}
           </li>

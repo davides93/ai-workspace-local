@@ -10,16 +10,22 @@ test.describe("settings", () => {
 
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
-    await expect(page.getByRole("group", { name: "Language" }).getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("group", { name: "Language" }).getByRole("button", { name: "English" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Home" })).toBeVisible();
   });
 
-  test("interface mode: from the chat, the menu switches to the developer view and back; the settings address redirects in simple mode", async ({ page }) => {
+  test("interface mode: from the chat, the menu switches to the developer view and back; the settings address redirects in simple mode", async ({
+    page,
+  }) => {
     // Simple mode: the chat is the only section, the desktop rail is hidden, and the other addresses lead to it.
     await openApp(page, "/chat");
     const nav = page.getByRole("navigation", { name: "Sezioni" });
     await expect(nav).toHaveCount(0);
-    await page.evaluate(() => { location.hash = "/settings"; });
+    await page.evaluate(() => {
+      location.hash = "/settings";
+    });
     await expect(page).toHaveURL(/#\/chat(\/ses_\w+)?$/);
     await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeHidden();
 
