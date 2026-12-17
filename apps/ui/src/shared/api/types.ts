@@ -2329,3 +2329,25 @@ export interface EmailDraftSend {
   /** After an `uncertain` outcome: send again anyway. */
   resend?: boolean;
 }
+
+/** Lightweight topic name emitted on the workspace invalidation stream (`GET /api/events` or `aiw://workspace-event`). */
+export type WorkspaceTopic =
+  | "approvals"
+  | "questions"
+  | "secret_requests"
+  | "mcp_elicitations"
+  | "browser"
+  | "browser_view"
+  | "email_drafts"
+  | "channels"
+  | "lessons"
+  | "system"
+  | "proposals"
+  | "tasks"
+  | "update"
+  | "*";
+
+export interface WorkspaceEvent {
+  topic: WorkspaceTopic;
+  ts: number;
+}

@@ -15,7 +15,8 @@
 //! 8. Rolling thread summary and a cached local embedding for single-stream routing.
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
 //! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
-//! 11. Turn version snapshots (`turn_versions`) for inline edit and regenerate.
+//! 11. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
+//! 12. Turn version snapshots (`turn_versions`) for inline edit and regenerate.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -202,6 +203,11 @@ CREATE INDEX audit_ts ON audit(ts);
 ";
 
 const STAGE_11: &str = "
+CREATE INDEX kb_documents_collection_sha256 ON kb_documents(collection_id, sha256);
+CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, source);
+";
+
+const STAGE_12: &str = "
 CREATE TABLE turn_versions (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -213,7 +219,7 @@ CREATE TABLE turn_versions (
 CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
 ";
 
-const STAGES: [&str; 11] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11];
+const STAGES: [&str; 12] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -254,7 +260,7 @@ fn data_for(stage: usize) -> &'static str {
         9 => {
             "INSERT INTO compaction_checkpoints (session_id, up_to_seq, summary, created_at) VALUES ('ses_1', 1, 'Riassunto iniziale del contratto', '2026-11-12T10:30:00Z');"
         }
-        11 => {
+        12 => {
             "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
         }
         _ => "",
@@ -391,7 +397,7 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
             }
-            if stage >= 11 {
+            if stage >= 12 {
                 let vers = s.turn_versions("ses_1", "m1").unwrap();
                 assert_eq!(vers.len(), 1, "{ctx}");
                 assert_eq!(vers[0].id, "ver_1", "{ctx}");
@@ -411,6 +417,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             .unwrap_or_else(|e| panic!("{ctx}: the tables of the later stages work: {e}"));
             conn.execute_batch("DELETE FROM proposals WHERE id='zz'; DELETE FROM kb_collections WHERE id='zz'; DELETE FROM api_tokens WHERE id='zz'; DELETE FROM memories WHERE id='zz';").unwrap();
             assert_eq!(schema_objects(&conn), fresh, "{ctx}: the migrated schema is the one of a new database");
+            assert!(
+                schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_sha256".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into())),
+                "{ctx}: composite kb_documents dedup indexes exist after migration"
+            );
             let before: Vec<i64> = ["documents", "sessions", "messages", "audit", "runs"].iter().map(|t| count(&conn, t)).collect();
             drop(conn);
 
