@@ -193,7 +193,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
             />}
           </>
         )}
-        {onBranchSend && (
+        {onBranchSend && running && !waitingPrompt && (
           <Button
             variant="default"
             icon="branch"
@@ -224,7 +224,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
             </Select>
           </label>
         )}
-        {(routing || modelLabel) && (
+        {!simple && (routing || modelLabel) && (
           <span className="ws-composer-route">
             {routing && (
               <Pill

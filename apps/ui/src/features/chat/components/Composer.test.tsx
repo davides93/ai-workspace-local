@@ -20,26 +20,60 @@ describe("Composer dictation", () => {
     expect(screen.getByRole("button", { name: "Detta il messaggio" })).toBeInTheDocument();
   });
 
-  it("shows Cloud · Masked badge and clickable privacy summary in simple mode", () => {
+  it("suppresses routing and model metadata in simple mode while keeping the clickable privacy summary", () => {
     const onOpenPrivacy = vi.fn();
     render(
       <Composer
         value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
         placeholder="" focusKey={null} voice={voice} simple
         routing="cloud" cloudMasked localOnly={false}
+        modelLabel="llama-server · qwen3.5-35b-a3b-q4_k_m"
         privacySummary="Privacy: Maschera · Immagini: Chiedi"
         onOpenPrivacy={onOpenPrivacy}
       />,
     );
-    expect(screen.getByText("Cloud · Mascherato")).toBeInTheDocument();
+    expect(screen.queryByText("Cloud · Mascherato")).toBeNull();
+    expect(screen.queryByText("llama-server · qwen3.5-35b-a3b-q4_k_m")).toBeNull();
     const btn = screen.getByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
     btn.click();
     expect(onOpenPrivacy).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps routing badge and modelLabel in developer mode", () => {
+    render(
+      <Composer
+        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
+        placeholder="" focusKey={null} voice={voice} simple={false}
+        routing="cloud" cloudMasked
+        modelLabel="llama-server · qwen3.5-35b-a3b-q4_k_m"
+      />,
+    );
+    expect(screen.getByText("Cloud · Mascherato")).toBeInTheDocument();
+    expect(screen.getByText("llama-server · qwen3.5-35b-a3b-q4_k_m")).toBeInTheDocument();
+  });
 });
 
 describe("Composer active run parallel action", () => {
-  it("keeps the textarea editable while running and enables «Chiedi in un nuovo branch» when text is present", () => {
+  it("hides «Chiedi in un nuovo branch» when idle or paused on an interactive prompt", () => {
+    const onBranchSend = vi.fn();
+    const { rerender } = render(
+      <Composer
+        value="Testo" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
+        running={false} disabled={false} placeholder="Scrivi…" focusKey={null} simple
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+
+    rerender(
+      <Composer
+        value="Testo" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
+        running={true} waitingPrompt={true} disabled={false} placeholder="Scrivi…" focusKey={null} simple
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+  });
+
+  it("keeps the textarea editable while running, enables «Chiedi in un nuovo branch» when text is present, and preserves the Enter shortcut", () => {
     const onBranchSend = vi.fn();
     const { rerender } = render(
       <Composer
@@ -61,5 +95,8 @@ describe("Composer active run parallel action", () => {
     expect(btn).toBeEnabled();
     fireEvent.click(btn);
     expect(onBranchSend).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Messaggio" }), { key: "Enter" });
+    expect(onBranchSend).toHaveBeenCalledTimes(2);
   });
 });

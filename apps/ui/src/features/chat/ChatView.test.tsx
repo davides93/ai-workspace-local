@@ -26,6 +26,15 @@ describe("chat, simple interface", () => {
     // Every link of the page leads to a chat.
     const hrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("#/"));
     expect(hrefs.filter((h) => !/^#\/chat(\/|\?|$)/.test(h))).toEqual([]);
+    // Idle Simple chat hides raw model IDs, duplicate composer routing, and the idle branch button; uses concise search placeholder.
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(meta).not.toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(within(meta).getByText("Locale")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+    const composer = box().closest(".ws-composer") as HTMLElement;
+    expect(within(composer).queryByText("Locale")).toBeNull();
+    expect(composer).not.toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat");
   });
 
   it("an address of another section leads to the chat, and the settings page is not shown", async () => {
@@ -49,6 +58,8 @@ describe("chat, simple interface", () => {
     const options = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
     expect(options).toHaveTextContent("Approvazione");
     expect(options).toHaveTextContent("Chiedi");
+    expect(meta).not.toHaveTextContent("Qwen3-8B");
+    expect(options).toHaveTextContent("hf-cache:Qwen/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf");
     await user.keyboard("{Escape}");
     // The model of this conversation can be switched from the same options.
     await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
@@ -161,6 +172,13 @@ describe("chat, Developer interface", () => {
     expect(screen.getByRole("combobox", { name: "Agente della nuova sessione" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Prompt MCP" })).toBeInTheDocument();
     expect(location.hash).toBe("#/chat/ses_pdf");
+    // Developer mode preserves raw model ID in header, composer footer routing/model metadata, and full search placeholder.
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(meta).toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    const composer = box().closest(".ws-composer") as HTMLElement;
+    expect(within(composer).getByText("Locale")).toBeInTheDocument();
+    expect(composer).toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat e messaggi");
   });
 
   it("a failed run offers the way to the runtime, not a question to the Assistente", async () => {

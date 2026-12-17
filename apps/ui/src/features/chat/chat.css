@@ -30,7 +30,7 @@
 .ws-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--fg-muted); cursor: pointer; }
 .ws-check input { accent-color: var(--accent); }
 .ws-search {
-  display: flex; align-items: center; gap: var(--space-2); margin: 0 12px 6px; padding: 0 10px; color: var(--fg-faint);
+  display: flex; align-items: center; gap: 6px; margin: 0 12px 6px; padding: 0 8px; color: var(--fg-faint);
   border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg);
 }
 .ws-search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
@@ -92,7 +92,7 @@
 .ws-head .icon-btn.is-on { background: var(--accent-soft); color: var(--accent-ink); }
 /* The «Menu» button of the simple interface: on phones only (wider screens have the rail). */
 .ws-menu-wrap { display: none; position: relative; }
-.ws-menu-wrap .nav-badge { position: absolute; top: 1px; right: 1px; margin: 0; pointer-events: none; min-width: 1rem; padding: 0 4px; font-size: 0.65rem; line-height: 1rem; background: var(--warn); color: var(--on-accent); }
+.ws-menu-wrap .nav-badge { position: absolute; top: -4px; right: -4px; margin: 0; pointer-events: none; min-width: 1rem; padding: 0 4px; font-size: 0.65rem; line-height: 1rem; background: var(--warn); color: var(--on-accent); box-shadow: 0 0 0 2px var(--surface); }
 @media (max-width: 700px) { .ws-menu-wrap { display: inline-grid; } }
 
 /* ---------- Conversation ---------- */
@@ -408,6 +408,9 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-composer.is-simple .ws-composer-box { flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 10px 10px 8px 14px; border-radius: var(--r-lg); }
 .ws-composer.is-simple .ws-composer-box textarea { order: -1; flex: 1 0 100%; min-height: 28px; }
 .ws-composer.is-simple .ws-composer-box .ws-mic { margin-left: auto; }
+.ws-composer.is-simple .ws-composer-box:not(:has(.ws-mic)) > .ws-branch-send { margin-left: auto; }
+.ws-composer.is-simple .ws-composer-box:not(:has(.ws-mic, .ws-branch-send)) > .btn:is(.primary, .danger) { margin-left: auto; }
+.ws-composer.is-simple .ws-composer-meta { justify-content: flex-end; }
 
 /* ---------- Simple interface: the model button of the header and the options sheet ---------- */
 .ws-model-btn { max-width: 100%; }
