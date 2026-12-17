@@ -919,7 +919,12 @@ struct SessionPatch {
     topic: Option<String>,
     dismiss_topic_suggestion: Option<bool>,
 }
-async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
+async fn patch_session(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<SessionPatch>,
+) -> ApiResult<Session> {
     if b.title.is_none()
         && b.profile.is_none()
         && b.mode.is_none()
@@ -939,7 +944,7 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
         out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
     }
     if let Some(m) = &b.mode {
-        out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
+        out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()), owner)?);
     }
     if let Some(m) = &b.routing_mode {
         out = Some(s.engine.set_session_routing_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
