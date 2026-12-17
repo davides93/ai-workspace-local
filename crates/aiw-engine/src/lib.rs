@@ -240,6 +240,7 @@ pub enum WorkspaceTopic {
     Proposals,
     Tasks,
     Update,
+    Sessions,
 }
 
 impl WorkspaceTopic {
@@ -345,6 +346,18 @@ pub struct Engine(pub(crate) Arc<Inner>);
 
 /// Longest session title accepted by [`Engine::rename_session`].
 pub const MAX_TITLE_CHARS: usize = 200;
+pub const MAX_FOLDER_NAME_CHARS: usize = 80;
+
+fn clean_folder_name(raw: &str) -> Result<String> {
+    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err(Error::Invalid("il nome della cartella non può essere vuoto".into()));
+    }
+    if name.chars().count() > MAX_FOLDER_NAME_CHARS {
+        return Err(Error::Invalid(format!("il nome della cartella supera i {MAX_FOLDER_NAME_CHARS} caratteri")));
+    }
+    Ok(name)
+}
 /// Most base64 characters of screenshots [`Engine::session_images`] returns (same budget as the UI cache).
 pub const MAX_SESSION_IMAGE_CHARS: usize = 24_000_000;
 /// Prefix of the ids of remote agents (`remote:<id>`) in teams and sub-agent lists.
@@ -1652,7 +1665,13 @@ impl Engine {
         self.sessions_filtered(None, false)
     }
     pub fn sessions_filtered(&self, query: Option<&str>, include_archived: bool) -> Result<Vec<Session>> {
+        self.sessions_filtered_in(query, include_archived, None)
+    }
+    pub fn sessions_filtered_in(&self, query: Option<&str>, include_archived: bool, folder_id: Option<&str>) -> Result<Vec<Session>> {
         let mut list = self.0.store.sessions_query(query, include_archived, false)?;
+        if let Some(fid) = folder_id.map(str::trim).filter(|s| !s.is_empty()) {
+            list.retain(|s| s.folder_id.as_deref() == Some(fid));
+        }
         let mut channels = self.channel_session_kinds();
         let mut worktrees = self.0.store.list_docs_map::<WorktreeInfo>("worktree").unwrap_or_default();
         let mut profiles = self.0.store.list_docs_map::<String>("session_profile").unwrap_or_default();
@@ -1755,10 +1774,20 @@ impl Engine {
         self.session(id)
     }
     pub fn create_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
-        self.create_session_with(agent_id, title, None)
+        self.create_session_in_folder(agent_id, title, None, None)
     }
     /// `isolation: Some("worktree")` gives the session its own git worktree and branch.
     pub fn create_session_with(&self, agent_id: &str, title: Option<String>, isolation: Option<&str>) -> Result<Session> {
+        self.create_session_in_folder(agent_id, title, isolation, None)
+    }
+    /// Creates a session with optional worktree isolation and optional initial folder assignment.
+    pub fn create_session_in_folder(
+        &self,
+        agent_id: &str,
+        title: Option<String>,
+        isolation: Option<&str>,
+        folder_id: Option<&str>,
+    ) -> Result<Session> {
         match agent_id.strip_prefix(TEAM_PREFIX) {
             Some(team_id) => self.team(team_id).map(|_| ())?,
             None => {
@@ -1768,6 +1797,13 @@ impl Engine {
                 self.agent(base).map(|_| ())?
             }
         }
+        let resolved_folder = match folder_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(fid) => {
+                self.0.store.session_folder(fid)?;
+                Some(fid.to_string())
+            }
+            None => None,
+        };
         let now = now_rfc3339();
         let kind = if agent_id.starts_with(proactive::PROACTIVE_PREFIX) { "internal" } else { "user" };
         let mut s = Session {
@@ -1783,6 +1819,7 @@ impl Engine {
             topic: None,
             pinned_at: None,
             archived_at: None,
+            folder_id: resolved_folder,
             topic_suggestion: None,
             worktree: None,
             channel: None,
@@ -1805,6 +1842,7 @@ impl Engine {
             other => return Err(Error::Invalid(format!("isolamento sconosciuto: {other} (usa none o worktree)"))),
         }
         self.0.store.upsert_session(&s)?;
+        self.notify(WorkspaceTopic::Sessions);
         Ok(s)
     }
     /// Renames a session; the title is a single trimmed line of at most [`MAX_TITLE_CHARS`].
@@ -1817,19 +1855,72 @@ impl Engine {
             return Err(Error::Invalid(format!("il titolo supera i {MAX_TITLE_CHARS} caratteri")));
         }
         self.0.store.rename_session(id, &title)?;
+        self.notify(WorkspaceTopic::Sessions);
         self.session(id)
     }
     /// Pins or unpins a session in the sidebar.
     pub fn set_session_pinned(&self, id: &str, pinned: bool) -> Result<Session> {
         let ts = pinned.then(now_rfc3339);
         self.0.store.set_session_pinned(id, ts.as_deref())?;
+        self.notify(WorkspaceTopic::Sessions);
         self.session(id)
     }
     /// Archives or unarchives a session.
     pub fn set_session_archived(&self, id: &str, archived: bool) -> Result<Session> {
         let ts = archived.then(now_rfc3339);
         self.0.store.set_session_archived(id, ts.as_deref())?;
+        self.notify(WorkspaceTopic::Sessions);
         self.session(id)
+    }
+    /// Assigns a session to a flat folder (`Some(id)`) or returns it to ungrouped chats (`None`) without changing `updated_at`.
+    pub fn set_session_folder(&self, id: &str, folder_id: Option<&str>) -> Result<Session> {
+        let cleaned = folder_id.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(fid) = cleaned {
+            self.0.store.session_folder(fid)?;
+        }
+        self.0.store.set_session_folder(id, cleaned)?;
+        self.notify(WorkspaceTopic::Sessions);
+        self.session(id)
+    }
+
+    // ------------------------------------------------------------------ session folders
+    pub fn session_folders(&self) -> Result<Vec<SessionFolder>> {
+        self.0.store.session_folders()
+    }
+    pub fn create_session_folder(&self, name: &str) -> Result<SessionFolder> {
+        let name = clean_folder_name(name)?;
+        let now = now_rfc3339();
+        let position = self.0.store.next_session_folder_position()?;
+        let folder = SessionFolder { id: new_id("fld"), name, position, collapsed: false, created_at: now.clone(), updated_at: now };
+        self.0.store.create_session_folder(&folder)?;
+        self.notify(WorkspaceTopic::Sessions);
+        Ok(folder)
+    }
+    pub fn update_session_folder(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        position: Option<i64>,
+        collapsed: Option<bool>,
+    ) -> Result<SessionFolder> {
+        let cleaned = match name {
+            Some(n) => Some(clean_folder_name(n)?),
+            None => None,
+        };
+        let updated = self.0.store.update_session_folder(id, cleaned.as_deref(), position, collapsed, &now_rfc3339())?;
+        self.notify(WorkspaceTopic::Sessions);
+        Ok(updated)
+    }
+    pub fn reorder_session_folders(&self, ids: &[String]) -> Result<Vec<SessionFolder>> {
+        let ordered = self.0.store.reorder_session_folders(ids, &now_rfc3339())?;
+        self.notify(WorkspaceTopic::Sessions);
+        Ok(ordered)
+    }
+    /// Deletes a folder and returns all member sessions to ungrouped chats without deleting any sessions.
+    pub fn delete_session_folder(&self, id: &str) -> Result<()> {
+        self.0.store.delete_session_folder(id)?;
+        self.notify(WorkspaceTopic::Sessions);
+        Ok(())
     }
     /// Sets or clears the lightweight topic label of a session.
     pub fn set_session_topic(&self, id: &str, topic: Option<&str>) -> Result<Session> {
@@ -1890,6 +1981,7 @@ impl Engine {
             topic: parent.topic.clone(),
             pinned_at: None,
             archived_at: None,
+            folder_id: parent.folder_id.clone(),
             topic_suggestion: None,
             worktree: None,
             channel: None,
@@ -1919,6 +2011,7 @@ impl Engine {
         }
         // If branching was triggered while a topic suggestion was pending, clear the suggestion on the parent.
         let _ = self.0.store.delete_doc("session_topic_suggestion", parent_id);
+        self.notify(WorkspaceTopic::Sessions);
         self.session(&child.id)
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
@@ -1941,6 +2034,7 @@ impl Engine {
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
         self.remove_agui_threads_of(id);
+        self.notify(WorkspaceTopic::Sessions);
         Ok(())
     }
 

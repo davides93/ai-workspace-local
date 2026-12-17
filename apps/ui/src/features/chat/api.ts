@@ -3,7 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionFolder, SessionFolderPatch, SessionsQuery, ThinkingMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
@@ -16,11 +16,82 @@ export function useSessions(query?: SessionsQuery) {
   });
 }
 
+export function useSessionFolders() {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.sessionFolders(),
+    queryFn: () => api.sessionFolders(),
+  });
+}
+
+export function useCreateSessionFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.createSessionFolder(name),
+    onSuccess: (folder) => {
+      qc.setQueryData<SessionFolder[]>(qk.sessionFolders(), (prev) => [...(prev ?? []), folder]);
+      void qc.invalidateQueries({ queryKey: qk.sessionFolders() });
+    },
+  });
+}
+
+export function useUpdateSessionFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string } & SessionFolderPatch) => api.updateSessionFolder(v.id, { name: v.name, position: v.position, collapsed: v.collapsed }),
+    onSuccess: (folder) => {
+      qc.setQueryData<SessionFolder[]>(qk.sessionFolders(), (prev) => prev?.map((x) => (x.id === folder.id ? folder : x)));
+      void qc.invalidateQueries({ queryKey: qk.sessionFolders() });
+    },
+  });
+}
+
+export function useReorderSessionFolders() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => api.reorderSessionFolders(ids),
+    onSuccess: (folders) => {
+      qc.setQueryData<SessionFolder[]>(qk.sessionFolders(), folders);
+      void qc.invalidateQueries({ queryKey: qk.sessionFolders() });
+    },
+  });
+}
+
+export function useDeleteSessionFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => ignoreNotFound(api.deleteSessionFolder(id)),
+    onSuccess: (_r, id) => {
+      toast(t("chat.cartella_eliminata"));
+      qc.setQueryData<SessionFolder[]>(qk.sessionFolders(), (prev) => prev?.filter((x) => x.id !== id));
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.folder_id === id ? { ...x, folder_id: undefined } : x)));
+      void qc.invalidateQueries({ queryKey: qk.sessionFolders() });
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useMoveSessionToFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; folderId: string | null }) => api.patchSession(v.id, { folder_id: v.folderId }),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, folder_id: s.folder_id } : x)));
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
 export function useCreateSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => api.createSession(input),
+    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; folder_id?: string }) => api.createSession(input),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });

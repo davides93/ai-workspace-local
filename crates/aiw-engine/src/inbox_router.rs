@@ -224,6 +224,9 @@ impl Engine {
 
         let (_topic_id, topic_label) = infer_topic(&prompt);
         let new_session = self.create_routed_thread(&source.agent_id, &prompt, Some(topic_label), Some(session_id.to_string()))?;
+        if let Some(fid) = source.folder_id.as_deref() {
+            let _ = self.0.store.set_session_folder(&new_session.id, Some(fid));
+        }
         let run_id = self.start_run_from(&new_session.id, prompt, None, None, vec![], origin).await?;
         let fresh = self.session(&new_session.id)?;
         Ok(SplitSessionResult { session: fresh, run_id: Some(run_id) })

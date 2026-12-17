@@ -802,9 +802,25 @@ export interface TopicSuggestion {
   reason?: string;
 }
 
+export interface SessionFolder {
+  id: string;
+  name: string;
+  position: number;
+  collapsed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SessionFolderPatch {
+  name?: string;
+  position?: number;
+  collapsed?: boolean;
+}
+
 export interface SessionsQuery {
   q?: string;
   include_archived?: boolean;
+  folder_id?: string;
 }
 
 export interface SessionPatchInput {
@@ -815,6 +831,7 @@ export interface SessionPatchInput {
   pinned?: boolean;
   archived?: boolean;
   topic?: string | null;
+  folder_id?: string | null;
   dismiss_topic_suggestion?: boolean;
 }
 
@@ -842,6 +859,8 @@ export interface Session {
   pinned_at?: string;
   /** Timestamp when the thread was archived. */
   archived_at?: string;
+  /** Optional flat folder id organizing this thread in the sidebar. */
+  folder_id?: string;
   /** Optional non-blocking suggestion to split a shifted topic into a linked child thread. */
   topic_suggestion?: TopicSuggestion;
   /** Present when the session works in its own git worktree (branch `aiw/<id>`). */
@@ -2329,6 +2348,7 @@ export type WorkspaceTopic =
   | "proposals"
   | "tasks"
   | "update"
+  | "sessions"
   | "*";
 
 export interface WorkspaceEvent {

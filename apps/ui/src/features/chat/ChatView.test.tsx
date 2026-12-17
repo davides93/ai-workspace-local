@@ -226,4 +226,66 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(location.hash).not.toBe(prevHash));
     expect(await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW })).toBeInTheDocument();
   }, 60_000);
+
+  it("creates, renames, collapses, reorders, assigns chats to, searches within, and safely deletes flat folders", async () => {
+    const api = new MockTransport();
+    const target = await api.createSession({ agent_id: "operator", title: "Progetto Alpha" });
+    const { user } = await renderApp({ route: `/chat/${target.id}`, mode: "developer", api });
+    const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
+
+    // Create first folder via button.
+    await user.click(screen.getByRole("button", { name: "Nuova cartella" }));
+    const createInput = await screen.findByLabelText("Nome della cartella");
+    await user.type(createInput, "Lavoro{Enter}");
+    expect(await within(nav).findByRole("heading", { name: "Lavoro" })).toBeInTheDocument();
+
+    // Create second folder via Ctrl+Shift+N.
+    await user.keyboard("{Control>}{Shift>}n{/Shift}{/Control}");
+    const createInput2 = await screen.findByLabelText("Nome della cartella");
+    await user.type(createInput2, "Casa{Enter}");
+    expect(await within(nav).findByRole("heading", { name: "Casa" })).toBeInTheDocument();
+
+    // Move "Progetto Alpha" into "Lavoro" via accessible Move to folder menu.
+    const alphaRow = within(nav).getByRole("button", { name: /^Progetto Alpha/ }).closest("li")!;
+    await user.click(within(alphaRow).getByRole("button", { name: "Sposta in cartella" }));
+    const menu = await screen.findByRole("menu", { name: "Sposta in cartella" });
+    await user.click(within(menu).getByRole("menuitemradio", { name: "Lavoro" }));
+
+    // Collapse "Lavoro" and verify the session is hidden.
+    const lavoroToggle = () => within(nav).getByRole("heading", { name: "Lavoro" }).closest("button")!;
+    await user.click(lavoroToggle());
+    await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Progetto Alpha/ })).toBeNull());
+
+    // Search for "Alpha": collapsed folder temporarily expands to reveal the hit.
+    const searchInput = screen.getByRole("searchbox");
+    await user.type(searchInput, "Alpha");
+    expect(await within(nav).findByRole("button", { name: /^Progetto Alpha/ })).toBeInTheDocument();
+
+    // Clearing search restores the folder's collapsed state.
+    await user.clear(searchInput);
+    await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Progetto Alpha/ })).toBeNull());
+
+    // Expand "Lavoro" again, start a new chat directly inside it, and verify it's assigned.
+    await user.click(lavoroToggle());
+    expect(await within(nav).findByRole("button", { name: /^Progetto Alpha/ })).toBeInTheDocument();
+    const lavoroHeader = within(nav).getByRole("heading", { name: "Lavoro" }).closest(".ws-folder-head")! as HTMLElement;
+    await user.click(within(lavoroHeader).getByRole("button", { name: "Nuova chat in Lavoro" }));
+    await waitFor(() => expect(within(nav).getAllByRole("button", { name: /^Nuova sessione/ }).length).toBeGreaterThan(0));
+
+    // Delete "Lavoro" via confirmation dialog and verify "Progetto Alpha" survives ungrouped.
+    await user.click(within(lavoroHeader).getByRole("button", { name: "Elimina cartella" }));
+    const dialog = await screen.findByRole("dialog", { name: "Elimina cartella" });
+    await user.click(within(dialog).getByRole("button", { name: "Elimina" }));
+    await waitFor(() => expect(within(nav).queryByRole("heading", { name: "Lavoro" })).toBeNull());
+    expect(within(nav).getByRole("button", { name: /^Progetto Alpha/ })).toBeInTheDocument();
+  });
+
+  it("exposes new folder control cleanly in simple mode as well", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
+    await user.click(screen.getByRole("button", { name: "Nuova cartella" }));
+    const input = await screen.findByLabelText("Nome della cartella");
+    await user.type(input, "Personale{Enter}");
+    expect(await within(nav).findByRole("heading", { name: "Personale" })).toBeInTheDocument();
+  });
 });

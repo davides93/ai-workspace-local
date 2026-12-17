@@ -498,4 +498,39 @@ describe("HttpTransport channels and mail accounts", () => {
     expect(`${calls[0].method} ${calls[0].url}`).toBe("PATCH /sessions/s%2F1");
     expect(JSON.parse(calls[0].body!)).toEqual({ pinned: true, archived: false });
   });
+
+  it("calls the session folder paths with the bodies of the contract", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      return new Response(JSON.stringify({ id: "fld_1", name: "Work", position: 0, collapsed: false, created_at: "2026-12-14T10:00:00Z", updated_at: "2026-12-14T10:00:00Z" }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.sessionFolders();
+    await t.createSessionFolder("Work");
+    await t.updateSessionFolder("fld/1", { name: "Work 2", collapsed: true });
+    await t.reorderSessionFolders(["fld_2", "fld_1"]);
+    await t.deleteSessionFolder("fld/1");
+    await t.sessions({ folder_id: "fld_1" });
+    await t.createSession({ agent_id: "operator", folder_id: "fld_1" });
+    await t.patchSession("s/1", { folder_id: "fld_1" });
+    await t.patchSession("s/1", { folder_id: null });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /session-folders",
+      "POST /session-folders",
+      "PATCH /session-folders/fld%2F1",
+      "PUT /session-folders/reorder",
+      "DELETE /session-folders/fld%2F1",
+      "GET /sessions?folder_id=fld_1",
+      "POST /sessions",
+      "PATCH /sessions/s%2F1",
+      "PATCH /sessions/s%2F1",
+    ]);
+    expect(JSON.parse(calls[1].body!)).toEqual({ name: "Work" });
+    expect(JSON.parse(calls[2].body!)).toEqual({ name: "Work 2", collapsed: true });
+    expect(JSON.parse(calls[3].body!)).toEqual({ ids: ["fld_2", "fld_1"] });
+    expect(JSON.parse(calls[6].body!)).toEqual({ agent_id: "operator", folder_id: "fld_1" });
+    expect(JSON.parse(calls[7].body!)).toEqual({ folder_id: "fld_1" });
+    expect(JSON.parse(calls[8].body!)).toEqual({ folder_id: "" });
+  });
 });

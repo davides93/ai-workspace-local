@@ -206,7 +206,21 @@ CREATE INDEX kb_documents_collection_sha256 ON kb_documents(collection_id, sha25
 CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, source);
 ";
 
-const STAGES: [&str; 11] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11];
+const STAGE_12: &str = "
+CREATE TABLE session_folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    collapsed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX session_folders_position ON session_folders(position, created_at);
+ALTER TABLE sessions ADD COLUMN folder_id TEXT REFERENCES session_folders(id) ON DELETE SET NULL;
+CREATE INDEX sessions_folder ON sessions(folder_id);
+";
+
+const STAGES: [&str; 12] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -246,6 +260,10 @@ fn data_for(stage: usize) -> &'static str {
         8 => "UPDATE sessions SET summary = 'Riassunto del contratto di affitto' WHERE id = 'ses_1';",
         9 => {
             "INSERT INTO compaction_checkpoints (session_id, up_to_seq, summary, created_at) VALUES ('ses_1', 1, 'Riassunto iniziale del contratto', '2026-11-12T10:30:00Z');"
+        }
+        12 => {
+            "INSERT INTO session_folders (id, name, position, collapsed, created_at, updated_at) VALUES ('fld_1', 'Contratti', 0, 0, '2026-11-12T11:00:00Z', '2026-11-12T11:00:00Z');
+             UPDATE sessions SET folder_id = 'fld_1' WHERE id = 'ses_1';"
         }
         _ => "",
     }
@@ -380,6 +398,10 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 let cp = s.compaction_checkpoint("ses_1").unwrap().expect("stage 9 checkpoint kept");
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
+            }
+            if stage >= 12 {
+                assert_eq!(s.session_folders().unwrap()[0].name, "Contratti", "{ctx}");
+                assert_eq!(s.session("ses_1").unwrap().folder_id.as_deref(), Some("fld_1"), "{ctx}");
             }
 
             // The tables the stage did not have exist now and work.
@@ -520,6 +542,7 @@ fn deleting_a_session_cascades_to_compaction_checkpoints() {
         topic: None,
         pinned_at: None,
         archived_at: None,
+        folder_id: None,
         topic_suggestion: None,
         worktree: None,
         channel: None,

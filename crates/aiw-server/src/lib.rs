@@ -309,6 +309,9 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions", get(sessions).post(create_session))
         .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
+        .route("/api/session-folders", get(session_folders).post(create_session_folder))
+        .route("/api/session-folders/reorder", put(reorder_session_folders))
+        .route("/api/session-folders/{id}", patch(patch_session_folder).delete(delete_session_folder))
         .route("/api/sessions/{id}/branch", post(branch_session))
         .route("/api/sessions/{id}/split", post(split_session))
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
@@ -885,9 +888,10 @@ async fn put_hooks(State(s): State<AppState>, Json(v): Json<aiw_engine::HooksDoc
 struct SessionsQuery {
     q: Option<String>,
     include_archived: Option<bool>,
+    folder_id: Option<String>,
 }
 async fn sessions(State(s): State<AppState>, Query(q): Query<SessionsQuery>) -> ApiResult<Vec<Session>> {
-    ok(s.engine.sessions_filtered(q.q.as_deref(), q.include_archived.unwrap_or(false))?)
+    ok(s.engine.sessions_filtered_in(q.q.as_deref(), q.include_archived.unwrap_or(false), q.folder_id.as_deref())?)
 }
 #[derive(Deserialize)]
 struct NewSession {
@@ -895,12 +899,15 @@ struct NewSession {
     title: Option<String>,
     /// none | worktree
     isolation: Option<String>,
+    folder_id: Option<String>,
 }
 async fn create_session(State(s): State<AppState>, Json(b): Json<NewSession>) -> ApiResult<Session> {
     let e = s.engine.clone();
-    let out = tokio::task::spawn_blocking(move || e.create_session_with(&b.agent_id, b.title, b.isolation.as_deref()))
-        .await
-        .map_err(Error::other)??;
+    let out = tokio::task::spawn_blocking(move || {
+        e.create_session_in_folder(&b.agent_id, b.title, b.isolation.as_deref(), b.folder_id.as_deref())
+    })
+    .await
+    .map_err(Error::other)??;
     ok(out)
 }
 async fn get_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
@@ -918,6 +925,8 @@ struct SessionPatch {
     pinned: Option<bool>,
     archived: Option<bool>,
     topic: Option<String>,
+    /// Flat folder id, or an empty string to return the conversation to ungrouped chats.
+    folder_id: Option<String>,
     dismiss_topic_suggestion: Option<bool>,
 }
 async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SessionPatch>) -> ApiResult<Session> {
@@ -928,6 +937,7 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
         && b.pinned.is_none()
         && b.archived.is_none()
         && b.topic.is_none()
+        && b.folder_id.is_none()
         && b.dismiss_topic_suggestion.is_none()
     {
         return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
@@ -954,10 +964,54 @@ async fn patch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b
     if let Some(topic) = &b.topic {
         out = Some(s.engine.set_session_topic(&id, (!topic.trim().is_empty()).then_some(topic.trim()))?);
     }
+    if let Some(folder_id) = &b.folder_id {
+        out = Some(s.engine.set_session_folder(&id, (!folder_id.trim().is_empty()).then_some(folder_id.trim()))?);
+    }
     if b.dismiss_topic_suggestion == Some(true) {
         out = Some(s.engine.dismiss_topic_suggestion(&id)?);
     }
     ok(out.unwrap_or(s.engine.session(&id)?))
+}
+
+async fn session_folders(State(s): State<AppState>) -> ApiResult<Vec<aiw_core::api::SessionFolder>> {
+    ok(s.engine.session_folders()?)
+}
+#[derive(Deserialize)]
+struct NewSessionFolder {
+    name: String,
+}
+async fn create_session_folder(State(s): State<AppState>, Json(b): Json<NewSessionFolder>) -> ApiResult<aiw_core::api::SessionFolder> {
+    ok(s.engine.create_session_folder(&b.name)?)
+}
+#[derive(Deserialize)]
+struct SessionFolderPatch {
+    name: Option<String>,
+    position: Option<i64>,
+    collapsed: Option<bool>,
+}
+async fn patch_session_folder(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<SessionFolderPatch>,
+) -> ApiResult<aiw_core::api::SessionFolder> {
+    if b.name.is_none() && b.position.is_none() && b.collapsed.is_none() {
+        return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
+    }
+    ok(s.engine.update_session_folder(&id, b.name.as_deref(), b.position, b.collapsed)?)
+}
+#[derive(Deserialize)]
+struct ReorderSessionFolders {
+    ids: Vec<String>,
+}
+async fn reorder_session_folders(
+    State(s): State<AppState>,
+    Json(b): Json<ReorderSessionFolders>,
+) -> ApiResult<Vec<aiw_core::api::SessionFolder>> {
+    ok(s.engine.reorder_session_folders(&b.ids)?)
+}
+async fn delete_session_folder(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    s.engine.delete_session_folder(&id)?;
+    ok(json!({}))
 }
 #[derive(Deserialize, Default)]
 struct BranchSession {

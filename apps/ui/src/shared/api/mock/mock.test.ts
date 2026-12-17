@@ -1105,3 +1105,45 @@ describe("MCP approval and isolation (demo)", () => {
     await expect(api.saveMcpServer({ name: "iso", transport: "stdio", command: "node", sandbox: "workspace-write", enabled: true })).rejects.toBeDefined();
   });
 });
+
+describe("session folders (demo)", () => {
+  it("supports create, rename, collapse, reorder, assignment without changing updated_at, branch inheritance, and safe delete", async () => {
+    const api = new MockTransport();
+    expect(await api.sessionFolders()).toEqual([]);
+
+    await expect(api.createSessionFolder("   ")).rejects.toMatchObject({ status: 400 });
+    const f1 = await api.createSessionFolder("  Lavoro  ");
+    const f2 = await api.createSessionFolder("Casa");
+    expect(f1.name).toBe("Lavoro");
+    expect(f1.position).toBe(0);
+    expect(f2.position).toBe(1);
+
+    const renamed = await api.updateSessionFolder(f1.id, { name: "Progetti", collapsed: true });
+    expect(renamed.name).toBe("Progetti");
+    expect(renamed.collapsed).toBe(true);
+
+    const reordered = await api.reorderSessionFolders([f2.id, f1.id]);
+    expect(reordered.map((f) => f.id)).toEqual([f2.id, f1.id]);
+    expect(reordered.map((f) => f.position)).toEqual([0, 1]);
+
+    const sessionsBefore = await api.sessions();
+    const target = sessionsBefore[0];
+    const updatedBefore = target.updated_at;
+    const moved = await api.patchSession(target.id, { folder_id: f1.id });
+    expect(moved.folder_id).toBe(f1.id);
+    expect(moved.updated_at).toBe(updatedBefore);
+
+    const createdInFolder = await api.createSession({ agent_id: "operator", title: "In cartella", folder_id: f2.id });
+    expect(createdInFolder.folder_id).toBe(f2.id);
+
+    const branch = await api.branchSession(target.id, { title: "Branch" });
+    expect(branch.folder_id).toBe(f1.id);
+
+    await api.deleteSessionFolder(f1.id);
+    expect((await api.sessionFolders()).map((f) => f.id)).toEqual([f2.id]);
+    const afterDelete = await api.sessions();
+    expect(afterDelete.find((s) => s.id === target.id)?.folder_id).toBeUndefined();
+    expect(afterDelete.find((s) => s.id === branch.id)?.folder_id).toBeUndefined();
+    expect(afterDelete.find((s) => s.id === createdInFolder.id)?.folder_id).toBe(f2.id);
+  });
+});

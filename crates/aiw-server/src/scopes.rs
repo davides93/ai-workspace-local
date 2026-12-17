@@ -107,6 +107,8 @@ const RULES: &[(&str, &str, Required)] = &[
     ("DELETE", "/api/sessions/*/worktree", FULL),
     ("POST", "/api/sessions/*/worktree/apply", FULL),
     ("*", "/api/sessions/**", DEVICE),
+    ("*", "/api/session-folders", DEVICE),
+    ("*", "/api/session-folders/**", DEVICE),
     ("POST", "/api/runs/*/rewind", FULL),
     ("*", "/api/runs/**", DEVICE),
     ("*", "/api/approvals", DEVICE),
@@ -268,6 +270,11 @@ mod tests {
         assert_eq!(required_scope("HEAD", "/api/config"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/api/sessions/s/runs"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/api/sessions/s/worktree/apply"), Some(FULL));
+        assert_eq!(required_scope("GET", "/api/session-folders"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/session-folders"), Some(DEVICE));
+        assert_eq!(required_scope("PUT", "/api/session-folders/reorder"), Some(DEVICE));
+        assert_eq!(required_scope("PATCH", "/api/session-folders/fld_1"), Some(DEVICE));
+        assert_eq!(required_scope("DELETE", "/api/session-folders/fld_1"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/v1/chat/completions"), Some(GATEWAY));
         assert_eq!(required_scope("POST", "/mcp"), Some(MCP));
         assert_eq!(required_scope("POST", "/api/pair"), Some(Public));

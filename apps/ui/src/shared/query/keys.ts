@@ -40,9 +40,9 @@ export const qk = {
 
   sessions: {
     all: () => ["sessions"] as const,
-    list: (query?: { q?: string; include_archived?: boolean }) =>
-      query && (query.q?.trim() || query.include_archived)
-        ? (["sessions", "list", query.q?.trim() ?? "", !!query.include_archived] as const)
+    list: (query?: { q?: string; include_archived?: boolean; folder_id?: string }) =>
+      query && (query.q?.trim() || query.include_archived || query.folder_id?.trim())
+        ? (["sessions", "list", query.q?.trim() ?? "", !!query.include_archived, query.folder_id?.trim() ?? ""] as const)
         : (["sessions", "list"] as const),
     detail: (id: string) => ["sessions", "detail", id] as const,
     messages: (id: string) => ["sessions", "messages", id] as const,
@@ -51,6 +51,7 @@ export const qk = {
     worktree: (id: string) => ["sessions", "worktree", id] as const,
     checkpoints: (id: string) => ["sessions", "checkpoints", id] as const,
   },
+  sessionFolders: () => ["session-folders"] as const,
 
   approvals: () => ["approvals"] as const,
   /** Questions of the agent and requests for a secret (`features/ask`). */

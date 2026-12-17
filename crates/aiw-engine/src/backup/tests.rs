@@ -36,6 +36,7 @@ fn populate(dirs: &DataDirs, marker: &str) {
         topic: None,
         pinned_at: None,
         archived_at: None,
+        folder_id: None,
         topic_suggestion: None,
         worktree: None,
         channel: None,

@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { Session } from "../../../shared/api/types";
-import { dayGroup, filterSessions, groupSessions, resolveOpenSession, validateTitle } from "./sessions";
+import type { Session, SessionFolder } from "../../../shared/api/types";
+import { dayGroup, filterSessions, groupSessions, resolveOpenSession, validateFolderName, validateTitle } from "./sessions";
 
 // Wednesday 4 November 2026, 15:00 local time.
 const now = new Date(2026, 10, 4, 15, 0, 0);
 const at = (dayOffset: number, hour = 10) => new Date(2026, 10, 4 + dayOffset, hour, 0, 0).toISOString();
 const session = (id: string, title: string, updated: string, agent = "operator"): Session => ({ id, title, agent_id: agent, created_at: updated, updated_at: updated });
+const folder = (id: string, name: string, position: number, collapsed = false): SessionFolder => ({
+  id,
+  name,
+  position,
+  collapsed,
+  created_at: at(-5),
+  updated_at: at(-5),
+});
 
 describe("dayGroup", () => {
   it("buckets by calendar day in local time", () => {
@@ -73,6 +81,35 @@ describe("groupSessions", () => {
     const loopIds = groupSessions([loopA, loopB], now).flatMap((g) => g.sessions.map((s) => s.id));
     expect(loopIds.sort()).toEqual(["a", "b"]);
   });
+  it("orders folders after pinned and before date buckets, nests same-folder branches, and hides empty folders while searching", () => {
+    const fWork = folder("f_work", "Lavoro", 1);
+    const fHome = folder("f_home", "Casa", 0);
+    const fEmpty = folder("f_empty", "Vuota", 2);
+    const pinned: Session = { ...session("pin", "Fissata", at(-2)), pinned_at: at(0, 14), folder_id: "f_work" };
+    const workParent: Session = { ...session("wp", "Report", at(-3)), folder_id: "f_work" };
+    const workChild: Session = { ...session("wc", "Branch report", at(0, 12)), parent_id: "wp", folder_id: "f_work" };
+    const homeChat: Session = { ...session("hc", "Spesa", at(-1)), folder_id: "f_home" };
+    const ungrouped: Session = session("u", "Oggi libera", at(0, 11));
+    const archived: Session = { ...session("ar", "Archiviata", at(0, 10)), archived_at: at(0, 10), folder_id: "f_home" };
+
+    const groups = groupSessions([ungrouped, archived, workChild, workParent, homeChat, pinned], now, {
+      folders: [fWork, fEmpty, fHome],
+    });
+    expect(groups.map((g) => g.id)).toEqual(["pinned", "folder:f_home", "folder:f_work", "folder:f_empty", "today", "archived"]);
+    expect(groups[0].sessions.map((s) => s.id)).toEqual(["pin"]);
+    expect(groups[1].sessions.map((s) => s.id)).toEqual(["hc"]);
+    expect(groups[2].entries.map((e) => [e.session.id, e.nested])).toEqual([
+      ["wp", false],
+      ["wc", true],
+    ]);
+    expect(groups[3].sessions).toEqual([]);
+    expect(groups[4].sessions.map((s) => s.id)).toEqual(["u"]);
+    expect(groups[5].sessions.map((s) => s.id)).toEqual(["ar"]);
+
+    // While searching, empty folders are hidden.
+    const searched = groupSessions([workParent], now, { folders: [fWork, fEmpty, fHome], searching: true });
+    expect(searched.map((g) => g.id)).toEqual(["folder:f_work"]);
+  });
 });
 
 describe("resolveOpenSession", () => {
@@ -111,5 +148,14 @@ describe("validateTitle", () => {
     expect(validateTitle("   ")).toMatchObject({ ok: false });
     expect(validateTitle("x".repeat(200))).toMatchObject({ ok: true });
     expect(validateTitle("x".repeat(201))).toMatchObject({ ok: false });
+  });
+});
+
+describe("validateFolderName", () => {
+  it("trims spaces and rejects empty or >80 char folder names", () => {
+    expect(validateFolderName("  Lavoro  \n")).toEqual({ ok: true, name: "Lavoro" });
+    expect(validateFolderName("   ")).toMatchObject({ ok: false });
+    expect(validateFolderName("x".repeat(80))).toMatchObject({ ok: true });
+    expect(validateFolderName("x".repeat(81))).toMatchObject({ ok: false });
   });
 });

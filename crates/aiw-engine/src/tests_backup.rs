@@ -177,6 +177,7 @@ async fn diagnostics_have_what_support_needs_and_none_of_the_secrets_or_the_cont
             topic: None,
             pinned_at: None,
             archived_at: None,
+            folder_id: None,
             topic_suggestion: None,
             worktree: None,
             channel: None,

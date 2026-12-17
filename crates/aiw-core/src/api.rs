@@ -1041,6 +1041,17 @@ pub struct TopicSuggestion {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionFolder {
+    pub id: String,
+    pub name: String,
+    pub position: i64,
+    #[serde(default)]
+    pub collapsed: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Session {
     pub id: String,
@@ -1068,6 +1079,9 @@ pub struct Session {
     /// RFC3339 timestamp when the thread was archived (hidden unless Archived filter is enabled).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<String>,
+    /// Optional flat folder id organizing this thread in the sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     /// Optional non-blocking suggestion to split a detected topic shift into a linked child thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic_suggestion: Option<TopicSuggestion>,

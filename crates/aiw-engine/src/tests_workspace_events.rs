@@ -27,6 +27,7 @@ fn workspace_event_carries_only_topic_and_ts_and_owner_flags() {
         WorkspaceTopic::Proposals,
         WorkspaceTopic::Tasks,
         WorkspaceTopic::Update,
+        WorkspaceTopic::Sessions,
     ] {
         assert!(!t.is_owner_only(), "{t:?} should not be owner-only");
     }

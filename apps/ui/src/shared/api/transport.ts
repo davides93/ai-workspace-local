@@ -7,7 +7,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
+  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionFolder, SessionFolderPatch, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
   WorkflowDef, WorkflowRun, ApprovalRequest, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
@@ -133,7 +133,12 @@ export interface Transport {
 
   sessions(query?: SessionsQuery): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
-  createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }): Promise<Session>;
+  createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; folder_id?: string }): Promise<Session>;
+  sessionFolders(): Promise<SessionFolder[]>;
+  createSessionFolder(name: string): Promise<SessionFolder>;
+  updateSessionFolder(id: string, patch: SessionFolderPatch): Promise<SessionFolder>;
+  reorderSessionFolders(ids: string[]): Promise<SessionFolder[]>;
+  deleteSessionFolder(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;

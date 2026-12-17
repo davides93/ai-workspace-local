@@ -209,6 +209,7 @@ fn session(i: usize) -> Session {
         topic: None,
         pinned_at: None,
         archived_at: None,
+        folder_id: None,
         topic_suggestion: None,
         worktree: None,
         channel: None,

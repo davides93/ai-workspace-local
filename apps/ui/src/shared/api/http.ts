@@ -6,7 +6,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
   BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
   ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  DownloadProgress, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, FoldersInfo,
+  DownloadProgress, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionFolder, SessionFolderPatch, SessionImage, SessionsQuery, SessionPatchInput, SystemInfo, ContainerStatus, FoldersInfo,
   ToolInfo, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
@@ -153,21 +153,27 @@ export class HttpTransport implements Transport {
   saveTeam = (t: TeamDef) => this.req<TeamDef>("PUT", `/teams/${enc(t.id)}`, t);
   deleteTeam = (id: string) => this.req<void>("DELETE", `/teams/${enc(id)}`);
 
-  sessions = (query?: { q?: string; include_archived?: boolean }) =>
-    this.req<Session[]>("GET", `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`);
+  sessions = (query?: SessionsQuery) =>
+    this.req<Session[]>("GET", `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined, folder_id: query?.folder_id?.trim() || undefined })}`);
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
-  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
+  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; folder_id?: string }) => this.req<Session>("POST", "/sessions", input);
+  sessionFolders = () => this.req<SessionFolder[]>("GET", "/session-folders");
+  createSessionFolder = (name: string) => this.req<SessionFolder>("POST", "/session-folders", { name });
+  updateSessionFolder = (id: string, patch: SessionFolderPatch) => this.req<SessionFolder>("PATCH", `/session-folders/${enc(id)}`, patch);
+  reorderSessionFolders = (ids: string[]) => this.req<SessionFolder[]>("PUT", "/session-folders/reorder", { ids });
+  deleteSessionFolder = (id: string) => this.req<void>("DELETE", `/session-folders/${enc(id)}`);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
   setSessionMode = (id: string, mode: PolicyMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
   setSessionRoutingMode = (id: string, mode: RoutingMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { routing_mode: mode ?? "" });
-  patchSession = (id: string, patch: { title?: string; profile?: string | null; mode?: PolicyMode | null; routing_mode?: RoutingMode | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) =>
+  patchSession = (id: string, patch: SessionPatchInput) =>
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
       ...patch,
       ...(patch.profile !== undefined ? { profile: patch.profile ?? "" } : {}),
       ...(patch.mode !== undefined ? { mode: patch.mode ?? "" } : {}),
       ...(patch.routing_mode !== undefined ? { routing_mode: patch.routing_mode ?? "" } : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
+      ...(patch.folder_id !== undefined ? { folder_id: patch.folder_id ?? "" } : {}),
     });
   branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>
     this.req<Session>("POST", `/sessions/${enc(id)}/branch`, input);

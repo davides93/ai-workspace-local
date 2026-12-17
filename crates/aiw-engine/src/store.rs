@@ -1,7 +1,7 @@
 //! SQLite persistence: documents (agents, profiles, workflows, MCP servers, settings), sessions,
 //! messages, run events (replay), audit trail and workflow runs.
 
-use aiw_core::api::{AuditEntry, ChatMessage, Feedback, Session, WorkflowRun};
+use aiw_core::api::{AuditEntry, ChatMessage, Feedback, Session, SessionFolder, WorkflowRun};
 use aiw_core::events::SeqEvent;
 use aiw_core::sealed::{is_sealed, SecretCodec, SecretRead};
 use aiw_core::{Error, Result};
@@ -88,13 +88,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 11] = [
+const MIGRATIONS: [(i64, &str, Step); 12] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -109,6 +109,7 @@ const MIGRATIONS: [(i64, &str, Step); 11] = [
     (9, "checkpoint di compattazione delle sessioni", migrate_v9),
     (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
     (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
+    (12, "cartelle piatte per le sessioni della chat", migrate_v12),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -252,7 +253,7 @@ fn fts_match_query(raw: &str) -> Option<String> {
 }
 
 const SESSION_COLUMNS: &str =
-    "id, title, agent_id, created_at, updated_at, last_status, kind, parent_id, fork_message_id, topic, pinned_at, archived_at";
+    "id, title, agent_id, created_at, updated_at, last_status, kind, parent_id, fork_message_id, topic, pinned_at, archived_at, folder_id";
 
 fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -268,12 +269,24 @@ fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         topic: r.get(9)?,
         pinned_at: r.get(10)?,
         archived_at: r.get(11)?,
+        folder_id: r.get(12)?,
         topic_suggestion: None,
         worktree: None,
         channel: None,
         profile: None,
         mode: None,
         routing_mode: None,
+    })
+}
+
+fn folder_row(r: &rusqlite::Row) -> rusqlite::Result<SessionFolder> {
+    Ok(SessionFolder {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        position: r.get(2)?,
+        collapsed: r.get::<_, i64>(3)? != 0,
+        created_at: r.get(4)?,
+        updated_at: r.get(5)?,
     })
 }
 
@@ -296,6 +309,32 @@ fn migrate_v10(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);",
     )
     .map_err(db)
+}
+
+fn migrate_v12(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_folders (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             position INTEGER NOT NULL DEFAULT 0,
+             collapsed INTEGER NOT NULL DEFAULT 0,
+             created_at TEXT NOT NULL,
+             updated_at TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS session_folders_position ON session_folders(position, created_at);",
+    )
+    .map_err(db)?;
+
+    let existing_cols: std::collections::HashSet<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(sessions)").map_err(db)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)?
+    };
+    if !existing_cols.contains("folder_id") {
+        conn.execute_batch("ALTER TABLE sessions ADD COLUMN folder_id TEXT REFERENCES session_folders(id) ON DELETE SET NULL")
+            .map_err(db)?;
+    }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS sessions_folder ON sessions(folder_id);").map_err(db)
 }
 
 fn user_version(conn: &Connection) -> Result<i64> {
@@ -720,8 +759,8 @@ impl Store {
             .lock()
             .unwrap()
             .execute(
-                "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+                "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at,folder_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
                  ON CONFLICT(id) DO UPDATE SET
                    title=excluded.title,
                    agent_id=excluded.agent_id,
@@ -732,7 +771,8 @@ impl Store {
                    fork_message_id=excluded.fork_message_id,
                    topic=excluded.topic,
                    pinned_at=excluded.pinned_at,
-                   archived_at=excluded.archived_at",
+                   archived_at=excluded.archived_at,
+                   folder_id=excluded.folder_id",
                 params![
                     s.id,
                     s.title,
@@ -745,7 +785,8 @@ impl Store {
                     s.fork_message_id,
                     s.topic,
                     s.pinned_at,
-                    s.archived_at
+                    s.archived_at,
+                    s.folder_id
                 ],
             )
             .map_err(db)?;
@@ -782,6 +823,136 @@ impl Store {
         if n == 0 {
             return Err(Error::NotFound(format!("sessione {id} non trovata")));
         }
+        Ok(())
+    }
+    /// Sets or clears `folder_id` without touching `updated_at`.
+    pub fn set_session_folder(&self, id: &str, folder_id: Option<&str>) -> Result<()> {
+        let n = self.conn.lock().unwrap().execute("UPDATE sessions SET folder_id=?2 WHERE id=?1", params![id, folder_id]).map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
+
+    // ---------------- session folders
+    pub fn session_folders(&self) -> Result<Vec<SessionFolder>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, name, position, collapsed, created_at, updated_at FROM session_folders ORDER BY position ASC, created_at ASC",
+            )
+            .map_err(db)?;
+        let rows = st.query_map([], folder_row).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
+    pub fn session_folder(&self, id: &str) -> Result<SessionFolder> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id, name, position, collapsed, created_at, updated_at FROM session_folders WHERE id=?1",
+                params![id],
+                folder_row,
+            )
+            .optional()
+            .map_err(db)?
+            .ok_or_else(|| Error::NotFound(format!("cartella {id} non trovata")))
+    }
+    pub fn next_session_folder_position(&self) -> Result<i64> {
+        let max_pos: Option<i64> =
+            self.conn.lock().unwrap().query_row("SELECT MAX(position) FROM session_folders", [], |r| r.get(0)).map_err(db)?;
+        Ok(max_pos.map_or(0, |p| p + 1))
+    }
+    pub fn create_session_folder(&self, folder: &SessionFolder) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO session_folders(id, name, position, collapsed, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![folder.id, folder.name, folder.position, i64::from(folder.collapsed), folder.created_at, folder.updated_at],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+    pub fn update_session_folder(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        position: Option<i64>,
+        collapsed: Option<bool>,
+        updated_at: &str,
+    ) -> Result<SessionFolder> {
+        let c = self.conn.lock().unwrap();
+        let mut existing = c
+            .query_row(
+                "SELECT id, name, position, collapsed, created_at, updated_at FROM session_folders WHERE id=?1",
+                params![id],
+                folder_row,
+            )
+            .optional()
+            .map_err(db)?
+            .ok_or_else(|| Error::NotFound(format!("cartella {id} non trovata")))?;
+        if let Some(n) = name {
+            existing.name = n.to_string();
+        }
+        if let Some(p) = position {
+            existing.position = p;
+        }
+        if let Some(col) = collapsed {
+            existing.collapsed = col;
+        }
+        existing.updated_at = updated_at.to_string();
+        c.execute(
+            "UPDATE session_folders SET name=?2, position=?3, collapsed=?4, updated_at=?5 WHERE id=?1",
+            params![existing.id, existing.name, existing.position, i64::from(existing.collapsed), existing.updated_at],
+        )
+        .map_err(db)?;
+        Ok(existing)
+    }
+    pub fn reorder_session_folders(&self, ids: &[String], updated_at: &str) -> Result<Vec<SessionFolder>> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        let current: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM session_folders ORDER BY position ASC, created_at ASC").map_err(db)?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?
+        };
+        let mut ordered = Vec::with_capacity(current.len());
+        let mut seen = std::collections::HashSet::new();
+        for id in ids {
+            if current.contains(id) && seen.insert(id.clone()) {
+                ordered.push(id.clone());
+            }
+        }
+        for id in current {
+            if seen.insert(id.clone()) {
+                ordered.push(id);
+            }
+        }
+        for (pos, id) in ordered.iter().enumerate() {
+            tx.execute("UPDATE session_folders SET position=?2, updated_at=?3 WHERE id=?1", params![id, pos as i64, updated_at])
+                .map_err(db)?;
+        }
+        let result = {
+            let mut st = tx
+                .prepare("SELECT id, name, position, collapsed, created_at, updated_at FROM session_folders ORDER BY position ASC, created_at ASC")
+                .map_err(db)?;
+            let rows = st.query_map([], folder_row).map_err(db)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?
+        };
+        tx.commit().map_err(db)?;
+        Ok(result)
+    }
+    /// Deletes a folder without deleting its member sessions: all assigned sessions have `folder_id` cleared.
+    pub fn delete_session_folder(&self, id: &str) -> Result<()> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        tx.execute("UPDATE sessions SET folder_id = NULL WHERE folder_id = ?1", params![id]).map_err(db)?;
+        let n = tx.execute("DELETE FROM session_folders WHERE id = ?1", params![id]).map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("cartella {id} non trovata")));
+        }
+        tx.commit().map_err(db)?;
         Ok(())
     }
     /// Rolling one-line summary used by single-stream routing. Not part of the session API payload.
@@ -1358,6 +1529,7 @@ mod tests {
             topic: None,
             pinned_at: None,
             archived_at: None,
+            folder_id: None,
             topic_suggestion: None,
             worktree: None,
             channel: None,

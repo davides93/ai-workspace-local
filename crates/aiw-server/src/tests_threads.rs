@@ -165,3 +165,84 @@ async fn background_topic_and_dismiss_suggestion_never_move_messages() {
     assert!(dismissed["topic_suggestion"].is_null());
     assert_eq!(e.messages(&ses.id).unwrap().len(), msg_count_before);
 }
+
+#[tokio::test]
+async fn session_folders_crud_reorder_assignment_branch_and_safe_delete() {
+    let (app, e, _d, _w) = app().await;
+
+    // Reject empty folder name.
+    let (st, err) = dispatch(app.clone(), "POST", "/api/session-folders", Some(json!({"name": "   "}))).await;
+    assert_eq!(st, 400, "{err}");
+
+    // Create two folders (name is trimmed and whitespace collapsed).
+    let (st, f1) = dispatch(app.clone(), "POST", "/api/session-folders", Some(json!({"name": "  Progetto   Alpha  "}))).await;
+    assert_eq!(st, 200, "{f1}");
+    assert_eq!(f1["name"], "Progetto Alpha");
+    assert_eq!(f1["position"], 0);
+    assert_eq!(f1["collapsed"], false);
+    let f1_id = f1["id"].as_str().unwrap().to_string();
+
+    let (st, f2) = dispatch(app.clone(), "POST", "/api/session-folders", Some(json!({"name": "Ricerca"}))).await;
+    assert_eq!(st, 200, "{f2}");
+    assert_eq!(f2["position"], 1);
+    let f2_id = f2["id"].as_str().unwrap().to_string();
+
+    // Rename and collapse f1.
+    let (st, f1_up) =
+        dispatch(app.clone(), "PATCH", &format!("/api/session-folders/{f1_id}"), Some(json!({"name": "Alpha", "collapsed": true}))).await;
+    assert_eq!(st, 200, "{f1_up}");
+    assert_eq!(f1_up["name"], "Alpha");
+    assert_eq!(f1_up["collapsed"], true);
+
+    // Reorder folders: f2 before f1.
+    let (st, reordered) =
+        dispatch(app.clone(), "PUT", "/api/session-folders/reorder", Some(json!({"ids": [f2_id.clone(), f1_id.clone()]}))).await;
+    assert_eq!(st, 200, "{reordered}");
+    let order: Vec<&str> = reordered.as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap()).collect();
+    assert_eq!(order, vec![f2_id.as_str(), f1_id.as_str()]);
+
+    // Create a session directly inside f1.
+    let (st, s_in_f1) =
+        dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "operator", "title": "Chat in Alpha", "folder_id": f1_id})))
+            .await;
+    assert_eq!(st, 200, "{s_in_f1}");
+    assert_eq!(s_in_f1["folder_id"].as_str(), Some(f1_id.as_str()));
+    let s1_id = s_in_f1["id"].as_str().unwrap().to_string();
+    let s1_updated_before = s_in_f1["updated_at"].as_str().unwrap().to_string();
+
+    // Branching a session inside a folder inherits the parent's folder_id.
+    let (st, child) = dispatch(app.clone(), "POST", &format!("/api/sessions/{s1_id}/branch"), Some(json!({"title": "Branch Alpha"}))).await;
+    assert_eq!(st, 200, "{child}");
+    assert_eq!(child["parent_id"].as_str(), Some(s1_id.as_str()));
+    assert_eq!(child["folder_id"].as_str(), Some(f1_id.as_str()));
+    let child_id = child["id"].as_str().unwrap().to_string();
+
+    // Move s1 to f2 and then back to ungrouped: updated_at must NOT change.
+    let (st, moved) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{s1_id}"), Some(json!({"folder_id": f2_id}))).await;
+    assert_eq!(st, 200, "{moved}");
+    assert_eq!(moved["folder_id"].as_str(), Some(f2_id.as_str()));
+    assert_eq!(moved["updated_at"].as_str(), Some(s1_updated_before.as_str()), "moving to folder must not change updated_at");
+
+    // Filter sessions by folder_id.
+    let (st, only_f2) = dispatch(app.clone(), "GET", &format!("/api/sessions?folder_id={f2_id}"), None).await;
+    assert_eq!(st, 200, "{only_f2}");
+    let f2_ids: Vec<&str> = only_f2.as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(f2_ids, vec![s1_id.as_str()]);
+
+    // Clear folder assignment with empty string.
+    let (st, ungrouped) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{s1_id}"), Some(json!({"folder_id": ""}))).await;
+    assert_eq!(st, 200, "{ungrouped}");
+    assert!(ungrouped["folder_id"].is_null());
+    assert_eq!(ungrouped["updated_at"].as_str(), Some(s1_updated_before.as_str()), "ungrouping must not change updated_at");
+
+    // Assigning to a non-existent folder fails with 404.
+    let (st, _) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{s1_id}"), Some(json!({"folder_id": "fld_missing"}))).await;
+    assert_eq!(st, 404);
+
+    // Delete f1 safely: child session remains intact with folder_id cleared.
+    let (st, _) = dispatch(app.clone(), "DELETE", &format!("/api/session-folders/{f1_id}"), None).await;
+    assert_eq!(st, 200);
+    let child_after = e.session(&child_id).unwrap();
+    assert!(child_after.folder_id.is_none(), "deleting folder must ungroup member sessions");
+    assert_eq!(child_after.title, "Branch Alpha");
+}

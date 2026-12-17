@@ -44,6 +44,7 @@ export const WORKSPACE_TOPIC_KEYS: Record<Exclude<WorkspaceTopic, "*">, readonly
   proposals: [qk.proposals.all(), qk.proactive()],
   tasks: [qk.tasks.all()],
   update: [qk.update()],
+  sessions: [qk.sessions.all(), qk.sessionFolders()],
 };
 
 export function invalidateWorkspaceTopic(qc: QueryClient, topic: WorkspaceTopic) {

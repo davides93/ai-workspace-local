@@ -11,7 +11,7 @@ import type { BrowserViewRequests, BrowserViewStatus } from "../types";
 import type {
   AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
   ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
-  SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
+  SearchPage, Session, SessionFolder, SessionFolderPatch, SessionImage, SessionsQuery, SessionPatchInput, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
   DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
@@ -573,12 +573,80 @@ export class MockTransport implements Transport {
     if (i >= 0) agents.splice(i, 1);
   }
 
-  async sessions(query?: { q?: string; include_archived?: boolean }) {
+  private sessionFolderList: SessionFolder[] = [];
+
+  async sessionFolders() {
+    return structuredClone([...this.sessionFolderList].sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at)));
+  }
+  async createSessionFolder(name: string) {
+    const cleaned = name.split(/\s+/).filter(Boolean).join(" ");
+    if (!cleaned) throw new ApiError(400, "Il nome della cartella non può essere vuoto");
+    if ([...cleaned].length > 80) throw new ApiError(400, "Il nome della cartella supera gli 80 caratteri");
+    const ts = now();
+    const nextPos = this.sessionFolderList.reduce((max, f) => Math.max(max, f.position), -1) + 1;
+    const folder: SessionFolder = { id: nid("fld"), name: cleaned, position: nextPos, collapsed: false, created_at: ts, updated_at: ts };
+    this.sessionFolderList.push(folder);
+    this.emitWorkspaceEvent("sessions");
+    return structuredClone(folder);
+  }
+  async updateSessionFolder(id: string, patch: SessionFolderPatch) {
+    const f = this.sessionFolderList.find((x) => x.id === id);
+    if (!f) throw new ApiError(404, `cartella ${id} non trovata`);
+    if (patch.name !== undefined) {
+      const cleaned = patch.name.split(/\s+/).filter(Boolean).join(" ");
+      if (!cleaned) throw new ApiError(400, "Il nome della cartella non può essere vuoto");
+      if ([...cleaned].length > 80) throw new ApiError(400, "Il nome della cartella supera gli 80 caratteri");
+      f.name = cleaned;
+    }
+    if (patch.position !== undefined) f.position = patch.position;
+    if (patch.collapsed !== undefined) f.collapsed = patch.collapsed;
+    f.updated_at = now();
+    this.emitWorkspaceEvent("sessions");
+    return structuredClone(f);
+  }
+  async reorderSessionFolders(ids: string[]) {
+    const current = [...this.sessionFolderList].sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at));
+    const ordered: SessionFolder[] = [];
+    const seen = new Set<string>();
+    for (const id of ids) {
+      const found = current.find((f) => f.id === id);
+      if (found && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(found);
+      }
+    }
+    for (const f of current) {
+      if (!seen.has(f.id)) {
+        seen.add(f.id);
+        ordered.push(f);
+      }
+    }
+    const ts = now();
+    ordered.forEach((f, idx) => {
+      f.position = idx;
+      f.updated_at = ts;
+    });
+    this.emitWorkspaceEvent("sessions");
+    return structuredClone(ordered);
+  }
+  async deleteSessionFolder(id: string) {
+    const idx = this.sessionFolderList.findIndex((f) => f.id === id);
+    if (idx < 0) throw new ApiError(404, `cartella ${id} non trovata`);
+    this.sessionFolderList.splice(idx, 1);
+    for (const s of sessions) {
+      if (s.folder_id === id) delete s.folder_id;
+    }
+    this.emitWorkspaceEvent("sessions");
+  }
+
+  async sessions(query?: SessionsQuery) {
     const q = query?.q?.trim().toLowerCase() ?? "";
     const words = q ? q.split(/\s+/).filter(Boolean) : [];
+    const folderFilter = query?.folder_id?.trim() || "";
     const filtered = sessions.filter((s) => {
       if (s.kind === "internal") return false;
       if (!query?.include_archived && s.archived_at) return false;
+      if (folderFilter && s.folder_id !== folderFilter) return false;
       if (words.length === 0) return true;
       const agentName = agents.find((a) => a.id === s.agent_id)?.name ?? s.agent_id;
       const msgText = (sessionMessages[s.id] ?? []).map((m) => m.content).join(" ");
@@ -603,7 +671,7 @@ export class MockTransport implements Transport {
   async setSessionProfile(id: string, profile: string | null) {
     return this.patchSession(id, { profile });
   }
-  async patchSession(id: string, patch: { title?: string; profile?: string | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) {
+  async patchSession(id: string, patch: SessionPatchInput) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new ApiError(404, "Sessione non trovata");
     if (patch.title !== undefined) {
@@ -629,9 +697,19 @@ export class MockTransport implements Transport {
       if (t) s.topic = t;
       else delete s.topic;
     }
+    if (patch.folder_id !== undefined) {
+      const fid = patch.folder_id?.trim();
+      if (fid) {
+        if (!this.sessionFolderList.some((f) => f.id === fid)) throw new ApiError(404, `cartella ${fid} non trovata`);
+        s.folder_id = fid;
+      } else {
+        delete s.folder_id;
+      }
+    }
     if (patch.dismiss_topic_suggestion) {
       delete s.topic_suggestion;
     }
+    this.emitWorkspaceEvent("sessions");
     return structuredClone(s);
   }
   async branchSession(id: string, input: { fork_message_id?: string; title?: string } = {}) {
@@ -659,6 +737,7 @@ export class MockTransport implements Transport {
       parent_id: parent.id,
       fork_message_id: forkId,
       topic: parent.topic,
+      folder_id: parent.folder_id,
       profile: parent.profile,
     };
     sessions.unshift(child);
@@ -694,16 +773,20 @@ export class MockTransport implements Transport {
     s.updated_at = now();
     return structuredClone(s);
   }
-  async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
+  async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; folder_id?: string }) {
     const id = nid("ses");
     const short = Math.random().toString(16).slice(2, 10);
+    const fid = input.folder_id?.trim() || undefined;
+    if (fid && !this.sessionFolderList.some((f) => f.id === fid)) throw new ApiError(404, `cartella ${fid} non trovata`);
     const s: Session = {
       id, title: input.title ?? "Nuova sessione", agent_id: input.agent_id, created_at: now(), updated_at: now(), kind: "user",
+      ...(fid ? { folder_id: fid } : {}),
       worktree: input.isolation === "worktree"
         ? { path: `~/.aiw/worktrees/progetto-${short}`, root: `~/.aiw/worktrees/progetto-${short}`, branch: `aiw/${short}`, base: "9c39159", repo: "~/progetto" }
         : undefined,
     };
     sessions.unshift(s);
+    this.emitWorkspaceEvent("sessions");
     return s;
   }
   async worktreeStatus(sessionId: string): Promise<WorktreeStatus> {
