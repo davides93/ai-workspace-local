@@ -3,6 +3,7 @@ import { Link } from "../../../app/router";
 import { useUiMode } from "../../../app/useUiMode";
 import { BackLink, Button, EmptyState, Icon, Panel, Pill, QueryState, Skeleton, DecisionDialog, FormSection, FormSections, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { AgentProfile } from "../../../shared/api/types";
 import { useAgents, useAgentTools, useDeleteAgent, useProfiles, useRuntimeList, useSaveAgent } from "../api";
@@ -28,6 +29,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
   const save = useSaveAgent();
   const [uiMode] = useUiMode();
   const del = useDeleteAgent();
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const isNew = agentId === NEW_AGENT;
   const list = useMemo(() => agents.data ?? [], [agents.data]);
@@ -83,7 +85,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
   if (!draft || !saved) {
     return (
       <Panel>
-        <EmptyState icon="agent" title={tr("agents.agente_non_trovato")} description={tr("agents.questo_agente_non_esiste_piu")}
+        <EmptyState icon="agent" headingLevel={isPhone ? 1 : 3} title={tr("agents.agente_non_trovato")} description={tr("agents.questo_agente_non_esiste_piu")}
           action={<Link to="/agents" className="btn">{tr("agents.torna_agli_agenti")}</Link>} />
       </Panel>
     );
@@ -94,10 +96,9 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
   return (
     <div className="stack stack-lg">
       <Panel
-        title={<>
-          <BackLink to="/agents" label={tr("agents.agenti")} srSuffix={tr("agents.torna_agli_agenti")} />
-          <span className="agent-title">{draft.name.trim() || (isNew ? tr("agents.nuovo_agente") : tr("agents.senza_nome"))}{builtin && <Pill tone="neutral">{tr("agents.integrato")}</Pill>}</span>
-        </>}
+        headingLevel={isPhone ? 1 : 2}
+        backAction={<BackLink to="/agents" label={tr("agents.agenti")} srSuffix={tr("agents.torna_agli_agenti")} />}
+        title={<span className="agent-title">{draft.name.trim() || (isNew ? tr("agents.nuovo_agente") : tr("agents.senza_nome"))}{builtin && <Pill tone="neutral">{tr("agents.integrato")}</Pill>}</span>}
         actions={!isNew && <div className="detail-actions">
           <Link to={`/agents/${NEW_AGENT}?from=${encodeURIComponent(agentId)}`} className="btn"><Icon name="copy" size={15} /> {tr("agents.duplica")}</Link>
           <Button variant="danger" icon="trash" disabled={builtin} onClick={() => setConfirmDelete(true)} aria-describedby={builtin ? "builtin-note" : undefined}>{tr("agents.elimina")}</Button>

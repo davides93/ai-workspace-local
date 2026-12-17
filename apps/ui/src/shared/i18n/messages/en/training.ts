@@ -23,6 +23,7 @@ export const trainingEn: Record<keyof typeof trainingIt, string> = {
   "training.metodo": "Method",
   "training.metriche": "Metrics",
   "training.creato": "Created",
+  "training.azioni": "Actions",
   "training.copia_il_percorso": "Copy the path",
   "training.elimina": "Delete {name}",
   "training.un_adapter_va_caricato_insieme": "An adapter is loaded together with its base model, from an inference profile.",

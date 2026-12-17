@@ -99,7 +99,7 @@ export function DatasetsTab({ datasets }: { datasets: UseQueryResult<DatasetInfo
     { key: "tokens", header: t("training.token"), className: "num", nowrap: true, render: (d) => `~${formatCompact(d.tokens_est)}` },
     { key: "from", header: t("training.origine"), render: (d) => <span className="text-sm">{d.sources.map(sourceLabel).join(", ")}{d.agents.length ? ` · ${d.agents.join(", ")}` : ""}</span> },
     { key: "when", header: t("training.creato"), nowrap: true, render: (d) => <span title={formatDateTime(d.created_at)}>{relTime(d.created_at)}</span> },
-    { key: "rm", header: "", render: (d) => <Button size="sm" variant="ghost" icon="trash" aria-label={t("training.elimina", { name: d.name })} onClick={() => setRemoving(d)} /> },
+    { key: "rm", header: "", headerLabel: t("training.azioni"), render: (d) => <Button size="sm" variant="ghost" icon="trash" aria-label={t("training.elimina", { name: d.name })} onClick={() => setRemoving(d)} /> },
   ];
   return (
     <Section

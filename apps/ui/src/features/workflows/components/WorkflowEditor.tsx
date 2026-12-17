@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, parseHash, setQuery, useQueryParams } from "../../../app/router";
 import { BackLink, Button, EmptyState, Icon, Panel, QueryState, Skeleton, TabPanel, Tabs, Toggle, DecisionDialog, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { slugify, uniqueSlug } from "../../../shared/lib/slug";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { WorkflowDef } from "../../../shared/api/types";
@@ -44,6 +45,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const del = useDeleteWorkflow();
   const run = useRunWorkflow();
   const query = useQueryParams();
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const isNew = workflowId === NEW_WORKFLOW;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
@@ -108,7 +110,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   if (!draft || !plain || !saved) {
     return (
       <Panel>
-        <EmptyState icon="flow" title={tr("workflows.workflow_non_trovato")} description={tr("workflows.questo_workflow_non_esiste_piu")} action={<Link to="/workflows" className="btn">{tr("workflows.torna_ai_workflow")}</Link>} />
+        <EmptyState icon="flow" headingLevel={isPhone ? 1 : 3} title={tr("workflows.workflow_non_trovato")} description={tr("workflows.questo_workflow_non_esiste_piu")} action={<Link to="/workflows" className="btn">{tr("workflows.torna_ai_workflow")}</Link>} />
       </Panel>
     );
   }
@@ -118,10 +120,9 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   return (
     <div className="stack stack-lg">
       <Panel
-        title={<>
-          <BackLink to="/workflows" label={tr("workflows.workflow")} srSuffix={tr("workflows.back_to_workflows")} />
-          <span className="wf-title">{plain.name.trim() || (isNew ? tr("workflows.nuovo_workflow") : tr("workflows.senza_nome"))}</span>
-        </>}
+        headingLevel={isPhone ? 1 : 2}
+        backAction={<BackLink to="/workflows" label={tr("workflows.workflow")} srSuffix={tr("workflows.back_to_workflows")} />}
+        title={<span className="wf-title">{plain.name.trim() || (isNew ? tr("workflows.nuovo_workflow") : tr("workflows.senza_nome"))}</span>}
         actions={!isNew && <div className="detail-actions">
           <label className="wf-enable check-inline text-sm">
             <Toggle label={saved.enabled ? tr("workflows.disattiva_il_workflow") : tr("workflows.attiva_il_workflow")} checked={saved.enabled} disabled={toggle.isPending} onChange={(enabled) => toggle.mutate({ ...saved, enabled })} />
