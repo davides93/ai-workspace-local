@@ -44,7 +44,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
-  routingMode?: { effective: RoutingMode; overridden: boolean };
+  routingMode?: { effective: RoutingMode; overridden: boolean; locked?: boolean };
   /** Live run usage telemetry; used to show a compact context fullness pill in simple mode. */
   usage?: RunState["usage"];
   running: boolean;
@@ -148,7 +148,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
               {t(routing === "cloud" ? (cloudMasked ? "chat.badge_cloud_masked" : "chat.badge_cloud") : "chat.badge_locale")}
             </Meta>
           )}
-          {routingMode && (routingMode.effective !== "local_only" || routingMode.overridden) && (
+          {routingMode && !routingMode.locked && (routingMode.effective !== "local_only" || routingMode.overridden) && (
             simple && onOpenOptions ? (
               <li>
                 <button
