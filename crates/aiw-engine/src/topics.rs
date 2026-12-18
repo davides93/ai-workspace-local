@@ -171,13 +171,17 @@ const STOPWORDS: &[&str] = &[
 ];
 
 struct DomainRule {
+    id: &'static str,
     label: &'static str,
+    legacy_labels: &'static [&'static str],
     keywords: &'static [&'static str],
 }
 
 const DOMAIN_RULES: &[DomainRule] = &[
     DomainRule {
+        id: "files-pdfs",
         label: "Files & PDFs",
+        legacy_labels: &["Documenti & File"],
         keywords: &[
             "pdf",
             "downloads",
@@ -193,7 +197,9 @@ const DOMAIN_RULES: &[DomainRule] = &[
         ],
     },
     DomainRule {
+        id: "code-tests",
         label: "Code & Tests",
+        legacy_labels: &["Sviluppo"],
         keywords: &[
             "bug",
             "test",
@@ -220,7 +226,9 @@ const DOMAIN_RULES: &[DomainRule] = &[
         ],
     },
     DomainRule {
+        id: "email-calendar",
         label: "Email & Calendar",
+        legacy_labels: &["Calendario & Riunioni", "Posta & Comunicazioni"],
         keywords: &[
             "email",
             "mail",
@@ -239,7 +247,9 @@ const DOMAIN_RULES: &[DomainRule] = &[
         ],
     },
     DomainRule {
+        id: "quotes-vendors",
         label: "Quotes & Vendors",
+        legacy_labels: &["Fornitori & Preventivi"],
         keywords: &[
             "offerta",
             "offerte",
@@ -260,7 +270,9 @@ const DOMAIN_RULES: &[DomainRule] = &[
         ],
     },
     DomainRule {
+        id: "data-reports",
         label: "Data & Reports",
+        legacy_labels: &[],
         keywords: &[
             "tabella",
             "csv",
@@ -277,7 +289,9 @@ const DOMAIN_RULES: &[DomainRule] = &[
         ],
     },
     DomainRule {
+        id: "web-research",
         label: "Web & Research",
+        legacy_labels: &[],
         keywords: &["sito", "pagina", "browser", "web", "ricerca", "articolo", "notizie", "link", "url", "search"],
     },
 ];
@@ -317,19 +331,30 @@ pub fn content_tokens(text: &str) -> Vec<String> {
     out
 }
 
-fn classify_tokens(tokens: &[String]) -> Option<String> {
+/// Normalizes a stored topic label, mapping legacy Italian labels to their canonical English label.
+pub fn normalize_topic_label(label: &str) -> String {
+    let trimmed = label.trim();
+    for rule in DOMAIN_RULES {
+        if rule.label.eq_ignore_ascii_case(trimmed) || rule.legacy_labels.iter().any(|legacy| legacy.eq_ignore_ascii_case(trimmed)) {
+            return rule.label.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn classify_tokens_with_id(tokens: &[String]) -> Option<(String, String)> {
     if tokens.is_empty() {
         return None;
     }
-    let mut best_rule: Option<(&'static str, usize)> = None;
+    let mut best_rule: Option<(&DomainRule, usize)> = None;
     for rule in DOMAIN_RULES {
         let hits = tokens.iter().filter(|t| rule.keywords.contains(&t.as_str())).count();
         if hits > 0 && best_rule.map(|(_, b)| hits > b).unwrap_or(true) {
-            best_rule = Some((rule.label, hits));
+            best_rule = Some((rule, hits));
         }
     }
-    if let Some((label, _)) = best_rule {
-        return Some(label.to_string());
+    if let Some((rule, _)) = best_rule {
+        return Some((rule.id.to_string(), rule.label.to_string()));
     }
 
     // Fallback: pick up to 2 most frequent salient tokens, capitalized cleanly.
@@ -354,8 +379,18 @@ fn classify_tokens(tokens: &[String]) -> Option<String> {
     if top.is_empty() {
         None
     } else {
-        Some(top.join(" · "))
+        Some(("general".to_string(), top.join(" · ")))
     }
+}
+
+fn classify_tokens(tokens: &[String]) -> Option<String> {
+    classify_tokens_with_id(tokens).map(|(_, label)| label)
+}
+
+/// Classifies raw text into a `(canonical_id, label)` pair using `DOMAIN_RULES` or salient tokens.
+pub fn classify_text(text: &str) -> Option<(String, String)> {
+    let tokens = content_tokens(text);
+    classify_tokens_with_id(&tokens)
 }
 
 /// Infers a short topic label from a conversation's user messages.
@@ -402,7 +437,7 @@ pub fn detect_topic_shift(messages: &[ChatMessage], current_topic: Option<&str>)
     if overlap >= 0.15 {
         return None;
     }
-    let base_topic = current_topic.map(|s| s.to_string()).or_else(|| classify_tokens(&earlier_tokens));
+    let base_topic = current_topic.map(normalize_topic_label).or_else(|| classify_tokens(&earlier_tokens));
     let next_topic = classify_tokens(&latest_tokens)?;
     if base_topic.as_deref() == Some(next_topic.as_str()) {
         return None;
@@ -468,5 +503,39 @@ mod tests {
             msg("m3", "user", "Va bene procedi"),
         ];
         assert_eq!(detect_topic_shift(&short_followup, Some("Code & Tests")), None);
+    }
+
+    #[test]
+    fn classifies_text_with_canonical_ids_and_normalizes_legacy_italian_labels() {
+        assert_eq!(classify_text("Quanti PDF ci sono in Downloads?"), Some(("files-pdfs".into(), "Files & PDFs".into())));
+        assert_eq!(classify_text("Confronta i preventivi dei fornitori"), Some(("quotes-vendors".into(), "Quotes & Vendors".into())));
+        assert_eq!(classify_text("Fix test parser GGUF"), Some(("code-tests".into(), "Code & Tests".into())));
+        assert_eq!(classify_text("Prenota la sala riunioni per giovedì"), Some(("email-calendar".into(), "Email & Calendar".into())));
+
+        assert_eq!(normalize_topic_label("Documenti & File"), "Files & PDFs");
+        assert_eq!(normalize_topic_label("Sviluppo"), "Code & Tests");
+        assert_eq!(normalize_topic_label("Calendario & Riunioni"), "Email & Calendar");
+        assert_eq!(normalize_topic_label("Posta & Comunicazioni"), "Email & Calendar");
+        assert_eq!(normalize_topic_label("Fornitori & Preventivi"), "Quotes & Vendors");
+        assert_eq!(normalize_topic_label("Custom Project"), "Custom Project");
+
+        // Zero token overlap across turns within the same domain must NOT trigger a false split
+        // when the saved session still has a legacy Italian label.
+        let same_domain_legacy = vec![
+            msg("m1", "user", "Archivio documenti nella cartella locale"),
+            msg("m2", "assistant", "Ho controllato la cartella."),
+            msg("m3", "user", "Riordina i PDF in Downloads per anno"),
+        ];
+        assert_eq!(detect_topic_shift(&same_domain_legacy, Some("Documenti & File")), None);
+
+        // A real domain shift from a legacy Italian label still suggests the canonical English topic.
+        let shifted_from_legacy = vec![
+            msg("m1", "user", "Archivio documenti nella cartella locale"),
+            msg("m2", "assistant", "Ho controllato la cartella."),
+            msg("m3", "user", "Controlla anche le offerte dei fornitori e confronta i preventivi"),
+        ];
+        let suggestion = detect_topic_shift(&shifted_from_legacy, Some("Documenti & File")).expect("should suggest split");
+        assert_eq!(suggestion.topic, "Quotes & Vendors");
+        assert_eq!(suggestion.reason.as_deref(), Some("Shifted from Files & PDFs"));
     }
 }

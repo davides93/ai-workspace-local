@@ -1,4 +1,5 @@
 import { useRef, type FocusEvent, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { dismissToast, pauseToast, resumeToast, useToasts, type ToastItem } from "../lib/toast";
 import { IconButton } from "./Button";
@@ -39,6 +40,7 @@ function ToastCard({ item }: { item: ToastItem }) {
   return (
     <div
       className={item.tone ? `toast ${item.tone}` : "toast"}
+      data-own-keys=""
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onFocus={onFocus}
@@ -63,7 +65,7 @@ function ToastCard({ item }: { item: ToastItem }) {
  */
 export function ToastHost() {
   const toasts = useToasts();
-  return (
+  return createPortal(
     <div className="toasts">
       <div role="status" aria-live="polite" aria-atomic="true">
         {toasts.filter((item) => !item.tone).map((item) => (
@@ -75,6 +77,7 @@ export function ToastHost() {
           <ToastCard key={item.id} item={item} />
         ))}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

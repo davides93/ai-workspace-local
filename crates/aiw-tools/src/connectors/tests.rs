@@ -126,6 +126,23 @@ fn day_labels_are_in_italian() {
     assert_eq!(day_label(d), "lunedì 10 giugno");
 }
 
+/// Test-only vetting hook that pins a single synthetic public host (`public_host:public_addr.port()`)
+/// to a local test server while applying the real `vet_public_url` policy to every other URL.
+fn stand_in_vet(public_host: &'static str, public_addr: std::net::SocketAddr) -> IcsVetFn {
+    Arc::new(move |u: String| {
+        Box::pin(async move {
+            if let Ok(parsed) = reqwest::Url::parse(&u) {
+                if parsed.host_str().is_some_and(|h| h.eq_ignore_ascii_case(public_host))
+                    && parsed.port_or_known_default() == Some(public_addr.port())
+                {
+                    return Ok(crate::web::Vetted { url: parsed, addrs: vec![public_addr] });
+                }
+            }
+            crate::web::vet_public_url(&u).await
+        })
+    })
+}
+
 #[tokio::test]
 async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     use axum::{routing::get, Router};
@@ -176,16 +193,20 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     let local_ics = dir.path().join("locale.ics");
     std::fs::write(&local_ics, ics_for(d, 8, "Locale Zero")).unwrap();
 
-    let shared = ConnectorSettings::new(Config {
-        calendar_enabled: true,
-        calendar_sources: vec![
-            format!("http://{addr}/cal1.ics"),
-            format!("http://{addr}/cal2.ics"),
-            format!("http://{addr}/cal3.ics"),
-            local_ics.display().to_string(),
-        ],
-        ..Default::default()
-    });
+    let port = addr.port();
+    let shared = ConnectorSettings::with_ics_vet(
+        Config {
+            calendar_enabled: true,
+            calendar_sources: vec![
+                format!("http://cal.example:{port}/cal1.ics"),
+                format!("http://cal.example:{port}/cal2.ics"),
+                format!("http://cal.example:{port}/cal3.ics"),
+                local_ics.display().to_string(),
+            ],
+            ..Default::default()
+        },
+        stand_in_vet("cal.example", addr),
+    );
 
     let start_day = midnight(Local::now());
     let t0 = std::time::Instant::now();
@@ -196,4 +217,180 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     let summaries: Vec<&str> = events.iter().map(|e| e.summary.as_str()).collect();
     assert_eq!(summaries, vec!["Locale Zero", "Remoto Alfa", "Remoto Beta", "Remoto Gamma"]);
     assert!(elapsed < std::time::Duration::from_millis(650), "expected concurrent ICS fetch (~250ms), got {elapsed:?}");
+}
+
+#[tokio::test]
+async fn fetch_ics_blocks_direct_loopback_private_and_metadata_targets() {
+    use axum::{routing::get, Router};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let canary_hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = canary_hits.clone();
+    let app = Router::new().route(
+        "/ics-ssrf-canary",
+        get(move || {
+            let h = hits_clone.clone();
+            async move {
+                h.fetch_add(1, Ordering::SeqCst);
+                "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let canary_port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let shared = ConnectorSettings::new(Config { calendar_enabled: true, ..Default::default() });
+    let blocked_urls = [
+        format!("http://127.0.0.1:{canary_port}/ics-ssrf-canary"),
+        format!("webcal://127.0.0.1:{canary_port}/ics-ssrf-canary"),
+        format!("http://[::1]:{canary_port}/ics-ssrf-canary"),
+        format!("http://localhost:{canary_port}/ics-ssrf-canary"),
+        "http://169.254.169.254/latest/meta-data/".to_string(),
+        "http://10.0.0.1/cal.ics".to_string(),
+        "http://192.168.1.1/cal.ics".to_string(),
+        "http://[::ffff:127.0.0.1]/cal.ics".to_string(),
+    ];
+
+    for url in &blocked_urls {
+        let err = shared.fetch_ics(url).await.expect_err(&format!("{url} must be blocked"));
+        assert!(err.contains("non riesco a scaricare il calendario"), "{url}: {err}");
+    }
+    assert_eq!(canary_hits.load(Ordering::SeqCst), 0, "blocked direct targets must never be contacted");
+}
+
+#[tokio::test]
+async fn fetch_ics_blocks_redirects_to_internal_targets_and_bounds_hops() {
+    use axum::{http::StatusCode, response::IntoResponse, routing::get, Router};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let canary_hits = Arc::new(AtomicUsize::new(0));
+    let c_hits = canary_hits.clone();
+    let canary_app = Router::new().route(
+        "/ics-ssrf-canary",
+        get(move || {
+            let h = c_hits.clone();
+            async move {
+                h.fetch_add(1, Ordering::SeqCst);
+                "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+            }
+        }),
+    );
+    let canary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let canary_port = canary_listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(canary_listener, canary_app).await.unwrap() });
+
+    let d = day(0);
+    let ok_ics = ics_for(d, 14, "Dopo Redirect");
+    let loop_hits = Arc::new(AtomicUsize::new(0));
+    let l_hits = loop_hits.clone();
+    let redir = |loc: String| {
+        move || {
+            let loc = loc.clone();
+            async move { (StatusCode::FOUND, [(axum::http::header::LOCATION, loc)]).into_response() }
+        }
+    };
+
+    let redir_app = Router::new()
+        .route("/to-loopback", get(redir(format!("http://127.0.0.1:{canary_port}/ics-ssrf-canary"))))
+        .route("/to-v6-loopback", get(redir(format!("http://[::1]:{canary_port}/ics-ssrf-canary"))))
+        .route("/to-localhost", get(redir(format!("http://localhost:{canary_port}/ics-ssrf-canary"))))
+        .route("/to-metadata", get(redir("http://169.254.169.254/latest/meta-data/".into())))
+        .route("/to-private", get(redir("http://192.168.1.10/secret.ics".into())))
+        .route("/to-file", get(redir("file:///etc/passwd".into())))
+        .route("/relative", get(redir("/final.ics".into())))
+        .route(
+            "/final.ics",
+            get(move || {
+                let body = ok_ics.clone();
+                async move { body }
+            }),
+        )
+        .route(
+            "/loop",
+            get(move || {
+                let h = l_hits.clone();
+                async move {
+                    h.fetch_add(1, Ordering::SeqCst);
+                    (StatusCode::FOUND, [(axum::http::header::LOCATION, "/loop")]).into_response()
+                }
+            }),
+        );
+
+    let redir_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redir_addr = redir_listener.local_addr().unwrap();
+    let redir_port = redir_addr.port();
+    tokio::spawn(async move { axum::serve(redir_listener, redir_app).await.unwrap() });
+
+    let shared = ConnectorSettings::with_ics_vet(
+        Config { calendar_enabled: true, ..Default::default() },
+        stand_in_vet("public.example", redir_addr),
+    );
+    let base = format!("http://public.example:{redir_port}");
+
+    for path in ["/to-loopback", "/to-v6-loopback", "/to-localhost", "/to-metadata", "/to-private", "/to-file"] {
+        let err = shared.fetch_ics(&format!("{base}{path}")).await.expect_err(&format!("{path} redirect must be blocked"));
+        assert!(err.contains("non riesco a scaricare il calendario"), "{path}: {err}");
+    }
+    assert_eq!(canary_hits.load(Ordering::SeqCst), 0, "canary must never receive a redirected request");
+
+    // Redirect loops are capped at 5 hops (6 requests total).
+    let loop_err = shared.fetch_ics(&format!("{base}/loop")).await.expect_err("redirect loop must fail");
+    assert!(loop_err.contains("troppi reindirizzamenti"), "{loop_err}");
+    assert_eq!(loop_hits.load(Ordering::SeqCst), 6);
+
+    // Valid relative redirect to an allowed host succeeds.
+    let body = shared.fetch_ics(&format!("{base}/relative")).await.unwrap();
+    assert!(body.contains("Dopo Redirect"), "{body}");
+}
+
+#[tokio::test]
+async fn fetch_ics_enforces_size_cap_and_preserves_stale_cache_fallback() {
+    use axum::{http::StatusCode, routing::get, Router};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let d = day(0);
+    let good_ics = ics_for(d, 15, "Cached Event");
+    let fail_next = Arc::new(AtomicBool::new(false));
+    let fail_flag = fail_next.clone();
+
+    let app = Router::new().route("/huge.ics", get(|| async { "A".repeat(MAX_ICS_BYTES + 1024) })).route(
+        "/flaky.ics",
+        get(move || {
+            let good = good_ics.clone();
+            let flag = fail_flag.clone();
+            async move {
+                if flag.load(Ordering::SeqCst) {
+                    (StatusCode::SERVICE_UNAVAILABLE, String::new())
+                } else {
+                    (StatusCode::OK, good)
+                }
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let port = addr.port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let shared =
+        ConnectorSettings::with_ics_vet(Config { calendar_enabled: true, ..Default::default() }, stand_in_vet("cal.example", addr));
+
+    let err = shared.fetch_ics(&format!("http://cal.example:{port}/huge.ics")).await.expect_err("oversized ICS must fail");
+    assert!(err.contains("troppo grande"), "{err}");
+
+    let url = format!("http://cal.example:{port}/flaky.ics");
+    let first = shared.fetch_ics(&url).await.unwrap();
+    assert!(first.contains("Cached Event"));
+
+    // Expire cache entry and fail upstream: stale copy must still be returned.
+    fail_next.store(true, Ordering::SeqCst);
+    {
+        let mut cache = shared.cache.lock().unwrap();
+        let entry = cache.get_mut(&url).unwrap();
+        entry.0 = Instant::now() - std::time::Duration::from_secs(CACHE_TTL_S + 10);
+    }
+    let stale = shared.fetch_ics(&url).await.unwrap();
+    assert!(stale.contains("Cached Event"));
 }

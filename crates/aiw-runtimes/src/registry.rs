@@ -487,7 +487,11 @@ impl RuntimeRegistry {
     }
 
     pub fn info(&self, id: &str) -> Result<RuntimeInfo> {
-        let m = self.manifest(id)?;
+        self.info_for(id, aiw_core::Locale::It)
+    }
+
+    pub fn info_for(&self, id: &str, locale: aiw_core::Locale) -> Result<RuntimeInfo> {
+        let m = self.manifest(id)?.localized(locale);
         let s =
             self.status.read().unwrap().get(id).cloned().unwrap_or(Status {
                 status: if self.supports(&m) { "stopped".into() } else { "unsupported".into() },
@@ -529,7 +533,11 @@ impl RuntimeRegistry {
     }
 
     pub fn list(&self) -> Vec<RuntimeInfo> {
-        self.manifests().iter().filter_map(|m| self.info(&m.id).ok()).collect()
+        self.list_for(aiw_core::Locale::It)
+    }
+
+    pub fn list_for(&self, locale: aiw_core::Locale) -> Vec<RuntimeInfo> {
+        self.manifests().iter().filter_map(|m| self.info_for(&m.id, locale).ok()).collect()
     }
 
     /// Starts (or connects to) a runtime. `model` is a model id for runtimes that need one.
