@@ -158,7 +158,7 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     let body1 = ics_for(d, 10, "Remoto Beta");
     let body2 = ics_for(d, 9, "Remoto Alfa");
     let body3 = ics_for(d, 11, "Remoto Gamma");
-    let delay = std::time::Duration::from_millis(250);
+    let delay = std::time::Duration::from_millis(400);
 
     let app = Router::new()
         .route(
@@ -223,7 +223,8 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     assert!(notes.is_empty(), "{notes:?}");
     let summaries: Vec<&str> = events.iter().map(|e| e.summary.as_str()).collect();
     assert_eq!(summaries, vec!["Locale Zero", "Remoto Alfa", "Remoto Beta", "Remoto Gamma"]);
-    assert!(elapsed < std::time::Duration::from_millis(650), "expected concurrent ICS fetch (~250ms), got {elapsed:?}");
+    // Three remote fetches of 400 ms: one after the other they would take over 1.2 s; concurrent, about 400 ms (slow runners allow more).
+    assert!(elapsed < std::time::Duration::from_millis(1000), "expected concurrent ICS fetch (~400ms), got {elapsed:?}");
 }
 
 #[tokio::test]
