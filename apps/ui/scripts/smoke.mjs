@@ -52,11 +52,14 @@ const routePaths = allPaths.filter((p) => !onlyRoute || p.startsWith(`/${onlyRou
  * counts as the chat). Each one is a cold load, as a person who opens a link would get.
  */
 const SIMPLE_VISITS = [
+  { label: "(semplice) /", hash: "/", lands: "/" },
   { label: "(semplice) /chat", hash: "/chat", lands: "/chat" },
-  { label: "(semplice) / → /chat", hash: "/", lands: "/chat" },
-  { label: "(semplice) /settings → /chat", hash: "/settings", lands: "/chat" },
-  { label: "(semplice) #tools → /chat", hash: "tools", lands: "/chat" },
-  { label: "(semplice) /questa-pagina-non-esiste → /chat", hash: "/questa-pagina-non-esiste", lands: "/chat" },
+  { label: "(semplice) /agents", hash: "/agents", lands: "/agents" },
+  { label: "(semplice) /models", hash: "/models", lands: "/models" },
+  { label: "(semplice) /settings", hash: "/settings", lands: "/settings" },
+  { label: "(semplice) /evals → /", hash: "/evals", lands: "/" },
+  { label: "(semplice) #tools → /", hash: "tools", lands: "/" },
+  { label: "(semplice) /questa-pagina-non-esiste → /", hash: "/questa-pagina-non-esiste", lands: "/" },
 ].filter((v) => !onlyRoute || v.hash.replace(/^\//, "").startsWith(onlyRoute.replace(/^\//, "")));
 
 if (!existsSync(htmlPath)) {

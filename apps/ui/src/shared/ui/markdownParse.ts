@@ -10,6 +10,7 @@
 export type Inline =
   | { t: "text"; v: string }
   | { t: "code"; v: string }
+  | { t: "math"; v: string }
   | { t: "strong"; c: Inline[] }
   | { t: "em"; c: Inline[] }
   | { t: "del"; c: Inline[] }
@@ -28,13 +29,14 @@ export type Block =
   | { t: "p"; c: Inline[] }
   | { t: "h"; level: 1 | 2 | 3; c: Inline[] }
   | { t: "code"; lang: string; v: string }
+  | { t: "math"; v: string }
   | { t: "list"; ordered: boolean; start: number; tight: boolean; items: ListItem[] }
   | { t: "quote"; c: Block[] }
   | { t: "hr" }
   | { t: "table"; head: Inline[][]; align: Align[]; rows: Inline[][][] };
 
 const MAX_DEPTH = 8;
-const ESCAPABLE = "\\`*_{}[]()#+-.!~|<>";
+const ESCAPABLE = "\\`*_{}[]()#+-.!~|<>$";
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " " };
 
 const decodeEntities = (s: string) => s.replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m]);
@@ -60,6 +62,41 @@ function findBacktickClose(s: string, from: number, run: number): number {
     while (s[j + r] === "`") r++;
     if (r === run) return j;
     j += r;
+  }
+  return -1;
+}
+
+/** Finds the closing `\)` for an inline `\(` starting at `open`, skipping escaped characters (`\\`, `\(`). */
+function findParenMathClose(s: string, open: number): number {
+  for (let j = open + 2; j < s.length - 1; j++) {
+    if (s[j] === "\\") {
+      if (s[j + 1] === ")") return j;
+      j++;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Currency-safe `$...$` inline math matcher starting at `open`.
+ * Requires non-space inner bounds, rejects `$$`, rejects nested unescaped `$`, and rejects a digit
+ * immediately after the closing `$` so currency spans like `$5 and $10` or `$5-$10` stay plain text.
+ */
+function findDollarMathClose(s: string, open: number): number {
+  const first = s[open + 1];
+  if (!first || first === "$" || isSpace(first)) return -1;
+  for (let j = open + 1; j < s.length; j++) {
+    const ch = s[j];
+    if (ch === "\\") {
+      j++;
+      continue;
+    }
+    if (ch === "$") {
+      if (j === open + 1 || isSpace(s[j - 1])) return -1;
+      const after = s[j + 1];
+      if (after === "$" || (after !== undefined && /\d/.test(after))) return -1;
+      return j;
+    }
   }
   return -1;
 }
@@ -135,9 +172,23 @@ function findEmphasisClose(s: string, from: number, marker: string, n: number): 
   let j = from;
   while (j < s.length) {
     const c = s[j];
+    if (c === "\\" && s[j + 1] === "(") {
+      const close = findParenMathClose(s, j);
+      if (close >= 0) {
+        j = close + 2;
+        continue;
+      }
+    }
     if (c === "\\") {
       j += 2;
       continue;
+    }
+    if (c === "$") {
+      const close = findDollarMathClose(s, j);
+      if (close >= 0) {
+        j = close + 1;
+        continue;
+      }
     }
     if (c === "`") {
       let r = 1;
@@ -204,6 +255,18 @@ export function parseInline(src: string, depth = 0): Inline[] {
     const c = src[i];
     if (c === "\\" && i + 1 < src.length) {
       const d = src[i + 1];
+      if (d === "(") {
+        const close = findParenMathClose(src, i);
+        if (close >= 0) {
+          const v = src.slice(i + 2, close).trim();
+          if (v) {
+            flush();
+            out.push({ t: "math", v });
+            i = close + 2;
+            continue;
+          }
+        }
+      }
       if (d === "\n") {
         flush();
         out.push({ t: "br" });
@@ -237,6 +300,25 @@ export function parseInline(src: string, depth = 0): Inline[] {
       }
       buf += "`".repeat(run);
       i += run;
+      continue;
+    }
+    if (c === "$") {
+      if (src[i + 1] === "$") {
+        let run = 1;
+        while (src[i + run] === "$") run++;
+        buf += "$".repeat(run);
+        i += run;
+        continue;
+      }
+      const close = findDollarMathClose(src, i);
+      if (close >= 0) {
+        flush();
+        out.push({ t: "math", v: src.slice(i + 1, close) });
+        i = close + 1;
+        continue;
+      }
+      buf += c;
+      i++;
       continue;
     }
     if (c === "[" || (c === "!" && src[i + 1] === "[")) {
@@ -303,6 +385,12 @@ export function parseInline(src: string, depth = 0): Inline[] {
 // ------------------------------------------------------------------ blocks
 
 const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+const MATH_DOLLAR_SINGLE = /^ {0,3}\$\$(.+?)\$\$[ \t]*$/;
+const MATH_DOLLAR_OPEN = /^ {0,3}\$\$[ \t]*(.*)$/;
+const MATH_DOLLAR_CLOSE = /^(.*?)\$\$[ \t]*$/;
+const MATH_BRACKET_SINGLE = /^ {0,3}\\\[(.*?)\\\][ \t]*$/;
+const MATH_BRACKET_OPEN = /^ {0,3}\\\[[ \t]*(.*)$/;
+const MATH_BRACKET_CLOSE = /^(.*?)\\\][ \t]*$/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const HR = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}>[ ]?(.*)$/;
@@ -363,10 +451,82 @@ function isTableStart(lines: string[], i: number): boolean {
   return sep !== undefined && head.includes("|") && sep.includes("|") && TABLE_SEP.test(sep) && splitRow(head).length === splitRow(sep).length;
 }
 
+function isDisplayMathStart(lines: string[], i: number): boolean {
+  const l = lines[i];
+  if (MATH_DOLLAR_SINGLE.test(l) || MATH_DOLLAR_OPEN.test(l)) return true;
+  const bs = MATH_BRACKET_SINGLE.exec(l);
+  if (bs && bs[1].trim() !== "") return true;
+  const bo = MATH_BRACKET_OPEN.exec(l);
+  if (bo) {
+    if (bo[1].trim() === "") return true;
+    for (let k = i + 1; k < lines.length; k++) {
+      if (MATH_BRACKET_CLOSE.test(lines[k])) return true;
+    }
+  }
+  return false;
+}
+
+function parseDisplayMath(lines: string[], i: number): { block: Block; next: number } | null {
+  const line = lines[i];
+  const ds = MATH_DOLLAR_SINGLE.exec(line);
+  if (ds) return { block: { t: "math", v: ds[1].trim() }, next: i + 1 };
+  const bs = MATH_BRACKET_SINGLE.exec(line);
+  if (bs && bs[1].trim() !== "") return { block: { t: "math", v: bs[1].trim() }, next: i + 1 };
+
+  const dOpen = MATH_DOLLAR_OPEN.exec(line);
+  if (dOpen) {
+    const buf: string[] = [];
+    if (dOpen[1].trim()) buf.push(dOpen[1].trimEnd());
+    let j = i + 1;
+    while (j < lines.length) {
+      const cl = MATH_DOLLAR_CLOSE.exec(lines[j]);
+      if (cl) {
+        if (cl[1].trim()) buf.push(cl[1].trimEnd());
+        j++;
+        break;
+      }
+      buf.push(lines[j]);
+      j++;
+    }
+    return { block: { t: "math", v: buf.join("\n").trim() }, next: j };
+  }
+
+  const bOpen = MATH_BRACKET_OPEN.exec(line);
+  if (bOpen) {
+    const rest = bOpen[1].trim();
+    if (rest !== "") {
+      let hasClose = false;
+      for (let k = i + 1; k < lines.length; k++) {
+        if (MATH_BRACKET_CLOSE.test(lines[k])) {
+          hasClose = true;
+          break;
+        }
+      }
+      if (!hasClose) return null;
+    }
+    const buf: string[] = [];
+    if (rest) buf.push(bOpen[1].trimEnd());
+    let j = i + 1;
+    while (j < lines.length) {
+      const cl = MATH_BRACKET_CLOSE.exec(lines[j]);
+      if (cl) {
+        if (cl[1].trim()) buf.push(cl[1].trimEnd());
+        j++;
+        break;
+      }
+      buf.push(lines[j]);
+      j++;
+    }
+    return { block: { t: "math", v: buf.join("\n").trim() }, next: j };
+  }
+
+  return null;
+}
+
 /** Does this line begin a block that ends the paragraph above it? */
 function startsBlock(lines: string[], i: number): boolean {
   const l = lines[i];
-  return FENCE_OPEN.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || marker(l) !== null || isTableStart(lines, i);
+  return FENCE_OPEN.test(l) || isDisplayMathStart(lines, i) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || marker(l) !== null || isTableStart(lines, i);
 }
 
 function parseList(lines: string[], start: number, depth: number): { block: Block; next: number } {
@@ -458,6 +618,12 @@ function parseBlockLines(lines: string[], depth: number): Block[] {
         out.push({ t: "code", lang: (info.trim().split(/\s+/)[0] ?? "").replace(/[^\w+#.-]/g, "").slice(0, 24), v: buf.join("\n") });
         continue;
       }
+      const dm = parseDisplayMath(lines, i);
+      if (dm) {
+        out.push(dm.block);
+        i = dm.next;
+        continue;
+      }
       const h = HEADING.exec(line);
       if (h) {
         out.push({ t: "h", level: Math.min(h[1].length, 3) as 1 | 2 | 3, c: parseInline(h[2]) });
@@ -533,12 +699,26 @@ function isFenceCloser(line: string, fenceChar: string, fenceLen: number): boole
   return true;
 }
 
+/** Returns true if any line starting at or after `fromPos` matches `MATH_BRACKET_CLOSE`. */
+function hasBracketMathCloseAfter(text: string, fromPos: number): boolean {
+  let p = fromPos;
+  while (p <= text.length) {
+    const nl = text.indexOf("\n", p);
+    const end = nl !== -1 ? nl : text.length;
+    if (MATH_BRACKET_CLOSE.test(text.slice(p, end))) return true;
+    if (nl === -1) break;
+    p = nl + 1;
+  }
+  return false;
+}
+
 interface CutState {
   text: string;
   scannedEnd: number;
   cut: number;
   fenceChar: string | null;
   fenceLen: number;
+  mathBlock: "$$" | "\\[" | null;
   prevBlank: boolean;
   finalCut: number;
 }
@@ -546,15 +726,16 @@ interface CutState {
 let lastCut: CutState | null = null;
 
 /**
- * Start of the last top-level block when it begins after a blank line (outside code fences, not
- * indented, not a list item): everything before it cannot change when more text is appended, so it
- * is parsed once and reused while the tail streams.
+ * Start of the last top-level block when it begins after a blank line (outside code fences and
+ * display math blocks, not indented, not a list item): everything before it cannot change when
+ * more text is appended, so it is parsed once and reused while the tail streams.
  */
 export function stableCut(text: string): number {
   let pos = 0;
   let cut = 0;
   let fenceChar: string | null = null;
   let fenceLen = 0;
+  let mathBlock: "$$" | "\\[" | null = null;
   let prevBlank = false;
 
   if (lastCut && text.length >= lastCut.text.length && text.startsWith(lastCut.text)) {
@@ -563,6 +744,7 @@ export function stableCut(text: string): number {
     cut = lastCut.cut;
     fenceChar = lastCut.fenceChar;
     fenceLen = lastCut.fenceLen;
+    mathBlock = lastCut.mathBlock;
     prevBlank = lastCut.prevBlank;
   }
 
@@ -570,7 +752,9 @@ export function stableCut(text: string): number {
   let scannedCut = cut;
   let scannedFenceChar = fenceChar;
   let scannedFenceLen = fenceLen;
+  let scannedMathBlock = mathBlock;
   let scannedPrevBlank = prevBlank;
+  let canAdvanceScanned = true;
 
   while (pos <= text.length) {
     const nl = text.indexOf("\n", pos);
@@ -583,24 +767,46 @@ export function stableCut(text: string): number {
         fenceChar = null;
         fenceLen = 0;
       }
+    } else if (mathBlock !== null) {
+      if (mathBlock === "$$" ? MATH_DOLLAR_CLOSE.test(line) : MATH_BRACKET_CLOSE.test(line)) {
+        mathBlock = null;
+      }
     } else {
       const f = FENCE_OPEN.exec(line);
       if (f) {
         if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
         fenceChar = f[2][0];
         fenceLen = f[2].length;
-      } else if (prevBlank && pos > 0 && !isBlank(line) && indentOf(line) === 0 && marker(line) === null) {
-        cut = pos;
+      } else if (MATH_DOLLAR_SINGLE.test(line) || (MATH_BRACKET_SINGLE.test(line) && MATH_BRACKET_SINGLE.exec(line)![1].trim() !== "")) {
+        if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
+      } else if (MATH_DOLLAR_OPEN.test(line)) {
+        if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
+        mathBlock = "$$";
+      } else {
+        const bo = MATH_BRACKET_OPEN.exec(line);
+        if (bo && (bo[1].trim() === "" || (isComplete && hasBracketMathCloseAfter(text, lineEnd + 1)))) {
+          if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
+          mathBlock = "\\[";
+        } else {
+          if (bo && bo[1].trim() !== "") {
+            // Unresolved `\[...` could turn into a display math block if a future line closes it with `\]`.
+            canAdvanceScanned = false;
+          }
+          if (prevBlank && pos > 0 && !isBlank(line) && indentOf(line) === 0 && marker(line) === null) {
+            cut = pos;
+          }
+        }
       }
     }
     prevBlank = isBlank(line);
     pos = lineEnd + 1;
 
-    if (isComplete) {
+    if (isComplete && canAdvanceScanned) {
       scannedEnd = pos;
       scannedCut = cut;
       scannedFenceChar = fenceChar;
       scannedFenceLen = fenceLen;
+      scannedMathBlock = mathBlock;
       scannedPrevBlank = prevBlank;
     }
   }
@@ -611,6 +817,7 @@ export function stableCut(text: string): number {
     cut: scannedCut,
     fenceChar: scannedFenceChar,
     fenceLen: scannedFenceLen,
+    mathBlock: scannedMathBlock,
     prevBlank: scannedPrevBlank,
     finalCut: cut,
   };
