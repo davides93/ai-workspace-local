@@ -2428,7 +2428,9 @@ impl Engine {
             profile.runtime_id,
             profile.model
         );
-        let subagents = self
+        let session_id = (!thread_id.is_empty()).then_some(thread_id);
+        let routing_policy = self.session_routing_policy(session_id);
+        let mut subagents: Vec<(String, String)> = self
             .agents()
             .unwrap_or_default()
             .into_iter()
@@ -2436,8 +2438,10 @@ impl Engine {
             // tools, so the other agents are not offered it (their `agent` and `handoff` tools stay as they were).
             .filter(|a| a.id != agent.id && a.id != defaults::ASSISTANT_ID)
             .map(|a| (a.id, a.description))
-            .chain(self.remote_subagents())
             .collect();
+        if routing_policy.allows_remote() {
+            subagents.extend(self.remote_subagents());
+        }
         let agent_budget = agent.budget.clone().unwrap_or_default();
         let budget = Arc::new(if depth == 0 { self.run_budget(&agent_budget, None) } else { RunBudget::unlimited() });
         tool_ctx.mcp_run = Some(Arc::new(mcp_host::EngineRunMcp::new(
@@ -2457,8 +2461,8 @@ impl Engine {
             }
         }
         // Models by role: only for the run the person started, never for a sub-agent.
-        let roles = if depth == 0 { self.resolve_roles(&agent, &profile) } else { None };
-        let hybrid = if depth == 0 { self.hybrid_config(&profile) } else { None };
+        let roles = if depth == 0 { self.resolve_roles(&agent, &profile, routing_policy, session_id) } else { None };
+        let hybrid = if depth == 0 { self.hybrid_config(&profile, routing_policy) } else { None };
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
@@ -2835,7 +2839,9 @@ impl Engine {
         let rid = run_id.clone();
         let (from_name, from_mode) = (run_input.agent.name.clone(), run_input.policy.mode.clone());
         tokio::spawn(async move {
-            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None).with_route(rid.clone(), route_plan);
+            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None)
+                .with_route(rid.clone(), route_plan)
+                .with_primary_profile(&run_input.profile);
             let host = if read_only_run { host.denying_approvals() } else { host };
             let host = match &task_ctx {
                 Some(ctx) => host.with_task(ctx.clone()),
