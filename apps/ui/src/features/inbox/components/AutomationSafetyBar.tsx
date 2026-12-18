@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button, Pill } from "../../../shared/ui";
 import { useProactiveStatus } from "../api";
 import { statusLine } from "../model/proposals";
@@ -5,10 +6,18 @@ import { useSetProactiveLevel } from "../useSetProactiveLevel";
 import { t } from "../../../shared/i18n";
 
 /**
- * Compact shared safety policy strip displayed in both `InboxView` and `CollaboratorsSheet`.
+ * Compact shared safety policy strip displayed in `InboxView`, `CollaboratorsSheet`, and `ProactiveDrawer`.
  * Surfaces kill switch state, quiet hours, power state, and shared daily time budget at a glance.
  */
-export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: boolean }) {
+export function AutomationSafetyBar({
+  showNextWake = false,
+  showResume = true,
+  action,
+}: {
+  showNextWake?: boolean;
+  showResume?: boolean;
+  action?: ReactNode;
+}) {
   const { data: status } = useProactiveStatus();
   const { resume, isPending } = useSetProactiveLevel();
   if (!status) return null;
@@ -44,25 +53,33 @@ export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: b
     : status.workflow_skipped_reason
       ?? (showNextWake ? statusLine(status) : status.skipped_reason);
 
+  const details = (
+    <div className="asb-meta">
+      {!action && <Pill tone={badgeTone}>{badgeLabel}</Pill>}
+      <span>{quietLabel}</span>
+      {powerLabel && (
+        <>
+          <span className="asb-sep" aria-hidden="true">·</span>
+          <span>{powerLabel}</span>
+        </>
+      )}
+      <span className="asb-sep" aria-hidden="true">·</span>
+      <span>{budgetLabel}</span>
+    </div>
+  );
+
   return (
     <section className={`asb${stopped ? " asb-stopped" : ""}`} role="status" aria-label={t("inbox.safety_title")}>
       <div className="asb-row">
-        <span className="asb-title">{t("inbox.safety_title")}</span>
-        <div className="asb-meta">
-          <Pill tone={badgeTone}>{badgeLabel}</Pill>
-          <span>{quietLabel}</span>
-          {powerLabel && (
-            <>
-              <span className="asb-sep" aria-hidden="true">·</span>
-              <span>{powerLabel}</span>
-            </>
-          )}
-          <span className="asb-sep" aria-hidden="true">·</span>
-          <span>{budgetLabel}</span>
+        <div className="asb-head">
+          <span className="asb-title">{t("inbox.safety_title")}</span>
+          {action && <Pill tone={badgeTone}>{badgeLabel}</Pill>}
         </div>
+        {action ?? details}
       </div>
+      {action && details}
       {notice && (
-        stopped ? (
+        stopped && showResume ? (
           <div className="asb-notice-row">
             <p className="asb-notice text-xs asb-notice-crit">{notice}</p>
             <Button size="sm" variant="primary" disabled={isPending} onClick={() => resume(status.level)}>
@@ -70,7 +87,7 @@ export function AutomationSafetyBar({ showNextWake = false }: { showNextWake?: b
             </Button>
           </div>
         ) : (
-          <p className="asb-notice text-xs muted">{notice}</p>
+          <p className={`asb-notice text-xs${stopped ? " asb-notice-crit" : " muted"}`}>{notice}</p>
         )
       )}
     </section>

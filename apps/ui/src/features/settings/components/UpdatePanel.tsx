@@ -51,7 +51,7 @@ export function UpdatePanel() {
               </div>
 
               {step === "none" && s.checked_at && !error && (
-                <p className="upd-line text-sm"><Led tone="ok" small /> {" "}{t("settings.sei_aggiornato_nessuna_versione_piu", { p: CHANNEL_LABEL[s.channel] })}</p>
+                <p className="upd-line text-sm"><Led tone="ok" small decorative /> {" "}{t("settings.sei_aggiornato_nessuna_versione_piu", { p: CHANNEL_LABEL[s.channel] })}</p>
               )}
 
               {s.available && (
@@ -78,7 +78,7 @@ export function UpdatePanel() {
                   )}
                   {step === "install" && (
                     <div className="stack">
-                      <p className="text-sm"><Led tone="ok" small /> {" "}{t("settings.installer_scaricato_e_verificato", { p: s.message ?? "" })}</p>
+                      <p className="text-sm"><Led tone="ok" small decorative /> {" "}{t("settings.installer_scaricato_e_verificato", { p: s.message ?? "" })}</p>
                       <div className="row">
                         <Button variant="primary" icon="play" onClick={() => install.mutate()} disabled={busy}>{t("settings.installa_l_aggiornamento")}</Button>
                         <span className="faint text-xs mono ellipsis" title={s.file ?? undefined}>{s.file}</span>
