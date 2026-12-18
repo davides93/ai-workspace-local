@@ -3,7 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, ChatImportRequest, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
@@ -136,17 +136,6 @@ export function useDeleteSession() {
       toast(t("chat.sessione_eliminata"));
       // Out of the list at once, so the view never navigates back to a session that is gone.
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.filter((x) => x.id !== id));
-      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
-    },
-  });
-}
-
-export function useImportSessions() {
-  const api = useApi();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (req: ChatImportRequest) => api.importSessions(req),
-    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });

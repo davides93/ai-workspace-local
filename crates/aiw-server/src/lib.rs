@@ -341,10 +341,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
         .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
-        .route("/api/sessions/export", get(export_all_sessions))
-        .route("/api/sessions/import", post(import_sessions).layer(DefaultBodyLimit::max(CHAT_IMPORT_BODY_LIMIT)))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
-        .route("/api/sessions/{id}/export", get(export_session))
         .route("/api/sessions/{id}/branch", post(branch_session))
         .route("/api/sessions/{id}/split", post(split_session))
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
@@ -1063,42 +1060,6 @@ async fn delete_session(State(s): State<AppState>, Path(id): Path<String>) -> Ap
 }
 async fn messages(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<ChatMessage>> {
     ok(s.engine.messages(&id)?)
-}
-/// Request body cap for `POST /api/sessions/import`: raw JSON string + envelope overhead.
-const CHAT_IMPORT_BODY_LIMIT: usize = aiw_engine::chat_io::CHAT_IMPORT_MAX_BYTES + (7 << 20);
-#[derive(Deserialize, Default)]
-struct ExportSessionQuery {
-    format: Option<String>,
-}
-#[derive(Deserialize, Default)]
-struct ExportAllSessionsQuery {
-    include_archived: Option<bool>,
-}
-async fn export_session(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    Query(q): Query<ExportSessionQuery>,
-) -> ApiResult<aiw_core::api::ChatExportFile> {
-    let e = s.engine.clone();
-    let out = tokio::task::spawn_blocking(move || e.export_session(&id, q.format.as_deref())).await.map_err(Error::other)??;
-    ok(out)
-}
-async fn export_all_sessions(
-    State(s): State<AppState>,
-    Query(q): Query<ExportAllSessionsQuery>,
-) -> ApiResult<aiw_core::api::ChatExportFile> {
-    let e = s.engine.clone();
-    let include_archived = q.include_archived.unwrap_or(false);
-    let out = tokio::task::spawn_blocking(move || e.export_all_sessions(include_archived)).await.map_err(Error::other)??;
-    ok(out)
-}
-async fn import_sessions(
-    State(s): State<AppState>,
-    Json(req): Json<aiw_core::api::ChatImportRequest>,
-) -> ApiResult<aiw_core::api::ChatImportReport> {
-    let e = s.engine.clone();
-    let out = tokio::task::spawn_blocking(move || e.import_sessions(&req)).await.map_err(Error::other)??;
-    ok(out)
 }
 #[derive(Deserialize)]
 struct FeedbackBody {
@@ -2403,8 +2364,6 @@ mod tests_backup;
 mod tests_browser;
 #[cfg(test)]
 mod tests_channels;
-#[cfg(test)]
-mod tests_chat_io;
 #[cfg(test)]
 mod tests_errors;
 #[cfg(test)]
