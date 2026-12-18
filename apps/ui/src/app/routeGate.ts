@@ -1,11 +1,15 @@
 import { isUnauthorized } from "../shared/lib/errors";
 import type { UiMode } from "../shared/lib/uiMode";
+import { ROUTES } from "./routes";
 
-/** Where every other address leads in the simple interface: the one chat (it reopens the last session). */
-export const SIMPLE_HOME = "/chat";
+/** Where disallowed addresses redirect in the simple interface: Home. */
+export const SIMPLE_HOME = "/";
 
-/** The one route the simple interface keeps. */
-export const SIMPLE_ROUTE = "chat";
+/** Route ids allowed in the simple interface (derived from `simple: true` in the route table). */
+const SIMPLE_ROUTE_IDS = new Set<string>(ROUTES.filter((r) => r.simple).map((r) => r.id));
+
+/** Whether a route id is accessible in simple mode. */
+export const isSimpleRoute = (routeId: string | undefined): boolean => !!routeId && SIMPLE_ROUTE_IDS.has(routeId);
 
 /** What the shell does with the route the address resolves to. */
 export type RouteGate = "show" | "wait" | "redirect";
@@ -64,7 +68,7 @@ export function configModeOf(opts: {
  */
 export function routeGate(opts: { routeId: string | undefined; mode: UiMode; configMode: ConfigMode }): RouteGate {
   const { routeId, mode, configMode } = opts;
-  if (routeId === SIMPLE_ROUTE) return "show";
+  if (isSimpleRoute(routeId)) return "show";
   if (configMode === "unreadable") return mode === "simple" ? "redirect" : "show";
   if (configMode === "simple" && mode === "simple") return "redirect";
   if (mode === "developer" && configMode !== "simple") return "show";

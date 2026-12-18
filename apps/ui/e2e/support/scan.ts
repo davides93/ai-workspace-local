@@ -13,7 +13,7 @@ async function resolveBaselineKey(page: Page, opts?: ScanOptions): Promise<Basel
     const hash = window.location.hash.replace(/^#/, "").split("?")[0] || "/";
     const dataTheme = document.documentElement.getAttribute("data-theme") ?? "light";
     const isOled = dataTheme === "dark" && window.matchMedia("(pointer: coarse) and (hover: none)").matches;
-    const isSimple = Boolean(document.querySelector(".shell.is-simple"));
+    const isSimple = Boolean(document.querySelector('.shell.is-simple, .shell[data-ui-mode="simple"]'));
     const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
     const dialogLabel = dialog?.getAttribute("aria-label") || dialog?.querySelector("h1, h2, h3")?.textContent?.trim() || "";
     const qualifiers: string[] = [];

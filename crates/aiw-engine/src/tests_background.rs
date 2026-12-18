@@ -188,6 +188,7 @@ async fn a_paired_device_answers_the_filter_when_this_one_has_no_model() {
     let (e, _d, w) = engine(vec![]).await;
     without_model(&e);
     on(&e);
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     let peer = ScriptedBackend::new(vec![ScriptedBackend::text_turn(r#"{"act": true, "item": 1}"#)]);
     e.register_native_runtime("aiw-peer", Arc::new(peer.clone()));
     pair_fake_peer(&e);
