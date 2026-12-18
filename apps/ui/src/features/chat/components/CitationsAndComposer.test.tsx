@@ -139,7 +139,7 @@ describe("Composer # collection scoping", () => {
 
   function Harness() {
     const [value, setValue] = useState("");
-    const [selected, setSelected] = useState<string[]>([]);
+    const [selected, setSelected] = useState<KbCollection[]>([]);
     return (
       <Composer
         value={value}
@@ -150,7 +150,12 @@ describe("Composer # collection scoping", () => {
         disabled={false}
         placeholder="Scrivi…"
         focusKey={null}
-        kb={{ collections, selected, onChange: setSelected }}
+        knowledge={{
+          collections,
+          selected,
+          onToggle: (col) => setSelected((prev) => (prev.some((c) => c.id === col.id) ? prev.filter((c) => c.id !== col.id) : [...prev, col])),
+          onRemove: (id) => setSelected((prev) => prev.filter((c) => c.id !== id)),
+        }}
       />
     );
   }
@@ -161,7 +166,7 @@ describe("Composer # collection scoping", () => {
 
     // Typing #con triggers the popover filtered to Contratti
     fireEvent.change(textarea, { target: { value: "Controlla #con", selectionStart: 14 } });
-    expect(screen.getByRole("listbox", { name: "Scegli una raccolta di documenti" })).toBeInTheDocument();
+    expect(screen.getByRole("listbox", { name: "Scegli una raccolta" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Contratti/ })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /Manuali/ })).toBeNull();
 
@@ -176,7 +181,7 @@ describe("Composer # collection scoping", () => {
     expect(screen.queryByRole("button", { name: /Rimuovi.*Contratti/i })).toBeNull();
 
     // Toolbar button also opens the collection picker
-    fireEvent.click(screen.getByRole("button", { name: "Raccolte documenti" }));
-    expect(screen.getByRole("listbox", { name: "Scegli una raccolta di documenti" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Allega documenti" }));
+    expect(screen.getByRole("listbox", { name: "Scegli una raccolta" })).toBeInTheDocument();
   });
 });

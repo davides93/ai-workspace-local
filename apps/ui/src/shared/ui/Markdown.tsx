@@ -1,4 +1,4 @@
-import { createElement, Fragment, memo, useMemo, type ReactNode } from "react";
+import { createElement, Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { cx } from "../lib/cx";
 import { CodeBlock } from "./CodeBlock";
 import { parseMarkdown, type Block, type Inline, type ListItem } from "./markdownParse";
@@ -29,6 +29,71 @@ function renderTextWithCitations(text: string, renderCitation?: CitationRenderer
   return out;
 }
 
+type Katex = { renderToString: typeof import("katex").renderToString };
+
+let katexMod: Katex | undefined;
+let katexLoading: Promise<Katex> | undefined;
+
+/** Loads KaTeX on demand (separate lazy chunk); a failed fetch is retried on the next math node. */
+export function loadKatex(): Promise<Katex> {
+  katexLoading ??= import("katex").then(
+    (m) => {
+      const resolved = ("default" in m && m.default ? m.default : m) as Katex;
+      katexMod = resolved;
+      return resolved;
+    },
+    (e: unknown) => {
+      katexLoading = undefined;
+      throw e;
+    },
+  );
+  return katexLoading;
+}
+
+const MathView = memo(function MathView({ tex, display }: { tex: string; display: boolean }) {
+  const [katex, setKatex] = useState<Katex | undefined>(katexMod);
+  useEffect(() => {
+    if (katex) return;
+    let alive = true;
+    loadKatex().then(
+      (m) => alive && setKatex(m),
+      () => {
+        /* keep plain TeX fallback */
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [katex]);
+
+  const markup = useMemo(() => {
+    if (!katex || !tex) return null;
+    try {
+      return katex.renderToString(tex, {
+        displayMode: display,
+        output: "mathml",
+        trust: false,
+        throwOnError: false,
+      });
+    } catch {
+      return null;
+    }
+  }, [katex, tex, display]);
+
+  if (display) {
+    return markup ? (
+      <div className="md-math-block" dangerouslySetInnerHTML={{ __html: markup }} />
+    ) : (
+      <div className="md-math-block md-math-fallback">{tex}</div>
+    );
+  }
+  return markup ? (
+    <span className="md-math-inline" dangerouslySetInnerHTML={{ __html: markup }} />
+  ) : (
+    <span className="md-math-inline md-math-fallback">{tex}</span>
+  );
+});
+
 function renderInline(nodes: Inline[], renderCitation?: CitationRenderer): ReactNode[] {
   return nodes.map((n, i) => {
     switch (n.t) {
@@ -36,6 +101,8 @@ function renderInline(nodes: Inline[], renderCitation?: CitationRenderer): React
         return <Fragment key={i}>{renderTextWithCitations(n.v, renderCitation)}</Fragment>;
       case "code":
         return <code key={i}>{n.v}</code>;
+      case "math":
+        return <MathView key={i} tex={n.v} display={false} />;
       case "strong":
         return <strong key={i}>{renderInline(n.c, renderCitation)}</strong>;
       case "em":
@@ -76,6 +143,8 @@ const BlockView = memo(function BlockView({ block, renderCitation }: { block: Bl
       return createElement(`h${block.level + 2}`, { className: `md-h md-h${block.level}` }, renderInline(block.c, renderCitation));
     case "code":
       return <CodeBlock code={block.v} title={block.lang || undefined} lang={block.lang} />;
+    case "math":
+      return <MathView tex={block.v} display />;
     case "list": {
       const items = block.items.map((it, i) => <ListItemView key={i} item={it} tight={block.tight} renderCitation={renderCitation} />);
       return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;

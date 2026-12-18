@@ -98,8 +98,7 @@ export function SessionItem({ session, agentName, active, nested = false, renami
             </span>
             {!nested && (
               <span className="ws-session-meta">
-                <Led tone={ledTone(session)} small />
-                <span className="sr-only">{status}. </span>
+                <Led tone={ledTone(session)} small label={status} />
                 <span className="ws-session-agent">{agentName}</span>
                 <span aria-hidden="true">·</span>
                 <time dateTime={session.updated_at}>{relTime(session.updated_at)}</time>

@@ -24,8 +24,8 @@
 //! is never loaded whole.
 
 use crate::attachments::{detect, extension, extract_pdf_text, prepare_with, sanitize_name};
-use crate::memory::{fts_expr, fuse, keyword_hits, tokenize, Embedder, MIN_SIMILARITY};
-use crate::store::{KbChunkRow, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
+use crate::memory::{fuse, keyword_hits, tokenize, Embedder, MIN_SIMILARITY};
+use crate::store::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 use crate::Engine;
 use aiw_core::api::{
     AgentProfile, AttachmentKind, AttachmentUpload, KbAddBody, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch,
@@ -34,6 +34,7 @@ use aiw_core::api::{
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -718,17 +719,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Stops every running job on a collection.
-    pub fn kb_cancel_collection(&self, collection: &str) -> Result<usize> {
-        let col = self.kb_collection(collection)?;
-        let jobs = self.0.kb_jobs.lock().unwrap();
-        let running: Vec<_> = jobs.list.iter().filter(|(j, _)| j.collection_id == col.id && j.state == "running").collect();
-        for (_, cancel) in &running {
-            cancel.cancel();
-        }
-        Ok(running.len())
-    }
-
     /// Waits until no job is running (the command line, tests).
     pub async fn kb_wait_idle(&self) {
         loop {
@@ -808,7 +798,23 @@ impl Engine {
         let text_bytes = chunks.iter().map(|(_, t)| t.len()).sum();
         Ok((chunks, text_bytes))
     }
+}
 
+/// FTS5 expressions for a knowledge-base query: `(primary, fallback)`.
+/// Single-word queries return `("\"w\"*", None)`.
+/// Multi-word queries return `("\"w1\"* AND \"w2\"* ...", Some("\"w1\"* OR \"w2\"* ..."))`.
+/// Returns `None` when the query has no usable words.
+pub(crate) fn kb_fts_exprs(query: &str) -> Option<(String, Option<String>)> {
+    let mut seen = HashSet::new();
+    let terms: Vec<String> = tokenize(query).into_iter().filter(|w| seen.insert(w.clone())).map(|w| format!("\"{w}\"*")).collect();
+    match terms.len() {
+        0 => None,
+        1 => Some((terms.into_iter().next().unwrap(), None)),
+        _ => Some((terms.join(" AND "), Some(terms.join(" OR ")))),
+    }
+}
+
+impl Engine {
     // ------------------------------------------------------------ search
     /// The collections an agent can search: all of them when its list is empty, otherwise the
     /// listed ones that still exist (a list whose collections are all gone finds nothing: it never
@@ -827,6 +833,22 @@ impl Engine {
     /// intersection stays empty (never falls back to «all»).
     pub fn kb_scope_for_turn(&self, agent_knowledge: &[String], turn_collections: &[String]) -> Result<Vec<KbCollection>> {
         let mut visible = self.kb_scope(agent_knowledge)?;
+        if !turn_collections.is_empty() {
+            visible.retain(|c| turn_collections.iter().any(|id| id == &c.id));
+        }
+        Ok(visible)
+    }
+
+    fn kb_scope_refs(&self, knowledge: &[String]) -> Result<Vec<KbCollectionRef>> {
+        if knowledge.is_empty() {
+            self.0.store.kb_collection_refs()
+        } else {
+            self.0.store.kb_collection_refs_by_ids(knowledge)
+        }
+    }
+
+    fn kb_scope_refs_for_turn(&self, agent_knowledge: &[String], turn_collections: &[String]) -> Result<Vec<KbCollectionRef>> {
+        let mut visible = self.kb_scope_refs(agent_knowledge)?;
         if !turn_collections.is_empty() {
             visible.retain(|c| turn_collections.iter().any(|id| id == &c.id));
         }
@@ -861,10 +883,22 @@ impl Engine {
         if query.trim().is_empty() {
             return Err(Error::Invalid("Scrivi cosa cercare.".into()));
         }
+        let visible = self.kb_scope_refs_for_turn(agent_scope, turn_scope)?;
+        self.kb_search_in(query, collection, k, visible, embedder).await
+    }
+
+    async fn kb_search_in(
+        &self,
+        query: &str,
+        collection: Option<&str>,
+        k: usize,
+        mut visible: Vec<KbCollectionRef>,
+        embedder: Embedder,
+    ) -> Result<KbSearchResult> {
         let k = k.clamp(1, MAX_RESULTS);
-        let mut visible = self.kb_scope_for_turn(agent_scope, turn_scope)?;
         if let Some(wanted) = collection.map(str::trim).filter(|c| !c.is_empty()) {
-            let col = self.kb_collection(wanted)?;
+            let col =
+                self.0.store.kb_collection_ref(wanted)?.ok_or_else(|| Error::NotFound(format!("La raccolta «{wanted}» non esiste.")))?;
             if !visible.iter().any(|c| c.id == col.id) {
                 return Err(Error::Denied(format!("La raccolta «{}» non è a disposizione di questo assistente.", col.name)));
             }
@@ -874,11 +908,28 @@ impl Engine {
             return Ok(KbSearchResult { hits: vec![], semantic: false });
         }
         let filter = KbFilter { collections: visible.iter().map(|c| c.id.clone()).collect() };
-        // Keywords.
-        let keyword: Vec<String> = match fts_expr(query) {
+        // Keywords: AND-first with OR fallback when fewer than CANDIDATES unique matches exist.
+        let keyword: Vec<String> = match kb_fts_exprs(query) {
             None => vec![],
-            Some(expr) => match self.0.store.kb_fts(&expr, &filter, CANDIDATES)? {
-                Some(ids) => ids,
+            Some((primary, fallback)) => match self.0.store.kb_fts(&primary, &filter, CANDIDATES)? {
+                Some(mut ids) => {
+                    if ids.len() < CANDIDATES {
+                        if let Some(or_expr) = fallback {
+                            if let Some(extra) = self.0.store.kb_fts(&or_expr, &filter, CANDIDATES)? {
+                                let mut seen: HashSet<String> = ids.iter().cloned().collect();
+                                for id in extra {
+                                    if ids.len() >= CANDIDATES {
+                                        break;
+                                    }
+                                    if seen.insert(id.clone()) {
+                                        ids.push(id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ids
+                }
                 None => {
                     let words = tokenize(query);
                     let mut passages = vec![];
@@ -947,7 +998,7 @@ impl Engine {
 
     /// Like [`Engine::kb_available`], intersected with the per-turn collection scope when non-empty.
     pub fn kb_available_for_turn(&self, knowledge: &[String], turn_collections: &[String]) -> bool {
-        self.kb_scope_for_turn(knowledge, turn_collections).map(|c| !c.is_empty()).unwrap_or(false)
+        self.kb_scope_refs_for_turn(knowledge, turn_collections).map(|c| !c.is_empty()).unwrap_or(false)
     }
 
     /// Runs `kb_search` for a run, returning the formatted model text. Errors are messages for the model.
@@ -981,14 +1032,15 @@ impl Engine {
         let query = query.ok_or_else(|| Error::Invalid("`query` mancante".into()))?;
         let collection = args.get("collection").and_then(|v| v.as_str());
         let k = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(5).clamp(1, MAX_RESULTS as u64) as usize;
-        let visible = self.kb_scope_for_turn(knowledge, turn_collections)?;
-        if visible.iter().all(|c| c.chunks == 0) {
+        let visible = self.kb_scope_refs_for_turn(knowledge, turn_collections)?;
+        let visible_ids: Vec<String> = visible.iter().map(|c| c.id.clone()).collect();
+        if !self.0.store.kb_has_ready_chunks(&visible_ids)? {
             return Ok(aiw_agent::KbToolResult {
                 text: "La base di conoscenza è vuota: l'utente non ha ancora aggiunto documenti (può farlo dalla pagina Documenti). Rispondi senza questi documenti.".into(),
                 hits: vec![],
             });
         }
-        let found = self.kb_search_with_turn_scope(query, collection, k, knowledge, turn_collections, embedder).await?;
+        let found = self.kb_search_in(query, collection, k, visible, embedder).await?;
         let text = render_tool_hits(query, &found.hits, found.semantic);
         Ok(aiw_agent::KbToolResult { text, hits: found.hits })
     }
@@ -1004,7 +1056,7 @@ impl Engine {
         if !agent.tools.iter().any(|t| t == "*" || t == TOOL_SEARCH) {
             return None;
         }
-        let cols = self.kb_scope_for_turn(&agent.knowledge, turn_collections).ok()?;
+        let cols = self.kb_scope_refs_for_turn(&agent.knowledge, turn_collections).ok()?;
         if cols.is_empty() {
             return None;
         }

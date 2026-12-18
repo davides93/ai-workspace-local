@@ -782,6 +782,96 @@ async fn per_turn_collection_scoping_intersects_with_agent_allow_list_and_emits_
     assert!(!reqs2[0].messages[0].text().contains("Fatture"));
 }
 
+#[test]
+fn kb_fts_exprs_builds_single_and_multi_word_expressions() {
+    use crate::kb::kb_fts_exprs;
+    assert_eq!(kb_fts_exprs(""), None);
+    assert_eq!(kb_fts_exprs("il la di"), None);
+    assert_eq!(kb_fts_exprs("gatt"), Some(("\"gatt\"*".into(), None)));
+    assert_eq!(kb_fts_exprs("gatti gatti"), Some(("\"gatti\"*".into(), None)));
+    assert_eq!(kb_fts_exprs("Caffè amaro"), Some(("\"caffe\"* AND \"amaro\"*".into(), Some("\"caffe\"* OR \"amaro\"*".into()))));
+    assert_eq!(
+        kb_fts_exprs("alfa beta gamma"),
+        Some(("\"alfa\"* AND \"beta\"* AND \"gamma\"*".into(), Some("\"alfa\"* OR \"beta\"* OR \"gamma\"*".into())))
+    );
+}
+
+#[tokio::test]
+async fn multi_word_search_runs_and_first_and_merges_or_fallback_without_duplicates() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "Fallback");
+    // 1 document matches both words (AND), 2 documents match only one word (OR fallback).
+    add_files(
+        &e,
+        &c.id,
+        vec![
+            up("both.txt", b"contratto affitto mensile"),
+            up("only_a.txt", b"contratto fornitura elettrica"),
+            up("only_b.txt", b"affitto breve estivo"),
+        ],
+    )
+    .await;
+    let found = e.kb_search_scoped("contratto affitto", None, 10, &[], Embedder::Off).await.unwrap();
+    let names: Vec<&str> = found.hits.iter().map(|h| h.document_name.as_str()).collect();
+    assert_eq!(names.len(), 3, "OR fallback fills remaining slots: {names:?}");
+    assert_eq!(names[0], "both.txt", "AND match ranks first: {names:?}");
+    let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
+    assert_eq!(unique.len(), 3, "no duplicate chunk IDs after merging OR fallback");
+}
+
+#[tokio::test]
+async fn multi_word_search_uses_and_only_when_candidates_are_satisfied() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "AndOnly");
+    // 55 documents match both words (>= CANDIDATES = 50), plus 1 document matching only one word.
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..55 {
+        std::fs::write(dir.path().join(format!("both_{i:02}.txt")), format!("alpha beta documento numero {i}")).unwrap();
+    }
+    std::fs::write(dir.path().join("only_alpha.txt"), "alpha alpha alpha alpha alpha").unwrap();
+    e.kb_add(&c.id, KbAddBody { files: None, path: Some(dir.path().to_string_lossy().into_owned()) }, true).await.unwrap();
+    e.kb_wait_idle().await;
+
+    let found = e.kb_search_scoped("alpha beta", None, 10, &[], Embedder::Off).await.unwrap();
+    assert_eq!(found.hits.len(), 10);
+    assert!(
+        found.hits.iter().all(|h| h.document_name.starts_with("both_")),
+        "when AND fills CANDIDATES, OR-only documents are not pulled in: {:?}",
+        found.hits.iter().map(|h| &h.document_name).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn kb_search_and_tool_use_prefix_index_and_zero_count_subqueries() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let ddl = e.0.store.kb_fts_ddl().expect("kb_chunks_fts exists");
+    assert!(ddl.contains("prefix='2 3'"), "kb_chunks_fts must use prefix='2 3': {ddl}");
+
+    let (a, b) = (col(&e, "Alfa"), col(&e, "Beta"));
+    add_files(&e, &a.id, vec![up("uno.txt", b"canone mensile affitto")]).await;
+    add_files(&e, &b.id, vec![up("due.txt", b"canone telefonico")]).await;
+
+    // kb_search_scoped: zero correlated count subqueries, one scope query.
+    e.0.store.reset_kb_query_counts();
+    let res = e.kb_search_scoped("can men", None, 5, &[], Embedder::Off).await.unwrap();
+    assert_eq!(res.hits.len(), 2);
+    assert_eq!(res.hits[0].document_name, "uno.txt");
+    assert_eq!(res.hits[1].document_name, "due.txt");
+    assert_eq!(e.0.store.kb_query_counts(), (0, 1), "kb_search_scoped must run 0 count queries and 1 scope query");
+
+    // kb_search_scoped with explicit collection filter: still zero correlated count subqueries.
+    e.0.store.reset_kb_query_counts();
+    let res = e.kb_search_scoped("can", Some("Alfa"), 5, std::slice::from_ref(&a.id), Embedder::Off).await.unwrap();
+    assert_eq!(res.hits.len(), 1);
+    assert_eq!(e.0.store.kb_query_counts(), (0, 1), "filtered kb_search_scoped must run 0 count queries and 1 scope query");
+
+    // kb_tool_with: zero correlated count subqueries and resolves scope only once per call.
+    e.0.store.reset_kb_query_counts();
+    let out = e.kb_tool_with(std::slice::from_ref(&a.id), &[], &json!({"query": "canone mensile"}), Embedder::Off).await.unwrap();
+    assert!(out.text.contains("uno.txt"), "{}", out.text);
+    assert_eq!(e.0.store.kb_query_counts(), (0, 1), "kb_tool_with must run 0 count queries and resolve scope once");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn kb_semantic_offloads_10k_vector_scan_and_preserves_ranking_with_concurrent_reads() {
     struct FixedQueryEmbedder;
