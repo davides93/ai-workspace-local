@@ -86,6 +86,8 @@
 .apv-cloud-row dt { color: var(--fg-muted); font-weight: 500; }
 .apv-cloud-row dd { margin: 0; color: var(--fg); font-weight: 500; overflow-wrap: anywhere; }
 .apv-cloud-privacy { margin: 0; font-size: var(--fs-xs); color: var(--fg-muted); }
+.apv-cloud-actions { display: flex; flex-direction: column; gap: var(--space-2); }
+.apv-cloud-hint { margin: 0; font-size: var(--fs-xs); color: var(--fg-muted); }
 .apv-cloud-details > summary { justify-content: flex-start; }
 @media (max-width: 480px) {
   .apv-cloud-row { grid-template-columns: 1fr; gap: 2px; }

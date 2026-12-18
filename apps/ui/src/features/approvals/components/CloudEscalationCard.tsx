@@ -2,6 +2,7 @@ import { useId } from "react";
 import { prettyJson } from "../../../shared/lib/args";
 import { cx } from "../../../shared/lib/cx";
 import { Button, CodeBlock, Icon, Pill } from "../../../shared/ui";
+import { APPROVAL_SHORTCUT_ALLOW, APPROVAL_SHORTCUT_DENY } from "../model/shortcuts";
 import type { ApprovalCardProps } from "./ApprovalCard";
 import "../approvals.css";
 
@@ -129,37 +130,44 @@ export function CloudEscalationCard({
       <p className="apv-cloud-privacy">{t("approvals.cloud_privacy")}</p>
 
       {!decided && onRespond && (
-        <div className="apv-actions">
-          <Button
-            variant="primary"
-            size={size}
-            disabled={pending}
-            aria-keyshortcuts={showShortcuts ? "Alt+Shift+A" : undefined}
-            onClick={() => onRespond("allow")}
-          >
-            {t("approvals.cloud_send_once")}
-            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+A</kbd>}
-          </Button>
-          {allowRemember && (
+        <div className="apv-cloud-actions">
+          <div className="apv-actions">
             <Button
+              variant="primary"
               size={size}
               disabled={pending}
-              onClick={() => onRespond("allow", true)}
-              title={t("approvals.cloud_allow_chat_hint")}
+              aria-keyshortcuts={showShortcuts ? APPROVAL_SHORTCUT_ALLOW : undefined}
+              onClick={() => onRespond("allow")}
             >
-              {t("approvals.cloud_allow_chat")}
+              {t("approvals.cloud_send_once")}
+              {showShortcuts && <kbd aria-hidden="true">{t("approvals.a")}</kbd>}
             </Button>
+            {allowRemember && (
+              <Button
+                size={size}
+                disabled={pending}
+                aria-describedby={`${id}-chat-hint`}
+                onClick={() => onRespond("allow", true)}
+              >
+                {t("approvals.cloud_allow_chat")}
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size={size}
+              disabled={pending}
+              aria-keyshortcuts={showShortcuts ? APPROVAL_SHORTCUT_DENY : undefined}
+              onClick={() => onRespond("deny")}
+            >
+              {t("approvals.cloud_keep_local")}
+              {showShortcuts && <kbd aria-hidden="true">{t("approvals.n")}</kbd>}
+            </Button>
+          </div>
+          {allowRemember && (
+            <p id={`${id}-chat-hint`} className="apv-cloud-hint">
+              {t("approvals.cloud_allow_chat_hint")}
+            </p>
           )}
-          <Button
-            variant="ghost"
-            size={size}
-            disabled={pending}
-            aria-keyshortcuts={showShortcuts ? "Alt+Shift+N" : undefined}
-            onClick={() => onRespond("deny")}
-          >
-            {t("approvals.cloud_keep_local")}
-            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+N</kbd>}
-          </Button>
         </div>
       )}
 
