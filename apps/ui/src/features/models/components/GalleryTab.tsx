@@ -87,7 +87,7 @@ function GalleryCard({ model: c, job, local, onUse }: { model: CatalogModel; job
                 variant="primary" icon="download" disabled={state === "blocked" || pull.isPending} title={state === "blocked" ? c.fit_detail : undefined}
                 onClick={() => pull.mutate(c.id, { onSuccess: () => toast(t("models.download_avviato", { name: c.name })) })}
               >
-                {pull.isPending ? t("models.avvio") : state === "blocked" ? t("models.non_compatibile") : `Scarica ${catalogSize(c) ?? ""}`.trim()}
+                {pull.isPending ? t("models.avvio") : state === "blocked" ? t("models.non_compatibile") : (catalogSize(c) ? t("models.scarica_2", { p: catalogSize(c)! }) : t("models.scarica"))}
               </Button>
             )}
             {local && <Button variant="primary" onClick={() => setPreview(true)}>{t("models.prova")}</Button>}
