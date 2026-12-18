@@ -4,7 +4,9 @@ import { cx } from "../lib/cx";
 import { t } from "../i18n";
 export interface Column<T> {
   key: string;
-  header: ReactNode;
+  header?: ReactNode;
+  /** Screen-reader-only column header text used when `header` is empty or omitted (e.g. action columns). */
+  headerLabel?: string;
   render: (row: T) => ReactNode;
   /** Applied to the cells of this column (e.g. `num`, `mono`). */
   className?: string;
@@ -14,7 +16,7 @@ export interface Column<T> {
 const INTERACTIVE_SELECTOR = "a, button, input, select, textarea, [role='button'], [role='link']";
 
 /** Data table inside a horizontally scrollable wrapper (it never widens the page on phones). */
-export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable, rowActionLabel, empty, label, className }: {
+export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable, rowActionLabel, empty, label, className, landmark = true }: {
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string;
@@ -28,6 +30,8 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable
   /** Accessible name of the table. */
   label: string;
   className?: string;
+  /** Whether the scroll wrapper exposes `role="region"` and `aria-label` (set `false` if already inside a matching landmark). */
+  landmark?: boolean;
 }) {
   const handleRowClick = (e: MouseEvent<HTMLTableRowElement>, row: T) => {
     if (!onRowClick) return;
@@ -39,11 +43,18 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, isRowClickable
 
   // The wrapper scrolls sideways, so it takes the focus: the keyboard can scroll it too.
   return (
-    <div className={cx("table-wrap", className)} tabIndex={0} role="region" aria-label={label}>
+    <div className={cx("table-wrap", className)} tabIndex={0} role={landmark ? "region" : undefined} aria-label={landmark ? label : undefined}>
       <table className="data" aria-label={label}>
         <thead>
           <tr>
-            {columns.map((c) => <th key={c.key} scope="col">{c.header}</th>)}
+            {columns.map((c) => {
+              const hasHeader = c.header !== undefined && c.header !== null && c.header !== "" && c.header !== false;
+              return (
+                <th key={c.key} scope="col">
+                  {hasHeader ? c.header : c.headerLabel ? <span className="sr-only">{c.headerLabel}</span> : null}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
