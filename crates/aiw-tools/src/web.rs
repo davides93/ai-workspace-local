@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-pub use aiw_core::net::{is_blocked_ip, is_loopback_host, VettedUrl as Vetted};
+pub use aiw_core::net::{is_blocked_ip, VettedUrl as Vetted};
 
 #[derive(Default)]
 pub struct WebFetchTool;
@@ -21,15 +21,19 @@ pub struct WebFetchTool;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
 const FETCH_USER_AGENT: &str = "Mozilla/5.0 (compatible; AIWorkspaceLocal/0.1; +https://github.com/davides93/ai-workspace-local)";
 
-fn fetch_options() -> RedirectOptions<'static> {
+fn fetch_options_with_timeout(timeout: Duration) -> RedirectOptions<'static> {
     RedirectOptions {
         method: reqwest::Method::GET,
         user_agent: FETCH_USER_AGENT,
-        timeout: FETCH_TIMEOUT,
+        timeout,
         connect_timeout: None,
         max_redirects: MAX_REDIRECTS,
         client: None,
     }
+}
+
+fn fetch_options() -> RedirectOptions<'static> {
+    fetch_options_with_timeout(FETCH_TIMEOUT)
 }
 
 fn map_vet_error(err: VetError) -> Error {
@@ -73,6 +77,13 @@ pub async fn vet_url(url: &str, ctx: &ToolContext) -> Result<Vetted> {
     vet_url_with(url, ctx, system_resolve, via_proxy).await
 }
 
+/// [`vet_url_with`] for a public fetch (no private network, no domain allowlist), resolving names
+/// with the system resolver and honouring environment proxy settings.
+pub(crate) async fn vet_public_url(url: &str) -> Result<Vetted> {
+    let via_proxy = reqwest::Url::parse(url).is_ok_and(|u| proxy_applies(&u));
+    vet_url_policy_with(url, false, &[], system_resolve, via_proxy).await
+}
+
 /// `via_proxy`: a proxy will resolve the host name, so the connection cannot be pinned to the
 /// addresses checked here. A name that does not resolve locally then only goes through when the
 /// operator vouched for it with `network.allow_domains`.
@@ -81,9 +92,24 @@ where
     R: Fn(String, u16) -> F,
     F: Future<Output = std::io::Result<Vec<IpAddr>>>,
 {
+    vet_url_policy_with(url, ctx.allow_private_network, &ctx.allow_domains, resolve, via_proxy).await
+}
+
+/// Core URL vetting against scheme, domain allowlist, literal/resolved IP blocking, localhost
+/// names, and proxy-resolution rules.
+pub(crate) async fn vet_url_policy_with<R, F>(
+    url: &str,
+    allow_private_network: bool,
+    allow_domains: &[String],
+    resolve: R,
+    via_proxy: bool,
+) -> Result<Vetted>
+where
+    R: Fn(String, u16) -> F,
+    F: Future<Output = std::io::Result<Vec<IpAddr>>>,
+{
     let u = reqwest::Url::parse(url).map_err(|e| Error::Invalid(format!("URL non valido: {e}")))?;
-    let policy =
-        VetPolicy { allow_loopback: false, allow_private_network: ctx.allow_private_network, allow_domains: &ctx.allow_domains, via_proxy };
+    let policy = VetPolicy { allow_loopback: false, allow_private_network, allow_domains, via_proxy };
     core_vet_url_with(u, policy, resolve).await.map_err(map_vet_error)
 }
 
@@ -96,8 +122,24 @@ where
     V: Fn(String) -> F,
     F: Future<Output = Result<Vetted>>,
 {
+    fetch_following_with_timeout(start, FETCH_TIMEOUT, vet, |_| Ok(None)).await
+}
+
+/// [`fetch_following`] with a caller-specified total timeout across all redirect hops and a
+/// per-hop header hook (`extra`).
+pub(crate) async fn fetch_following_with_timeout<V, F, H>(
+    start: &str,
+    timeout: Duration,
+    vet: V,
+    extra: H,
+) -> Result<(reqwest::Response, reqwest::Url)>
+where
+    V: Fn(String) -> F,
+    F: Future<Output = Result<Vetted>>,
+    H: Fn(&reqwest::Url) -> Result<Option<(String, String)>>,
+{
     let start_url = reqwest::Url::parse(start).map_err(|e| Error::Invalid(format!("URL non valido: {e}")))?;
-    follow_redirects_with(&start_url, &fetch_options(), |u| vet(u.to_string()), |_| Ok(None)).await.map_err(map_redirect_error)
+    follow_redirects_with(&start_url, &fetch_options_with_timeout(timeout), |u| vet(u.to_string()), extra).await.map_err(map_redirect_error)
 }
 
 static HTML_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
@@ -185,6 +227,10 @@ async fn render_response(res: reqwest::Response, url: reqwest::Url, max: usize, 
     Ok(if status.is_success() { ToolOutput::text(out) } else { ToolOutput::error(out) })
 }
 
+/// Is the host of `u` the local machine: `localhost`, `*.localhost` or a loopback address.
+pub fn is_loopback_host(u: &reqwest::Url) -> bool {
+    aiw_core::net::is_loopback_url(u)
+}
 /// What replaces a credential in what a server sends back.
 const REDACTED: &str = "[credenziale]";
 

@@ -207,6 +207,8 @@ pub struct BrowserManager {
     /// A Chrome the person started and wants the agent to use (`browser.attach_url`) instead of launching one of ours:
     /// the DevTools address, always on this computer. Read when the browser starts.
     attach: Mutex<Option<String>>,
+    /// Optional listener invoked whenever browser running/control/dialog state changes.
+    on_change: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// A browser that is already running as if we had launched it (tests: a fake CDP endpoint).
     #[cfg(test)]
     endpoint: Option<String>,
@@ -291,8 +293,21 @@ impl BrowserManager {
             webview: Mutex::new(None),
             extra_args: vec![],
             attach: Mutex::new(None),
+            on_change: Mutex::new(None),
             #[cfg(test)]
             endpoint: None,
+        }
+    }
+
+    /// Registers a callback fired whenever the controlled browser starts, stops, or changes control state.
+    pub fn set_on_change(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        *self.on_change.lock().unwrap() = Some(cb);
+    }
+
+    pub(crate) fn notify_change(&self) {
+        let cb = self.on_change.lock().unwrap().clone();
+        if let Some(cb) = cb {
+            cb();
         }
     }
 
@@ -444,6 +459,7 @@ impl BrowserManager {
             let session = self.launch().await?;
             *self.live.lock().unwrap() = Some(session.cdp.clone());
             *guard = Some(session);
+            self.notify_change();
         }
         let cdp = guard.as_ref().unwrap().cdp.clone();
         cdp.sync_redaction(self.control.handbacks());
@@ -458,6 +474,7 @@ impl BrowserManager {
             if m.contains("chiusa") || m.contains("chiuso") {
                 *guard = None; // relaunch next time
                 *self.live.lock().unwrap() = None;
+                self.notify_change();
             }
         }
         r
@@ -485,6 +502,7 @@ impl BrowserManager {
     pub async fn close(&self) -> bool {
         if let Some(w) = self.webview() {
             w.close().await;
+            self.notify_change();
             return true;
         }
         // The person's turn ends with the browser: whoever waits for it is woken (kill switch).
@@ -502,6 +520,8 @@ impl BrowserManager {
             if let Some(mut c) = s.child.take() {
                 let _ = c.kill().await;
             }
+            drop(guard);
+            self.notify_change();
             return true;
         }
         false

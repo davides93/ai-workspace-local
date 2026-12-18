@@ -1,13 +1,11 @@
 //! Direct URL provider: one model file at an arbitrary `http(s)` address. Never sends credentials
 //! (the tokens of the other providers stay with their hosts).
 
-use super::http::{net_error, status_error, USER_AGENT};
+use super::http::{net_error, status_error, vet_model_url, USER_AGENT};
 use super::{FileJob, ModelProvider, SearchQuery};
 use crate::relpath::native_rel;
 use aiw_core::api::{ModelProviderInfo, ModelVariant, RemoteFile, RemoteModel, RemoteModelDetail, SearchPage};
-use aiw_core::net::{
-    follow_redirects_with, system_resolve, vet_url_with, RedirectError, RedirectOptions, VetError, VetPolicy, VettedUrl, MAX_REDIRECTS,
-};
+use aiw_core::net::{follow_redirects_with, RedirectError, RedirectOptions, MAX_REDIRECTS};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use reqwest::Url;
@@ -70,17 +68,6 @@ fn disposition_name(h: &str) -> Option<String> {
     part("filename=").map(|v| v.trim_matches('"').to_string())
 }
 
-fn map_vet_error(err: VetError) -> Error {
-    match err {
-        VetError::InvalidScheme | VetError::MissingHost => Error::Invalid("serve un URL http o https".into()),
-        VetError::DomainNotAllowed { host } => Error::Denied(format!("{host} non è tra i domini consentiti")),
-        VetError::BlockedAddress { host } => Error::Denied(format!("{host} è un indirizzo locale o privato non consentito")),
-        VetError::UnverifiableBehindProxy { host } => Error::Denied(format!("{host} non è verificabile dietro un proxy HTTP(S)")),
-        VetError::DnsEmpty { host } => Error::Upstream(format!("impossibile risolvere {host}")),
-        VetError::DnsFailed { host, source } => Error::Upstream(format!("impossibile risolvere {host}: {source}")),
-    }
-}
-
 fn map_redirect_error(err: RedirectError) -> Error {
     match err {
         RedirectError::Caller(e) => e,
@@ -95,11 +82,6 @@ fn map_redirect_error(err: RedirectError) -> Error {
         }
     }
 }
-
-async fn vet_model_url(url: Url, allow_loopback: bool) -> Result<VettedUrl> {
-    vet_url_with(url, VetPolicy { allow_loopback, ..Default::default() }, system_resolve).await.map_err(map_vet_error)
-}
-
 impl UrlProvider {
     pub fn new() -> Self {
         Self::with_allow_loopback(false)
@@ -490,10 +472,11 @@ mod tests {
 
         // Stand-in for a public origin: only `public_port` is treated as public; every other hop
         // goes through the real `vet_model_url(..., false)`.
-        let stand_in = move |u: Url| -> Pin<Box<dyn std::future::Future<Output = Result<VettedUrl>>>> {
+        use super::super::http::VettedModelUrl;
+        let stand_in = move |u: Url| -> Pin<Box<dyn std::future::Future<Output = Result<VettedModelUrl>>>> {
             Box::pin(async move {
                 if u.host_str() == Some("127.0.0.1") && u.port() == Some(public_port) {
-                    return Ok(VettedUrl { url: u, addrs: vec![] });
+                    return Ok(VettedModelUrl { url: u, addrs: vec![] });
                 }
                 vet_model_url(u, false).await
             })
@@ -533,6 +516,7 @@ mod tests {
 
     #[tokio::test]
     async fn mixed_public_and_private_dns_records_are_rejected_and_public_ones_are_pinned() {
+        use super::super::http::vet_model_url_with;
         use std::net::{IpAddr, SocketAddr};
 
         let answer = |ips: Vec<&'static str>| {
@@ -543,12 +527,11 @@ mod tests {
         };
 
         let u = Url::parse("https://models.example/a.gguf").unwrap();
-        let vet = |u, ips| async move { vet_url_with(u, VetPolicy::default(), answer(ips)).await.map_err(map_vet_error) };
-        assert!(matches!(vet(u.clone(), vec!["93.184.216.34", "10.0.0.5"]).await, Err(Error::Denied(_))));
-        assert!(matches!(vet(u.clone(), vec!["127.0.0.1", "93.184.216.34"]).await, Err(Error::Denied(_))));
-        assert!(matches!(vet(u.clone(), vec!["169.254.169.254"]).await, Err(Error::Denied(_))));
+        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["93.184.216.34", "10.0.0.5"])).await, Err(Error::Denied(_))));
+        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["127.0.0.1", "93.184.216.34"])).await, Err(Error::Denied(_))));
+        assert!(matches!(vet_model_url_with(u.clone(), false, answer(vec!["169.254.169.254"])).await, Err(Error::Denied(_))));
 
-        let ok = vet(u, vec!["93.184.216.34"]).await.unwrap();
+        let ok = vet_model_url_with(u, false, answer(vec!["93.184.216.34"])).await.unwrap();
         assert_eq!(ok.addrs, vec![SocketAddr::new("93.184.216.34".parse().unwrap(), 443)]);
     }
 }

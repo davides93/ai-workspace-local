@@ -12,9 +12,9 @@ import { needsOwner } from "../../channels/model/drafts";
  */
 export function DraftsStrip() {
   const drafts = useEmailDrafts();
-  const channels = useChannels();
-  const [open, setOpen] = useState(false);
   const waiting = (drafts.data ?? []).filter(needsOwner).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const channels = useChannels(waiting.length > 0);
+  const [open, setOpen] = useState(false);
   if (waiting.length === 0) return null;
   const email = (channels.data ?? []).filter((c) => c.kind === "email");
   return (

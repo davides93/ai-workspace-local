@@ -1,7 +1,49 @@
-//! Shared network/SSRF vetting helpers used by both agent tools (`aiw-tools`) and direct model
-//! URL fetches (`aiw-models`).
+//! Dependency-free network helpers shared across workspace security boundaries.
+//!
+//! Centralizes loopback host classification, origin matching, and SSRF IP vetting
+//! so every crate enforces identical rules for `localhost`, optional `*.localhost`
+//! subdomains, trailing dots, IPv4/IPv6 loopback literals, IPv4-mapped IPv6 addresses,
+//! blocked non-public IP ranges, and fail-closed origin checks.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// Returns `true` when `host` identifies the local machine (`localhost`, optional `*.localhost`,
+/// `127.0.0.0/8`, `::1`, or an IPv4-mapped IPv6 loopback such as `[::ffff:127.0.0.1]`).
+///
+/// Trims ASCII whitespace, strips matching outer `[` and `]` brackets, trims trailing dots,
+/// and compares hostnames case-insensitively (ASCII).
+pub fn is_loopback_host(host: &str, allow_localhost_subdomains: bool) -> bool {
+    let trimmed = host.trim_ascii();
+    let unbracketed = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(trimmed);
+    let bare = unbracketed.trim_end_matches('.').to_ascii_lowercase();
+    if bare.is_empty() {
+        return false;
+    }
+    if bare == "localhost" {
+        return true;
+    }
+    if allow_localhost_subdomains && bare.strip_suffix(".localhost").is_some_and(|sub| !sub.is_empty() && !sub.ends_with('.')) {
+        return true;
+    }
+    bare.parse::<IpAddr>().is_ok_and(|ip| is_loopback_ip(&ip))
+}
+
+/// Returns `true` when two `(scheme, host, port)` tuples represent the same origin.
+///
+/// Fails closed (`false`) when either side lacks a non-empty scheme, a non-empty host, or a port.
+/// Compares schemes and hosts ASCII case-insensitively and compares port numbers exactly.
+pub fn same_origin_parts(a: (&str, Option<&str>, Option<u16>), b: (&str, Option<&str>, Option<u16>)) -> bool {
+    let (a_scheme, Some(a_host), Some(a_port)) = a else {
+        return false;
+    };
+    let (b_scheme, Some(b_host), Some(b_port)) = b else {
+        return false;
+    };
+    if a_scheme.is_empty() || b_scheme.is_empty() || a_host.is_empty() || b_host.is_empty() {
+        return false;
+    }
+    a_scheme.eq_ignore_ascii_case(b_scheme) && a_host.eq_ignore_ascii_case(b_host) && a_port == b_port
+}
 
 /// Addresses an outbound fetch must never reach: loopback, private ranges, link-local (cloud
 /// metadata at 169.254.169.254 included), CGNAT, unique-local IPv6, multicast, reserved and
@@ -158,13 +200,8 @@ mod http {
     }
 
     /// Is the host of `u` the local machine: `localhost`, `*.localhost` or a loopback address.
-    pub fn is_loopback_host(u: &reqwest::Url) -> bool {
-        let Some(host) = u.host_str() else { return false };
-        if is_localhost_name(host) {
-            return true;
-        }
-        let bare = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
-        bare.parse::<IpAddr>().is_ok_and(|ip| is_loopback_ip(&ip))
+    pub fn is_loopback_url(u: &reqwest::Url) -> bool {
+        u.host_str().is_some_and(|host| super::is_loopback_host(host, true))
     }
 
     /// Will an HTTP(S) proxy from the environment carry the request to `u`? Then the proxy resolves
@@ -326,7 +363,7 @@ mod http {
             } else {
                 None
             };
-            let needs_no_proxy = request_header.is_some() && is_loopback_host(&url);
+            let needs_no_proxy = request_header.is_some() && is_loopback_url(&url);
             let pin = match (url.host_str(), addrs.is_empty()) {
                 (Some(host), false) => Some((host, addrs.as_slice())),
                 _ => None,
@@ -360,7 +397,7 @@ mod http {
 
 #[cfg(feature = "net-http")]
 pub use http::{
-    follow_redirects_with, is_loopback_host, proxy_applies, proxy_applies_with, system_resolve, vet_url_with, RedirectError,
+    follow_redirects_with, is_loopback_url, proxy_applies, proxy_applies_with, system_resolve, vet_url_with, RedirectError,
     RedirectOptions, VetError, VetPolicy, VettedUrl, MAX_REDIRECTS,
 };
 
@@ -370,6 +407,77 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn loopback_host_names_and_policy_flag() {
+        assert!(is_loopback_host("localhost", false));
+        assert!(is_loopback_host("localhost", true));
+        assert!(is_loopback_host("LOCALHOST", false));
+        assert!(is_loopback_host("  localhost  ", false));
+        assert!(is_loopback_host("localhost.", false));
+        assert!(is_loopback_host("localhost...", true));
+
+        assert!(!is_loopback_host("sub.localhost", false));
+        assert!(is_loopback_host("sub.localhost", true));
+        assert!(is_loopback_host("a.b.localhost", true));
+        assert!(is_loopback_host("SUB.LOCALHOST.", true));
+        assert!(!is_loopback_host("SUB.LOCALHOST.", false));
+
+        assert!(!is_loopback_host(".localhost", true));
+        assert!(!is_loopback_host(".localhost", false));
+        assert!(!is_loopback_host("..localhost", true));
+    }
+
+    #[test]
+    fn loopback_host_ip_literals() {
+        assert!(is_loopback_host("127.0.0.1", false));
+        assert!(is_loopback_host("127.0.1.1", false));
+        assert!(is_loopback_host("127.255.255.254", true));
+        assert!(is_loopback_host("::1", false));
+        assert!(is_loopback_host("[::1]", false));
+        assert!(is_loopback_host(" [::1] ", true));
+        assert!(is_loopback_host("[::ffff:127.0.0.1]", false));
+        assert!(is_loopback_host("[::ffff:127.0.0.1]", true));
+        assert!(is_loopback_host("::ffff:127.0.0.1", false));
+        assert!(is_loopback_host("[::FFFF:7F00:1]", false));
+    }
+
+    #[test]
+    fn loopback_host_rejects_non_loopback_and_malformed() {
+        for allow_sub in [false, true] {
+            assert!(!is_loopback_host("", allow_sub));
+            assert!(!is_loopback_host("   ", allow_sub));
+            assert!(!is_loopback_host(".", allow_sub));
+            assert!(!is_loopback_host("example.com", allow_sub));
+            assert!(!is_loopback_host("evil-localhost", allow_sub));
+            assert!(!is_loopback_host("localhost.evil.com", allow_sub));
+            assert!(!is_loopback_host("192.168.1.1", allow_sub));
+            assert!(!is_loopback_host("10.0.0.1", allow_sub));
+            assert!(!is_loopback_host("0.0.0.0", allow_sub));
+            assert!(!is_loopback_host("[::]", allow_sub));
+            assert!(!is_loopback_host("[::ffff:192.168.1.1]", allow_sub));
+            assert!(!is_loopback_host("[::1", allow_sub));
+            assert!(!is_loopback_host("::1]", allow_sub));
+        }
+    }
+
+    #[test]
+    fn same_origin_parts_matching_and_fail_closed() {
+        assert!(same_origin_parts(("https", Some("example.com"), Some(443)), ("HTTPS", Some("EXAMPLE.COM"), Some(443))));
+        assert!(same_origin_parts(("http", Some("127.0.0.1"), Some(8080)), ("http", Some("127.0.0.1"), Some(8080))));
+
+        assert!(!same_origin_parts(("http", Some("example.com"), Some(80)), ("https", Some("example.com"), Some(80))));
+        assert!(!same_origin_parts(("https", Some("a.example.com"), Some(443)), ("https", Some("b.example.com"), Some(443))));
+        assert!(!same_origin_parts(("http", Some("127.0.0.1"), Some(8080)), ("http", Some("127.0.0.1"), Some(8081))));
+
+        // Fail closed on missing or empty host, missing port, or empty scheme.
+        assert!(!same_origin_parts(("file", None, None), ("file", None, None)));
+        assert!(!same_origin_parts(("https", None, Some(443)), ("https", None, Some(443))));
+        assert!(!same_origin_parts(("https", Some(""), Some(443)), ("https", Some(""), Some(443))));
+        assert!(!same_origin_parts(("custom", Some("example.com"), None), ("custom", Some("example.com"), None)));
+        assert!(!same_origin_parts(("https", Some("example.com"), Some(443)), ("https", Some("example.com"), None)));
+        assert!(!same_origin_parts(("", Some("example.com"), Some(443)), ("", Some("example.com"), Some(443))));
     }
 
     #[test]
@@ -426,12 +534,12 @@ mod tests {
             |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
         let u = |s: &str| reqwest::Url::parse(s).unwrap();
 
-        assert!(is_loopback_host(&u("http://localhost:8080/")));
-        assert!(is_loopback_host(&u("http://sub.localhost/")));
-        assert!(is_loopback_host(&u("http://127.0.0.1:7777/")));
-        assert!(is_loopback_host(&u("http://[::1]:7777/")));
-        assert!(!is_loopback_host(&u("https://example.com/")));
-        assert!(!is_loopback_host(&u("http://10.0.0.1/")));
+        assert!(is_loopback_url(&u("http://localhost:8080/")));
+        assert!(is_loopback_url(&u("http://sub.localhost/")));
+        assert!(is_loopback_url(&u("http://127.0.0.1:7777/")));
+        assert!(is_loopback_url(&u("http://[::1]:7777/")));
+        assert!(!is_loopback_url(&u("https://example.com/")));
+        assert!(!is_loopback_url(&u("http://10.0.0.1/")));
 
         assert!(!proxy_applies_with(&u("https://a.example/"), env(&[])));
         assert!(proxy_applies_with(&u("https://a.example/"), env(&[("HTTPS_PROXY", "http://p:3128")])));

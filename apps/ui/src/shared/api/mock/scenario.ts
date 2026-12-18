@@ -119,6 +119,15 @@ export function transportForScenario(demo: Transport, name: MockScenario | null)
           };
         }
       }
+      if (prop === "subscribeWorkspaceEvents") {
+        return (onEvent: Parameters<NonNullable<Transport["subscribeWorkspaceEvents"]>>[0], onStatus?: Parameters<NonNullable<Transport["subscribeWorkspaceEvents"]>>[1]) => {
+          if (paired && name === "unpaired") {
+            return target.subscribeWorkspaceEvents?.(onEvent, onStatus) ?? (() => {});
+          }
+          onStatus?.(false);
+          return () => {};
+        };
+      }
       const value = Reflect.get(target, prop, target) as unknown;
       if (typeof value !== "function" || prop === "subscribeRun") return typeof value === "function" ? value.bind(target) : value;
       return (...args: unknown[]) => (paired && name === "unpaired") ? (value as (...a: unknown[]) => unknown).apply(target, args) : Promise.reject(refusal());

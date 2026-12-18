@@ -1,22 +1,63 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { DISABLED_RULES, formatViolations, isBlocking } from "./axe";
+import { evaluateAgainstBaseline, loadBaseline, shouldUpdateBaseline, updateBaselineEntry, type BaselineKey } from "./baseline";
 
-/** Waits for a settled page, runs axe-core and fails on violations of impact `critical` or `serious`. */
-export async function expectNoBlockingViolations(page: Page, info: TestInfo): Promise<void> {
+export interface ScanOptions {
+  route?: string;
+  theme?: string;
+}
+
+async function resolveBaselineKey(page: Page, opts?: ScanOptions): Promise<BaselineKey> {
+  const meta = await page.evaluate(() => {
+    const hash = window.location.hash.replace(/^#/, "").split("?")[0] || "/";
+    const dataTheme = document.documentElement.getAttribute("data-theme") ?? "light";
+    const isOled = dataTheme === "dark" && window.matchMedia("(pointer: coarse) and (hover: none)").matches;
+    const isSimple = Boolean(document.querySelector('.shell.is-simple, .shell[data-ui-mode="simple"]'));
+    const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
+    const dialogLabel = dialog?.getAttribute("aria-label") || dialog?.querySelector("h1, h2, h3")?.textContent?.trim() || "";
+    const qualifiers: string[] = [];
+    if (isSimple) qualifiers.push("simple");
+    if (dialog) qualifiers.push(`dialog:${dialogLabel || "open"}`);
+    return {
+      route: qualifiers.length > 0 ? `${hash} [${qualifiers.join(", ")}]` : hash,
+      theme: isOled ? "dark-oled" : dataTheme,
+    };
+  });
+  const vp = page.viewportSize() ?? { width: 1280, height: 720 };
+  return {
+    route: opts?.route ?? meta.route,
+    viewport: `${vp.width}x${vp.height}`,
+    theme: opts?.theme ?? meta.theme,
+  };
+}
+
+/**
+ * Waits for a settled page, runs axe-core (including WCAG 2.2 AA and all impacts), and enforces
+ * the ratcheting baseline in `e2e/a11y/baseline.json`.
+ */
+export async function expectNoBlockingViolations(page: Page, info: TestInfo, opts?: ScanOptions): Promise<void> {
   // Settled page: lazy view loaded, fonts in, no transition half way (it would skew the contrast).
   await expect(page.getByLabel(/^(Caricamento|Loading)$/)).toHaveCount(0);
   await page.addStyleTag({ content: "*,*::before,*::after{transition:none!important;animation:none!important}" });
   await page.evaluate(() => document.fonts.ready);
 
   const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"])
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
     .disableRules(DISABLED_RULES.map((r) => r.id))
     .analyze();
   const others = result.violations.filter((v) => !isBlocking(v));
-  if (others.length > 0) await info.attach("axe-minor-and-moderate.txt", { body: formatViolations(others), contentType: "text/plain" });
+  if (others.length > 0) await info.attach("axe-other.txt", { body: formatViolations(others), contentType: "text/plain" });
   const blocking = result.violations.filter(isBlocking);
-  expect(blocking, formatViolations(blocking)).toEqual([]);
+
+  const key = await resolveBaselineKey(page, opts);
+  if (shouldUpdateBaseline()) {
+    updateBaselineEntry(key, blocking);
+    return;
+  }
+
+  const evaluation = evaluateAgainstBaseline(loadBaseline(), key, blocking);
+  expect(evaluation.ok, evaluation.message).toBe(true);
 }
 
 /**

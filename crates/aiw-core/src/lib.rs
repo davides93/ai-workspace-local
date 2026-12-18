@@ -5,7 +5,9 @@
 //! * [`schema`] — settings schemas used to generate configuration forms (ADR 0003).
 //! * [`config`] — layered configuration: defaults → global → device → workspace.
 //! * [`paths`] — data directories per platform.
+//! * [`net`] — loopback host classification and origin matching helpers.
 //! * [`confined`] — files the engine reads for itself (`AGENTS.md`, `SKILL.md` of a workspace): never one a link leads out of the workspace.
+//! * [`redaction`] — canonical compiled credential and URL scrubbing regexes (behind the `redaction` feature).
 //! * [`sealed`] — secrets at rest: the shape of a sealed value and the hook that seals and opens it.
 #![recursion_limit = "256"]
 
@@ -17,13 +19,17 @@ pub mod error;
 pub mod events;
 pub mod folders;
 pub mod ids;
+pub mod locale;
 pub mod net;
 pub mod paths;
+#[cfg(feature = "redaction")]
+pub mod redaction;
 pub mod schema;
 pub mod sealed;
 pub mod tlspin;
 
 pub use error::{Error, Result};
+pub use locale::Locale;
 
 /// Log directives that apply whatever `RUST_LOG` says (add them to the filter after reading it). The WebSocket library logs
 /// the frames it sends at `trace`, and the frames to the controlled browser carry what the person types in the live view

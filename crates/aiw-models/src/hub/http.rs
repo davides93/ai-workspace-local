@@ -1,7 +1,10 @@
 //! HTTP plumbing shared by the providers: one client, status → error mapping, origin checks.
 
+use aiw_core::net::{system_resolve, vet_url_with, VetError, VetPolicy, VettedUrl};
 use aiw_core::{Error, Result};
 use reqwest::{Response, StatusCode, Url};
+use std::future::Future;
+use std::net::IpAddr;
 use std::time::Duration;
 
 pub(crate) const USER_AGENT: &str = concat!("ai-workspace-local/", env!("CARGO_PKG_VERSION"));
@@ -87,16 +90,42 @@ pub(crate) fn status_error(provider: &str, what: &str, s: StatusCode) -> Error {
     }
 }
 
-fn origin(u: &Url) -> Option<(String, String, u16)> {
-    Some((u.scheme().to_string(), u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?))
-}
-
 /// Same scheme, host and port: the only case in which credentials may follow a request.
 pub fn same_origin(a: &str, b: &str) -> bool {
     match (Url::parse(a), Url::parse(b)) {
-        (Ok(a), Ok(b)) => origin(&a).is_some() && origin(&a) == origin(&b),
+        (Ok(a), Ok(b)) => aiw_core::net::same_origin_parts(
+            (a.scheme(), a.host_str(), a.port_or_known_default()),
+            (b.scheme(), b.host_str(), b.port_or_known_default()),
+        ),
         _ => false,
     }
+}
+
+/// A model URL that passed SSRF vetting, together with the resolved socket addresses to pin the
+/// connection to (empty for IP literals).
+pub(crate) type VettedModelUrl = VettedUrl;
+
+fn map_vet_error(err: VetError) -> Error {
+    match err {
+        VetError::InvalidScheme | VetError::MissingHost => Error::Invalid("serve un URL http o https".into()),
+        VetError::DomainNotAllowed { host } => Error::Denied(format!("{host} non è tra i domini consentiti")),
+        VetError::BlockedAddress { host } => Error::Denied(format!("{host} è un indirizzo locale o privato non consentito")),
+        VetError::UnverifiableBehindProxy { host } => Error::Denied(format!("{host} non è verificabile dietro un proxy HTTP(S)")),
+        VetError::DnsEmpty { host } => Error::Upstream(format!("impossibile risolvere {host}")),
+        VetError::DnsFailed { host, source } => Error::Upstream(format!("impossibile risolvere {host}: {source}")),
+    }
+}
+
+pub(crate) async fn vet_model_url(url: Url, allow_loopback: bool) -> Result<VettedModelUrl> {
+    vet_model_url_with(url, allow_loopback, system_resolve).await
+}
+
+pub(crate) async fn vet_model_url_with<R, F>(url: Url, allow_loopback: bool, resolve: R) -> Result<VettedModelUrl>
+where
+    R: Fn(String, u16) -> F,
+    F: Future<Output = std::io::Result<Vec<IpAddr>>>,
+{
+    vet_url_with(url, VetPolicy { allow_loopback, ..Default::default() }, resolve).await.map_err(map_vet_error)
 }
 
 /// `Link: <url>; rel="next"` → the next URL, if any.

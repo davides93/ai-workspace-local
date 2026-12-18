@@ -1,7 +1,7 @@
 //! `aiw_inspect`: the Assistant reads the state of the app before it changes anything: models,
 //! downloads, engines, agents, connectors, settings, memories, which secrets are set, recent activity.
 //!
-//! The answer is a short JSON text (at most [`MAX_ITEMS`] entries per list, [`MAX_CHARS`] characters
+//! The answer is a short JSON text (at most [`MAX_ITEMS`] entries per list, [`super::MAX_OUTPUT`] bytes
 //! in all) and it never holds a secret value, by construction and by a last check:
 //!
 //! * the fields that can carry one are not copied at all: the values of the environment and the
@@ -13,9 +13,9 @@
 //! * the finished answer is cleaned of the exact values of every secret the app stores.
 
 use super::admin::status_text;
-use super::{args_safe, clip, require_origin, text, url_safe};
+use super::{args_safe, clip, finish_json, require_origin, text, url_safe};
 use crate::{Engine, Inner};
-use aiw_core::api::{AgentProfile, McpServerInfo, RuntimeInfo, SECRET_MASK};
+use aiw_core::api::{AgentProfile, McpServerInfo, RuntimeInfo};
 use aiw_core::{Error, Result};
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput};
 use serde_json::{json, Map, Value};
@@ -27,10 +27,7 @@ pub(crate) const TOPICS: [&str; 11] =
 
 /// Most entries of a list (the answer says how many there are and how to narrow it down).
 const MAX_ITEMS: usize = 30;
-/// Longest answer, in characters: the limit the agent loop puts on a tool result.
-const MAX_CHARS: usize = 24_000;
-/// A stored value shorter than this is not hunted for in the answer: it would also match ordinary words.
-const MIN_SECRET_LEN: usize = 6;
+const CUT_SUFFIX: &str = "… [risposta troncata: restringi con `query` o `id`]";
 
 pub(crate) fn tools(e: &Engine) -> Vec<Arc<dyn Tool>> {
     vec![Arc::new(Inspect(Arc::downgrade(&e.0)))]
@@ -115,40 +112,7 @@ pub(crate) async fn render(e: &Engine, args: &Value) -> Result<String> {
         "tasks" => tasks(e, &a)?,
         _ => activity(e, &a),
     };
-    Ok(finish(e, value))
-}
-
-// ------------------------------------------------------------------ the last check
-
-/// Serialises the answer after removing the exact value of every secret the app stores, and keeps it
-/// within the size the agent loop accepts.
-fn finish(e: &Engine, mut value: Value) -> String {
-    let mut secrets: Vec<String> = e.known_secrets().into_iter().filter(|s| s.chars().count() >= MIN_SECRET_LEN).collect();
-    // The longest first, so that a value that contains another is replaced whole.
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    secrets.dedup();
-    scrub(&mut value, &secrets);
-    let text = value.to_string();
-    if text.chars().count() <= MAX_CHARS {
-        return text;
-    }
-    let cut: String = text.chars().take(MAX_CHARS - 80).collect();
-    format!("{cut}… [risposta troncata: restringi con `query` o `id`]")
-}
-
-fn scrub(v: &mut Value, secrets: &[String]) {
-    match v {
-        Value::String(s) => {
-            for secret in secrets {
-                if s.contains(secret.as_str()) {
-                    *s = s.replace(secret.as_str(), SECRET_MASK);
-                }
-            }
-        }
-        Value::Array(a) => a.iter_mut().for_each(|x| scrub(x, secrets)),
-        Value::Object(m) => m.values_mut().for_each(|x| scrub(x, secrets)),
-        _ => {}
-    }
+    Ok(finish_json(e, value, CUT_SUFFIX))
 }
 
 // ------------------------------------------------------------------ helpers
@@ -533,7 +497,7 @@ fn tasks(e: &Engine, a: &Args) -> Result<Value> {
         .filter(|p| hit(&a.query, &[&p.title, &p.instruction]))
         .map(|p| json!({"id": p.id, "title": text(&p.title, 80), "instruction": text(&p.instruction, 300)}))
         .collect();
-    let briefing = e.proposals(Some("open"), Some("briefing"))?.first().is_some();
+    let briefing = !e.proposals(Some("open"), Some("briefing"))?.is_empty();
     let status = e.proactive_status();
     Ok(json!({
         "tasks": listing(items),
@@ -596,10 +560,10 @@ fn activity(e: &Engine, a: &Args) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::management::test_ctx;
+    use crate::management::{scrub_value, test_ctx, MAX_OUTPUT};
     use crate::tests::engine;
     use crate::RunOrigin;
-    use aiw_core::api::{McpServerConfig, MemoryCreate};
+    use aiw_core::api::{McpServerConfig, MemoryCreate, SECRET_MASK};
 
     const PROVIDER_TOKEN: &str = "FAKE_PROVIDER_TOKEN_hf_9f8e7d6c5b4a";
     const HEADER_SECRET: &str = "FAKE_MCP_HEADER_SECRET_1a2b3c";
@@ -935,11 +899,11 @@ mod tests {
         assert!(one["memories"].get("note").is_none());
         // Whatever the topic, the answer stays within what the agent loop accepts.
         for t in TOPICS {
-            assert!(ask(&e, json!({"topic": t})).await.chars().count() <= MAX_CHARS, "{t}");
+            assert!(ask(&e, json!({"topic": t})).await.len() <= MAX_OUTPUT, "{t}");
         }
-        let long = "x".repeat(MAX_CHARS * 2);
-        let cut = finish(&e, json!({"testo": long}));
-        assert!(cut.chars().count() <= MAX_CHARS && cut.contains("troncata"), "{}", cut.len());
+        let long = "x".repeat(MAX_OUTPUT * 2);
+        let cut = finish_json(&e, json!({"testo": long}), CUT_SUFFIX);
+        assert!(cut.len() <= MAX_OUTPUT && cut.contains("troncata"), "{}", cut.len());
     }
 
     #[tokio::test]
@@ -1012,7 +976,7 @@ mod tests {
         assert!(cut["note"].as_str().unwrap().contains("query"));
         assert!(listing(vec![json!(1)]).get("note").is_none());
         let mut v = json!({"a": ["il segreto è S3CRET-LUNGO ok"], "b": {"c": "S3CRET-LUNGO"}, "n": 3});
-        scrub(&mut v, &["S3CRET-LUNGO".to_string()]);
+        scrub_value(&mut v, &["S3CRET-LUNGO".to_string()]);
         assert_eq!(v, json!({"a": ["il segreto è •••••• ok"], "b": {"c": "••••••"}, "n": 3}));
     }
 }
