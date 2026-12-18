@@ -16,6 +16,7 @@
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
 //! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
 //! 11. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
+//! 12. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -206,7 +207,20 @@ CREATE INDEX kb_documents_collection_sha256 ON kb_documents(collection_id, sha25
 CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, source);
 ";
 
-const STAGES: [&str; 11] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11];
+const STAGE_12: &str = "
+DROP TRIGGER IF EXISTS kb_chunks_ai;
+DROP TRIGGER IF EXISTS kb_chunks_ad;
+DROP TABLE IF EXISTS kb_chunks_fts;
+CREATE VIRTUAL TABLE kb_chunks_fts USING fts5(text, content='kb_chunks', content_rowid='rid', tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+CREATE TRIGGER kb_chunks_ai AFTER INSERT ON kb_chunks BEGIN
+  INSERT INTO kb_chunks_fts(rowid, text) VALUES (new.rid, new.text);
+END;
+CREATE TRIGGER kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN
+  INSERT INTO kb_chunks_fts(kb_chunks_fts, rowid, text) VALUES ('delete', old.rid, old.text);
+END;
+";
+
+const STAGES: [&str; 12] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -368,8 +382,17 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             }
             if stage >= 5 {
                 assert_eq!(s.kb_fts("\"canone\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["chk_1"], "{ctx}");
+                assert_eq!(
+                    s.kb_fts("\"can\"*", &KbFilter::default(), 5).unwrap().unwrap(),
+                    ["chk_1"],
+                    "{ctx}: prefix query after v12 rebuild"
+                );
                 assert_eq!(s.kb_document("doc_2").unwrap().unwrap().status, "failed", "{ctx}: a document left indexing is failed at start");
             }
+            assert!(
+                s.kb_fts_ddl().as_deref().is_some_and(|sql| sql.contains("prefix='2 3'")),
+                "{ctx}: kb_chunks_fts must include prefix='2 3'"
+            );
             if stage >= 6 {
                 assert_eq!(s.token_list().unwrap()[0].name, "Telefono", "{ctx}");
             }
