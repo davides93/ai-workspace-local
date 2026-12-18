@@ -14,7 +14,7 @@ export function DevicePanel() {
       actions={
         d && (
           <Pill tone="ok">
-            <Led tone="ok" small /> {d.tier.toUpperCase()}
+            <Led tone="ok" small decorative /> {d.tier.toUpperCase()}
           </Pill>
         )
       }

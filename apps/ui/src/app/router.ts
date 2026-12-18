@@ -3,7 +3,6 @@ import {
   createContext,
   createElement,
   type ReactNode,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -174,10 +173,6 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
   } else {
     location.hash = hash;
   }
-}
-
-export function useNavigate(): typeof navigate {
-  return useCallback((to: string, opts?: { replace?: boolean }) => navigate(to, opts), []);
 }
 
 /** Updates the query string of the current path keeping the rest (filters, search). Empty values are removed. */

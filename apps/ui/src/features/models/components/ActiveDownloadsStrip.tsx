@@ -24,7 +24,7 @@ export function ActiveDownloadsStrip({ jobs }: { jobs: DownloadProgress[] }) {
           const eta = etaSeconds(d);
           return (
             <li key={d.id}>
-              <Led tone={d.status === "queued" ? "off" : "run"} small />
+              <Led tone={d.status === "queued" ? "off" : "run"} small decorative />
               <span className="mono ellipsis" title={jobName(d)}>
                 {jobName(d)}
                 {d.variant ? ` · ${d.variant}` : ""}

@@ -410,6 +410,14 @@ export const chatIt = {
   "chat.routing_pill_auto": "Cloud: Auto",
   "chat.cloud_escalated_with_model": "Escalation su {provider} ({model})",
   "chat.cloud_escalated": "Escalation su {provider}",
+  "chat.allega_conoscenza": "Allega documenti",
+  "chat.allega_conoscenza_hint": "Scegli una raccolta di documenti (o digita #)",
+  "chat.raccolte_selezionate": "Raccolte selezionate",
+  "chat.rimuovi_raccolta": "Rimuovi la raccolta {name}",
+  "chat.scegli_raccolta": "Scegli una raccolta",
+  "chat.nessuna_raccolta_trovata": "Nessuna raccolta salvata.",
+  "chat.gestisci_documenti": "Gestisci documenti",
+  "chat.contesto_raccolte_prefisso": "[Documenti: {names}]",
   "chat.segreto_avviso_cloud_masked":
     "Sembra una chiave o un token. Il mascheramento locale lo oscurerà prima dell'invio al cloud, oppure usa il campo protetto.",
   "chat.badge_cloud_masked": "Cloud · Mascherato",
@@ -424,7 +432,7 @@ export const chatIt = {
   "chat.privacy_before_sending": "{summary} prima dell'invio",
   "chat.privacy_image_consent_title": "Privacy cloud · Immagine in attesa",
   "chat.privacy_image_consent_body":
-    "{n, plural, one {# immagine allegata è stata fermata dalla politica per le immagini cloud prima di inviarla a {target}.} other {# immagini allegate sono state fermate dalla politica per le immagini cloud prima di inviarle a {target}.}}",
+    "{n, plural, one {# immagine allegata è stata fermata dalla politica per le immagini cloud prima di inviarla a {target}.} other {# immagini allegate sono state fermate dalla politica per le immagini cloud prima di inviarla a {target}.}}",
   "chat.privacy_allow_image_once": "Consenti immagine una volta",
   "chat.privacy_keep_stripped": "Mantieni rimossa",
   "chat.privacy_image_allowed": "Immagine consentita una volta",

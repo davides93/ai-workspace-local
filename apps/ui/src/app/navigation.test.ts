@@ -6,8 +6,8 @@ import { GROUPS, ROUTES, routeById } from "./routes";
 const ids = (rs: { id: string }[]) => rs.map((r) => r.id);
 
 describe("visibleRoutes", () => {
-  it("shows only the chat in simple mode", () => {
-    expect(ids(visibleRoutes(ROUTES, "simple"))).toEqual(["chat"]);
+  it("shows the five simple sections in simple mode", () => {
+    expect(ids(visibleRoutes(ROUTES, "simple"))).toEqual(["home", "chat", "agents", "models", "settings"]);
   });
   it("shows the whole table in developer mode", () => {
     expect(visibleRoutes(ROUTES, "developer")).toEqual(ROUTES);
@@ -19,8 +19,8 @@ describe("visibleRoutes", () => {
     expect(resolveRoute(ROUTES, "#/security/policy")?.route.id).toBe("security");
     expect(resolveRoute(ROUTES, "#/settings")?.route.id).toBe("settings");
   });
-  it("marks nothing but the chat as simple", () => {
-    expect(ROUTES.filter((r) => r.simple).map((r) => r.id)).toEqual(["chat"]);
+  it("marks exactly the five promised sections as simple", () => {
+    expect(ROUTES.filter((r) => r.simple).map((r) => r.id)).toEqual(["home", "chat", "agents", "models", "settings"]);
   });
 });
 
@@ -28,6 +28,7 @@ describe("labels", () => {
   it("uses the plainer names in simple mode only", () => {
     expect(routeLabel(routeById("chat"), "simple")).toBe("Chat");
     expect(routeLabel(routeById("chat"), "developer")).toBe("Workspace");
+    expect(routeLabel(routeById("agents"), "simple")).toBe("Assistenti");
     expect(routeLabel(routeById("agents"), "developer")).toBe("Agenti");
     expect(routeLabel(routeById("models"), "developer")).toBe("Modelli");
   });
@@ -39,15 +40,15 @@ describe("labels", () => {
 });
 
 describe("hasNavigation", () => {
-  it("is false in simple mode (one destination) and true in developer mode", () => {
-    expect(hasNavigation(ROUTES, "simple")).toBe(false);
+  it("is true in both simple mode (5 destinations) and developer mode", () => {
+    expect(hasNavigation(ROUTES, "simple")).toBe(true);
     expect(hasNavigation(ROUTES, "developer")).toBe(true);
   });
 });
 
 describe("visibleTabRoutes", () => {
-  it("has no tab bar entries in simple mode: there is a single destination", () => {
-    expect(visibleTabRoutes(ROUTES, "simple")).toEqual([]);
+  it("keeps the simple tab bar entries in tab order", () => {
+    expect(ids(visibleTabRoutes(ROUTES, "simple"))).toEqual(["home", "chat", "models"]);
   });
   it("keeps the four tabs in developer mode, without Insegna (it is in Altro)", () => {
     expect(ids(visibleTabRoutes(ROUTES, "developer"))).toEqual(["home", "chat", "models", "runtimes"]);
@@ -55,10 +56,10 @@ describe("visibleTabRoutes", () => {
 });
 
 describe("navGroups", () => {
-  it("has only the group of the chat in simple mode, and the shell draws none of them (hasNavigation)", () => {
+  it("keeps the non-empty groups for the five simple sections", () => {
     const simple = navGroups(GROUPS, ROUTES, "simple");
-    expect(simple.map((g) => g.group.id)).toEqual(["work"]);
-    expect(simple[0].routes.map((r) => r.id)).toEqual(["chat"]);
+    expect(simple.map((g) => g.group.id)).toEqual(["overview", "work", "inference", "control"]);
+    expect(simple.flatMap((g) => g.routes.map((r) => r.id))).toEqual(["home", "chat", "agents", "models", "settings"]);
   });
   it("keeps every group in developer mode, with every route", () => {
     const all = navGroups(GROUPS, ROUTES, "developer");

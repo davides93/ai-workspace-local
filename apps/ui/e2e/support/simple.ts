@@ -11,27 +11,32 @@ export const appLinks = (page: Page): Promise<string[]> =>
       .filter((h) => h.startsWith("#/")),
   );
 
-/** Links that lead somewhere other than the chat: in the simple interface there must be none, in any state. */
-export const linksOutsideChat = (hrefs: string[]): string[] => hrefs.filter((h) => !/^#\/chat(\/|\?|$)/.test(h));
+/** Links that lead outside the 5 allowed simple sections: in the simple interface there must be none, in any state. */
+export const linksOutsideChat = (hrefs: string[]): string[] =>
+  hrefs.filter((h) => !/^#\/($|chat(\/|\?|$)|agents(\/|\?|$)|models(\/|\?|$)|settings(\/|\?|$))/.test(h));
 
 export const messageBox = (page: Page) => page.getByRole("textbox", { name: "Messaggio" });
 export const conversation = (page: Page) => page.getByRole("log", { name: "Conversazione" });
 
 /**
- * Starts a download from the catalog of the developer interface (the simple one has no such page and the demo's scripted
- * download does not transfer anything) and goes back to the simple interface through the palette, as a person would:
- * the download goes on in the chat. Ends in the chat with the transfer running.
+ * Starts a download from the catalog of the developer interface and goes back to the simple interface through the palette,
+ * then opens the chat with the transfer running.
  */
 export async function startDownloadThenGoSimple(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Scarica 256 MB" }).click();
   await goSimpleWithPalette(page);
 }
 
-/** The palette's way back to the simple interface (works from any section of the developer one). */
+/** The palette's way back to the simple interface, ending in the chat. */
 export async function goSimpleWithPalette(page: Page): Promise<void> {
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Cerca e comandi" });
   await palette.getByRole("combobox", { name: "Cerca una sezione o un comando" }).fill("semplice");
   await page.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(page.locator("nav.rail button.nav-group-toggle")).toHaveCount(0);
+  await expect(page.locator("nav.rail a.nav-item")).toHaveCount(5);
+  const nav = page.getByRole("navigation", { name: "Sezioni" });
+  await nav.getByRole("link", { name: "Chat" }).click();
   await expect(page).toHaveURL(/#\/chat/);
 }

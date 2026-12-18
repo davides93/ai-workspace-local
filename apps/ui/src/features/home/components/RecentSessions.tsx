@@ -7,6 +7,7 @@ import { relTime } from "../../../shared/lib/format";
 import { Button, EmptyState, Led, type LedTone, Panel, QueryState } from "../../../shared/ui";
 import { useAgents } from "../../agents/api";
 import { useCreateSession, useSessions } from "../../chat/api";
+import { RUN_STATUS_LABEL } from "../../chat/model/labels";
 import { useConfig } from "../../settings/api";
 
 const ledTone = (s: Session): LedTone =>
@@ -19,6 +20,8 @@ const ledTone = (s: Session): LedTone =>
         : s.last_status
           ? "ok"
           : "off";
+const sessionStatusLabel = (s: Session): string =>
+  s.last_status ? (RUN_STATUS_LABEL[s.last_status] ?? s.last_status) : t("chat.nessun_run");
 
 /** The five most recently updated sessions. */
 export function RecentSessions({ simple = false }: { simple?: boolean }) {
@@ -72,7 +75,7 @@ export function RecentSessions({ simple = false }: { simple?: boolean }) {
           <div className="list list-flush">
             {recent.map((s) => (
               <Link key={s.id} to={`/chat/${encodeURIComponent(s.id)}`} className="list-item clickable">
-                <Led tone={ledTone(s)} small />
+                <Led tone={ledTone(s)} small label={sessionStatusLabel(s)} />
                 <div className="grow">
                   <b className="ellipsis block">{s.title}</b>
                 </div>

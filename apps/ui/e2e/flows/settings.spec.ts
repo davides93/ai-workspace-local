@@ -16,39 +16,37 @@ test.describe("settings", () => {
     await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Home" })).toBeVisible();
   });
 
-  test("interface mode: from the chat, the menu switches to the developer view and back; the settings address redirects in simple mode", async ({
+  test("interface mode: simple shows 5 sections and redirects developer-only routes; switching to developer and back works", async ({
     page,
   }) => {
-    // Simple mode: the chat is the only section, the desktop rail is hidden, and the other addresses lead to it.
+    // Simple mode: 5 sections in the rail; Developer-only routes redirect to /.
     await openApp(page, "/chat");
     const nav = page.getByRole("navigation", { name: "Sezioni" });
-    await expect(nav).toHaveCount(0);
+    await expect(nav.locator("a.nav-item")).toHaveCount(5);
     await page.evaluate(() => {
-      location.hash = "/settings";
+      location.hash = "/evals";
     });
-    await expect(page).toHaveURL(/#\/chat(\/ses_\w+)?$/);
-    await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeHidden();
+    await expect(page).toHaveURL(/#\/$/);
 
-    // The menu in the unified sidebar holds the Developer mode switch under Advanced.
-    await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro" }).click();
-    const menu = page.getByRole("dialog", { name: "Altro" });
-    await menu.getByText("Avanzate").click();
-    await menu.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).click();
-    await expect(menu).toBeHidden();
-
-    // Developer mode: every section is there and the settings page opens.
-    await expect(nav.getByRole("link", { name: "Runtime" })).toBeVisible();
-    await expect(nav.getByRole("link", { name: "Sicurezza" })).toBeVisible();
-    await expect(nav.getByRole("link", { name: "Attività" })).toBeVisible();
+    // Settings is directly reachable in Simple mode.
     await nav.getByRole("link", { name: "Impostazioni" }).click();
     await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeVisible();
 
-    // Back to simple from the hidden view: it goes to the chat.
+    // Switch to Developer mode from Settings.
     const settingsMode = page.getByRole("group", { name: "Modalità dell'interfaccia" });
+    await settingsMode.getByRole("button", { name: "Sviluppatore" }).click();
+
+    // Developer mode: Control is expanded, Inference can be expanded to reveal Runtime.
+    await expect(nav.getByRole("link", { name: "Sicurezza" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Attività" })).toBeVisible();
+    await nav.getByRole("button", { name: /^Inferenza/ }).click();
+    await expect(nav.getByRole("link", { name: "Runtime" })).toBeVisible();
+
+    // Back to simple from Settings: stays on Settings with the 5-item rail.
     await settingsMode.getByRole("button", { name: "Semplice" }).click();
-    await expect(page).toHaveURL(/#\/chat(\/ses_\w+)?$/);
-    await expect(nav).toHaveCount(0);
-    await expect(page.getByRole("textbox", { name: "Messaggio" })).toBeVisible();
+    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(nav.locator("a.nav-item")).toHaveCount(5);
+    await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeVisible();
   });
 
   test("backup: create it and download the archive", async ({ page }) => {

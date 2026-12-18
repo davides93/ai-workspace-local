@@ -11,7 +11,7 @@ import { useHotkey } from "../shared/lib/useHotkey";
 import { useConnection } from "../shared/query/system";
 import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
 import { EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
-import { routeLabel } from "./navigation";
+import { hasNavigation, routeLabel } from "./navigation";
 import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
 import { useCommands } from "./palette/useCommands";
@@ -89,13 +89,13 @@ export function App() {
   }, [resolved, mode, locale]);
 
   const View = resolved?.route.View;
-  const simple = mode === "simple";
+  const showNav = hasNavigation(ROUTES, mode);
   return (
-    <div className={simple ? "shell is-simple" : "shell"}>
+    <div className={showNav ? "shell" : "shell is-simple"} data-ui-mode={mode}>
       <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>
         {t("shell.vai_al_contenuto")}
       </button>
-      {!simple && (
+      {showNav && (
         <Rail
           current={current}
           onOpenPalette={() => setPaletteOpen(true)}

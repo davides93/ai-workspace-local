@@ -66,15 +66,34 @@ function ProactiveOptIn() {
 export function SimpleEmpty({
   noSession,
   onPick,
+  hasDocuments,
+  onOpenDocuments,
+  onPickDocuments,
   fallback,
 }: {
   noSession: boolean;
   onPick: (text: string) => void;
+  hasDocuments?: boolean;
+  onOpenDocuments?: () => void;
+  onPickDocuments?: (text: string) => void;
   fallback?: ReactNode;
 }) {
   const first = useSimpleFirstRun();
   if (!first.state) {
-    if (first.failed) return <>{fallback ?? <ChatEmpty simple onPick={onPick} />}</>;
+    if (first.failed)
+      return (
+        <>
+          {fallback ?? (
+            <ChatEmpty
+              simple
+              onPick={onPick}
+              hasDocuments={hasDocuments}
+              onOpenDocuments={onOpenDocuments}
+              onPickDocuments={onPickDocuments}
+            />
+          )}
+        </>
+      );
     return (
       <div className="ws-firstrun" role="status" aria-label={t("chat.carico_la_conversazione")}>
         <SkeletonLines lines={3} />
@@ -97,7 +116,13 @@ export function SimpleEmpty({
   }
   return (
     <>
-      <ChatEmpty simple onPick={onPick} />
+      <ChatEmpty
+        simple
+        onPick={onPick}
+        hasDocuments={hasDocuments}
+        onOpenDocuments={onOpenDocuments}
+        onPickDocuments={onPickDocuments}
+      />
       <ProactiveOptIn />
     </>
   );

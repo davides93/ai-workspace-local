@@ -89,7 +89,7 @@ export function HardwarePanel({ system }: { system: SystemInfo }) {
           </span>
         </div>
         <Pill tone="ok">
-          <Led tone="ok" small /> {t("devices.questo_device")}
+          <Led tone="ok" small decorative /> {t("devices.questo_device")}
         </Pill>
       </div>
       <div className="panel-body stack stack-lg">

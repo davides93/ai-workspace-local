@@ -25,7 +25,7 @@ export function RuntimeLogs({ runtimeId }: { runtimeId: string }) {
         <div className="row nowrap">
           {live && (
             <span className="faint text-xs row nowrap">
-              <Led tone="run" small /> {t("runtimes.ogni_s", { seconds: LOGS_POLL_MS / 1000 })}
+              <Led tone="run" small decorative /> {t("runtimes.ogni_s", { seconds: LOGS_POLL_MS / 1000 })}
             </span>
           )}
           <Toggle label={t("runtimes.aggiorna_i_log_da_solo")} checked={live} onChange={setLive} />

@@ -52,7 +52,7 @@ export function RunDrawer({
         />
         {active && (
           <p className="row text-sm" role="status">
-            <Led tone="run" small />
+            <Led tone="run" small decorative />
             {run.status === "waiting_approval"
               ? t("workflows.in_attesa_della_tua_conferma")
               : t("workflows.in_corso_la_pagina_si")}

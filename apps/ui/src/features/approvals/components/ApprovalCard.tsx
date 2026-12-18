@@ -8,6 +8,7 @@ import { chatPathForRun } from "../../../shared/lib/runIndex";
 import { Button, CodeBlock, Icon, Pill } from "../../../shared/ui";
 import { isManagementTool } from "../../ask/model";
 import { CLOUD_IMAGE_CONSENT_TOOL } from "../../chat/model/items";
+import { APPROVAL_SHORTCUT_ALLOW, APPROVAL_SHORTCUT_DENY } from "../model/shortcuts";
 import { CloudEscalationCard } from "./CloudEscalationCard";
 import "../approvals.css";
 
@@ -108,20 +109,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
               size={size}
               icon="check"
               disabled={pending}
-              aria-keyshortcuts={showShortcuts ? "A" : undefined}
+              aria-keyshortcuts={showShortcuts ? APPROVAL_SHORTCUT_ALLOW : undefined}
               onClick={() => onRespond("allow")}
             >
               {t("chat.privacy_allow_image_once")}
-              {showShortcuts && <kbd aria-hidden="true">A</kbd>}
+              {showShortcuts && <kbd aria-hidden="true">{t("approvals.a")}</kbd>}
             </Button>
             <Button
               size={size}
               disabled={pending}
-              aria-keyshortcuts={showShortcuts ? "N" : undefined}
+              aria-keyshortcuts={showShortcuts ? APPROVAL_SHORTCUT_DENY : undefined}
               onClick={() => onRespond("deny")}
             >
               {t("chat.privacy_keep_stripped")}
-              {showShortcuts && <kbd aria-hidden="true">N</kbd>}
+              {showShortcuts && <kbd aria-hidden="true">{t("approvals.n")}</kbd>}
             </Button>
           </div>
         )}
@@ -185,11 +186,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
             size={size}
             icon="check"
             disabled={pending}
-            aria-keyshortcuts={showShortcuts ? "Alt+Shift+A" : undefined}
+            aria-keyshortcuts={showShortcuts ? APPROVAL_SHORTCUT_ALLOW : undefined}
             onClick={() => onRespond("allow")}
           >
             {t("approvals.allow")}
-            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+A</kbd>}
+            {showShortcuts && <kbd aria-hidden="true">{t("approvals.a")}</kbd>}
           </Button>
           {allowRemember && !isManagementTool(request.tool) && (
             <Button
@@ -205,11 +206,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
             variant="danger"
             size={size}
             disabled={pending}
-            aria-keyshortcuts={showShortcuts ? "Alt+Shift+N" : undefined}
+            aria-keyshortcuts={showShortcuts ? APPROVAL_SHORTCUT_DENY : undefined}
             onClick={() => onRespond("deny")}
           >
             {t("approvals.deny")}
-            {showShortcuts && <kbd aria-hidden="true">Alt+Shift+N</kbd>}
+            {showShortcuts && <kbd aria-hidden="true">{t("approvals.n")}</kbd>}
           </Button>
         </div>
       )}

@@ -41,9 +41,8 @@ export interface AppRoute extends RoutePattern {
   /** Position in the phone tab bar (the fifth slot is always "Altro"). */
   tab?: number;
   /**
-   * Shown in simple mode (`ui.mode`); developer mode shows every route. Only the chat is: any other
-   * address goes to the chat in simple mode (`routeGate`), so a route without this marker is not
-   * reachable there, by URL either.
+   * Shown in simple mode (`ui.mode`); developer mode shows every route. Simple mode keeps five
+   * sections (Home, Chat, Assistants, Models, Settings); any other address redirects to `/` (`routeGate`).
    */
   simple?: boolean;
   /** Plainer name used in simple mode. */
@@ -72,6 +71,7 @@ export const ROUTES: AppRoute[] = [
     icon: "home",
     group: "overview",
     tab: 0,
+    simple: true,
     keywords: "nav.home_keywords",
     View: view(() => import("../features/home/HomeView"), "HomeView"),
   },
@@ -103,6 +103,7 @@ export const ROUTES: AppRoute[] = [
     simpleLabel: "nav.agents_simple",
     icon: "agent",
     group: "work",
+    simple: true,
     keywords: "nav.agents_keywords",
     View: view(() => import("../features/agents/AgentsView"), "AgentsView"),
   },
@@ -186,6 +187,7 @@ export const ROUTES: AppRoute[] = [
     icon: "cube",
     group: "inference",
     tab: 2,
+    simple: true,
     keywords: "nav.models_keywords",
     View: view(() => import("../features/models/ModelsView"), "ModelsView"),
   },
@@ -241,6 +243,7 @@ export const ROUTES: AppRoute[] = [
     label: "nav.settings",
     icon: "settings",
     group: "control",
+    simple: true,
     keywords: "nav.settings_keywords",
     View: view(() => import("../features/settings/SettingsView"), "SettingsView"),
   },

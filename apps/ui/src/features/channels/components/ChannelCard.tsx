@@ -78,7 +78,7 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
   return (
     <article className="panel chn" aria-label={t("channels.canale", { name: channel.name })}>
       <header className="chn-head">
-        <Led tone={stateTone(state)} />
+        <Led tone={stateTone(state)} decorative />
         <div className="chn-title">
           <h2>{channel.name}</h2>
           <span className="muted text-sm">

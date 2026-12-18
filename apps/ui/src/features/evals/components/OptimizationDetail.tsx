@@ -130,7 +130,7 @@ export function OptimizationDetail({
             [
               t("evals.stato"),
               <span key="s" className="row">
-                {isOptimizing(o) && <Led tone="run" small />}
+                {isOptimizing(o) && <Led tone="run" small decorative />}
                 {verdict(o)}
               </span>,
             ],
@@ -140,7 +140,7 @@ export function OptimizationDetail({
         />
         {isOptimizing(o) && (
           <p className="row text-sm" role="status">
-            <Led tone="run" small /> {t("evals.la_pagina_si_aggiorna_da")}
+            <Led tone="run" small decorative /> {t("evals.la_pagina_si_aggiorna_da")}
           </p>
         )}
         {o.error && (

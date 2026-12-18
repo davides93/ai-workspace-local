@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useApi } from "../../shared/api/context";
-import type { KbCollectionCreate, KbCollectionPatch, KbJob, KbSearchBody } from "../../shared/api/types";
+import type { KbCollectionCreate, KbJob, KbSearchBody } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { blobToBase64 } from "../../shared/lib/base64";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { runningJobs, splitBatches } from "./model/kb";
-export function useKbCollections() {
+export function useKbCollections(enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: qk.kb.collections(), queryFn: () => api.kbCollections() });
+  return useQuery({ queryKey: qk.kb.collections(), queryFn: () => api.kbCollections(), enabled });
 }
 
 export function useKbDocuments(collectionId: string | null) {
@@ -48,15 +48,6 @@ export function useCreateCollection() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (b: KbCollectionCreate) => api.createKbCollection(b),
-    onSuccess: () => void refresh(qc),
-  });
-}
-
-export function useUpdateCollection() {
-  const api = useApi();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (v: { id: string; patch: KbCollectionPatch }) => api.updateKbCollection(v.id, v.patch),
     onSuccess: () => void refresh(qc),
   });
 }

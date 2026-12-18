@@ -145,6 +145,7 @@ export const inboxIt = {
   "inbox.routines_paused_restart": "In pausa dopo il riavvio: riprendi quando vuoi",
   "inbox.routines_paused_generic": "In pausa: riprendi quando vuoi",
   "inbox.routines_resume": "Riprendi",
+  "inbox.routines_resume_anyway": "Riprendi comunque",
   "inbox.routines_cancel": "Annulla",
   "inbox.routines_resumed": "Routine ripresa.",
   "inbox.routines_cancelled": "Routine annullata.",
@@ -161,6 +162,10 @@ export const inboxIt = {
   "inbox.proactive_briefing_ready": "Riepilogo del mattino pronto",
   "inbox.proactive_proposals_waiting": "{n, plural, one {# proposta in attesa} other {# proposte in attesa}}",
   "inbox.proactive_confirmations_waiting": "{n, plural, one {# conferma in attesa} other {# conferme in attesa}}",
+  "inbox.proactive_routines_paused": "{n, plural, one {# routine in pausa} other {# routine in pausa}}",
+  "inbox.proactive_gate_quiet_hours": "Orario di silenzio attivo",
+  "inbox.proactive_gate_battery": "In pausa a batteria",
+  "inbox.proactive_gate_budget": "Budget giornaliero esaurito",
   "inbox.proactive_review": "Rivedi",
   "inbox.proactive_drawer_off_description":
     "Accendi l'assistente proattivo dal menu Altro e comincerà a guardarsi intorno.",

@@ -126,7 +126,7 @@ export const ItemView = memo(function ItemView({
         <div className="ws-msg ws-assistant">
           <details className="ws-reasoning" open={it.streaming || undefined}>
             <summary>
-              {it.streaming && <Led tone="run" small />}
+              {it.streaming && <Led tone="run" small decorative />}
               {reasoningLabel(it)}
             </summary>
             <div className="ws-reasoning-text">{it.text}</div>

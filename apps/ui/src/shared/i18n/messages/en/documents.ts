@@ -72,4 +72,8 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
   "documents.non_riuscito": "Failed",
   "documents.n_documents": "{n, plural, one {# document} other {# documents}}",
   "documents.esempio_cartella": "/home/name/Documents",
+  "documents.scarica_modello_embedding": "Download model",
+  "documents.scarica_modello_embedding_prompt": "Download an embedding model to search my documents by meaning",
+  "documents.la_ricerca_funziona_per_parole_semplice":
+    "Search works by keywords. To search by meaning too, ask the assistant to download an embedding model.",
 };

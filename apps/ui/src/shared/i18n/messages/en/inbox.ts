@@ -145,6 +145,7 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.routines_paused_restart": "Paused after restart: resume when ready",
   "inbox.routines_paused_generic": "Paused: resume when ready",
   "inbox.routines_resume": "Resume",
+  "inbox.routines_resume_anyway": "Resume anyway",
   "inbox.routines_cancel": "Cancel",
   "inbox.routines_resumed": "Routine resumed.",
   "inbox.routines_cancelled": "Routine cancelled.",
@@ -161,6 +162,10 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.proactive_briefing_ready": "Morning briefing ready",
   "inbox.proactive_proposals_waiting": "{n, plural, one {# proposal waiting} other {# proposals waiting}}",
   "inbox.proactive_confirmations_waiting": "{n, plural, one {# confirmation waiting} other {# confirmations waiting}}",
+  "inbox.proactive_routines_paused": "{n, plural, one {# routine paused} other {# routines paused}}",
+  "inbox.proactive_gate_quiet_hours": "Quiet hours active",
+  "inbox.proactive_gate_battery": "Paused on battery",
+  "inbox.proactive_gate_budget": "Daily budget reached",
   "inbox.proactive_review": "Review",
   "inbox.proactive_drawer_off_description":
     "Turn on the proactive assistant from the Menu and it will start looking around.",

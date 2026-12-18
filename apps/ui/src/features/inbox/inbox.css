@@ -415,6 +415,13 @@
   gap: var(--space-2);
   min-width: 0;
 }
+.asb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
 .asb-title {
   font-size: var(--fs-xs);
   font-weight: 650;
@@ -501,6 +508,11 @@
 }
 .sr-detail {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+.sr-refusal {
+  margin: 2px 0 0;
+  color: var(--crit);
   overflow-wrap: anywhere;
 }
 .sr-actions {

@@ -1,6 +1,15 @@
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_ATTACHMENTS_TOTAL_BYTES } from "../../lib/attachments";
 import { ApiError } from "../http";
-import type { AttachmentUpload, KbCollection, KbDocument, KbHit, KbJob, KbSearchBody, KbSearchResult } from "../types";
+import type {
+  AttachmentUpload,
+  KbCollection,
+  KbDocument,
+  KbHit,
+  KbJob,
+  KbSearchBody,
+  KbSearchResult,
+  KbStatus,
+} from "../types";
 import { tokenize } from "./memories";
 
 // Demo data and rules of the knowledge base, as the engine applies them (crates/aiw-engine/src/kb.rs).
@@ -100,11 +109,6 @@ const docs: Doc[] = [
 ];
 
 export const jobs: KbJob[] = [];
-let embeddingModel: string | undefined;
-/** The demo has no embedding model unless a test asks for one (the banner depends on it). */
-export function setEmbeddingModel(name: string | undefined) {
-  embeddingModel = name;
-}
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -368,8 +372,8 @@ export function cancelJob(jobId: string) {
   j.state = "cancelled";
 }
 
-export function status() {
-  return clone({ ...(embeddingModel ? { embedding_model: embeddingModel } : {}), jobs: jobs.slice(0, 10) });
+export function status(): KbStatus {
+  return clone({ jobs: jobs.slice(0, 10) });
 }
 
 export function search(body: KbSearchBody): KbSearchResult {

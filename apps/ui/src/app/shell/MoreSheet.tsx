@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { ContainerSetup } from "../../features/containers/ContainerSetup";
+import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
 import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
@@ -96,7 +97,7 @@ export function MoreSheet({
   return (
     <>
       <Sheet
-        title={sections ? t("shell.altre_sezioni") : t("shell.menu")}
+        title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")}
         onClose={onClose}
         footer={<KillSwitch variant="sheet" />}
       >
@@ -115,6 +116,20 @@ export function MoreSheet({
               <Icon name="bulb" size={16} />
               <span>{t("inbox.dal_tuo_assistente")}</span>
               <InboxBadge />
+            </button>
+          )}
+          {simple && (
+            <button
+              type="button"
+              className="rail-search"
+              aria-haspopup="dialog"
+              onClick={() => {
+                onClose();
+                openDocumentsDrawer();
+              }}
+            >
+              <Icon name="folder" size={16} />
+              <span>{t("documents.documenti")}</span>
             </button>
           )}
           {mode === "simple" && remote && (

@@ -59,13 +59,41 @@ async function activeNotObscuredByBar(page: Page, barSelector: string, position:
   );
 }
 
+async function dirtyCurrentEditor(page: Page) {
+  const input = page
+    .locator(
+      ".page .md-detail input[type='text'], .page .md-detail input:not([type]), .page input[type='text'], .page input:not([type])",
+    )
+    .first();
+  if (await input.count()) {
+    const val = await input.inputValue();
+    await input.fill(`${val}x`);
+    if (await page.locator(".savebar.dirty").count()) return;
+  }
+  const sel = page.locator(".page select").first();
+  if (await sel.count()) {
+    const opts = await sel.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    const current = await sel.inputValue();
+    const next = opts.find((v) => v !== current);
+    if (next) await sel.selectOption(next);
+  }
+}
+
+async function discardCurrentEditor(page: Page) {
+  const discard = page.locator(".savebar.dirty .savebar-actions .btn.ghost").first();
+  if (await discard.isVisible()) {
+    await discard.click();
+    await expect(page.locator(".savebar")).toBeHidden();
+  }
+}
+
 test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
-  test("editors with .savebar reserve bottom scroll-padding and keep focused controls above .savebar on desktop", async ({
+  test("editors hide idle .savebar when clean, reserve bottom scroll-padding when dirty, and keep focused controls above .savebar on desktop", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 700 });
 
-    // Verify all five editors reuse .page:has(.savebar) without per-editor overrides.
+    // Verify all five editors hide idle .savebar when clean and reuse .page:has(.savebar) when dirty.
     const editorRoutes = [
       { route: "/agents", name: "AgentEditor" },
       { route: "/workflows", name: "WorkflowEditor" },
@@ -76,16 +104,37 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
 
     for (const { route, name } of editorRoutes) {
       await openApp(page, route, { mode: "developer" });
-      await expect(page.locator(".savebar")).toBeVisible();
+      await expect(page.locator(".savebar"), `${name}: idle .savebar hidden when clean`).toBeHidden();
+      const cleanPad = await scrollPad(page, ".page");
+      expect(cleanPad.bottom, `${name}: scroll-padding-bottom is 0 when clean`).toBe(0);
+
+      await dirtyCurrentEditor(page);
+      await expect(page.locator(".savebar.dirty"), `${name}: .savebar.dirty visible after edit`).toBeVisible();
       const pad = await scrollPad(page, ".page");
-      const barHeight = await page.locator(".savebar").evaluate((el) => el.getBoundingClientRect().height);
+      const barHeight = await page.locator(".savebar.dirty").evaluate((el) => el.getBoundingClientRect().height);
       expect(pad.bottom, `${name}: scroll-padding-bottom >= .savebar height + focus ring`).toBeGreaterThanOrEqual(
         barHeight + FOCUS_RING_PX,
       );
+
+      // When scrolled partway, sticky .savebar sits flush with .page bottom so content cannot peek underneath.
+      const bottomGap = await page.evaluate(() => {
+        const p = document.querySelector(".page") as HTMLElement | null;
+        const sb = document.querySelector(".savebar.dirty") as HTMLElement | null;
+        if (!p || !sb || p.scrollHeight <= p.clientHeight + 60) return null;
+        p.scrollTop = 40;
+        return p.getBoundingClientRect().bottom - sb.getBoundingClientRect().bottom;
+      });
+      if (bottomGap !== null) {
+        expect(bottomGap, `${name}: sticky .savebar clears .page bottom edge`).toBeLessThanOrEqual(1);
+      }
+
+      await discardCurrentEditor(page);
     }
 
-    // Tab forward through AgentEditor controls and ensure none are obscured by .savebar.
+    // Tab forward through dirty AgentEditor controls and ensure none are obscured by .savebar.
     await openApp(page, "/agents", { mode: "developer" });
+    await dirtyCurrentEditor(page);
+    await expect(page.locator(".savebar.dirty")).toBeVisible();
     await page.locator(".page").evaluate((el) => {
       el.scrollTop = 0;
     });
@@ -221,8 +270,10 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
       });
     });
 
-    // 2. Editor with .savebar + .view-bar: clearance composes additively.
+    // 2. Editor with active .savebar + .view-bar: clearance composes additively.
     await openApp(page, "/agents", { mode: "developer" });
+    await dirtyCurrentEditor(page);
+    await expect(page.locator(".savebar.dirty")).toBeVisible();
     const saveOnly = (await scrollPad(page, ".page")).bottom;
     expect(saveOnly).toBeGreaterThan(0);
     await page.evaluate(() => {
@@ -239,6 +290,7 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
         el.remove();
       });
     });
+    await discardCurrentEditor(page);
 
     // 3. TeachView with .th-undo + .view-bar: clearance composes additively.
     await openApp(page, "/teach", { mode: "developer" });
@@ -263,6 +315,8 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
   test("rem scroll-padding tokens scale proportionally at 200% text zoom", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 800 });
     await openApp(page, "/agents", { mode: "developer" });
+    await dirtyCurrentEditor(page);
+    await expect(page.locator(".savebar.dirty")).toBeVisible();
     const basePad = (await scrollPad(page, ".page")).bottom;
 
     await page.evaluate(() => {
@@ -278,6 +332,7 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
     await page.evaluate(() => {
       document.documentElement.style.fontSize = "";
     });
+    await discardCurrentEditor(page);
     await openApp(page, "/settings", { mode: "developer" });
     const baseTop = (await scrollPad(page, ".page")).top;
     await page.evaluate(() => {

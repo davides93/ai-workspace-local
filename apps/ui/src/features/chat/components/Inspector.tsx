@@ -79,7 +79,7 @@ export function InspectorBody({
         aside={
           running ? (
             <Pill tone="run">
-              <Led tone="run" small />
+              <Led tone="run" small decorative />
               {t("chat.in_esecuzione")}
             </Pill>
           ) : (
@@ -149,7 +149,7 @@ export function InspectorBody({
                 {t.status === "completed" ? (
                   <Icon name="check" size={15} />
                 ) : (
-                  <Led tone={t.status === "in_progress" ? "run" : "off"} className="ws-todo-led" />
+                  <Led tone={t.status === "in_progress" ? "run" : "off"} className="ws-todo-led" decorative />
                 )}
                 <span>{t.content}</span>
                 <span className="sr-only">

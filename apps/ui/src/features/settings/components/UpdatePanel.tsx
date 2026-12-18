@@ -68,7 +68,7 @@ export function UpdatePanel() {
 
               {step === "none" && s.checked_at && !error && (
                 <p className="upd-line text-sm">
-                  <Led tone="ok" small />{" "}
+                  <Led tone="ok" small decorative />{" "}
                   {t("settings.sei_aggiornato_nessuna_versione_piu", { p: CHANNEL_LABEL[s.channel] })}
                 </p>
               )}
@@ -112,7 +112,8 @@ export function UpdatePanel() {
                   {step === "install" && (
                     <div className="stack">
                       <p className="text-sm">
-                        <Led tone="ok" small /> {t("settings.installer_scaricato_e_verificato", { p: s.message ?? "" })}
+                        <Led tone="ok" small decorative />{" "}
+                        {t("settings.installer_scaricato_e_verificato", { p: s.message ?? "" })}
                       </p>
                       <div className="row">
                         <Button variant="primary" icon="play" onClick={() => install.mutate()} disabled={busy}>

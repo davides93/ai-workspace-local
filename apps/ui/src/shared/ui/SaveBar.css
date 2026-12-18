@@ -2,9 +2,12 @@
 .page:has(.savebar) {
   --scroll-pad-bottom: var(--sticky-savebar-clear);
 }
+.page:has(.savebar:not(.dirty):not(.has-extras)) {
+  --scroll-pad-bottom: 0px;
+}
 .savebar {
   position: sticky;
-  bottom: 0;
+  bottom: calc(-1 * var(--page-pad-bottom, 40px));
   z-index: 2;
   display: flex;
   align-items: center;
@@ -16,6 +19,9 @@
   border-radius: var(--r-md);
   background: var(--surface);
   box-shadow: var(--shadow);
+}
+.savebar:not(.dirty):not(.has-extras) {
+  display: none;
 }
 .savebar.dirty {
   border-color: var(--accent);
@@ -40,14 +46,9 @@
   margin-left: auto;
 }
 @media (max-width: 700px) {
-  .page:has(.savebar:not(.dirty)) {
-    --scroll-pad-bottom: 0px;
-  }
-  .page:has(.savebar.dirty) {
+  .page:has(.savebar.dirty),
+  .page:has(.savebar.has-extras) {
     --scroll-pad-bottom: calc(var(--sticky-savebar-clear) + 2rem);
-  }
-  .savebar:not(.dirty) {
-    display: none;
   }
   .savebar {
     padding: var(--space-2);

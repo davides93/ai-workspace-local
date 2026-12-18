@@ -16,28 +16,34 @@ import {
 const CHAT_URL = /#\/chat(\/ses_\w+)?$/;
 
 test.describe("addresses", () => {
-  // Every kind of address: sections, ones with parameters, old hashes (`#tools`, `#preferences`) and one that does not exist.
-  const addresses = [
-    "/",
-    "/settings",
-    "/models/discover",
+  // The 5 allowed Simple routes stay on their own address.
+  for (const address of ["/", "/chat", "/agents/coder", "/models/discover", "/settings"]) {
+    test(`${address} opens in simple mode`, async ({ page }) => {
+      await openApp(page, address);
+      if (address === "/chat") await expect(page).toHaveURL(CHAT_URL);
+      else await expect(page).toHaveURL(new RegExp(`#${address.replace(/\//g, "\\/")}$`));
+      await expect(page.getByRole("navigation", { name: "Sezioni" }).locator("a.nav-item")).toHaveCount(5);
+    });
+  }
+
+  // Developer-only routes, old disallowed hashes, and unknown paths redirect to /.
+  const disallowed = [
     "/runtimes/llama-server",
     "/security/policy",
     "/teach",
-    "/agents/coder",
     "/documents",
     "/inbox",
     "/devices",
+    "/evals",
     "tools",
-    "preferences",
     "runtimes",
     "/questa-pagina-non-esiste",
   ];
-  for (const address of addresses) {
-    test(`${address} leads to the chat`, async ({ page }) => {
+  for (const address of disallowed) {
+    test(`${address} redirects to Home`, async ({ page }) => {
       await openApp(page, address);
-      await expect(page).toHaveURL(CHAT_URL);
-      await expect(messageBox(page)).toBeVisible();
+      await expect(page).toHaveURL(/#\/$/);
+      await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
     });
   }
 
@@ -89,19 +95,27 @@ test.describe("the mode is the configuration's, not the one kept on the device",
     await expect(page).toHaveURL(/#\/security\/hooks$/);
   });
 
-  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address leads to the chat", async ({
+  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address redirects to Home", async ({
     page,
   }) => {
     await recordHashes(page, "developer");
     await openApp(page, "/runtimes");
-    await expect(page).toHaveURL(CHAT_URL);
-    await expect(messageBox(page)).toBeVisible();
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("aiw.ui.mode"))).toBe("simple");
   });
 
-  test("all 19 routes of the developer interface still open as they did", async ({ page }) => {
+  test("all 19 routes of the developer interface are reachable via the collapsible rail groups", async ({ page }) => {
     await openApp(page, "/", { mode: "developer" });
     const nav = page.getByRole("navigation", { name: "Sezioni" });
+    // Default on Home: Control is expanded; Work, Capabilities, Inference are collapsed with item counts.
+    await expect(nav.getByRole("button", { name: /^Controllo/ })).toHaveAttribute("aria-expanded", "true");
+    for (const group of [/^Lavoro/, /^Capacità/, /^Inferenza/]) {
+      const btn = nav.getByRole("button", { name: group });
+      await expect(btn).toHaveAttribute("aria-expanded", "false");
+      await btn.click();
+      await expect(btn).toHaveAttribute("aria-expanded", "true");
+    }
     // Every section of the rail, by its name in developer mode.
     for (const name of [
       "Panoramica",
@@ -151,11 +165,13 @@ test.describe("nothing leads to a hidden section", () => {
     expect(linksOutsideChat(await appLinks(page)), "palette").toEqual([]);
   });
 
-  test("the desktop rail is hidden and the sidebar footer hosts the menu with device and kill switch", async ({
+  test("the desktop rail shows the 5 simple sections with pinned kill switch and the sidebar footer hosts the menu", async ({
     page,
   }) => {
     await openApp(page, "/chat");
-    await expect(page.getByRole("navigation", { name: "Sezioni" })).toHaveCount(0);
+    const nav = page.getByRole("navigation", { name: "Sezioni" });
+    await expect(nav.locator("a.nav-item")).toHaveCount(5);
+    await expect(nav.getByRole("button", { name: /Kill switch/ })).toBeVisible();
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
     await expect(sidebar.locator(".device-chip")).toHaveCount(0);
     await expect(sidebar.getByRole("button", { name: "Kill switch" })).toHaveCount(0);
@@ -532,9 +548,9 @@ test.describe("proactive assistant in simple chat", () => {
   test("mobile header menu trigger shows the unread badge at 390 px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, "/chat/ses_pdf");
-    const menuBtn = page.getByRole("button", { name: "Altro" });
-    await expect(menuBtn).toBeVisible();
-    await expect(page.locator(".ws-menu-wrap").getByLabel("2 proposte in attesa")).toHaveText("2");
+    const menuWrap = page.locator(".ws-menu-wrap");
+    await expect(menuWrap.getByRole("button", { name: "Altro" })).toBeVisible();
+    await expect(menuWrap.getByLabel("2 proposte in attesa")).toHaveText("2");
   });
 
   test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({

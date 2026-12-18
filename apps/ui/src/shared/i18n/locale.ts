@@ -6,8 +6,6 @@ export type Locale = "it" | "en";
 /** Value of the setting `ui.language`: `auto` follows the browser / operating system. */
 export type LanguageSetting = "auto" | Locale;
 
-export const LOCALES: Locale[] = ["it", "en"];
-export const LANGUAGE_SETTINGS: LanguageSetting[] = ["auto", "it", "en"];
 export const DEFAULT_LANGUAGE: LanguageSetting = "auto";
 /** Endonyms: each language is always shown in itself, whatever the active one is. */
 export const LANGUAGE_NAME: Record<Locale, string> = { it: "Italiano", en: "English" };

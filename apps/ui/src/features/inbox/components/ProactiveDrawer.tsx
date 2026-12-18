@@ -1,26 +1,29 @@
 import { openMenu } from "../../../app/shell/openMenu";
 import { t } from "../../../shared/i18n";
 import { isNotFound } from "../../../shared/lib/errors";
-import { formatNumber } from "../../../shared/lib/format";
 import { Button, Drawer, EmptyState } from "../../../shared/ui";
+import { useWorkflowRuns, useWorkflows } from "../../workflows/api";
 import { useTasks } from "../api";
 import { finishedTasks, openTasks } from "../model/tasks";
 import { useProactiveProposals } from "../useProactiveProposals";
 import { useSetProactiveLevel } from "../useSetProactiveLevel";
-import { proactiveLevelLabel } from "./ProactiveControls";
+import { AutomationSafetyBar } from "./AutomationSafetyBar";
 import { ProactiveHaltedBanner } from "./ProactiveHaltedBanner";
 import { ProposalSections } from "./ProposalSections";
+import { ScheduledRoutinesPanel } from "./ScheduledRoutinesPanel";
 import { TasksPanel } from "./TasksPanel";
 import "../inbox.css";
 
 /**
- * Slide-over drawer mounted over Simple chat: shows the proactive status bar, morning briefing,
- * open proposal cards (approve, edit, dismiss), active/recent background tasks, recent decisions,
- * and a manual Check now trigger without leaving `/chat`.
+ * Slide-over drawer mounted over Simple chat: shows the background safety bar, morning briefing,
+ * open proposal cards (approve, edit, dismiss), active/recent background tasks, scheduled routines,
+ * recent decisions, and a manual Check now trigger without leaving `/chat`.
  */
 export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
-  const { proposals, status, busyId, level, killed, approve, dismiss, tick, isTicking } = useProactiveProposals();
+  const { proposals, busyId, level, killed, approve, dismiss, tick, isTicking } = useProactiveProposals();
   const tasks = useTasks();
+  const workflows = useWorkflows();
+  const workflowRuns = useWorkflowRuns();
   const { resume, isPending: resuming } = useSetProactiveLevel();
 
   const off = level === "off";
@@ -29,17 +32,13 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const tasksLoading = !taskList && tasks.isPending;
   const tasksError = !taskList && tasks.isError && !isNotFound(tasks.error);
 
-  const statusText = !status.data
-    ? null
-    : killed
-      ? t("inbox.proactive_status_halted")
-      : off
-        ? t("inbox.proactive_status_off")
-        : t("inbox.proactive_status_bar", {
-            level: proactiveLevelLabel(level),
-            used: formatNumber(status.data.budget_used_minutes),
-            total: formatNumber(status.data.budget_minutes),
-          });
+  const wfList = workflows.data;
+  const runList = workflowRuns.data;
+  const hasPausedRuns = !!runList && runList.some((r) => r.status === "paused");
+  const hasScheduledWorkflows =
+    !!wfList && wfList.some((w) => w.enabled && (w.trigger.kind === "cron" || w.trigger.kind === "interval"));
+  const hasRoutines = hasPausedRuns || hasScheduledWorkflows;
+  const routinesLoading = (!wfList && workflows.isPending) || (!runList && workflowRuns.isPending);
 
   const openSettings = () => {
     onClose();
@@ -59,14 +58,13 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
       onClose={onClose}
     >
       <div className="ib-drawer">
-        {statusText && (
-          <div className="ib-drawer-status" role="status">
-            <span>{statusText}</span>
+        <AutomationSafetyBar
+          action={
             <button type="button" className="ib-drawer-settings" onClick={openSettings}>
               {t("inbox.proactive_settings")}
             </button>
-          </div>
-        )}
+          }
+        />
 
         {killed && <ProactiveHaltedBanner disabled={resuming} onResume={() => resume(level)} />}
 
@@ -77,7 +75,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           busyId={busyId}
           onApprove={approve}
           onDismiss={dismiss}
-          canShowEmpty={!hasTasks && !tasksLoading && !tasksError}
+          canShowEmpty={!hasTasks && !tasksLoading && !tasksError && !hasRoutines && !routinesLoading}
           emptyState={
             <EmptyState
               icon="check"
@@ -94,7 +92,12 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
               }
             />
           }
-          middleSlot={<TasksPanel compact hideWhenEmpty onNavigate={onClose} />}
+          middleSlot={
+            <>
+              <TasksPanel compact hideWhenEmpty onNavigate={onClose} />
+              <ScheduledRoutinesPanel />
+            </>
+          }
           onNavigate={onClose}
         />
       </div>

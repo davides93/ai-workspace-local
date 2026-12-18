@@ -16,10 +16,24 @@
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.rail-top {
+  flex: none;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-1);
-  padding: 14px 10px max(14px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+  padding: 14px 10px 6px max(10px, env(safe-area-inset-left, 0px));
+}
+.rail-nav {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 2px 10px 8px max(10px, env(safe-area-inset-left, 0px));
 }
 .brand {
   display: flex;
@@ -123,11 +137,64 @@ button.rail-update {
   flex-direction: column;
   gap: 2px;
 }
+.nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .nav-label {
-  padding: 12px 10px 4px;
+  padding: 10px 10px 4px;
 }
 .nav-label-spacer {
-  height: 6px;
+  height: 2px;
+}
+.nav-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 7px 8px 7px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+.nav-group-toggle:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.nav-group-title {
+  color: inherit;
+}
+.nav-group-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+.nav-group-count {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-faint);
+}
+.nav-group-toggle:hover .nav-group-count {
+  color: var(--fg-muted);
+}
+.nav-group-chevron {
+  flex: none;
+  color: var(--fg-faint);
+  transition: transform var(--dur-fast) var(--ease);
+}
+.nav-group-toggle[aria-expanded="true"] .nav-group-chevron {
+  transform: rotate(90deg);
 }
 .nav-item {
   display: flex;
@@ -170,11 +237,13 @@ button.rail-update {
   color: var(--fg);
 }
 .rail-foot {
-  margin-top: auto;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  padding: 10px 10px max(12px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
 }
 .kill {
   display: flex;
@@ -212,12 +281,13 @@ button.rail-update {
   outline: none;
 }
 .page {
+  --page-pad-bottom: 40px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   scroll-padding-top: var(--scroll-pad-top, 0px);
   scroll-padding-bottom: var(--scroll-pad-bottom, 0px);
-  padding-block: 22px 40px;
+  padding-block: 22px var(--page-pad-bottom);
   padding-left: max(24px, env(safe-area-inset-left, 0px));
   padding-right: max(24px, env(safe-area-inset-right, 0px));
 }
@@ -305,7 +375,8 @@ button.rail-update {
   }
   .tabbar {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
     background: var(--surface);
     border-top: 1px solid var(--line);
     padding: 6px max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px))
@@ -331,7 +402,8 @@ button.rail-update {
     font-weight: 600;
   }
   .page {
-    padding-block: 16px 28px;
+    --page-pad-bottom: 28px;
+    padding-block: 16px var(--page-pad-bottom);
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
   }
@@ -392,7 +464,16 @@ button.rail-update {
   }
   .rail {
     align-items: center;
+  }
+  .rail-top,
+  .rail-nav,
+  .rail-foot {
+    width: 100%;
     padding-inline: 8px;
+  }
+  .rail-top,
+  .rail-nav {
+    align-items: center;
   }
   .brand {
     padding-inline: 0;
@@ -413,10 +494,47 @@ button.rail-update {
     white-space: nowrap;
     border: 0;
   }
+  .nav-group {
+    width: 100%;
+    align-items: center;
+  }
+  .nav-group-items {
+    width: 100%;
+    align-items: center;
+  }
   .nav-group + .nav-group {
     border-top: 1px solid var(--line);
     margin-top: var(--space-1);
     padding-top: var(--space-1);
+  }
+  .nav-group-toggle {
+    justify-content: center;
+    padding: 6px 4px;
+    position: relative;
+  }
+  .nav-group-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .nav-group-meta {
+    margin-left: 0;
+    gap: 3px;
+  }
+  .nav-group-toggle .nav-badge {
+    position: absolute;
+    top: 0;
+    right: 2px;
+    margin: 0;
+    min-width: 1rem;
+    font-size: 0.65rem;
+    line-height: 1rem;
   }
   .nav-label-spacer {
     display: none;
@@ -628,40 +746,51 @@ button.rail-update {
 
 /* ---------- Status ---------- */
 .led {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--fg-faint);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
   flex: none;
+  color: var(--fg-faint);
+  vertical-align: -0.15em;
 }
 .led.sm {
-  width: 7px;
-  height: 7px;
-  box-shadow: none !important;
+  width: 12px;
+  height: 12px;
+}
+.led svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .led.ok {
-  background: var(--ok);
-  box-shadow: 0 0 0 3px var(--ok-soft);
+  color: var(--ok);
 }
 .led.run {
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  animation: pulse 1.6s ease-in-out infinite;
+  color: var(--accent);
+}
+.led.run svg {
+  animation: led-spin 1s linear infinite;
 }
 .led.warn {
-  background: var(--warn);
-  box-shadow: 0 0 0 3px var(--warn-soft);
+  color: var(--warn);
 }
 .led.crit {
-  background: var(--crit);
-  box-shadow: 0 0 0 3px var(--crit-soft);
+  color: var(--crit);
 }
 .led.off {
-  background: var(--line-strong);
+  color: var(--fg-faint);
 }
-@keyframes pulse {
-  50% {
-    opacity: 0.45;
+@keyframes led-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .led.run svg {
+    animation: none;
   }
 }
 
@@ -1158,6 +1287,11 @@ textarea.input {
   opacity: 0.45;
   cursor: not-allowed;
 }
+.seg button:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
+  box-shadow: var(--focus-ring-inset);
+}
 .seg-wrap {
   flex-wrap: wrap;
 }
@@ -1195,6 +1329,11 @@ textarea.input {
   border-bottom-color: var(--accent);
   font-weight: 600;
 }
+.tab:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
+  box-shadow: var(--focus-ring-inset);
+}
 .tab-count {
   font-size: var(--fs-xs);
   padding: 0 6px;
@@ -1223,8 +1362,13 @@ textarea.input {
     border-bottom-color: var(--accent);
   }
 }
-.tabpanel:focus {
+.tabpanel:focus:not(:focus-visible) {
   outline: none;
+}
+.tabpanel:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--r-sm);
 }
 .tabpanel > * + * {
   margin-top: var(--space-4);
@@ -1257,12 +1401,22 @@ textarea.input {
   letter-spacing: 0.06em;
   font-weight: 600;
 }
+.codeblock-head .btn:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
+  box-shadow: var(--focus-ring-inset);
+}
 .codeblock pre {
   margin: 0;
   padding: 10px 12px;
   overflow-x: auto;
   font-size: 0.78rem;
   line-height: 1.5;
+}
+.codeblock pre:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
+  box-shadow: var(--focus-ring-inset);
 }
 /* Syntax colors (shared/ui/highlight): colour only, never the sole carrier of meaning (a diff line also starts with its + or -). */
 .codeblock .tok-com {
@@ -1442,6 +1596,12 @@ textarea.input {
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
   color: var(--fg-muted);
+}
+.palette-input:focus-within {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
+  box-shadow: var(--focus-ring);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
 }
 .palette-input input {
   flex: 1;
@@ -2120,6 +2280,11 @@ textarea.input {
   color: var(--fg);
   border-bottom-color: var(--accent);
   font-weight: 600;
+}
+.a2ui-tab:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
+  box-shadow: var(--focus-ring-inset);
 }
 @media (max-width: 700px) {
   .a2ui-tablist {

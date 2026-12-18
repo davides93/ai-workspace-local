@@ -8,12 +8,12 @@ const gate = (hash: string, mode: "simple" | "developer", configMode: ConfigMode
   routeGate({ routeId: resolveRoute(ROUTES, hash)?.route.id, mode, configMode });
 
 describe("routeGate", () => {
-  it("sends every address but the chat to the chat once the configuration confirms simple mode", () => {
-    for (const r of ROUTES.filter((x) => x.id !== "chat")) {
+  it("allows every simple: true route and redirects Developer-only routes to / once the configuration confirms simple mode", () => {
+    for (const r of ROUTES) {
       const path = r.path.replace(/\/:[A-Za-z]+\??/g, "") || "/";
-      expect(gate(`#${path}`, "simple", "simple"), r.id).toBe("redirect");
+      expect(gate(`#${path}`, "simple", "simple"), r.id).toBe(r.simple ? "show" : "redirect");
     }
-    expect(SIMPLE_HOME).toBe("/chat");
+    expect(SIMPLE_HOME).toBe("/");
   });
 
   it("keeps the chat, with or without a session, whatever the mode", () => {
@@ -55,14 +55,14 @@ describe("routeGate", () => {
   it("applies to the old hashes after they are translated", () => {
     const cases: [string, string][] = [
       ["#chat", "show"],
-      ["#agents", "redirect"],
+      ["#agents", "show"],
       ["#workflows", "redirect"],
       ["#runtimes", "redirect"],
-      ["#models", "redirect"],
+      ["#models", "show"],
       ["#devices", "redirect"],
       ["#tools", "redirect"],
       ["#activity", "redirect"],
-      ["#preferences", "redirect"],
+      ["#preferences", "show"],
       ["#anything-else", "redirect"],
     ];
     for (const [old, expected] of cases) {
@@ -74,8 +74,8 @@ describe("routeGate", () => {
     }
   });
 
-  it("treats an empty hash like the home page: redirected in simple mode", () => {
-    expect(gate("", "simple", "simple")).toBe("redirect");
+  it("treats an empty hash like the home page: allowed in both modes", () => {
+    expect(gate("", "simple", "simple")).toBe("show");
     expect(gate("", "developer", "developer")).toBe("show");
   });
 });
@@ -110,19 +110,18 @@ describe("configModeOf", () => {
 });
 
 describe("routeGate with a configuration that cannot be read", () => {
-  it("goes by the mode the device shows: simple sends every address but the chat to the chat", () => {
+  it("goes by the mode the device shows: simple allows the five simple routes and redirects disallowed ones", () => {
     for (const r of ROUTES) {
       const path = r.path.replace(/\/:[A-Za-z]+\??/g, "") || "/";
-      expect(gate(`#${path}`, "simple", "unreadable"), `simple ${r.id}`).toBe(r.id === "chat" ? "show" : "redirect");
+      expect(gate(`#${path}`, "simple", "unreadable"), `simple ${r.id}`).toBe(r.simple ? "show" : "redirect");
     }
-    // The chat itself (with and without a session), so there is no loop.
+    // The chat itself (with and without a session) and Home, so there is no loop.
     expect(gate("#/chat", "simple", "unreadable")).toBe("show");
     expect(gate("#/chat/ses_1", "simple", "unreadable")).toBe("show");
-    // The initial address (`#/`), the old hashes and the unknown ones too: neither the Overview nor "not found" shows in the simple shell.
-    expect(gate("", "simple", "unreadable")).toBe("redirect");
+    expect(gate("", "simple", "unreadable")).toBe("show");
+    // Disallowed old hashes, unknown paths, and Developer-only routes redirect to /.
     expect(gate("#tools", "simple", "unreadable")).toBe("redirect");
     expect(gate("#/questa-pagina-non-esiste", "simple", "unreadable")).toBe("redirect");
-    // A device that kept no mode shows the default (`simple`): the first run with a slow or unreachable engine lands in the chat.
     expect(gate("#/runtimes", "simple", "unreadable")).toBe("redirect");
   });
 

@@ -22,7 +22,7 @@ export function DeviceChip({ onNavigate }: { onNavigate?: () => void }) {
   if (mode === "simple") {
     return (
       <div className="device-chip is-static" title={t("shell.dispositivo_corrente")}>
-        <Led tone={system ? "ok" : "off"} />
+        <Led tone={system ? "ok" : "off"} decorative />
         <b className="ellipsis chip-text">{name}</b>{" "}
         <span className="muted mono ellipsis chip-text text-xs">{detail}</span>
       </div>
@@ -36,7 +36,7 @@ export function DeviceChip({ onNavigate }: { onNavigate?: () => void }) {
       aria-label={t("shell.dispositivo_corrente_2", { p: `${name} ${detail}` })}
       onClick={onNavigate}
     >
-      <Led tone={system ? "ok" : "off"} />
+      <Led tone={system ? "ok" : "off"} decorative />
       <b className="ellipsis chip-text">{name}</b>{" "}
       <span className="muted mono ellipsis chip-text text-xs">{detail}</span>
     </Link>

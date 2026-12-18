@@ -38,7 +38,7 @@ export function SubagentCard({ it, renderItem }: { it: SubagentItem; renderItem:
         ) : it.interrupted ? (
           <span className="muted">{t("chat.interrotto")}</span>
         ) : (
-          <Led tone="run" />
+          <Led tone="run" label={t("chat.in_esecuzione")} />
         )}
         {runId && (
           <button

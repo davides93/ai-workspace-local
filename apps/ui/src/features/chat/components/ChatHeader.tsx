@@ -116,7 +116,7 @@ export function ChatHeader({
         </h2>
         {running && (
           <Pill tone="run">
-            <Led tone="run" small />
+            <Led tone="run" small decorative />
             {tr("chat.in_esecuzione")}
           </Pill>
         )}
@@ -138,7 +138,7 @@ export function ChatHeader({
             onClick={browserLive.onToggle}
           >
             <span className="ws-browser-label">{t("browser.pulsante")}</span>
-            {browserLive.attention && <Led tone="warn" small />}
+            {browserLive.attention && <Led tone="warn" small decorative />}
           </Button>
         )}
         {onOpenBrowser && (

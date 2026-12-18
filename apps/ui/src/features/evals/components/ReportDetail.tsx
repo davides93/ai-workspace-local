@@ -42,7 +42,11 @@ function TaskBlock({ row }: { row: TaskRow }) {
           <ul className="ev-graders" aria-label={tr("evals.grader")}>
             {t.graders.map((g, i) => (
               <li key={i} data-passed={g.passed}>
-                <Led tone={g.passed ? "ok" : "crit"} small />
+                <Led
+                  tone={g.passed ? "ok" : "crit"}
+                  small
+                  label={g.passed ? tr("evals.riuscito") : tr("evals.non_riuscito")}
+                />
                 <span className="mono text-xs">{g.kind}</span>
                 <span className="text-sm">{g.detail}</span>
                 {g.kind === "judge" && <span className="faint text-xs num">{formatFixed(g.score, 2)}</span>}
@@ -91,7 +95,7 @@ export function ReportDetail({
                   [
                     tr("evals.stato"),
                     <span key="s" className="row">
-                      {isRunning(r) && <Led tone="run" small />}
+                      {isRunning(r) && <Led tone="run" small decorative />}
                       {r.status === "running"
                         ? tr("evals.in_corso")
                         : r.status === "failed"
@@ -118,7 +122,7 @@ export function ReportDetail({
               />
               {isRunning(r) && (
                 <p className="row text-sm" role="status">
-                  <Led tone="run" small />{" "}
+                  <Led tone="run" small decorative />{" "}
                   {p.total
                     ? tr("evals.in_progress_of", { done: p.done, total: p.total })
                     : tr("evals.in_corso_prove_completate_la", { done: p.done })}

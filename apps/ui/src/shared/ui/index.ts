@@ -15,7 +15,7 @@ export { Markdown } from "./Markdown";
 export { Meter } from "./Meter";
 export { type Block as MarkdownBlock, type Inline as MarkdownInline, parseMarkdown, safeHref } from "./markdownParse";
 export { ModalShell, type UseModalOptions, useModal } from "./modal";
-export { Chip, Chips, Led, type LedTone, Pill, type PillTone } from "./Pill";
+export { Chip, Chips, Led, type LedProps, type LedTone, Pill, type PillTone } from "./Pill";
 export { RowControls } from "./RowControls";
 // Editing forms: save bar, row controls, sections, confirmation and unsaved-changes dialogs, tag and key/value inputs.
 export { SaveBar } from "./SaveBar";
