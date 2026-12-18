@@ -48,7 +48,7 @@ fn resolve(root: &Path, hidden: &[PathBuf], path: &Path) -> Option<(PathBuf, Pat
 
 /// True when `canon` lies in a hidden place. The root itself living in one (an isolated session in `<data>/worktrees`) makes
 /// what is inside the root readable, as it does for the file tools (`ToolContext::is_hidden`).
-fn is_hidden(canon: &Path, root: &Path, hidden: &[PathBuf]) -> bool {
+pub(crate) fn is_hidden(canon: &Path, root: &Path, hidden: &[PathBuf]) -> bool {
     hidden.iter().any(|h| {
         let resolved = std::fs::canonicalize(h).ok();
         std::iter::once(h).chain(resolved.as_ref()).any(|h| canon.starts_with(h) && !root.starts_with(h))

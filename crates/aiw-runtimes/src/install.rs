@@ -446,13 +446,14 @@ mod tests {
         let sh = |script: &str| Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()] };
         let job = Arc::new(Mutex::new(InstallJob::new("x", 3)));
         run(vec![sh("echo uno; echo err 1>&2"), sh("exit 3"), sh("echo mai")], job.clone(), false).await;
-        let j = job.lock().unwrap();
-        assert_eq!(j.state, InstallState::Failed);
-        assert_eq!(j.step, 2);
-        assert!(j.log.iter().any(|l| l == "uno") && j.log.iter().any(|l| l == "err"), "{:?}", j.log);
-        assert!(!j.log.iter().any(|l| l == "mai"), "{:?}", j.log);
-        assert!(j.error.as_deref().unwrap().contains("exit status: 3"), "{:?}", j.error);
-        drop(j);
+        {
+            let j = job.lock().unwrap();
+            assert_eq!(j.state, InstallState::Failed);
+            assert_eq!(j.step, 2);
+            assert!(j.log.iter().any(|l| l == "uno") && j.log.iter().any(|l| l == "err"), "{:?}", j.log);
+            assert!(!j.log.iter().any(|l| l == "mai"), "{:?}", j.log);
+            assert!(j.error.as_deref().unwrap().contains("exit status: 3"), "{:?}", j.error);
+        }
         let ok = Arc::new(Mutex::new(InstallJob::new("y", 1)));
         run(vec![sh("echo fatto")], ok.clone(), false).await;
         assert_eq!(ok.lock().unwrap().state, InstallState::Done);
