@@ -1,6 +1,6 @@
 # Stato dell'app e come procedere
 
-> Aggiornamento 15 dicembre 2026 · release v0.5.0-beta.15, build store 5017. Le sezioni storiche v0.4 sotto restano riferimenti alla prima beta.
+> Aggiornamento 15 dicembre 2026 · release v0.5.0-beta.16, build store 5018. Le sezioni storiche v0.4 sotto restano riferimenti alla prima beta.
 
 ## Catalogo: Inkling 2 Mini, Saluki e Poodle (scritto, non provato)
 
@@ -284,7 +284,7 @@ Facoltativi (`release.yml`, target `linux`, `arm64`, `cuda`, `vulkan` o `all`): 
   - Non coperti: socket dell'agente SSH e `/run/user` (su Linux restano visibili se l'utente li ha); wrapper che nascondono il comando vero (`ssh host «…»`, `docker run …`, interpreti con script propri) non vengono aperti dall'analisi della riga e una regola «Consenti» non li copre; hook, valutatori degli eval e browser controllato non passano dalla sandbox.
   - Rete per singolo agente: da #71 un agente può chiudere la rete della shell per sé (`isolation.close_shell_network`), mai aprirla; non c'è un elenco di domini per agente. L'argomento `network` del tool può soltanto chiudere ancora di più.
 - Server MCP stdio: ora hanno un campo `sandbox` (`off` | `read-only` | `workspace-write`) e chiedono conferma al primo avvio di un comando nuovo o cambiato (solo con il token `owner`). Linux provato con bwrap vero, macOS solo il profilo, **Windows non disponibile** (il server resta «non isolato»; un nuovo server con isolamento richiesto non parte). I server già presenti restano `off` («non isolato», pulsante «Isola») e sono stati approvati una volta sola in blocco alla migrazione; un server `off` eredita ancora tutto l'ambiente dell'app.
-- Dipendenze (controllo di oggi): `cargo audit` 0 vulnerabilità dopo l'aggiornamento di `rusqlite` 0.37 → 0.42 (`libsqlite3-sys` 0.35 → 0.40, RUSTSEC-2026-0459) e di `async-executor` 1.14.0 → 1.14.1 (ritirata dal registro). Restano avvisi senza correzione, tutti nel ramo Tauri/GTK o in dipendenze transitive e **non ignorati**: `proc-macro-error`, `smartstring`, `ttf-parser`, `unsafe-libyaml`, `zbus_names`, `zvariant`, `zvariant_derive` (non mantenuti) e `glib` 0.18.5 (RUSTSEC-2024-0429, serve glib ≥ 0.20: richiede un aggiornamento di Tauri/GTK). `npm audit --omit=dev`: 0 vulnerabilità in `apps/ui` e `apps/desktop`.
+- Dipendenze (controllo di oggi): `cargo audit` 0 vulnerabilità dopo l'aggiornamento di `rusqlite` 0.37 → 0.42 (`libsqlite3-sys` 0.35 → 0.40, RUSTSEC-2026-0459) e di `async-executor` 1.14.0 → 1.14.1 (ritirata dal registro). Restano avvisi senza correzione, tutti nel ramo Tauri/GTK o in dipendenze transitive e **non ignorati**: `proc-macro-error`, `smartstring`, `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive` (non mantenuti) e `glib` 0.18.5 (RUSTSEC-2024-0429, serve glib ≥ 0.20: richiede un aggiornamento di Tauri/GTK). `npm audit --omit=dev`: 0 vulnerabilità in `apps/ui` e `apps/desktop`.
 - Token e TLS: il token `owner` di questo computer sta in chiaro nel file `token` (permessi 0600, serve alla
   CLI e alla shell desktop); il database ne tiene solo l'hash e non si cambia dall'API (cancella il file e riavvia).
   I dispositivi che si erano accoppiati prima dei token per dispositivo hanno in mano il token `owner`: il server non ha mai

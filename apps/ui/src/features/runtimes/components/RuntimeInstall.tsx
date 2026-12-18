@@ -73,7 +73,7 @@ export function InstallProgress({ job }: { job: InstallJob }) {
   return (
     <div className="stack" aria-live="polite">
       <div className="row">
-        <Led tone={job.state === "failed" ? "crit" : job.state === "done" ? "ok" : "run"} small />
+        <Led tone={job.state === "failed" ? "crit" : job.state === "done" ? "ok" : "run"} small decorative />
         <span className="text-sm">
           {job.state === "running" ? t("runtimes.installazione_in_corso_passo_di", { step: Math.max(job.step, 1), steps: job.steps }) : job.state === "done" ? t("runtimes.installazione_completata_il_runtime_e") : t("runtimes.installazione_non_riuscita")}
         </span>

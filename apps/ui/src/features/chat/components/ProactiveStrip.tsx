@@ -5,16 +5,18 @@ import { useProactiveStatus, useProposals, useTasks } from "../../inbox/api";
 import { latestBriefing, waiting } from "../../inbox/model/proposals";
 import { isFinished } from "../../inbox/model/tasks";
 import { useSetProactiveLevel } from "../../inbox/useSetProactiveLevel";
+import { useWorkflowRuns } from "../../workflows/api";
 
 /**
  * Simple interface: ambient strip directly above the composer when an unseen morning briefing,
- * an open proposal, a running or confirmation-waiting background task, or a Kill Switch halt exists.
- * Completely hidden when calm.
+ * an open proposal, an active or paused background task, a paused scheduled routine, an active
+ * soft safety gate, or a Kill Switch halt exists. Completely hidden when calm.
  */
 export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const proposals = useProposals();
   const status = useProactiveStatus();
   const tasks = useTasks();
+  const workflowRuns = useWorkflowRuns();
   const { resume, isPending: resuming } = useSetProactiveLevel();
 
   const list = proposals.data ?? [];
@@ -23,8 +25,27 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const taskList = tasks.data ?? [];
   const waitingCount = taskList.filter((task) => !isFinished(task) && Boolean(task.waiting_approval)).length;
   const runningCount = taskList.filter((task) => task.status === "running" && !task.waiting_approval).length;
-  const killed = status.data?.stopped_by_kill_switch === true;
-  const hasItems = Boolean(briefing) || openCount > 0 || waitingCount > 0 || runningCount > 0;
+  const pausedTaskCount = taskList.filter(
+    (task) => (task.status === "paused" || task.status === "queued") && !task.waiting_approval,
+  ).length;
+  const pausedRoutineCount = (workflowRuns.data ?? []).filter((run) => run.status === "paused").length;
+
+  const st = status.data;
+  const killed = st?.stopped_by_kill_switch === true;
+  const inQuietHours = st?.in_quiet_hours === true;
+  const batteryBlocked = st?.only_on_power === true && st?.on_power === false;
+  const budgetExhausted = st != null && st.budget_minutes > 0 && st.budget_used_minutes >= st.budget_minutes;
+  const workflowSkipped = st?.workflow_skipped_reason?.trim() || undefined;
+  const hasActiveSoftGate = inQuietHours || batteryBlocked || budgetExhausted || Boolean(workflowSkipped);
+
+  const hasItems =
+    Boolean(briefing) ||
+    openCount > 0 ||
+    waitingCount > 0 ||
+    runningCount > 0 ||
+    pausedTaskCount > 0 ||
+    pausedRoutineCount > 0 ||
+    hasActiveSoftGate;
 
   if (!hasItems && !killed) return null;
 
@@ -55,7 +76,13 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   if (waitingCount > 0) parts.push(t("inbox.proactive_confirmations_waiting", { n: waitingCount }));
   if (briefing) parts.push(t("inbox.proactive_briefing_ready"));
   if (runningCount > 0) parts.push(t("inbox.task_summary_running", { n: runningCount }));
+  if (pausedTaskCount > 0) parts.push(t("inbox.task_summary_paused", { n: pausedTaskCount }));
+  if (pausedRoutineCount > 0) parts.push(t("inbox.proactive_routines_paused", { n: pausedRoutineCount }));
   if (openCount > 0) parts.push(t("inbox.proactive_proposals_waiting", { n: openCount }));
+  if (inQuietHours) parts.push(t("inbox.proactive_gate_quiet_hours"));
+  if (batteryBlocked) parts.push(t("inbox.proactive_gate_battery"));
+  if (budgetExhausted) parts.push(t("inbox.proactive_gate_budget"));
+  if (workflowSkipped && !inQuietHours && !batteryBlocked && !budgetExhausted) parts.push(workflowSkipped);
 
   return (
     <section className="ws-proactive" aria-label={t("inbox.proactive_strip_region")}>
