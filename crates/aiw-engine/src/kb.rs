@@ -719,17 +719,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Stops every running job on a collection.
-    pub fn kb_cancel_collection(&self, collection: &str) -> Result<usize> {
-        let col = self.kb_collection(collection)?;
-        let jobs = self.0.kb_jobs.lock().unwrap();
-        let running: Vec<_> = jobs.list.iter().filter(|(j, _)| j.collection_id == col.id && j.state == "running").collect();
-        for (_, cancel) in &running {
-            cancel.cancel();
-        }
-        Ok(running.len())
-    }
-
     /// Waits until no job is running (the command line, tests).
     pub async fn kb_wait_idle(&self) {
         loop {

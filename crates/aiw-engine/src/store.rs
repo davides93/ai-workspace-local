@@ -1281,9 +1281,6 @@ impl Store {
         }
         Ok(out)
     }
-    pub fn delete_train_job(&self, id: &str) -> Result<bool> {
-        Ok(self.conn.lock().unwrap().execute("DELETE FROM train_jobs WHERE id=?1", params![id]).map_err(db)? > 0)
-    }
 
     pub fn save_workflow_run(&self, r: &WorkflowRun) -> Result<()> {
         self.conn
