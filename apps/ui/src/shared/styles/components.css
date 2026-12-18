@@ -80,7 +80,7 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .main:focus { outline: none; }
-.page { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-top: var(--scroll-pad-top, 0px); scroll-padding-bottom: var(--scroll-pad-bottom, 0px); padding-block: 22px 40px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.page { --page-pad-bottom: 40px; flex: 1; min-height: 0; overflow-y: auto; scroll-padding-top: var(--scroll-pad-top, 0px); scroll-padding-bottom: var(--scroll-pad-bottom, 0px); padding-block: 22px var(--page-pad-bottom); padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
 .shell:has(.view-bar) .page,
 .shell:has(.view-bar) .th-panel,
 .shell:has(.view-bar) .th { scroll-padding-bottom: calc(var(--scroll-pad-bottom, 0px) + var(--fixed-viewbar-clear)); }
@@ -113,7 +113,7 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
     font-size: 0.7rem; padding: 6px 0; cursor: pointer; text-decoration: none; min-height: 44px;
   }
   .tabbar [aria-current="page"] { color: var(--accent-ink); font-weight: 600; }
-  .page { padding-block: 16px 28px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .page { --page-pad-bottom: 28px; padding-block: 16px var(--page-pad-bottom); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 }
 
 /* The count next to a section's name in the rail and the "Altro" sheet. */

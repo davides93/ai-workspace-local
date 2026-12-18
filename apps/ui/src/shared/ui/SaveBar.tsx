@@ -27,9 +27,11 @@ export function SaveBar({ dirty, isNew = false, saving, onSave, onDiscard, canSa
   className?: string;
 }) {
   const pending = dirty || isNew;
+  const hasExtras = Boolean(saving) || Boolean(children);
+  if (!pending && !hasExtras) return null;
   const state = dirty && !canSave && blocker ? blocker : isNew && !dirty ? tr("ui.non_ancora_creato") : dirty ? tr("ui.modifiche_non_salvate") : tr("ui.tutto_salvato");
   return (
-    <div className={cx("savebar", pending && "dirty", className)} role="region" aria-label={t("ui.salvataggio")}>
+    <div className={cx("savebar", pending && "dirty", hasExtras && "has-extras", className)} role="region" aria-label={t("ui.salvataggio")}>
       <div className="savebar-state" role="status">
         <Led tone={pending ? "run" : "off"} small />
         <span>{state}</span>
