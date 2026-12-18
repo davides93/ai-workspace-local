@@ -71,6 +71,32 @@ pub const NON_NATIVE_PENALTY: u32 = 25;
 /// How long a failed candidate is skipped.
 pub const FAILURE_TTL: Duration = Duration::from_secs(10 * 60);
 
+/// Effective routing and cloud-egress policy resolved once for a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionRoutingPolicy {
+    /// Effective routing mode after applying any tighten-only per-session override.
+    pub mode: RoutingMode,
+    /// Workspace/global `privacy.allow_cloud_models` switch.
+    pub allow_cloud_models: bool,
+}
+
+impl SessionRoutingPolicy {
+    /// Whether remote/cloud endpoints (cloud APIs, paired peers, remote subagents) are allowed.
+    pub fn allows_remote(self) -> bool {
+        self.mode.allows_remote() && self.allow_cloud_models
+    }
+
+    /// Whether remote/cloud calls require explicit user confirmation (`hybrid_ask`).
+    pub fn requires_confirmation(self) -> bool {
+        self.allows_remote() && self.mode.requires_confirmation()
+    }
+
+    /// Effective mode string (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    pub fn mode_str(self) -> &'static str {
+        self.mode.as_str()
+    }
+}
+
 /// The model to run, as far as the router needs to know it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModelSpec {
@@ -1060,6 +1086,17 @@ impl crate::Engine {
         session.map(|s| s.min(effective)).unwrap_or(effective)
     }
 
+    /// Unified session routing and cloud-egress policy resolved once from `routing_mode_for_session`
+    /// and `privacy.allow_cloud_models`.
+    pub fn session_routing_policy(&self, session_id: Option<&str>) -> SessionRoutingPolicy {
+        SessionRoutingPolicy { mode: self.routing_mode_for_session(session_id), allow_cloud_models: self.allow_cloud_models() }
+    }
+
+    /// Whether the session itself has an explicit `local_only` override.
+    pub(crate) fn session_explicitly_local_only(&self, session_id: Option<&str>) -> bool {
+        session_id.and_then(|id| self.session_routing_mode(id)).and_then(|s| RoutingMode::parse_strict(&s)) == Some(RoutingMode::LocalOnly)
+    }
+
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
@@ -1430,7 +1467,7 @@ pub(crate) async fn start_chain(
                             continue;
                         }
                     }
-                    if matches!(e, Error::Cancelled | Error::Denied(_)) {
+                    if matches!(e, Error::Cancelled) || e.is_denied() {
                         // Not a problem of the runtime: do not hide it behind another one.
                         return Err(e);
                     }
@@ -1639,11 +1676,7 @@ impl crate::Engine {
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine
-                            .0
-                            .runtimes
-                            .backend_for_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks)
-                            .await
+                        engine.open_backend_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks).await
                     })
                 },
             )

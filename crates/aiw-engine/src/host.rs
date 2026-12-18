@@ -41,12 +41,20 @@ pub struct EngineHost {
     /// The run this host serves and the runtime router's plan for it (`runtime_id: "auto"`).
     run_id: Option<String>,
     route: Option<crate::router::RoutePlan>,
+    /// The run's resolved primary `(runtime_id, model)` so explicit remote primary profiles
+    /// chosen by the user stay allowed under default workspace `local_only` (matching `router.rs`),
+    /// while non-primary remote profiles (roles, escalations, compaction) remain blocked.
+    primary_profile: Option<(String, String)>,
     /// The background task this run is a segment of (see `bgtasks`).
     task: Option<crate::bgtasks::RunCtx>,
     /// Cancels a workflow run (kill switch or explicit user cancel).
     cancel: CancellationToken,
     /// Milliseconds spent waiting for human approval in a workflow (excluded from daily budget).
     approval_waited_ms: AtomicU64,
+    /// One-shot `(runtime_id, model)` approvals granted by `backend()` so `approve()` does not re-prompt.
+    cloud_approved_for_runner: Mutex<Vec<(String, String)>>,
+    /// One-shot `(runtime_id, model)` approvals granted by `approve()` so `backend()` does not re-prompt.
+    cloud_approved_for_backend: Mutex<Vec<(String, String)>>,
 }
 
 impl EngineHost {
@@ -62,9 +70,12 @@ impl EngineHost {
             approval_timeout: None,
             run_id: None,
             route: None,
+            primary_profile: None,
             task: None,
             cancel: CancellationToken::new(),
             approval_waited_ms: AtomicU64::new(0),
+            cloud_approved_for_runner: Mutex::new(Vec::new()),
+            cloud_approved_for_backend: Mutex::new(Vec::new()),
         }
     }
     /// `first` receives the first state of the run (a resumed run has no one waiting for it).
@@ -80,9 +91,12 @@ impl EngineHost {
             approval_timeout: None,
             run_id: None,
             route: None,
+            primary_profile: None,
             task: None,
             cancel: CancellationToken::new(),
             approval_waited_ms: AtomicU64::new(0),
+            cloud_approved_for_runner: Mutex::new(Vec::new()),
+            cloud_approved_for_backend: Mutex::new(Vec::new()),
         }
     }
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
@@ -97,6 +111,12 @@ impl EngineHost {
     pub fn with_route(mut self, run_id: String, route: Option<crate::router::RoutePlan>) -> Self {
         self.run_id = Some(run_id);
         self.route = route;
+        self
+    }
+    /// Records the run's resolved primary profile so `backend()` can distinguish an explicit
+    /// user-chosen primary remote profile from non-primary role/escalation/compaction profiles.
+    pub fn with_primary_profile(mut self, profile: &InferenceProfile) -> Self {
+        self.primary_profile = Some((profile.runtime_id.clone(), profile.model.clone()));
         self
     }
     /// A background task does not count the time its run spent waiting for the person.
@@ -120,6 +140,90 @@ impl EngineHost {
     pub fn denying_approvals(mut self) -> Self {
         self.deny_approvals = true;
         self
+    }
+
+    fn take_approved(slot: &Mutex<Vec<(String, String)>>, runtime_id: &str, model: &str) -> bool {
+        let mut list = slot.lock().unwrap();
+        if let Some(pos) = list.iter().position(|(rt, m)| rt == runtime_id && m == model) {
+            list.remove(pos);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn record_approved(slot: &Mutex<Vec<(String, String)>>, runtime_id: &str, model: &str) {
+        slot.lock().unwrap().push((runtime_id.to_string(), model.to_string()));
+    }
+
+    fn has_session_cloud_allow(&self) -> bool {
+        !self.deny_approvals
+            && self.session_id.as_deref().is_some_and(|sid| self.engine.session_allow(sid).lock().unwrap().contains("cloud_escalation"))
+    }
+
+    async fn confirm_remote_call(&self, run_id: &str, args: Value, reason: String) -> Result<()> {
+        if self.deny_approvals {
+            return Err(Error::Denied("conferma per l'escalation verso il cloud non disponibile in questo run".into()));
+        }
+        if self.has_session_cloud_allow() {
+            return Ok(());
+        }
+        let req = ApprovalRequest {
+            id: new_id("apr"),
+            run_id: run_id.to_string(),
+            tool: "cloud_escalation".into(),
+            args,
+            reason,
+            risk: "medium".into(),
+        };
+        let req_id = req.id.clone();
+        if !run_id.is_empty() {
+            self.emit(run_id, AgEvent::approval_request(&req));
+        }
+        let started = Instant::now();
+        let outcome = self
+            .engine
+            .wait_approval_outcome(req, self.session_id.clone(), self.approval_timeout.or_else(|| self.engine.approval_timeout()))
+            .await;
+        self.waited(started.elapsed());
+        let allowed = outcome == ApprovalOutcome::Allowed;
+        if !run_id.is_empty() {
+            self.emit(run_id, AgEvent::approval_resolved(&req_id, allowed));
+        }
+        match outcome {
+            ApprovalOutcome::Allowed => Ok(()),
+            ApprovalOutcome::Denied => Err(Error::Denied("escalation verso il modello remoto rifiutata dall'utente".into())),
+            ApprovalOutcome::TimedOut => Err(Error::Denied(
+                "nessuna risposta entro il tempo limite (approvals.timeout_s): escalation verso il modello remoto rifiutata".into(),
+            )),
+        }
+    }
+
+    fn narrow_child_hybrid(
+        &self,
+        parent_hybrid: Option<&aiw_agent::HybridConfig>,
+        child_profile: &InferenceProfile,
+        policy: crate::router::SessionRoutingPolicy,
+    ) -> Option<aiw_agent::HybridConfig> {
+        let ph = parent_hybrid?;
+        if !ph.allows_cloud() || !policy.allows_remote() {
+            return None;
+        }
+        let parent_mode = aiw_core::config::RoutingMode::parse_strict(&ph.mode)?;
+        let mode = parent_mode.min(policy.mode);
+        if !mode.allows_remote() {
+            return None;
+        }
+        let child_policy = crate::router::SessionRoutingPolicy { mode, allow_cloud_models: policy.allow_cloud_models };
+        let mut child = self.engine.hybrid_config(child_profile, child_policy)?;
+        child.cloud_roles.retain(|r| ph.cloud_roles.iter().any(|pr| pr == r));
+        if ph.vision_profile.is_none() || !child.cloud_roles.iter().any(|r| r == "vision") {
+            child.vision_profile = None;
+        }
+        if ph.long_context_profile.is_none() || !child.cloud_roles.iter().any(|r| r == "long_context") {
+            child.long_context_profile = None;
+        }
+        Some(child)
     }
 
     async fn collect_text(backend: Arc<dyn ChatBackend>, req: ChatRequest, cancel: CancellationToken) -> Result<String> {
@@ -168,12 +272,47 @@ impl RunHost for EngineHost {
         if self.deny_approvals {
             return false;
         }
+        let is_cloud_req = req.tool == "cloud_escalation";
+        let cloud_key = if is_cloud_req {
+            match (req.args.get("runtime").and_then(Value::as_str), req.args.get("model").and_then(Value::as_str)) {
+                (Some(rt), Some(m)) => Some((rt.to_string(), m.to_string())),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let pre_backend_escalation = is_cloud_req && req.args.get("role").is_none();
+        if let Some((ref rt, ref m)) = cloud_key {
+            if Self::take_approved(&self.cloud_approved_for_runner, rt, m) {
+                return true;
+            }
+        }
+        if is_cloud_req && self.has_session_cloud_allow() {
+            if pre_backend_escalation {
+                if let Some((ref rt, ref m)) = cloud_key {
+                    Self::record_approved(&self.cloud_approved_for_backend, rt, m);
+                }
+            }
+            return true;
+        }
+        let (run_id, req_id) = (req.run_id.clone(), req.id.clone());
+        if is_cloud_req && !run_id.is_empty() {
+            self.emit(&run_id, AgEvent::approval_request(&req));
+        }
         let started = std::time::Instant::now();
         let answer = match self.approval_timeout {
             Some(t) => self.engine.wait_approval_outcome(req, self.session_id.clone(), Some(t)).await == ApprovalOutcome::Allowed,
             None => self.engine.wait_approval(req, self.session_id.clone()).await,
         };
         self.waited(started.elapsed());
+        if is_cloud_req && !run_id.is_empty() {
+            self.emit(&run_id, AgEvent::approval_resolved(&req_id, answer));
+        }
+        if answer && pre_backend_escalation {
+            if let Some((ref rt, ref m)) = cloud_key {
+                Self::record_approved(&self.cloud_approved_for_backend, rt, m);
+            }
+        }
         answer
     }
 
@@ -207,19 +346,48 @@ impl RunHost for EngineHost {
     }
 
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
-        let mode = self.engine.routing_mode_for_session(self.session_id.as_deref());
+        let is_remote = self.engine.is_remote_runtime(&profile.runtime_id);
+        let policy = self.engine.session_routing_policy(self.session_id.as_deref());
+        if !policy.allow_cloud_models && is_remote {
+            return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
+        }
         // The model the router chose for this run (not the models of the roles, or of a sub-agent).
         if let (Some(plan), Some(run_id)) = (&self.route, &self.run_id) {
             let first = &plan.steps[0];
             if profile.runtime_id == first.runtime_id && profile.model == first.model {
-                self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, mode, !self.deny_approvals)?;
+                self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, policy.mode, !self.deny_approvals)?;
                 return self
                     .engine
                     .routed_backend(plan, &profile.params, run_id, self.session_id.clone(), self.deny_approvals, self.approval_timeout)
                     .await;
             }
         }
-        self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, mode, false)?;
+        // Non-primary profiles (roles, escalations, or direct calls without a RoutePlan) must
+        // obey the session routing policy: blocked in `local_only`, confirmed in `hybrid_ask`.
+        // An explicit remote primary profile chosen by the user follows the same rule as
+        // `router.rs::resolve_runtime_with_mode`: default workspace `local_only` governs automatic
+        // routing and escalation only, so it stays allowed while `privacy.allow_cloud_models` is
+        // enabled and the session is not explicitly tightened to `local_only`.
+        if is_remote {
+            let explicit_primary = self.primary_profile.as_ref().is_some_and(|(rt, m)| rt == &profile.runtime_id && m == &profile.model)
+                && !self.engine.session_explicitly_local_only(self.session_id.as_deref());
+            if !policy.allows_remote() && !explicit_primary {
+                return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
+            }
+            if policy.requires_confirmation() && !Self::take_approved(&self.cloud_approved_for_backend, &profile.runtime_id, &profile.model)
+            {
+                let Some(run_id) = self.run_id.as_deref().or(self.parent_run.as_deref()) else {
+                    return Err(self.engine.remote_confirmation_unavailable_error(&profile.runtime_id));
+                };
+                self.confirm_remote_call(
+                    run_id,
+                    json!({"runtime": profile.runtime_id, "model": profile.model}),
+                    format!("Invio della richiesta al modello remoto «{}» ({})?", profile.model, profile.runtime_id),
+                )
+                .await?;
+                Self::record_approved(&self.cloud_approved_for_runner, &profile.runtime_id, &profile.model);
+            }
+        }
         // The profile's context window goes to the runtime (launch argument of a sidecar, or the
         // in-process engine), not only to the compaction threshold of the runner.
         let hooks = match &self.run_id {
@@ -227,9 +395,7 @@ impl RunHost for EngineHost {
             None => aiw_runtimes::PrivacyHooks::default(),
         };
         self.engine
-            .0
-            .runtimes
-            .backend_for_with_privacy(
+            .open_backend_with_privacy(
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
                 profile.params.context,
@@ -257,11 +423,33 @@ impl RunHost for EngineHost {
     }
 
     async fn subagent(&self, parent: &RunInput, agent_id: &str, task: &str, run_id: &str) -> Result<String> {
+        let session_id = self.session_id.as_deref().or_else(|| (!parent.thread_id.is_empty()).then_some(parent.thread_id.as_str()));
+        let policy = self.engine.session_routing_policy(session_id);
         if agent_id.starts_with(crate::REMOTE_PREFIX) {
+            let parent_forbids = parent.hybrid.as_ref().is_some_and(|h| !h.allows_cloud());
+            // Explicit team members configured directly by the user follow the same rule as
+            // explicit remote profiles (`router.rs`): workspace default `local_only` governs
+            // automatic routing and model-initiated delegation only, so an explicit top-level
+            // team member stays allowed while `privacy.allow_cloud_models` is enabled and the
+            // session was not explicitly tightened to `local_only`.
+            let explicit_team_member =
+                parent.in_team && parent.depth == 0 && policy.allow_cloud_models && !self.engine.session_explicitly_local_only(session_id);
+            if (!policy.allows_remote() && !explicit_team_member) || parent_forbids {
+                return Err(self.engine.cloud_egress_blocked_error(agent_id));
+            }
+            let needs_confirm = policy.requires_confirmation() || parent.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask");
+            if needs_confirm {
+                self.confirm_remote_call(
+                    &parent.run_id,
+                    json!({"agent": agent_id, "task": task}),
+                    format!("Delega il lavoro all'agente remoto «{agent_id}»?"),
+                )
+                .await?;
+            }
             return self.engine.delegate_remote(agent_id, task, &parent.tool_ctx.cancel, Some(&parent.run_id)).await;
         }
         let agent = self.engine.agent(agent_id)?;
-        let profile = self.engine.profile(&agent.inference_profile)?;
+        let (profile, child_route) = self.engine.profile_routed_for_session(&agent.inference_profile, session_id)?;
         let cancel = parent.tool_ctx.cancel.child_token();
         // An agent with a folder of its own is a boundary around the whole run, sub-agents and team members included: when
         // the parent or the sub-agent has one, the sub-agent works in the folder of the parent with the folders the parent was
@@ -332,7 +520,11 @@ impl RunHost for EngineHost {
         if input.in_team && !input.agent.tools.iter().any(|t| t == "*" || t == aiw_agent::internal::TEAM_STATE) {
             input.agent.tools.push(aiw_agent::internal::TEAM_STATE.into());
         }
-        let mut host = EngineHost::new(self.engine.clone(), self.session_id.clone(), Some(parent.run_id.clone()));
+        // Narrow child HybridConfig so a subagent never gains broader cloud access than its parent.
+        input.hybrid = self.narrow_child_hybrid(parent.hybrid.as_ref(), &input.profile, policy);
+        let mut host = EngineHost::new(self.engine.clone(), self.session_id.clone(), Some(parent.run_id.clone()))
+            .with_route(run_id.to_string(), child_route)
+            .with_primary_profile(&input.profile);
         host.deny_approvals = self.deny_approvals;
         host.approval_timeout = self.approval_timeout;
         let host = Arc::new(host);
@@ -440,9 +632,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
         self.engine.ensure_runtime_allowed(&p.runtime_id, false)?;
         let backend = self
             .engine
-            .0
-            .runtimes
-            .backend_for(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
+            .open_backend(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),
@@ -451,7 +641,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             max_tokens: p.params.max_tokens,
             ..Default::default()
         };
-        Self::collect_text(backend, req, CancellationToken::new()).await
+        Self::collect_text(backend, req, self.cancel.clone()).await
     }
 
     async fn run_subworkflow(&self, parent_run_id: &str, workflow_id: &str, inputs: Map<String, Value>, depth: u32) -> Result<String> {

@@ -577,6 +577,133 @@ async fn external_sidecar_enforces_hybrid_gate_confirmation_budget_and_check_pas
     );
 }
 
+#[tokio::test]
+async fn compaction_respects_local_only_hybrid_ask_and_cloud_budget_with_local_and_trim_fallback() {
+    use crate::runner::CLOUD_BUDGET_EVENT;
+
+    let long_history = || {
+        (0..8)
+            .map(|n| aiw_runtimes::Msg::user(format!("messaggio numero {n} con abbastanza testo da attivare la compattazione")))
+            .collect::<Vec<_>>()
+    };
+
+    // 1. Missing HybridConfig (local_only): cloud summarizer is skipped and local base summarizes.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Riassunto locale."), ScriptedBackend::text_turn("Risposta finale.")], true);
+    let cloud_summ = give(&host, "cloud-summ", vec![ScriptedBackend::text_turn("non dovevo")]);
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
+    let mut i = with_roles(dir.path(), rp);
+    i.compact_at = 0.0001;
+    i.history = long_history();
+    assert!(i.hybrid.is_none());
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Risposta finale.");
+    assert_eq!(cloud_summ.requests.lock().unwrap().len(), 0, "local_only must not call cloud summarizer");
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 2, "local base must summarize and answer");
+
+    // 2. hybrid_ask denied: cloud summarizer is not called; falls back to local base.
+    let (host, dir) =
+        setup(vec![ScriptedBackend::text_turn("Riassunto locale dopo rifiuto."), ScriptedBackend::text_turn("Fatto locale.")], false);
+    let cloud_summ = give(&host, "cloud-summ", vec![ScriptedBackend::text_turn("non dovevo")]);
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
+    let mut i = with_roles(dir.path(), rp);
+    i.compact_at = 0.0001;
+    i.history = long_history();
+    i.hybrid = Some(crate::runner::HybridConfig {
+        mode: "hybrid_ask".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Fatto locale.");
+    assert_eq!(cloud_summ.requests.lock().unwrap().len(), 0, "denied hybrid_ask must not call cloud summarizer");
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 2);
+
+    // 3. cloud_budget_exceeded() with cloud base model (no local model available):
+    // skips cloud summarizer and completes via deterministic_trim without calling any remote summarizer.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Risposta dopo trim.")], true);
+    let cloud_summ = give(&host, "cloud-summ", vec![ScriptedBackend::text_turn("non dovevo")]);
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
+    let mut i = with_roles(dir.path(), rp);
+    i.profile.runtime_id = "remote-openai".into();
+    i.compact_at = 0.0001;
+    i.history = (0..8).map(|n| aiw_runtimes::Msg::user(format!("messaggio {n} {}", "x".repeat(400)))).collect();
+    i.hybrid = Some(crate::runner::HybridConfig {
+        mode: "hybrid_auto".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    let budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(50)));
+    budget.record_cloud_tokens(60); // already exceeded
+    i.budget = budget;
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Risposta dopo trim.");
+    assert_eq!(cloud_summ.requests.lock().unwrap().len(), 0, "over-budget compaction must not call cloud summarizer");
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1, "only the main turn ran; compaction used deterministic_trim");
+    assert!(!custom_events(&host, "aiw.compacted").is_empty(), "deterministic_trim must emit aiw.compacted");
+    assert!(!custom_events(&host, CLOUD_BUDGET_EVENT).is_empty(), "budget exhaustion event must be emitted");
+}
+
+#[tokio::test]
+async fn compaction_records_total_and_cloud_token_usage_into_run_budget() {
+    let long_history: Vec<aiw_runtimes::Msg> = (0..8)
+        .map(|n| aiw_runtimes::Msg::user(format!("messaggio numero {n} con abbastanza testo da attivare la compattazione")))
+        .collect();
+
+    // Cloud summarizer records both total and cloud tokens.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Risposta locale.")], true);
+    let summ_turn = vec![
+        aiw_runtimes::ChatDelta::Text("Riassunto cloud compatto.".into()),
+        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 70, completion_tokens: 30, tokens_per_s: None }),
+        aiw_runtimes::ChatDelta::Done { finish_reason: None },
+    ];
+    let cloud_summ = give(&host, "cloud-summ", vec![summ_turn]);
+    let rp = RolePlan { summarize: Some(RoleModel { profile: cloud_prof("cloud-summ"), can_reason: false }), ..Default::default() };
+    let mut i = with_roles(dir.path(), rp);
+    i.compact_at = 0.0001;
+    i.history = long_history.clone();
+    i.hybrid = Some(crate::runner::HybridConfig {
+        mode: "hybrid_auto".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    let budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(500)));
+    i.budget = budget.clone();
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Risposta locale.");
+    assert_eq!(cloud_summ.requests.lock().unwrap().len(), 1);
+    let main_tokens = out.usage.prompt_tokens + out.usage.completion_tokens;
+    assert_eq!(
+        budget.used_tokens(),
+        100 + main_tokens,
+        "summarize_chunked must record total tokens into RunBudget in addition to the main turn"
+    );
+    assert_eq!(budget.used_cloud_tokens(), 100, "cloud summarizer must record cloud tokens into RunBudget");
+
+    // Local summarizer records total tokens only (0 cloud tokens).
+    let local_summ_turn = vec![
+        aiw_runtimes::ChatDelta::Text("Riassunto locale compatto.".into()),
+        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 45, completion_tokens: 15, tokens_per_s: None }),
+        aiw_runtimes::ChatDelta::Done { finish_reason: None },
+    ];
+    let (host, dir) = setup(vec![local_summ_turn, ScriptedBackend::text_turn("Risposta locale.")], true);
+    let mut i = input(dir.path(), "auto");
+    i.compact_at = 0.0001;
+    i.history = long_history;
+    let local_budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(500)));
+    i.budget = local_budget.clone();
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Risposta locale.");
+    let local_main_tokens = out.usage.prompt_tokens + out.usage.completion_tokens;
+    assert_eq!(local_budget.used_tokens(), 60 + local_main_tokens, "local summarizer must record total tokens");
+    assert_eq!(local_budget.used_cloud_tokens(), 0, "local summarizer must not charge cloud tokens");
+}
+
 #[allow(dead_code)]
 fn _assert_host_is_run_host(h: &TestHost) -> &dyn RunHost {
     h
