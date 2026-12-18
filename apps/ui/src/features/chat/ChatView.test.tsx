@@ -11,28 +11,32 @@ const log = () => screen.getByRole("log", { name: "Conversazione" });
 const box = () => screen.getByRole("textbox", { name: "Messaggio" });
 
 describe("chat, simple interface", () => {
-  it("is the Assistente's chat and nothing else: a list of chats, the conversation, the message box, no section links", async () => {
+  it("shows the Assistente's chat with the 5-section simple rail and no technical chat controls", async () => {
     await renderApp({ route: "/chat", mode: "simple" });
     // The address of the last chat is filled in, like the browser would.
     await waitFor(() => expect(location.hash).toBe("#/chat/ses_pdf"));
     expect(within(log()).getByText(/Quanti PDF ci sono in Downloads/)).toBeInTheDocument();
     expect(box()).toBeEnabled();
     expect(screen.getByRole("button", { name: "Invia" })).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Sezioni" });
+    expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).toBeInTheDocument();
     // Nothing technical to choose: no agent, no engine, no «Prompt MCP».
     expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();
     expect(screen.queryByRole("button", { name: "Prompt MCP" })).toBeNull();
-    // Every link of the page leads to a chat.
+    // Every link of the page stays within the 5 allowed simple sections.
     const hrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("#/"));
-    expect(hrefs.filter((h) => !/^#\/chat(\/|\?|$)/.test(h))).toEqual([]);
+    expect(hrefs.filter((h) => !/^#\/($|chat(\/|\?|$)|agents(\/|\?|$)|models(\/|\?|$)|settings(\/|\?|$))/.test(h))).toEqual([]);
   });
 
-  it("an address of another section leads to the chat, and the settings page is not shown", async () => {
-    await renderApp({ route: "/settings", mode: "simple" });
-    await waitFor(() => expect(location.hash).toMatch(/^#\/chat/));
-    expect(screen.queryByRole("heading", { name: "Impostazioni", level: 1 })).toBeNull();
-    expect(box()).toBeInTheDocument();
+  it("redirects a Developer-only section to Home while keeping Settings accessible in simple mode", async () => {
+    const first = await renderApp({ route: "/settings", mode: "simple" });
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    expect(await screen.findByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
+    first.unmount();
+
+    await renderApp({ route: "/evals", mode: "simple" });
+    await waitFor(() => expect(location.hash).toBe("#/"));
   });
 
   it("a new chat is the Assistente's and says how it works in words: the approval mode, no sandbox, the model as text", async () => {
@@ -154,10 +158,14 @@ describe("chat, simple interface", () => {
 });
 
 describe("chat, Developer interface", () => {
-  it("has every section next to the chat, the choice of the agent for a new chat and the prompts of the MCP servers", async () => {
-    await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
+  it("has collapsible sections next to the chat, the choice of the agent for a new chat and the prompts of the MCP servers", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
-    for (const name of ["Runtime", "Sicurezza", "Attività", "Impostazioni", "Modelli"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
+    // Control is expanded by default; expanding Inference reveals Models and Runtimes.
+    for (const name of ["Sicurezza", "Attività", "Impostazioni"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
+    const infBtn = within(nav).getByRole("button", { name: /^Inferenza/ });
+    if (infBtn.getAttribute("aria-expanded") === "false") await user.click(infBtn);
+    for (const name of ["Runtime", "Modelli"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Agente della nuova sessione" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Prompt MCP" })).toBeInTheDocument();
     expect(location.hash).toBe("#/chat/ses_pdf");

@@ -97,7 +97,7 @@ export function MoreSheet({
       : routingModeHint(routingMode);
   return (
     <>
-    <Sheet title={sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
+    <Sheet title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
       <div className="stack stack-lg more-sheet">
         <DeviceChip onNavigate={onClose} />
         {simple && (

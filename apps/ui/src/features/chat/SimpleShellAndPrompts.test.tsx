@@ -10,7 +10,7 @@ const box = () => screen.getByRole("textbox", { name: "Messaggio" });
 describe("Simple shell unification, ConversationOptions, and hook gating", () => {
   it("opens the command palette from the unified Simple sidebar Ctrl K button", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
-    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
+    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5);
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     expect(within(sidebar).getByText("AI Workspace")).toBeInTheDocument();
     await user.click(within(sidebar).getByRole("button", { name: /Cerca Ctrl K/ }));
