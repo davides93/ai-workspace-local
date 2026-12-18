@@ -8,14 +8,14 @@
 //! * every tool refuses to work outside a chat run the server started for a person
 //!   (`require_origin`), and the ones that change something also unless that person is the owner
 //!   (`require_owner`); both before the arguments are even read;
-//! * the answer is short text or JSON, never longer than [`MAX_OUTPUT`] bytes, and it never
+//! * the answer is short text or JSON, never longer than [`super::MAX_OUTPUT`] bytes, and it never
 //!   holds a secret: provider text goes through the redactor of the diagnostics, and the finished
 //!   answer (or error) is cleaned of the exact values of every secret the app stores;
 //! * an error of the engine reaches the model in Italian, calmly, with what it can do next.
 
-use super::{require_origin, require_owner};
+use super::{clip, finish_json, finish_text, require_origin, require_owner, scrub_str, secret_values, text, url_safe};
 use crate::{Engine, Inner};
-use aiw_core::api::{CatalogModel, LocalModel, ModelSource, PullRequest, RemoteModel, RemoteModelDetail, RuntimeCompat, SECRET_MASK};
+use aiw_core::api::{CatalogModel, LocalModel, ModelSource, PullRequest, RemoteModel, RemoteModelDetail, RuntimeCompat};
 use aiw_core::{Error, Result};
 use aiw_models::hub::SearchQuery;
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput};
@@ -24,11 +24,6 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Weak};
 
-/// Longest answer, in bytes: the agent loop keeps a tool result of at most this many bytes
-/// (`MAX_TOOL_OUTPUT` in `runner.rs`, compared with `str::len`) and cuts a longer one in the middle.
-const MAX_OUTPUT: usize = 24_000;
-/// A stored value shorter than this is not hunted for in the answer: it would also match ordinary words.
-const MIN_SECRET_LEN: usize = 6;
 /// Entries of a search when the caller does not say, and the most it may ask for.
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 30;
@@ -62,14 +57,6 @@ fn limit_arg(args: &Value) -> usize {
     asked.map(|n| n as usize).unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
 }
 
-fn clip(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
-    }
-}
-
 /// Longest piece of text written by the model that a confirmation card shows (an id, a name), and the
 /// longest address: what the owner reads before saying yes is short and always on one line.
 const CARD_PART: usize = 80;
@@ -99,16 +86,6 @@ fn card(s: &str, max: usize) -> String {
     }
 }
 
-/// Free text from elsewhere (a provider, an error): `token=…`, `password: …`, `Bearer …` and
-/// credentials in URLs are hidden by the redactor of the diagnostics.
-fn redact(s: &str) -> String {
-    crate::diagnostics::scrub_line(s)
-}
-
-fn text(s: &str, max: usize) -> String {
-    redact(&clip(s, max))
-}
-
 /// [`text`] for what a provider or an engine says (it can repeat a key it was given): the stored
 /// secrets are hidden first and the text is cut after, so a value that the length limit would cut
 /// in two cannot leave its first half behind.
@@ -120,40 +97,6 @@ fn mb(bytes: u64) -> u64 {
     bytes / (1024 * 1024)
 }
 
-/// The exact values of the secrets the app stores, the longest first (so that a value that
-/// contains another is replaced whole).
-fn secret_values(e: &Engine) -> Vec<String> {
-    let mut secrets: Vec<String> = e.known_secrets().into_iter().filter(|s| s.chars().count() >= MIN_SECRET_LEN).collect();
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    secrets.dedup();
-    secrets
-}
-
-fn scrub_str(s: &str, secrets: &[String]) -> String {
-    let mut out = redact(s);
-    for secret in secrets {
-        if out.contains(secret.as_str()) {
-            out = out.replace(secret.as_str(), SECRET_MASK);
-        }
-    }
-    out
-}
-
-fn scrub_value(v: &mut Value, secrets: &[String]) {
-    match v {
-        Value::String(s) => {
-            for secret in secrets {
-                if s.contains(secret.as_str()) {
-                    *s = s.replace(secret.as_str(), SECRET_MASK);
-                }
-            }
-        }
-        Value::Array(a) => a.iter_mut().for_each(|x| scrub_value(x, secrets)),
-        Value::Object(m) => m.values_mut().for_each(|x| scrub_value(x, secrets)),
-        _ => {}
-    }
-}
-
 /// What a tool answers: JSON for a list or a detail, a short sentence for an action.
 enum Answer {
     Json(Value),
@@ -162,23 +105,11 @@ enum Answer {
 
 /// The text the model reads: cleaned of every stored secret and within the size the agent loop accepts.
 fn finish(e: &Engine, answer: Answer) -> String {
-    let secrets = secret_values(e);
-    let text = match answer {
-        Answer::Json(mut v) => {
-            scrub_value(&mut v, &secrets);
-            v.to_string()
-        }
-        Answer::Text(t) => scrub_str(&t, &secrets),
-    };
-    if text.len() <= MAX_OUTPUT {
-        return text;
-    }
     const CUT: &str = "… [risposta troncata: restringi la richiesta]";
-    let mut end = MAX_OUTPUT - CUT.len();
-    while !text.is_char_boundary(end) {
-        end -= 1;
+    match answer {
+        Answer::Json(v) => finish_json(e, v, CUT),
+        Answer::Text(t) => finish_text(e, &t, CUT),
     }
-    format!("{}{CUT}", &text[..end])
 }
 
 /// The error the model reads: the same kind of error with its text cleaned of every stored
@@ -198,6 +129,7 @@ fn safe_error(e: &Engine, err: Error) -> Error {
         Error::Upstream(m) => Error::Upstream(clean(m)),
         Error::Other(m) => Error::Other(clean(m)),
         Error::Cancelled => Error::Cancelled,
+        Error::Coded { inner, code, params } => safe_error(e, *inner).with_code(code, params),
         // The text of these two comes from the system or a library, often in English: say it in Italian.
         Error::Io(x) => Error::Other(clean(format!("errore di lettura o scrittura sul disco ({x})"))),
         Error::Json(x) => Error::Other(clean(format!("risposta non leggibile ({x})"))),
@@ -227,6 +159,7 @@ fn explain(what: &str, err: Error) -> Error {
             Error::Upstream(with(m, "Il servizio non risponde adesso: si può riprovare più tardi o scegliere un modello dal catalogo."))
         }
         Error::Cancelled => Error::Cancelled,
+        Error::Coded { inner, code, params } => explain(what, *inner).with_code(code, params),
         Error::Io(x) => Error::Other(with(format!("errore di lettura o scrittura sul disco ({x})"), "")),
         Error::Json(x) => Error::Other(with(format!("risposta non leggibile ({x})"), "")),
     }
@@ -448,16 +381,6 @@ enum DownloadPlan {
     Cancel(String),
     /// Start one: the request of the engine and the short line the confirmation card shows.
     Pull { request: PullRequest, subject: String },
-}
-
-/// An address without what could be a secret: no user or password, no query, no fragment.
-fn url_safe(raw: &str) -> String {
-    let Ok(mut u) = reqwest::Url::parse(raw.trim()) else { return "(indirizzo non leggibile)".into() };
-    let _ = u.set_username("");
-    let _ = u.set_password(None);
-    u.set_query(None);
-    u.set_fragment(None);
-    u.to_string()
 }
 
 /// The address of a file to download: http or https, and nothing that looks like a credential in it
@@ -1190,9 +1113,10 @@ async fn runtime_install(e: &Engine, args: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::management::test_ctx;
+    use crate::management::{scrub_value, test_ctx, MAX_OUTPUT, MIN_SECRET_LEN};
     use crate::tests::engine;
     use crate::RunOrigin;
+    use aiw_core::api::SECRET_MASK;
     use axum::extract::{Path as AxPath, Query as AxQuery, State as AxState};
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
@@ -2195,8 +2119,12 @@ mod tests {
             download.subject(&json!({"provider": "hf", "model": "m".repeat(5000), "variant": "Q4_K_M"})).as_deref(),
             Some(format!("hf:{}… (Q4_K_M)", "m".repeat(CARD_PART)).as_str())
         );
-        let url = download.subject(&json!({"url": format!("https://ex.org/{}", "a".repeat(5000))})).unwrap();
-        assert!(url.starts_with("https://ex.org/aaa") && url.ends_with('…') && url.chars().count() == CARD_URL + 1, "{url}");
+        let url = download.subject(&json!({"url": format!("https://ex.org{}", "/seg".repeat(80))})).unwrap();
+        assert!(url.starts_with("https://ex.org/seg/seg") && url.ends_with('…') && url.chars().count() == CARD_URL + 1, "{url}");
+        let long_seg_url = format!("https://ex.org/models/{}/file.gguf", "a".repeat(25));
+        assert_eq!(download.subject(&json!({"url": long_seg_url})).as_deref(), Some("https://ex.org/models/omesso/file.gguf"));
+        let DownloadPlan::Pull { request: url_req, .. } = download_plan(&json!({"url": long_seg_url})).unwrap() else { panic!() };
+        assert_eq!(url_req, PullRequest::Url { url: long_seg_url, file_name: None, sha256: None });
         assert_eq!(
             download.subject(&json!({"cancel": "d".repeat(5000)})).as_deref(),
             Some(format!("annulla {}…", "d".repeat(CARD_PART)).as_str())
