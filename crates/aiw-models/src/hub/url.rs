@@ -1,17 +1,15 @@
 //! Direct URL provider: one model file at an arbitrary `http(s)` address. Never sends credentials
 //! (the tokens of the other providers stay with their hosts).
 
-use super::http::{net_error, status_error, USER_AGENT};
+use super::http::{net_error, status_error, vet_model_url, VettedModelUrl, USER_AGENT};
 use super::{FileJob, ModelProvider, SearchQuery};
 use crate::relpath::native_rel;
 use aiw_core::api::{ModelProviderInfo, ModelVariant, RemoteFile, RemoteModel, RemoteModelDetail, SearchPage};
-use aiw_core::net::{is_blocked_ip, is_localhost_name, is_loopback_ip};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -70,57 +68,6 @@ fn disposition_name(h: &str) -> Option<String> {
         return Some(percent_decode(&v));
     }
     part("filename=").map(|v| v.trim_matches('"').to_string())
-}
-
-/// A model URL that passed SSRF vetting, together with the resolved socket addresses to pin the
-/// connection to (empty for IP literals).
-#[derive(Debug, Clone)]
-struct VettedModelUrl {
-    url: Url,
-    addrs: Vec<SocketAddr>,
-}
-
-async fn system_resolve(host: String, port: u16) -> std::io::Result<Vec<IpAddr>> {
-    let found = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), port)))
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout DNS"))??;
-    Ok(found.map(|s| s.ip()).collect())
-}
-
-async fn vet_model_url(url: Url, allow_loopback: bool) -> Result<VettedModelUrl> {
-    vet_model_url_with(url, allow_loopback, system_resolve).await
-}
-
-async fn vet_model_url_with<R, F>(url: Url, allow_loopback: bool, resolve: R) -> Result<VettedModelUrl>
-where
-    R: Fn(String, u16) -> F,
-    F: Future<Output = std::io::Result<Vec<IpAddr>>>,
-{
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(Error::Invalid("serve un URL http o https".into()));
-    }
-    let host = url.host_str().ok_or_else(|| Error::Invalid("serve un URL http o https".into()))?.to_ascii_lowercase();
-    let blocked = |ip: &IpAddr| is_blocked_ip(ip) && !(allow_loopback && is_loopback_ip(ip));
-    let denied = || Error::Denied(format!("{host} è un indirizzo locale o privato non consentito"));
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = bare.parse::<IpAddr>() {
-        return if blocked(&ip) { Err(denied()) } else { Ok(VettedModelUrl { url, addrs: vec![] }) };
-    }
-    let name = bare.trim_end_matches('.');
-    if is_localhost_name(name) && !allow_loopback {
-        return Err(denied());
-    }
-    let port = url.port_or_known_default().unwrap_or(80);
-    let ips = match resolve(name.to_string(), port).await {
-        Ok(ips) if !ips.is_empty() => ips,
-        Ok(_) => return Err(Error::Upstream(format!("impossibile risolvere {host}"))),
-        Err(e) => return Err(Error::Upstream(format!("impossibile risolvere {host}: {e}"))),
-    };
-    // Every resolved address counts: a hostname returning both public and private records is rejected.
-    if ips.iter().any(blocked) {
-        return Err(denied());
-    }
-    Ok(VettedModelUrl { url, addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect() })
 }
 
 impl UrlProvider {
@@ -575,6 +522,9 @@ mod tests {
 
     #[tokio::test]
     async fn mixed_public_and_private_dns_records_are_rejected_and_public_ones_are_pinned() {
+        use super::super::http::vet_model_url_with;
+        use std::net::{IpAddr, SocketAddr};
+
         let answer = |ips: Vec<&'static str>| {
             move |_h: String, _p: u16| {
                 let parsed: Vec<IpAddr> = ips.iter().map(|s| s.parse().unwrap()).collect();
