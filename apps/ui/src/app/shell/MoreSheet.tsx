@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import {
+  effectiveRoutingCeiling,
+  effectiveRoutingMode,
   isCloudModelsBlocked,
   isRemoteOpenAiConfigured,
   isRoutingModeBlocked,
-  parseRoutingMode,
   ROUTING_MODES,
   routingModeHint,
   routingModeLabel,
-  workspaceRoutingCeiling,
 } from "../../shared/lib/routing";
 import type { RoutingMode } from "../../shared/api/types";
 import { Icon, Segmented, Sheet, Toggle } from "../../shared/ui";
@@ -33,7 +33,7 @@ import { useSystem } from "../../shared/query/system";
 import { ContainerSetup } from "../../features/containers/ContainerSetup";
 import type { MenuSection } from "./openMenu";
 
-import { t } from "../../shared/i18n";
+import { t, tNode } from "../../shared/i18n";
 /**
  * "Altro" sheet of the phone tab bar: every section, the current device, theme and the kill switch.
  * In the simple interface it is the menu of the chat (title «Menu», no grid of sections: there is one place to be):
@@ -69,11 +69,9 @@ export function MoreSheet({
   const strictOffline = isLocalOnly(eff);
   const cloudBlocked = isCloudModelsBlocked(cfg.data);
   const lines = eff ? privacyLines(eff, runtimes.data) : [];
-  const rawRoutingMode = parseRoutingMode(eff?.["routing.mode"]);
-  const routingMode: RoutingMode = cloudBlocked ? "local_only" : rawRoutingMode;
-  const workspaceCeiling = workspaceRoutingCeiling(cfg.data);
-  const effectiveCeiling: RoutingMode | null = cloudBlocked ? "local_only" : workspaceCeiling;
-  const workspaceRestricted = !cloudBlocked && workspaceCeiling !== null && workspaceCeiling !== "hybrid_auto";
+  const routingMode = effectiveRoutingMode(cfg.data);
+  const effectiveCeiling = effectiveRoutingCeiling(cfg.data);
+  const workspaceRestricted = !cloudBlocked && effectiveCeiling !== null && effectiveCeiling !== "hybrid_auto";
   const remoteConfigured = isRemoteOpenAiConfigured(runtimes.data);
 
   useEffect(() => {
@@ -190,15 +188,37 @@ export function MoreSheet({
                 }))}
               />
               <span className="muted text-sm" data-testid="more-routing-hint">{routingHint}</span>
-              {workspaceRestricted && workspaceCeiling && (
+              {cloudBlocked && (
+                <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-privacy-notice">
+                  <Icon name="lock" size={15} />
+                  <span>
+                    {tNode("shell.routing_privacy_locked", {
+                      link: simple ? (
+                        <button
+                          type="button"
+                          className="ws-note-link"
+                          onClick={() => privacySectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" })}
+                        >
+                          {t("settings.privacy_e_controllo")}
+                        </button>
+                      ) : (
+                        <Link to="/settings" className="ws-note-link" onClick={onClose}>
+                          {t("settings.privacy_e_controllo")}
+                        </Link>
+                      ),
+                    })}
+                  </span>
+                </div>
+              )}
+              {workspaceRestricted && effectiveCeiling && (
                 <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
                   <Icon name="lock" size={15} />
-                  <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(workspaceCeiling) })}</span>
+                  <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(effectiveCeiling) })}</span>
                 </div>
               )}
             </div>
           </section>
-          {runtimes.data && !remoteConfigured && (
+          {!cloudBlocked && runtimes.data && !remoteConfigured && (
             <div className="ws-note" role="status" data-testid="more-routing-remote-notice">
               <Icon name="cloud" size={15} />
               <span>{t("shell.routing_remote_unconfigured")}</span>

@@ -104,5 +104,6 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.routing_strict_offline_reason": "Strict offline mode is on. Turn it off above to allow cloud routing.",
   "shell.routing_privacy_blocked_reason": "Global privacy settings block cloud models, so cloud escalation is disabled.",
   "shell.routing_workspace_restricted": "The effective mode restricts routing to “{mode}”: looser options are disabled.",
+  "shell.routing_privacy_locked": "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
   "shell.routing_remote_unconfigured": "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
 } as const;
