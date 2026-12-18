@@ -195,7 +195,7 @@ export function InspectorBody({
 
       {session && onPatchSession && <hr className="ws-insp-divider" />}
 
-      <Section title={tr("chat.prestazioni")} aside={running ? <Pill tone="run"><Led tone="run" small />{t("chat.in_esecuzione")}</Pill> : undefined}>
+      <Section title={tr("chat.prestazioni")} aside={running ? <Pill tone="run"><Led tone="run" small decorative />{t("chat.in_esecuzione")}</Pill> : undefined}>
         <div className="ws-stats">
           <div className="ws-stat"><b>{u?.tokens_per_s !== undefined ? formatNumber(u.tokens_per_s, 1) : "—"}</b><span>tok/s</span></div>
           <div className="ws-stat"><b>{u ? tokens(u.prompt_tokens) : "—"}</b><span>{tr("chat.prompt")}</span></div>
@@ -215,7 +215,7 @@ export function InspectorBody({
           <ul className="ws-todos">
             {todos.map((todo, i) => (
               <li key={i} className={`ws-todo ${todo.status}`}>
-                {todo.status === "completed" ? <Icon name="check" size={15} /> : <Led tone={todo.status === "in_progress" ? "run" : "off"} className="ws-todo-led" />}
+                {todo.status === "completed" ? <Icon name="check" size={15} /> : <Led tone={todo.status === "in_progress" ? "run" : "off"} className="ws-todo-led" decorative />}
                 <span>{todo.content}</span>
                 <span className="sr-only">{todo.status === "completed" ? tr("chat.completato") : todo.status === "in_progress" ? tr("chat.in_corso") : tr("chat.da_fare")}</span>
               </li>
