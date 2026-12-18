@@ -20,6 +20,7 @@ import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
   folderGrants, remoteAgents, runtimes, sessionMessages, sessions, sleep, system, teams, tools, workflowRuns, workflows, MOCK_DIFF, GB, fitFor,
 } from "./fixtures";
+import { localizeMockConfigSchema, localizeMockRuntime } from "./localize";
 import { demoLesson, lessonProblem, lessons } from "./lessons";
 import * as mem from "./memories";
 import * as kb from "./kb";
@@ -240,11 +241,11 @@ export class MockTransport implements Transport {
     };
   }
 
-  async runtimes() { return structuredClone(runtimes); }
+  async runtimes() { return runtimes.map(localizeMockRuntime); }
   async refreshRuntimes() {
     await sleep(700);
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "runtime.refresh", detail: "Rilevamento di tutti i runtime" });
-    return structuredClone(runtimes);
+    return runtimes.map(localizeMockRuntime);
   }
   async runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) {
     const r = runtimes.find((x) => x.id === id);
@@ -262,12 +263,12 @@ export class MockTransport implements Transport {
       r.loaded_models = [];
     }
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: `runtime.${action}`, detail: r.name });
-    return structuredClone(r);
+    return localizeMockRuntime(r);
   }
   async updateRuntimeSettings(id: string, settings: Record<string, unknown>) {
     const r = runtimes.find((x) => x.id === id)!;
     r.settings = { ...r.settings, ...settings };
-    return structuredClone(r);
+    return localizeMockRuntime(r);
   }
 
   async models() { return structuredClone(models); }
@@ -1656,11 +1657,34 @@ export class MockTransport implements Transport {
     }
   }
 
-  async workflows() { return structuredClone(workflows); }
+  async workflows() {
+    return structuredClone(workflows).map((w) =>
+      w.trigger.kind === "webhook" && w.trigger.secret ? { ...w, trigger: { kind: "webhook" as const, secret: SECRET_MASK } } : w,
+    );
+  }
   async saveWorkflow(w: WorkflowDef) {
     const i = workflows.findIndex((x) => x.id === w.id);
-    if (i >= 0) workflows[i] = w; else workflows.push(w);
-    return w;
+    const prev = i >= 0 ? workflows[i] : undefined;
+    const saved = structuredClone(w);
+    let preserved = false;
+    if (saved.trigger.kind === "webhook") {
+      const existing = prev?.trigger.kind === "webhook" && prev.trigger.secret ? prev.trigger.secret : "";
+      const incoming = (saved.trigger.secret ?? "").trim();
+      if (saved.trigger.secret === SECRET_MASK || incoming === "") {
+        if (existing) {
+          saved.trigger.secret = existing;
+          preserved = true;
+        } else {
+          saved.trigger.secret = `${nid("wh")}${nid("sec")}`;
+        }
+      } else if (incoming.length < 16) {
+        saved.trigger.secret = `${nid("wh")}${nid("sec")}`;
+      }
+    }
+    if (i >= 0) workflows[i] = saved; else workflows.push(saved);
+    const out = structuredClone(saved);
+    if (preserved && out.trigger.kind === "webhook") out.trigger.secret = SECRET_MASK;
+    return out;
   }
   async deleteWorkflow(id: string) {
     const i = workflows.findIndex((w) => w.id === id);
@@ -2093,7 +2117,7 @@ export class MockTransport implements Transport {
   async config() {
     // Secrets never leave as they are: the API shows the mask.
     const layers = structuredClone(configLayers).map((l) => ({ ...l, values: maskConfigSecrets(l.values ?? {}) }));
-    return { layers, effective: maskConfigSecrets(effective()), schema: configSchema };
+    return { layers, effective: maskConfigSecrets(effective()), schema: localizeMockConfigSchema(configSchema) };
   }
   async setConfig(layer: "global" | "device" | "workspace", key: string, value: unknown) {
     const l = configLayers.find((x) => x.name === layer)!;

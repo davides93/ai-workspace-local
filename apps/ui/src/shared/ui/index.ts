@@ -9,7 +9,7 @@ export { Segmented, type SegmentedOption } from "./Segmented";
 export { Tabs, TabPanel, tabId, panelId, type TabItem } from "./Tabs";
 export { Field, Input, Select, Textarea, useFieldIds, type FieldIds } from "./Field";
 export { Dialog, Drawer, Sheet } from "./Dialog";
-export { ModalShell, useModal } from "./modal";
+export { ModalShell, useModal, type UseModalOptions } from "./modal";
 export { PageHeader, Page, Panel, Section, MasterDetail, BackLink, KeyValue } from "./layout";
 export { DataTable, type Column } from "./DataTable";
 export { EmptyState, ErrorState, Skeleton, SkeletonLines, PageSkeleton, QueryState } from "./states";
