@@ -13,7 +13,7 @@ import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
-import type { BranchSessionInput, Session } from "../../shared/api/types";
+import type { BranchSessionInput, KbCollection, Session } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
@@ -50,6 +50,9 @@ import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
 import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
 import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
+import { useKbCollections } from "../documents/api";
+import { onOpenDocumentsDrawer } from "../documents/openDocumentsDrawer";
+import { withKnowledgeContext } from "./model/knowledge";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import { useAttachments } from "./useAttachments";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
@@ -75,6 +78,8 @@ const chatPath = (id: string) => `/chat/${encodeURIComponent(id)}`;
 const LessonsPanel = lazy(() => import("../learning/components/LessonsPanel").then((m) => ({ default: m.LessonsPanel })));
 // The live view of the controlled browser (image, keyboard, controls) is only loaded when the panel is opened, or a request for help shows its card.
 const BrowserPanel = lazy(() => import("../browser/BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
+// The inline Documents drawer is only loaded when opened in Simple mode.
+const DocumentsDrawer = lazy(() => import("../documents/components/DocumentsDrawer").then((m) => ({ default: m.DocumentsDrawer })));
 
 /**
  * Workspace: sessions on the left, the conversation in the middle, the run panel on the right.
@@ -195,6 +200,16 @@ export function ChatView() {
   const [focusTick, setFocusTick] = useState(0);
   const [showLessons, setShowLessons] = useState(false);
   const [showProactive, setShowProactive] = useState(false);
+  const [showDocuments, setShowDocuments] = useState(false);
+  const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
+  const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
+  const kbCollections = useKbCollections(simple);
+  const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
+  const selectedCollections = useMemo(
+    () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
+    [selectedCollectionIds, collections],
+  );
+  const hasDocuments = useMemo(() => collections.some((c) => c.documents > 0), [collections]);
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
@@ -252,13 +267,18 @@ export function ChatView() {
   }, [conv.running, conv.items]);
 
   const attachments = useAttachments();
-  // Files belong to the conversation they were chosen in.
+  // Files and selected Knowledge Base collections belong to the conversation they were chosen in.
   const { clear: clearAttachments } = attachments;
-  useEffect(() => clearAttachments(), [openId, clearAttachments]);
+  useEffect(() => {
+    clearAttachments();
+    setSelectedCollectionIds([]);
+    setKnowledgePickerOpen(false);
+  }, [openId, clearAttachments]);
 
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
   useEffect(() => (simple ? onOpenProactiveDrawer(() => setShowProactive(true)) : undefined), [simple]);
+  useEffect(() => (simple ? onOpenDocumentsDrawer(() => setShowDocuments(true)) : undefined), [simple]);
   useEffect(() => {
     if (!openId) return;
     const seed = takeComposerSeed();
@@ -280,14 +300,18 @@ export function ChatView() {
   );
 
   const send = () => {
-    const text = input.trim();
+    const rawText = input.trim();
     const files = attachments.files;
-    if (!text && files.length === 0) return;
+    if (!rawText && files.length === 0) return;
+    const pickedIds = selectedCollectionIds;
+    const text = withKnowledgeContext(rawText, selectedCollections.map((c) => c.name));
     if (!openId) {
       if (!defaultAgent || lazySending) return;
       setLazySending(true);
       setInput("");
       attachments.clear();
+      setSelectedCollectionIds([]);
+      setKnowledgePickerOpen(false);
       void (async () => {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
@@ -297,8 +321,9 @@ export function ChatView() {
           void qc.invalidateQueries({ queryKey: qk.sessions.all() });
           navigate(chatPath(s.id));
         } catch (e) {
-          setInput(text);
+          setInput(rawText);
           attachments.restore(files);
+          setSelectedCollectionIds(pickedIds);
           toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
         } finally {
           setLazySending(false);
@@ -309,25 +334,32 @@ export function ChatView() {
     if (lazySending || (conv.running && !conv.hasOpenPrompt)) return;
     setInput("");
     attachments.clear();
+    setSelectedCollectionIds([]);
+    setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
     // A message that could not start gives its text and its files back.
     void conv.send(text, () => {
-      setInput(text);
+      setInput(rawText);
       attachments.restore(files);
+      setSelectedCollectionIds(pickedIds);
     }, files);
   };
 
   const sendInNewBranch = () => {
-    const text = input.trim();
+    const rawText = input.trim();
     const files = attachments.files;
-    if ((!text && files.length === 0) || !openId || lazySending) return;
+    if ((!rawText && files.length === 0) || !openId || lazySending) return;
+    const pickedIds = selectedCollectionIds;
+    const text = withKnowledgeContext(rawText, selectedCollections.map((c) => c.name));
     setLazySending(true);
     setInput("");
     attachments.clear();
+    setSelectedCollectionIds([]);
+    setKnowledgePickerOpen(false);
     void (async () => {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
-        const child = await api.branchSession(openId, { title: text.slice(0, 60) || undefined });
+        const child = await api.branchSession(openId, { title: rawText.slice(0, 60) || undefined });
         await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined);
         qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -335,8 +367,9 @@ export function ChatView() {
         setDebouncedQuery("");
         navigate(chatPath(child.id));
       } catch (e) {
-        setInput(text);
+        setInput(rawText);
         attachments.restore(files);
+        setSelectedCollectionIds(pickedIds);
         toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
       } finally {
         setLazySending(false);
@@ -424,6 +457,17 @@ export function ChatView() {
   });
 
   const pick = (text: string) => { setInput(text); setFocusTick((n) => n + 1); };
+  const pickDocuments = (text: string) => {
+    setInput(text);
+    setFocusTick((n) => n + 1);
+    setKnowledgePickerOpen(true);
+  };
+  const toggleCollection = (col: KbCollection) => {
+    setSelectedCollectionIds((prev) => (prev.includes(col.id) ? prev.filter((id) => id !== col.id) : [...prev, col.id]));
+  };
+  const removeCollection = (id: string) => {
+    setSelectedCollectionIds((prev) => prev.filter((x) => x !== id));
+  };
   const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
@@ -468,7 +512,7 @@ export function ChatView() {
                   action={<Button variant="primary" icon="plus" disabled={!defaultAgent || createSession.isPending} onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}>{tr("chat.nuova_sessione")}</Button>}
                 />
               );
-              return simple ? <SimpleEmpty noSession onPick={pick} fallback={first} /> : first;
+              return simple ? <SimpleEmpty noSession onPick={pick} hasDocuments={hasDocuments} onOpenDocuments={() => setShowDocuments(true)} onPickDocuments={pickDocuments} fallback={first} /> : first;
             })()}
           </div>
         ) : (
@@ -477,7 +521,7 @@ export function ChatView() {
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
             onBranch={openId ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
-            empty={simple ? <SimpleEmpty noSession={false} onPick={pick} /> : <ChatEmpty onPick={pick} />}
+            empty={simple ? <SimpleEmpty noSession={false} onPick={pick} hasDocuments={hasDocuments} onOpenDocuments={() => setShowDocuments(true)} onPickDocuments={pickDocuments} /> : <ChatEmpty onPick={pick} />}
           />
         )}
         {lessonToReview && (
@@ -536,6 +580,15 @@ export function ChatView() {
         )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
+          knowledge={simple ? {
+            collections,
+            selected: selectedCollections,
+            onToggle: toggleCollection,
+            onRemove: removeCollection,
+            onManage: () => setShowDocuments(true),
+            pickerOpen: knowledgePickerOpen,
+            onPickerOpenChange: setKnowledgePickerOpen,
+          } : undefined}
           value={input} onChange={setInput} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop}
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
@@ -592,6 +645,13 @@ export function ChatView() {
         </Drawer>
       )}
       {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
+      {simple && showDocuments && (
+        <Drawer title={tr("documents.documenti")} subtitle={tr("documents.i_file_che_l_assistente")} onClose={() => setShowDocuments(false)}>
+          <Suspense fallback={<SkeletonLines lines={4} />}>
+            <DocumentsDrawer onClose={() => setShowDocuments(false)} />
+          </Suspense>
+        </Drawer>
+      )}
     </div>
     </BrowserUiContext.Provider>
     </ChatActionsContext.Provider>
