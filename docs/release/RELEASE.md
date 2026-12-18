@@ -63,9 +63,11 @@ artefatti restano scaricabili dalla pagina dell'esecuzione).
 3. **`core-tests`** esegue `cargo test --no-fail-fast` su macOS e Windows (solo se è selezionato un target di default).
 4. **`daemon-arm64`**, **`cuda`** e **`vulkan`**: i lavori facoltativi, vedi sotto. Non fermano mai la release.
 5. **`publish`** (solo con un tag, o con *Run workflow* e un `tag`): aspetta `desktop`, `core-tests` e i lavori
-   facoltativi, scarica gli artefatti `aiw-*`, rinomina, calcola `SHA256SUMS.txt`, crea la release **come bozza** con
-   tutti i file e solo dopo la pubblica. Non parte se `desktop` o `core-tests` sono falliti o annullati (può partire se
-   sono stati saltati, per esempio in un'esecuzione manuale con soli target non predefiniti).
+   facoltativi, scarica gli artefatti `aiw-*`, rinomina, calcola `SHA256SUMS.txt`, genera le attestazioni di provenienza
+   della build su GitHub (`actions/attest-build-provenance`) per tutti i file in `release/`, crea la release **come bozza**
+   con tutti i file e solo dopo la pubblica. Non parte se `desktop` o `core-tests` sono falliti o annullati (può partire se
+   sono stati saltati, per esempio in un'esecuzione manuale con soli target non predefiniti). Se la generazione delle
+   attestazioni fallisce, il lavoro si ferma prima di creare o rendere immutabile la release.
 
 Il repository ha le **release immutabili**: i file si possono allegare solo mentre la release è una bozza, e pubblicarla
 blocca per sempre release e tag. Per questo la release nasce come bozza con tutti i file.
@@ -188,12 +190,21 @@ nell'esecuzione 42513812773 che aveva dimostrato la correzione).
 - **Linux x64** e il daemon x64/macOS: l'app Linux x64 e il daemon `aiw` non sono più pubblicati dalla release (tolti con
   il commit `3cb23ae`); `ci.yml` compila solo la shell Linux. Si recuperano dal flusso di allora se servono.
 
-## 4. Firma
+## 4. Firma e attestazioni di provenienza
 
 Con i segreti configurati (`docs/release/FIRMA.md`): macOS Developer ID + notarizzazione; Windows con PFX o Azure Trusted
 Signing, scelto dai segreti presenti. Senza segreti la release esce non firmata e il lavoro lo scrive in un avviso. I
 lavori arm64 usano gli stessi passi di Windows. Nessun segreto si stampa nei log: passano solo da variabili `env` dei passi.
 I daemon (`aiw-*`) non sono firmati in nessun caso.
+
+Indipendentemente dai segreti di firma, il lavoro `publish` genera sempre attestazioni crittografiche di provenienza della
+build (SLSA) tramite `actions/attest-build-provenance` per ogni file in `release/*` (installer desktop, daemon `aiw-*` e
+`SHA256SUMS.txt`), senza aggiungere file alla release né richiedere segreti. Chi scarica un file può verificarne l'origine
+(repository, flusso di lavoro e commit) con GitHub CLI:
+
+```bash
+gh attestation verify <file> --repo davides93/ai-workspace-local
+```
 
 ## 5. Dopo la pubblicazione
 
