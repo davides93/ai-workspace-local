@@ -24,6 +24,9 @@ const SANDBOX_DETAIL: &str =
 /// Resolves a model id (as shown in the UI) to a file or directory path.
 pub type ModelResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
+/// Resolves a model id to its paired multimodal projector (`mmproj`) file path, if any.
+pub type MmprojResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
 #[derive(Debug, Clone, Default)]
 struct Status {
     status: String,
@@ -46,6 +49,7 @@ pub struct RuntimeRegistry {
     bin_dirs: Vec<PathBuf>,
     models_dir: PathBuf,
     resolver: RwLock<Option<ModelResolver>>,
+    mmproj_resolver: RwLock<Option<MmprojResolver>>,
     /// Exact known secrets loaded from the host engine for cloud privacy masking.
     secrets_provider: RwLock<Option<SecretsProvider>>,
     /// Workspace/global cloud privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
@@ -89,6 +93,7 @@ impl RuntimeRegistry {
             bin_dirs,
             models_dir,
             resolver: RwLock::new(None),
+            mmproj_resolver: RwLock::new(None),
             secrets_provider: RwLock::new(None),
             privacy_defaults_provider: RwLock::new(None),
             start_locks: StdMutex::new(HashMap::new()),
@@ -180,6 +185,10 @@ impl RuntimeRegistry {
 
     pub fn set_model_resolver(&self, r: ModelResolver) {
         *self.resolver.write().unwrap() = Some(r);
+    }
+
+    pub fn set_mmproj_resolver(&self, r: MmprojResolver) {
+        *self.mmproj_resolver.write().unwrap() = Some(r);
     }
 
     /// Registers a callback supplying exact stored secrets (e.g. `Engine::known_secrets`) for
@@ -486,7 +495,11 @@ impl RuntimeRegistry {
     }
 
     pub fn info(&self, id: &str) -> Result<RuntimeInfo> {
-        let m = self.manifest(id)?;
+        self.info_for(id, aiw_core::Locale::It)
+    }
+
+    pub fn info_for(&self, id: &str, locale: aiw_core::Locale) -> Result<RuntimeInfo> {
+        let m = self.manifest(id)?.localized(locale);
         let s =
             self.status.read().unwrap().get(id).cloned().unwrap_or(Status {
                 status: if self.supports(&m) { "stopped".into() } else { "unsupported".into() },
@@ -528,7 +541,11 @@ impl RuntimeRegistry {
     }
 
     pub fn list(&self) -> Vec<RuntimeInfo> {
-        self.manifests().iter().filter_map(|m| self.info(&m.id).ok()).collect()
+        self.list_for(aiw_core::Locale::It)
+    }
+
+    pub fn list_for(&self, locale: aiw_core::Locale) -> Vec<RuntimeInfo> {
+        self.manifests().iter().filter_map(|m| self.info_for(&m.id, locale).ok()).collect()
     }
 
     /// Starts (or connects to) a runtime. `model` is a model id for runtimes that need one.
@@ -633,6 +650,10 @@ impl RuntimeRegistry {
                     (Some(mid), Some(r)) => r(mid),
                     _ => None,
                 };
+                let mmproj_path = match (&model, self.mmproj_resolver.read().unwrap().as_ref()) {
+                    (Some(mid), Some(r)) => r(mid),
+                    _ => None,
+                };
                 if launch.args.iter().any(|a| a.contains("{model_path}")) && model_path.is_none() {
                     return Err(Error::Invalid(format!(
                         "{} ha bisogno del file del modello: scaricalo da Modelli o indica un percorso",
@@ -647,6 +668,7 @@ impl RuntimeRegistry {
                             binary,
                             model: model.clone(),
                             model_path,
+                            mmproj_path,
                             models_dir: self.models_dir.clone(),
                             ctx,
                             gpu_layers,

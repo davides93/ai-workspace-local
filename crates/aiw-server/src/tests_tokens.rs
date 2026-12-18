@@ -409,3 +409,60 @@ async fn device_token_never_sees_url_credentials_in_mcp_remote_or_audit() {
     assert_eq!(stored_a2a.url, a2a_url);
     assert_eq!(stored_a2a.token, "INERT-BEARER-TOKEN");
 }
+
+#[tokio::test]
+async fn device_token_cannot_escalate_session_mode_via_patch() {
+    let (app, e, _d, _w) = fixture(vec![]).await;
+    let owner = e.token().to_string();
+    let device = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;
+
+    // Control check: Device token is denied on PUT /api/policy.
+    let (st, _) = call(&app, "PUT", "/api/policy", Some(&device), false, Some(json!({"rules": []}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Create an `ask` session (`operator`) as Device token.
+    let (st, created) = call(&app, "POST", "/api/sessions", Some(&device), false, Some(json!({"agent_id": "operator"}))).await;
+    assert_eq!(st, StatusCode::OK, "{created}");
+    let sid = created["id"].as_str().unwrap().to_string();
+    let path = format!("/api/sessions/{sid}");
+
+    // Device token attempting to loosen mode to `yolo`, `auto`, or `auto-edit` gets HTTP 403.
+    for looser in ["yolo", "auto", "auto-edit"] {
+        let (st, body) = call(&app, "PATCH", &path, Some(&device), false, Some(json!({"mode": looser}))).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "device token must be denied mode={looser}: {body}");
+    }
+    // Legacy owner token over plain HTTP from the LAN is also non-owner and gets HTTP 403.
+    let (st, body) = call(&app, "PATCH", &path, Some(&owner), false, Some(json!({"mode": "yolo"}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "plain-HTTP LAN owner must be denied mode=yolo: {body}");
+
+    // Session mode remains unset after rejected escalations.
+    let (st, got) = call(&app, "GET", &path, Some(&device), false, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(got["mode"].is_null(), "rejected escalation must not persist: {got}");
+
+    // Device token can still tighten to `plan`, set `ask`, or clear with `""`.
+    let (st, patched) = call(&app, "PATCH", &path, Some(&device), false, Some(json!({"mode": "plan"}))).await;
+    assert_eq!(st, StatusCode::OK, "{patched}");
+    assert_eq!(patched["mode"], "plan");
+
+    let (st, patched) = call(&app, "PATCH", &path, Some(&device), false, Some(json!({"mode": "ask"}))).await;
+    assert_eq!(st, StatusCode::OK, "{patched}");
+    assert_eq!(patched["mode"], "ask");
+
+    let (st, patched) = call(&app, "PATCH", &path, Some(&device), false, Some(json!({"mode": ""}))).await;
+    assert_eq!(st, StatusCode::OK, "{patched}");
+    assert!(patched["mode"].is_null());
+
+    // Owner over TLS keeps full control within policy limits.
+    let (st, patched) = call(&app, "PATCH", &path, Some(&owner), true, Some(json!({"mode": "yolo"}))).await;
+    assert_eq!(st, StatusCode::OK, "{patched}");
+    assert_eq!(patched["mode"], "yolo");
+
+    // Once the workspace layer tightens `policy.mode` to `ask`, even the owner gets HTTP 403 for `yolo`.
+    e.set_config("workspace", "policy.mode", json!("ask")).unwrap();
+    let (st, body) = call(&app, "PATCH", &path, Some(&owner), true, Some(json!({"mode": "yolo"}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "owner must be denied mode=yolo past workspace ceiling: {body}");
+    let (st, patched) = call(&app, "PATCH", &path, Some(&owner), true, Some(json!({"mode": "ask"}))).await;
+    assert_eq!(st, StatusCode::OK, "{patched}");
+    assert_eq!(patched["mode"], "ask");
+}

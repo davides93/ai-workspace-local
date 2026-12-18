@@ -15,6 +15,14 @@ const DOC_COLUMNS: &str =
     "d.id, d.collection_id, d.name, d.source, d.mime, d.size, d.sha256, d.status, d.error, d.chunk_count, d.created_at,
      (SELECT count(*) FROM kb_chunks c WHERE c.document_id = d.id AND c.vector IS NOT NULL)";
 
+/// Lightweight collection identity (`id`, `name`) used for search scoping and prompts
+/// without running document/chunk count subqueries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KbCollectionRef {
+    pub id: String,
+    pub name: String,
+}
+
 /// A passage with the names needed to show it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KbChunkRow {
@@ -169,6 +177,41 @@ pub(super) fn migrate(conn: &Connection) -> Result<bool> {
     Ok(fts)
 }
 
+const KB_CHUNKS_FTS_TRIGGERS: &str = "
+    CREATE TRIGGER IF NOT EXISTS kb_chunks_ai AFTER INSERT ON kb_chunks BEGIN
+      INSERT INTO kb_chunks_fts(rowid, text) VALUES (new.rid, new.text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN
+      INSERT INTO kb_chunks_fts(kb_chunks_fts, rowid, text) VALUES ('delete', old.rid, old.text);
+    END;
+";
+
+/// Idempotent schema migration that recreates `kb_chunks_fts` with `prefix='2 3'`, restores its
+/// triggers, and rebuilds the index from `kb_chunks`.
+pub(super) fn migrate_fts_prefix(conn: &Connection) -> Result<()> {
+    let current_sql: Option<String> = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'kb_chunks_fts'", [], |r| r.get(0))
+        .optional()
+        .map_err(db)?;
+    if current_sql.as_deref().is_some_and(|s| s.contains("prefix='2 3'")) {
+        conn.execute_batch(KB_CHUNKS_FTS_TRIGGERS).map_err(db)?;
+        return Ok(());
+    }
+    let fts_ok = conn
+        .execute_batch(
+            "DROP TRIGGER IF EXISTS kb_chunks_ai;
+             DROP TRIGGER IF EXISTS kb_chunks_ad;
+             DROP TABLE IF EXISTS kb_chunks_fts;
+             CREATE VIRTUAL TABLE kb_chunks_fts USING fts5(text, content='kb_chunks', content_rowid='rid', tokenize='unicode61 remove_diacritics 2', prefix='2 3');",
+        )
+        .is_ok();
+    if fts_ok {
+        conn.execute_batch(KB_CHUNKS_FTS_TRIGGERS).map_err(db)?;
+        conn.execute("INSERT INTO kb_chunks_fts(kb_chunks_fts) VALUES ('rebuild')", []).map_err(db)?;
+    }
+    Ok(())
+}
+
 /// Adds composite deduplication indexes on `kb_documents` (schema version 11).
 pub(super) fn migrate_dedup_indexes(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -224,6 +267,8 @@ impl Store {
     }
 
     fn collections_where(&self, cond: &str, args: &[&str]) -> Result<Vec<KbCollection>> {
+        #[cfg(test)]
+        self.kb_count_queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sql = format!(
             "SELECT k.id, k.name, k.description, k.created_at,
                     (SELECT count(*) FROM kb_documents d WHERE d.collection_id = k.id),
@@ -247,6 +292,76 @@ impl Store {
             })
             .map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// All collections as lightweight `(id, name)` references without running count subqueries.
+    pub fn kb_collection_refs(&self) -> Result<Vec<KbCollectionRef>> {
+        #[cfg(test)]
+        self.kb_scope_queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare("SELECT id, name FROM kb_collections ORDER BY created_at, id").map_err(db)?;
+        let rows = st.query_map([], |r| Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? })).map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Lightweight `(id, name)` references for the listed collection ids that exist.
+    pub fn kb_collection_refs_by_ids(&self, ids: &[String]) -> Result<Vec<KbCollectionRef>> {
+        #[cfg(test)]
+        self.kb_scope_queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let sql = format!("SELECT id, name FROM kb_collections WHERE id IN ({}) ORDER BY created_at, id", vec!["?"; ids.len()].join(","));
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(&sql).map_err(db)?;
+        let rows = st.query_map(params_from_iter(ids.iter()), |r| Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? })).map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Lightweight lookup of a single collection by id, or by name ignoring case.
+    pub fn kb_collection_ref(&self, id_or_name: &str) -> Result<Option<KbCollectionRef>> {
+        let conn = self.conn.lock().unwrap();
+        if let Some(c) = conn
+            .query_row("SELECT id, name FROM kb_collections WHERE id = ?1", [id_or_name], |r| {
+                Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? })
+            })
+            .optional()
+            .map_err(db)?
+        {
+            return Ok(Some(c));
+        }
+        conn.query_row(
+            "SELECT id, name FROM kb_collections WHERE lower(name) = lower(?1) ORDER BY created_at, id LIMIT 1",
+            [id_or_name],
+            |r| Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? }),
+        )
+        .optional()
+        .map_err(db)
+    }
+
+    /// Whether at least one ready passage exists in any of the given collections.
+    pub fn kb_has_ready_chunks(&self, collection_ids: &[String]) -> Result<bool> {
+        if collection_ids.is_empty() {
+            return Ok(false);
+        }
+        let sql = format!(
+            "SELECT EXISTS(
+                 SELECT 1 FROM kb_chunks c
+                 JOIN kb_documents d ON d.id = c.document_id
+                 WHERE d.status = 'ready' AND d.collection_id IN ({})
+             )",
+            vec!["?"; collection_ids.len()].join(",")
+        );
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&sql, params_from_iter(collection_ids.iter()), |r| r.get::<_, i64>(0)).map(|v| v != 0).map_err(db)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kb_fts_ddl(&self) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'kb_chunks_fts'", [], |r| r.get(0))
+            .optional()
+            .unwrap()
     }
 
     pub fn kb_collections(&self) -> Result<Vec<KbCollection>> {
@@ -734,6 +849,73 @@ mod tests {
         let mut n = 0;
         s.kb_scan_texts(&KbFilter::default(), |_, _| n += 1).unwrap();
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn lightweight_scope_queries_and_ready_chunk_exists_work() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Alfa")).unwrap();
+        s.kb_collection_insert(&coll("c2", "Beta")).unwrap();
+        s.kb_document_insert(&doc("d1", "c1", "a.txt")).unwrap();
+        // Still indexing: no ready chunks yet.
+        assert!(!s.kb_has_ready_chunks(&[]).unwrap());
+        assert!(!s.kb_has_ready_chunks(&["c1".into(), "c2".into()]).unwrap());
+        s.kb_document_ready("d1", &[ch("p1", "ciao mondo")]).unwrap();
+        assert!(s.kb_has_ready_chunks(&["c1".into()]).unwrap());
+        assert!(s.kb_has_ready_chunks(&["c2".into(), "c1".into()]).unwrap());
+        assert!(!s.kb_has_ready_chunks(&["c2".into()]).unwrap());
+
+        s.reset_kb_query_counts();
+        let all = s.kb_collection_refs().unwrap();
+        assert_eq!(
+            all,
+            vec![KbCollectionRef { id: "c1".into(), name: "Alfa".into() }, KbCollectionRef { id: "c2".into(), name: "Beta".into() }]
+        );
+        let subset = s.kb_collection_refs_by_ids(&["c2".into(), "missing".into()]).unwrap();
+        assert_eq!(subset, vec![KbCollectionRef { id: "c2".into(), name: "Beta".into() }]);
+        assert!(s.kb_collection_refs_by_ids(&[]).unwrap().is_empty());
+        assert_eq!(s.kb_collection_ref("c1").unwrap().unwrap().name, "Alfa");
+        assert_eq!(s.kb_collection_ref("BETA").unwrap().unwrap().id, "c2");
+        assert!(s.kb_collection_ref("none").unwrap().is_none());
+        let (count_queries, _) = s.kb_query_counts();
+        assert_eq!(count_queries, 0, "lightweight scope helpers never run collections_where");
+    }
+
+    #[test]
+    fn migrate_fts_prefix_is_idempotent_and_rebuilds_existing_chunks() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        assert!(migrate(&conn).unwrap());
+        conn.execute("INSERT INTO kb_collections VALUES ('c1', 'C', '', 'x')", []).unwrap();
+        conn.execute(
+            "INSERT INTO kb_documents (id, collection_id, name, source, mime, sha256, status, chunk_count, created_at) VALUES ('d1', 'c1', 'n', 's', 'm', 'h', 'ready', 1, 'x')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('p1', 'd1', 1, 'gatti dormono')", []).unwrap();
+
+        migrate_fts_prefix(&conn).unwrap();
+        let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'kb_chunks_fts'", [], |r| r.get(0)).unwrap();
+        assert!(sql.contains("prefix='2 3'"), "{sql}");
+        let hit: String = conn
+            .query_row(
+                "SELECT c.id FROM kb_chunks_fts JOIN kb_chunks c ON c.rid = kb_chunks_fts.rowid WHERE kb_chunks_fts MATCH '\"gat\"*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hit, "p1");
+        // Second call is a no-op and preserves the index and triggers.
+        migrate_fts_prefix(&conn).unwrap();
+        conn.execute("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('p2', 'd1', 2, 'cani corrono')", []).unwrap();
+        let hit2: String = conn
+            .query_row(
+                "SELECT c.id FROM kb_chunks_fts JOIN kb_chunks c ON c.rid = kb_chunks_fts.rowid WHERE kb_chunks_fts MATCH '\"can\"*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hit2, "p2");
     }
 
     #[test]
