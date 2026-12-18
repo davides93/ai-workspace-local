@@ -211,7 +211,9 @@ impl Engine {
 
     fn task_save(&self, t: &mut BackgroundTask) -> Result<()> {
         t.updated_at = now_rfc3339();
-        self.0.store.put_doc(KIND, &t.id, t)
+        self.0.store.put_doc(KIND, &t.id, t)?;
+        self.notify(crate::WorkspaceTopic::Tasks);
+        Ok(())
     }
 
     /// Reads, changes and writes a task under the lock. Nothing is written when `f` fails.
@@ -353,6 +355,7 @@ impl Engine {
         };
         note(&mut t, if proposal.is_some() { "Approvato: il lavoro è in coda." } else { "Avviato dalla persona." });
         self.0.store.put_doc(KIND, &t.id, &t)?;
+        self.notify(crate::WorkspaceTopic::Tasks);
         Ok(t)
     }
 

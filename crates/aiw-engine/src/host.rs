@@ -203,19 +203,19 @@ impl RunHost for EngineHost {
     }
 
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
-        if !self.engine.allow_cloud_models() && self.engine.is_remote_runtime(&profile.runtime_id) {
-            return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
-        }
+        let mode = self.engine.routing_mode_for_session(self.session_id.as_deref());
         // The model the router chose for this run (not the models of the roles, or of a sub-agent).
         if let (Some(plan), Some(run_id)) = (&self.route, &self.run_id) {
             let first = &plan.steps[0];
             if profile.runtime_id == first.runtime_id && profile.model == first.model {
+                self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, mode, !self.deny_approvals)?;
                 return self
                     .engine
                     .routed_backend(plan, &profile.params, run_id, self.session_id.clone(), self.deny_approvals, self.approval_timeout)
                     .await;
             }
         }
+        self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, mode, false)?;
         // The profile's context window goes to the runtime (launch argument of a sidecar, or the
         // in-process engine), not only to the compaction threshold of the runner.
         let hooks = match &self.run_id {
@@ -433,6 +433,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
 
     async fn complete(&self, _run_id: &str, profile_id: &str, prompt: &str) -> Result<String> {
         let p = self.engine.profile(profile_id)?;
+        self.engine.ensure_runtime_allowed(&p.runtime_id, false)?;
         let backend = self
             .engine
             .0
@@ -466,6 +467,9 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             .store
             .get_doc("workflow", workflow_id)?
             .ok_or_else(|| Error::NotFound(format!("il sotto-workflow {workflow_id} non esiste")))?;
+        if !wf.enabled {
+            return Err(Error::Denied(format!("il sotto-workflow «{}» è disattivato", wf.name)));
+        }
         let state = WorkflowState::new(&wf, inputs).child_of(parent_run_id, depth);
         let _ = self.engine.0.store.add_audit(&AuditEntry {
             id: new_id("aud"),

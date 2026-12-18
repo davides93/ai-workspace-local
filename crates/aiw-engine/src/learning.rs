@@ -204,6 +204,7 @@ impl Engine {
             decided_at: None,
         };
         self.0.store.put_doc(LESSON_KIND, &lesson.id, &lesson)?;
+        self.notify(crate::WorkspaceTopic::Lessons);
         Ok(lesson)
     }
 
@@ -272,6 +273,7 @@ impl Engine {
             self.memory_from_lesson(&l.title, &l.content, &l.session_id);
         }
         self.audit_user("lesson.approve", &format!("{} «{}» → {target}", l.kind, l.title));
+        self.notify(crate::WorkspaceTopic::Lessons);
         Ok(l)
     }
 
@@ -287,6 +289,7 @@ impl Engine {
         l.decided_at = Some(now_rfc3339());
         self.0.store.put_doc(LESSON_KIND, &l.id, &l)?;
         self.audit_user("lesson.reject", &format!("{} «{}»", l.kind, l.title));
+        self.notify(crate::WorkspaceTopic::Lessons);
         Ok(l)
     }
 

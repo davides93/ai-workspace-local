@@ -21,7 +21,7 @@ llama-cuda = ["llama-embedded", "aiw-runtimes/llama-cuda"]
 llama-vulkan = ["llama-embedded", "aiw-runtimes/llama-vulkan"]
 
 [dependencies]
-aiw-core.workspace = true
+aiw-core = { workspace = true, features = ["redaction"] }
 aiw-hw.workspace = true
 aiw-runtimes.workspace = true
 aiw-models.workspace = true

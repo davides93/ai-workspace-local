@@ -43,7 +43,7 @@ impl TagSplitter {
     }
 
     pub fn finish(&mut self) -> Vec<(bool, String)> {
-        let s: String = self.buf.drain(..).collect();
+        let s = std::mem::take(&mut self.buf);
         if s.is_empty() {
             vec![]
         } else {
@@ -98,7 +98,7 @@ impl ThinkSplitter {
     }
 
     pub fn finish(&mut self) -> Vec<Piece> {
-        let s: String = self.buf.drain(..).collect();
+        let s = std::mem::take(&mut self.buf);
         if s.is_empty() {
             vec![]
         } else if self.in_think {

@@ -102,7 +102,7 @@ const SCRUB_KINDS: [&str; rules::BY_NAME_KINDS.len()] = rules::BY_NAME_KINDS;
 /// Kinds that hold no secret. Together with the two lists above this must cover every kind the engine writes: a test
 /// reads the sources and fails when a new kind is not classified here.
 #[cfg(test)]
-const PLAIN_KINDS: [&str; 26] = [
+const PLAIN_KINDS: [&str; 25] = [
     "adapter",
     "agent",
     "channel_context",
@@ -128,7 +128,6 @@ const PLAIN_KINDS: [&str; 26] = [
     "session_mode",
     "session_routing_mode",
     "session_topic_suggestion",
-    "workflow",
 ];
 
 /// What the backup says it leaves out (always the first four; the secrets only when they are left out).

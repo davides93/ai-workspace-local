@@ -331,6 +331,7 @@ impl Engine {
         let mut s = self.channel_state(id);
         f(&mut s);
         let _ = self.0.store.put_doc("channel_state", id, &s);
+        self.notify(crate::WorkspaceTopic::Channels);
     }
 
     fn channel_audit(&self, channel: &Channel, action: &str, detail: String) {
@@ -547,6 +548,7 @@ impl Engine {
             settings: c.settings,
         })?;
         self.0.store.put_doc("channel", &ch.id, &ch)?;
+        self.notify(crate::WorkspaceTopic::Channels);
         self.audit_user("channel.create", &format!("{} «{}» ({})", kind_label(&ch.kind), ch.name, ch.id));
         Ok(self.channel_info(&ch))
     }
@@ -598,6 +600,7 @@ impl Engine {
             }
         }
         self.0.store.put_doc("channel", &ch.id, &ch)?;
+        self.notify(crate::WorkspaceTopic::Channels);
         // An account that is no longer on the list leaves its shared context.
         self.contexts_prune(&ch.id);
         if ch.enabled && !was_enabled {
@@ -623,6 +626,7 @@ impl Engine {
         self.0.channels.pair.lock().unwrap().remove(id);
         self.contexts_prune(id);
         self.channels_sync();
+        self.notify(crate::WorkspaceTopic::Channels);
         self.audit_user("channel.delete", &format!("{} «{}»", kind_label(&ch.kind), ch.name));
         Ok(())
     }
@@ -688,6 +692,7 @@ impl Engine {
         if !ch.allowed.iter().any(|a| a == sender) {
             ch.allowed.push(sender.to_string());
             let _ = self.0.store.put_doc("channel", &ch.id, &ch);
+            self.notify(crate::WorkspaceTopic::Channels);
         }
         self.channel_audit(&ch, "channel.pair", format!("{sender} è stato aggiunto alla lista con il codice"));
         true
@@ -831,7 +836,11 @@ impl Engine {
         for c in self.0.channels.convs.lock().unwrap().values_mut() {
             c.queue.clear();
         }
-        stopped.max(turned_off)
+        let total = stopped.max(turned_off);
+        if total > 0 {
+            self.notify(crate::WorkspaceTopic::Channels);
+        }
+        total
     }
 
     /// Starts the channels that are turned on. The daemon does it by itself; the app shells call it once after

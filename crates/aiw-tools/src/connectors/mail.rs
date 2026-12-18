@@ -299,7 +299,7 @@ pub fn parse_message(raw: &[u8], fallback_date: Zoned) -> Option<Mail> {
     let parser = rfc2822::DateTimeParser::new();
     let date = h
         .get("date")
-        .and_then(|d| parser.parse_zoned(d.trim()).ok().or_else(|| parser.parse_zoned(&strip_comment(d)).ok()))
+        .and_then(|d| parser.parse_zoned(d.trim()).ok().or_else(|| parser.parse_zoned(strip_comment(d)).ok()))
         .map(|d| d.with_time_zone(TimeZone::system()))
         .unwrap_or(fallback_date);
     let text = body_text(&h, body, 0).map(|t| t.0).unwrap_or_default();
