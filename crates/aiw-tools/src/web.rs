@@ -1,10 +1,14 @@
 use crate::{arg_str, Risk, Tool, ToolContext, ToolOutput};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
+use regex::Regex;
 use serde_json::{json, Value};
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+
+pub use aiw_core::net::is_blocked_ip;
 
 #[derive(Default)]
 pub struct WebFetchTool;
@@ -100,10 +104,33 @@ fn no_proxy_entry_matches(entry: &str, host: &str, host_ip: Option<IpAddr>) -> b
     !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}")))
 }
 
+/// [`vet_url_with`] for a public fetch (no private network, no domain allowlist), resolving names
+/// with the system resolver and honouring environment proxy settings.
+pub(crate) async fn vet_public_url(url: &str) -> Result<Vetted> {
+    let via_proxy = reqwest::Url::parse(url).is_ok_and(|u| proxy_applies(&u));
+    vet_url_policy_with(url, false, &[], system_resolve, via_proxy).await
+}
+
 /// `via_proxy`: a proxy will resolve the host name, so the connection cannot be pinned to the
 /// addresses checked here. A name that does not resolve locally then only goes through when the
 /// operator vouched for it with `network.allow_domains`.
 pub(crate) async fn vet_url_with<R, F>(url: &str, ctx: &ToolContext, resolve: R, via_proxy: bool) -> Result<Vetted>
+where
+    R: Fn(String, u16) -> F,
+    F: Future<Output = std::io::Result<Vec<IpAddr>>>,
+{
+    vet_url_policy_with(url, ctx.allow_private_network, &ctx.allow_domains, resolve, via_proxy).await
+}
+
+/// Core URL vetting against scheme, domain allowlist, literal/resolved IP blocking, localhost
+/// names, and proxy-resolution rules.
+pub(crate) async fn vet_url_policy_with<R, F>(
+    url: &str,
+    allow_private_network: bool,
+    allow_domains: &[String],
+    resolve: R,
+    via_proxy: bool,
+) -> Result<Vetted>
 where
     R: Fn(String, u16) -> F,
     F: Future<Output = std::io::Result<Vec<IpAddr>>>,
@@ -113,10 +140,10 @@ where
         return Err(Error::Denied("solo URL http/https".into()));
     }
     let host = u.host_str().ok_or_else(|| Error::Invalid("URL senza host".into()))?.to_lowercase();
-    if !ctx.allow_domains.is_empty() && !ctx.allow_domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
+    if !allow_domains.is_empty() && !allow_domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
         return Err(Error::Denied(format!("{host} non è tra i domini consentiti")));
     }
-    if ctx.allow_private_network {
+    if allow_private_network {
         return Ok(Vetted { url: u, addrs: vec![] });
     }
     let local = || Error::Denied(format!("{host} è un indirizzo locale o privato: abilita la rete locale per questo agente"));
@@ -125,17 +152,17 @@ where
     if let Ok(ip) = bare.parse::<IpAddr>() {
         return if is_blocked_ip(&ip) { Err(local()) } else { Ok(Vetted { url: u, addrs: vec![] }) };
     }
-    let name = bare.trim_end_matches('.');
-    if name == "localhost" || name.ends_with(".localhost") {
+    if aiw_core::net::is_localhost_name(bare) {
         return Err(local());
     }
+    let name = bare.trim_end_matches('.');
     let port = u.port_or_known_default().unwrap_or(80);
     let ips = match resolve(name.to_string(), port).await {
         Ok(ips) if !ips.is_empty() => ips,
         // Behind a proxy a name we cannot resolve is not verifiable: only an explicit allowlist
         // (checked above: the host matches it) lets it through.
         _ if via_proxy => {
-            return if ctx.allow_domains.is_empty() {
+            return if allow_domains.is_empty() {
                 Err(Error::Denied(format!(
                     "{host} non è verificabile: è attivo un proxy HTTP(S), che risolve i nomi da sé, e il nome non si risolve in locale. \
                      Per consentirlo aggiungi il dominio a network.allow_domains oppure escludilo dal proxy con NO_PROXY"
@@ -152,56 +179,6 @@ where
         return Err(local());
     }
     Ok(Vetted { url: u, addrs: ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect() })
-}
-
-/// Addresses a model-driven fetch must never reach: loopback, private ranges, link-local (cloud
-/// metadata at 169.254.169.254 included), CGNAT, unique-local IPv6, multicast, reserved and
-/// documentation ranges, and the IPv6 forms that embed an IPv4 address.
-pub fn is_blocked_ip(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => blocked_v4(*v),
-        IpAddr::V6(v) => blocked_v6(v),
-    }
-}
-
-fn blocked_v4(v: Ipv4Addr) -> bool {
-    let o = v.octets();
-    v.is_loopback() // 127.0.0.0/8
-        || v.is_private() // 10/8, 172.16/12, 192.168/16
-        || v.is_link_local() // 169.254/16
-        || v.is_multicast() // 224/4
-        || o[0] == 0 // 0.0.0.0/8 ("this network"; 0.0.0.0 reaches localhost on many systems)
-        || (o[0] == 100 && (o[1] & 0xc0) == 64) // 100.64/10 CGNAT
-        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24 IETF protocol assignments
-        || (o[0] == 192 && o[1] == 0 && o[2] == 2) // TEST-NET-1
-        || (o[0] == 198 && (o[1] & 0xfe) == 18) // 198.18/15 benchmarking
-        || (o[0] == 198 && o[1] == 51 && o[2] == 100) // TEST-NET-2
-        || (o[0] == 203 && o[1] == 0 && o[2] == 113) // TEST-NET-3
-        || o[0] >= 240 // 240/4 reserved and the broadcast address
-}
-
-fn blocked_v6(v: &Ipv6Addr) -> bool {
-    let s = v.segments();
-    let embedded = |hi: u16, lo: u16| Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
-    // ::/96 (unspecified, loopback, IPv4-compatible) and ::ffff:0:0/96 (IPv4-mapped): an IPv4
-    // address in disguise, never a legitimate public target.
-    if s[..5] == [0; 5] && (s[5] == 0 || s[5] == 0xffff) {
-        return true;
-    }
-    match s[0] {
-        // NAT64: the well-known prefix embeds an IPv4 address, the local-use one is internal.
-        0x0064 if s[1] == 0xff9b => s[2] == 1 || blocked_v4(embedded(s[6], s[7])),
-        // 100::/64 discard-only.
-        0x0100 => s[1] == 0 && s[2] == 0 && s[3] == 0,
-        // 6to4 embeds the IPv4 address in bits 16..48.
-        0x2002 => blocked_v4(embedded(s[1], s[2])),
-        // Teredo (2001::/32) and documentation (2001:db8::/32).
-        0x2001 => s[1] == 0 || s[1] == 0x0db8,
-        a if (a & 0xfe00) == 0xfc00 => true,                           // fc00::/7 unique local
-        a if (a & 0xffc0) == 0xfe80 || (a & 0xffc0) == 0xfec0 => true, // link-local and deprecated site-local
-        a if (a & 0xff00) == 0xff00 => true,                           // multicast
-        _ => false,
-    }
 }
 
 /// GET `start` following redirects by hand (at most [`MAX_REDIRECTS`]): every hop goes through
@@ -226,7 +203,22 @@ where
     F: Future<Output = Result<Vetted>>,
     H: Fn(&reqwest::Url) -> Result<Option<(String, String)>>,
 {
-    let deadline = Instant::now() + FETCH_TIMEOUT;
+    fetch_following_with_timeout(start, FETCH_TIMEOUT, vet, extra).await
+}
+
+/// [`fetch_following_with`] with a caller-specified total timeout across all redirect hops.
+pub(crate) async fn fetch_following_with_timeout<V, F, H>(
+    start: &str,
+    timeout: Duration,
+    vet: V,
+    extra: H,
+) -> Result<(reqwest::Response, reqwest::Url)>
+where
+    V: Fn(String) -> F,
+    F: Future<Output = Result<Vetted>>,
+    H: Fn(&reqwest::Url) -> Result<Option<(String, String)>>,
+{
+    let deadline = Instant::now() + timeout;
     let mut next = start.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let Vetted { url, addrs } = vet(next).await?;
@@ -271,20 +263,23 @@ where
     Err(Error::Runtime(format!("troppi reindirizzamenti (più di {MAX_REDIRECTS})")))
 }
 
+static HTML_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
+static HTML_STRIP_BLOCK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</(script|style|noscript|svg|head)>").unwrap());
+static HTML_LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<a\s[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>"#).unwrap());
+static HTML_NEWLINE_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/section|/article|/header|/footer)[^>]*>").unwrap());
+static HTML_LI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<li[^>]*>").unwrap());
+static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]+>").unwrap());
+
 /// Very small HTML → text conversion: drops scripts/styles, keeps block structure and link targets.
 pub fn html_to_text(html: &str) -> (Option<String>, String) {
-    let title = regex::Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap().captures(html).map(|c| decode(c[1].trim()));
-    let mut s = regex::Regex::new(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</(script|style|noscript|svg|head)>")
-        .unwrap()
-        .replace_all(html, " ")
-        .to_string();
-    s = regex::Regex::new(r#"(?is)<a\s[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>"#).unwrap().replace_all(&s, "$2 ($1)").to_string();
-    s = regex::Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/section|/article|/header|/footer)[^>]*>")
-        .unwrap()
-        .replace_all(&s, "\n")
-        .to_string();
-    s = regex::Regex::new(r"(?i)<li[^>]*>").unwrap().replace_all(&s, "\n• ").to_string();
-    s = regex::Regex::new(r"(?s)<[^>]+>").unwrap().replace_all(&s, " ").to_string();
+    let title = HTML_TITLE_RE.captures(html).map(|c| decode(c[1].trim()));
+    let mut s = HTML_STRIP_BLOCK_RE.replace_all(html, " ").to_string();
+    s = HTML_LINK_RE.replace_all(&s, "$2 ($1)").to_string();
+    s = HTML_NEWLINE_TAG_RE.replace_all(&s, "\n").to_string();
+    s = HTML_LI_RE.replace_all(&s, "\n• ").to_string();
+    s = HTML_TAG_RE.replace_all(&s, " ").to_string();
     s = decode(&s);
     let lines: Vec<String> = s.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
     (title, lines.join("\n"))
@@ -355,10 +350,7 @@ async fn render_response(res: reqwest::Response, url: reqwest::Url, max: usize, 
 
 /// Is the host of `u` the local machine: `localhost`, `*.localhost` or a loopback address.
 pub fn is_loopback_host(u: &reqwest::Url) -> bool {
-    let Some(host) = u.host_str() else { return false };
-    let host = host.to_ascii_lowercase();
-    let bare = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
-    bare == "localhost" || bare.ends_with(".localhost") || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    u.host_str().is_some_and(|host| aiw_core::net::is_loopback_host(host, true))
 }
 
 /// What replaces a credential in what a server sends back.

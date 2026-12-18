@@ -8,7 +8,11 @@ use aiw_core::{Error, Result};
 use aiw_workflow::WorkflowState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// One row of the `runs` table.
@@ -36,7 +40,7 @@ mod kb;
 mod migration_tests;
 mod proposals;
 mod tokens;
-pub use kb::{KbChunkRow, KbFilter};
+pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 pub use tokens::TokenRow;
 
 pub struct Store {
@@ -50,6 +54,16 @@ pub struct Store {
     /// Seals and opens the secrets of the documents of the kinds in `vault::rules` (see [`Store::set_codec`]). Without one,
     /// documents are stored exactly as they are given.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
+    #[cfg(test)]
+    kb_count_queries: AtomicUsize,
+    #[cfg(test)]
+    kb_scope_queries: AtomicUsize,
+    #[cfg(test)]
+    kb_batch_commits: AtomicUsize,
+    #[cfg(test)]
+    query_count: AtomicUsize,
+    /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
+    a2a_get_count: AtomicU64,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -78,13 +92,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 12;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 9] = [
+const MIGRATIONS: [(i64, &str, Step); 12] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -97,6 +111,9 @@ const MIGRATIONS: [(i64, &str, Step); 9] = [
     (7, "metadati thread (kind, parent, fork, topic, pin, archivio) e indice FTS5 dei messaggi", migrate_v7),
     (8, "riassunto del thread e embedding locale per il routing della inbox", migrate_v8),
     (9, "checkpoint di compattazione delle sessioni", migrate_v9),
+    (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
+    (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
+    (12, "indice a prefissi FTS5 (prefix='2 3') per i passaggi della base di conoscenza", kb::migrate_fts_prefix),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -277,6 +294,15 @@ fn migrate_v9(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
+fn migrate_v10(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(updated_at DESC);
+         CREATE INDEX IF NOT EXISTS runs_session_started ON runs(session_id, started_at);
+         CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);",
+    )
+    .map_err(db)
+}
+
 fn user_version(conn: &Connection) -> Result<i64> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db)
 }
@@ -343,7 +369,7 @@ impl Store {
         if found > SCHEMA_VERSION {
             return Err(newer_schema_error(found));
         }
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;").map_err(db)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;").map_err(db)?;
         // Each step and its stamp are one transaction: a step that fails leaves the database at the previous version.
         for (version, what, step) in MIGRATIONS {
             if found >= version {
@@ -358,12 +384,76 @@ impl Store {
         let fts = memory::has_fts(&conn)?;
         let kb_fts = kb::start(&conn)?;
         let msg_fts = has_messages_fts(&conn)?;
-        Ok(Self { conn: Mutex::new(conn), fts, kb_fts, msg_fts, codec: RwLock::new(None) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            fts,
+            kb_fts,
+            msg_fts,
+            codec: RwLock::new(None),
+            #[cfg(test)]
+            kb_count_queries: AtomicUsize::new(0),
+            #[cfg(test)]
+            kb_scope_queries: AtomicUsize::new(0),
+            #[cfg(test)]
+            kb_batch_commits: AtomicUsize::new(0),
+            #[cfg(test)]
+            query_count: AtomicUsize::new(0),
+            a2a_get_count: AtomicU64::new(0),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_kb_query_counts(&self) {
+        self.kb_count_queries.store(0, Ordering::Relaxed);
+        self.kb_scope_queries.store(0, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kb_query_counts(&self) -> (usize, usize) {
+        (self.kb_count_queries.load(Ordering::Relaxed), self.kb_scope_queries.load(Ordering::Relaxed))
+    }
+
+    #[cfg(test)]
+    fn count_query(&self) {
+        self.query_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_query_count(&self) {
+        self.query_count.store(0, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn query_count(&self) -> usize {
+        self.query_count.load(Ordering::Relaxed)
     }
 
     /// The schema version of this database (always [`SCHEMA_VERSION`] once it is open).
     pub fn schema_version(&self) -> Result<i64> {
         user_version(&self.conn.lock().unwrap())
+    }
+
+    /// Installs (or clears when `None`) a SQLite `trace_v2` statement hook for regression tests.
+    #[cfg(test)]
+    pub(crate) fn trace_sql(&self, log: Option<Arc<Mutex<Vec<String>>>>) {
+        let mut conn = self.conn.lock().unwrap();
+        match log {
+            Some(log) => {
+                conn.trace_v2(
+                    rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(move |ev: rusqlite::trace::TraceEvent<'_>| {
+                        if let rusqlite::trace::TraceEvent::Stmt(_, sql) = ev {
+                            log.lock().unwrap().push(sql.to_string());
+                        }
+                    }),
+                )
+                .expect("trace_v2");
+            }
+            None => {
+                conn.trace_v2(rusqlite::trace::TraceEventCodes::empty(), None::<fn(rusqlite::trace::TraceEvent<'_>)>)
+                    .expect("clear trace_v2");
+            }
+        }
     }
 
     /// Row counts of the tables that hold data (the index shadow tables of FTS5 are left out), by name.
@@ -399,6 +489,7 @@ impl Store {
         Ok(())
     }
     pub fn a2a_get(&self, id: &str) -> Result<Option<(serde_json::Value, Option<String>)>> {
+        self.a2a_get_count.fetch_add(1, Ordering::Relaxed);
         let row: Option<(String, Option<String>)> = self
             .conn
             .lock()
@@ -407,6 +498,10 @@ impl Store {
             .optional()
             .map_err(db)?;
         row.map(|(j, s)| Ok((serde_json::from_str(&j)?, s))).transpose()
+    }
+    #[doc(hidden)]
+    pub fn a2a_get_count(&self) -> u64 {
+        self.a2a_get_count.load(Ordering::Relaxed)
     }
     /// Read-modify-write of one task under the connection lock, so that a cancellation and the end of the
     /// run cannot overwrite each other. Returns what `f` returned, or `None` when the task does not exist.
@@ -509,6 +604,8 @@ impl Store {
         Ok(())
     }
     pub fn get_doc<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
+        #[cfg(test)]
+        self.count_query();
         let s: Option<String> = self
             .conn
             .lock()
@@ -519,6 +616,8 @@ impl Store {
         s.map(|s| self.parse_doc(kind, &s)).transpose()
     }
     pub fn list_docs<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
+        #[cfg(test)]
+        self.count_query();
         let texts: Vec<String> = {
             let c = self.conn.lock().unwrap();
             let mut st = c.prepare("SELECT json FROM documents WHERE kind=?1 ORDER BY rowid").map_err(db)?;
@@ -530,6 +629,26 @@ impl Store {
             match self.parse_doc(kind, &text) {
                 Ok(v) => out.push(v),
                 Err(e) => tracing::warn!(kind, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+    pub fn list_docs_map<T: DeserializeOwned>(&self, kind: &str) -> Result<HashMap<String, T>> {
+        #[cfg(test)]
+        self.count_query();
+        let rows: Vec<(String, String)> = {
+            let c = self.conn.lock().unwrap();
+            let mut st = c.prepare("SELECT id, json FROM documents WHERE kind=?1 ORDER BY rowid").map_err(db)?;
+            let rows = st.query_map(params![kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+            rows.collect::<std::result::Result<_, _>>().map_err(db)?
+        };
+        let mut out = HashMap::with_capacity(rows.len());
+        for (id, text) in rows {
+            match self.parse_doc(kind, &text) {
+                Ok(v) => {
+                    out.insert(id, v);
+                }
+                Err(e) => tracing::warn!(kind, id, "skipping invalid document: {e}"),
             }
         }
         Ok(out)
@@ -687,7 +806,25 @@ impl Store {
     }
     /// Rolling one-line summary used by single-stream routing. Not part of the session API payload.
     pub fn session_summary(&self, id: &str) -> Result<Option<String>> {
+        #[cfg(test)]
+        self.count_query();
         self.conn.lock().unwrap().query_row("SELECT summary FROM sessions WHERE id=?1", params![id], |r| r.get(0)).map_err(db)
+    }
+    /// Fetches non-null rolling summaries for the requested session IDs in a single primary-key query.
+    pub fn session_summaries(&self, ids: &[&str]) -> Result<HashMap<String, String>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (1..=ids.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let sql = format!("SELECT id, summary FROM sessions WHERE summary IS NOT NULL AND id IN ({placeholders})");
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(ids.iter().copied()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(db)?;
+        rows.collect::<std::result::Result<HashMap<_, _>, _>>().map_err(db)
     }
     /// Sets or clears `summary` without touching `updated_at`.
     pub fn set_session_summary(&self, id: &str, summary: Option<&str>) -> Result<()> {
@@ -712,6 +849,8 @@ impl Store {
         Ok(())
     }
     pub fn session_embeddings(&self, model: &str) -> Result<Vec<(String, Vec<f32>)>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c
             .prepare(
@@ -722,7 +861,29 @@ impl Store {
             st.query_map(params![model], |r| Ok((r.get::<_, String>(0)?, memory::blob_to_f32(&r.get::<_, Vec<u8>>(1)?)))).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
+    /// Loads cached embeddings for the specified candidate session IDs only, using the `sessions` primary key.
+    pub fn session_embeddings_for_ids(&self, model: &str, ids: &[&str]) -> Result<Vec<(String, Vec<f32>)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (0..ids.len()).map(|i| format!("?{}", i + 2)).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id, embedding FROM sessions WHERE kind != 'internal' AND archived_at IS NULL AND embedding IS NOT NULL AND embedding_model = ?1 AND id IN ({placeholders})"
+        );
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(std::iter::once(model).chain(ids.iter().copied())), |r| {
+                Ok((r.get::<_, String>(0)?, memory::blob_to_f32(&r.get::<_, Vec<u8>>(1)?)))
+            })
+            .map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
+        #[cfg(test)]
+        self.count_query();
         self.conn
             .lock()
             .unwrap()
@@ -738,6 +899,8 @@ impl Store {
     /// Query sessions with optional full-text search (titles, topics, and FTS5 message contents),
     /// archived visibility, and internal visibility.
     pub fn sessions_query(&self, query: Option<&str>, include_archived: bool, include_internal: bool) -> Result<Vec<Session>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
         let mut conds: Vec<String> = Vec::new();
@@ -800,6 +963,8 @@ impl Store {
     }
     /// Every session, most recently active first (no cap, includes internal and archived): for exports and diagnostics.
     pub fn all_sessions(&self) -> Result<Vec<Session>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(&format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC")).map_err(db)?;
         let rows = st.query_map([], session_row).map_err(db)?;
@@ -856,6 +1021,8 @@ impl Store {
         Ok(removed)
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT json FROM messages WHERE session_id=?1 ORDER BY seq").map_err(db)?;
         let rows = st.query_map(params![session_id], |r| r.get::<_, String>(0)).map_err(db)?;
@@ -864,6 +1031,72 @@ impl Store {
             out.push(serde_json::from_str(&r.map_err(db)?)?);
         }
         Ok(out)
+    }
+    /// Fetches up to `per_session` most recent messages (by `seq DESC`, regardless of role) for each
+    /// session ID in a single query, returned in ascending `seq` order per session.
+    pub fn recent_messages_for_sessions(&self, ids: &[&str], per_session: usize) -> Result<HashMap<String, Vec<ChatMessage>>> {
+        if ids.is_empty() || per_session == 0 {
+            return Ok(HashMap::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (0..ids.len()).map(|i| format!("?{}", i + 2)).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT m.session_id, m.json
+             FROM (
+               SELECT rowid AS rid, session_id, seq,
+                      ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY seq DESC) AS rn
+               FROM messages
+               WHERE session_id IN ({placeholders})
+             ) top
+             JOIN messages m ON m.rowid = top.rid
+             WHERE top.rn <= ?1
+             ORDER BY top.session_id, top.seq ASC"
+        );
+        let limit = per_session as i64;
+        let mut bind_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(ids.len() + 1);
+        bind_params.push(&limit);
+        for id in ids {
+            bind_params.push(id);
+        }
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows =
+            st.query_map(rusqlite::params_from_iter(bind_params), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let mut out: HashMap<String, Vec<ChatMessage>> = HashMap::new();
+        for r in rows {
+            let (session_id, json) = r.map_err(db)?;
+            out.entry(session_id).or_default().push(serde_json::from_str(&json)?);
+        }
+        Ok(out)
+    }
+    /// Returns `true` if `session_id` has at least one stored message.
+    pub fn has_messages(&self, session_id: &str) -> Result<bool> {
+        #[cfg(test)]
+        self.count_query();
+        let found: Option<i64> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT 1 FROM messages WHERE session_id=?1 LIMIT 1", params![session_id], |r| r.get(0))
+            .optional()
+            .map_err(db)?;
+        Ok(found.is_some())
+    }
+    /// Returns the ID of the most recent `user` message in `session_id`, if any.
+    pub fn last_user_message_id(&self, session_id: &str) -> Result<Option<String>> {
+        #[cfg(test)]
+        self.count_query();
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM messages WHERE session_id=?1 AND json_extract(json, '$.role') = 'user' ORDER BY seq DESC LIMIT 1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)
     }
     /// Stored messages of a session with `seq > after_seq`, together with their sequence numbers.
     pub fn messages_with_seq(&self, session_id: &str, after_seq: i64) -> Result<Vec<(i64, ChatMessage)>> {
@@ -1156,9 +1389,6 @@ impl Store {
         }
         Ok(out)
     }
-    pub fn delete_train_job(&self, id: &str) -> Result<bool> {
-        Ok(self.conn.lock().unwrap().execute("DELETE FROM train_jobs WHERE id=?1", params![id]).map_err(db)? > 0)
-    }
 
     pub fn save_workflow_run(&self, r: &WorkflowRun) -> Result<()> {
         self.conn
@@ -1279,5 +1509,57 @@ mod tests {
         assert_eq!(s.events("r").unwrap().len(), 1);
         s.delete_session("ses").unwrap();
         assert!(s.messages("ses").unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_docs_map_keys_by_id_and_skips_malformed_json() {
+        let s = Store::in_memory().unwrap();
+        s.put_doc("session_profile", "ses_1", &"profile_a".to_string()).unwrap();
+        s.put_doc("session_profile", "ses_2", &"profile_b".to_string()).unwrap();
+        // Inject a malformed JSON row directly to verify graceful skipping.
+        s.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO documents(kind, id, json, updated_at) VALUES('session_profile', 'ses_bad', '{not-json', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        // Also insert an unrelated kind to ensure kind filtering works.
+        s.put_doc("session_mode", "ses_1", &"plan".to_string()).unwrap();
+
+        let map = s.list_docs_map::<String>("session_profile").unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("ses_1").map(String::as_str), Some("profile_a"));
+        assert_eq!(map.get("ses_2").map(String::as_str), Some("profile_b"));
+        assert!(!map.contains_key("ses_bad"));
+        assert!(s.list_docs_map::<String>("worktree").unwrap().is_empty());
+    }
+
+    #[test]
+    fn sort_indexes_avoid_temp_btrees_in_query_plans() {
+        let s = Store::in_memory().unwrap();
+        let explain = |sql: &str| -> String {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+
+        let all_sessions_plan = explain(&format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC"));
+        assert!(all_sessions_plan.contains("sessions_updated"), "expected sessions_updated index: {all_sessions_plan}");
+        assert!(!all_sessions_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {all_sessions_plan}");
+
+        let run_ids_plan = explain("SELECT id FROM runs WHERE session_id='ses_1' ORDER BY started_at DESC");
+        assert!(run_ids_plan.contains("runs_session_started"), "expected runs_session_started index: {run_ids_plan}");
+        assert!(!run_ids_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {run_ids_plan}");
+
+        let runs_plan = explain("SELECT id,status,started_at,finished_at FROM runs WHERE session_id='ses_1' ORDER BY started_at, rowid");
+        assert!(runs_plan.contains("runs_session_started"), "expected runs_session_started index: {runs_plan}");
+        assert!(!runs_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {runs_plan}");
+
+        let audit_plan = explain("SELECT json FROM audit ORDER BY ts DESC, rowid DESC LIMIT 50");
+        assert!(audit_plan.contains("audit_ts"), "expected audit_ts index: {audit_plan}");
+        assert!(!audit_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_plan}");
     }
 }

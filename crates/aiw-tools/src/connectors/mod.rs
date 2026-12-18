@@ -24,6 +24,7 @@ use crate::{Risk, Tool, ToolContext, ToolOutput};
 use aiw_core::datetime::{DateTime, Duration, Local};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
+use futures::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -56,6 +57,14 @@ pub const DEFAULT_IMAP_MESSAGES: usize = 100;
 pub const IMAP_MAX_BYTES: usize = 256 * 1024;
 const IMAP_CACHE_TTL_S: u64 = 120;
 const IMAP_ACCOUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const IMAP_CONCURRENCY: usize = 4;
+const CALENDAR_URL_CONCURRENCY: usize = 4;
+const CALENDAR_FILE_CONCURRENCY: usize = 8;
+const ICS_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[cfg(test)]
+type IcsVetFn =
+    Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::web::Vetted>> + Send>> + Send + Sync>;
 
 /// The connector settings shared by the tools and the engine (the engine refreshes them when the
 /// settings change).
@@ -66,6 +75,9 @@ pub struct ConnectorSettings {
     cache: Mutex<HashMap<String, (Instant, String)>>,
     /// IMAP messages already fetched, by account and settings: (when, mails).
     imap_cache: Mutex<HashMap<String, (Instant, Vec<Mail>)>>,
+    /// Test-only URL vetting hook for routing a synthetic public host to a local test server.
+    #[cfg(test)]
+    ics_vet: Option<IcsVetFn>,
 }
 
 pub type Shared = Arc<ConnectorSettings>;
@@ -126,7 +138,17 @@ fn ics_files(spec: &str) -> std::result::Result<Vec<PathBuf>, String> {
 
 impl ConnectorSettings {
     pub fn new(cfg: Config) -> Shared {
-        Arc::new(Self { cfg: RwLock::new(cfg), cache: Mutex::default(), imap_cache: Mutex::default() })
+        Arc::new(Self {
+            cfg: RwLock::new(cfg),
+            cache: Mutex::default(),
+            imap_cache: Mutex::default(),
+            #[cfg(test)]
+            ics_vet: None,
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn with_ics_vet(cfg: Config, vet: IcsVetFn) -> Shared {
+        Arc::new(Self { cfg: RwLock::new(cfg), cache: Mutex::default(), imap_cache: Mutex::default(), ics_vet: Some(vet) })
     }
     pub fn set(&self, cfg: Config) {
         *self.cfg.write().unwrap() = cfg;
@@ -143,64 +165,139 @@ impl ConnectorSettings {
         self.cfg.read().unwrap().mail_enabled
     }
 
+    async fn vet_ics_url(&self, url: String) -> Result<crate::web::Vetted> {
+        #[cfg(test)]
+        if let Some(vet) = &self.ics_vet {
+            return vet(url).await;
+        }
+        crate::web::vet_public_url(&url).await
+    }
+
     async fn fetch_ics(&self, url: &str) -> std::result::Result<String, String> {
         let key = as_http(url);
-        if let Some((at, text)) = self.cache.lock().unwrap().get(&key) {
-            if at.elapsed().as_secs() < CACHE_TTL_S {
-                return Ok(text.clone());
-            }
+        let cached = {
+            let cache = self.cache.lock().unwrap();
+            cache.get(&key).and_then(|(at, text)| (at.elapsed().as_secs() < CACHE_TTL_S).then(|| text.clone()))
+        };
+        if let Some(text) = cached {
+            return Ok(text);
         }
-        let fetched = async {
-            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
-            let resp = client.get(&key).send().await.map_err(|e| e.to_string())?;
+        let fetched = tokio::time::timeout(ICS_HTTP_TIMEOUT, async {
+            let (resp, _) = crate::web::fetch_following_with_timeout(&key, ICS_HTTP_TIMEOUT, |u| self.vet_ics_url(u), |_| Ok(None))
+                .await
+                .map_err(|e| e.to_string())?;
             if !resp.status().is_success() {
                 return Err(format!("risposta {}", resp.status()));
             }
-            let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-            if bytes.len() > MAX_ICS_BYTES {
+            let (text, cut) = crate::web::read_capped(resp, MAX_ICS_BYTES).await.map_err(|e| e.to_string())?;
+            if cut {
                 return Err("il calendario è troppo grande".into());
             }
-            Ok(String::from_utf8_lossy(&bytes).to_string())
-        }
-        .await;
+            Ok(text)
+        })
+        .await
+        .unwrap_or_else(|_| Err("timeout della richiesta".into()));
         match fetched {
             Ok(t) => {
                 self.cache.lock().unwrap().insert(key, (Instant::now(), t.clone()));
                 Ok(t)
             }
             // A stale copy is better than nothing when the network is down.
-            Err(e) => match self.cache.lock().unwrap().get(&key) {
-                Some((_, t)) => Ok(t.clone()),
-                None => Err(format!("non riesco a scaricare il calendario ({e})")),
-            },
+            Err(e) => {
+                let stale = self.cache.lock().unwrap().get(&key).map(|(_, t)| t.clone());
+                match stale {
+                    Some(t) => Ok(t),
+                    None => Err(format!("non riesco a scaricare il calendario ({e})")),
+                }
+            }
         }
     }
 
     /// Events overlapping `[from, to)` from every calendar source, and a note for each source that could not be read.
     pub async fn calendar_events(&self, from: DateTime<Local>, to: DateTime<Local>) -> (Vec<Event>, Vec<String>) {
         let sources = self.get().calendar_sources;
-        let (mut events, mut notes) = (Vec::new(), Vec::new());
-        for s in sources.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            if is_url(s) {
-                match self.fetch_ics(s).await {
-                    Ok(t) => events.extend(ics::events_between(&t, from, to)),
-                    Err(e) => notes.push(format!("{}: {e}", shorten_url(s))),
-                }
-                continue;
-            }
-            match ics_files(s) {
-                Ok(files) => {
-                    for f in files {
-                        match std::fs::read(&f) {
-                            Ok(b) if b.len() <= MAX_ICS_BYTES => events.extend(ics::events_between(&String::from_utf8_lossy(&b), from, to)),
-                            Ok(_) => notes.push(format!("{}: file troppo grande", f.display())),
-                            Err(e) => notes.push(format!("{}: {e}", f.display())),
-                        }
-                    }
-                }
-                Err(e) => notes.push(e),
+        let mut url_sources = Vec::new();
+        let mut local_sources = Vec::new();
+        for (idx, s) in sources.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).enumerate() {
+            if is_url(&s) {
+                url_sources.push((idx, s));
+            } else {
+                local_sources.push((idx, s));
             }
         }
+
+        let remote_fut = async {
+            stream::iter(url_sources)
+                .map(|(idx, s)| async move {
+                    match self.fetch_ics(&s).await {
+                        Ok(t) => (idx, ics::events_between(&t, from, to), None),
+                        Err(e) => (idx, Vec::new(), Some(format!("{}: {e}", shorten_url(&s)))),
+                    }
+                })
+                .buffer_unordered(CALENDAR_URL_CONCURRENCY)
+                .collect::<Vec<_>>()
+                .await
+        };
+
+        let local_fut = async {
+            if local_sources.is_empty() {
+                return (Vec::new(), Vec::new());
+            }
+            let scanned =
+                tokio::task::spawn_blocking(move || local_sources.into_iter().map(|(idx, s)| (idx, ics_files(&s))).collect::<Vec<_>>())
+                    .await
+                    .unwrap_or_default();
+
+            let mut file_tasks = Vec::new();
+            let mut local_notes = Vec::new();
+            for (idx, res) in scanned {
+                match res {
+                    Ok(files) => {
+                        for (file_idx, f) in files.into_iter().enumerate() {
+                            file_tasks.push((idx, file_idx, f));
+                        }
+                    }
+                    Err(e) => local_notes.push((idx, 0usize, e)),
+                }
+            }
+
+            let read_results = stream::iter(file_tasks)
+                .map(|(idx, file_idx, f)| async move {
+                    match tokio::fs::read(&f).await {
+                        Ok(b) if b.len() <= MAX_ICS_BYTES => {
+                            (idx, file_idx, ics::events_between(&String::from_utf8_lossy(&b), from, to), None)
+                        }
+                        Ok(_) => (idx, file_idx, Vec::new(), Some(format!("{}: file troppo grande", f.display()))),
+                        Err(e) => (idx, file_idx, Vec::new(), Some(format!("{}: {e}", f.display()))),
+                    }
+                })
+                .buffer_unordered(CALENDAR_FILE_CONCURRENCY)
+                .collect::<Vec<_>>()
+                .await;
+
+            let mut local_events = Vec::new();
+            for (idx, file_idx, evs, note) in read_results {
+                local_events.extend(evs);
+                if let Some(n) = note {
+                    local_notes.push((idx, file_idx, n));
+                }
+            }
+            (local_events, local_notes)
+        };
+
+        let (remote_results, (local_events, local_notes)) = tokio::join!(remote_fut, local_fut);
+
+        let mut events = local_events;
+        let mut indexed_notes: Vec<(usize, usize, String)> = local_notes;
+        for (idx, evs, note) in remote_results {
+            events.extend(evs);
+            if let Some(n) = note {
+                indexed_notes.push((idx, 0, n));
+            }
+        }
+        indexed_notes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let notes = indexed_notes.into_iter().map(|(_, _, n)| n).collect();
+
         events.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.summary.cmp(&b.summary)));
         events.dedup_by(|a, b| a.start == b.start && a.summary == b.summary);
         (events, notes)
@@ -222,37 +319,59 @@ impl ConnectorSettings {
     /// Messages from the IMAP accounts: read-only, bounded, cached for a short while.
     async fn imap_mail(&self) -> (Vec<Mail>, Vec<String>) {
         let cfg = self.get();
-        let (mut mails, mut notes) = (Vec::new(), Vec::new());
-        for acct in cfg.imap.iter().filter(|a| !a.host.trim().is_empty()) {
-            let key = format!("{}|{}|{}|{}|{}", acct.id, acct.host, acct.port, acct.username, acct.folders.join(","));
-            if let Some((at, m)) = self.imap_cache.lock().unwrap().get(&key) {
-                if at.elapsed().as_secs() < IMAP_CACHE_TTL_S {
-                    mails.extend(m.clone());
-                    continue;
+        let days = if cfg.imap_days == 0 { DEFAULT_IMAP_DAYS } else { cfg.imap_days };
+        let max = if cfg.imap_max_messages == 0 { DEFAULT_IMAP_MESSAGES } else { cfg.imap_max_messages };
+        let mut mails = Vec::new();
+        let mut to_fetch = Vec::new();
+        {
+            let cache = self.imap_cache.lock().unwrap();
+            for (idx, acct) in cfg.imap.iter().filter(|a| !a.host.trim().is_empty()).enumerate() {
+                let key = format!("{}|{}|{}|{}|{}", acct.id, acct.host, acct.port, acct.username, acct.folders.join(","));
+                if let Some((at, m)) = cache.get(&key) {
+                    if at.elapsed().as_secs() < IMAP_CACHE_TTL_S {
+                        mails.extend(m.clone());
+                        continue;
+                    }
                 }
+                to_fetch.push((idx, key, acct.clone()));
             }
-            let days = if cfg.imap_days == 0 { DEFAULT_IMAP_DAYS } else { cfg.imap_days };
-            let max = if cfg.imap_max_messages == 0 { DEFAULT_IMAP_MESSAGES } else { cfg.imap_max_messages };
-            let fetched = tokio::time::timeout(IMAP_ACCOUNT_TIMEOUT, fetch_account(acct, &cfg.extra_roots, days, max))
-                .await
-                .unwrap_or_else(|_| (Vec::new(), vec!["il server non risponde in tempo".into()]));
-            let (got, errs) = fetched;
-            notes.extend(errs.into_iter().map(|e| format!("account «{}»: {e}", acct.id)));
-            if notes.is_empty() || !got.is_empty() {
-                self.imap_cache.lock().unwrap().insert(key.clone(), (Instant::now(), got.clone()));
-            } else if let Some((_, old)) = self.imap_cache.lock().unwrap().get(&key) {
-                // A stale copy is better than nothing when the server is down.
-                mails.extend(old.clone());
-            }
+        }
+
+        let roots = &cfg.extra_roots;
+        let mut fetched_results: Vec<(usize, Vec<Mail>, Vec<String>)> = stream::iter(to_fetch)
+            .map(|(idx, key, acct)| async move {
+                let (mut got, errs) = tokio::time::timeout(IMAP_ACCOUNT_TIMEOUT, fetch_account(&acct, roots, days, max))
+                    .await
+                    .unwrap_or_else(|_| (Vec::new(), vec!["il server non risponde in tempo".into()]));
+                let acct_notes: Vec<String> = errs.into_iter().map(|e| format!("account «{}»: {e}", acct.id)).collect();
+                if acct_notes.is_empty() || !got.is_empty() {
+                    self.imap_cache.lock().unwrap().insert(key, (Instant::now(), got.clone()));
+                } else {
+                    let stale = self.imap_cache.lock().unwrap().get(&key).map(|(_, old)| old.clone());
+                    if let Some(old) = stale {
+                        // A stale copy is better than nothing when the server is down.
+                        got.extend(old);
+                    }
+                }
+                (idx, got, acct_notes)
+            })
+            .buffer_unordered(IMAP_CONCURRENCY)
+            .collect()
+            .await;
+
+        fetched_results.sort_by_key(|(idx, _, _)| *idx);
+        let mut notes = Vec::new();
+        for (_, got, acct_notes) in fetched_results {
             mails.extend(got);
+            notes.extend(acct_notes);
         }
         (mails, notes)
     }
 
     async fn all_mail(self: &Arc<Self>, not_older_than: Option<DateTime<Local>>) -> (Vec<Mail>, Vec<String>) {
         let me = self.clone();
-        let (mut mails, mut notes) = tokio::task::spawn_blocking(move || me.local_mail(not_older_than)).await.unwrap_or_default();
-        let (imap_mails, imap_notes) = self.imap_mail().await;
+        let local_fut = async move { tokio::task::spawn_blocking(move || me.local_mail(not_older_than)).await.unwrap_or_default() };
+        let ((mut mails, mut notes), (imap_mails, imap_notes)) = tokio::join!(local_fut, self.imap_mail());
         mails.extend(imap_mails);
         notes.extend(imap_notes);
         mails.sort_by_key(|m| std::cmp::Reverse(m.date));

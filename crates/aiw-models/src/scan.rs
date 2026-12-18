@@ -157,6 +157,52 @@ fn names_of(entries: &[std::fs::DirEntry]) -> Vec<String> {
     entries.iter().map(|e| e.file_name().to_string_lossy().to_string()).collect()
 }
 
+fn is_mmproj_gguf(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+        && p.file_name().map(|s| s.to_string_lossy().to_ascii_lowercase().contains("mmproj")).unwrap_or(false)
+}
+
+/// Best multimodal projector: F16 first (excluding BF16), then the smallest.
+fn pick_best_mmproj<'a>(files: impl IntoIterator<Item = (&'a Path, u64)>) -> Option<&'a Path> {
+    files
+        .into_iter()
+        .filter(|(p, _)| is_mmproj_gguf(p))
+        .min_by_key(|(p, size)| {
+            let lower = p.file_name().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            (!lower.contains("f16") || lower.contains("bf16"), *size, lower)
+        })
+        .map(|(p, _)| p)
+}
+
+/// Best sibling `mmproj` GGUF file in `entries`, ignoring any file with a matching `.part` sibling.
+fn sibling_mmproj(entries: &[std::fs::DirEntry], names: &[String]) -> Option<PathBuf> {
+    let candidates: Vec<(PathBuf, u64)> = entries
+        .iter()
+        .filter_map(|e| {
+            let p = e.path();
+            if !is_mmproj_gguf(&p) {
+                return None;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if names.iter().any(|n| n.eq_ignore_ascii_case(&format!("{name}.part"))) {
+                return None;
+            }
+            let meta = std::fs::metadata(&p).ok()?;
+            meta.is_file().then_some((p, meta.len()))
+        })
+        .collect();
+    pick_best_mmproj(candidates.iter().map(|(p, sz)| (p.as_path(), *sz))).map(Path::to_path_buf)
+}
+
+fn attach_mmproj(m: &mut LocalModel, mmproj: Option<&Path>) {
+    if let Some(p) = mmproj {
+        m.mmproj_path = Some(p.display().to_string());
+        if !m.capabilities.iter().any(|c| c == "vision") {
+            m.capabilities.push("vision".into());
+        }
+    }
+}
+
 fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Scanned>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let entries: Vec<_> = rd.flatten().collect();
@@ -176,6 +222,8 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Scanned>) {
             return;
         }
     }
+    // Never pair a sibling `mmproj` file to arbitrary models in the flat `models.dir` root (`depth == 0`).
+    let dir_mmproj = if depth > 0 { sibling_mmproj(&entries, &names) } else { None };
     for e in entries {
         let p = e.path();
         // fs::metadata follows symlinks (models are often linked from another disk).
@@ -222,7 +270,9 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Scanned>) {
                 },
                 None => meta.len(),
             };
-            Some(local_gguf(&p, size))
+            let mut m = local_gguf(&p, size);
+            attach_mmproj(&mut m, dir_mmproj.as_deref());
+            Some(m)
         } else if lower.ends_with(".bin") && is_whisper_ggml(&p) {
             Some(local_whisper(&p, meta.len()))
         } else if lower.ends_with(".onnx") && is_piper_voice(&p) {
@@ -521,7 +571,9 @@ fn sidecar_models(root: &Path, dir: &Path, out: &mut Vec<Scanned>) {
                 else {
                     continue;
                 };
+                let mmproj = pick_best_mmproj(files.iter().map(|(p, sz)| (p.as_path(), *sz)));
                 let mut m = local_gguf(first, size);
+                attach_mmproj(&mut m, mmproj);
                 if inst.provider == "ollama" {
                     // The registry names the file `model.gguf`: the tag is what identifies it.
                     let display = if inst.variant == "latest" { inst.model.clone() } else { format!("{}:{}", inst.model, inst.variant) };
@@ -679,13 +731,22 @@ fn scan_ollama(root: &Path, out: &mut Vec<LocalModel>) {
 
 fn ollama_model(root: &Path, host: &Path, ns: &Path, name: &Path, tag: &Path) -> Option<LocalModel> {
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(tag).ok()?).ok()?;
-    let layer = manifest["layers"].as_array()?.iter().find(|l| l["mediaType"].as_str() == Some("application/vnd.ollama.image.model"))?;
+    let layers = manifest["layers"].as_array()?;
+    let layer = layers.iter().find(|l| l["mediaType"].as_str() == Some("application/vnd.ollama.image.model"))?;
     let digest = layer["digest"].as_str()?.replace(':', "-");
     if digest.is_empty() || digest.contains(['/', '\\']) {
         return None;
     }
     let blob = root.join("blobs").join(digest);
     let size = std::fs::metadata(&blob).ok()?.len();
+    let mmproj = layers
+        .iter()
+        .find(|l| l["mediaType"].as_str() == Some("application/vnd.ollama.image.projector"))
+        .and_then(|l| l["digest"].as_str())
+        .map(|d| d.replace(':', "-"))
+        .filter(|d| !d.is_empty() && !d.contains(['/', '\\']))
+        .map(|d| root.join("blobs").join(d))
+        .filter(|p| std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false));
     let file = |p: &Path| p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let (host, ns, name, tag) = (file(host), file(ns), file(name), file(tag));
     let display = match (host.as_str(), ns.as_str()) {
@@ -694,6 +755,7 @@ fn ollama_model(root: &Path, host: &Path, ns: &Path, name: &Path, tag: &Path) ->
         _ => format!("{host}/{ns}/{name}:{tag}"),
     };
     let mut m = local_gguf(&blob, size);
+    attach_mmproj(&mut m, mmproj.as_deref());
     m.name = display.clone();
     m.params_b = m.params_b.or_else(|| crate::hub::variants::params_from_name(&name));
     Some(external(m, format!("ollama:{display}"), "ollama", format!("ollama:{display}")))
@@ -702,11 +764,29 @@ fn ollama_model(root: &Path, host: &Path, ns: &Path, name: &Path, tag: &Path) ->
 fn scan_lmstudio(root: &Path, out: &mut Vec<LocalModel>) {
     fn go(root: &Path, dir: &Path, depth: usize, out: &mut Vec<LocalModel>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
+        let entries: Vec<_> = rd.flatten().collect();
+        let names = names_of(&entries);
+        let mut repo_found = false;
+        if depth > 0 && !has_part_files(dir, 0) {
+            if let Some(model) = repo_dir_model(dir, &names, None) {
+                let rel = to_logical(dir.strip_prefix(root).unwrap_or(dir));
+                let id = format!("lmstudio:{rel}");
+                out.push(external(model, id.clone(), "lmstudio", id));
+                if !names.iter().any(|n| {
+                    let lower = n.to_lowercase();
+                    lower.ends_with(".gguf") && !lower.contains("mmproj")
+                }) {
+                    return;
+                }
+                repo_found = true;
+            }
+        }
+        let dir_mmproj = if depth > 0 { sibling_mmproj(&entries, &names) } else { None };
+        for e in entries {
             let p = e.path();
             let Ok(meta) = std::fs::metadata(&p) else { continue };
             if meta.is_dir() {
-                if depth < 4 {
+                if !repo_found && depth < 4 {
                     go(root, &p, depth + 1, out);
                 }
                 continue;
@@ -730,7 +810,9 @@ fn scan_lmstudio(root: &Path, out: &mut Vec<LocalModel>) {
                 .filter(|c| *c != name)
                 .unwrap_or_default();
             let id = if publisher.is_empty() { format!("lmstudio:{name}") } else { format!("lmstudio:{publisher}/{name}") };
-            out.push(external(local_gguf(&p, size), id.clone(), "lmstudio", id));
+            let mut m = local_gguf(&p, size);
+            attach_mmproj(&mut m, dir_mmproj.as_deref());
+            out.push(external(m, id.clone(), "lmstudio", id));
         }
     }
     go(root, root, 0, out);
@@ -765,6 +847,7 @@ fn scan_hf_cache(root: &Path, out: &mut Vec<LocalModel>) {
         let ggufs: Vec<&(String, PathBuf, u64)> =
             gguf_files.iter().filter(|f| f.0.to_lowercase().ends_with(".gguf") && !f.0.to_lowercase().contains("mmproj")).collect();
         if !ggufs.is_empty() {
+            let mmproj = pick_best_mmproj(gguf_files.iter().map(|(_, p, sz)| (p.as_path(), *sz)));
             for (rel, p, size) in ggufs {
                 let file = rel.rsplit('/').next().unwrap_or(rel);
                 let stem = file.rsplit_once('.').map(|x| x.0).unwrap_or(file);
@@ -773,7 +856,9 @@ fn scan_hf_cache(root: &Path, out: &mut Vec<LocalModel>) {
                     Some((base, _, total)) => shard_total(p, &base, total).unwrap_or(*size),
                     None => *size,
                 };
-                out.push(external(local_gguf(p, size), format!("hf-cache:{repo}/{rel}"), "hf-cache", source.clone()));
+                let mut m = local_gguf(p, size);
+                attach_mmproj(&mut m, mmproj);
+                out.push(external(m, format!("hf-cache:{repo}/{rel}"), "hf-cache", source.clone()));
             }
         } else if let Ok(rd) = std::fs::read_dir(&snap) {
             let names = names_of(&rd.flatten().collect::<Vec<_>>());
@@ -1097,6 +1182,16 @@ mod tests {
         write(&lm.join("lmstudio-community/Qwen3-4B-GGUF/mmproj-F16.gguf"), b"x");
         write(&lm.join("lmstudio-community/Big/Big-Q4_K_M-00001-of-00002.gguf"), &g);
         write(&lm.join("lmstudio-community/Big/Big-Q4_K_M-00002-of-00002.gguf"), &[0u8; 300]);
+        write(&lm.join("mlx-community/Qwen3-4B-4bit/config.json"), b"{\"model_type\":\"qwen3\"}");
+        write(&lm.join("mlx-community/Qwen3-4B-4bit/model.safetensors"), &safetensors(Some("mlx")));
+        write(&lm.join("acme/Plain-Safetensors/config.json"), b"{}");
+        write(&lm.join("acme/Plain-Safetensors/model.safetensors"), &safetensors(Some("pt")));
+        write(&lm.join("mlx-community/Incomplete-4bit/config.json"), b"{}");
+        write(&lm.join("mlx-community/Incomplete-4bit/model.safetensors"), &safetensors(Some("mlx")));
+        write(&lm.join("mlx-community/Incomplete-4bit/model.safetensors.part"), &[0u8; 10]);
+        write(&lm.join("mixed-org/Mixed-Model/config.json"), b"{}");
+        write(&lm.join("mixed-org/Mixed-Model/model.safetensors"), &safetensors(Some("mlx")));
+        write(&lm.join("mixed-org/Mixed-Model/Mixed-Q4_K_M.gguf"), &g);
         // HF cache: snapshots with files that are symlinks to blobs.
         let hf = home.path().join("hub");
         write(&hf.join("models--acme--tiny-GGUF/blobs/b1"), &g);
@@ -1132,6 +1227,23 @@ mod tests {
         assert_eq!(by_id("lmstudio:lmstudio-community/Big-Q4_K_M-00001-of-00002.gguf").size_bytes, g.len() as u64 + 300);
         assert_eq!(found.iter().filter(|m| m.id.contains("Big")).count(), 1, "second shard is not a model");
         assert!(found.iter().all(|m| !m.id.contains("mmproj")));
+        let lm_mlx = by_id("lmstudio:mlx-community/Qwen3-4B-4bit");
+        assert_eq!(
+            (lm_mlx.origin.as_str(), lm_mlx.removable, lm_mlx.format.as_str(), lm_mlx.source.as_deref()),
+            ("lmstudio", false, "mlx", Some("lmstudio:mlx-community/Qwen3-4B-4bit"))
+        );
+        assert_eq!(lm_mlx.runtimes, crate::runtimes_for_format("mlx").into_iter().map(String::from).collect::<Vec<_>>());
+        let lm_st = by_id("lmstudio:acme/Plain-Safetensors");
+        assert_eq!(
+            (lm_st.origin.as_str(), lm_st.removable, lm_st.format.as_str(), lm_st.source.as_deref()),
+            ("lmstudio", false, "safetensors", Some("lmstudio:acme/Plain-Safetensors"))
+        );
+        assert_eq!(lm_st.runtimes, crate::runtimes_for_format("safetensors").into_iter().map(String::from).collect::<Vec<_>>());
+        assert!(found.iter().all(|m| !m.id.contains("Incomplete")), "a folder with .part files is skipped");
+        let lm_mixed_dir = by_id("lmstudio:mixed-org/Mixed-Model");
+        assert_eq!((lm_mixed_dir.origin.as_str(), lm_mixed_dir.removable, lm_mixed_dir.format.as_str()), ("lmstudio", false, "mlx"));
+        let lm_mixed_gguf = by_id("lmstudio:mixed-org/Mixed-Q4_K_M.gguf");
+        assert_eq!((lm_mixed_gguf.origin.as_str(), lm_mixed_gguf.removable, lm_mixed_gguf.format.as_str()), ("lmstudio", false, "gguf"));
         let h = by_id("hf-cache:acme/tiny-GGUF/tiny-Q4_K_M.gguf");
         assert_eq!((h.origin.as_str(), h.source.as_deref()), ("hf-cache", Some("hf-cache:acme/tiny-GGUF@abc123def456")));
         let m = by_id("hf-cache:mlx-community/Qwen3-4B-4bit");
@@ -1202,5 +1314,123 @@ mod tests {
         let found = scan_models(dir.path());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].quant.as_deref(), Some("Q4_K_M"), "falls back to the file name");
+    }
+
+    #[test]
+    fn discovers_paired_mmproj_across_sidecar_nested_and_external_stores() {
+        let root = tempfile::tempdir().unwrap();
+        let g = gguf::tests::synthetic();
+
+        // 1. Flat `models.dir` root (`depth == 0`) must NOT pair a stray sibling mmproj.
+        write(&root.path().join("plain-text-Q4_K_M.gguf"), &g);
+        write(&root.path().join("mmproj-F16.gguf"), &[0u8; 50]);
+
+        // 2. Nested manual folder (`depth > 0`) picks F16 over BF16/F32 and adds `"vision"`.
+        let nested = root.path().join("custom/vision-model");
+        write(&nested.join("vision-Q4_K_M.gguf"), &g);
+        write(&nested.join("mmproj-BF16.gguf"), &[0u8; 40]);
+        write(&nested.join("mmproj-F16.gguf"), &[0u8; 80]);
+        write(&nested.join("mmproj-F32.gguf"), &[0u8; 160]);
+
+        // 3. Sidecar install (HF + Ollama Hub) captures paired mmproj from install files.
+        let repo = root.path().join("hf/acme/vision-GGUF");
+        write(&repo.join("vision-Q4_K_M.gguf"), &g);
+        write(&repo.join("mmproj-F16.gguf"), &[0u8; 100]);
+        write(&repo.join("mmproj-Q8_0.gguf"), &[0u8; 50]);
+        sidecar::upsert(
+            &repo,
+            install(
+                "hf",
+                "acme/vision-GGUF",
+                "Q4_K_M",
+                "gguf",
+                &[("vision-Q4_K_M.gguf", g.len() as u64), ("mmproj-F16.gguf", 100), ("mmproj-Q8_0.gguf", 50)],
+            ),
+        )
+        .unwrap();
+
+        let ol_hub = root.path().join("ollama/library/gemma3/4b");
+        write(&ol_hub.join("model.gguf"), &g);
+        write(&ol_hub.join("mmproj.gguf"), &[0u8; 64]);
+        sidecar::upsert(&ol_hub, install("ollama", "gemma3", "4b", "gguf", &[("model.gguf", g.len() as u64), ("mmproj.gguf", 64)]))
+            .unwrap();
+
+        let local = scan_models(root.path());
+        assert!(local.iter().all(|m| !m.id.contains("mmproj")), "mmproj files are never standalone models");
+
+        let flat = local.iter().find(|m| m.id == "plain-text-q4_k_m").unwrap();
+        assert_eq!(flat.mmproj_path, None);
+        assert!(!flat.capabilities.contains(&"vision".to_string()));
+
+        let manual_nested = local.iter().find(|m| m.origin == "manual" && m.path.as_deref().unwrap().contains("vision-model")).unwrap();
+        assert_eq!(manual_nested.mmproj_path.as_deref().map(Path::new), Some(nested.join("mmproj-F16.gguf").as_path()));
+        assert!(manual_nested.capabilities.contains(&"vision".to_string()));
+
+        let hf_inst = local.iter().find(|m| m.source.as_deref() == Some("hf:acme/vision-GGUF@rev#Q4_K_M")).unwrap();
+        assert_eq!(hf_inst.mmproj_path.as_deref().map(Path::new), Some(repo.join("mmproj-F16.gguf").as_path()));
+        assert!(hf_inst.capabilities.contains(&"vision".to_string()));
+
+        let ol_inst = local.iter().find(|m| m.id == "gemma3:4b").unwrap();
+        assert_eq!(ol_inst.mmproj_path.as_deref().map(Path::new), Some(ol_hub.join("mmproj.gguf").as_path()));
+        assert!(ol_inst.capabilities.contains(&"vision".to_string()));
+
+        // 4. External stores: Ollama (present & missing projector blob), LM Studio, HF cache.
+        let ext = tempfile::tempdir().unwrap();
+        let ol = ext.path().join("ollama");
+        write(&ol.join("blobs/sha256-model"), &g);
+        write(&ol.join("blobs/sha256-proj"), b"proj");
+        write(
+            &ol.join("manifests/registry.ollama.ai/library/llava/7b"),
+            serde_json::json!({"layers": [
+                {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:model", "size": g.len()},
+                {"mediaType": "application/vnd.ollama.image.projector", "digest": "sha256:proj", "size": 4},
+            ]})
+            .to_string()
+            .as_bytes(),
+        );
+        // Missing/deleted projector blob: base model is still discovered without mmproj_path.
+        write(
+            &ol.join("manifests/registry.ollama.ai/library/llava/broken-proj"),
+            serde_json::json!({"layers": [
+                {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:model", "size": g.len()},
+                {"mediaType": "application/vnd.ollama.image.projector", "digest": "sha256:deleted", "size": 4},
+            ]})
+            .to_string()
+            .as_bytes(),
+        );
+
+        let lm = ext.path().join("lmstudio");
+        write(&lm.join("acme/Vision-GGUF/Vision-Q4_K_M.gguf"), &g);
+        write(&lm.join("acme/Vision-GGUF/mmproj-Q8_0.gguf"), &[0u8; 30]);
+        write(&lm.join("acme/Vision-GGUF/mmproj-BF16.gguf"), &[0u8; 90]);
+
+        let hf = ext.path().join("hub");
+        write(&hf.join("models--acme--vision-GGUF/refs/main"), b"snap1");
+        write(&hf.join("models--acme--vision-GGUF/snapshots/snap1/Q4_K_M/vision-Q4_K_M.gguf"), &g);
+        write(&hf.join("models--acme--vision-GGUF/snapshots/snap1/mmproj-F16.gguf"), &[0u8; 120]);
+
+        let roots = ExternalRoots { ollama: Some(ol.clone()), lmstudio: vec![lm.clone()], hf_cache: Some(hf.clone()) };
+        let external = scan_external(&roots, root.path());
+        assert!(external.iter().all(|m| !m.id.contains("mmproj")));
+
+        let ol_ok = external.iter().find(|m| m.id == "ollama:llava:7b").unwrap();
+        assert_eq!(ol_ok.mmproj_path.as_deref().map(Path::new), Some(ol.join("blobs/sha256-proj").as_path()));
+        assert!(ol_ok.capabilities.contains(&"vision".to_string()));
+
+        let ol_missing = external.iter().find(|m| m.id == "ollama:llava:broken-proj").unwrap();
+        assert_eq!(ol_missing.mmproj_path, None);
+        assert!(!ol_missing.capabilities.contains(&"vision".to_string()));
+
+        let lm_m = external.iter().find(|m| m.id == "lmstudio:acme/Vision-Q4_K_M.gguf").unwrap();
+        // No F16 present: smallest (Q8_0, 30 bytes) wins over BF16 (90 bytes).
+        assert_eq!(lm_m.mmproj_path.as_deref().map(Path::new), Some(lm.join("acme/Vision-GGUF/mmproj-Q8_0.gguf").as_path()));
+        assert!(lm_m.capabilities.contains(&"vision".to_string()));
+
+        let hf_m = external.iter().find(|m| m.id == "hf-cache:acme/vision-GGUF/Q4_K_M/vision-Q4_K_M.gguf").unwrap();
+        assert_eq!(
+            hf_m.mmproj_path.as_deref().map(Path::new),
+            Some(hf.join("models--acme--vision-GGUF/snapshots/snap1/mmproj-F16.gguf").as_path())
+        );
+        assert!(hf_m.capabilities.contains(&"vision".to_string()));
     }
 }

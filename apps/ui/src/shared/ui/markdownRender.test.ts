@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Markdown } from "./Markdown";
+import { loadKatex, Markdown } from "./Markdown";
 
 const html = (text: string, streaming = false) => renderToStaticMarkup(createElement(Markdown, { text, streaming }));
 
@@ -65,5 +65,31 @@ describe("Markdown rendering", () => {
     expect(html("ciao", true)).toContain("is-streaming");
     expect(html("ciao", false)).not.toContain("is-streaming");
     expect(html("", true)).toContain("is-streaming");
+  });
+  it("shows plain TeX fallback before KaTeX loads and renders native MathML after", async () => {
+    const pre = html("Formula $E = mc^2$\n\n$$\\frac{1}{2}$$");
+    expect(pre).toContain('class="md-math-inline md-math-fallback">E = mc^2</span>');
+    expect(pre).toContain('class="md-math-block md-math-fallback">\\frac{1}{2}</div>');
+
+    await loadKatex();
+
+    const inlineOut = html("Formula $E = mc^2$ and \\(\\alpha + \\beta\\) costs $5 and $10.");
+    expect(inlineOut).toContain('class="md-math-inline"');
+    expect(inlineOut).toContain('xmlns="http://www.w3.org/1998/Math/MathML"');
+    expect(inlineOut).toContain("<math");
+    expect(inlineOut).not.toContain('class="katex-html"');
+    expect(inlineOut).toContain("costs $5 and $10.");
+
+    const blockOut = html("$$\n\\int_0^1 x^2 \\, dx\n$$");
+    expect(blockOut).toContain('class="md-math-block"');
+    expect(blockOut).toContain('display="block"');
+    expect(blockOut).toContain("<math");
+
+    // Invalid LaTeX does not throw and trust:false disables \href
+    const invalidOut = html("$\\invalidcommand{$");
+    expect(invalidOut).toContain('class="md-math-inline"');
+    const untrustedOut = html("$\\href{javascript:alert(1)}{click}$");
+    expect(untrustedOut).not.toContain('href="');
+    expect(untrustedOut).not.toContain("<a ");
   });
 });

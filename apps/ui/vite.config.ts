@@ -7,7 +7,7 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 // served by `aiw serve` and embedded by the Tauri shell.
 export default defineConfig(({ mode }) => ({
   plugins: [react(), ...(mode === "mockup" ? [viteSingleFile()] : [])],
-  define: {
+  define: mode === "test" ? undefined : {
     __AIW_FORCE_MOCK__: JSON.stringify(mode === "mockup"),
   },
   build: {
@@ -22,7 +22,7 @@ export default defineConfig(({ mode }) => ({
     // Two kinds of test: the pure logic (`*.test.ts`, no DOM) and the views (`*.test.tsx`, rendered in jsdom against the
     // demo transport; see `src/test-utils`).
     projects: [
-      { extends: true, test: { name: "logic", environment: "node", include: ["src/**/*.test.ts"] } },
+      { extends: true, test: { name: "logic", environment: "node", include: ["src/**/*.test.ts", "e2e/support/**/*.test.ts"] } },
       {
         extends: true,
         test: {

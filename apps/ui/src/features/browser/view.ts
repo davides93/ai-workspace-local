@@ -5,6 +5,7 @@ import type { BrowserViewRequests, BrowserViewStatus } from "../../shared/api/ty
 import { errorMessage, errorStatus } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import { toFrame, type FrameView } from "./api";
 
 import { t } from "../../shared/i18n";
@@ -77,6 +78,7 @@ export function useViewFrames(active: boolean, onEnded: () => void): FrameView |
  */
 export function useViewRequests(enabled: boolean) {
   const api = useApi();
+  const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: [...qk.browserView(), "requests"],
     queryFn: async (): Promise<BrowserViewRequests | null> => {
@@ -89,7 +91,7 @@ export function useViewRequests(enabled: boolean) {
       }
     },
     enabled,
-    refetchInterval: (q) => (q.state.data === null ? false : 4_000),
+    refetchInterval: (q) => (live || q.state.data === null ? false : 4_000),
     retry: false,
   });
 }

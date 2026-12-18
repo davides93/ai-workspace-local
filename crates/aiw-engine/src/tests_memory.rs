@@ -580,3 +580,147 @@ async fn clean_text_redacts_full_known_secrets_and_no_privacy_table_is_persisted
         "unexpected privacy table persisted in SQLite: {tables:?}"
     );
 }
+
+#[tokio::test]
+async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_embeddings() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingThemes(Arc<AtomicUsize>);
+    #[async_trait]
+    impl ChatBackend for CountingThemes {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec!["nomic-embed-text".into()])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Themes.embed(model, texts).await
+        }
+    }
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let embed_calls = Arc::new(AtomicUsize::new(0));
+    e.register_native_runtime("llama-embedded", Arc::new(CountingThemes(embed_calls.clone())));
+    e.0.models.write().unwrap().push(aiw_core::api::LocalModel {
+        id: "nomic-embed-text".into(),
+        name: "nomic-embed-text".into(),
+        path: Some("/tmp/nomic.gguf".into()),
+        mmproj_path: None,
+        format: "gguf".into(),
+        size_bytes: 100_000_000,
+        quant: Some("Q4_K_M".into()),
+        params_b: Some(0.14),
+        context_length: Some(8192),
+        arch: None,
+        capabilities: vec!["embeddings".into()],
+        runtimes: vec!["llama-embedded".into()],
+        source: None,
+        origin: "aiw".into(),
+        removable: false,
+        runtime_compat: vec![],
+        fit: "great".into(),
+        fit_detail: String::new(),
+    });
+
+    let cat = create(&e, "Ha un micio che si chiama Tom", "about_you");
+    let cat2 = create(&e, "Il felino dorme sul divano", "fact");
+    let coffee = create(&e, "Beve solo espresso", "preference");
+
+    // Without stored embeddings, Embedder::Auto must check memory_has_embeddings, skip
+    // memory_embeddings, and never wake the embedding runtime.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    e.0.store.trace_sql(Some(log.clone()));
+    let idle = e.memory_search_with("gatto", None, &["active"], 10, Embedder::Auto, None).await.unwrap();
+    e.0.store.trace_sql(None);
+    assert!(idle.is_empty());
+    assert_eq!(embed_calls.load(Ordering::SeqCst), 0, "idle Auto search must not wake the embedder");
+    {
+        let stmts = log.lock().unwrap();
+        assert_eq!(stmts.iter().filter(|s| s.contains("SELECT 1 FROM memories")).count(), 1);
+        assert_eq!(stmts.iter().filter(|s| s.contains("SELECT id, embedding FROM memories")).count(), 0);
+        assert_eq!(stmts.iter().filter(|s| s.contains("FROM memories WHERE id = ?1")).count(), 0);
+    }
+
+    // Store embeddings for all three memories under the adviser's model.
+    for (id, text) in [(&cat.id, &cat.text), (&cat2.id, &cat2.text), (&coffee.id, &coffee.text)] {
+        let v = Themes.embed("nomic-embed-text", std::slice::from_ref(text)).await.unwrap().remove(0);
+        e.0.store.memory_set_embedding(id, "nomic-embed-text", &v).unwrap();
+    }
+
+    // Hybrid search: "micio" hits `cat` via both FTS and embeddings, and `cat2` via embeddings only.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    e.0.store.trace_sql(Some(log.clone()));
+    let hits = e.memory_search_with("micio", None, &["active"], 10, Embedder::Auto, None).await.unwrap();
+    e.0.store.trace_sql(None);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].memory.id, cat.id, "hybrid hit must rank first");
+    assert_eq!(hits[1].memory.id, cat2.id, "semantic-only hit must follow in fused order");
+    assert!(hits[0].score > hits[1].score);
+    {
+        let stmts = log.lock().unwrap();
+        let emb_scans = stmts.iter().filter(|s| s.contains("SELECT id, embedding FROM memories")).count();
+        let point_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id = ?1")).count();
+        let batch_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id IN (")).count();
+        assert_eq!(emb_scans, 1, "memory_embeddings must run at most once per search: {stmts:?}");
+        assert_eq!(point_gets, 0, "memory_get must not run in a loop: {stmts:?}");
+        assert_eq!(batch_gets, 1, "memory_get_batch must fetch all fused rows in one query: {stmts:?}");
+    }
+}
+
+#[tokio::test]
+async fn memory_prompt_batches_row_fetch_and_touch_in_single_statements() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let p1 = e
+        .memory_create(MemoryCreate {
+            text: "Si chiama Anna".into(),
+            kind: Some("about_you".into()),
+            pinned: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    let p2 = e
+        .memory_create(MemoryCreate {
+            text: "Rispondi in italiano".into(),
+            kind: Some("how_to_work".into()),
+            pinned: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    let r1 = create(&e, "Ha un micio di nome Tom", "about_you");
+    let r2 = create(&e, "Il felino ama giocare", "fact");
+    let unrelated = create(&e, "Beve solo espresso", "preference");
+    for m in [&p1, &p2, &r1, &r2, &unrelated] {
+        let v = Themes.embed("temi", std::slice::from_ref(&m.text)).await.unwrap().remove(0);
+        e.0.store.memory_set_embedding(&m.id, "temi", &v).unwrap();
+    }
+
+    let log = Arc::new(Mutex::new(Vec::new()));
+    e.0.store.trace_sql(Some(log.clone()));
+    let sections = e.memory_prompt_with("operator", "parlami del micio", themes()).await;
+    e.0.store.trace_sql(None);
+
+    assert_eq!(sections.len(), 2);
+    assert!(sections[0].contains("Si chiama Anna") && sections[0].contains("Rispondi in italiano"));
+    assert!(sections[1].contains("Tom") && sections[1].contains("felino"));
+    {
+        let stmts = log.lock().unwrap();
+        let emb_scans = stmts.iter().filter(|s| s.contains("SELECT id, embedding FROM memories")).count();
+        let point_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id = ?1")).count();
+        let batch_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id IN (")).count();
+        let touch_updates = stmts.iter().filter(|s| s.starts_with("UPDATE memories SET last_used_at = ?1 WHERE id IN (")).count();
+        assert_eq!(emb_scans, 1, "expected 1 embedding scan: {stmts:?}");
+        assert_eq!(point_gets, 0, "expected 0 per-row memory_get queries: {stmts:?}");
+        assert_eq!(batch_gets, 1, "expected 1 batch memory fetch: {stmts:?}");
+        assert_eq!(touch_updates, 1, "expected 1 batched memory_touch UPDATE: {stmts:?}");
+    }
+    for id in [&p1.id, &p2.id, &r1.id, &r2.id] {
+        assert!(e.memory(id).unwrap().last_used_at.is_some(), "{id} should be touched");
+    }
+    assert!(e.memory(&unrelated.id).unwrap().last_used_at.is_none());
+}

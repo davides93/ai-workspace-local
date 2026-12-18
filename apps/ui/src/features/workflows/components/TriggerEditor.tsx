@@ -2,7 +2,7 @@ import { useApi } from "../../../shared/api/context";
 import { CodeBlock, CopyField, Field, Icon, Input, Select } from "../../../shared/ui";
 import { formatDateTime } from "../../../shared/lib/format";
 import { serviceBaseUrl } from "../../../shared/lib/baseUrl";
-import type { WorkflowRun } from "../../../shared/api/types";
+import { SECRET_MASK, type WorkflowRun } from "../../../shared/api/types";
 import { describeCron, nextCronRun, parseCron } from "../model/cron";
 import type { Issue, TriggerDraft } from "../model/draft";
 import { joinInterval, MIN_INTERVAL_S, TRIGGER_KINDS, UNIT_LABEL, type IntervalUnit } from "../model/triggers";
@@ -14,12 +14,19 @@ const issue = (issues: Issue[], field: string) => issues.find((i) => i.scope ===
 function Webhook({ id, secret }: { id: string; secret: string }) {
   const api = useApi();
   const url = id ? `${serviceBaseUrl({ native: api.capabilities.native })}/hooks/${encodeURIComponent(id)}` : "";
+  const isMasked = secret === SECRET_MASK;
   return (
     <div className="webhook-info">
       {url ? <CopyField label={tr("workflows.indirizzo_post")} value={url} /> : <p className="faint text-sm">{tr("workflows.l_indirizzo_compare_dopo_il")}</p>}
-      {secret
-        ? <CopyField label={tr("workflows.segreto")} value={secret} secret hint={tr("workflows.mostralo_solo_a_chi_deve")} />
-        : <p className="faint text-sm">{tr("workflows.il_segreto_viene_generato_dal")}</p>}
+      {!secret ? (
+        <p className="faint text-sm">{tr("workflows.il_segreto_viene_generato_dal")}</p>
+      ) : isMasked ? (
+        <Field label={tr("workflows.segreto")} htmlFor="wf-webhook-secret" hint={tr("workflows.segreto_salvato_nascosto")}>
+          <Input id="wf-webhook-secret" mono readOnly disabled value={SECRET_MASK} placeholder={SECRET_MASK} />
+        </Field>
+      ) : (
+        <CopyField label={tr("workflows.segreto")} value={secret} secret hint={tr("workflows.mostralo_solo_a_chi_deve")} />
+      )}
       <p className="faint text-xs">
         {trNode("workflows.invia_il_segreto_nell_header", { span: <span className="mono">X-AIW-Secret</span>, span2: <span className="mono">X-Hub-Signature-256</span> })}</p>
       {url && <CodeBlock title={tr("workflows.esempio")} code={`curl -X POST ${url} \\\n  -H "X-AIW-Secret: ${tr("workflows.example_secret")}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"${tr("workflows.example_key")}": "${tr("workflows.example_value")}"}'`} lang="shell" />}
@@ -82,26 +89,31 @@ export function TriggerEditor({ trigger, onChange, issues, workflowId, savedSecr
         </div>
       )}
 
-      {trigger.kind === "interval" && (
-        <div className="stack">
-          <div className="interval-row">
-            <Field label={tr("workflows.ogni")} htmlFor="wf-interval" error={issue(issues, "amount")?.level === "error" ? issue(issues, "amount")?.message : undefined}>
-              <Input id="wf-interval" className="num" type="number" min={1} step={1} value={Number.isNaN(trigger.amount) ? "" : trigger.amount}
-                onChange={(e) => onChange({ ...trigger, amount: e.target.value === "" ? Number.NaN : Number(e.target.value) })} />
-            </Field>
-            <Field label={tr("workflows.unita")} htmlFor="wf-interval-unit">
-              <Select id="wf-interval-unit" value={trigger.unit} onChange={(e) => onChange({ ...trigger, unit: e.target.value as IntervalUnit })}>
-                {UNITS.map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}
-              </Select>
-            </Field>
+      {trigger.kind === "interval" && (() => {
+        const amountIssue = issue(issues, "amount");
+        const amountWarn = amountIssue?.level === "warn" ? amountIssue.message : undefined;
+        return (
+          <div className="stack">
+            <div className="interval-row">
+              <Field label={tr("workflows.ogni")} htmlFor="wf-interval" error={amountIssue?.level === "error" ? amountIssue.message : undefined}>
+                <Input id="wf-interval" className="num" type="number" min={1} step={1} value={Number.isNaN(trigger.amount) ? "" : trigger.amount}
+                  aria-describedby={amountWarn ? "wf-interval-warn" : undefined}
+                  onChange={(e) => onChange({ ...trigger, amount: e.target.value === "" ? Number.NaN : Number(e.target.value) })} />
+              </Field>
+              <Field label={tr("workflows.unita")} htmlFor="wf-interval-unit">
+                <Select id="wf-interval-unit" value={trigger.unit} onChange={(e) => onChange({ ...trigger, unit: e.target.value as IntervalUnit })}>
+                  {UNITS.map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}
+                </Select>
+              </Field>
+            </div>
+            {amountWarn && <p id="wf-interval-warn" className="row-warn">{amountWarn}</p>}
+            <p className="faint text-xs">
+              {tr("workflows.interval_note", { seconds: MIN_INTERVAL_S })}
+              {last && seconds > 0 && enabled && <>{" "}{tr("workflows.ultima_esecuzione", { time: formatDateTime(last) })}</>}
+            </p>
           </div>
-          {issue(issues, "amount")?.level === "warn" && <p className="row-warn">{issue(issues, "amount")?.message}</p>}
-          <p className="faint text-xs">
-            {tr("workflows.interval_note", { seconds: MIN_INTERVAL_S })}
-            {last && seconds > 0 && enabled && <>{" "}{tr("workflows.ultima_esecuzione", { time: formatDateTime(last) })}</>}
-          </p>
-        </div>
-      )}
+        );
+      })()}
 
       {trigger.kind === "file" && (
         <Field label={tr("workflows.file_o_cartella")} htmlFor="wf-file" error={issue(issues, "path")?.message} hint={tr("workflows.parte_quando_la_data_di")}>

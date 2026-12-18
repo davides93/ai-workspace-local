@@ -105,14 +105,14 @@ async fn the_chosen_approval_mode_overrides_session_and_can_be_cleared() {
     let s = e.create_session("operator", None).unwrap();
     assert_eq!(s.mode, None);
 
-    assert!(e.set_session_mode(&s.id, Some("invalid")).is_err());
+    assert!(e.set_session_mode(&s.id, Some("invalid"), true).is_err());
     assert_eq!(e.session(&s.id).unwrap().mode, None);
 
-    let s = e.set_session_mode(&s.id, Some("plan")).unwrap();
+    let s = e.set_session_mode(&s.id, Some("plan"), true).unwrap();
     assert_eq!(s.mode.as_deref(), Some("plan"));
     assert_eq!(e.sessions().unwrap().iter().find(|x| x.id == s.id).unwrap().mode.as_deref(), Some("plan"));
 
-    let s = e.set_session_mode(&s.id, None).unwrap();
+    let s = e.set_session_mode(&s.id, None, true).unwrap();
     assert_eq!(s.mode, None);
 }
 
@@ -189,4 +189,170 @@ async fn starting_a_new_run_declines_open_secret_request_before_starting_normal_
         evs.iter().any(|ev| matches!(&ev.event.event, AgEvent::Custom { name, value } if name == "aiw.secret_resolved" && value["outcome"] == "declined")),
         "paused secret request must be resolved as declined"
     );
+}
+
+#[tokio::test]
+async fn sessions_batches_metadata_with_single_session_parity_and_ignores_orphans() {
+    let (e, _d, _w) = engine(vec![]).await;
+    e.save_profile(profile("grande", "llama-embedded", "grande")).unwrap();
+    let s1 = e.create_session("operator", Some("Con metadati".into())).unwrap();
+    let s2 = e.create_session("operator", Some("Senza metadati".into())).unwrap();
+
+    let wt = WorktreeInfo {
+        path: "/tmp/wt".into(),
+        root: "/tmp/wt/sub".into(),
+        branch: "aiw/test".into(),
+        base: "abc1234".into(),
+        repo: "/tmp/repo".into(),
+    };
+    let suggestion = TopicSuggestion { topic: "Nuovo tema".into(), message_id: "msg_1".into(), reason: Some("cambio argomento".into()) };
+
+    e.0.store.put_doc("worktree", &s1.id, &wt).unwrap();
+    e.set_session_profile(&s1.id, Some("grande")).unwrap();
+    e.set_session_mode(&s1.id, Some("plan"), true).unwrap();
+    e.0.store.put_doc("session_routing_mode", &s1.id, &"local_only".to_string()).unwrap();
+    e.0.store.put_doc("session_topic_suggestion", &s1.id, &suggestion).unwrap();
+
+    // Orphaned metadata documents must be ignored gracefully without affecting returned sessions.
+    e.0.store.put_doc("worktree", "ses_orphan", &wt).unwrap();
+    e.0.store.put_doc("session_profile", "ses_orphan", &"grande".to_string()).unwrap();
+    e.0.store.put_doc("session_mode", "ses_orphan", &"plan".to_string()).unwrap();
+    e.0.store.put_doc("session_routing_mode", "ses_orphan", &"local_only".to_string()).unwrap();
+    e.0.store.put_doc("session_topic_suggestion", "ses_orphan", &suggestion).unwrap();
+
+    let listed = e.sessions().unwrap();
+    let got1 = listed.iter().find(|s| s.id == s1.id).unwrap();
+    let got2 = listed.iter().find(|s| s.id == s2.id).unwrap();
+    assert_eq!(got1, &e.session(&s1.id).unwrap());
+    assert_eq!(got2, &e.session(&s2.id).unwrap());
+    assert_eq!(got1.worktree.as_ref(), Some(&wt));
+    assert_eq!(got1.profile.as_deref(), Some("grande"));
+    assert_eq!(got1.mode.as_deref(), Some("plan"));
+    assert_eq!(got1.routing_mode.as_deref(), Some("local_only"));
+    assert_eq!(got1.topic_suggestion.as_ref(), Some(&suggestion));
+    assert_eq!(got2.worktree, None);
+    assert_eq!(got2.profile, None);
+    assert_eq!(got2.mode, None);
+    assert_eq!(got2.routing_mode, None);
+    assert_eq!(got2.topic_suggestion, None);
+}
+
+#[tokio::test]
+async fn sessions_uses_constant_query_count_across_varying_session_counts() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let attach_metadata = |id: &str| {
+        let wt = WorktreeInfo {
+            path: format!("/tmp/wt/{id}"),
+            root: format!("/tmp/wt/{id}"),
+            branch: format!("aiw/{id}"),
+            base: "abc1234".into(),
+            repo: "/tmp/repo".into(),
+        };
+        let suggestion = TopicSuggestion { topic: format!("Topic {id}"), message_id: "msg_1".into(), reason: None };
+        e.0.store.put_doc("worktree", id, &wt).unwrap();
+        e.0.store.put_doc("session_profile", id, &"default".to_string()).unwrap();
+        e.0.store.put_doc("session_mode", id, &"plan".to_string()).unwrap();
+        e.0.store.put_doc("session_routing_mode", id, &"local_only".to_string()).unwrap();
+        e.0.store.put_doc("session_topic_suggestion", id, &suggestion).unwrap();
+    };
+
+    let first = e.create_session("operator", Some("Session 0".into())).unwrap();
+    attach_metadata(&first.id);
+
+    e.0.store.reset_query_count();
+    let list_1 = e.sessions().unwrap();
+    let queries_for_1 = e.0.store.query_count();
+    assert_eq!(list_1.len(), 1);
+    assert!(queries_for_1 > 0);
+
+    for i in 1..15 {
+        let s = e.create_session("operator", Some(format!("Session {i}"))).unwrap();
+        attach_metadata(&s.id);
+    }
+
+    e.0.store.reset_query_count();
+    let list_15 = e.sessions().unwrap();
+    let queries_for_15 = e.0.store.query_count();
+    assert_eq!(list_15.len(), 15);
+    assert_eq!(queries_for_15, queries_for_1, "Engine::sessions must run a constant number of SQLite queries regardless of session count");
+}
+
+#[tokio::test]
+async fn session_mode_escalation_is_restricted_to_owner_and_workspace_ceiling() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let s = e.create_session("operator", None).unwrap();
+
+    // Non-owner cannot loosen above the effective ceiling (`ask`).
+    for looser in ["auto-edit", "auto", "yolo"] {
+        let err = e.set_session_mode(&s.id, Some(looser), false).unwrap_err();
+        assert!(matches!(err, Error::Denied(_)), "expected Denied for non-owner {looser}, got {err:?}");
+    }
+    assert_eq!(e.session(&s.id).unwrap().mode, None);
+
+    // Non-owner can tighten to `plan`, set equal to ceiling (`ask`), or clear (`None`).
+    assert_eq!(e.set_session_mode(&s.id, Some("plan"), false).unwrap().mode.as_deref(), Some("plan"));
+    assert_eq!(e.set_session_mode(&s.id, Some("ask"), false).unwrap().mode.as_deref(), Some("ask"));
+    assert_eq!(e.set_session_mode(&s.id, None, false).unwrap().mode, None);
+
+    // Owner keeps full control when workspace has not tightened `policy.mode`.
+    assert_eq!(e.set_session_mode(&s.id, Some("yolo"), true).unwrap().mode.as_deref(), Some("yolo"));
+    assert_eq!(e.set_session_mode(&s.id, None, true).unwrap().mode, None);
+
+    // When the workspace layer tightens `policy.mode` to `plan`, even the owner cannot loosen past it.
+    e.set_config("workspace", "policy.mode", serde_json::json!("plan")).unwrap();
+    for looser in ["ask", "auto-edit", "auto", "yolo"] {
+        let err_owner = e.set_session_mode(&s.id, Some(looser), true).unwrap_err();
+        assert!(matches!(err_owner, Error::Denied(_)), "expected Denied for owner {looser} under workspace plan, got {err_owner:?}");
+        let err_dev = e.set_session_mode(&s.id, Some(looser), false).unwrap_err();
+        assert!(matches!(err_dev, Error::Denied(_)), "expected Denied for non-owner {looser} under workspace plan, got {err_dev:?}");
+    }
+    assert_eq!(e.set_session_mode(&s.id, Some("plan"), true).unwrap().mode.as_deref(), Some("plan"));
+    assert_eq!(e.set_session_mode(&s.id, None, true).unwrap().mode, None);
+}
+
+#[tokio::test]
+async fn read_only_and_workspace_restricted_runs_clamp_stored_yolo_session_mode() {
+    let (e, _d, ws) = engine(vec![]).await;
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        ScriptedBackend::text_turn("proactive ok"),
+        ScriptedBackend::text_turn("channel ro ok"),
+        ScriptedBackend::tool_turn("w1", "write_file", serde_json::json!({"path": "blocked.txt", "content": "nope"})),
+        ScriptedBackend::text_turn("workspace clamped"),
+    ]));
+    e.register_native_runtime("llama-embedded", backend.clone());
+
+    // 1. Proactive session with persisted "yolo" override must still run in "plan" mode.
+    let pro = e.create_session(&format!("{}operator", proactive::PROACTIVE_PREFIX), None).unwrap();
+    e.0.store.put_doc("session_mode", &pro.id, &"yolo".to_string()).unwrap();
+    let r1 = e.start_run(&pro.id, "controlla".into()).await.unwrap();
+    wait_finished(&e, &r1).await;
+
+    // 2. ReadOnly channel session with persisted "yolo" override must still run in "plan" mode.
+    let ch_ro = e.create_session(&format!("{}ro:operator", channels::AGENT_PREFIX), None).unwrap();
+    e.0.store.put_doc("session_mode", &ch_ro.id, &"yolo".to_string()).unwrap();
+    let r2 = e.start_run(&ch_ro.id, "leggi".into()).await.unwrap();
+    wait_finished(&e, &r2).await;
+
+    // 3. Normal session with persisted "yolo" override under workspace-tightened "plan" must clamp to "plan".
+    let normal = e.create_session("operator", None).unwrap();
+    e.0.store.put_doc("session_mode", &normal.id, &"yolo".to_string()).unwrap();
+    e.set_config("workspace", "policy.mode", serde_json::json!("plan")).unwrap();
+    let r3 = e.start_run(&normal.id, "scrivi".into()).await.unwrap();
+    wait_finished(&e, &r3).await;
+
+    assert!(!ws.path().join("blocked.txt").exists(), "workspace-clamped plan mode must deny write_file");
+    let reqs = backend.requests.lock().unwrap();
+    assert!(reqs.len() >= 3, "expected at least 3 model requests, got {}", reqs.len());
+    for (idx, req) in reqs.iter().enumerate() {
+        let sys = req
+            .messages
+            .iter()
+            .find(|m| m.role == "system")
+            .and_then(|m| match m.content.as_ref() {
+                Some(aiw_runtimes::MsgContent::Text(t)) => Some(t.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        assert!(sys.contains("- Modalità di approvazione: plan."), "request #{idx} was not clamped to plan mode: {sys}");
+    }
 }

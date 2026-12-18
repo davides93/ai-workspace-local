@@ -62,6 +62,20 @@ pub use pairing::PairOutcome;
 use aiw_agent::{AgentRunner, HookConfig, Policy, PolicyRule, RunBudget, RunInput};
 use aiw_core::api::*;
 use aiw_core::config::{app_schema, Layer, LayeredConfig};
+use aiw_core::Locale;
+
+tokio::task_local! {
+    static REQUEST_LOCALE: Locale;
+}
+
+/// Runs `fut` with `locale` bound as the active request locale for error localization.
+pub async fn with_request_locale<F: std::future::Future>(locale: Locale, fut: F) -> F::Output {
+    REQUEST_LOCALE.scope(locale, fut).await
+}
+
+pub(crate) fn current_request_locale() -> Option<Locale> {
+    REQUEST_LOCALE.try_with(|l| *l).ok()
+}
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
 use aiw_core::paths::DataDirs;
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
@@ -108,6 +122,9 @@ pub struct EngineOptions {
     /// The vault is only read, never made, migrated or changed (see [`vault::start`]): for a one-shot command that may run while
     /// the app or the daemon has the same data open. The app and the daemon leave it false.
     pub secrets_read_only: bool,
+    /// Tests only: allow direct model URLs on loopback addresses (never set in production).
+    #[doc(hidden)]
+    pub allow_loopback_model_urls: bool,
 }
 
 /// One event on the global bus (Tauri forwards these as `aiw://run-event`).
@@ -141,9 +158,15 @@ pub struct RunOrigin {
     pub secrets: bool,
 }
 
-/// What a caller that is not the owner is told when it answers the request of a management tool.
+/// What a caller that is not the owner is told when it answers the request of a management or browser tool.
 const NOT_OWNER_MESSAGE: &str =
     "Questa richiesta può essere decisa solo dal proprietario, dall'app su questo computer: da qui non è consentito.";
+
+/// Is this a controlled-browser tool? Every tool driving or inspecting the owner's browser starts
+/// with `browser_`. Shared by tool filtering, runtime refusal, and approval checks.
+pub fn is_browser_tool(name: &str) -> bool {
+    name.starts_with("browser_")
+}
 
 pub(crate) struct PendingApproval {
     req: ApprovalRequest,
@@ -212,6 +235,41 @@ impl DeviceState {
     }
 }
 
+/// Lightweight topic identifier emitted on the workspace invalidation stream.
+/// Events carry only the topic name and timestamp — never secret values, approval payloads,
+/// or browser page titles.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceTopic {
+    Approvals,
+    Questions,
+    SecretRequests,
+    McpElicitations,
+    Browser,
+    BrowserView,
+    EmailDrafts,
+    Channels,
+    Lessons,
+    System,
+    Proposals,
+    Tasks,
+    Update,
+}
+
+impl WorkspaceTopic {
+    /// Topics that require owner (`FULL`) access and must be filtered out for `DEVICE`-scoped streams.
+    pub fn is_owner_only(self) -> bool {
+        matches!(self, Self::Browser | Self::BrowserView | Self::Channels)
+    }
+}
+
+/// Lightweight invalidation event broadcast whenever workspace state changes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceEvent {
+    pub topic: WorkspaceTopic,
+    pub ts: u64,
+}
+
 pub(crate) struct Inner {
     pub mode: String,
     pub started: Instant,
@@ -261,6 +319,8 @@ pub(crate) struct Inner {
     pub runs: Mutex<HashMap<String, RunHandle>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
+    /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
+    pub(crate) session_image_consent: Mutex<HashMap<String, Arc<Mutex<SessionImageConsentCache>>>>,
     /// Sessions a reflection is being made for (see `learning`).
     pub reflecting: Mutex<HashSet<String>>,
     /// A background pass that computes memory embeddings is running (see `memory`).
@@ -270,6 +330,7 @@ pub(crate) struct Inner {
     /// Indexing jobs of the knowledge base (see `kb`).
     pub kb_jobs: Mutex<kb::Jobs>,
     pub bus: broadcast::Sender<RunEventMsg>,
+    pub workspace_bus: broadcast::Sender<WorkspaceEvent>,
     pub workflow_runs: Mutex<Vec<WorkflowRun>>,
     pub workflow_cancels: Mutex<HashMap<String, CancellationToken>>,
     pub scheduler: Mutex<aiw_workflow::Scheduler>,
@@ -295,6 +356,44 @@ pub(crate) struct Inner {
     pub train: train_jobs::TrainState,
 }
 
+/// Maximum number of `(runtime_id, image_fingerprint)` consent decisions cached per session.
+pub(crate) const MAX_SESSION_IMAGE_CONSENT: usize = 128;
+
+/// Bounded FIFO in-memory cache of per-image cloud consent decisions for a session (or run).
+#[derive(Default)]
+pub(crate) struct SessionImageConsentCache {
+    entries: HashMap<(String, String), bool>,
+    order: std::collections::VecDeque<(String, String)>,
+}
+
+impl SessionImageConsentCache {
+    pub(crate) fn get(&self, runtime_id: &str, fingerprint: &str) -> Option<bool> {
+        self.entries.get(&(runtime_id.to_string(), fingerprint.to_string())).copied()
+    }
+
+    pub(crate) fn insert(&mut self, runtime_id: String, fingerprint: String, allowed: bool) {
+        let key = (runtime_id, fingerprint);
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = allowed;
+            return;
+        }
+        while self.entries.len() >= MAX_SESSION_IMAGE_CONSENT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, allowed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 #[derive(Clone)]
 pub struct Engine(pub(crate) Arc<Inner>);
 
@@ -310,6 +409,19 @@ pub const TEAM_PREFIX: &str = aiw_core::api::TEAM_AGENT_PREFIX;
 fn random_digits(n: usize) -> String {
     let u = uuid::Uuid::new_v4().as_u128();
     format!("{:0width$}", u % 10u128.pow(n as u32), width = n)
+}
+
+/// Paths hidden from workspace reads/writes and sandboxed commands: the app's data folder plus `sandbox.deny_read`.
+fn hidden_paths(dirs: &DataDirs, cfg: &LayeredConfig, bridge_home: Option<&Path>) -> Vec<PathBuf> {
+    let mut hidden = vec![aiw_core::paths::normalize(&dirs.root)];
+    let deny: Vec<String> = cfg.get("sandbox.deny_read").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    hidden.extend(aiw_tools::sandbox::expand_hidden(&deny));
+    // A sandboxed app's `~` is its container: the secret locations also have to be hidden at the real home,
+    // which a folder granted by the person can reach.
+    if let Some(home) = bridge_home {
+        hidden.extend(deny.iter().filter_map(|e| e.trim().strip_prefix("~/")).map(|rest| aiw_core::paths::normalize(&home.join(rest))));
+    }
+    hidden
 }
 
 impl Engine {
@@ -337,7 +449,8 @@ impl Engine {
             .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("AIW-Workspace"));
         std::fs::create_dir_all(&workspace_root)?;
         let workspace_root = workspace_root.canonicalize().unwrap_or(workspace_root);
-        config.set_workspace_root(Some(&workspace_root));
+        let hidden = hidden_paths(&dirs, &config, None);
+        config.set_workspace_root_with_hidden(Some(&workspace_root), hidden);
         let models_dir = config.get_str("models.dir").map(|s| aiw_core::paths::expand_home(&s)).unwrap_or_else(|| dirs.models());
         std::fs::create_dir_all(&models_dir)?;
         let mut bin_dirs = vec![dirs.root.join("bin")];
@@ -366,7 +479,9 @@ impl Engine {
         }
         // Tests (`offline`) never look into the real home of the developer.
         let external_roots = if opts.offline { ExternalRoots::none() } else { ExternalRoots::detect() };
-        let hub = Hub::new(HubConfig::from_env());
+        let mut hub_cfg = HubConfig::from_env();
+        hub_cfg.allow_loopback_urls = opts.allow_loopback_model_urls;
+        let hub = Hub::new(hub_cfg);
         Engine::load_provider_settings(&hub, &store);
         let models = Arc::new(RwLock::new(aiw_models::scan_all(&models_dir, &external_roots)));
         let m2 = models.clone();
@@ -378,6 +493,15 @@ impl Engine {
             })
         });
         runtimes.set_model_resolver(resolver.clone());
+        let m3 = models.clone();
+        let mmproj_resolver: aiw_runtimes::MmprojResolver = Arc::new(move |id: &str| {
+            let list = m3.read().unwrap();
+            list.iter()
+                .find(|m| m.id == id || m.name == id || m.path.as_deref() == Some(id))
+                .and_then(|m| m.mmproj_path.clone())
+                .map(PathBuf::from)
+        });
+        runtimes.set_mmproj_resolver(mmproj_resolver);
         #[cfg(feature = "llama-embedded")]
         register_embedded(&runtimes, resolver.clone());
         #[cfg(not(target_os = "ios"))]
@@ -399,12 +523,16 @@ impl Engine {
             }
         };
         let (bus, _) = broadcast::channel(8192);
+        let (workspace_bus, _) = broadcast::channel(1024);
         let (updater_os, updater_arch) = (device.os.clone(), device.arch.clone());
         let updates_dir = dirs.root.join("updates");
         let engine = Engine(Arc::new(Inner {
             mode: if opts.mode.is_empty() { "embedded".into() } else { opts.mode.clone() },
             started: Instant::now(),
-            downloads: DownloadManager::with_options(models_dir.clone(), DownloadOptions::default()),
+            downloads: DownloadManager::with_options(
+                models_dir.clone(),
+                DownloadOptions { allow_loopback: opts.allow_loopback_model_urls, ..Default::default() },
+            ),
             hub,
             downloads_seen: Default::default(),
             external_roots: RwLock::new(external_roots),
@@ -435,11 +563,13 @@ impl Engine {
             runs: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
+            session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
             embedder_override: Default::default(),
             kb_jobs: Default::default(),
             bus,
+            workspace_bus,
             workflow_runs: Default::default(),
             workflow_cancels: Default::default(),
             scheduler: Default::default(),
@@ -462,6 +592,16 @@ impl Engine {
             .0
             .runtimes
             .set_secrets_provider(Arc::new(move || weak_engine.upgrade().map(|inner| Engine(inner).known_secrets()).unwrap_or_default()));
+        let weak_browser_engine = Arc::downgrade(&engine.0);
+        engine.0.browser.set_on_change(Arc::new(move || {
+            if let Some(inner) = weak_browser_engine.upgrade() {
+                Engine(inner).notify(WorkspaceTopic::Browser);
+            }
+        }));
+        let weak_engine_privacy = Arc::downgrade(&engine.0);
+        engine.0.runtimes.set_privacy_defaults_provider(Arc::new(move || {
+            weak_engine_privacy.upgrade().map(|inner| Engine(inner).privacy_defaults()).unwrap_or_default()
+        }));
         if !opts.offline {
             engine.0.runtimes.refresh().await;
         }
@@ -560,12 +700,29 @@ impl Engine {
                 }
             }
         }
-        if let Ok(rd) = std::fs::read_dir(self.workspace_root().join(".aiw").join("workflows")) {
-            for e in rd.flatten() {
-                if let Ok(wf) = aiw_workflow::load_file(&e.path()) {
-                    let stored: Option<WorkflowDef> = s.get_doc("workflow", &wf.id)?;
-                    let wf = workspace_workflow(wf, stored.as_ref());
-                    s.put_doc("workflow", &wf.id, &wf)?;
+        let workspace = self.workspace_root();
+        let hidden = self.shell_sandbox().hidden;
+        let wf_dir = workspace.join(".aiw").join("workflows");
+        if let Some(resolved_dir) = aiw_core::confined::resolve_within(&workspace, &hidden, &wf_dir) {
+            if let Ok(rd) = std::fs::read_dir(&resolved_dir) {
+                for e in rd.flatten() {
+                    let path = e.path();
+                    // Read one character past the limit so oversized workflow files are cleanly rejected
+                    // instead of silently truncated into partial YAML/JSON.
+                    let Some(text) = aiw_core::confined::read_text_within(&workspace, &hidden, &path, MAX_WORKSPACE_WORKFLOW_CHARS + 1)
+                    else {
+                        continue;
+                    };
+                    if text.chars().count() > MAX_WORKSPACE_WORKFLOW_CHARS {
+                        tracing::warn!("workflow del workspace {} ignorato: supera il limite di dimensione", path.display());
+                        continue;
+                    }
+                    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("");
+                    if let Ok(wf) = aiw_workflow::parse_str(&text, ext, &path.display().to_string()) {
+                        let stored: Option<WorkflowDef> = s.get_doc("workflow", &wf.id)?;
+                        let wf = workspace_workflow(wf, stored.as_ref());
+                        s.put_doc("workflow", &wf.id, &wf)?;
+                    }
                 }
             }
         }
@@ -607,14 +764,7 @@ impl Engine {
     pub(crate) fn shell_sandbox(&self) -> aiw_tools::ShellSandbox {
         let cfg = &self.0.config;
         let list = |key: &str| -> Vec<String> { cfg.get(key).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default() };
-        let mut hidden = vec![aiw_core::paths::normalize(&self.0.dirs.root)];
-        let deny = list("sandbox.deny_read");
-        hidden.extend(aiw_tools::sandbox::expand_hidden(&deny));
-        // A sandboxed app's `~` is its container: the secret locations also have to be hidden at the real home,
-        // which a folder granted by the person can reach.
-        if let Some(home) = self.folder_bridge_home() {
-            hidden.extend(deny.iter().filter_map(|e| e.trim().strip_prefix("~/")).map(|rest| aiw_core::paths::normalize(&home.join(rest))));
-        }
+        let hidden = hidden_paths(&self.0.dirs, cfg, self.folder_bridge_home().as_deref());
         aiw_tools::ShellSandbox {
             network: cfg.get_str("sandbox.shell_network").as_deref() == Some("on"),
             hidden,
@@ -634,6 +784,13 @@ impl Engine {
     }
     pub fn subscribe(&self) -> broadcast::Receiver<RunEventMsg> {
         self.0.bus.subscribe()
+    }
+    pub fn subscribe_workspace(&self) -> broadcast::Receiver<WorkspaceEvent> {
+        self.0.workspace_bus.subscribe()
+    }
+    pub fn notify(&self, topic: WorkspaceTopic) {
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let _ = self.0.workspace_bus.send(WorkspaceEvent { topic, ts });
     }
     /// Docker/Podman on this computer: installed, running, with compose. Read-only (nothing is installed, started or
     /// pulled); the probe launches the engines' command line with timeouts, so it runs off the async threads.
@@ -842,6 +999,9 @@ impl Engine {
         for a in approvals {
             let _ = a.tx.send(false);
         }
+        if n_appr > 0 {
+            self.notify(WorkspaceTopic::Approvals);
+        }
         let training = self.0.train.running.lock().unwrap().values().cloned().collect::<Vec<_>>();
         for token in &training {
             token.cancel();
@@ -864,18 +1024,28 @@ impl Engine {
             if browser { ", browser chiuso" } else { "" }
         );
         self.audit_system("kill", &detail);
+        self.notify(WorkspaceTopic::System);
         json!({"runs": runs.len(), "workflows": n_workflows, "approvals": n_appr, "questions": n_questions, "secret_requests": n_secrets, "training": training.len(), "channels": channels_stopped, "sidecars": sidecars, "browser": browser})
     }
 
     // ------------------------------------------------------------------ runtimes
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
-        self.0.runtimes.list()
+        self.runtimes_for(Locale::It)
+    }
+    pub fn runtimes_for(&self, locale: Locale) -> Vec<RuntimeInfo> {
+        self.0.runtimes.list_for(locale)
     }
     pub async fn refresh_runtimes(&self) -> Vec<RuntimeInfo> {
+        self.refresh_runtimes_for(Locale::It).await
+    }
+    pub async fn refresh_runtimes_for(&self, locale: Locale) -> Vec<RuntimeInfo> {
         self.0.runtimes.refresh().await;
-        self.runtimes()
+        self.runtimes_for(locale)
     }
     pub async fn runtime_action(&self, id: &str, action: &str, model: Option<String>) -> Result<RuntimeInfo> {
+        self.runtime_action_for(id, action, model, Locale::It).await
+    }
+    pub async fn runtime_action_for(&self, id: &str, action: &str, model: Option<String>, locale: Locale) -> Result<RuntimeInfo> {
         let r = match action {
             "start" => {
                 // The profile that uses this runtime (and the requested model, if any) supplies
@@ -893,7 +1063,11 @@ impl Engine {
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;
         self.audit_user(&format!("runtime.{action}"), &r.name);
-        Ok(r)
+        if locale == Locale::It {
+            Ok(r)
+        } else {
+            self.0.runtimes.info_for(id, locale).or(Ok(r))
+        }
     }
     /// What installing the runtime takes on this machine (steps, missing prerequisites).
     pub async fn runtime_install_plan(&self, id: &str) -> Result<aiw_runtimes::install::InstallPlan> {
@@ -939,6 +1113,9 @@ impl Engine {
         self.0.runtimes.logs(id).await
     }
     pub fn update_runtime_settings(&self, id: &str, settings: Map<String, Value>) -> Result<RuntimeInfo> {
+        self.update_runtime_settings_for(id, settings, Locale::It)
+    }
+    pub fn update_runtime_settings_for(&self, id: &str, settings: Map<String, Value>, locale: Locale) -> Result<RuntimeInfo> {
         let info = self.update_runtime_settings_inner(id, settings)?;
         // In-process engines read their settings when they are created: recreate them.
         #[cfg(feature = "llama-embedded")]
@@ -949,7 +1126,11 @@ impl Engine {
         if id == "ort-genai" {
             register_ort_genai(&self.0.runtimes, self.0.resolver.clone());
         }
-        Ok(info)
+        if locale == Locale::It {
+            Ok(info)
+        } else {
+            self.0.runtimes.info_for(id, locale).or(Ok(info))
+        }
     }
 
     fn update_runtime_settings_inner(&self, id: &str, settings: Map<String, Value>) -> Result<RuntimeInfo> {
@@ -1566,14 +1747,19 @@ impl Engine {
     }
     pub fn sessions_filtered(&self, query: Option<&str>, include_archived: bool) -> Result<Vec<Session>> {
         let mut list = self.0.store.sessions_query(query, include_archived, false)?;
-        let channels = self.channel_session_kinds();
+        let mut channels = self.channel_session_kinds();
+        let mut worktrees = self.0.store.list_docs_map::<WorktreeInfo>("worktree").unwrap_or_default();
+        let mut profiles = self.0.store.list_docs_map::<String>("session_profile").unwrap_or_default();
+        let mut modes = self.0.store.list_docs_map::<String>("session_mode").unwrap_or_default();
+        let mut routing_modes = self.0.store.list_docs_map::<String>("session_routing_mode").unwrap_or_default();
+        let mut topic_suggestions = self.0.store.list_docs_map::<TopicSuggestion>("session_topic_suggestion").unwrap_or_default();
         for s in &mut list {
-            s.worktree = self.worktree_info(&s.id);
-            s.channel = channels.get(&s.id).cloned();
-            s.profile = self.session_profile(&s.id);
-            s.mode = self.session_mode(&s.id);
-            s.routing_mode = self.session_routing_mode(&s.id);
-            s.topic_suggestion = self.session_topic_suggestion(&s.id);
+            s.worktree = worktrees.remove(&s.id);
+            s.channel = channels.remove(&s.id);
+            s.profile = profiles.remove(&s.id);
+            s.mode = modes.remove(&s.id);
+            s.routing_mode = routing_modes.remove(&s.id);
+            s.topic_suggestion = topic_suggestions.remove(&s.id);
         }
         Ok(list)
     }
@@ -1647,12 +1833,36 @@ impl Engine {
     }
     /// Overrides the approval mode of a single conversation (`plan` | `ask` | `auto-edit` | `auto` | `yolo`);
     /// `None` clears the override and returns to the agent's own mode.
-    pub fn set_session_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        self.0.store.session(id)?;
+    ///
+    /// Workspace-tightened `policy.mode` acts as an upper ceiling for everyone. Non-owner callers
+    /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
+    /// stricter of the effective `policy.mode` and the session's agent mode).
+    pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
+        let s = self.0.store.session(id)?;
         match mode {
             Some(m) => {
                 if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
                     return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
+                }
+                if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+                    if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
+                        return Err(Error::Denied(format!(
+                            "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
+                        )));
+                    }
+                }
+                if !owner {
+                    let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
+                    let agent_mode = self.session_agent(&s.agent_id).ok().map(|(a, _)| a.mode);
+                    let ceiling = match agent_mode.as_deref() {
+                        Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
+                        _ => policy_mode.as_str(),
+                    };
+                    if host::mode_rank(m) > host::mode_rank(ceiling) {
+                        return Err(Error::Denied(format!(
+                            "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
+                        )));
+                    }
                 }
                 self.0.store.put_doc("session_mode", id, &m.to_string())?;
             }
@@ -1849,6 +2059,7 @@ impl Engine {
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
         self.remove_agui_threads_of(id);
+        self.0.session_image_consent.lock().unwrap().remove(id);
         Ok(())
     }
 
@@ -2058,6 +2269,10 @@ impl Engine {
         self.0.session_allow.lock().unwrap().entry(session_id.to_string()).or_default().clone()
     }
 
+    pub(crate) fn session_image_consent(&self, scope_id: &str) -> Arc<Mutex<SessionImageConsentCache>> {
+        self.0.session_image_consent.lock().unwrap().entry(scope_id.to_string()).or_default().clone()
+    }
+
     /// One line that makes the assistant answer in the language chosen in `ui.language`. With
     /// `auto` (the default) nothing is added: the generic rule "answer in the user's language" applies.
     fn language_line(&self) -> String {
@@ -2116,7 +2331,7 @@ impl Engine {
         &self,
         run_id: &str,
         thread_id: &str,
-        agent: AgentProfile,
+        mut agent: AgentProfile,
         profile: InferenceProfile,
         history: Vec<aiw_runtimes::Msg>,
         user_input: String,
@@ -2125,6 +2340,12 @@ impl Engine {
         session_allow: Arc<Mutex<HashSet<String>>>,
         root: Option<PathBuf>,
     ) -> RunInput {
+        // Controlled-browser tools are strictly owner-only (see SECURITY.md): strip them and
+        // prevent `*` wildcard expansion into `browser_*` for any run whose root origin is not the owner.
+        if !self.run_is_owner(run_id) {
+            self.strip_browser_tools(&mut agent.tools);
+            self.strip_browser_tools(&mut agent.delegate_tools);
+        }
         // Chat runs and their sub-agents use the session id as thread id: an isolated session
         // works in its worktree. An agent with a folder of its own works there and nowhere else, whatever the session
         // says (a folder given explicitly, as an evaluation does, comes first).
@@ -2241,11 +2462,7 @@ impl Engine {
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
-            policy: Policy {
-                mode: agent.mode.clone(),
-                rules: self.run_rules(),
-                sandbox_available: aiw_tools::shell::sandbox_backend().is_some(),
-            },
+            policy: Policy::new(agent.mode.clone(), self.run_rules(), aiw_tools::shell::sandbox_backend().is_some()),
             agent,
             profile,
             history,
@@ -2437,6 +2654,13 @@ impl Engine {
         if let Some(m) = self.session_mode(session_id) {
             agent.mode = m;
         }
+        // A workspace-tightened `policy.mode` (`.aiw/config.json`) caps every run: neither an
+        // agent default nor a stored session override can loosen past it.
+        if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+            if host::mode_rank(&agent.mode) > host::mode_rank(&ws_ceiling) {
+                agent.mode = ws_ceiling;
+            }
+        }
         // A background task works while nobody is watching: never freer than «ask» (nothing that writes or acts without a
         // confirmation), and with what is left of the task's own limits as the budget of this run.
         if let Some(seed) = &task {
@@ -2591,7 +2815,8 @@ impl Engine {
         let channel_kind = channels::agent_kind(&session.agent_id).map(|(k, _)| k);
         let read_only_run = proactive_run || channel_kind == Some(channels::RunKind::ReadOnly);
         if read_only_run {
-            run_input.policy.rules.retain(|r| r.action == "deny");
+            run_input.policy.mode = "plan".into();
+            run_input.policy.retain_rules(|r| r.action == "deny");
         }
         if channel_kind == Some(channels::RunKind::Ask) && host::mode_rank(&run_input.policy.mode) > host::mode_rank("ask") {
             run_input.policy.mode = "ask".into();
@@ -2669,20 +2894,24 @@ impl Engine {
                 }
             }
             let _ = engine.0.store.finish_run(&rid, status);
-            if let Ok(mut s) = engine.0.store.session(&session.id) {
+            let should_update_topic = if let Ok(mut s) = engine.0.store.session(&session.id) {
                 s.last_status = Some(status.into());
                 s.updated_at = now_rfc3339();
                 let _ = engine.0.store.upsert_session(&s);
-                if s.kind == "user" && status == "succeeded" {
-                    let bg_engine = engine.clone();
-                    let bg_sid = s.id.clone();
-                    tokio::spawn(async move {
-                        bg_engine.update_session_topic_bg(&bg_sid);
-                    });
+                s.kind == "user" && status == "succeeded"
+            } else {
+                false
+            };
+            // Run topic classification before rolling summary and cached thread embedding work
+            // inside one background task so there is no post-turn write race on session metadata.
+            let bg_engine = engine.clone();
+            let bg_sid = session.id.clone();
+            tokio::spawn(async move {
+                if should_update_topic {
+                    bg_engine.update_session_topic_bg(&bg_sid);
                 }
-            }
-            // Update rolling summary and cached thread embedding asynchronously without blocking streaming.
-            engine.schedule_session_summary(session.id.clone());
+                bg_engine.update_session_summary_bg(&bg_sid).await;
+            });
             let out_of_budget = engine
                 .run_events(&rid)
                 .iter()
@@ -2726,6 +2955,8 @@ impl Engine {
         }
         if let Some(suggestion) = topics::detect_topic_shift(&messages, current_topic.as_deref()) {
             let _ = self.0.store.put_doc("session_topic_suggestion", session_id, &suggestion);
+        } else {
+            let _ = self.0.store.delete_doc("session_topic_suggestion", session_id);
         }
     }
 
@@ -2812,6 +3043,52 @@ impl Engine {
         self.0.runs.lock().unwrap().get(run_id).filter(|h| !h.done).and_then(|h| h.origin)
     }
 
+    /// Whether the root run (following `run_parents` for subagents) was started by the owner.
+    pub(crate) fn run_is_owner(&self, run_id: &str) -> bool {
+        let root = self.root_run(run_id);
+        self.run_origin(&root).is_some_and(|o| o.owner)
+    }
+
+    /// Refusal reason when a non-owner run attempts to invoke a `browser_*` tool.
+    pub(crate) fn browser_tool_refusal(&self, run_id: &str, tool: &str) -> Option<String> {
+        if !is_browser_tool(tool) {
+            return None;
+        }
+        if !self.run_is_owner(run_id) {
+            return Some(management::NOT_THE_OWNER.into());
+        }
+        None
+    }
+
+    /// Strips `browser_*` tools from an agent's tool list and expands `*` into all non-explicit-grant,
+    /// non-browser registry tools plus internal tools so wildcard lists never expose `browser_*`.
+    pub(crate) fn strip_browser_tools(&self, tools: &mut Vec<String>) {
+        if !tools.iter().any(|t| t == "*") {
+            tools.retain(|t| !is_browser_tool(t));
+            return;
+        }
+        let reg = self.tool_registry();
+        let mut seen = HashSet::new();
+        let mut expanded = Vec::new();
+        for t in reg.all() {
+            let name = t.name();
+            if !t.explicit_grant() && !is_browser_tool(name) && seen.insert(name.to_string()) {
+                expanded.push(name.to_string());
+            }
+        }
+        for &name in &aiw_agent::internal::NAMES {
+            if !is_browser_tool(name) && seen.insert(name.to_string()) {
+                expanded.push(name.to_string());
+            }
+        }
+        for name in tools.iter() {
+            if name != "*" && !is_browser_tool(name) && seen.insert(name.clone()) {
+                expanded.push(name.clone());
+            }
+        }
+        *tools = expanded;
+    }
+
     pub fn cancel_run(&self, run_id: &str) -> Result<()> {
         let runs = self.0.runs.lock().unwrap();
         let h = runs.get(run_id).ok_or_else(|| Error::NotFound(format!("run {run_id} non trovato")))?;
@@ -2844,13 +3121,16 @@ impl Engine {
         struct Withdraw<'a>(&'a Engine, String);
         impl Drop for Withdraw<'_> {
             fn drop(&mut self) {
-                self.0 .0.approvals.lock().unwrap().remove(&self.1);
+                if self.0 .0.approvals.lock().unwrap().remove(&self.1).is_some() {
+                    self.0.notify(WorkspaceTopic::Approvals);
+                }
             }
         }
         let (tx, rx) = oneshot::channel();
         let _withdraw = Withdraw(self, req.id.clone());
         let (run_id, tool, reason) = (req.run_id.clone(), req.tool.clone(), req.reason.clone());
         self.0.approvals.lock().unwrap().insert(req.id.clone(), PendingApproval { req, tx, session_id });
+        self.notify(WorkspaceTopic::Approvals);
         let answer = match timeout {
             Some(limit) => match tokio::time::timeout(limit, rx).await {
                 Ok(a) => a,
@@ -2884,26 +3164,28 @@ impl Engine {
     }
 
     /// Would [`Engine::respond_approval_as`] take this answer? It looks and changes nothing: `NotFound` when the request is
-    /// closed, `Denied` when it is the request of a management tool and the caller is not the owner.
+    /// closed, `Denied` when it is the request of a management or browser tool and the caller is not the owner.
     pub fn check_approval_answer(&self, id: &str, owner: bool) -> Result<()> {
         let approvals = self.0.approvals.lock().unwrap();
         match approvals.get(id) {
             None => Err(Error::NotFound(format!("richiesta {id} non trovata (forse già gestita)"))),
-            Some(p) if management::is_management(&p.req.tool) && !owner => Err(Error::Denied(NOT_OWNER_MESSAGE.into())),
+            Some(p) if (management::is_management(&p.req.tool) || is_browser_tool(&p.req.tool)) && !owner => {
+                Err(Error::Denied(NOT_OWNER_MESSAGE.into()))
+            }
             Some(_) => Ok(()),
         }
     }
 
     /// Answers a confirmation. `owner` says whether the caller has full access to this computer:
-    /// the request of a management tool answered by anyone else is refused and stays open.
+    /// the request of a management or browser tool answered by anyone else is refused and stays open.
     pub fn respond_approval_as(&self, id: &str, allow: bool, remember: bool, owner: bool) -> Result<()> {
         let (p, remember) = {
             let mut approvals = self.0.approvals.lock().unwrap();
-            let management = match approvals.get(id) {
-                Some(p) => management::is_management(&p.req.tool),
+            let (management, browser) = match approvals.get(id) {
+                Some(p) => (management::is_management(&p.req.tool), is_browser_tool(&p.req.tool)),
                 None => return Err(Error::NotFound(format!("richiesta {id} non trovata (forse già gestita)"))),
             };
-            if management && !owner {
+            if (management || browser) && !owner {
                 return Err(Error::Denied(NOT_OWNER_MESSAGE.into()));
             }
             // «Consenti per la sessione» does not exist for a management tool.
@@ -2925,21 +3207,48 @@ impl Engine {
             detail: if remember && allow { "consentito per tutta la sessione".into() } else { p.req.reason.clone() },
         });
         let _ = p.tx.send(allow);
+        self.notify(WorkspaceTopic::Approvals);
         Ok(())
     }
 
     // ------------------------------------------------------------------ workflows
     pub fn workflows(&self) -> Result<Vec<WorkflowDef>> {
-        self.0.store.list_docs("workflow")
+        let mut list: Vec<WorkflowDef> = self.0.store.list_docs("workflow")?;
+        for w in &mut list {
+            if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
+                if !secret.is_empty() {
+                    *secret = aiw_core::api::SECRET_MASK.into();
+                }
+            }
+        }
+        Ok(list)
     }
     pub fn save_workflow(&self, mut w: WorkflowDef) -> Result<WorkflowDef> {
         aiw_workflow::validate(&w)?;
+        let mut preserved_secret = false;
         if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
-            if secret.trim().len() < 16 {
+            let existing = self.0.store.get_doc::<WorkflowDef>("workflow", &w.id)?.and_then(|prev| match prev.trigger {
+                WorkflowTrigger::Webhook { secret } if !secret.is_empty() => Some(secret),
+                _ => None,
+            });
+            let trimmed = secret.trim();
+            if secret == aiw_core::api::SECRET_MASK || trimmed.is_empty() {
+                if let Some(prev) = existing {
+                    *secret = prev;
+                    preserved_secret = true;
+                } else {
+                    *secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+                }
+            } else if trimmed.len() < 16 {
                 *secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
             }
         }
         self.0.store.put_doc("workflow", &w.id, &w)?;
+        if preserved_secret {
+            if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
+                *secret = aiw_core::api::SECRET_MASK.into();
+            }
+        }
         Ok(w)
     }
 
@@ -3057,6 +3366,9 @@ impl Engine {
             ));
         }
         let wf: WorkflowDef = self.0.store.get_doc("workflow", id)?.ok_or_else(|| Error::NotFound(format!("workflow {id} non trovato")))?;
+        if !wf.enabled {
+            return Err(Error::Denied("workflow disattivato".into()));
+        }
         let state = aiw_workflow::WorkflowState::new(&wf, inputs);
         let run_id = state.run.id.clone();
         let charge_budget = matches!(actor, "workflow" | "webhook")
@@ -3442,10 +3754,19 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ config & audit
+    pub fn resolve_locale(&self, accept_language: Option<&str>) -> Locale {
+        Locale::resolve(accept_language, self.0.config.get_str("ui.language").as_deref())
+    }
     pub fn config(&self) -> ConfigView {
-        self.0.config.view()
+        self.config_for(Locale::It)
+    }
+    pub fn config_for(&self, locale: Locale) -> ConfigView {
+        self.0.config.view_for(locale)
     }
     pub fn set_config(&self, layer: &str, key: &str, value: Value) -> Result<ConfigView> {
+        self.set_config_for(layer, key, value, Locale::It)
+    }
+    pub fn set_config_for(&self, layer: &str, key: &str, value: Value, locale: Locale) -> Result<ConfigView> {
         if key == "workspace.root" && self.0.runtimes.sandboxed() {
             return Err(Error::Unsupported(
                 "la versione Mac App Store (sandbox) lavora nella cartella dell'app: per dare accesso ad altre cartelle del computer usa Impostazioni → Cartelle consentite".into(),
@@ -3474,11 +3795,15 @@ impl Engine {
                 let root = aiw_core::paths::expand_home(&p);
                 std::fs::create_dir_all(&root)?;
                 *self.0.workspace_root.write().unwrap() = root.clone();
-                self.0.config.set_workspace_root(Some(&root));
+                self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
             }
         }
+        if key == "sandbox.deny_read" {
+            let root = self.workspace_root();
+            self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
+        }
         self.audit_user("config.set", &format!("{layer}:{key}"));
-        Ok(self.config())
+        Ok(self.config_for(locale))
     }
     pub fn audit(&self) -> Vec<AuditEntry> {
         self.0.store.audit(500).unwrap_or_default()
@@ -3539,7 +3864,13 @@ impl Engine {
     // ------------------------------------------------------------------ OpenAI-compatible gateway
     /// Model ids exposed on `/v1/models`: inference profiles, system models and local GGUF files.
     pub fn gateway_models(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.profiles().unwrap_or_default().into_iter().map(|p| p.id).collect();
+        let mut v: Vec<String> = self
+            .profiles()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| self.ensure_runtime_allowed(&p.runtime_id, false).is_ok())
+            .map(|p| p.id)
+            .collect();
         v.extend(self.0.models.read().unwrap().iter().filter(|m| m.format == "gguf").map(|m| m.id.clone()));
         v.extend(self.available_system_models().into_iter().map(|m| m.id));
         let mut seen = HashSet::new();
@@ -3587,40 +3918,55 @@ impl Engine {
 
     /// Resolves a gateway model name to a backend and the model to send to it.
     pub async fn gateway_backend(&self, model: &str) -> Result<(Arc<dyn ChatBackend>, String)> {
-        if let Ok(p) = self.profile(model) {
-            return Ok((
-                self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
-                p.model,
-            ));
+        match self.profile(model) {
+            Ok(p) => {
+                self.ensure_runtime_allowed(&p.runtime_id, false)?;
+                return Ok((
+                    self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
+                    p.model,
+                ));
+            }
+            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(_) => {}
         }
         if let Some(local) = self.available_system_models().into_iter().find(|m| m.id == model) {
             let runtime = &local.runtimes[0];
+            self.ensure_runtime_allowed(runtime, false)?;
             return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
         }
         if self.0.models.read().unwrap().iter().any(|m| m.id == model) {
             // A bare local GGUF: llama-server when it is there, else the in-process engine.
             let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
             let runtime = avail.gguf_runtime().unwrap_or("llama-server");
+            self.ensure_runtime_allowed(runtime, false)?;
             return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
         }
         if let Some((rt, m)) = model.split_once('/') {
             if self.0.runtimes.manifest(rt).is_ok() {
+                self.ensure_runtime_allowed(rt, false)?;
                 return Ok((self.0.runtimes.backend(rt, Some(m)).await?, m.to_string()));
             }
         }
         let p = self.fallback_profile()?;
+        self.ensure_runtime_allowed(&p.runtime_id, false)?;
         Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the
     /// default agent (`agent.default`), else the first profile (`default` may have been deleted).
     fn fallback_profile(&self) -> Result<InferenceProfile> {
-        if let Ok(p) = self.profile("default") {
-            return Ok(p);
+        match self.profile("default") {
+            Ok(p) => return Ok(p),
+            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(_) => {}
         }
         let agent = self.0.config.get_str("agent.default").unwrap_or_else(|| "operator".into());
-        if let Some(p) = self.agent(&agent).ok().and_then(|a| self.profile(&a.inference_profile).ok()) {
-            return Ok(p);
+        if let Ok(a) = self.agent(&agent) {
+            match self.profile(&a.inference_profile) {
+                Ok(p) => return Ok(p),
+                Err(e @ Error::Denied(_)) => return Err(e),
+                Err(_) => {}
+            }
         }
         self.profiles()?
             .into_iter()
@@ -3644,17 +3990,22 @@ impl Engine {
         if !reg.is_enabled(tool) {
             return Err(Error::Denied(format!("il tool {tool} è disattivato")));
         }
-        if let Err(why) = t.available() {
-            return Err(Error::Unsupported(why));
-        }
         // A management tool works only in a chat run the server started for a person. From here
         // (a workflow, an MCP client) it never does, so nobody is asked to confirm it either. The
         // agent loop asks the same question before its own confirmation (`RunHost::refuse_tool`).
         if let Some(why) = management::refusal(self, run_id, tool) {
             return Err(Error::Denied(why));
         }
+        // Tools marked `explicit_grant()` are never covered by wildcards and are refused on direct
+        // execution paths (`/mcp`, workflow tool steps) before policy evaluation or approval requests.
+        if t.explicit_grant() {
+            return Err(Error::Denied(format!("il tool {tool} richiede una concessione esplicita e non può essere eseguito direttamente")));
+        }
+        if let Err(why) = t.available() {
+            return Err(Error::Unsupported(why));
+        }
         let mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
-        let policy = Policy { mode, rules: self.run_rules(), sandbox_available: aiw_tools::shell::sandbox_backend().is_some() };
+        let policy = Policy::new(mode, self.run_rules(), aiw_tools::shell::sandbox_backend().is_some());
         let subject = t.subject(&args);
         let audit = |decision: &str| {
             let _ = self.0.store.add_audit(&AuditEntry {
@@ -3816,6 +4167,9 @@ fn session_title(input: &str) -> String {
     input.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(60).collect()).unwrap_or_else(|| "Sessione".into())
 }
 
+/// Maximum size in characters of a workflow file read from `<workspace>/.aiw/workflows`.
+const MAX_WORKSPACE_WORKFLOW_CHARS: usize = 256 * 1024;
+
 /// A workflow file inside the working folder is repository content: whoever wrote the repository
 /// could schedule commands with it. It is imported disabled; once the user enables it from the
 /// app the choice holds only while the file stays exactly as it was when it was enabled.
@@ -3924,6 +4278,8 @@ mod tests_tts;
 mod tests_validation;
 #[cfg(test)]
 mod tests_workflow;
+#[cfg(test)]
+mod tests_workspace_events;
 
 fn sandbox_rank(s: &str) -> u8 {
     match s {

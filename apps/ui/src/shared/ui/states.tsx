@@ -10,16 +10,17 @@ import { t, t as tr } from "../i18n";
 export function EmptyState({ icon, title, description, action, className, headingLevel = 3 }: {
   icon?: string;
   title: string;
-  /** `2` when the state sits straight under the page title (no section heading in between), so no level is skipped. */
-  headingLevel?: 2 | 3;
+  /** `1` for full-page states (404), `2` when the state sits straight under the page title (no section heading in between), so no level is skipped. */
+  headingLevel?: 1 | 2 | 3;
   description?: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
+  const Heading = `h${headingLevel}` as const;
   return (
     <div className={cx("empty", className)}>
       {icon && <Icon name={icon} size={22} />}
-      {headingLevel === 2 ? <h2>{title}</h2> : <h3>{title}</h3>}
+      <Heading>{title}</Heading>
       {description && <p className="muted">{description}</p>}
       {action && <div className="row">{action}</div>}
     </div>
@@ -27,16 +28,19 @@ export function EmptyState({ icon, title, description, action, className, headin
 }
 
 /** A request failed: show the reason and a retry button. */
-export function ErrorState({ error, onRetry, title = tr("ui.qualcosa_non_ha_funzionato"), retrying }: {
+export function ErrorState({ error, onRetry, title = tr("ui.qualcosa_non_ha_funzionato"), retrying, headingLevel = 3 }: {
   error: unknown;
   onRetry?: () => void;
   title?: string;
   retrying?: boolean;
+  /** `1` for full-page error boundaries, `2` directly under the page title, `3` inside a section. */
+  headingLevel?: 1 | 2 | 3;
 }) {
+  const Heading = `h${headingLevel}` as const;
   return (
     <div className="empty error-state" role="alert">
       <Icon name="alert" size={22} />
-      <h3>{title}</h3>
+      <Heading>{title}</Heading>
       <p className="muted">{errorMessage(error)}</p>
       {onRetry && <Button size="sm" icon="refresh" onClick={onRetry} disabled={retrying}>{t("ui.riprova")}</Button>}
     </div>
@@ -51,8 +55,10 @@ export function Skeleton({ width, height = 14, className }: { width?: number | s
 
 /** Several skeleton lines of varying width. */
 export function SkeletonLines({ lines = 3 }: { lines?: number }) {
+  const label = t("ui.caricamento");
   return (
-    <div className="skeleton-lines" role="status" aria-label={t("ui.caricamento")}>
+    <div className="skeleton-lines" role="status" aria-label={label}>
+      <span className="sr-only">{label}</span>
       {Array.from({ length: lines }, (_, i) => <Skeleton key={i} width={`${92 - ((i * 17) % 40)}%`} />)}
     </div>
   );
@@ -60,8 +66,10 @@ export function SkeletonLines({ lines = 3 }: { lines?: number }) {
 
 /** Full page placeholder (route suspense fallback). */
 export function PageSkeleton() {
+  const label = t("ui.caricamento");
   return (
-    <div className="page" role="status" aria-label={t("ui.caricamento")}>
+    <div className="page" role="status" aria-label={label}>
+      <span className="sr-only">{label}</span>
       <div className="stack">
         <Skeleton width={90} height={11} />
         <Skeleton width="min(320px, 60%)" height={28} />

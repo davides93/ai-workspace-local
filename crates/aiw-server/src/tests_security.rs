@@ -593,3 +593,308 @@ async fn the_reward_endpoint_needs_the_token_from_another_machine() {
     let (st, ..) = send(&app, req("POST", "/api/evals/s/reward", Some(LOOPBACK), &[("host", "evil.example")], body())).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_config_endpoint_confines_reads_and_writes() {
+    use std::os::unix::fs::symlink;
+
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+
+    let canary_file = outside.path().join("canary.json");
+    std::fs::write(&canary_file, r#"{"canary_key":"SECRET-CANARY-VALUE"}"#).unwrap();
+    std::fs::create_dir_all(ws.path().join(".aiw")).unwrap();
+    symlink(&canary_file, ws.path().join(".aiw/config.json")).unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().into()),
+        workspace_root: Some(ws.path().into()),
+        mode: "daemon".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let app = router(e.clone(), None);
+
+    // 1. Symlinked outside JSON file must not leak through GET /api/config.
+    let (st, _, body) = send(&app, req("GET", "/api/config", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], None)).await;
+    assert_eq!(st, StatusCode::OK);
+    let ws_layer = body["layers"].as_array().unwrap().iter().find(|l| l["name"] == "workspace").unwrap();
+    assert!(ws_layer["values"].get("canary_key").is_none(), "canary leaked: {ws_layer}");
+
+    // 2. Writing to workspace layer through PUT /api/config must be rejected when `.aiw/config.json` escapes workspace.
+    let (st, _, _) = send(
+        &app,
+        req(
+            "PUT",
+            "/api/config",
+            Some(LOOPBACK),
+            &[("host", "127.0.0.1:7777")],
+            Some(json!({"layer": "workspace", "key": "ui.theme", "value": "dark"})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(std::fs::read_to_string(&canary_file).unwrap(), r#"{"canary_key":"SECRET-CANARY-VALUE"}"#);
+
+    // 3. Symlink into a `sandbox.deny_read` path inside the workspace is refused once configured.
+    std::fs::remove_file(ws.path().join(".aiw/config.json")).unwrap();
+    let denied = ws.path().join(".ssh");
+    std::fs::create_dir_all(&denied).unwrap();
+    std::fs::write(denied.join("creds.json"), r#"{"ssh_secret":"DO-NOT-LEAK"}"#).unwrap();
+    symlink("../.ssh/creds.json", ws.path().join(".aiw/config.json")).unwrap();
+    e.set_config("global", "sandbox.deny_read", json!([denied.display().to_string()])).unwrap();
+
+    let (st, _, body) = send(&app, req("GET", "/api/config", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], None)).await;
+    assert_eq!(st, StatusCode::OK);
+    let ws_layer = body["layers"].as_array().unwrap().iter().find(|l| l["name"] == "workspace").unwrap();
+    assert!(ws_layer["values"].get("ssh_secret").is_none(), "hidden path leaked: {ws_layer}");
+
+    // 4. In-workspace symlink to a regular file still loads through GET /api/config.
+    std::fs::remove_file(ws.path().join(".aiw/config.json")).unwrap();
+    std::fs::write(ws.path().join("team-config.json"), r#"{"ui.theme":"dark"}"#).unwrap();
+    symlink("../team-config.json", ws.path().join(".aiw/config.json")).unwrap();
+    e.set_config("global", "workspace.root", json!(ws.path().display().to_string())).unwrap();
+
+    let (st, _, body) = send(&app, req("GET", "/api/config", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], None)).await;
+    assert_eq!(st, StatusCode::OK);
+    let ws_layer = body["layers"].as_array().unwrap().iter().find(|l| l["name"] == "workspace").unwrap();
+    assert_eq!(ws_layer["values"]["ui.theme"], "dark");
+}
+
+#[tokio::test]
+async fn workflow_webhook_secrets_are_masked_for_all_tokens_and_preserved_on_resave() {
+    let (app, e, _d, ws) = fixture(vec![]).await;
+    std::fs::write(ws.path().join("canary.txt"), "ok").unwrap();
+    let owner = format!("Bearer {}", e.token());
+    let device_tok = e.create_api_token("dev-canary", "device", None, None, None).unwrap().token;
+    let device = format!("Bearer {device_tok}");
+    let canary = "inert-webhook-canary-123456";
+
+    // 1. Owner creates a webhook workflow with an explicit secret via PUT /api/workflows/{id}.
+    let mut create_req = req(
+        "PUT",
+        "/api/workflows/wf-canary",
+        Some(LAN),
+        &[("host", "192.168.1.5:7777"), ("authorization", owner.as_str())],
+        Some(json!({
+            "id": "wf-canary",
+            "name": "Webhook Canary",
+            "enabled": true,
+            "trigger": {"kind": "webhook", "secret": canary},
+            "inputs": {},
+            "steps": [{"id": "s1", "kind": "tool", "tool": "glob", "args": {"pattern": "canary.txt"}}]
+        })),
+    );
+    create_req.extensions_mut().insert(security::TlsConn);
+    let (st, _, created) = send(&app, create_req).await;
+    assert_eq!(st, StatusCode::OK, "{created}");
+    assert_eq!(created["trigger"]["secret"], canary, "creation returns the secret once");
+
+    // 2. Both Device and Full (owner) tokens see SECRET_MASK on GET /api/workflows.
+    for (label, auth, tls) in [("device", device.as_str(), false), ("owner", owner.as_str(), true)] {
+        let mut list_req = req("GET", "/api/workflows", Some(LAN), &[("host", "192.168.1.5:7777"), ("authorization", auth)], None);
+        if tls {
+            list_req.extensions_mut().insert(security::TlsConn);
+        }
+        let (st, _, list) = send(&app, list_req).await;
+        assert_eq!(st, StatusCode::OK, "{label}: {list}");
+        let wf = list.as_array().unwrap().iter().find(|w| w["id"] == "wf-canary").unwrap();
+        assert_eq!(wf["trigger"]["secret"], aiw_core::api::SECRET_MASK, "{label} must see masked secret");
+        assert!(!list.to_string().contains(canary), "{label} response leaked plaintext secret");
+    }
+
+    // 3. Re-saving the workflow with SECRET_MASK preserves the stored secret for POST /hooks/{id}.
+    let mut edit_req = req(
+        "PUT",
+        "/api/workflows/wf-canary",
+        Some(LAN),
+        &[("host", "192.168.1.5:7777"), ("authorization", owner.as_str())],
+        Some(json!({
+            "id": "wf-canary",
+            "name": "Webhook Canary Edited",
+            "enabled": true,
+            "trigger": {"kind": "webhook", "secret": aiw_core::api::SECRET_MASK},
+            "inputs": {},
+            "steps": [{"id": "s1", "kind": "tool", "tool": "glob", "args": {"pattern": "canary.txt"}}]
+        })),
+    );
+    edit_req.extensions_mut().insert(security::TlsConn);
+    let (st, _, edited) = send(&app, edit_req).await;
+    assert_eq!(st, StatusCode::OK, "{edited}");
+    assert_eq!(edited["trigger"]["secret"], aiw_core::api::SECRET_MASK);
+
+    // Original secret still works on POST /hooks/wf-canary, while SECRET_MASK is rejected.
+    let (st, _, body) = send(&app, req("POST", "/hooks/wf-canary", Some(LAN), &[("x-aiw-secret", canary)], Some(json!({})))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(body["run_id"].is_string());
+
+    let (st, _, _) =
+        send(&app, req("POST", "/hooks/wf-canary", Some(LAN), &[("x-aiw-secret", aiw_core::api::SECRET_MASK)], Some(json!({})))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // 4. Device tokens can still trigger manual runs via POST /api/workflows/{id}/run.
+    let (st, _, run_body) = send(
+        &app,
+        req(
+            "POST",
+            "/api/workflows/wf-canary/run",
+            Some(LAN),
+            &[("host", "192.168.1.5:7777"), ("authorization", device.as_str())],
+            Some(json!({"inputs": {}})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{run_body}");
+}
+
+#[tokio::test]
+async fn starting_an_eval_run_requires_full_scope() {
+    let (app, e, data, _w) = fixture(vec![ScriptedBackend::text_turn("ok")]).await;
+    let marker = data.path().join("canary-eval-marker.txt");
+    // Build via JSON (valid YAML) so Windows TempDir backslashes are escaped properly.
+    let suite_json = json!({
+        "id": "canary",
+        "name": "Canary",
+        "tasks": [{
+            "id": "t",
+            "prompt": "ciao",
+            "graders": [{
+                "kind": "command",
+                "run": format!("echo CANARY_EVAL_RAN > '{}'", marker.display()),
+            }]
+        }]
+    });
+    e.save_eval_suite(aiw_eval::Suite::parse(&suite_json.to_string()).unwrap()).unwrap();
+
+    // Create a Device-scoped token through the API (owner loopback).
+    let (st, _, created) = send(
+        &app,
+        req("POST", "/api/tokens", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], Some(json!({"name": "canary-device", "kind": "device"}))),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{created}");
+    let device_token = created["token"].as_str().unwrap().to_string();
+    let device_bearer = format!("Bearer {device_token}");
+
+    // A paired Device token is rejected with 403 over both LAN and loopback, and never runs the grader.
+    let (st, ..) = send(
+        &app,
+        req(
+            "POST",
+            "/api/evals/canary/runs",
+            Some(LAN),
+            &[("host", "192.168.1.5:7777"), ("authorization", &device_bearer)],
+            Some(json!({"repeat": 1})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(!marker.exists(), "command grader must not run for a Device token");
+
+    let (st, ..) = send(
+        &app,
+        req(
+            "POST",
+            "/api/evals/canary/runs",
+            Some(LOOPBACK),
+            &[("host", "127.0.0.1:7777"), ("authorization", &device_bearer)],
+            Some(json!({"repeat": 1})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(!marker.exists(), "command grader must not run for a Device token over loopback");
+
+    // Legacy owner token over plain HTTP from LAN is downgraded to Device and rejected with 403.
+    let owner_bearer = format!("Bearer {}", e.token());
+    let (st, ..) = send(
+        &app,
+        req(
+            "POST",
+            "/api/evals/canary/runs",
+            Some(LAN),
+            &[("host", "192.168.1.5:7777"), ("authorization", &owner_bearer)],
+            Some(json!({"repeat": 1})),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(!marker.exists(), "command grader must not run for plain-HTTP LAN owner token");
+
+    // An owner loopback request still succeeds with 200.
+    let (st, _, started) =
+        send(&app, req("POST", "/api/evals/canary/runs", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], Some(json!({"repeat": 1})))).await;
+    assert_eq!(st, StatusCode::OK, "{started}");
+    assert_eq!(started["suite_id"], "canary");
+}
+
+#[tokio::test]
+async fn disabled_workspace_workflows_cannot_be_run_over_http_until_enabled() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let wf_dir = ws.path().join(".aiw").join("workflows");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    std::fs::write(
+        wf_dir.join("canary.yaml"),
+        "id: canary\nname: Canary\nenabled: true\ntrigger:\n  kind: manual\ninputs: {}\nsteps:\n  - id: scan\n    kind: tool\n    tool: list_dir\n    args:\n      path: \".\"\n",
+    )
+    .unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().into()),
+        workspace_root: Some(ws.path().into()),
+        mode: "daemon".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let app = router(e.clone(), None);
+    let device = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;
+    let device_auth = format!("Bearer {device}");
+    let owner_auth = format!("Bearer {}", e.token());
+    let dev_headers = [("host", "192.168.1.5:7777"), ("authorization", device_auth.as_str())];
+
+    // Workspace workflow is reported as disabled via GET /api/workflows.
+    let (st, _, list) = send(&app, req("GET", "/api/workflows", Some(LAN), &dev_headers, None)).await;
+    assert_eq!(st, StatusCode::OK, "{list}");
+    let canary = list.as_array().unwrap().iter().find(|w| w["id"] == "canary").expect("canary listed");
+    assert_eq!(canary["enabled"], json!(false), "{canary}");
+
+    // Paired device token gets HTTP 403 when trying to run the disabled workflow.
+    let (st, _, body) = send(&app, req("POST", "/api/workflows/canary/run", Some(LAN), &dev_headers, Some(json!({"inputs": {}})))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert!(e.workflow_runs().is_empty());
+
+    // Owner token also gets HTTP 403 while disabled.
+    let owner_headers = [("host", "192.168.1.5:7777"), ("authorization", owner_auth.as_str())];
+    let (st, _, body) = send(&app, req("POST", "/api/workflows/canary/run", Some(LAN), &owner_headers, Some(json!({"inputs": {}})))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert!(e.workflow_runs().is_empty());
+
+    // Once the owner enables the workflow, execution succeeds with the paired device token.
+    let mut enabled_wf = canary.clone();
+    enabled_wf["enabled"] = json!(true);
+    let (st, _, _) = send(&app, req("PUT", "/api/workflows/canary", Some(LAN), &dev_headers, Some(enabled_wf.clone()))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "paired device must not be able to enable a workflow");
+    let mut enable_req = req("PUT", "/api/workflows/canary", Some(LAN), &owner_headers, Some(enabled_wf));
+    enable_req.extensions_mut().insert(security::TlsConn);
+    let (st, _, saved) = send(&app, enable_req).await;
+    assert_eq!(st, StatusCode::OK, "{saved}");
+    assert_eq!(saved["enabled"], json!(true));
+
+    let (st, _, run) = send(&app, req("POST", "/api/workflows/canary/run", Some(LAN), &dev_headers, Some(json!({"inputs": {}})))).await;
+    assert_eq!(st, StatusCode::OK, "{run}");
+    let run_id = run["id"].as_str().unwrap().to_string();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == run_id && r.status == "succeeded") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(e.workflow_runs().into_iter().find(|r| r.id == run_id).unwrap().status, "succeeded");
+}

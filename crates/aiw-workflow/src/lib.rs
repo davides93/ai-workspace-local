@@ -13,17 +13,22 @@ use aiw_core::api::{StepOptions, WorkflowDef, WorkflowStep, MAX_FOREACH_PARALLEL
 use aiw_core::{Error, Result};
 use std::path::Path;
 
+/// Parses and validates a workflow from text (`.json`, `.yaml` or `.yml`).
+pub fn parse_str(text: &str, ext: &str, label: &str) -> Result<WorkflowDef> {
+    let wf: WorkflowDef = if ext == "json" {
+        serde_json::from_str(text)?
+    } else {
+        yaml_serde::from_str(text).map_err(|e| Error::Invalid(format!("{label}: {e}")))?
+    };
+    validate(&wf)?;
+    Ok(wf)
+}
+
 /// Loads a workflow from a `.json`, `.yaml` or `.yml` file.
 pub fn load_file(path: &Path) -> Result<WorkflowDef> {
     let text = std::fs::read_to_string(path)?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let wf: WorkflowDef = if ext == "json" {
-        serde_json::from_str(&text)?
-    } else {
-        serde_yaml::from_str(&text).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?
-    };
-    validate(&wf)?;
-    Ok(wf)
+    parse_str(&text, ext, &path.display().to_string())
 }
 
 pub fn validate(wf: &WorkflowDef) -> Result<()> {
@@ -157,9 +162,21 @@ steps:
     }
 
     #[test]
+    fn parses_yaml_and_json_from_str() {
+        let yaml = "id: y\nname: YAML\ntrigger: { kind: manual }\nsteps:\n  - { id: a, kind: tool, tool: list_dir }\n";
+        let wf = parse_str(yaml, "yaml", "test.yaml").unwrap();
+        assert_eq!(wf.id, "y");
+        let json = r#"{"id":"j","name":"JSON","trigger":{"kind":"manual"},"steps":[{"id":"a","kind":"tool","tool":"list_dir"}]}"#;
+        let wf = parse_str(json, "json", "test.json").unwrap();
+        assert_eq!(wf.id, "j");
+        let err = parse_str("id: [broken", "yaml", "bad.yaml").unwrap_err().to_string();
+        assert!(err.contains("bad.yaml"), "{err}");
+    }
+
+    #[test]
     fn a_team_step_loads_from_yaml_and_needs_a_team() {
         let wf = |step: &str| -> WorkflowDef {
-            serde_yaml::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
+            yaml_serde::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
         };
         let ok = wf("{ id: a, kind: team, team: squadra, prompt: \"Studia\", retry: 1, timeout_s: 600 }");
         assert!(validate(&ok).is_ok());
@@ -175,7 +192,7 @@ steps:
     #[test]
     fn validates_step_options() {
         let mk = |extra: &str| -> WorkflowDef {
-            serde_yaml::from_str(&format!(
+            yaml_serde::from_str(&format!(
                 "id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {{ id: a, kind: llm, profile: p, prompt: x{extra} }}\n"
             ))
             .unwrap()
@@ -201,7 +218,7 @@ steps:
     }
 
     fn load_str_for_test(step: &str) -> WorkflowDef {
-        serde_yaml::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
+        yaml_serde::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
     }
 
     #[test]
@@ -215,7 +232,7 @@ steps:
     #[test]
     fn validates_foreach_and_parallel() {
         let wf = |steps: &str| -> WorkflowDef {
-            serde_yaml::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n{steps}")).unwrap()
+            yaml_serde::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n{steps}")).unwrap()
         };
         let ok = wf("  - { id: f, kind: foreach, items: '[1]', parallel: 8, do: { id: d, kind: llm, profile: p, prompt: x } }\n  - { id: p, kind: parallel, steps: [ { id: a, kind: tool, tool: t }, { id: b, kind: agent, agent: g, prompt: y } ] }\n");
         assert!(validate(&ok).is_ok());

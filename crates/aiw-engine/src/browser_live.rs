@@ -164,6 +164,7 @@ impl Engine {
 
     /// Tells the run the browser was last used by that who drives it now (mode only: no address, no title).
     fn emit_browser(&self, run_id: Option<&str>) {
+        self.notify(crate::WorkspaceTopic::Browser);
         let Some(run_id) = run_id.map(String::from).or_else(|| self.0.browser.last_run()).map(|r| self.root_run(&r)) else { return };
         let live = self.0.runs.lock().unwrap().get(&run_id).is_some_and(|h| !h.done);
         if !live {
@@ -588,5 +589,185 @@ mod tests {
         e.set_config("global", "browser.attach_url", json!("")).unwrap();
         assert_eq!(e.0.browser.attach(), None);
         assert_eq!(audit_details(&e, "browser.attach").len(), 2);
+    }
+
+    async fn wait_run_done(e: &Engine, run_id: &str) {
+        for _ in 0..500 {
+            if e.run_done(run_id) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("run {run_id} did not finish");
+    }
+
+    #[tokio::test]
+    async fn non_owner_runs_receive_zero_browser_tools_and_refuse_browser_calls() {
+        use crate::host::EngineHost;
+        use aiw_agent::RunHost;
+        use aiw_runtimes::ScriptedBackend;
+
+        assert!(crate::is_browser_tool("browser_tabs"));
+        assert!(crate::is_browser_tool("browser_click"));
+        assert!(crate::is_browser_tool("browser_handover"));
+        assert!(!crate::is_browser_tool("web_fetch"));
+        assert!(!crate::is_browser_tool("read_file"));
+
+        // 1. Direct runs on `browser` and `coder` (`*`) for Device (owner=false) and A2A/anonymous (origin=None).
+        for origin in [Some(PHONE), None] {
+            for agent_id in ["browser", "coder"] {
+                let (e, _fake, _ctx, _a, _b) = with_browser().await;
+                let backend = ScriptedBackend::new(vec![
+                    ScriptedBackend::tool_turn("t1", "browser_tabs", json!({})),
+                    ScriptedBackend::text_turn("Fatto"),
+                ]);
+                e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+                let s = e.create_session(agent_id, None).unwrap();
+                let run = e.start_run_from(&s.id, "Elenca le schede".into(), None, None, vec![], origin).await.unwrap();
+                wait_run_done(&e, &run).await;
+
+                let reqs = backend.requests.lock().unwrap();
+                assert!(!reqs.is_empty(), "{origin:?}/{agent_id}: expected LLM request");
+                let tool_names: Vec<&str> = reqs[0].tools.iter().map(|t| t.function.name.as_str()).collect();
+                assert!(
+                    tool_names.iter().all(|n| !crate::is_browser_tool(n)),
+                    "{origin:?}/{agent_id} must expose zero browser_* tools, got: {tool_names:?}"
+                );
+                // Non-browser tools must still be exposed so paired devices keep working.
+                assert!(tool_names.contains(&"web_fetch"), "{origin:?}/{agent_id} should keep web_fetch: {tool_names:?}");
+                if agent_id == "coder" {
+                    assert!(tool_names.contains(&"read_file"), "{origin:?}/{agent_id} should keep read_file: {tool_names:?}");
+                }
+                drop(reqs);
+
+                // The hallucinated `browser_tabs` call was denied and never executed.
+                assert!(
+                    e.audit().iter().all(|a| !(a.tool.as_deref() == Some("browser_tabs") && a.decision.as_deref() == Some("allow"))),
+                    "{origin:?}/{agent_id}: browser_tabs must never be allowed"
+                );
+                assert!(e.approvals().is_empty());
+            }
+        }
+
+        // 2. Delegated subagent: `assistant` -> `browser` under Device (owner=false) and None.
+        for origin in [Some(PHONE), None] {
+            let (e, _fake, _ctx, _a, _b) = with_browser().await;
+            let backend = ScriptedBackend::new(vec![
+                ScriptedBackend::tool_turn("a1", "agent", json!({"agent": "browser", "task": "controlla le schede"})),
+                ScriptedBackend::tool_turn("b1", "browser_tabs", json!({})),
+                ScriptedBackend::text_turn("Nessun browser"),
+                ScriptedBackend::text_turn("Finito"),
+            ]);
+            e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+            let s = e.create_session("assistant", None).unwrap();
+            let run = e.start_run_from(&s.id, "Guarda il browser".into(), None, None, vec![], origin).await.unwrap();
+            wait_run_done(&e, &run).await;
+
+            let reqs = backend.requests.lock().unwrap();
+            assert!(reqs.len() >= 2, "{origin:?}: expected parent + subagent LLM requests");
+            for (i, req) in reqs.iter().enumerate() {
+                let names: Vec<&str> = req.tools.iter().map(|t| t.function.name.as_str()).collect();
+                assert!(
+                    names.iter().all(|n| !crate::is_browser_tool(n)),
+                    "{origin:?} turn {i} must expose zero browser_* tools, got: {names:?}"
+                );
+            }
+            // The browser subagent keeps its non-browser tools (e.g. web_fetch).
+            let sub_names: Vec<&str> = reqs[1].tools.iter().map(|t| t.function.name.as_str()).collect();
+            assert!(sub_names.contains(&"web_fetch"), "{origin:?}: subagent should keep web_fetch: {sub_names:?}");
+        }
+
+        // 3. Defense in depth: `EngineHost::refuse_tool` directly refuses `browser_*` for non-owner
+        //    top-level and subagent runs, while allowing owner top-level and subagent runs.
+        let (e, _a, _b) = engine(vec![]).await;
+        let host = EngineHost::new(e.clone(), None, None);
+        let ctx_none = test_ctx(&e, None);
+        let ctx_phone = test_ctx(&e, Some(PHONE));
+        let ctx_owner = test_ctx(&e, Some(OWNER));
+        assert!(host.refuse_tool(&ctx_none.run_id, "browser_tabs").is_some());
+        assert!(host.refuse_tool(&ctx_phone.run_id, "browser_click").is_some());
+        assert!(host.refuse_tool(&ctx_phone.run_id, "browser_handover").is_some());
+        assert!(host.refuse_tool(&ctx_phone.run_id, "web_fetch").is_none());
+        assert!(host.refuse_tool(&ctx_owner.run_id, "browser_tabs").is_none());
+        assert!(host.refuse_tool(&ctx_owner.run_id, "browser_click").is_none());
+
+        // Subagent linked via `run_parents` inherits the root run's owner flag.
+        e.0.run_parents.lock().unwrap().insert("sub-phone".into(), ctx_phone.run_id.clone());
+        e.0.run_parents.lock().unwrap().insert("sub-owner".into(), ctx_owner.run_id.clone());
+        assert!(host.refuse_tool("sub-phone", "browser_tabs").is_some());
+        assert!(host.refuse_tool("sub-owner", "browser_tabs").is_none());
+    }
+
+    #[tokio::test]
+    async fn owner_runs_preserve_browser_tools_including_assistant_delegation() {
+        use aiw_runtimes::ScriptedBackend;
+
+        // Direct `browser` and `coder` runs for OWNER still expose `browser_*` tools.
+        for agent_id in ["browser", "coder"] {
+            let (e, _fake, _ctx, _a, _b) = with_browser().await;
+            let backend = ScriptedBackend::new(vec![ScriptedBackend::text_turn("ok")]);
+            e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+            let s = e.create_session(agent_id, None).unwrap();
+            let run = e.start_run_from(&s.id, "ciao".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+            wait_run_done(&e, &run).await;
+
+            let reqs = backend.requests.lock().unwrap();
+            let names: Vec<&str> = reqs[0].tools.iter().map(|t| t.function.name.as_str()).collect();
+            assert!(names.contains(&"browser_tabs"), "owner {agent_id} should have browser_tabs: {names:?}");
+        }
+
+        // `assistant` -> `browser` subagent delegation for OWNER exposes `browser_*` tools to the subagent.
+        let (e, _fake, _ctx, _a, _b) = with_browser().await;
+        let backend = ScriptedBackend::new(vec![
+            ScriptedBackend::tool_turn("a1", "agent", json!({"agent": "browser", "task": "apri schede"})),
+            ScriptedBackend::text_turn("Fatto subagente"),
+            ScriptedBackend::text_turn("Fatto"),
+        ]);
+        e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+        let s = e.create_session("assistant", None).unwrap();
+        let run = e.start_run_from(&s.id, "Usa il browser".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        wait_run_done(&e, &run).await;
+
+        let reqs = backend.requests.lock().unwrap();
+        let sub_names: Vec<&str> = reqs[1].tools.iter().map(|t| t.function.name.as_str()).collect();
+        assert!(sub_names.contains(&"browser_tabs"), "owner assistant->browser subagent should have browser_tabs: {sub_names:?}");
+    }
+
+    #[tokio::test]
+    async fn browser_tool_approvals_require_owner_and_stay_open_when_denied() {
+        use aiw_core::api::ApprovalRequest;
+
+        let (e, _a, _b) = engine(vec![]).await;
+        let req = ApprovalRequest {
+            id: "apr-browser-1".into(),
+            run_id: "run-owner-1".into(),
+            tool: "browser_click".into(),
+            args: json!({"ref": "1"}),
+            reason: "click sul browser".into(),
+            risk: "computer".into(),
+        };
+        let wait = {
+            let e = e.clone();
+            tokio::spawn(async move { e.wait_approval(req, None).await })
+        };
+        for _ in 0..100 {
+            if !e.approvals().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(e.approvals().len(), 1);
+
+        // Non-owner pre-check and response must both fail with Denied and keep the approval open.
+        assert!(matches!(e.check_approval_answer("apr-browser-1", false), Err(Error::Denied(_))));
+        assert!(matches!(e.respond_approval_as("apr-browser-1", true, false, false), Err(Error::Denied(_))));
+        assert!(matches!(e.respond_approval("apr-browser-1", true, false), Err(Error::Denied(_))));
+        assert_eq!(e.approvals().len(), 1, "refused non-owner answer must leave approval open");
+
+        // Owner pre-check and response succeed.
+        e.check_approval_answer("apr-browser-1", true).unwrap();
+        e.respond_approval_as("apr-browser-1", true, false, true).unwrap();
+        assert!(wait.await.unwrap(), "owner approval should unblock with Allowed");
+        assert!(e.approvals().is_empty());
     }
 }

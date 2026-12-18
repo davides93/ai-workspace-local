@@ -776,3 +776,237 @@ async fn session_images_endpoint_lists_the_screenshots_of_the_runs() {
     assert_eq!(st, 404, "{err}");
     assert!(err.is_object(), "{err}");
 }
+
+#[tokio::test]
+async fn accept_language_localizes_config_runtimes_oauth_and_errors() {
+    let (app, e, _d, _w) = app().await;
+
+    // 1. GET /api/config respects Accept-Language: en under default ui.language = "auto".
+    let (st, cfg_en) = dispatch_with_locale(app.clone(), "GET", "/api/config", None, Some("en-US,en;q=0.9")).await;
+    assert_eq!(st, 200, "{cfg_en}");
+    assert_eq!(cfg_en["schema"]["properties"]["privacy.allow_cloud_models"]["title"], "Allow remote or cloud models");
+    assert_eq!(cfg_en["schema"]["properties"]["ui.mode"]["title"], "Interface mode");
+
+    // Non-Italian languages also resolve to English.
+    let (st, cfg_fr) = dispatch_with_locale(app.clone(), "GET", "/api/config", None, Some("fr-FR,fr;q=0.9")).await;
+    assert_eq!(st, 200, "{cfg_fr}");
+    assert_eq!(cfg_fr["schema"]["properties"]["privacy.allow_cloud_models"]["title"], "Allow remote or cloud models");
+
+    // Italian returns Italian schema.
+    let (st, cfg_it) = dispatch_with_locale(app.clone(), "GET", "/api/config", None, Some("it-IT")).await;
+    assert_eq!(st, 200, "{cfg_it}");
+    assert_eq!(cfg_it["schema"]["properties"]["privacy.allow_cloud_models"]["title"], "Consenti modelli remoti o cloud");
+
+    // 2. GET /api/runtimes returns localized English names, descriptions, and settings schemas.
+    let (st, rts_en) = dispatch_with_locale(app.clone(), "GET", "/api/runtimes", None, Some("en")).await;
+    assert_eq!(st, 200, "{rts_en}");
+    let remote = rts_en.as_array().unwrap().iter().find(|r| r["id"] == "remote-openai").unwrap();
+    assert_eq!(remote["name"], "OpenAI-compatible endpoint");
+    assert_eq!(remote["settings_schema"]["properties"]["api_key"]["title"], "API key (optional)");
+    assert_eq!(remote["settings_schema"]["properties"]["privacy_mode"]["title"], "Privacy mode");
+
+    // 3. OAuth callback renders English HTML when Accept-Language: en is sent.
+    let (st, html) = dispatch_with_locale(app.clone(), "GET", "/api/mcp/oauth/callback?error=access_denied", None, Some("en")).await;
+    assert_eq!(st, 400);
+    let body = html.as_str().unwrap();
+    assert!(body.contains("<html lang=\"en\">") && body.contains("Sign-in failed"), "{body}");
+
+    // 4. Structured cloud_egress_blocked error carries code, params, and English message under ui.language = "auto" + Accept-Language: en.
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.save_profile(InferenceProfile {
+        id: "cloud-test".into(),
+        name: "Cloud".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: Default::default(),
+    })
+    .unwrap();
+    let mut ag = e.agents().unwrap().into_iter().find(|a| a.id == "planner").unwrap();
+    ag.inference_profile = "cloud-test".into();
+    e.save_agent(ag).unwrap();
+    let (st, ses) = dispatch_with_locale(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "planner"})), Some("en")).await;
+    assert_eq!(st, 200, "{ses}");
+    let sid = ses["id"].as_str().unwrap();
+    let (st, err) =
+        dispatch_with_locale(app.clone(), "POST", &format!("/api/sessions/{sid}/runs"), Some(json!({"input": "Hello"})), Some("en")).await;
+    assert_eq!(st, 403, "{err}");
+    assert_eq!(err["code"], "cloud_egress_blocked");
+    assert_eq!(err["params"]["runtime_id"], "remote-openai");
+    assert!(err["error"].as_str().unwrap().contains("Remote cloud models are blocked"), "{err}");
+}
+
+fn init_git_repo(dir: &std::path::Path) {
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_EDITOR", "true")
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    run(&["init", "-q", "-b", "main"]);
+    run(&["config", "core.autocrlf", "false"]);
+    std::fs::write(dir.join("hello.txt"), "uno\n").unwrap();
+    run(&["add", "."]);
+    run(&["-c", "user.name=AI Workspace", "-c", "user.email=aiw@localhost", "commit", "-q", "-m", "init"]);
+}
+
+#[tokio::test]
+async fn worktree_session_http_lifecycle() {
+    let (app, _e, _d, ws) = app().await;
+    init_git_repo(ws.path());
+
+    // Default / "none" isolation creates a normal session without a worktree.
+    let (st, plain) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "coder"}))).await;
+    assert_eq!(st, 200, "{plain}");
+    assert!(plain.get("worktree").is_none_or(Value::is_null), "{plain}");
+    let (st, explicit_none) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "coder", "isolation": "none"}))).await;
+    assert_eq!(st, 200, "{explicit_none}");
+    assert!(explicit_none.get("worktree").is_none_or(Value::is_null), "{explicit_none}");
+
+    // 1. POST /api/sessions with isolation: "worktree"
+    let (st, ses) =
+        dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "coder", "title": "Isolata", "isolation": "worktree"})))
+            .await;
+    assert_eq!(st, 200, "{ses}");
+    let sid = ses["id"].as_str().unwrap().to_string();
+    let wt_root = std::path::PathBuf::from(ses["worktree"]["root"].as_str().unwrap());
+    let wt_path = std::path::PathBuf::from(ses["worktree"]["path"].as_str().unwrap());
+    assert!(wt_root.is_dir());
+
+    // Edit a file and add a new file inside the worktree; main checkout stays untouched.
+    std::fs::write(wt_root.join("hello.txt"), "uno\ndue\n").unwrap();
+    std::fs::write(wt_root.join("nuovo.txt"), "ciao\n").unwrap();
+    assert_eq!(std::fs::read_to_string(ws.path().join("hello.txt")).unwrap(), "uno\n");
+
+    // 2. GET /api/sessions/{id}/worktree
+    let (st, status) = dispatch(app.clone(), "GET", &format!("/api/sessions/{sid}/worktree"), None).await;
+    assert_eq!(st, 200, "{status}");
+    let mut files: Vec<String> = status["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| format!("{} {}", f["status"].as_str().unwrap(), f["path"].as_str().unwrap()))
+        .collect();
+    files.sort();
+    assert_eq!(files, vec!["A nuovo.txt", "M hello.txt"]);
+    assert!(status["diff"].as_str().unwrap().contains("+due"));
+
+    // 3. POST /api/sessions/{id}/worktree/apply
+    let (st, applied) = dispatch(app.clone(), "POST", &format!("/api/sessions/{sid}/worktree/apply"), None).await;
+    assert_eq!(st, 200, "{applied}");
+    assert!(applied["files"].as_array().unwrap().is_empty(), "{applied}");
+    assert_eq!(std::fs::read_to_string(ws.path().join("hello.txt")).unwrap(), "uno\ndue\n");
+    assert_eq!(std::fs::read_to_string(ws.path().join("nuovo.txt")).unwrap(), "ciao\n");
+
+    // 4. DELETE /api/sessions/{id}/worktree
+    let (st, discarded) = dispatch(app.clone(), "DELETE", &format!("/api/sessions/{sid}/worktree"), None).await;
+    assert_eq!(st, 200, "{discarded}");
+    assert_eq!(discarded, json!({}));
+    assert!(!wt_path.exists());
+    let (st, _) = dispatch(app.clone(), "GET", &format!("/api/sessions/{sid}/worktree"), None).await;
+    assert_eq!(st, 400);
+
+    // 5. DELETE /api/sessions/{id} on a worktree-isolated session removes both the worktree and session.
+    let (st, ses2) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "coder", "isolation": "worktree"}))).await;
+    assert_eq!(st, 200, "{ses2}");
+    let sid2 = ses2["id"].as_str().unwrap().to_string();
+    let wt_path2 = std::path::PathBuf::from(ses2["worktree"]["path"].as_str().unwrap());
+    assert!(wt_path2.is_dir());
+
+    let (st, deleted) = dispatch(app.clone(), "DELETE", &format!("/api/sessions/{sid2}"), None).await;
+    assert_eq!(st, 200, "{deleted}");
+    assert_eq!(deleted, json!({}));
+    assert!(!wt_path2.exists());
+    let (st, _) = dispatch(app, "GET", &format!("/api/sessions/{sid2}"), None).await;
+    assert_eq!(st, 404);
+}
+
+#[test]
+fn worktree_handlers_do_not_block_single_tokio_worker() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    async fn assert_non_blocking(app: Router, label: &str, method: &'static str, path: String, body: Option<Value>) -> Value {
+        let done = Arc::new(AtomicBool::new(false));
+        let done_bg = done.clone();
+        let app_bg = app.clone();
+        let t0 = Instant::now();
+        let task = tokio::spawn(async move {
+            let res = dispatch(app_bg, method, &path, body).await;
+            done_bg.store(true, Ordering::SeqCst);
+            (res, Instant::now())
+        });
+
+        // Yield so the single worker thread polls `task` first.
+        // If the handler runs synchronously on the worker thread, `task` blocks until
+        // all Git commands finish and sets `done = true` before this task can resume.
+        // When offloaded via `spawn_blocking`, `task` yields immediately and the lightweight
+        // request below completes while `task` is still pending on the blocking pool.
+        tokio::task::yield_now().await;
+        let (st_sys, sys_body) = dispatch(app, "GET", "/api/system", None).await;
+        let concurrent_latency = t0.elapsed();
+        let finished_before_lightweight = done.load(Ordering::SeqCst);
+
+        let ((st, out), end) = task.await.unwrap();
+        let op_latency = end.duration_since(t0);
+        eprintln!(
+            "single-worker latency ({label}): lightweight={concurrent_latency:?}, op={op_latency:?}, op_finished_first={finished_before_lightweight}"
+        );
+
+        assert_eq!(st_sys, 200, "{label}: {sys_body}");
+        assert_eq!(st, 200, "{label}: {out}");
+        assert!(
+            !finished_before_lightweight,
+            "{label}: lightweight GET /api/system was blocked until handler finished (lightweight={concurrent_latency:?}, op={op_latency:?})"
+        );
+        out
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        // Run inside a spawned task so both the worktree request and the concurrent lightweight
+        // request share the exact same single Tokio worker thread.
+        tokio::spawn(async {
+            let (app, _e, _d, ws) = app().await;
+            init_git_repo(ws.path());
+
+            let ses = assert_non_blocking(
+                app.clone(),
+                "create_session",
+                "POST",
+                "/api/sessions".into(),
+                Some(json!({"agent_id": "coder", "isolation": "worktree"})),
+            )
+            .await;
+            let sid = ses["id"].as_str().unwrap().to_string();
+            let wt_root = std::path::PathBuf::from(ses["worktree"]["root"].as_str().unwrap());
+            for i in 0..20 {
+                std::fs::write(wt_root.join(format!("file_{i}.txt")), format!("line {i}\n").repeat(200)).unwrap();
+            }
+
+            assert_non_blocking(app.clone(), "worktree_status", "GET", format!("/api/sessions/{sid}/worktree"), None).await;
+            assert_non_blocking(app.clone(), "worktree_apply", "POST", format!("/api/sessions/{sid}/worktree/apply"), None).await;
+            assert_non_blocking(app.clone(), "worktree_discard", "DELETE", format!("/api/sessions/{sid}/worktree"), None).await;
+
+            let ses2 = assert_non_blocking(
+                app.clone(),
+                "create_session_2",
+                "POST",
+                "/api/sessions".into(),
+                Some(json!({"agent_id": "coder", "isolation": "worktree"})),
+            )
+            .await;
+            let sid2 = ses2["id"].as_str().unwrap().to_string();
+            assert_non_blocking(app, "delete_session", "DELETE", format!("/api/sessions/{sid2}"), None).await;
+        })
+        .await
+        .unwrap();
+    });
+}
