@@ -87,14 +87,13 @@ pub(crate) fn status_error(provider: &str, what: &str, s: StatusCode) -> Error {
     }
 }
 
-fn origin(u: &Url) -> Option<(String, String, u16)> {
-    Some((u.scheme().to_string(), u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?))
-}
-
 /// Same scheme, host and port: the only case in which credentials may follow a request.
 pub fn same_origin(a: &str, b: &str) -> bool {
     match (Url::parse(a), Url::parse(b)) {
-        (Ok(a), Ok(b)) => origin(&a).is_some() && origin(&a) == origin(&b),
+        (Ok(a), Ok(b)) => aiw_core::net::same_origin_parts(
+            (a.scheme(), a.host_str(), a.port_or_known_default()),
+            (b.scheme(), b.host_str(), b.port_or_known_default()),
+        ),
         _ => false,
     }
 }
