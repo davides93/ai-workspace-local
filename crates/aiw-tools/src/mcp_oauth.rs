@@ -9,7 +9,7 @@
 //! else is refused, because that is where codes, verifiers and refresh tokens would go.
 
 use crate::web::{system_resolve, Vetted};
-use aiw_core::net::{is_blocked_ip, is_localhost_name, is_loopback_ip};
+use aiw_core::net::{is_blocked_ip, is_loopback_ip};
 use aiw_core::{Error, Result};
 use base64::Engine as _;
 use reqwest::Url;
@@ -55,14 +55,9 @@ pub fn parse_www_authenticate(header: &str) -> Challenge {
     c
 }
 
-fn is_loopback_host(host: &str) -> bool {
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    is_localhost_name(bare) || bare.parse::<IpAddr>().is_ok_and(|ip| is_loopback_ip(&ip))
-}
-
 /// True when `u` points to a loopback address (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, or IPv4-mapped loopback).
 pub fn is_loopback_url(u: &Url) -> bool {
-    u.host_str().is_some_and(is_loopback_host)
+    u.host_str().is_some_and(|host| aiw_core::net::is_loopback_host(host, true))
 }
 
 /// True when `raw` parses as a URL whose host is a loopback address.
@@ -78,10 +73,10 @@ fn ip_allowed(ip: &IpAddr, allow_loopback: bool) -> bool {
 /// no credentials in it, no fragment, and no blocked IP literals.
 pub fn check_url_policy(raw: &str, what: &str, allow_loopback: bool) -> Result<Url> {
     let u = Url::parse(raw).map_err(|_| Error::Invalid(format!("{what}: indirizzo non valido")))?;
-    let host = u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()).unwrap_or_default();
+    let host = u.host_str().unwrap_or_default();
     let ok = match u.scheme() {
         "https" => !host.is_empty(),
-        "http" => allow_loopback && is_loopback_host(&host),
+        "http" => allow_loopback && aiw_core::net::is_loopback_host(host, true),
         _ => false,
     };
     if !ok {
@@ -90,10 +85,11 @@ pub fn check_url_policy(raw: &str, what: &str, allow_loopback: bool) -> Result<U
     if !u.username().is_empty() || u.password().is_some() || u.fragment().is_some() {
         return Err(Error::Invalid(format!("{what}: l'indirizzo contiene credenziali o frammenti")));
     }
-    if !allow_loopback && is_loopback_host(&host) {
+    if !allow_loopback && aiw_core::net::is_loopback_host(host, true) {
         return Err(Error::Denied(format!("{what}: {host} è un indirizzo locale: accesso rifiutato")));
     }
-    if let Ok(ip) = host.parse::<IpAddr>() {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<IpAddr>() {
         if !ip_allowed(&ip, allow_loopback) {
             return Err(Error::Denied(format!("{what}: {host} è un indirizzo locale o privato: accesso rifiutato")));
         }
@@ -107,7 +103,10 @@ pub fn check_url(raw: &str, what: &str) -> Result<Url> {
 }
 
 pub fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+    aiw_core::net::same_origin_parts(
+        (a.scheme(), a.host_str(), a.port_or_known_default()),
+        (b.scheme(), b.host_str(), b.port_or_known_default()),
+    )
 }
 
 pub fn http_client() -> Result<reqwest::Client> {
