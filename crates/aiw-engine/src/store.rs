@@ -806,7 +806,25 @@ impl Store {
     }
     /// Rolling one-line summary used by single-stream routing. Not part of the session API payload.
     pub fn session_summary(&self, id: &str) -> Result<Option<String>> {
+        #[cfg(test)]
+        self.count_query();
         self.conn.lock().unwrap().query_row("SELECT summary FROM sessions WHERE id=?1", params![id], |r| r.get(0)).map_err(db)
+    }
+    /// Fetches non-null rolling summaries for the requested session IDs in a single primary-key query.
+    pub fn session_summaries(&self, ids: &[&str]) -> Result<HashMap<String, String>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (1..=ids.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let sql = format!("SELECT id, summary FROM sessions WHERE summary IS NOT NULL AND id IN ({placeholders})");
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(ids.iter().copied()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(db)?;
+        rows.collect::<std::result::Result<HashMap<_, _>, _>>().map_err(db)
     }
     /// Sets or clears `summary` without touching `updated_at`.
     pub fn set_session_summary(&self, id: &str, summary: Option<&str>) -> Result<()> {
@@ -831,6 +849,8 @@ impl Store {
         Ok(())
     }
     pub fn session_embeddings(&self, model: &str) -> Result<Vec<(String, Vec<f32>)>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c
             .prepare(
@@ -839,6 +859,26 @@ impl Store {
             .map_err(db)?;
         let rows =
             st.query_map(params![model], |r| Ok((r.get::<_, String>(0)?, memory::blob_to_f32(&r.get::<_, Vec<u8>>(1)?)))).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
+    /// Loads cached embeddings for the specified candidate session IDs only, using the `sessions` primary key.
+    pub fn session_embeddings_for_ids(&self, model: &str, ids: &[&str]) -> Result<Vec<(String, Vec<f32>)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (0..ids.len()).map(|i| format!("?{}", i + 2)).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id, embedding FROM sessions WHERE kind != 'internal' AND archived_at IS NULL AND embedding IS NOT NULL AND embedding_model = ?1 AND id IN ({placeholders})"
+        );
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(std::iter::once(model).chain(ids.iter().copied())), |r| {
+                Ok((r.get::<_, String>(0)?, memory::blob_to_f32(&r.get::<_, Vec<u8>>(1)?)))
+            })
+            .map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
     pub fn session(&self, id: &str) -> Result<Session> {
@@ -1015,6 +1055,8 @@ impl Store {
         Ok(removed)
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT json FROM messages WHERE session_id=?1 ORDER BY seq").map_err(db)?;
         let rows = st.query_map(params![session_id], |r| r.get::<_, String>(0)).map_err(db)?;
@@ -1023,6 +1065,72 @@ impl Store {
             out.push(serde_json::from_str(&r.map_err(db)?)?);
         }
         Ok(out)
+    }
+    /// Fetches up to `per_session` most recent messages (by `seq DESC`, regardless of role) for each
+    /// session ID in a single query, returned in ascending `seq` order per session.
+    pub fn recent_messages_for_sessions(&self, ids: &[&str], per_session: usize) -> Result<HashMap<String, Vec<ChatMessage>>> {
+        if ids.is_empty() || per_session == 0 {
+            return Ok(HashMap::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (0..ids.len()).map(|i| format!("?{}", i + 2)).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT m.session_id, m.json
+             FROM (
+               SELECT rowid AS rid, session_id, seq,
+                      ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY seq DESC) AS rn
+               FROM messages
+               WHERE session_id IN ({placeholders})
+             ) top
+             JOIN messages m ON m.rowid = top.rid
+             WHERE top.rn <= ?1
+             ORDER BY top.session_id, top.seq ASC"
+        );
+        let limit = per_session as i64;
+        let mut bind_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(ids.len() + 1);
+        bind_params.push(&limit);
+        for id in ids {
+            bind_params.push(id);
+        }
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows =
+            st.query_map(rusqlite::params_from_iter(bind_params), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let mut out: HashMap<String, Vec<ChatMessage>> = HashMap::new();
+        for r in rows {
+            let (session_id, json) = r.map_err(db)?;
+            out.entry(session_id).or_default().push(serde_json::from_str(&json)?);
+        }
+        Ok(out)
+    }
+    /// Returns `true` if `session_id` has at least one stored message.
+    pub fn has_messages(&self, session_id: &str) -> Result<bool> {
+        #[cfg(test)]
+        self.count_query();
+        let found: Option<i64> = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT 1 FROM messages WHERE session_id=?1 LIMIT 1", params![session_id], |r| r.get(0))
+            .optional()
+            .map_err(db)?;
+        Ok(found.is_some())
+    }
+    /// Returns the ID of the most recent `user` message in `session_id`, if any.
+    pub fn last_user_message_id(&self, session_id: &str) -> Result<Option<String>> {
+        #[cfg(test)]
+        self.count_query();
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM messages WHERE session_id=?1 AND json_extract(json, '$.role') = 'user' ORDER BY seq DESC LIMIT 1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)
     }
     /// Stored messages of a session with `seq > after_seq`, together with their sequence numbers.
     pub fn messages_with_seq(&self, session_id: &str, after_seq: i64) -> Result<Vec<(i64, ChatMessage)>> {
