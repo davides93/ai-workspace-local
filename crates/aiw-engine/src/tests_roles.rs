@@ -238,3 +238,323 @@ async fn hybrid_auto_on_small_device_plans_in_cloud_and_acts_locally() {
     assert_eq!(announced[0]["plan"]["runtime"], "remote-openai");
     assert_eq!(announced[0]["plan"]["model"], "gpt-4o");
 }
+
+async fn small_hybrid_engine() -> (Engine, tempfile::TempDir, tempfile::TempDir) {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let small_dev = aiw_core::api::DeviceProfile {
+        id: "dev_small".into(),
+        name: "small".into(),
+        os: "linux".into(),
+        os_version: String::new(),
+        arch: "x86_64".into(),
+        form_factor: "laptop".into(),
+        cpu: aiw_core::api::CpuInfo { brand: "cpu".into(), cores: 4, threads: 8, features: vec![] },
+        memory_mb: 8 * 1024,
+        available_memory_mb: 8 * 1024,
+        accelerators: vec![aiw_core::api::Accelerator {
+            kind: "cpu".into(),
+            name: "cpu".into(),
+            vendor: None,
+            memory_mb: None,
+            driver: None,
+            details: None,
+        }],
+        tier: String::new(),
+    };
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        device: Some(small_dev),
+        extra_bin_dirs: vec![],
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    (e, data, ws)
+}
+
+#[tokio::test]
+async fn local_only_session_under_hybrid_auto_workspace_disables_hybrid_planners_custom_roles_and_remote_subagents() {
+    let (e, _d, _w) = small_hybrid_engine().await;
+    let local = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Solo locale.")]);
+    let cloud = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Non dovevo essere chiamato.")]);
+    e.register_native_runtime("llama-embedded", Arc::new(local.clone()));
+    e.register_native_runtime("remote-openai", Arc::new(cloud.clone()));
+    e.update_runtime_settings(
+        "remote-openai",
+        json!({
+            "base_url": "https://api.example.com/v1",
+            "api_key": "sk-test",
+            "plan_model": "gpt-4o",
+            "vision_model": "gpt-4o-vision",
+            "default_model": "gpt-4o-mini"
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    )
+    .unwrap();
+    e.save_profile(profile("default", "llama-embedded", "scripted")).unwrap();
+    e.save_profile(profile("cloud-role", "remote-openai", "gpt-4o")).unwrap();
+    e.save_remote_agent(RemoteAgent {
+        id: "srv".into(),
+        name: "RemoteSrv".into(),
+        url: "http://127.0.0.1:9".into(),
+        description: "agente remoto".into(),
+        token: String::new(),
+        skill: None,
+        paired: false,
+    })
+    .unwrap();
+
+    // Agent with auto roles + agent with custom remote role.
+    let mut auto_agent = e.agent("operator").unwrap();
+    auto_agent.id = "auto-roles".into();
+    auto_agent.inference_profile = "default".into();
+    auto_agent.roles = Some(AgentRoles::Auto(AutoRoles::Auto));
+    e.save_agent(auto_agent.clone()).unwrap();
+
+    let mut custom_agent = e.agent("operator").unwrap();
+    custom_agent.id = "custom-remote".into();
+    custom_agent.inference_profile = "default".into();
+    custom_agent.roles = Some(AgentRoles::Custom(RoleProfiles { plan: Some("cloud-role".into()), ..Default::default() }));
+    e.save_agent(custom_agent.clone()).unwrap();
+
+    let s = e.create_session("auto-roles", None).unwrap();
+    e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
+
+    let base_prof = e.profile("default").unwrap();
+    let input = e.build_input_at(
+        "run-1",
+        &s.id,
+        auto_agent,
+        base_prof.clone(),
+        vec![],
+        "ciao".into(),
+        CancellationToken::new(),
+        0,
+        Default::default(),
+        None,
+    );
+    assert!(input.hybrid.is_none(), "local_only session must build HybridConfig as None");
+    assert!(
+        input.subagents.iter().all(|(id, _)| !id.starts_with(crate::REMOTE_PREFIX)),
+        "local_only session must filter remote_subagents() out of RunInput.subagents"
+    );
+    let plan = input.roles.as_ref().expect("auto roles should still build a local RolePlan");
+    assert!(plan.plan.as_ref().is_none_or(|m| m.profile.runtime_id != "remote-openai" && m.profile.runtime_id != "aiw-peer"));
+
+    // Custom remote role override is dropped in local_only session.
+    let custom_input = e.build_input_at(
+        "run-2",
+        &s.id,
+        custom_agent,
+        base_prof,
+        vec![],
+        "ciao".into(),
+        CancellationToken::new(),
+        0,
+        Default::default(),
+        None,
+    );
+    let custom_plan = custom_input.roles.expect("custom RolePlan");
+    assert!(custom_plan.plan.is_none(), "remote custom role profile must be dropped in local_only session");
+    assert!(custom_plan.notes.iter().any(|n| n.contains("Solo locale")), "notes: {:?}", custom_plan.notes);
+
+    // EngineHost::backend blocks non-primary remote profile in local_only session.
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None);
+    let remote_prof = e.profile("cloud-role").unwrap();
+    let err = aiw_agent::RunHost::backend(&host, &remote_prof).await.err().expect("remote backend must be blocked");
+    assert!(is_denied(&err), "{err}");
+
+    // EngineHost::subagent blocks remote: delegation in local_only session.
+    let sub_err = aiw_agent::RunHost::subagent(&host, &input, "remote:srv", "lavoro", "sub-1").await.unwrap_err();
+    assert!(is_denied(&sub_err), "{sub_err}");
+
+    // Local subagent with auto:vision stays local (fails with Conflict instead of escalating to cloud).
+    let mut vis_child = e.agent("operator").unwrap();
+    vis_child.id = "vis-child".into();
+    vis_child.inference_profile = "auto:vision".into();
+    e.save_agent(vis_child).unwrap();
+    let vis_err = aiw_agent::RunHost::subagent(&host, &input, "vis-child", "guarda immagine", "sub-2").await.unwrap_err();
+    assert!(matches!(vis_err, Error::Conflict(_)), "local_only child auto:vision must not escalate to cloud: {vis_err}");
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn hybrid_ask_session_prompts_once_for_remote_role_and_blocks_remote_subagent_when_denied() {
+    let (e, _d, _w) = small_hybrid_engine().await;
+    let local = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Fatto in locale.")]);
+    let cloud = ScriptedBackend::new(vec![ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}))]);
+    e.register_native_runtime("llama-embedded", Arc::new(local.clone()));
+    e.register_native_runtime("remote-openai", Arc::new(cloud.clone()));
+    e.update_runtime_settings(
+        "remote-openai",
+        json!({
+            "base_url": "https://api.example.com/v1",
+            "api_key": "sk-test",
+            "plan_model": "gpt-4o",
+            "default_model": "gpt-4o-mini"
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    )
+    .unwrap();
+    e.save_profile(profile("default", "llama-embedded", "scripted")).unwrap();
+    e.save_remote_agent(RemoteAgent {
+        id: "srv".into(),
+        name: "RemoteSrv".into(),
+        url: "http://127.0.0.1:9".into(),
+        description: "agente remoto".into(),
+        token: String::new(),
+        skill: None,
+        paired: false,
+    })
+    .unwrap();
+
+    let mut a = e.agent("operator").unwrap();
+    a.id = "ask-roles".into();
+    a.inference_profile = "default".into();
+    a.roles = Some(AgentRoles::Auto(AutoRoles::Auto));
+    a.mode = "auto".into();
+    e.save_agent(a.clone()).unwrap();
+
+    // Session tightened to hybrid_ask under hybrid_auto workspace.
+    let s = e.create_session("ask-roles", None).unwrap();
+    e.set_session_routing_mode(&s.id, Some("hybrid_ask")).unwrap();
+
+    let base_prof = e.profile("default").unwrap();
+    let built =
+        e.build_input_at("run-check", &s.id, a, base_prof, vec![], "ciao".into(), CancellationToken::new(), 0, Default::default(), None);
+    assert_eq!(built.hybrid.as_ref().map(|h| h.mode.as_str()), Some("hybrid_ask"));
+
+    // Run in hybrid_ask: approving the single prompt must NOT trigger a second prompt for the same call.
+    let run = e.start_run(&s.id, "elenca i file".into()).await.unwrap();
+    let mut prompts = 0usize;
+    for _ in 0..200 {
+        if let Some(apr) = e.approvals().first().cloned() {
+            prompts += 1;
+            e.respond_approval(&apr.id, true, false).unwrap();
+        }
+        if e.run_done(&run) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    wait_finished(&e, &run).await;
+    assert_eq!(prompts, 1, "hybrid_ask must prompt exactly once (no double prompt between EngineHost::backend and runner)");
+    assert_eq!(cloud.requests.lock().unwrap().len(), 1);
+    assert_eq!(local.requests.lock().unwrap().len(), 1);
+
+    // Remote subagent in hybrid_ask prompts for approval and is denied when refused.
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).denying_approvals();
+    let err = aiw_agent::RunHost::subagent(&host, &built, "remote:srv", "lavoro", "sub-ask").await.unwrap_err();
+    assert!(is_denied(&err), "hybrid_ask remote subagent must require confirmation: {err}");
+}
+
+#[tokio::test]
+async fn explicit_remote_team_member_obeys_privacy_switch_session_local_only_and_depth() {
+    let (e, _d, _w) = small_hybrid_engine().await;
+    // Default workspace mode: local_only with privacy.allow_cloud_models = true.
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    e.save_profile(profile("default", "llama-embedded", "scripted")).unwrap();
+    e.save_remote_agent(RemoteAgent {
+        id: "srv".into(),
+        name: "RemoteSrv".into(),
+        url: "http://127.0.0.1:9".into(),
+        description: "agente remoto".into(),
+        token: String::new(),
+        skill: None,
+        paired: false,
+    })
+    .unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+    let agent = e.agent("operator").unwrap();
+    let base_prof = e.profile("default").unwrap();
+    let mut team_input = e.build_input_at(
+        "run-team",
+        &s.id,
+        agent,
+        base_prof,
+        vec![],
+        "lavoro".into(),
+        CancellationToken::new(),
+        0,
+        Default::default(),
+        None,
+    );
+    team_input.in_team = true;
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None);
+
+    // 1. Default local_only with allow_cloud_models=true and no session override:
+    //    explicit top-level team member passes the policy gate (fails only trying to reach 127.0.0.1:9).
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-1").await.unwrap_err();
+    assert!(!is_denied(&err), "explicit top-level team member should pass policy gate: {err}");
+
+    // 2. Nested subagent inside a team (depth > 0) is still blocked in local_only.
+    team_input.depth = 1;
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-2").await.unwrap_err();
+    assert!(is_denied(&err), "nested team subagent must be blocked in local_only: {err}");
+    team_input.depth = 0;
+
+    // 3. Explicit per-session local_only override blocks even top-level team members.
+    e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-3").await.unwrap_err();
+    assert!(is_denied(&err), "explicit session local_only must block remote team member: {err}");
+
+    // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
+    e.set_session_routing_mode(&s.id, None).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-4").await.unwrap_err();
+    assert!(is_denied(&err), "privacy.allow_cloud_models=false must block remote team member: {err}");
+}
+
+#[tokio::test]
+async fn explicit_remote_primary_profile_allowed_under_default_local_only_while_non_primary_and_session_override_blocked() {
+    let (e, _d, _w) = small_hybrid_engine().await;
+    // Default workspace mode: local_only with privacy.allow_cloud_models = true.
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    let cloud = ScriptedBackend::new(vec![ScriptedBackend::text_turn("ok")]);
+    e.register_native_runtime("remote-openai", Arc::new(cloud));
+
+    let primary = profile("explicit-remote", "remote-openai", "fake-model");
+    let other_remote = profile("other-remote", "remote-openai", "gpt-4o");
+    e.save_profile(primary.clone()).unwrap();
+    e.save_profile(other_remote.clone()).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).with_primary_profile(&primary);
+
+    // 1. Explicit primary remote profile is allowed under default workspace local_only.
+    assert!(aiw_agent::RunHost::backend(&host, &primary).await.is_ok());
+
+    // 2. A non-primary remote profile (role/escalation/compaction) is still blocked.
+    let err = aiw_agent::RunHost::backend(&host, &other_remote).await.err().expect("non-primary remote profile must be blocked");
+    assert!(is_denied(&err), "{err}");
+
+    // 3. Explicit per-session local_only override blocks even the primary remote profile.
+    e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
+    let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("session local_only must block primary remote profile");
+    assert!(is_denied(&err), "{err}");
+
+    // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
+    e.set_session_routing_mode(&s.id, None).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("allow_cloud_models=false must block primary remote profile");
+    assert!(is_denied(&err), "{err}");
+}
+
+/// An error is a denial, also when it carries a machine code (`Error::Coded` around `Error::Denied`).
+fn is_denied(e: &Error) -> bool {
+    match e {
+        Error::Denied(_) => true,
+        Error::Coded { inner, .. } => is_denied(inner),
+        _ => false,
+    }
+}
