@@ -80,6 +80,7 @@ impl Engine {
             g.pending.push(Pending { id: new_id("vw"), token: token.into(), device: clip(device), at: now });
         }
         self.audit_system("browser.view_request", &format!("{} chiede di vedere il browser dell'agente", clip(device)));
+        self.notify(crate::WorkspaceTopic::BrowserView);
         Ok(self.browser_view_status(token))
     }
 
@@ -134,6 +135,7 @@ impl Engine {
             if approve { "browser.view_allow" } else { "browser.view_deny" },
             &format!("{device}: {}", if approve { "può vedere per qualche minuto" } else { "richiesta rifiutata" }),
         );
+        self.notify(crate::WorkspaceTopic::BrowserView);
         Ok(())
     }
 
@@ -146,6 +148,7 @@ impl Engine {
         drop(g);
         if n > 0 {
             self.audit_user("browser.view_end", "la vista del browser dai dispositivi è chiusa");
+            self.notify(crate::WorkspaceTopic::BrowserView);
         }
         n
     }

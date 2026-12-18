@@ -1,3 +1,4 @@
+import { getLocale } from "../i18n";
 import { safeStorage, serverOrigin, storeToken } from "./tokens";
 import type { Transport, TransportCapabilities } from "./transport";
 import type {
@@ -12,12 +13,35 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
   CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  WorkspaceEvent,
 } from "./types";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public code?: string,
+    public params?: Record<string, unknown>,
+  ) {
     super(message);
   }
+}
+
+function parseApiError(status: number, text: string, statusText: string): ApiError {
+  let msg = text;
+  let code: string | undefined;
+  let params: Record<string, unknown> | undefined;
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown; params?: unknown };
+    if (typeof parsed.error === "string") msg = parsed.error;
+    if (typeof parsed.code === "string") code = parsed.code;
+    if (parsed.params && typeof parsed.params === "object" && !Array.isArray(parsed.params)) {
+      params = parsed.params as Record<string, unknown>;
+    }
+  } catch {
+    /* plain text error */
+  }
+  return new ApiError(status, msg || statusText, code, params);
 }
 
 const enc = encodeURIComponent;
@@ -73,7 +97,7 @@ export class HttpTransport implements Transport {
   constructor(protected base: string, protected token: string | null, protected origin: string | null = null) {}
 
   protected async req<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale() };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const res = await fetch(`${this.base}/api${path}`, {
@@ -82,15 +106,7 @@ export class HttpTransport implements Transport {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    if (!res.ok) {
-      let msg = text;
-      try {
-        msg = JSON.parse(text).error ?? text;
-      } catch {
-        /* plain text error */
-      }
-      throw new ApiError(res.status, msg || res.statusText);
-    }
+    if (!res.ok) throw parseApiError(res.status, text, res.statusText);
     return (text ? JSON.parse(text) : undefined) as T;
   }
 
@@ -187,7 +203,7 @@ export class HttpTransport implements Transport {
 
   /** Raw audio body (no JSON/base64 overhead). The Tauri carrier overrides it. */
   async transcribe(wav: Blob, language?: string): Promise<Transcript> {
-    const headers: Record<string, string> = { Accept: "application/json", "Content-Type": wav.type || "audio/wav" };
+    const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale(), "Content-Type": wav.type || "audio/wav" };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const res = await fetch(`${this.base}/api/voice/transcribe${queryString({ language: language !== "auto" ? language : undefined })}`, {
       method: "POST",
@@ -195,15 +211,7 @@ export class HttpTransport implements Transport {
       body: wav,
     });
     const text = await res.text();
-    if (!res.ok) {
-      let msg = text;
-      try {
-        msg = JSON.parse(text).error ?? text;
-      } catch {
-        /* plain text error */
-      }
-      throw new ApiError(res.status, msg || res.statusText);
-    }
+    if (!res.ok) throw parseApiError(res.status, text, res.statusText);
     return JSON.parse(text) as Transcript;
   }
 
@@ -307,6 +315,85 @@ export class HttpTransport implements Transport {
     };
     connect();
     return stop;
+  }
+
+  /**
+   * Streams lightweight workspace invalidation events over a single SSE connection (`GET /api/events`).
+   * Reconnects with exponential backoff on transient failures; stops permanently if the server returns 404
+   * (older backend without `/api/events`) so the UI falls back cleanly to periodic polling.
+   */
+  subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void {
+    if (typeof EventSource === "undefined") {
+      onStatus?.(false);
+      return () => {};
+    }
+    let es: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    let everOpened = false;
+    let attempt = 0;
+
+    const scheduleReconnect = () => {
+      if (closed) return;
+      const delay = Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5));
+      attempt++;
+      timer = setTimeout(connect, delay);
+    };
+
+    const connect = () => {
+      if (closed) return;
+      const q = queryString({ token: this.token });
+      const url = `${this.base}/api/events${q}`;
+      es = new EventSource(url);
+      es.onopen = () => {
+        if (closed) return;
+        everOpened = true;
+        attempt = 0;
+        onStatus?.(true);
+      };
+      es.onmessage = (m) => {
+        if (closed) return;
+        let ev: WorkspaceEvent;
+        try {
+          ev = JSON.parse(m.data) as WorkspaceEvent;
+        } catch {
+          return; // keep-alive or malformed frame
+        }
+        if (ev && typeof ev.topic === "string") onEvent(ev);
+      };
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        onStatus?.(false);
+        if (closed) return;
+        if (!everOpened && typeof fetch === "function") {
+          const headers: Record<string, string> = {};
+          if (this.token) headers.Authorization = `Bearer ${this.token}`;
+          void fetch(url, { method: "HEAD", headers })
+            .then((res) => {
+              if (closed) return;
+              if (res.status === 404 || res.status === 405 || res.status === 501) {
+                closed = true;
+                onStatus?.(false);
+                return;
+              }
+              scheduleReconnect();
+            })
+            .catch(() => scheduleReconnect());
+          return;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      es?.close();
+      es = null;
+      onStatus?.(false);
+    };
   }
 
   workflows = () => this.req<WorkflowDef[]>("GET", "/workflows");

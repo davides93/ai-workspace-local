@@ -29,18 +29,19 @@ describe("Settings view", () => {
     expect(screen.queryByRole("heading", { name: "Impostazioni", level: 1 })).toBeNull();
   });
 
-  it("«Solo locale» turns off web search and update checks together, and says what it does not stop", async () => {
+  it("«Strict offline mode» turns off cloud routing, web search and update checks together, and says what it does not stop", async () => {
     const { user, api } = await renderApp({ route: "/settings", mode: "developer" });
     const save = vi.spyOn(api, "setConfig");
     const panel = await screen.findByTestId("privacy-panel");
-    expect(within(panel).getByText("Solo locale: spento")).toBeInTheDocument();
+    expect(within(panel).getByText("Offline rigorosa: spenta")).toBeInTheDocument();
     expect(within(panel).getByText(/Non blocca: il download dei modelli/)).toBeInTheDocument();
-    await user.click(within(panel).getByRole("switch", { name: "Solo locale" }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "update.auto_download", false));
+    await user.click(within(panel).getByRole("switch", { name: "Modalità offline rigorosa" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "routing.mode", "local_only"));
     expect(save).toHaveBeenCalledWith("global", "privacy.allow_cloud_models", false);
     expect(save).toHaveBeenCalledWith("global", "search.provider", "off");
     expect(save).toHaveBeenCalledWith("global", "update.auto_check", false);
-    await waitFor(() => expect(within(screen.getByTestId("privacy-panel")).getByText("Solo locale: attivo")).toBeInTheDocument());
+    expect(save).toHaveBeenCalledWith("global", "update.auto_download", false);
+    await waitFor(() => expect(within(screen.getByTestId("privacy-panel")).getByText("Offline rigorosa: attiva")).toBeInTheDocument());
   });
 
   it("cloud masking and cloud image policy segmented controls persist workspace defaults", async () => {
@@ -78,9 +79,18 @@ describe("Settings view", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(within(group("Language")).getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" })).toBeInTheDocument();
+    // Layer selector and server-provided schema titles/descriptions switch to English.
+    expect(within(group("Layer to write to")).getAllByRole("button").map((b) => b.textContent)).toEqual(["global", "device", "workspace"]);
+    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    // Searching by English words matches the localized schema.
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "cloud");
+    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    await user.clear(search);
     // And back.
     await user.click(within(group("Language")).getByRole("button", { name: "Italiano" }));
     expect(await screen.findByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Consenti modelli remoti o cloud")).toBeInTheDocument();
   });
 
   it("a number is saved with Enter, in the layer that is selected, and can be put back to the default", async () => {
