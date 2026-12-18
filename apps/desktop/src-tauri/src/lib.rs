@@ -20,8 +20,14 @@ struct Shell {
 }
 
 #[tauri::command]
-async fn aiw_request(state: tauri::State<'_, Shell>, method: String, path: String, body: Option<Value>) -> Result<Value, String> {
-    let (status, body) = aiw_server::dispatch(state.router.clone(), &method, &path, body).await;
+async fn aiw_request(
+    state: tauri::State<'_, Shell>,
+    method: String,
+    path: String,
+    body: Option<Value>,
+    locale: Option<String>,
+) -> Result<Value, String> {
+    let (status, body) = aiw_server::dispatch_with_locale(state.router.clone(), &method, &path, body, locale.as_deref()).await;
     Ok(json!({ "status": status, "body": body }))
 }
 
