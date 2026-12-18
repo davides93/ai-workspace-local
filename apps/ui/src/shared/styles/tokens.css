@@ -97,15 +97,21 @@
   --inspector-w: 312px;
   --target-min: 24px;
   --target-coarse: 40px;
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
-  --focus-outline: 2px solid var(--accent);
-  --focus-outline-offset: 2px;
   --scroll-pad-top: 0rem;
   --scroll-pad-bottom: 0rem;
   --sticky-savebar-clear: 7rem;
   --sticky-setbar-clear: 7.5rem;
   --sticky-undo-clear: 5.5rem;
   --fixed-viewbar-clear: 5.5rem;
+
+  /* Focus (WCAG 2.2 SC 2.4.7 / 1.4.11; Techniques C40, G195) */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-offset-inset: -2px;
+  --focus-outline: var(--focus-width) solid var(--accent);
+  --focus-outline-offset: var(--focus-offset);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
+  --focus-ring-inset: inset 0 0 0 3px var(--surface);
 }
 
 :root[data-theme="dark"] {

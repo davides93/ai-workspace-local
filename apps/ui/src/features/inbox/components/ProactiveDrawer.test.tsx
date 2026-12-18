@@ -165,6 +165,8 @@ describe("ProactiveDrawer", () => {
     api.proactiveStatus = async () => statusOff;
     api.proposals = async () => [];
     api.tasks = async () => [];
+    api.workflows = async () => [];
+    api.workflowRuns = async () => [];
 
     const openedMenu = vi.fn();
     const unsub = onOpenMenu(openedMenu);
@@ -193,5 +195,69 @@ describe("ProactiveDrawer", () => {
     } finally {
       unsub();
     }
+  });
+
+  it("renders AutomationSafetyBar with Settings trigger and ScheduledRoutinesPanel without EmptyState when only routines exist", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => ({
+      ...statusOn,
+      open_proposals: 0,
+      quiet_hours: "22:00-07:00",
+      in_quiet_hours: true,
+      on_power: false,
+      budget_used_minutes: 4,
+      budget_minutes: 15,
+      workflow_skipped_reason: "Quiet hours active (22:00-07:00): resumes automatically at 07:00.",
+    });
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+
+    const openedMenu = vi.fn();
+    const unsub = onOpenMenu(openedMenu);
+    const onClose = vi.fn();
+
+    try {
+      const { user } = renderIn(<ProactiveDrawer onClose={onClose} />, api);
+      const drawer = await screen.findByRole("dialog", { name: "From your assistant" });
+
+      const safetyBar = await within(drawer).findByRole("status", { name: "Background safety" });
+      expect(within(safetyBar).getByText("Active")).toBeInTheDocument();
+      expect(within(safetyBar).getByText("Quiet hours active (22:00-07:00)")).toBeInTheDocument();
+      expect(within(safetyBar).getByText("On battery")).toBeInTheDocument();
+      expect(within(safetyBar).getByText("Daily budget 4 / 15 min")).toBeInTheDocument();
+      expect(within(safetyBar).getByText("Quiet hours active (22:00-07:00): resumes automatically at 07:00.")).toBeInTheDocument();
+
+      const routines = await within(drawer).findByRole("region", { name: "Scheduled routines" });
+      expect(within(routines).getByRole("button", { name: "Resume" })).toBeInTheDocument();
+      expect(within(drawer).queryByText("No suggestions for now")).toBeNull();
+
+      await user.click(within(safetyBar).getByRole("button", { name: "Settings" }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(openedMenu).toHaveBeenCalledTimes(1);
+    } finally {
+      unsub();
+    }
+  });
+
+  it("preserves proactive.level = off when clicking Resume on the halted banner inside the drawer", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    await api.setConfig("global", "proactive.level", "off");
+    await api.kill();
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflows = async () => [];
+    api.workflowRuns = async () => [];
+    const setConfigSpy = vi.spyOn(api, "setConfig");
+
+    const { user } = renderIn(<ProactiveDrawer onClose={vi.fn()} />, api);
+    const drawer = await screen.findByRole("dialog", { name: "From your assistant" });
+    await user.click(await within(drawer).findByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(setConfigSpy).toHaveBeenCalledWith("global", "proactive.level", "off"));
+    const nextStatus = await api.proactiveStatus();
+    expect(nextStatus.stopped_by_kill_switch).toBe(false);
+    expect(nextStatus.level).toBe("off");
   });
 });

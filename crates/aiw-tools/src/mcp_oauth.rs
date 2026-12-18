@@ -51,17 +51,13 @@ pub fn parse_www_authenticate(header: &str) -> Challenge {
     c
 }
 
-fn is_loopback(host: &str) -> bool {
-    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
 /// An address that may be used: https, or http on loopback; no credentials in it, no fragment.
 pub fn check_url(raw: &str, what: &str) -> Result<Url> {
     let u = Url::parse(raw).map_err(|_| Error::Invalid(format!("{what}: indirizzo non valido")))?;
-    let host = u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()).unwrap_or_default();
+    let host = u.host_str().unwrap_or_default();
     let ok = match u.scheme() {
         "https" => !host.is_empty(),
-        "http" => is_loopback(&host),
+        "http" => aiw_core::net::is_loopback_host(host, false),
         _ => false,
     };
     if !ok {
@@ -74,7 +70,10 @@ pub fn check_url(raw: &str, what: &str) -> Result<Url> {
 }
 
 pub fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+    aiw_core::net::same_origin_parts(
+        (a.scheme(), a.host_str(), a.port_or_known_default()),
+        (b.scheme(), b.host_str(), b.port_or_known_default()),
+    )
 }
 
 pub fn http_client() -> Result<reqwest::Client> {

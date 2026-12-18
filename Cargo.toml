@@ -33,7 +33,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.16"
 edition = "2021"
 rust-version = "1.85"
 repository = "https://github.com/davides93/ai-workspace-local"
@@ -69,7 +69,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "mul
 rusqlite = { version = "0.42", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
+yaml_serde = "0.10"
 sha2 = "0.10"
 semver = "1"
 sysinfo = "0.37"

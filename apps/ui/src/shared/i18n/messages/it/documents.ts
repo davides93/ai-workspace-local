@@ -65,4 +65,7 @@ export const documentsIt = {
   "documents.non_riuscito": "Non riuscito",
   "documents.n_documents": "{n, plural, one {# documento} other {# documenti}}",
   "documents.esempio_cartella": "/home/nome/Documenti",
+  "documents.scarica_modello_embedding": "Scarica modello",
+  "documents.scarica_modello_embedding_prompt": "Scarica un modello di embedding per cercare nei miei documenti per significato",
+  "documents.la_ricerca_funziona_per_parole_semplice": "La ricerca funziona per parole chiave. Per trovare anche per significato, chiedi all'assistente di scaricare un modello di embedding.",
 } as const;

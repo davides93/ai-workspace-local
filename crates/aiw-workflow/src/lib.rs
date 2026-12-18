@@ -18,7 +18,7 @@ pub fn parse_str(text: &str, ext: &str, label: &str) -> Result<WorkflowDef> {
     let wf: WorkflowDef = if ext == "json" {
         serde_json::from_str(text)?
     } else {
-        serde_yaml::from_str(text).map_err(|e| Error::Invalid(format!("{label}: {e}")))?
+        yaml_serde::from_str(text).map_err(|e| Error::Invalid(format!("{label}: {e}")))?
     };
     validate(&wf)?;
     Ok(wf)
@@ -176,7 +176,7 @@ steps:
     #[test]
     fn a_team_step_loads_from_yaml_and_needs_a_team() {
         let wf = |step: &str| -> WorkflowDef {
-            serde_yaml::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
+            yaml_serde::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
         };
         let ok = wf("{ id: a, kind: team, team: squadra, prompt: \"Studia\", retry: 1, timeout_s: 600 }");
         assert!(validate(&ok).is_ok());
@@ -192,7 +192,7 @@ steps:
     #[test]
     fn validates_step_options() {
         let mk = |extra: &str| -> WorkflowDef {
-            serde_yaml::from_str(&format!(
+            yaml_serde::from_str(&format!(
                 "id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {{ id: a, kind: llm, profile: p, prompt: x{extra} }}\n"
             ))
             .unwrap()
@@ -218,7 +218,7 @@ steps:
     }
 
     fn load_str_for_test(step: &str) -> WorkflowDef {
-        serde_yaml::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
+        yaml_serde::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n  - {step}\n")).unwrap()
     }
 
     #[test]
@@ -232,7 +232,7 @@ steps:
     #[test]
     fn validates_foreach_and_parallel() {
         let wf = |steps: &str| -> WorkflowDef {
-            serde_yaml::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n{steps}")).unwrap()
+            yaml_serde::from_str(&format!("id: w\nname: W\ntrigger: {{ kind: manual }}\nsteps:\n{steps}")).unwrap()
         };
         let ok = wf("  - { id: f, kind: foreach, items: '[1]', parallel: 8, do: { id: d, kind: llm, profile: p, prompt: x } }\n  - { id: p, kind: parallel, steps: [ { id: a, kind: tool, tool: t }, { id: b, kind: agent, agent: g, prompt: y } ] }\n");
         assert!(validate(&ok).is_ok());
