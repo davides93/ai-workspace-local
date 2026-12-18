@@ -283,6 +283,8 @@ pub struct LocalModel {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj_path: Option<String>,
     pub format: String,
     pub size_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

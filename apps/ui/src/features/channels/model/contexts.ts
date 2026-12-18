@@ -17,5 +17,3 @@ export function pickedMembers(channels: ChannelInfo[], picks: Record<string, str
 export function takenSenders(contexts: ContextInfo[]): Set<string> {
   return new Set(contexts.flatMap((c) => c.members.map((m) => `${m.channel_id}|${m.sender}`)));
 }
-
-export const memberKey = (m: ContextMember): string => `${m.channel_id}|${m.sender}`;

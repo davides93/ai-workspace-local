@@ -9,8 +9,6 @@ import { t as tr } from "../../../shared/i18n";
 export type AutoTask = Exclude<AdviserTask, "embeddings">;
 
 export const AUTO_PREFIX = "auto:";
-/** What "Automatico (consigliato)" maps to: reliable tool calling with room for the conversation. */
-export const AUTO_RECOMMENDED = "auto:agent";
 
 const AUTO_LABEL: Record<AutoTask, string> = {
   get agent() { return tr("models.automatico_consigliato"); },
