@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useApi } from "../../../shared/api/context";
+import { useOptionalApi } from "../../../shared/api/context";
 import type { ChatExportFormat, Session } from "../../../shared/api/types";
 import { downloadFile } from "../../../shared/lib/download";
 import { errorMessage } from "../../../shared/lib/errors";
@@ -22,7 +22,7 @@ export function ExportChatMenu({
   variant?: "icon" | "button";
   describedBy?: string;
 }) {
-  const api = useApi();
+  const api = useOptionalApi();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -59,6 +59,7 @@ export function ExportChatMenu({
 
   const exportFormat = async (format: ChatExportFormat) => {
     setOpen(false);
+    if (!api) return;
     setBusy(true);
     try {
       const file = await api.exportSession(session.id, format);
@@ -73,6 +74,7 @@ export function ExportChatMenu({
 
   const exportPdf = async () => {
     setOpen(false);
+    if (!api) return;
     setBusy(true);
     try {
       const msgs = await api.messages(session.id);
