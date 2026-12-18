@@ -38,8 +38,8 @@ HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogEle
 HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) {
   this.removeAttribute("open");
 };
-URL.createObjectURL ??= () => "blob:test";
-URL.revokeObjectURL ??= () => {};
+URL.createObjectURL = () => "blob:test";
+URL.revokeObjectURL = () => {};
 
 // The configuration says `ui.language: auto`, which follows the browser: jsdom says English, the tests assert the Italian wording
 // (like the Playwright projects, which run with the it-IT locale). A test of the English interface sets `navigator.languages` itself.
