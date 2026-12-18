@@ -14,7 +14,7 @@ Cosa è stato provato e dove (CI, dispositivo reale, modelli veri) e cosa no.
 
 ## File di questa release
 
-Tutti i file hanno il loro hash in `SHA256SUMS.txt` e un'attestazione di provenienza della build su GitHub verificabile con `gh attestation verify <file> --repo davides93/ai-workspace-local`. Le app non sono firmate se la release è uscita senza i segreti di firma.
+Tutti i file hanno il loro hash in `SHA256SUMS.txt`. Le app non sono firmate se la release è uscita senza i segreti di firma.
 
 | File | Per cosa |
 | --- | --- |
