@@ -70,7 +70,7 @@ export function CatalogCard({ model: c, job, onSetToken }: { model: CatalogModel
             title={state === "blocked" ? c.fit_detail : undefined}
             onClick={() => pull.mutate(c.id, { onSuccess: () => toast(tr("models.download_avviato", { name: c.name })) })}
           >
-            {pull.isPending ? tr("models.avvio") : state === "blocked" ? tr("models.non_compatibile") : `Scarica ${catalogSize(c) ?? ""}`.trim()}
+            {pull.isPending ? tr("models.avvio") : state === "blocked" ? tr("models.non_compatibile") : (catalogSize(c) ? tr("models.scarica_2", { p: catalogSize(c)! }) : tr("models.scarica"))}
           </Button>
         )}
         {c.source.kind === "hf" && <span className="mono faint ellipsis text-xs ml-auto mh-repo" title={c.source.repo}>{c.source.repo}</span>}

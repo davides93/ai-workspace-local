@@ -79,9 +79,18 @@ describe("Settings view", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(within(group("Language")).getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" })).toBeInTheDocument();
+    // Layer selector and server-provided schema titles/descriptions switch to English.
+    expect(within(group("Layer to write to")).getAllByRole("button").map((b) => b.textContent)).toEqual(["global", "device", "workspace"]);
+    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    // Searching by English words matches the localized schema.
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "cloud");
+    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    await user.clear(search);
     // And back.
     await user.click(within(group("Language")).getByRole("button", { name: "Italiano" }));
     expect(await screen.findByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Consenti modelli remoti o cloud")).toBeInTheDocument();
   });
 
   it("a number is saved with Enter, in the layer that is selected, and can be put back to the default", async () => {
