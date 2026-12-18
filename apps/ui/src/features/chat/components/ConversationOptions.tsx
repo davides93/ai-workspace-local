@@ -1,4 +1,5 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { openMenu } from "../../../app/shell/openMenu";
 import type {
   AgentProfile,
   InferenceProfile,
@@ -7,7 +8,7 @@ import type {
   Session,
   ThinkingMode,
 } from "../../../shared/api/types";
-import { t } from "../../../shared/i18n";
+import { t, tNode } from "../../../shared/i18n";
 import {
   isRoutingMode,
   isRoutingModeBlocked,
@@ -69,7 +70,7 @@ export function ConversationOptions({
     override?: RoutingMode;
     workspaceDefault: RoutingMode;
     ceiling: RoutingMode | null;
-    blockedByPrivacy?: boolean;
+    privacyLocked?: boolean;
     onChange: (mode: RoutingMode | null) => void;
   };
   onDeleted?: (id: string) => void;
@@ -86,8 +87,12 @@ export function ConversationOptions({
   const renameErrorId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
   const restoreRenameFocusRef = useRef(false);
+  const routingPrivacyLocked = routing?.privacyLocked === true;
   const routingRestricted =
-    routing?.ceiling !== null && routing?.ceiling !== undefined && routing.ceiling !== "hybrid_auto";
+    !routingPrivacyLocked &&
+    routing?.ceiling !== null &&
+    routing?.ceiling !== undefined &&
+    routing.ceiling !== "hybrid_auto";
 
   useEffect(() => {
     if (!renaming && restoreRenameFocusRef.current) {
@@ -233,7 +238,7 @@ export function ConversationOptions({
               </label>
               <Select
                 id="ws-opt-routing"
-                value={routing.override ?? ""}
+                value={routingPrivacyLocked ? "" : (routing.override ?? "")}
                 onChange={(e) => {
                   const v = e.target.value;
                   if (v === "") routing.onChange(null);
@@ -250,14 +255,27 @@ export function ConversationOptions({
                 ))}
               </Select>
               <span className="muted text-sm">
-                {routingModeHint(
-                  routing.blockedByPrivacy ? "local_only" : (routing.override ?? routing.workspaceDefault),
-                )}
+                {routingModeHint(routingPrivacyLocked ? "local_only" : (routing.override ?? routing.workspaceDefault))}
               </span>
-              {routing.blockedByPrivacy ? (
+              {routingPrivacyLocked ? (
                 <div className="ws-note ws-note-warn" role="status" data-testid="conv-routing-privacy-notice">
                   <Icon name="lock" size={15} />
-                  <span>{t("shell.routing_privacy_blocked_reason")}</span>
+                  <span>
+                    {tNode("shell.routing_privacy_locked", {
+                      link: (
+                        <button
+                          type="button"
+                          className="ws-note-link"
+                          onClick={() => {
+                            onClose();
+                            openMenu("privacy");
+                          }}
+                        >
+                          {t("settings.privacy_e_controllo")}
+                        </button>
+                      ),
+                    })}
+                  </span>
                 </div>
               ) : (
                 routingRestricted &&

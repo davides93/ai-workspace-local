@@ -71,7 +71,7 @@ export function ChatHeader({
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
-  routingMode?: { effective: RoutingMode; overridden: boolean };
+  routingMode?: { effective: RoutingMode; overridden: boolean; locked?: boolean };
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
@@ -241,6 +241,7 @@ export function ChatHeader({
             </Meta>
           )}
           {routingMode &&
+            !routingMode.locked &&
             (routingMode.effective !== "local_only" || routingMode.overridden) &&
             (simple && onOpenOptions ? (
               <li>

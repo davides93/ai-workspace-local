@@ -589,7 +589,11 @@ export function ChatView() {
               role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
               routing={routing}
               cloudMasked={cloudMasked}
-              routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
+              routingMode={{
+                effective: effectiveChatRouting,
+                overridden: active?.routing_mode !== undefined,
+                locked: cloudBlocked,
+              }}
               running={conv.running}
               simple={simple}
               onOpenMenu={simple ? openMenu : undefined}
@@ -869,7 +873,7 @@ export function ChatView() {
                 override: active?.routing_mode,
                 workspaceDefault: workspaceRoutingDefault,
                 ceiling: routingCeiling,
-                blockedByPrivacy: cloudBlocked,
+                privacyLocked: cloudBlocked,
                 onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
               }}
               onDeleted={onDeleted}

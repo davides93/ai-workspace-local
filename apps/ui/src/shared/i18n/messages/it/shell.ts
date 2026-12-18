@@ -92,6 +92,8 @@ export const shellIt = {
     "Le impostazioni globali di privacy bloccano i modelli cloud: l'escalation verso il cloud è disattivata.",
   "shell.routing_workspace_restricted":
     "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
+  "shell.routing_privacy_locked":
+    "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
   "shell.routing_remote_unconfigured":
     "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
 } as const;
