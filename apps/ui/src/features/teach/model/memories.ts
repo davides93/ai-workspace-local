@@ -91,9 +91,6 @@ export function activated(list: readonly Memory[], memory: Memory): Memory[] {
 
 export const without = (list: readonly Memory[], id: string): Memory[] => list.filter((m) => m.id !== id);
 
-/** The memory with this id in a list, if it is there. */
-export const findMemory = (list: readonly Memory[] | undefined, id: string): Memory | undefined => list?.find((m) => m.id === id);
-
 // ---------------------------------------------------------------- reminders
 
 /** "scade tra 5 giorni", "scade oggi", "scaduto": only for a reminder with a date. */

@@ -24,7 +24,7 @@ export function RuntimeLogs({ runtimeId }: { runtimeId: string }) {
       <div className="row row-between">
         <h3 id={`rt-logs-${runtimeId}`}>{t("runtimes.log_del_processo")}</h3>
         <div className="row nowrap">
-          {live && <span className="faint text-xs row nowrap"><Led tone="run" small /> {t("runtimes.ogni_s", { seconds: LOGS_POLL_MS / 1000 })}</span>}
+          {live && <span className="faint text-xs row nowrap"><Led tone="run" small decorative /> {t("runtimes.ogni_s", { seconds: LOGS_POLL_MS / 1000 })}</span>}
           <Toggle label={t("runtimes.aggiorna_i_log_da_solo")} checked={live} onChange={setLive} />
           <IconButton aria-label={t("runtimes.aggiorna_i_log_ora")} icon="refresh" size={16} onClick={() => void logs.refetch()} disabled={logs.isFetching} />
           {lines.length > 0 && <CopyButton text={text} label={t("runtimes.copia")} />}
