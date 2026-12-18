@@ -64,10 +64,17 @@ function ProactiveOptIn() {
  * With no session at all the panel is shown whatever the state is: its button («Inizia una chat») creates the first one.
  * `fallback` is the plain empty state to use if the data it needs could not be read.
  */
-export function SimpleEmpty({ noSession, onPick, fallback }: { noSession: boolean; onPick: (text: string) => void; fallback?: ReactNode }) {
+export function SimpleEmpty({ noSession, onPick, hasDocuments, onOpenDocuments, onPickDocuments, fallback }: {
+  noSession: boolean;
+  onPick: (text: string) => void;
+  hasDocuments?: boolean;
+  onOpenDocuments?: () => void;
+  onPickDocuments?: (text: string) => void;
+  fallback?: ReactNode;
+}) {
   const first = useSimpleFirstRun();
   if (!first.state) {
-    if (first.failed) return <>{fallback ?? <ChatEmpty simple onPick={onPick} />}</>;
+    if (first.failed) return <>{fallback ?? <ChatEmpty simple onPick={onPick} hasDocuments={hasDocuments} onOpenDocuments={onOpenDocuments} onPickDocuments={onPickDocuments} />}</>;
     return (
       <div className="ws-firstrun" role="status" aria-label={t("chat.carico_la_conversazione")}>
         <SkeletonLines lines={3} />
@@ -86,7 +93,7 @@ export function SimpleEmpty({ noSession, onPick, fallback }: { noSession: boolea
   }
   return (
     <>
-      <ChatEmpty simple onPick={onPick} />
+      <ChatEmpty simple onPick={onPick} hasDocuments={hasDocuments} onOpenDocuments={onOpenDocuments} onPickDocuments={onPickDocuments} />
       <ProactiveOptIn />
     </>
   );
