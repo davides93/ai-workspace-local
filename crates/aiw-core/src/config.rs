@@ -995,12 +995,6 @@ impl LayeredConfig {
         ws.iter().filter(|(k, v)| self.workspace_value(k, Some(v)).is_none()).map(|(k, _)| k.clone()).collect()
     }
 
-    /// Strictest `routing.mode` set by the workspace layer (`.aiw/config.json`), if any.
-    /// Session-level overrides can never loosen past this ceiling.
-    pub fn workspace_routing_ceiling(&self) -> Option<RoutingMode> {
-        self.workspace.read().unwrap().get("routing.mode").and_then(|v| v.as_str()).and_then(RoutingMode::parse_strict)
-    }
-
     /// Strictest `policy.mode` set by the workspace layer (`.aiw/config.json`), if any.
     /// Only returns a value when the workspace layer passes tighten-only validation.
     pub fn workspace_policy_mode_ceiling(&self) -> Option<String> {

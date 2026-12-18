@@ -18,7 +18,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 pub use http::same_origin;
-pub(crate) use http::{net_error, net_why};
+#[cfg(test)]
+pub(crate) use http::vet_model_url_with;
+pub(crate) use http::{net_error, net_why, vet_model_url, VettedModelUrl, USER_AGENT};
 
 /// Where each provider talks to. Overridable so tests (and mirrors) can point elsewhere.
 #[derive(Debug, Clone)]
