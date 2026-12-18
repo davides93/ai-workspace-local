@@ -369,11 +369,11 @@ async fn local_only_session_under_hybrid_auto_workspace_disables_hybrid_planners
     let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None);
     let remote_prof = e.profile("cloud-role").unwrap();
     let err = aiw_agent::RunHost::backend(&host, &remote_prof).await.err().expect("remote backend must be blocked");
-    assert!(matches!(err, Error::Denied(_)), "{err}");
+    assert!(is_denied(&err), "{err}");
 
     // EngineHost::subagent blocks remote: delegation in local_only session.
     let sub_err = aiw_agent::RunHost::subagent(&host, &input, "remote:srv", "lavoro", "sub-1").await.unwrap_err();
-    assert!(matches!(sub_err, Error::Denied(_)), "{sub_err}");
+    assert!(is_denied(&sub_err), "{sub_err}");
 
     // Local subagent with auto:vision stays local (fails with Conflict instead of escalating to cloud).
     let mut vis_child = e.agent("operator").unwrap();
@@ -454,7 +454,7 @@ async fn hybrid_ask_session_prompts_once_for_remote_role_and_blocks_remote_subag
     // Remote subagent in hybrid_ask prompts for approval and is denied when refused.
     let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).denying_approvals();
     let err = aiw_agent::RunHost::subagent(&host, &built, "remote:srv", "lavoro", "sub-ask").await.unwrap_err();
-    assert!(matches!(err, Error::Denied(_)), "hybrid_ask remote subagent must require confirmation: {err}");
+    assert!(is_denied(&err), "hybrid_ask remote subagent must require confirmation: {err}");
 }
 
 #[tokio::test]
@@ -495,24 +495,24 @@ async fn explicit_remote_team_member_obeys_privacy_switch_session_local_only_and
     // 1. Default local_only with allow_cloud_models=true and no session override:
     //    explicit top-level team member passes the policy gate (fails only trying to reach 127.0.0.1:9).
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-1").await.unwrap_err();
-    assert!(!matches!(err, Error::Denied(_)), "explicit top-level team member should pass policy gate: {err}");
+    assert!(!is_denied(&err), "explicit top-level team member should pass policy gate: {err}");
 
     // 2. Nested subagent inside a team (depth > 0) is still blocked in local_only.
     team_input.depth = 1;
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-2").await.unwrap_err();
-    assert!(matches!(err, Error::Denied(_)), "nested team subagent must be blocked in local_only: {err}");
+    assert!(is_denied(&err), "nested team subagent must be blocked in local_only: {err}");
     team_input.depth = 0;
 
     // 3. Explicit per-session local_only override blocks even top-level team members.
     e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-3").await.unwrap_err();
-    assert!(matches!(err, Error::Denied(_)), "explicit session local_only must block remote team member: {err}");
+    assert!(is_denied(&err), "explicit session local_only must block remote team member: {err}");
 
     // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
     e.set_session_routing_mode(&s.id, None).unwrap();
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-4").await.unwrap_err();
-    assert!(matches!(err, Error::Denied(_)), "privacy.allow_cloud_models=false must block remote team member: {err}");
+    assert!(is_denied(&err), "privacy.allow_cloud_models=false must block remote team member: {err}");
 }
 
 #[tokio::test]
@@ -536,16 +536,25 @@ async fn explicit_remote_primary_profile_allowed_under_default_local_only_while_
 
     // 2. A non-primary remote profile (role/escalation/compaction) is still blocked.
     let err = aiw_agent::RunHost::backend(&host, &other_remote).await.err().expect("non-primary remote profile must be blocked");
-    assert!(matches!(err, Error::Denied(_)), "{err}");
+    assert!(is_denied(&err), "{err}");
 
     // 3. Explicit per-session local_only override blocks even the primary remote profile.
     e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
     let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("session local_only must block primary remote profile");
-    assert!(matches!(err, Error::Denied(_)), "{err}");
+    assert!(is_denied(&err), "{err}");
 
     // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
     e.set_session_routing_mode(&s.id, None).unwrap();
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("allow_cloud_models=false must block primary remote profile");
-    assert!(matches!(err, Error::Denied(_)), "{err}");
+    assert!(is_denied(&err), "{err}");
+}
+
+/// An error is a denial, also when it carries a machine code (`Error::Coded` around `Error::Denied`).
+fn is_denied(e: &Error) -> bool {
+    match e {
+        Error::Denied(_) => true,
+        Error::Coded { inner, .. } => is_denied(inner),
+        _ => false,
+    }
 }
