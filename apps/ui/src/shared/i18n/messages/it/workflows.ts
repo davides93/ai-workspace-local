@@ -125,6 +125,7 @@ export const workflowsIt = {
   "workflows.l_indirizzo_compare_dopo_il": "L'indirizzo compare dopo il primo salvataggio.",
   "workflows.segreto": "Segreto",
   "workflows.mostralo_solo_a_chi_deve": "Mostralo solo a chi deve chiamare il workflow.",
+  "workflows.segreto_salvato_nascosto": "Segreto già salvato e nascosto per sicurezza: viene mostrato una sola volta alla creazione o alla rotazione.",
   "workflows.il_segreto_viene_generato_dal": "Il segreto viene generato dal backend al salvataggio.",
   "workflows.invia_il_segreto_nell_header": "Invia il segreto nell'header {span} oppure firma il corpo con {span2} (HMAC-SHA256, come GitHub). Il JSON ricevuto diventa gli input del workflow; il workflow deve essere attivo.",
   "workflows.esempio": "Esempio",

@@ -10,16 +10,37 @@ RUN npm ci --no-audit --no-fund
 COPY apps/ui ./
 RUN npm run build
 
-FROM rust:1-bookworm AS build
-ARG FEATURES=""
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1-bookworm AS chef
+WORKDIR /src
+
+FROM chef AS planner
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/build.rs ./apps/desktop/src-tauri/
+COPY apps/desktop/src-tauri/src ./apps/desktop/src-tauri/src
+COPY apps/desktop/plugins/tauri-plugin-aiw-native/Cargo.toml apps/desktop/plugins/tauri-plugin-aiw-native/build.rs ./apps/desktop/plugins/tauri-plugin-aiw-native/
+COPY apps/desktop/plugins/tauri-plugin-aiw-native/src ./apps/desktop/plugins/tauri-plugin-aiw-native/src
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS cacher
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake pkg-config libclang-dev \
  && rm -rf /var/lib/apt/lists/*
-WORKDIR /src
-COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release -p aiw-cli ${FEATURES:+--features "$FEATURES"} \
+ARG FEATURES=""
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --release --locked -p aiw-cli ${FEATURES:+--features "$FEATURES"} --recipe-path recipe.json
+
+FROM cacher AS build
+ARG FEATURES=""
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/build.rs ./apps/desktop/src-tauri/
+COPY apps/desktop/src-tauri/src ./apps/desktop/src-tauri/src
+COPY apps/desktop/plugins/tauri-plugin-aiw-native/Cargo.toml apps/desktop/plugins/tauri-plugin-aiw-native/build.rs ./apps/desktop/plugins/tauri-plugin-aiw-native/
+COPY apps/desktop/plugins/tauri-plugin-aiw-native/src ./apps/desktop/plugins/tauri-plugin-aiw-native/src
+COPY docs/evals/esempio.yaml ./docs/evals/esempio.yaml
+COPY scripts/train/trl_train.py ./scripts/train/trl_train.py
+RUN cargo build --release --locked -p aiw-cli ${FEATURES:+--features "$FEATURES"} \
  && install -D target/release/aiw /out/aiw
 
 FROM debian:bookworm-slim
