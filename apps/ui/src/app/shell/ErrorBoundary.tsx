@@ -18,7 +18,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: u
     if (this.state.error === null) return this.props.children;
     return (
       <div className="page">
-        <ErrorState title={t("shell.questa_pagina_non_si_e")} error={this.state.error} onRetry={() => this.setState({ error: null })} />
+        <ErrorState headingLevel={1} title={t("shell.questa_pagina_non_si_e")} error={this.state.error} onRetry={() => this.setState({ error: null })} />
       </div>
     );
   }

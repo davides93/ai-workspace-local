@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "../../app/router";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
@@ -30,20 +31,25 @@ export function Page({ children, className }: { children: ReactNode; className?:
 }
 
 /** Bordered surface with an optional header row. */
-export function Panel({ title, icon, actions, children, padded = true, className }: {
+export function Panel({ title, icon, backAction, actions, children, padded = true, className, headingLevel = 2 }: {
   title?: ReactNode;
   icon?: string;
+  /** Optional navigation link (e.g. phone back link) rendered as a sibling before the heading. */
+  backAction?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   padded?: boolean;
   className?: string;
+  headingLevel?: 1 | 2 | 3;
 }) {
+  const Heading = `h${headingLevel}` as const;
   return (
     <div className={cx("panel", className)}>
-      {(title || actions) && (
+      {(title || backAction || actions) && (
         <div className="panel-head">
+          {backAction}
           {icon && <Icon name={icon} />}
-          <h2 className="grow">{title}</h2>
+          {title ? <Heading className="grow">{title}</Heading> : <div className="grow" />}
           {actions}
         </div>
       )}
@@ -90,6 +96,23 @@ export function MasterDetail({ list, detail, detailOpen, ratio = "narrow", class
       <div className="md-list">{list}</div>
       <div className="md-detail">{detail}</div>
     </div>
+  );
+}
+
+/** Phone back link for master-detail editors; visible text stays at the start of the accessible name. */
+export function BackLink({ to, label, srSuffix, className }: {
+  to: string;
+  /** Short visible label shown next to the back arrow. */
+  label: string;
+  /** Extra destination context announced after `label` by assistive technology. */
+  srSuffix?: string;
+  className?: string;
+}) {
+  return (
+    <Link to={to} className={cx("md-back only-phone", className)}>
+      <Icon name="back" size={16} /> {label}
+      {srSuffix && <>{" "}<span className="sr-only">{`— ${srSuffix}`}</span></>}
+    </Link>
   );
 }
 

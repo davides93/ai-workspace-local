@@ -44,17 +44,18 @@ export function OptimizationDetail({ id, list, suiteName }: { id: string; list: 
     <div className="stack stack-lg ev-report">
       <Panel title={`${suiteName(o.suite_id)} · ${o.agent_id}`} icon="sparkle">
         <KeyValue items={[
-          [t("evals.stato"), <span key="s" className="row">{isOptimizing(o) && <Led tone="run" small />}{verdict(o)}</span>],
+          [t("evals.stato"), <span key="s" className="row">{isOptimizing(o) && <Led tone="run" small decorative />}{verdict(o)}</span>],
           [t("evals.avviata"), formatDateTime(o.started_at)],
           o.finished_at ? [t("evals.finita"), formatDateTime(o.finished_at)] : null,
         ]} />
-        {isOptimizing(o) && <p className="row text-sm" role="status"><Led tone="run" small /> {t("evals.la_pagina_si_aggiorna_da")}</p>}
+        {isOptimizing(o) && <p className="row text-sm" role="status"><Led tone="run" small decorative /> {t("evals.la_pagina_si_aggiorna_da")}</p>}
         {o.error && <p className="run-error" role="alert"><Icon name="alert" size={14} />{o.error}</p>}
       </Panel>
 
       <Panel title={t("evals.prompt_a_confronto")} icon="list">
         <DataTable
           className="ev-opt-table" label={t("evals.punteggio_del_prompt_attuale_e")} columns={columns} rows={rows} rowKey={(r) => String(r.key)}
+          isRowClickable={(r) => r.key !== "base"}
           onRowClick={(r) => r.key !== "base" && setPicked(r.key)}
         />
       </Panel>

@@ -31,7 +31,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -39,6 +39,8 @@ export function ChatHeader({ session, agent, profile, role, routing, routingMode
   role?: string;
   /** Whether the active runtime runs locally on this device or sends prompts to a remote cloud runtime. */
   routing?: "local" | "cloud";
+  /** Whether local privacy masking is active for the remote runtime. */
+  cloudMasked?: boolean;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
   routingMode?: { effective: RoutingMode; overridden: boolean };
   running: boolean;
@@ -72,7 +74,7 @@ export function ChatHeader({ session, agent, profile, role, routing, routingMode
       <div className="ws-head-top">
         {sessionsButton && <IconButton aria-label={t("chat.sessioni")} icon="list" aria-haspopup="dialog" aria-expanded={sessionsButton.expanded} onClick={sessionsButton.onClick} />}
         <h2 className="ws-title" title={session?.title}>{session?.title ?? t("chat.workspace")}</h2>
-        {running && <Pill tone="run"><Led tone="run" small />{tr("chat.in_esecuzione")}</Pill>}
+        {running && <Pill tone="run"><Led tone="run" small decorative />{tr("chat.in_esecuzione")}</Pill>}
         {!running && session?.last_status && session.last_status !== "succeeded" && (
           <Pill tone={session.last_status === "failed" ? "crit" : "neutral"} title={t("chat.esito_dell_ultimo_run")}>{RUN_STATUS_LABEL[session.last_status] ?? session.last_status}</Pill>
         )}
@@ -82,7 +84,7 @@ export function ChatHeader({ session, agent, profile, role, routing, routingMode
             aria-label={`${t("browser.pulsante")}: ${browserLive.status}`} aria-expanded={browserLive.open} aria-haspopup={browserLive.overlay ? "dialog" : undefined} onClick={browserLive.onToggle}
           >
             <span className="ws-browser-label">{t("browser.pulsante")}</span>
-            {browserLive.attention && <Led tone="warn" small />}
+            {browserLive.attention && <Led tone="warn" small decorative />}
           </Button>
         )}
         {onOpenBrowser && <IconButton aria-label={t("chat.browser_dell_agente")} title={t("chat.apri_il_browser_dell_agente")} icon="globe" onClick={onOpenBrowser} />}
@@ -114,7 +116,7 @@ export function ChatHeader({ session, agent, profile, role, routing, routingMode
             </li>
           )}
           {profile && !(simple && onOpenOptions) && (
-            <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || "nessun modello" })}>
+            <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || t("chat.nessun_modello") })}>
               {simple
                 ? <span className="ws-meta-text">{role ?? profile.name}</span>
                 : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}
@@ -123,12 +125,16 @@ export function ChatHeader({ session, agent, profile, role, routing, routingMode
           )}
           {profile && routing && (
             <Meta
-              icon={routing === "cloud" ? "cloud" : "device"}
+              icon={routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : "device"}
               label={t("chat.destinazione_modello")}
               tone={routing === "cloud" ? "warn" : "ok"}
-              title={t(routing === "cloud" ? "chat.badge_cloud_hint" : "chat.badge_locale_hint")}
+              title={t(
+                routing === "cloud"
+                  ? (cloudMasked ? "chat.badge_cloud_masked_hint" : "chat.badge_cloud_hint")
+                  : "chat.badge_locale_hint",
+              )}
             >
-              {t(routing === "cloud" ? "chat.badge_cloud" : "chat.badge_locale")}
+              {t(routing === "cloud" ? (cloudMasked ? "chat.badge_cloud_masked" : "chat.badge_cloud") : "chat.badge_locale")}
             </Meta>
           )}
           {routingMode && (routingMode.effective !== "local_only" || routingMode.overridden) && (

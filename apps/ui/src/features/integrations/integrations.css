@@ -10,3 +10,4 @@
 .int-warn > span { flex: 1; min-width: 0; }
 
 .int-subtitle { font-size: var(--fs-md); margin: var(--space-2) 0 0; }
+.int-remote .list-item { flex-wrap: wrap; }

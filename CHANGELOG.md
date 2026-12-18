@@ -1,5 +1,19 @@
 # Changelog
 
+## Non rilasciato
+
+## 0.5.0-beta.16 - pre-release
+
+- **Schema del database v12 (non reversibile): fai un backup prima di aggiornare.**
+- Quattro ondate di PR dei loop (accessibilità, prestazioni, sicurezza, i18n del backend, vista Documenti in modalità Semplice); pubblicazione su GHCR e TestFlight «pronto per il test».
+
+- **Modalità Semplice: pannello laterale «Documenti», selettore di raccolte nel composer (`#`) e `PrivacyPanel` nel menu.** In modalità Semplice `/chat` resta l'unica schermata: un pannello laterale `DocumentsDrawer` caricato su richiesta permette di creare raccolte, caricare o rimuovere file (senza il campo cartella da percorso riservato alla modalità Sviluppatore), seguire l'indicizzazione e provare una ricerca, con un pulsante che chiude il pannello e prepara la richiesta all'assistente per scaricare un modello di embedding (nessun collegamento a `/models`). Accanto alla graffetta del composer compare il pulsante per allegare raccolte di documenti (attivabile anche digitando `#`), con chip rimovibili sopra il campo di testo e contesto esplicito delle raccolte nel messaggio inviato a `startRun`. Nella chat vuota, «Cerca nei miei documenti» apre `DocumentsDrawer` quando l'archivio è vuoto e prepara il composer con il selettore aperto quando esistono documenti. Il menu «Altro» include la voce «Documenti» e mostra sempre `PrivacyPanel` (anche dal link «Solo locale» nel piè di pagina del composer). Provato con test unitari, di integrazione, smoke ed E2E sulla demo; **non provato su dispositivo reale né con un motore attivo**.
+
+## 0.5.0-beta.15 - pre-release
+
+- **Privacy cloud: mascheramento e consenso per le immagini.** Ogni runtime con endpoint non locale (anche vLLM o TabbyAPI in rete) maschera segreti e dati personali prima dell'invio. Nuove impostazioni `privacy.cloud_masking_mode` (`mask` predefinito, `strict`, `off`) e `privacy.cloud_image_policy` (`ask` predefinito, `strip`, `allow`, `block`); un workspace può solo irrigidirle. **Cambia**: con `ask`, le immagini verso il cloud restano trattenute finché non dici «Consenti immagine una volta». La chat mostra il badge «Cloud · Mascherato», gli avvisi `aiw.privacy` (solo conteggi) e i controlli in Impostazioni e nel menu Semplice. Provato con test automatici e dati dimostrativi; **non con un servizio cloud vero né su un dispositivo**.
+- **Store: la build macOS ora va su TestFlight insieme a iOS.** Nella beta.14 l'invio al Mac App Store era spento, quindi su TestFlight macOS restava la 5015.
+
 ## 0.5.0-beta.14 - pre-release
 
 - **Attenzione: l'aggiornamento del database non si può annullare. Fai un backup prima di aggiornare.** Questa versione porta il database dei dati allo schema v9 (compattazione persistente, indice di ricerca delle chat, rami). Una versione precedente (anche la 0.5.0-beta.13) rifiuta di aprire un database già aggiornato, e dice di aggiornare l'app o ripristinare un backup più vecchio. Prima di installare copia la cartella dei dati dell'app.

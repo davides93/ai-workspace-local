@@ -1,12 +1,11 @@
 import { useSyncExternalStore } from "react";
+import { ensureLocale, isLocaleLoaded } from "./t";
 
 /** Languages the interface is translated into. */
 export type Locale = "it" | "en";
 /** Value of the setting `ui.language`: `auto` follows the browser / operating system. */
 export type LanguageSetting = "auto" | Locale;
 
-export const LOCALES: Locale[] = ["it", "en"];
-export const LANGUAGE_SETTINGS: LanguageSetting[] = ["auto", "it", "en"];
 export const DEFAULT_LANGUAGE: LanguageSetting = "auto";
 /** Endonyms: each language is always shown in itself, whatever the active one is. */
 export const LANGUAGE_NAME: Record<Locale, string> = { it: "Italiano", en: "English" };
@@ -54,17 +53,34 @@ function applyToDocument(l: Locale): void {
 export const getLocale = (): Locale => current;
 export const getLanguageSetting = (): LanguageSetting => setting;
 
-/** Applies a setting: stores it on the device, updates `<html lang>` and the formatters, wakes subscribers. */
-export function setLanguageSetting(next: LanguageSetting): void {
-  setting = next;
-  try {
-    localStorage.setItem(KEY, next);
-  } catch {
-    /* storage unavailable: the choice lasts until the page is reloaded */
+let switchSeq = 0;
+
+/** Applies a setting: loads the target locale catalog if needed, stores it on the device, updates `<html lang>` and the formatters, wakes subscribers. */
+export function setLanguageSetting(next: LanguageSetting): Promise<void> {
+  const seq = ++switchSeq;
+  const target = resolveLocale(next, browserLanguages());
+
+  const commit = () => {
+    if (seq !== switchSeq) return;
+    setting = next;
+    try {
+      localStorage.setItem(KEY, next);
+    } catch {
+      /* storage unavailable: the choice lasts until the page is reloaded */
+    }
+    current = target;
+    applyToDocument(current);
+    for (const l of listeners) l();
+  };
+
+  if (isLocaleLoaded(target)) {
+    commit();
+    return Promise.resolve();
   }
-  current = resolveLocale(next, browserLanguages());
-  applyToDocument(current);
-  for (const l of listeners) l();
+
+  return ensureLocale(target).then(() => {
+    commit();
+  });
 }
 
 /**
@@ -79,6 +95,7 @@ export function intlTag(l: Locale = current): string {
 
 /** Forces the active language without touching storage (tests and the demo transport). */
 export function forceLocale(l: Locale): void {
+  ++switchSeq;
   setting = l;
   current = l;
   applyToDocument(l);

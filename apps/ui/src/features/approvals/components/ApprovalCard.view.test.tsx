@@ -63,12 +63,14 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Negato")).toBeInTheDocument();
   });
 
-  it("the shortcut hints (A, N) show only when asked, and are not read out as part of the name", () => {
+  it("the shortcut hints (Alt+Shift+A, Alt+Shift+N) show only when asked, and are not read out as part of the name", () => {
     show({ showShortcuts: true });
     const allow = screen.getByRole("button", { name: "Consenti" });
-    expect(allow).toHaveAttribute("aria-keyshortcuts", "A");
-    expect(within(allow).getByText("A")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByRole("button", { name: "Nega" })).toHaveAttribute("aria-keyshortcuts", "N");
+    expect(allow).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+A");
+    expect(within(allow).getByText("Alt+Shift+A")).toHaveAttribute("aria-hidden", "true");
+    const deny = screen.getByRole("button", { name: "Nega" });
+    expect(deny).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+N");
+    expect(within(deny).getByText("Alt+Shift+N")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("a selectable card reports being selected when it is clicked or focused", async () => {
@@ -83,6 +85,22 @@ describe("ApprovalCard", () => {
     show({ afterExternal: true, request: request({ tool: "aiw_model_download" }) });
     expect(screen.getByText("Richiesta arrivata dopo la lettura di contenuti esterni.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Consenti per la sessione" })).toBeNull();
+  });
+
+  it("renders cloud_image_consent with one-click Allow image once and Keep stripped actions", async () => {
+    const { user, onRespond } = show({
+      request: request({
+        tool: "cloud_image_consent",
+        args: { runtime: "remote-openai", runtime_name: "OpenAI", model: "gpt-4o", image_count: 1 },
+        reason: "1 attached image held",
+      }),
+    });
+    expect(screen.getByText("Privacy cloud · Immagine in attesa")).toBeInTheDocument();
+    expect(screen.getByText(/OpenAI \(gpt-4o\)/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Consenti per la sessione" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Consenti immagine una volta" }));
+    await user.click(screen.getByRole("button", { name: "Mantieni rimossa" }));
+    expect(onRespond.mock.calls).toEqual([["allow"], ["deny"]]);
   });
 
   it("renders a dedicated CloudEscalationCard for cloud_escalation with structured fields and no raw tool name", async () => {
@@ -111,5 +129,62 @@ describe("ApprovalCard", () => {
     await user.click(within(card).getByRole("button", { name: "Consenti per questa chat" }));
     await user.click(within(card).getByRole("button", { name: "Resta in locale" }));
     expect(onRespond.mock.calls).toEqual([["allow"], ["allow", true], ["deny"]]);
+  });
+
+  it("exposes Alt+Shift+A and Alt+Shift+N shortcuts on cloud_image_consent when showShortcuts is true", () => {
+    show({
+      showShortcuts: true,
+      request: request({
+        tool: "cloud_image_consent",
+        args: { runtime: "remote-openai", runtime_name: "OpenAI", model: "gpt-4o", image_count: 1 },
+        reason: "1 attached image held",
+      }),
+    });
+    const allow = screen.getByRole("button", { name: "Consenti immagine una volta" });
+    expect(allow).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+A");
+    expect(within(allow).getByText("Alt+Shift+A")).toHaveAttribute("aria-hidden", "true");
+    const deny = screen.getByRole("button", { name: "Mantieni rimossa" });
+    expect(deny).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+N");
+    expect(within(deny).getByText("Alt+Shift+N")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("exposes Alt+Shift+A and Alt+Shift+N shortcuts and a visible aria-describedby chat hint on CloudEscalationCard", () => {
+    const cloudReq = request({
+      tool: "cloud_escalation",
+      args: {
+        runtime: "remote-openai",
+        runtime_name: "OpenAI Remote",
+        model: "gpt-4o",
+        reason: "Nessun modello locale supporta le immagini",
+      },
+      reason: "Invio al cloud",
+    });
+    const { rerender } = show({ showShortcuts: true, allowRemember: true, request: cloudReq });
+    const card = screen.getByTestId("cloud-escalation-card");
+    const sendOnce = within(card).getByRole("button", { name: "Invia una volta" });
+    expect(sendOnce).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+A");
+    expect(within(sendOnce).getByText("Alt+Shift+A")).toHaveAttribute("aria-hidden", "true");
+
+    const keepLocal = within(card).getByRole("button", { name: "Resta in locale" });
+    expect(keepLocal).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+N");
+    expect(within(keepLocal).getByText("Alt+Shift+N")).toHaveAttribute("aria-hidden", "true");
+
+    const allowChat = within(card).getByRole("button", { name: "Consenti per questa chat" });
+    const hintText = "Non chiedere più conferma per l'invio al cloud in questa conversazione";
+    const hint = within(card).getByText(hintText);
+    expect(hint).toBeVisible();
+    expect(allowChat).not.toHaveAttribute("title");
+    expect(allowChat).toHaveAttribute("aria-describedby", hint.id);
+    expect(allowChat).toHaveAccessibleDescription(hintText);
+
+    // When allowRemember is false, neither the button nor the helper note is rendered.
+    rerender(<ApprovalCard request={cloudReq} onRespond={vi.fn()} allowRemember={false} showShortcuts />);
+    expect(within(card).queryByRole("button", { name: "Consenti per questa chat" })).toBeNull();
+    expect(within(card).queryByText(hintText)).toBeNull();
+
+    // When resolved is defined, neither action buttons nor helper note is rendered.
+    rerender(<ApprovalCard request={cloudReq} onRespond={vi.fn()} allowRemember resolved={true} showShortcuts />);
+    expect(within(card).queryByRole("button", { name: "Consenti per questa chat" })).toBeNull();
+    expect(within(card).queryByText(hintText)).toBeNull();
   });
 });

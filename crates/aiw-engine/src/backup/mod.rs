@@ -30,7 +30,7 @@
 
 mod tar;
 
-use crate::secrets::is_secret_name;
+use crate::secrets::{is_secret_name, scrub_url};
 use crate::store::{self, SCHEMA_VERSION};
 use crate::vault::rules;
 use crate::Engine;
@@ -102,7 +102,7 @@ const SCRUB_KINDS: [&str; rules::BY_NAME_KINDS.len()] = rules::BY_NAME_KINDS;
 /// Kinds that hold no secret. Together with the two lists above this must cover every kind the engine writes: a test
 /// reads the sources and fails when a new kind is not classified here.
 #[cfg(test)]
-const PLAIN_KINDS: [&str; 26] = [
+const PLAIN_KINDS: [&str; 25] = [
     "adapter",
     "agent",
     "channel_context",
@@ -128,7 +128,6 @@ const PLAIN_KINDS: [&str; 26] = [
     "session_mode",
     "session_routing_mode",
     "session_topic_suggestion",
-    "workflow",
 ];
 
 /// What the backup says it leaves out (always the first four; the secrets only when they are left out).
@@ -238,19 +237,6 @@ fn restrict(p: &Path, mode: u32) {
 fn restrict(_: &Path, _: u32) {}
 
 // ----------------------------------------------------------------------------- scrubbing
-
-/// An address without the credentials that can ride in it: `https://user:pass@host/` loses `user:pass@`, and the value
-/// of `?api_key=…`, `&token=…` and the like is emptied.
-pub(crate) fn scrub_url(s: &str) -> String {
-    use regex::Regex;
-    use std::sync::LazyLock;
-    static USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\b[a-z][a-z0-9+.\-]*://)[^/\s?#@]*@").expect("static pattern"));
-    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)([?&](?:[a-z0-9_.\-]*(?:key|token|secret|passw(?:or)?d|auth|sig|signature|credential)[a-z0-9_.\-]*)=)[^&#\s]*")
-            .expect("static pattern")
-    });
-    QUERY.replace_all(&USERINFO.replace_all(s, "${1}"), "${1}").into_owned()
-}
 
 /// Empties every string whose key names a secret, anywhere in `v`; the `secrets` map of a channel is emptied whole; the
 /// credentials inside any address are taken out.

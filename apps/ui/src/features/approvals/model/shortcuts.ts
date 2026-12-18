@@ -1,10 +1,14 @@
 import { t } from "../../../shared/i18n";
-// Keyboard shortcuts of the confirmation drawer: A allows, N denies, ↑/↓ move between requests.
+// Keyboard shortcuts of the confirmation drawer: Alt+Shift+A allows, Alt+Shift+N denies, ↑/↓ move between requests.
 
 export type ApprovalCommand = "allow" | "deny" | "prev" | "next";
 
+export const APPROVAL_SHORTCUT_ALLOW = "Alt+Shift+A";
+export const APPROVAL_SHORTCUT_DENY = "Alt+Shift+N";
+
 export interface KeyLike {
   key: string;
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
@@ -12,23 +16,24 @@ export interface KeyLike {
   defaultPrevented?: boolean;
 }
 
-/** The command a key press stands for, or null (typing in a field, a modifier held, one request only for the arrows). */
+/** The command a key press stands for, or null (typing in a field, wrong modifiers, one request only for the arrows). */
 export function approvalShortcut(e: KeyLike, opts: { count: number; typing: boolean }): ApprovalCommand | null {
-  if (opts.typing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return null;
-  switch (e.key) {
-    case "a":
-    case "A":
-      return "allow";
-    case "n":
-    case "N":
-      return "deny";
-    case "ArrowUp":
-      return opts.count > 1 ? "prev" : null;
-    case "ArrowDown":
-      return opts.count > 1 ? "next" : null;
-    default:
-      return null;
+  if (opts.typing || e.defaultPrevented || e.ctrlKey || e.metaKey) return null;
+  if (!e.altKey && !e.shiftKey) {
+    if (e.key === "ArrowUp") return opts.count > 1 ? "prev" : null;
+    if (e.key === "ArrowDown") return opts.count > 1 ? "next" : null;
+    return null;
   }
+  if (e.altKey && e.shiftKey) {
+    if (e.code === "KeyA") return "allow";
+    if (e.code === "KeyN") return "deny";
+    if (!e.code) {
+      const lower = e.key.toLowerCase();
+      if (lower === "a") return "allow";
+      if (lower === "n") return "deny";
+    }
+  }
+  return null;
 }
 
 /** Selection after an arrow key (wraps around). */

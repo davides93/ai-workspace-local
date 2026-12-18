@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { Link, parseHash, setQuery, useQueryParams } from "../../../app/router";
-import { Button, EmptyState, Icon, Panel, QueryState, Skeleton, TabPanel, Tabs, Toggle, DecisionDialog, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
+import { BackLink, Button, EmptyState, Icon, Panel, QueryState, Skeleton, TabPanel, Tabs, Toggle, DecisionDialog, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { slugify, uniqueSlug } from "../../../shared/lib/slug";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
-import type { WorkflowDef } from "../../../shared/api/types";
+import { SECRET_MASK, type WorkflowDef } from "../../../shared/api/types";
 import {
   useAgentChoices, useDeleteWorkflow, useProfileChoices, useRunWorkflow, useSaveWorkflow, useTeamChoices, useToolChoices, useWorkflowRuns, useWorkflows,
 } from "../api";
@@ -44,9 +45,11 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const del = useDeleteWorkflow();
   const run = useRunWorkflow();
   const query = useQueryParams();
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const isNew = workflowId === NEW_WORKFLOW;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
+  const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
   const list = useMemo(() => wfs.data ?? [], [wfs.data]);
   const tab: DetailTab = isNew ? (query.tab === "advanced" ? "advanced" : "editor") : query.tab === "runs" || query.tab === "advanced" ? query.tab : "editor";
 
@@ -83,6 +86,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   );
 
   const secret = saved?.trigger.kind === "webhook" ? saved.trigger.secret ?? "" : "";
+  const shownSecret = revealedSecret && saved && revealedSecret.id === saved.id ? revealedSecret.secret : secret;
   const wfRuns = useMemo(() => (runs.data ?? []).filter((r) => r.workflow_id === workflowId), [runs.data, workflowId]);
   const openRun = wfRuns.find((r) => r.id === query.run);
 
@@ -94,6 +98,9 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
     const id = isNew ? liveId : saved.id;
     try {
       const out = await save.mutateAsync(defFromPlain({ ...plain, id, enabled: isNew ? false : saved.enabled }, secret));
+      if (out.trigger.kind === "webhook" && out.trigger.secret && out.trigger.secret !== SECRET_MASK) {
+        setRevealedSecret({ id: out.id, secret: out.trigger.secret });
+      }
       if (isNew) guard.go(`/workflows/${encodeURIComponent(out.id)}`);
       return true;
     } catch {
@@ -108,7 +115,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   if (!draft || !plain || !saved) {
     return (
       <Panel>
-        <EmptyState icon="flow" title={tr("workflows.workflow_non_trovato")} description={tr("workflows.questo_workflow_non_esiste_piu")} action={<Link to="/workflows" className="btn">{tr("workflows.torna_ai_workflow")}</Link>} />
+        <EmptyState icon="flow" headingLevel={isPhone ? 1 : 3} title={tr("workflows.workflow_non_trovato")} description={tr("workflows.questo_workflow_non_esiste_piu")} action={<Link to="/workflows" className="btn">{tr("workflows.torna_ai_workflow")}</Link>} />
       </Panel>
     );
   }
@@ -118,10 +125,9 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   return (
     <div className="stack stack-lg">
       <Panel
-        title={<>
-          <Link to="/workflows" className="md-back only-phone" aria-label={tr("workflows.back_to_workflows")}><Icon name="back" size={16} /> {tr("workflows.workflow")}</Link>
-          <span className="wf-title">{plain.name.trim() || (isNew ? tr("workflows.nuovo_workflow") : tr("workflows.senza_nome"))}</span>
-        </>}
+        headingLevel={isPhone ? 1 : 2}
+        backAction={<BackLink to="/workflows" label={tr("workflows.workflow")} srSuffix={tr("workflows.back_to_workflows")} />}
+        title={<span className="wf-title">{plain.name.trim() || (isNew ? tr("workflows.nuovo_workflow") : tr("workflows.senza_nome"))}</span>}
         actions={!isNew && <div className="detail-actions">
           <label className="wf-enable check-inline text-sm">
             <Toggle label={saved.enabled ? tr("workflows.disattiva_il_workflow") : tr("workflows.attiva_il_workflow")} checked={saved.enabled} disabled={toggle.isPending} onChange={(enabled) => toggle.mutate({ ...saved, enabled })} />
@@ -139,7 +145,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
         />
         <TabPanel idPrefix="wfd" id={tab}>
           {tab === "editor" && (
-            <EditorTab draft={draft} setDraft={setDraft} issues={shown} catalog={catalog} workflowId={isNew ? "" : saved.id} savedSecret={secret} enabled={saved.enabled} lastRun={wfRuns[0]} json={previewJson({ ...plain, id: liveId })} />
+            <EditorTab headingLevel={isPhone ? 2 : 3} draft={draft} setDraft={setDraft} issues={shown} catalog={catalog} workflowId={isNew ? "" : saved.id} savedSecret={shownSecret} enabled={saved.enabled} lastRun={wfRuns[0]} json={previewJson({ ...plain, id: liveId })} />
           )}
           {tab === "runs" && (
             <RunsPanel runs={wfRuns} selectedId={openRun?.id} onOpen={(id) => setQuery({ run: id }, { replace: false })} onRun={runNow} runDisabled={dirty || run.isPending} />

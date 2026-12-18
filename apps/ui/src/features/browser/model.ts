@@ -48,8 +48,9 @@ export const hidesBrowser = (e: unknown): boolean => isForbidden(e) || isNotFoun
  */
 export const hidesAfterAction = (e: unknown): boolean => isForbidden(e);
 
-/** `false` (stop) once the browser is known to be unavailable (`null`), else the poll interval. */
-export const statePollInterval = (data: BrowserState | null | undefined): number | false => (data === null ? false : STATE_POLL_MS);
+/** `false` (stop) while workspace events are connected or once the browser is known to be unavailable (`null`), else the poll interval. */
+export const statePollInterval = (data: BrowserState | null | undefined, live = false): number | false =>
+  live || data === null ? false : STATE_POLL_MS;
 
 /** The button of the chat header and the panel exist while a browser runs or the agent asks for help. */
 export const showsBrowser = (s: BrowserState | null | undefined): s is BrowserState => !!s && (s.running || s.handover !== null);

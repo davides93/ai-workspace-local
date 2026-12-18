@@ -9,6 +9,8 @@
 .apv-risk-medium::before { background: var(--warn); }
 .apv-risk-high::before { background: var(--crit); }
 .apv.is-open { background: color-mix(in srgb, var(--accent-soft) 26%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.apv-privacy.is-open { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+.apv-privacy .apv-head > svg { color: var(--warn); }
 .apv.is-decided { background: var(--surface-2); }
 /* In a list the highlight tells which request the keys act on; the others stay quiet. */
 .apv.is-selectable.is-open { border-color: var(--line-strong); }
@@ -84,6 +86,8 @@
 .apv-cloud-row dt { color: var(--fg-muted); font-weight: 500; }
 .apv-cloud-row dd { margin: 0; color: var(--fg); font-weight: 500; overflow-wrap: anywhere; }
 .apv-cloud-privacy { margin: 0; font-size: var(--fs-xs); color: var(--fg-muted); }
+.apv-cloud-actions { display: flex; flex-direction: column; gap: var(--space-2); }
+.apv-cloud-hint { margin: 0; font-size: var(--fs-xs); color: var(--fg-muted); }
 .apv-cloud-details > summary { justify-content: flex-start; }
 @media (max-width: 480px) {
   .apv-cloud-row { grid-template-columns: 1fr; gap: 2px; }

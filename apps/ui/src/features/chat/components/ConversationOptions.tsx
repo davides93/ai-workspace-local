@@ -1,11 +1,11 @@
-import { useState, type FormEvent } from "react";
-import { Button, Icon, IconButton, Select, Sheet } from "../../../shared/ui";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Button, Icon, IconButton, Input, Select, Sheet } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
-import { PrivacyPanel } from "../../settings/components/PrivacyPanel";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
+import type { MemoryFitNotice } from "../model/memoryFit";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
@@ -19,12 +19,14 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
  * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
+  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
+  /** Set when the model will not run comfortably on this device (not enough free memory). */
+  memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
   voice?: VoiceController;
@@ -36,11 +38,12 @@ export function ConversationOptions({
   /** Approval mode override for this conversation (absent: the agent's own). */
   chosenMode?: PolicyMode;
   onChooseMode?: (mode: PolicyMode | null) => void;
-  /** Per-conversation hybrid routing override. Looser than the effective mode is disabled. */
+  /** Per-conversation cloud model routing override. Looser than the effective mode is disabled. */
   routing?: {
     override?: RoutingMode;
     workspaceDefault: RoutingMode;
     ceiling: RoutingMode | null;
+    blockedByPrivacy?: boolean;
     onChange: (mode: RoutingMode | null) => void;
   };
   onDeleted?: (id: string) => void;
@@ -54,7 +57,17 @@ export function ConversationOptions({
   const [title, setTitle] = useState(session?.title ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const renameErrorId = useId();
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const restoreRenameFocusRef = useRef(false);
   const routingRestricted = routing?.ceiling !== null && routing?.ceiling !== undefined && routing.ceiling !== "hybrid_auto";
+
+  useEffect(() => {
+    if (!renaming && restoreRenameFocusRef.current) {
+      restoreRenameFocusRef.current = false;
+      actionsRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    }
+  }, [renaming]);
 
   const startRename = () => {
     if (!session) return;
@@ -62,26 +75,47 @@ export function ConversationOptions({
     setRenameError(null);
     setRenaming(true);
   };
+  const cancelRename = () => {
+    if (rename.isPending) return;
+    restoreRenameFocusRef.current = true;
+    setRenameError(null);
+    setRenaming(false);
+  };
+  const onRenameKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancelRename();
+  };
   const submitRename = (e: FormEvent) => {
     e.preventDefault();
     if (!session) return;
     const v = validateTitle(title);
     if (!v.ok) return setRenameError(v.error);
     if (v.title === session.title) {
+      restoreRenameFocusRef.current = true;
       setRenaming(false);
       return;
     }
-    rename.mutate({ id: session.id, title: v.title }, { onSuccess: () => setRenaming(false) });
+    rename.mutate(
+      { id: session.id, title: v.title },
+      {
+        onSuccess: () => {
+          restoreRenameFocusRef.current = true;
+          setRenaming(false);
+        },
+      },
+    );
   };
 
   const footer = session ? (
     renaming ? (
-      <form className="ws-options-rename" onSubmit={submitRename}>
+      <form className="ws-options-rename" data-own-keys="" onSubmit={submitRename} onKeyDown={onRenameKeyDown}>
         <div className="ws-rename-row">
-          <input
-            className="input"
+          <Input
             aria-label={t("chat.nuovo_titolo_della_sessione")}
             aria-invalid={renameError ? true : undefined}
+            aria-describedby={renameError ? renameErrorId : undefined}
             value={title}
             maxLength={MAX_TITLE}
             disabled={rename.isPending}
@@ -92,12 +126,12 @@ export function ConversationOptions({
             }}
           />
           <IconButton type="submit" aria-label={t("chat.salva_il_titolo")} icon="check" size={16} disabled={rename.isPending} />
-          <IconButton aria-label={t("chat.annulla_la_modifica")} icon="close" size={16} onClick={() => setRenaming(false)} />
+          <IconButton aria-label={t("chat.annulla_la_modifica")} icon="close" size={16} onClick={cancelRename} />
         </div>
-        {renameError && <span className="field-error" role="alert">{renameError}</span>}
+        {renameError && <span id={renameErrorId} className="field-error" role="alert">{renameError}</span>}
       </form>
     ) : (
-      <div className="ws-options-actions">
+      <div ref={actionsRef} className="ws-options-actions">
         <Button icon="edit" onClick={startRename}>{t("chat.rinomina")}</Button>
         {onDeleted && <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>{t("chat.elimina_chat")}</Button>}
       </div>
@@ -116,6 +150,12 @@ export function ConversationOptions({
                 <b>{role ?? profile.name}</b>
                 {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
               </div>
+              {memoryFit && (
+                <p className={`text-sm ${memoryFit.fit === "no" ? "field-error" : "muted"}`} role="status" data-testid="conv-memory-fit">
+                  <Icon name="alert" size={14} /> <b>{memoryFit.title}</b>{memoryFit.detail ? ` ${memoryFit.detail}` : ""}{" "}
+                  {t("chat.opz_memoria_consiglio")}
+                </p>
+              )}
               {models && models.length > 1 && onChooseProfile && (
                 <>
                   <label className="eyebrow" htmlFor="ws-opt-model">{t("chat.opz_modello_cambia")}</label>
@@ -148,8 +188,13 @@ export function ConversationOptions({
                   </option>
                 ))}
               </Select>
-              <span className="muted text-sm">{routingModeHint(routing.override ?? routing.workspaceDefault)}</span>
-              {routingRestricted && routing.ceiling && (
+              <span className="muted text-sm">{routingModeHint(routing.blockedByPrivacy ? "local_only" : (routing.override ?? routing.workspaceDefault))}</span>
+              {routing.blockedByPrivacy ? (
+                <div className="ws-note ws-note-warn" role="status" data-testid="conv-routing-privacy-notice">
+                  <Icon name="lock" size={15} />
+                  <span>{t("shell.routing_privacy_blocked_reason")}</span>
+                </div>
+              ) : routingRestricted && routing.ceiling && (
                 <div className="ws-note ws-note-warn" role="status">
                   <Icon name="lock" size={15} />
                   <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(routing.ceiling) })}</span>
@@ -158,25 +203,30 @@ export function ConversationOptions({
             </div>
           )}
           <div className="stack stack-sm">
-            <label className="eyebrow" htmlFor="ws-opt-mode">{t("chat.approvazione")}</label>
             {onChooseMode ? (
-              <Select
-                id="ws-opt-mode"
-                value={chosenMode ?? ""}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  onChooseMode(v === "" ? null : (v as PolicyMode));
-                }}
-              >
-                <option value="">
-                  {agent?.mode ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})` : t("chat.opz_approvazione_default")}
-                </option>
-                {APPROVAL_MODES.map((m) => (
-                  <option key={m} value={m}>{MODE_INFO[m].label}</option>
-                ))}
-              </Select>
+              <>
+                <label className="eyebrow" htmlFor="ws-opt-mode">{t("chat.approvazione")}</label>
+                <Select
+                  id="ws-opt-mode"
+                  value={chosenMode ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    onChooseMode(v === "" ? null : (v as PolicyMode));
+                  }}
+                >
+                  <option value="">
+                    {agent?.mode ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})` : t("chat.opz_approvazione_default")}
+                  </option>
+                  {APPROVAL_MODES.map((m) => (
+                    <option key={m} value={m}>{MODE_INFO[m].label}</option>
+                  ))}
+                </Select>
+              </>
             ) : (
-              <div className="ws-option-row"><Icon name="shield" size={16} /><b>{mode.label}</b></div>
+              <>
+                <span className="eyebrow">{t("chat.approvazione")}</span>
+                <div className="ws-option-row"><Icon name="shield" size={16} /><b>{mode.label}</b></div>
+              </>
             )}
             <span className="muted text-sm">{mode.hint || t("chat.opz_approvazione_hint")}</span>
           </div>
@@ -199,7 +249,6 @@ export function ConversationOptions({
               <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
             </div>
           )}
-          <PrivacyPanel />
         </div>
       </Sheet>
       {deleting && session && onDeleted && (

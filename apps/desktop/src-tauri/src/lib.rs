@@ -20,8 +20,14 @@ struct Shell {
 }
 
 #[tauri::command]
-async fn aiw_request(state: tauri::State<'_, Shell>, method: String, path: String, body: Option<Value>) -> Result<Value, String> {
-    let (status, body) = aiw_server::dispatch(state.router.clone(), &method, &path, body).await;
+async fn aiw_request(
+    state: tauri::State<'_, Shell>,
+    method: String,
+    path: String,
+    body: Option<Value>,
+    locale: Option<String>,
+) -> Result<Value, String> {
+    let (status, body) = aiw_server::dispatch_with_locale(state.router.clone(), &method, &path, body, locale.as_deref()).await;
     Ok(json!({ "status": status, "body": body }))
 }
 
@@ -167,6 +173,26 @@ pub fn run() {
                             let _ = handle.emit("aiw://run-event", &m);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => tracing::warn!("UI lagged {n} events"),
+                        Err(_) => break,
+                    }
+                }
+            });
+
+            // Forward workspace invalidation events to the webview.
+            let handle = app.handle().clone();
+            let mut ws_rx = engine.subscribe_workspace();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match ws_rx.recv().await {
+                        Ok(ev) => {
+                            let _ = handle.emit("aiw://workspace-event", &ev);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                            tracing::warn!("UI lagged {n} workspace events");
+                            let ts =
+                                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                            let _ = handle.emit("aiw://workspace-event", serde_json::json!({ "topic": "*", "ts": ts }));
+                        }
                         Err(_) => break,
                     }
                 }

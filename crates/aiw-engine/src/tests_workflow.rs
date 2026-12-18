@@ -26,7 +26,7 @@ async fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
 
 fn approval_workflow() -> WorkflowDef {
     serde_json::from_value(json!({
-        "id": "durable", "name": "Durable", "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+        "id": "durable", "name": "Durable", "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
         "steps": [
             {"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "."}},
             {"id": "ok", "kind": "approval", "message": "Procedo?"},
@@ -109,7 +109,7 @@ async fn approval_step_takes_its_default_when_time_runs_out() {
     let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
     e.save_workflow(
         serde_json::from_value(json!({
-            "id": "late", "name": "Late", "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": "late", "name": "Late", "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [
                 {"id": "ok", "kind": "approval", "message": "Procedo?", "timeout_s": 1, "default": "allow"},
                 {"id": "after", "kind": "tool", "tool": "list_dir", "args": {"path": "."}}
@@ -205,7 +205,7 @@ async fn agents_running_together_in_a_workflow_get_their_own_sessions() {
     .unwrap();
     e.save_workflow(
         serde_json::from_value(json!({
-            "id": "par", "name": "Par", "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": "par", "name": "Par", "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [
                 {"id": "both", "kind": "parallel", "steps": [
                     {"id": "a", "kind": "agent", "agent": "operator", "prompt": "primo"},
@@ -264,7 +264,7 @@ async fn engine_with_team_members(turns: Vec<Vec<aiw_runtimes::ChatDelta>>) -> (
 async fn a_team_step_runs_the_team_in_its_own_session_and_its_answer_is_the_output() {
     let (e, _d, _w) = engine_with_team_members(vec![ScriptedBackend::text_turn("uno"), ScriptedBackend::text_turn("due")]).await;
     e.save_workflow(serde_json::from_value(json!({
-        "id": "notturno", "name": "Notturno", "enabled": false, "trigger": {"kind": "cron", "expr": "0 3 * * *"}, "inputs": {"tema": "AI"},
+        "id": "notturno", "name": "Notturno", "enabled": true, "trigger": {"kind": "cron", "expr": "0 3 * * *"}, "inputs": {"tema": "AI"},
         "steps": [{"id": "squad", "kind": "team", "team": "squadra", "prompt": "Studia {{inputs.tema}}", "retry": 1}]
     }))
     .unwrap())
@@ -284,7 +284,7 @@ async fn a_team_step_of_a_missing_team_fails_the_run_and_a_used_team_cannot_be_d
     let (e, _d, _w) = engine_with_team_members(vec![]).await;
     let wf = |id: &str, team: &str| {
         serde_json::from_value::<WorkflowDef>(json!({
-            "id": id, "name": id, "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": id, "name": id, "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [{"id": "squad", "kind": "parallel", "steps": [{"id": "in", "kind": "team", "team": team, "prompt": "x"}]}]
         }))
         .unwrap()
@@ -304,7 +304,7 @@ async fn a_team_step_of_a_missing_team_fails_the_run_and_a_used_team_cannot_be_d
 }
 
 fn simple_workflow(id: &str, steps: serde_json::Value) -> WorkflowDef {
-    serde_json::from_value(json!({"id": id, "name": id, "enabled": false, "trigger": {"kind": "manual"}, "inputs": {}, "steps": steps}))
+    serde_json::from_value(json!({"id": id, "name": id, "enabled": true, "trigger": {"kind": "manual"}, "inputs": {}, "steps": steps}))
         .unwrap()
 }
 
@@ -314,7 +314,6 @@ async fn a_subworkflow_is_a_normal_run_that_points_at_its_parent() {
     let ws = tempfile::tempdir().unwrap();
     std::fs::write(ws.path().join("a.txt"), "x").unwrap();
     let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
-    // The child is disabled: that only concerns its triggers.
     e.save_workflow(simple_workflow(
         "figlio",
         json!([{"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "{{inputs.dir}}"}}]),
@@ -431,8 +430,7 @@ async fn webhook_triggers_honor_quiet_hours_battery_budget_and_the_kill_switch()
     let data = tempfile::tempdir().unwrap();
     let ws = tempfile::tempdir().unwrap();
     let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
-    e.save_workflow(webhook_workflow("hook_gate")).unwrap();
-    let wf = e.workflows().unwrap().into_iter().find(|w| w.id == "hook_gate").unwrap();
+    let wf = e.save_workflow(webhook_workflow("hook_gate")).unwrap();
     let aiw_core::api::WorkflowTrigger::Webhook { secret } = wf.trigger else { panic!("trigger") };
 
     let now = aiw_core::datetime::Local::now();
@@ -590,4 +588,82 @@ async fn paused_workflow_run_can_be_cancelled_explicitly() {
     assert!(cancelled.finished_at.is_some());
     assert!(e2.0.store.workflow_states().unwrap().is_empty());
     assert!(e2.audit().iter().any(|a| a.action == "workflow.cancel" && a.run_id.as_deref() == Some(first.id.as_str())));
+}
+
+#[tokio::test]
+async fn webhook_secrets_are_masked_on_list_preserved_on_resave_and_known_to_diagnostics() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
+
+    // 1. Creation with an explicit secret returns it once in plaintext.
+    let canary = "inert-webhook-canary-123456";
+    let mut def = webhook_workflow("wf-canary");
+    def.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() };
+    let created = e.save_workflow(def).unwrap();
+    assert_eq!(created.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() });
+
+    // 2. Listing workflows masks the secret with SECRET_MASK.
+    let listed = e.workflows().unwrap().into_iter().find(|w| w.id == "wf-canary").unwrap();
+    assert_eq!(listed.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() });
+
+    // 3. Engine::known_secrets includes the stored webhook secret for diagnostics/trace redaction.
+    assert!(e.known_secrets().iter().any(|s| s == canary), "known_secrets should contain the webhook secret");
+
+    // 4. Re-saving with SECRET_MASK preserves the stored secret and returns SECRET_MASK (does not re-expose).
+    let mut edited = listed.clone();
+    edited.name = "Webhook Canary Renamed".into();
+    let resaved = e.save_workflow(edited).unwrap();
+    assert_eq!(resaved.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() });
+    let stored: WorkflowDef = e.0.store.get_doc("workflow", "wf-canary").unwrap().unwrap();
+    assert_eq!(stored.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() });
+
+    // 5. Re-saving an existing webhook workflow with an empty secret also preserves the stored secret.
+    let mut empty_edit = listed.clone();
+    empty_edit.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: String::new() };
+    let resaved_empty = e.save_workflow(empty_edit).unwrap();
+    assert_eq!(resaved_empty.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() });
+    let stored_after_empty: WorkflowDef = e.0.store.get_doc("workflow", "wf-canary").unwrap().unwrap();
+    assert_eq!(stored_after_empty.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: canary.into() });
+
+    // 6. Explicit rotation with a new secret stores and returns the new secret once.
+    let rotated_secret = "rotated-webhook-secret-987654";
+    let mut rotated_def = listed;
+    rotated_def.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: rotated_secret.into() };
+    let rotated = e.save_workflow(rotated_def).unwrap();
+    assert_eq!(rotated.trigger, aiw_core::api::WorkflowTrigger::Webhook { secret: rotated_secret.into() });
+    assert!(e.known_secrets().iter().any(|s| s == rotated_secret));
+    assert!(!e.known_secrets().iter().any(|s| s == canary));
+
+    // 7. Creating a brand-new webhook workflow with empty or SECRET_MASK generates a fresh random secret.
+    let mut fresh = webhook_workflow("wf-fresh");
+    fresh.trigger = aiw_core::api::WorkflowTrigger::Webhook { secret: aiw_core::api::SECRET_MASK.into() };
+    let created_fresh = e.save_workflow(fresh).unwrap();
+    let aiw_core::api::WorkflowTrigger::Webhook { secret: gen_secret } = created_fresh.trigger else { panic!("trigger") };
+    assert!(gen_secret.len() >= 32 && gen_secret != aiw_core::api::SECRET_MASK, "unexpected generated secret: {gen_secret}");
+}
+
+#[tokio::test]
+async fn execute_tool_refuses_explicit_grant_tools_without_approval_or_allow_audit() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(options(data.path(), ws.path())).await.unwrap();
+    // Even in auto mode, explicit_grant() tools must be refused before policy evaluation.
+    e.set_config("global", "policy.mode", json!("auto")).unwrap();
+
+    for (tool, args) in [
+        ("delete_file", json!({"path": "nonexistent.txt"})),
+        ("channel_send", json!({"channel": "inert", "text": "hello"})),
+        ("browser_eval", json!({"expression": "1+1"})),
+        ("web_fetch_auth", json!({"url": "https://example.com", "credential": "x"})),
+        ("training_harness", json!({"action": "status"})),
+    ] {
+        let err = e.execute_tool("wfr_explicit", "workflow", "Workflow Test", tool, args).await.unwrap_err();
+        assert!(matches!(err, aiw_core::Error::Denied(_)), "{tool}: expected Denied, got {err:?}");
+        assert!(
+            !e.audit().iter().any(|a| a.tool.as_deref() == Some(tool) && a.decision.as_deref() == Some("allow")),
+            "{tool}: must not write an allow audit entry"
+        );
+    }
+    assert!(e.approvals().is_empty(), "refused explicit_grant tools must not create approval requests");
 }

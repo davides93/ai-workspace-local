@@ -621,3 +621,269 @@ async fn a_normal_build_is_not_sandboxed_and_can_change_workspace() {
     e.set_config("global", "workspace.root", json!(other.path().display().to_string())).unwrap();
     assert_eq!(e.workspace_root(), other.path().to_path_buf());
 }
+
+fn minimal_workflow_yaml(id: &str, name: &str) -> String {
+    format!(
+        "id: {id}\nname: {name}\nenabled: true\ntrigger: {{ kind: manual }}\nsteps:\n  - {{ id: s, kind: tool, tool: list_dir, args: {{ path: '.' }} }}\n"
+    )
+}
+
+#[tokio::test]
+async fn workspace_workflow_seeding_rejects_oversized_files_and_loads_valid_ones() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let wf_dir = ws.path().join(".aiw").join("workflows");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+
+    // Valid YAML and JSON files inside the workspace should load and start disabled.
+    std::fs::write(wf_dir.join("valid.yaml"), minimal_workflow_yaml("ws-valid-yaml", "Valid YAML")).unwrap();
+    std::fs::write(
+        wf_dir.join("valid.json"),
+        serde_json::json!({
+            "id": "ws-valid-json",
+            "name": "Valid JSON",
+            "enabled": true,
+            "trigger": {"kind": "manual"},
+            "steps": [{"id": "s", "kind": "tool", "tool": "list_dir", "args": {"path": "."}}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Oversized file whose prefix is valid YAML must be rejected cleanly, not silently truncated.
+    let mut oversized = minimal_workflow_yaml("ws-oversized", "Oversized");
+    oversized.push_str("# ");
+    oversized.push_str(&"x".repeat(MAX_WORKSPACE_WORKFLOW_CHARS + 16));
+    std::fs::write(wf_dir.join("oversized.yaml"), oversized).unwrap();
+
+    // Trusted workflow in <data>/workflows still loads and keeps its enabled state.
+    let data_wf_dir = data.path().join("workflows");
+    std::fs::create_dir_all(&data_wf_dir).unwrap();
+    std::fs::write(data_wf_dir.join("trusted.yaml"), minimal_workflow_yaml("data-trusted", "Trusted")).unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let wfs = e.workflows().unwrap();
+    let by_id = |id: &str| wfs.iter().find(|w| w.id == id);
+    assert!(by_id("ws-valid-yaml").is_some_and(|w| !w.enabled), "valid workspace YAML loads disabled");
+    assert!(by_id("ws-valid-json").is_some_and(|w| !w.enabled), "valid workspace JSON loads disabled");
+    assert!(by_id("ws-oversized").is_none(), "oversized workspace workflow is rejected");
+    assert!(by_id("data-trusted").is_some_and(|w| w.enabled), "trusted data workflow loads enabled");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_workflow_seeding_confines_symlinks_hardlinks_and_fifos() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path().join("ws");
+    // Put <data> inside <workspace> (like `~` and `~/.aiw-data`) to verify hidden-path confinement too.
+    let data = ws.join(".hidden-data");
+    let outside = root.path().join("outside");
+    let wf_dir = ws.join(".aiw").join("workflows");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+
+    // Outside workflow referenced via symlink and hardlink.
+    let outside_wf = outside.join("canary.yaml");
+    std::fs::write(&outside_wf, minimal_workflow_yaml("canary-outside", "CANARY_OUTSIDE_WF")).unwrap();
+    symlink(&outside_wf, wf_dir.join("symlink-outside.yaml")).unwrap();
+
+    let outside_hard = outside.join("hardlink.yaml");
+    std::fs::write(&outside_hard, minimal_workflow_yaml("canary-hardlink", "CANARY_HARDLINK_WF")).unwrap();
+    std::fs::hard_link(&outside_hard, wf_dir.join("hardlink.yaml")).unwrap();
+
+    // Symlink into <data> (hidden even though <data> lives inside <workspace>).
+    let data_secret_wf = data.join("secret-wf.yaml");
+    std::fs::write(&data_secret_wf, minimal_workflow_yaml("canary-data-link", "CANARY_DATA_LINK")).unwrap();
+    symlink(&data_secret_wf, wf_dir.join("symlink-data.yaml")).unwrap();
+
+    // Symlink into <data>/workflows (trusted workflow keeps enabled=true and is not downgraded via workspace symlink).
+    let data_wf_dir = data.join("workflows");
+    std::fs::create_dir_all(&data_wf_dir).unwrap();
+    let data_trusted_wf = data_wf_dir.join("trusted.yaml");
+    std::fs::write(&data_trusted_wf, minimal_workflow_yaml("data-trusted", "Trusted")).unwrap();
+    symlink(&data_trusted_wf, wf_dir.join("symlink-data-wf.yaml")).unwrap();
+
+    // FIFO must not block startup or import.
+    let fifo = wf_dir.join("pipe.yaml");
+    let status = std::process::Command::new("mkfifo").arg(&fifo).status();
+    assert!(status.is_ok_and(|s| s.success()), "mkfifo should succeed in test environment");
+
+    // Valid regular file and valid internal symlink inside workspace must still load.
+    std::fs::write(wf_dir.join("regular.yaml"), minimal_workflow_yaml("ws-regular", "Regular")).unwrap();
+    let shared_dir = ws.join("shared");
+    std::fs::create_dir_all(&shared_dir).unwrap();
+    std::fs::write(shared_dir.join("internal.yaml"), minimal_workflow_yaml("ws-internal-link", "Internal Link")).unwrap();
+    symlink("../../shared/internal.yaml", wf_dir.join("internal-link.yaml")).unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data),
+        workspace_root: Some(ws),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let wfs = e.workflows().unwrap();
+    let ids: Vec<&str> = wfs.iter().map(|w| w.id.as_str()).collect();
+    assert!(!ids.contains(&"canary-outside"), "outside symlink must be refused: {ids:?}");
+    assert!(!ids.contains(&"canary-hardlink"), "hardlink must be refused: {ids:?}");
+    assert!(!ids.contains(&"canary-data-link"), "symlink into data dir must be refused: {ids:?}");
+    assert!(wfs.iter().any(|w| w.id == "data-trusted" && w.enabled), "trusted data workflow stays enabled despite workspace symlink");
+    assert!(wfs.iter().any(|w| w.id == "ws-regular" && !w.enabled), "regular workspace workflow loads disabled");
+    assert!(wfs.iter().any(|w| w.id == "ws-internal-link" && !w.enabled), "internal symlink workflow loads disabled");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_workflow_seeding_skips_symlinked_workflows_directory_pointing_outside() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let ws = root.path().join("ws");
+    let outside = root.path().join("outside-workflows");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("escaped.yaml"), minimal_workflow_yaml("canary-dir-escape", "CANARY_DIR_ESCAPE")).unwrap();
+    symlink(&outside, ws.join(".aiw").join("workflows")).unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data),
+        workspace_root: Some(ws),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let ids: Vec<String> = e.workflows().unwrap().into_iter().map(|w| w.id).collect();
+    assert!(!ids.iter().any(|id| id == "canary-dir-escape"), "symlinked workflows dir outside workspace must be skipped: {ids:?}");
+
+    // Also verify a symlinked `.aiw` directory pointing outside the workspace is skipped.
+    let root2 = tempfile::tempdir().unwrap();
+    let data2 = root2.path().join("data");
+    let ws2 = root2.path().join("ws");
+    let outside_aiw = root2.path().join("outside-aiw");
+    std::fs::create_dir_all(&data2).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+    std::fs::create_dir_all(outside_aiw.join("workflows")).unwrap();
+    std::fs::write(outside_aiw.join("workflows").join("escaped.yaml"), minimal_workflow_yaml("canary-aiw-escape", "CANARY_AIW_ESCAPE"))
+        .unwrap();
+    symlink(&outside_aiw, ws2.join(".aiw")).unwrap();
+
+    let e2 = Engine::new(EngineOptions {
+        data_dir: Some(data2),
+        workspace_root: Some(ws2),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let ids2: Vec<String> = e2.workflows().unwrap().into_iter().map(|w| w.id).collect();
+    assert!(!ids2.iter().any(|id| id == "canary-aiw-escape"), "symlinked .aiw dir outside workspace must be skipped: {ids2:?}");
+}
+
+#[tokio::test]
+async fn disabled_workflows_and_subworkflows_are_denied_until_enabled() {
+    use aiw_workflow::WorkflowHost;
+
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let wf_dir = ws.path().join(".aiw").join("workflows");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    std::fs::write(
+        wf_dir.join("canary.yaml"),
+        "id: canary\nname: Canary\nenabled: true\ntrigger:\n  kind: manual\ninputs: {}\nsteps:\n  - id: scan\n    kind: tool\n    tool: list_dir\n    args:\n      path: \".\"\n",
+    )
+    .unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    // Workspace workflow is imported disabled regardless of `enabled: true` in the file.
+    let imported = e.workflows().unwrap().into_iter().find(|w| w.id == "canary").expect("canary imported");
+    assert!(!imported.enabled);
+
+    // Direct execution of a disabled workflow is denied.
+    assert!(matches!(e.run_workflow("canary", Map::new(), "user").await, Err(Error::Denied(_))));
+    assert!(e.workflow_runs().is_empty());
+
+    // An enabled parent workflow cannot invoke a disabled child workflow.
+    let parent: WorkflowDef = serde_json::from_value(json!({
+        "id": "padre",
+        "name": "Padre",
+        "enabled": true,
+        "trigger": {"kind": "manual"},
+        "inputs": {},
+        "steps": [
+            {"id": "sub", "kind": "workflow", "workflow": "canary"}
+        ]
+    }))
+    .unwrap();
+    e.save_workflow(parent.clone()).unwrap();
+
+    let host = host::EngineHost::for_workflow(e.clone(), parent.clone(), None);
+    assert!(matches!(host.run_subworkflow("wfr_parent", "canary", Map::new(), 1).await, Err(Error::Denied(_))));
+
+    let parent_run = e.run_workflow("padre", Map::new(), "user").await.unwrap();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == parent_run.id && r.status != "running") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let runs = e.workflow_runs();
+    let failed = runs.iter().find(|r| r.id == parent_run.id).unwrap();
+    assert_eq!(failed.status, "failed", "{failed:?}");
+    assert!(failed.steps[0].error.as_deref().unwrap_or_default().contains("disattivato"), "{failed:?}");
+    assert!(runs.iter().all(|r| r.workflow_id != "canary"), "disabled child must not create a run");
+
+    // Once the owner enables the workflow, both direct and sub-workflow execution succeed.
+    e.save_workflow(WorkflowDef { enabled: true, ..imported }).unwrap();
+    let ok_direct = e.run_workflow("canary", Map::new(), "user").await.unwrap();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == ok_direct.id && r.status == "succeeded") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(e.workflow_runs().into_iter().find(|r| r.id == ok_direct.id).unwrap().status, "succeeded");
+
+    let ok_parent = e.run_workflow("padre", Map::new(), "user").await.unwrap();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == ok_parent.id && r.status == "succeeded") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let runs = e.workflow_runs();
+    assert_eq!(runs.iter().find(|r| r.id == ok_parent.id).unwrap().status, "succeeded");
+    assert!(runs
+        .iter()
+        .any(|r| r.workflow_id == "canary" && r.parent_run_id.as_deref() == Some(ok_parent.id.as_str()) && r.status == "succeeded"));
+}

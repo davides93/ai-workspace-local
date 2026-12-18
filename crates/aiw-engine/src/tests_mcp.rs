@@ -402,3 +402,113 @@ async fn a_repository_cannot_define_mcp_servers() {
     assert!(e.mcp_client("evil").is_none());
     assert!(e.tools().iter().all(|t| !t.name.contains("evil")));
 }
+
+#[tokio::test]
+async fn mcp_prompts_fans_out_concurrently_and_sorts_by_server_and_name() {
+    use axum::{
+        extract::Path,
+        http::StatusCode,
+        response::{IntoResponse, Response},
+        routing::post,
+        Json, Router,
+    };
+
+    let delay = Duration::from_millis(250);
+    let app = Router::new().route(
+        "/mcp/{kind}",
+        post(move |Path(kind): Path<String>, Json(msg): Json<Value>| async move {
+            let method = msg["method"].as_str().unwrap_or("");
+            if msg.get("id").is_none() {
+                return StatusCode::ACCEPTED.into_response();
+            }
+            let id = msg["id"].clone();
+            let ok = |r: Value| Json(json!({"jsonrpc": "2.0", "id": id, "result": r})).into_response();
+            match method {
+                "initialize" => {
+                    let version = msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18");
+                    let caps = if kind == "no-prompts" { json!({}) } else { json!({"prompts": {}}) };
+                    let r = json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "protocolVersion": version,
+                            "capabilities": caps,
+                            "serverInfo": {"name": kind, "version": "1"}
+                        }
+                    });
+                    ([("mcp-session-id", "s1")], Json(r)).into_response()
+                }
+                "tools/list" => ok(json!({"tools": []})),
+                "prompts/list" => {
+                    tokio::time::sleep(delay).await;
+                    if kind == "fail" {
+                        return Json(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "boom"}}))
+                            .into_response();
+                    }
+                    ok(json!({
+                        "prompts": [
+                            {"name": "z_prompt", "description": format!("z from {kind}"), "arguments": []},
+                            {"name": "a_prompt", "description": format!("a from {kind}"), "arguments": [{"name": "arg", "description": "d", "required": true}]}
+                        ]
+                    }))
+                }
+                _ => ok(json!({})),
+            }
+        })
+        .get(|| async { StatusCode::METHOD_NOT_ALLOWED.into_response() as Response }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let servers = [
+        ("s4", "delta", "delta"),
+        ("s2", "beta", "beta"),
+        ("s1", "alpha", "alpha"),
+        ("s3", "gamma", "gamma"),
+        ("s5", "silent", "no-prompts"),
+        ("s6", "broken", "fail"),
+    ];
+    for (id, name, kind) in servers {
+        let cfg = McpServerConfig {
+            id: id.into(),
+            name: name.into(),
+            transport: "http".into(),
+            command: None,
+            args: None,
+            url: Some(format!("http://{addr}/mcp/{kind}")),
+            env: None,
+            headers: None,
+            enabled: true,
+            sampling: false,
+            oauth_client_id: None,
+            sandbox: "off".into(),
+            sandbox_network: true,
+        };
+        let info = e.save_mcp_server(cfg).await.unwrap();
+        assert_eq!(info.status, "connected", "server {name} failed to connect: {info:?}");
+    }
+
+    let t0 = std::time::Instant::now();
+    let prompts = e.mcp_prompts().await;
+    let elapsed = t0.elapsed();
+
+    let pairs: Vec<(String, String)> = prompts.iter().map(|p| (p.server.clone(), p.name.clone())).collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("alpha".into(), "a_prompt".into()),
+            ("alpha".into(), "z_prompt".into()),
+            ("beta".into(), "a_prompt".into()),
+            ("beta".into(), "z_prompt".into()),
+            ("delta".into(), "a_prompt".into()),
+            ("delta".into(), "z_prompt".into()),
+            ("gamma".into(), "a_prompt".into()),
+            ("gamma".into(), "z_prompt".into()),
+        ]
+    );
+    // 5 prompt-capable servers (4 healthy + 1 erroring) each sleep 250ms: serial >= 1250ms, concurrent ~250ms.
+    assert!(elapsed < Duration::from_millis(750), "expected concurrent mcp_prompts (~250ms), got {elapsed:?}");
+}

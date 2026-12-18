@@ -9,11 +9,14 @@
 use crate::types::{ChatBackend, ChatDelta, ChatRequest, ContentPart, DeltaStream, Msg, MsgContent};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use futures::StreamExt;
 use regex::Regex;
+use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::net::IpAddr;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
@@ -25,6 +28,64 @@ pub const IMAGE_STRIPPED_NOTICE: &str = "[Image stripped by cloud privacy policy
 
 /// Callback that dynamically supplies exact known secret values (e.g. `Engine::known_secrets`).
 pub type SecretsProvider = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// Workspace/global privacy defaults applied to non-loopback runtimes unless overridden per runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivacyDefaults {
+    pub mode: PrivacyMode,
+    pub image_policy: ImagePolicy,
+}
+
+impl Default for PrivacyDefaults {
+    fn default() -> Self {
+        Self { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Ask }
+    }
+}
+
+/// Callback supplying layered workspace privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
+pub type PrivacyDefaultsProvider = Arc<dyn Fn() -> PrivacyDefaults + Send + Sync>;
+
+/// Structured count-only telemetry event emitted per cloud request (`aiw.privacy`).
+/// Never carries raw secret strings, PII values, or image bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrivacyEvent {
+    pub mode: &'static str,
+    pub image_policy: &'static str,
+    pub redacted_secrets: usize,
+    pub masked_pii: usize,
+    pub stripped_images: usize,
+    pub sent_images: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Optional callback sink notified after masking each outbound request.
+pub type PrivacyEventSink = Arc<dyn Fn(PrivacyEvent) + Send + Sync>;
+
+/// Context passed to an [`ImageConsentHandler`] when `ImagePolicy::Ask` holds images before cloud send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageConsentRequest {
+    pub runtime_id: String,
+    pub model: String,
+    pub image_count: usize,
+    /// Unique deterministic fingerprints of the `ContentPart::ImageUrl` payloads in this request,
+    /// in order of first appearance.
+    pub image_fingerprints: Vec<String>,
+}
+
+/// Async confirmation callback for `ImagePolicy::Ask`.
+/// Returns a map from image fingerprint to `true` (allow sending) or `false` (strip and continue with text only).
+/// Any fingerprint omitted from the returned map is treated as stripped (`false`).
+pub type ImageConsentHandler = Arc<dyn Fn(ImageConsentRequest) -> BoxFuture<'static, Result<HashMap<String, bool>>> + Send + Sync>;
+
+/// Optional per-run privacy callbacks attached when constructing a backend.
+#[derive(Clone, Default)]
+pub struct PrivacyHooks {
+    pub event_sink: Option<PrivacyEventSink>,
+    pub image_consent: Option<ImageConsentHandler>,
+}
 
 /// Privacy enforcement mode for a remote runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,15 +100,57 @@ pub enum PrivacyMode {
     Off,
 }
 
+impl PrivacyMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "mask" => Some(Self::Mask),
+            "strict" => Some(Self::Strict),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mask => "mask",
+            Self::Strict => "strict",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// Policy for `ContentPart::ImageUrl` payloads sent to a remote backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImagePolicy {
+    /// Hold images and ask the user for one-time consent (`Allow image once` vs `Keep stripped`).
+    Ask,
     /// Replace each `ImageUrl` part with a text notice.
     Strip,
     /// Reject the chat request with `Error::Denied`.
     Block,
     /// Pass `ImageUrl` parts through unchanged.
     Allow,
+}
+
+impl ImagePolicy {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "ask" => Some(Self::Ask),
+            "strip" => Some(Self::Strip),
+            "block" => Some(Self::Block),
+            "allow" => Some(Self::Allow),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Strip => "strip",
+            Self::Block => "block",
+            Self::Allow => "allow",
+        }
+    }
 }
 
 /// Policy for `ChatBackend::embed` calls sent to a remote backend.
@@ -105,8 +208,10 @@ impl PrivacyConfig {
             return Self::off();
         }
         let image_policy = match settings.get("image_policy").and_then(Value::as_str) {
+            Some("ask") => ImagePolicy::Ask,
             Some("block") => ImagePolicy::Block,
             Some("allow") => ImagePolicy::Allow,
+            Some("strip") => ImagePolicy::Strip,
             _ if mode == PrivacyMode::Strict => ImagePolicy::Block,
             _ => ImagePolicy::Strip,
         };
@@ -118,6 +223,38 @@ impl PrivacyConfig {
         };
         Self { mode, image_policy, embed_policy }
     }
+
+    /// Resolves privacy settings for a non-loopback runtime using layered precedence:
+    /// per-runtime `overrides` > workspace/global `defaults` > built-in manifest fallbacks.
+    /// Trusted `aiw-peer` runtimes keep `PrivacyMode::Off` unless explicitly overridden.
+    pub fn resolve(
+        manifest_id: &str,
+        overrides: Option<&Map<String, Value>>,
+        settings: &Map<String, Value>,
+        defaults: PrivacyDefaults,
+    ) -> Self {
+        let mode = overrides
+            .and_then(|o| o.get("privacy_mode"))
+            .and_then(Value::as_str)
+            .and_then(PrivacyMode::parse)
+            .unwrap_or_else(|| if manifest_id == "aiw-peer" { PrivacyMode::Off } else { defaults.mode });
+        if mode == PrivacyMode::Off {
+            return Self::off();
+        }
+        let image_policy = overrides
+            .and_then(|o| o.get("image_policy"))
+            .and_then(Value::as_str)
+            .and_then(ImagePolicy::parse)
+            .unwrap_or_else(|| if mode == PrivacyMode::Strict { ImagePolicy::Block } else { defaults.image_policy });
+        let embed_policy =
+            match overrides.and_then(|o| o.get("embed_policy")).or_else(|| settings.get("embed_policy")).and_then(Value::as_str) {
+                Some("block") => EmbedPolicy::Block,
+                Some("allow") => EmbedPolicy::Allow,
+                _ if mode == PrivacyMode::Strict => EmbedPolicy::Block,
+                _ => EmbedPolicy::Mask,
+            };
+        Self { mode, image_policy, embed_policy }
+    }
 }
 
 /// Returns `true` when `endpoint` targets a loopback host (`localhost`, `*.localhost`,
@@ -126,14 +263,7 @@ pub fn is_loopback_endpoint(endpoint: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(endpoint.trim()) else {
         return false;
     };
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if bare.eq_ignore_ascii_case("localhost") || bare.to_ascii_lowercase().ends_with(".localhost") {
-        return true;
-    }
-    bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    url.host_str().is_some_and(|host| aiw_core::net::is_loopback_host(host, true))
 }
 
 // ---------------------------------------------------------------------------
@@ -177,10 +307,6 @@ struct Span {
 }
 
 struct CompiledPatterns {
-    pem_key: Regex,
-    credentials: Vec<Regex>,
-    bearer: Regex,
-    url_creds: Regex,
     email: Regex,
     card: Regex,
     iban: Regex,
@@ -197,21 +323,6 @@ struct CompiledPatterns {
 fn patterns() -> &'static CompiledPatterns {
     static PATTERNS: OnceLock<CompiledPatterns> = OnceLock::new();
     PATTERNS.get_or_init(|| CompiledPatterns {
-        pem_key: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)").expect("pem regex"),
-        credentials: [
-            r"sk-[A-Za-z0-9_\-]{16,}",
-            r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
-            r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
-            r"\bAKIA[0-9A-Z]{16}\b",
-            r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b",
-            r"\bAIza[0-9A-Za-z\-_]{35}\b",
-            r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b",
-        ]
-        .into_iter()
-        .map(|re| Regex::new(re).expect("credential regex"))
-        .collect(),
-        bearer: Regex::new(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=\-]{8,})").expect("bearer regex"),
-        url_creds: Regex::new(r"(?i)\b[a-z][a-z0-9+.\-]*://([^/\s:@]+:[^/\s@]+)@").expect("url creds regex"),
         email: Regex::new(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b").expect("email regex"),
         card: Regex::new(r"\b\d(?:[ \-]?\d){12,18}\b").expect("card regex"),
         iban: Regex::new(r"\b[A-Z]{2}\d{2}(?:[ \-]?[A-Z0-9]{4}){2,7}(?:[ \-]?[A-Z0-9]{1,4})?\b").expect("iban regex"),
@@ -367,6 +478,19 @@ pub struct PrivacyMasker {
     home_dir: Option<String>,
     strict: bool,
     vault: PrivacyVault,
+    secret_hashes: HashSet<u64>,
+    pii_hashes: HashSet<u64>,
+}
+
+fn hash_span(val: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    val.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Computes a deterministic fingerprint (64-bit hash + byte length) for an image URL or data URI.
+pub fn image_fingerprint(url: &str) -> String {
+    format!("{:016x}:{}", hash_span(url), url.len())
 }
 
 impl PrivacyMasker {
@@ -379,7 +503,22 @@ impl PrivacyMasker {
         let mut known: Vec<String> = known_secrets.into_iter().filter(|v| v.chars().count() >= 6).collect();
         known.sort_by_key(|v| std::cmp::Reverse(v.len()));
         known.dedup();
-        Self { known_secrets: known, home_dir: home_dir.filter(|h| h.len() > 3), strict, vault: PrivacyVault::default() }
+        Self {
+            known_secrets: known,
+            home_dir: home_dir.filter(|h| h.len() > 3),
+            strict,
+            vault: PrivacyVault::default(),
+            secret_hashes: HashSet::new(),
+            pii_hashes: HashSet::new(),
+        }
+    }
+
+    pub fn redacted_secrets(&self) -> usize {
+        self.secret_hashes.len()
+    }
+
+    pub fn masked_pii(&self) -> usize {
+        self.pii_hashes.len()
     }
 
     pub fn into_vault(self) -> PrivacyVault {
@@ -403,6 +542,11 @@ impl PrivacyMasker {
             }
             out.push_str(&text[cursor..span.start]);
             let original = &text[span.start..span.end];
+            if matches!(span.kind, SpanKind::KnownSecret | SpanKind::Credential) {
+                self.secret_hashes.insert(hash_span(original));
+            } else {
+                self.pii_hashes.insert(hash_span(original));
+            }
             if span.kind == SpanKind::KnownSecret || (self.strict && span.kind == SpanKind::Credential) {
                 out.push_str(REDACTED_SECRET);
             } else {
@@ -454,22 +598,28 @@ impl PrivacyMasker {
             }
         }
 
-        // 1. Credentials (extending `Redactor`).
-        for m in p.pem_key.find_iter(text) {
+        // 1. Credentials (shared canonical catalog in `aiw_core::redaction`).
+        let creds = aiw_core::redaction::patterns();
+        for m in creds.pem_key.find_iter(text) {
             candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
         }
-        for re in &p.credentials {
+        for re in &creds.credentials {
             for m in re.find_iter(text) {
                 candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
             }
         }
-        for cap in p.bearer.captures_iter(text) {
-            if let Some(m) = cap.get(1) {
+        for cap in creds.auth_header.captures_iter(text) {
+            if let Some(m) = cap.get(2) {
                 candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
             }
         }
-        for cap in p.url_creds.captures_iter(text) {
-            if let Some(m) = cap.get(1) {
+        for cap in creds.url_userinfo.captures_iter(text) {
+            if let Some(m) = cap.get(2) {
+                candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
+            }
+        }
+        for cap in creds.url_query.captures_iter(text) {
+            if let Some(m) = cap.get(2) {
                 candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
             }
         }
@@ -684,11 +834,13 @@ pub struct PrivacyMaskingBackend {
     inner: Arc<dyn ChatBackend>,
     config: PrivacyConfig,
     secrets_provider: Option<SecretsProvider>,
+    runtime_id: Option<String>,
+    hooks: PrivacyHooks,
 }
 
 impl PrivacyMaskingBackend {
     pub fn new(inner: Arc<dyn ChatBackend>, config: PrivacyConfig, secrets_provider: Option<SecretsProvider>) -> Self {
-        Self { inner, config, secrets_provider }
+        Self { inner, config, secrets_provider, runtime_id: None, hooks: PrivacyHooks::default() }
     }
 
     pub fn with_known_secrets(inner: Arc<dyn ChatBackend>, config: PrivacyConfig, known_secrets: Vec<String>) -> Self {
@@ -696,20 +848,83 @@ impl PrivacyMaskingBackend {
         Self::new(inner, config, Some(provider))
     }
 
+    pub fn with_runtime_id(mut self, runtime_id: impl Into<String>) -> Self {
+        self.runtime_id = Some(runtime_id.into());
+        self
+    }
+
+    pub fn with_event_sink(mut self, sink: PrivacyEventSink) -> Self {
+        self.hooks.event_sink = Some(sink);
+        self
+    }
+
+    pub fn with_image_consent(mut self, handler: ImageConsentHandler) -> Self {
+        self.hooks.image_consent = Some(handler);
+        self
+    }
+
+    pub fn with_hooks(mut self, hooks: PrivacyHooks) -> Self {
+        self.hooks = hooks;
+        self
+    }
+
     fn load_secrets(&self) -> Vec<String> {
         self.secrets_provider.as_ref().map(|f| f()).unwrap_or_default()
     }
 
-    fn mask_request(&self, mut req: ChatRequest) -> Result<(ChatRequest, PrivacyVault)> {
-        let strict = self.config.mode == PrivacyMode::Strict;
-        let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
-        for msg in &mut req.messages {
-            self.mask_message(msg, &mut masker)?;
+    fn collect_image_fingerprints(req: &ChatRequest) -> (usize, Vec<String>) {
+        let mut count = 0usize;
+        let mut seen = HashSet::new();
+        let mut fingerprints = Vec::new();
+        for msg in &req.messages {
+            if let Some(MsgContent::Parts(parts)) = &msg.content {
+                for part in parts {
+                    if let ContentPart::ImageUrl { image_url } = part {
+                        count += 1;
+                        let fp = image_fingerprint(&image_url.url);
+                        if seen.insert(fp.clone()) {
+                            fingerprints.push(fp);
+                        }
+                    }
+                }
+            }
         }
-        Ok((req, masker.into_vault()))
+        (count, fingerprints)
     }
 
-    fn mask_message(&self, msg: &mut Msg, masker: &mut PrivacyMasker) -> Result<()> {
+    fn mask_request(
+        &self,
+        mut req: ChatRequest,
+        resolved_image_policy: ResolvedImagePolicy<'_>,
+    ) -> Result<(ChatRequest, PrivacyVault, PrivacyEvent)> {
+        let strict = self.config.mode == PrivacyMode::Strict;
+        let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
+        let mut stripped_images = 0usize;
+        let mut sent_images = 0usize;
+        for msg in &mut req.messages {
+            self.mask_message(msg, &mut masker, resolved_image_policy, &mut stripped_images, &mut sent_images)?;
+        }
+        let event = PrivacyEvent {
+            mode: self.config.mode.as_str(),
+            image_policy: self.config.image_policy.as_str(),
+            redacted_secrets: masker.redacted_secrets(),
+            masked_pii: masker.masked_pii(),
+            stripped_images,
+            sent_images,
+            runtime: self.runtime_id.clone(),
+            model: (!req.model.is_empty()).then(|| req.model.clone()),
+        };
+        Ok((req, masker.into_vault(), event))
+    }
+
+    fn mask_message(
+        &self,
+        msg: &mut Msg,
+        masker: &mut PrivacyMasker,
+        resolved_image_policy: ResolvedImagePolicy<'_>,
+        stripped_images: &mut usize,
+        sent_images: &mut usize,
+    ) -> Result<()> {
         if let Some(content) = &mut msg.content {
             match content {
                 MsgContent::Text(t) => *t = masker.mask_text(t),
@@ -717,17 +932,33 @@ impl PrivacyMaskingBackend {
                     for part in parts.iter_mut() {
                         match part {
                             ContentPart::Text { text } => *text = masker.mask_text(text),
-                            ContentPart::ImageUrl { .. } => match self.config.image_policy {
-                                ImagePolicy::Strip => {
-                                    *part = ContentPart::Text { text: IMAGE_STRIPPED_NOTICE.to_string() };
+                            ContentPart::ImageUrl { image_url } => {
+                                let effective_policy = match resolved_image_policy {
+                                    ResolvedImagePolicy::Uniform(policy) => policy,
+                                    ResolvedImagePolicy::PerImage(decisions) => {
+                                        let fp = image_fingerprint(&image_url.url);
+                                        if decisions.get(&fp).copied().unwrap_or(false) {
+                                            ImagePolicy::Allow
+                                        } else {
+                                            ImagePolicy::Strip
+                                        }
+                                    }
+                                };
+                                match effective_policy {
+                                    ImagePolicy::Strip | ImagePolicy::Ask => {
+                                        *part = ContentPart::Text { text: IMAGE_STRIPPED_NOTICE.to_string() };
+                                        *stripped_images += 1;
+                                    }
+                                    ImagePolicy::Block => {
+                                        return Err(Error::Denied(
+                                            "le immagini verso endpoint remoti sono bloccate dalla policy privacy".into(),
+                                        ));
+                                    }
+                                    ImagePolicy::Allow => {
+                                        *sent_images += 1;
+                                    }
                                 }
-                                ImagePolicy::Block => {
-                                    return Err(Error::Denied(
-                                        "le immagini verso endpoint remoti sono bloccate dalla policy privacy".into(),
-                                    ));
-                                }
-                                ImagePolicy::Allow => {}
-                            },
+                            }
                         }
                     }
                 }
@@ -740,6 +971,18 @@ impl PrivacyMaskingBackend {
         }
         Ok(())
     }
+
+    fn emit_event(&self, event: PrivacyEvent) {
+        if let Some(sink) = &self.hooks.event_sink {
+            sink(event);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ResolvedImagePolicy<'a> {
+    Uniform(ImagePolicy),
+    PerImage(&'a HashMap<String, bool>),
 }
 
 struct UnmaskStreamState {
@@ -851,7 +1094,30 @@ impl ChatBackend for PrivacyMaskingBackend {
         if self.config.mode == PrivacyMode::Off {
             return self.inner.chat(req, cancel).await;
         }
-        let (masked_req, vault) = self.mask_request(req)?;
+        let (image_count, image_fingerprints) = Self::collect_image_fingerprints(&req);
+        let per_image_decisions = if self.config.image_policy == ImagePolicy::Ask && image_count > 0 {
+            match &self.hooks.image_consent {
+                Some(handler) => Some(
+                    handler(ImageConsentRequest {
+                        runtime_id: self.runtime_id.clone().unwrap_or_else(|| "remote".into()),
+                        model: req.model.clone(),
+                        image_count,
+                        image_fingerprints,
+                    })
+                    .await?,
+                ),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let resolved_image_policy = match &per_image_decisions {
+            Some(decisions) => ResolvedImagePolicy::PerImage(decisions),
+            None if self.config.image_policy == ImagePolicy::Ask => ResolvedImagePolicy::Uniform(ImagePolicy::Strip),
+            None => ResolvedImagePolicy::Uniform(self.config.image_policy),
+        };
+        let (masked_req, vault, event) = self.mask_request(req, resolved_image_policy)?;
+        self.emit_event(event);
         let stream = self.inner.chat(masked_req, cancel).await?;
         Ok(wrap_delta_stream(stream, vault))
     }
@@ -862,11 +1128,33 @@ impl ChatBackend for PrivacyMaskingBackend {
         }
         match self.config.embed_policy {
             EmbedPolicy::Block => Err(Error::Denied("gli embedding verso endpoint remoti sono bloccati dalla policy privacy".into())),
-            EmbedPolicy::Allow => self.inner.embed(model, texts).await,
+            EmbedPolicy::Allow => {
+                self.emit_event(PrivacyEvent {
+                    mode: self.config.mode.as_str(),
+                    image_policy: self.config.image_policy.as_str(),
+                    redacted_secrets: 0,
+                    masked_pii: 0,
+                    stripped_images: 0,
+                    sent_images: 0,
+                    runtime: self.runtime_id.clone(),
+                    model: (!model.is_empty()).then(|| model.to_string()),
+                });
+                self.inner.embed(model, texts).await
+            }
             EmbedPolicy::Mask => {
                 let strict = self.config.mode == PrivacyMode::Strict;
                 let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
                 let masked: Vec<String> = texts.iter().map(|t| masker.mask_text(t)).collect();
+                self.emit_event(PrivacyEvent {
+                    mode: self.config.mode.as_str(),
+                    image_policy: self.config.image_policy.as_str(),
+                    redacted_secrets: masker.redacted_secrets(),
+                    masked_pii: masker.masked_pii(),
+                    stripped_images: 0,
+                    sent_images: 0,
+                    runtime: self.runtime_id.clone(),
+                    model: (!model.is_empty()).then(|| model.to_string()),
+                });
                 self.inner.embed(model, &masked).await
             }
         }
@@ -881,7 +1169,13 @@ impl ChatBackend for PrivacyMaskingBackend {
     }
 
     fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
-        self.inner.with_context(ctx).map(|b| Arc::new(Self::new(b, self.config, self.secrets_provider.clone())) as Arc<dyn ChatBackend>)
+        self.inner.with_context(ctx).map(|b| {
+            let mut wrapped = Self::new(b, self.config, self.secrets_provider.clone()).with_hooks(self.hooks.clone());
+            if let Some(id) = &self.runtime_id {
+                wrapped = wrapped.with_runtime_id(id.clone());
+            }
+            Arc::new(wrapped) as Arc<dyn ChatBackend>
+        })
     }
 
     fn with_gpu_layers(&self, gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
@@ -1006,6 +1300,45 @@ mod tests {
         assert!(masked.contains("[REDACTED:SECRET]"), "{masked}");
         assert!(masked.contains("«PII:EMAIL_1»"), "{masked}");
         assert!(!masked.contains("sk-proj-1234567890abcdef123456"));
+    }
+
+    #[test]
+    fn masks_unified_credential_and_url_patterns_preserving_prefixes() {
+        let input = concat!(
+            "PEM: -----BEGIN ED25519 PRIVATE KEY-----\nMC4C\n-----END ED25519 PRIVATE KEY-----\n",
+            "Slack: xoxa-123456789012-abcdefghij\n",
+            "Google: AIzaSyD1234567890abcdef1234567890abcdef\n",
+            "JWT: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n",
+            "Basic: Authorization: Basic dXNlcjpwYXNz\n",
+            "SingleUserinfo: https://single-tok@host.example/mcp\n",
+            "Query: https://host.example/mcp?version=2&my_credential=cred_val_1&auth=auth_val_2\n",
+            "Ordinary: @scope/task-runner-mcp-server\n",
+        );
+
+        let mut masker = PrivacyMasker::with_home_dir(vec![], None, false);
+        let masked = masker.mask_text(input);
+        assert!(!masked.contains("MC4C"), "{masked}");
+        assert!(!masked.contains("xoxa-123456789012-abcdefghij"), "{masked}");
+        assert!(!masked.contains("AIzaSyD1234567890abcdef1234567890abcdef"), "{masked}");
+        assert!(!masked.contains("eyJhbGciOiJIUzI1NiJ9"), "{masked}");
+        assert!(masked.contains("Authorization: Basic «PII:SECRET_"), "{masked}");
+        assert!(!masked.contains("dXNlcjpwYXNz"), "{masked}");
+        assert!(masked.contains("https://«PII:SECRET_"), "{masked}");
+        assert!(!masked.contains("single-tok"), "{masked}");
+        assert!(masked.contains("?version=2&my_credential=«PII:SECRET_"), "{masked}");
+        assert!(!masked.contains("cred_val_1") && !masked.contains("auth_val_2"), "{masked}");
+        assert!(masked.contains("@scope/task-runner-mcp-server"), "{masked}");
+
+        let vault = masker.into_vault();
+        let mut unmasker = StreamUnmasker::new(Arc::new(vault), false);
+        let mut restored = unmasker.push(&masked);
+        restored.push_str(&unmasker.finish());
+        assert_eq!(restored, input);
+
+        // Strict mode irreversibly redacts all unified credential and URL secret spans.
+        let mut strict = PrivacyMasker::with_home_dir(vec![], None, true);
+        let strict_masked = strict.mask_text("Basic dXNlcjpwYXNz https://tok@h.example/p?credential=abc");
+        assert_eq!(strict_masked, format!("Basic {REDACTED_SECRET} https://{REDACTED_SECRET}@h.example/p?credential={REDACTED_SECRET}"));
     }
 
     #[test]
@@ -1174,5 +1507,158 @@ mod tests {
         // Verify EmbedPolicy::Block rejects remote embeddings.
         let err = strict_backend.embed("emb", &["hello".into()]).await.unwrap_err();
         assert!(matches!(err, Error::Denied(_)), "expected Denied, got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn privacy_event_sink_reports_counts_without_raw_values_and_image_ask_consent() {
+        use crate::scripted::ScriptedBackend;
+        let inner = Arc::new(ScriptedBackend::new(vec![
+            vec![ChatDelta::Text("ok 1".into()), ChatDelta::Done { finish_reason: Some("stop".into()) }],
+            vec![ChatDelta::Text("ok 2".into()), ChatDelta::Done { finish_reason: Some("stop".into()) }],
+        ]));
+        let events: Arc<Mutex<Vec<PrivacyEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = events.clone();
+        let allow_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let allow_handler = allow_flag.clone();
+
+        let cfg = PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Ask, embed_policy: EmbedPolicy::Mask };
+        let backend = PrivacyMaskingBackend::with_known_secrets(inner.clone(), cfg, vec!["vault-secret-token-xyz".into()])
+            .with_runtime_id("remote-openai")
+            .with_event_sink(Arc::new(move |ev| events_sink.lock().unwrap().push(ev)))
+            .with_image_consent(Arc::new(move |req| {
+                assert_eq!(req.runtime_id, "remote-openai");
+                assert_eq!(req.image_count, 1);
+                assert_eq!(req.image_fingerprints, vec![image_fingerprint("data:image/png;base64,AAAA")]);
+                let allow = allow_handler.load(std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async move { Ok(req.image_fingerprints.into_iter().map(|fp| (fp, allow)).collect()) })
+            }));
+
+        let req = ChatRequest {
+            model: "gpt-4o".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![
+                    ContentPart::Text { text: "Secret vault-secret-token-xyz, mail alice@example.com and bob@example.org".into() },
+                    ContentPart::ImageUrl { image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() } },
+                ])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        // 1. Consent allowed -> image sent once, event carries counts only (never raw values).
+        let mut s1 = backend.chat(req.clone(), CancellationToken::new()).await.unwrap();
+        while s1.next().await.is_some() {}
+        // 2. Consent denied -> image stripped, continues with text only.
+        allow_flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mut s2 = backend.chat(req, CancellationToken::new()).await.unwrap();
+        while s2.next().await.is_some() {}
+
+        let recorded = events.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].mode, "mask");
+        assert_eq!(recorded[0].image_policy, "ask");
+        assert_eq!(recorded[0].redacted_secrets, 1);
+        assert_eq!(recorded[0].masked_pii, 2);
+        assert_eq!(recorded[0].sent_images, 1);
+        assert_eq!(recorded[0].stripped_images, 0);
+
+        assert_eq!(recorded[1].sent_images, 0);
+        assert_eq!(recorded[1].stripped_images, 1);
+
+        let serialized = serde_json::to_string(&recorded).unwrap();
+        assert!(!serialized.contains("vault-secret-token-xyz"));
+        assert!(!serialized.contains("alice@example.com"));
+        assert!(!serialized.contains("bob@example.org"));
+        assert!(!serialized.contains("data:image/png"));
+    }
+
+    #[test]
+    fn image_fingerprint_is_deterministic_and_sensitive_to_content_and_length() {
+        let a1 = image_fingerprint("data:image/png;base64,AAAA");
+        let a2 = image_fingerprint("data:image/png;base64,AAAA");
+        let b = image_fingerprint("data:image/png;base64,BBBB");
+        let longer = image_fingerprint("data:image/png;base64,AAAAA");
+        assert_eq!(a1, a2);
+        assert_ne!(a1, b);
+        assert_ne!(a1, longer);
+        assert!(a1.ends_with(&format!(":{}", "data:image/png;base64,AAAA".len())));
+    }
+
+    #[tokio::test]
+    async fn per_image_consent_applies_allow_and_strip_decisions_individually() {
+        struct CapturingBackend(Arc<Mutex<Vec<ChatRequest>>>);
+        #[async_trait]
+        impl ChatBackend for CapturingBackend {
+            async fn list_models(&self) -> Result<Vec<String>> {
+                Ok(vec!["gpt-4o".into()])
+            }
+            async fn chat(&self, req: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+                self.0.lock().unwrap().push(req);
+                Ok(futures::stream::iter(vec![
+                    Ok(ChatDelta::Text("ok".into())),
+                    Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
+                ])
+                .boxed())
+            }
+        }
+
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<PrivacyEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = events.clone();
+
+        let img_a = "data:image/png;base64,AAAA";
+        let img_b = "data:image/png;base64,BBBB";
+        let fp_a = image_fingerprint(img_a);
+        let fp_b = image_fingerprint(img_b);
+        let fp_a_handler = fp_a.clone();
+        let fp_b_handler = fp_b.clone();
+
+        let cfg = PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Ask, embed_policy: EmbedPolicy::Mask };
+        let backend = PrivacyMaskingBackend::new(Arc::new(CapturingBackend(captured.clone())), cfg, None)
+            .with_runtime_id("remote-openai")
+            .with_event_sink(Arc::new(move |ev| events_sink.lock().unwrap().push(ev)))
+            .with_image_consent(Arc::new(move |req| {
+                assert_eq!(req.image_count, 3);
+                assert_eq!(req.image_fingerprints, vec![fp_a_handler.clone(), fp_b_handler.clone()]);
+                let mut decisions = HashMap::new();
+                decisions.insert(fp_a_handler.clone(), true);
+                decisions.insert(fp_b_handler.clone(), false);
+                Box::pin(async move { Ok(decisions) })
+            }));
+
+        let req = ChatRequest {
+            model: "gpt-4o".into(),
+            messages: vec![
+                Msg {
+                    role: "user".into(),
+                    content: Some(MsgContent::Parts(vec![
+                        ContentPart::ImageUrl { image_url: ImageUrl { url: img_a.into() } },
+                        ContentPart::ImageUrl { image_url: ImageUrl { url: img_b.into() } },
+                    ])),
+                    ..Default::default()
+                },
+                Msg {
+                    role: "user".into(),
+                    content: Some(MsgContent::Parts(vec![ContentPart::ImageUrl { image_url: ImageUrl { url: img_a.into() } }])),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut stream = backend.chat(req, CancellationToken::new()).await.unwrap();
+        while stream.next().await.is_some() {}
+
+        let sent = captured.lock().unwrap().pop().expect("captured request");
+        let serialized = serde_json::to_string(&sent).unwrap();
+        assert!(serialized.contains(img_a), "allowed image A should be preserved");
+        assert!(!serialized.contains(img_b), "denied image B should be stripped");
+        assert!(serialized.contains(IMAGE_STRIPPED_NOTICE));
+
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].sent_images, 2);
+        assert_eq!(recorded[0].stripped_images, 1);
     }
 }

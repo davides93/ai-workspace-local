@@ -1,4 +1,4 @@
-import type { EvalComparison, EvalReport, EvalSuite, EvalTaskResult } from "../../../shared/api/types";
+import type { EvalReport, EvalSuite, EvalTaskResult } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { formatFixed } from "../../../shared/lib/format";
 
@@ -97,9 +97,6 @@ export function scoreDelta(delta: number | null | undefined): string {
   const v = Math.round(delta * 100) / 100;
   return v === 0 ? formatFixed(0, 2) : `${v > 0 ? "+" : "−"}${formatFixed(Math.abs(v), 2)}`;
 }
-
-/** The comparison says something about every task both reports ran, or only some. */
-export const sharedTasks = (c: EvalComparison): number => c.tasks.filter((t) => t.a && t.b).length;
 
 /** Reports of the same suite as `report` that can be compared with it, most recent first. */
 export const comparableWith = (report: EvalReport, all: EvalReport[]): EvalReport[] =>

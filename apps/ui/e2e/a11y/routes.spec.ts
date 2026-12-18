@@ -40,17 +40,38 @@ for (const size of SIZES) {
       });
       test("the menu", async ({ page }, info) => {
         await openApp(page, "/chat", { theme });
-        await page.getByRole("button", { name: "Altro", exact: true }).click();
+        await page.getByRole("button", { name: "Altro", exact: true }).first().click();
         await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });
-      test("an address that redirects to the chat", async ({ page }, info) => {
+      test("an address that redirects to Home", async ({ page }, info) => {
         await openApp(page, "/runtimes", { theme });
-        await expect(page).toHaveURL(/#\/chat/);
-        await expect(page.getByRole("textbox", { name: "Messaggio" })).toBeVisible();
+        await expect(page).toHaveURL(/#\/$/);
+        await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
         await expectNoBlockingViolations(page, info);
       });
     });
   }
+}
+
+const EN_DETAIL_ROUTES = ["/teams/revisione", "/workflows/inbox-digest", "/agents/coder", "/runtimes"] as const;
+const RESPONSIVE_SIZES = [
+  { name: "390", viewport: { width: 390, height: 844 } },
+  { name: "900", viewport: { width: 900, height: 900 } },
+  { name: "1440", viewport: { width: 1440, height: 900 } },
+] as const;
+
+for (const size of RESPONSIVE_SIZES) {
+  test.describe(`${size.name} · light · English · detail routes`, () => {
+    test.use({ viewport: size.viewport, colorScheme: "light", locale: "en-US" });
+    for (const route of EN_DETAIL_ROUTES) {
+      test(route, async ({ page }, info) => {
+        await openApp(page, route, { theme: "light", mode: "developer" });
+        await expect(page.locator("html")).toHaveAttribute("lang", "en");
+        await expectNoBlockingViolations(page, info);
+        await expectNoPlaceholderLeaks(page);
+      });
+    }
+  });
 }

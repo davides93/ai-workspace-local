@@ -2,7 +2,10 @@ use crate::install::{self, InstallJob, InstallPlan, InstallState};
 use crate::manifest::{builtin, Launch, RuntimeManifest};
 use crate::ollama::{self, OllamaBackend};
 use crate::openai::OpenAiBackend;
-use crate::privacy::{is_loopback_endpoint, PrivacyConfig, PrivacyMaskingBackend, PrivacyMode, SecretsProvider};
+use crate::privacy::{
+    is_loopback_endpoint, PrivacyConfig, PrivacyDefaults, PrivacyDefaultsProvider, PrivacyHooks, PrivacyMaskingBackend, PrivacyMode,
+    SecretsProvider,
+};
 use crate::supervisor::{find_binary, LaunchSpec, Supervisor};
 use crate::trainer::{self, TrainerManifest};
 use crate::types::ChatBackend;
@@ -21,6 +24,9 @@ const SANDBOX_DETAIL: &str =
 
 /// Resolves a model id (as shown in the UI) to a file or directory path.
 pub type ModelResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
+/// Resolves a model id to its paired multimodal projector (`mmproj`) file path, if any.
+pub type MmprojResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
 #[derive(Debug, Clone, Default)]
 struct Status {
@@ -44,8 +50,11 @@ pub struct RuntimeRegistry {
     bin_dirs: Vec<PathBuf>,
     models_dir: PathBuf,
     resolver: RwLock<Option<ModelResolver>>,
+    mmproj_resolver: RwLock<Option<MmprojResolver>>,
     /// Exact known secrets loaded from the host engine for cloud privacy masking.
     secrets_provider: RwLock<Option<SecretsProvider>>,
+    /// Workspace/global cloud privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
+    privacy_defaults_provider: RwLock<Option<PrivacyDefaultsProvider>>,
     /// Single-flight lock per runtime id: check / stop / start of a sidecar never interleave.
     start_locks: StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Chat requests in flight per sidecar runtime (see [`Tracked`]).
@@ -85,7 +94,9 @@ impl RuntimeRegistry {
             bin_dirs,
             models_dir,
             resolver: RwLock::new(None),
+            mmproj_resolver: RwLock::new(None),
             secrets_provider: RwLock::new(None),
+            privacy_defaults_provider: RwLock::new(None),
             start_locks: StdMutex::new(HashMap::new()),
             inflight: StdMutex::new(HashMap::new()),
             pyenv: RwLock::new(pyenv),
@@ -177,32 +188,52 @@ impl RuntimeRegistry {
         *self.resolver.write().unwrap() = Some(r);
     }
 
+    pub fn set_mmproj_resolver(&self, r: MmprojResolver) {
+        *self.mmproj_resolver.write().unwrap() = Some(r);
+    }
+
     /// Registers a callback supplying exact stored secrets (e.g. `Engine::known_secrets`) for
     /// irreversible redaction on remote cloud backends.
     pub fn set_secrets_provider(&self, provider: SecretsProvider) {
         *self.secrets_provider.write().unwrap() = Some(provider);
     }
 
-    /// Wraps non-loopback `kind == "remote"` backends in [`PrivacyMaskingBackend`] when the
-    /// runtime's privacy mode is enabled (`mask` or `strict`). Local sidecars, loopback URLs, and
-    /// runtimes with `privacy_mode = "off"` (such as trusted `aiw-peer` LAN peers by default)
-    /// receive the bare backend unchanged.
+    /// Registers a callback supplying workspace/global cloud privacy defaults
+    /// (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
+    pub fn set_privacy_defaults_provider(&self, provider: PrivacyDefaultsProvider) {
+        *self.privacy_defaults_provider.write().unwrap() = Some(provider);
+    }
+
+    fn privacy_defaults(&self) -> PrivacyDefaults {
+        self.privacy_defaults_provider.read().unwrap().as_ref().map(|f| f()).unwrap_or_default()
+    }
+
+    fn resolve_privacy_config(&self, m: &RuntimeManifest, settings: &Map<String, Value>) -> PrivacyConfig {
+        let overrides = self.overrides.read().unwrap().get(&m.id).cloned();
+        PrivacyConfig::resolve(&m.id, overrides.as_ref(), settings, self.privacy_defaults())
+    }
+
+    /// Wraps any non-loopback backend (`remote` or external `sidecar`) in [`PrivacyMaskingBackend`]
+    /// when the effective privacy mode is enabled (`mask` or `strict`). Loopback URLs and runtimes
+    /// with `privacy_mode = "off"` (such as trusted `aiw-peer` LAN peers by default) receive the
+    /// bare backend unchanged.
     fn wrap_remote_backend(
         &self,
         m: &RuntimeManifest,
         endpoint: &str,
         settings: &Map<String, Value>,
         inner: Arc<dyn ChatBackend>,
+        hooks: PrivacyHooks,
     ) -> Arc<dyn ChatBackend> {
-        if m.kind != "remote" || is_loopback_endpoint(endpoint) {
+        if is_loopback_endpoint(endpoint) {
             return inner;
         }
-        let cfg = PrivacyConfig::from_settings(&m.id, settings);
+        let cfg = self.resolve_privacy_config(m, settings);
         if cfg.mode == PrivacyMode::Off {
             return inner;
         }
         let secrets_provider = self.secrets_provider.read().unwrap().clone();
-        Arc::new(PrivacyMaskingBackend::new(inner, cfg, secrets_provider))
+        Arc::new(PrivacyMaskingBackend::new(inner, cfg, secrets_provider).with_runtime_id(m.id.clone()).with_hooks(hooks))
     }
 
     pub fn manifest(&self, id: &str) -> Result<RuntimeManifest> {
@@ -465,7 +496,11 @@ impl RuntimeRegistry {
     }
 
     pub fn info(&self, id: &str) -> Result<RuntimeInfo> {
-        let m = self.manifest(id)?;
+        self.info_for(id, aiw_core::Locale::It)
+    }
+
+    pub fn info_for(&self, id: &str, locale: aiw_core::Locale) -> Result<RuntimeInfo> {
+        let m = self.manifest(id)?.localized(locale);
         let s =
             self.status.read().unwrap().get(id).cloned().unwrap_or(Status {
                 status: if self.supports(&m) { "stopped".into() } else { "unsupported".into() },
@@ -507,7 +542,11 @@ impl RuntimeRegistry {
     }
 
     pub fn list(&self) -> Vec<RuntimeInfo> {
-        self.manifests().iter().filter_map(|m| self.info(&m.id).ok()).collect()
+        self.list_for(aiw_core::Locale::It)
+    }
+
+    pub fn list_for(&self, locale: aiw_core::Locale) -> Vec<RuntimeInfo> {
+        self.manifests().iter().filter_map(|m| self.info_for(&m.id, locale).ok()).collect()
     }
 
     /// Starts (or connects to) a runtime. `model` is a model id for runtimes that need one.
@@ -612,6 +651,10 @@ impl RuntimeRegistry {
                     (Some(mid), Some(r)) => r(mid),
                     _ => None,
                 };
+                let mmproj_path = match (&model, self.mmproj_resolver.read().unwrap().as_ref()) {
+                    (Some(mid), Some(r)) => r(mid),
+                    _ => None,
+                };
                 if launch.args.iter().any(|a| a.contains("{model_path}")) && model_path.is_none() {
                     return Err(Error::Invalid(format!(
                         "{} ha bisogno del file del modello: scaricalo da Modelli o indica un percorso",
@@ -626,6 +669,7 @@ impl RuntimeRegistry {
                             binary,
                             model: model.clone(),
                             model_path,
+                            mmproj_path,
                             models_dir: self.models_dir.clone(),
                             ctx,
                             gpu_layers,
@@ -851,6 +895,20 @@ impl RuntimeRegistry {
         adapters: &[AdapterRef],
         gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
+        self.backend_for_with_privacy(id, model, ctx, adapters, gpu_layers, PrivacyHooks::default()).await
+    }
+
+    /// Like [`backend_for`](Self::backend_for), attaching per-run privacy telemetry and image
+    /// consent callbacks to any non-loopback backend wrapped in [`PrivacyMaskingBackend`].
+    pub async fn backend_for_with_privacy(
+        &self,
+        id: &str,
+        model: Option<&str>,
+        ctx: Option<u32>,
+        adapters: &[AdapterRef],
+        gpu_layers: Option<i32>,
+        hooks: PrivacyHooks,
+    ) -> Result<Arc<dyn ChatBackend>> {
         // A routed offload never exceeds the runtime's own `gpu_layers` setting: someone who limits
         // the GPU by hand (to save memory) keeps that limit when the router picks the runtime.
         let gpu_layers = gpu_layers.map(|g| self.cap_gpu_layers(id, g));
@@ -858,6 +916,13 @@ impl RuntimeRegistry {
         if let Some(b) = bridge {
             let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
             let b = gpu_layers.and_then(|g| b.with_gpu_layers(g)).unwrap_or(b);
+            if let Ok(m) = self.manifest(id) {
+                if m.kind == "remote" {
+                    let settings = self.settings(id).unwrap_or_default();
+                    let ep = self.external_endpoint(&m, &settings).unwrap_or_else(|| "https://remote.invalid".into());
+                    return Ok(self.wrap_remote_backend(&m, &ep, &settings, b, hooks));
+                }
+            }
             return Ok(b);
         }
         let m = self.manifest(id)?;
@@ -929,7 +994,7 @@ impl RuntimeRegistry {
                 let ep =
                     self.external_endpoint(&m, &settings).ok_or_else(|| Error::Invalid(format!("configura l'endpoint di {}", m.name)))?;
                 let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
-                Ok(self.wrap_remote_backend(&m, &ep, &settings, inner))
+                Ok(self.wrap_remote_backend(&m, &ep, &settings, inner, hooks))
             }
             "sidecar" => {
                 if let Some(ep) = self.external_endpoint(&m, &settings) {
@@ -940,7 +1005,8 @@ impl RuntimeRegistry {
                                 m.name
                             )));
                         }
-                        return Ok(make_backend(&m, ep, api_key, timeout, None));
+                        let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
+                        return Ok(self.wrap_remote_backend(&m, &ep, &settings, inner, hooks));
                     }
                 }
                 self.start_unlocked(id, model_to_start, ctx, adapters, gpu_layers).await?;
@@ -975,7 +1041,7 @@ impl RuntimeRegistry {
         let ep = self.external_endpoint(&m, &settings)?;
         self.probe_models(&ep, api_key.as_deref()).await?;
         let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
-        Some(self.wrap_remote_backend(&m, &ep, &settings, inner))
+        Some(self.wrap_remote_backend(&m, &ep, &settings, inner, PrivacyHooks::default()))
     }
 
     /// The backend for a sidecar AIW started: it sends the model name the server really serves
@@ -1443,7 +1509,8 @@ mod tests {
         // Remote manifests expose privacy_mode, image_policy, and embed_policy with safe defaults.
         let remote = all.iter().find(|m| m.id == "remote-openai").unwrap();
         assert_eq!(remote.settings.defaults().get("privacy_mode").and_then(Value::as_str), Some("mask"));
-        assert_eq!(remote.settings.defaults().get("image_policy").and_then(Value::as_str), Some("strip"));
+        assert_eq!(remote.settings.defaults().get("image_policy").and_then(Value::as_str), Some("ask"));
+        assert!(!remote.settings.properties["image_policy"].advanced);
         assert_eq!(remote.settings.defaults().get("embed_policy").and_then(Value::as_str), Some("mask"));
         let peer = all.iter().find(|m| m.id == "aiw-peer").unwrap();
         assert_eq!(peer.settings.defaults().get("privacy_mode").and_then(Value::as_str), Some("off"));
@@ -1507,5 +1574,44 @@ mod tests {
         .unwrap();
         let peer_strict = reg.backend_for("aiw-peer", Some("m"), None, &[], None).await.unwrap();
         assert!(matches!(peer_strict.chat(img_req, cancelled).await, Err(Error::Denied(_))));
+    }
+
+    #[tokio::test]
+    async fn non_loopback_sidecar_endpoints_are_wrapped_for_chat_and_embeddings() {
+        use crate::privacy::{ImagePolicy, PrivacyDefaults, PrivacyMode};
+        use crate::types::{ContentPart, ImageUrl, Msg, MsgContent};
+        let (reg, _dir) = registry("linux");
+        // Configure strict defaults via workspace privacy provider so wrapped backends reject images & embeddings before any HTTP call.
+        reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block }));
+
+        let sidecar = reg.manifest("tabbyapi").expect("tabbyapi sidecar manifest");
+        assert_eq!(sidecar.kind, "sidecar");
+        let settings = reg.settings("tabbyapi").unwrap();
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let img_req = ChatRequest {
+            model: "m".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![ContentPart::ImageUrl {
+                    image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() },
+                }])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        // 1. Non-loopback sidecar endpoint is wrapped in PrivacyMaskingBackend for both chat and embeddings.
+        let remote_ep = "http://192.0.2.55:5000/v1";
+        let inner = make_backend(&sidecar, remote_ep.into(), None, Duration::from_secs(5), None);
+        let wrapped = reg.wrap_remote_backend(&sidecar, remote_ep, &settings, inner, PrivacyHooks::default());
+        assert!(matches!(wrapped.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
+        assert!(matches!(wrapped.embed("emb", &["hello".into()]).await, Err(Error::Denied(_))));
+
+        // 2. Loopback sidecar endpoint remains unwrapped (zero overhead; fails with Cancelled rather than privacy Denied).
+        let local_ep = "http://127.0.0.1:5000/v1";
+        let inner_local = make_backend(&sidecar, local_ep.into(), None, Duration::from_secs(5), None);
+        let unwrapped = reg.wrap_remote_backend(&sidecar, local_ep, &settings, inner_local, PrivacyHooks::default());
+        assert!(matches!(unwrapped.chat(img_req, cancelled).await, Err(Error::Cancelled)));
     }
 }

@@ -10,10 +10,9 @@ import { App } from "./app/App";
 import { Providers } from "./app/providers";
 import { createTransport, type Transport } from "./shared/api/transport";
 import { errorMessage } from "./shared/lib/errors";
-import { useLocale } from "./shared/i18n";
+import { ensureLocale, getLocale, t, useLocale } from "./shared/i18n";
 import { initTheme } from "./shared/lib/theme";
 
-import { t } from "./shared/i18n";
 initTheme();
 
 type BootState = { status: "loading" } | { status: "ready"; api: Transport } | { status: "error"; error: unknown };
@@ -42,8 +41,8 @@ function Boot() {
   useEffect(() => {
     let alive = true;
     setState({ status: "loading" });
-    createTransport().then(
-      (api) => alive && setState({ status: "ready", api }),
+    Promise.all([createTransport(), ensureLocale(getLocale())]).then(
+      ([api]) => alive && setState({ status: "ready", api }),
       (error: unknown) => alive && setState({ status: "error", error }),
     );
     return () => {

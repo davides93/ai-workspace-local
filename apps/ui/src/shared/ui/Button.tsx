@@ -7,15 +7,18 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   size?: "sm" | "md";
   /** Leading icon name. */
   icon?: string;
+  /** Extra context announced after `children` by assistive technology (keeps visible label at the start of the accessible name). */
+  srSuffix?: string;
   className?: string;
   children?: ReactNode;
 }
 
-export function Button({ variant = "default", size = "md", icon, className, children, type = "button", ...rest }: ButtonProps) {
+export function Button({ variant = "default", size = "md", icon, srSuffix, className, children, type = "button", ...rest }: ButtonProps) {
   return (
     <button type={type} className={cx("btn", variant !== "default" && variant, size === "sm" && "sm", className)} {...rest}>
       {icon && <Icon name={icon} size={size === "sm" ? 14 : 15} />}
       {children}
+      {srSuffix && <>{" "}<span className="sr-only">{srSuffix}</span></>}
     </button>
   );
 }

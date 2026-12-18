@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link } from "../../../app/router";
-import { Button, CopyButton, DecisionDialog, EmptyState, Field, FormSection, FormSections, Icon, Input, Panel, QueryState, SaveBar, Skeleton, Textarea, UnsavedChangesDialog } from "../../../shared/ui";
+import { BackLink, Button, CopyButton, DecisionDialog, EmptyState, Field, FormSection, FormSections, Icon, Input, Panel, QueryState, SaveBar, Skeleton, Textarea, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { TeamDef } from "../../../shared/api/types";
 import { BudgetSection } from "../../agents/components/BudgetSection";
@@ -17,6 +18,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
   const { options, loaded } = useAgentOptions();
   const save = useSaveTeam();
   const del = useDeleteTeam();
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const isNew = teamId === NEW_TEAM;
   const list = useMemo(() => teams.data ?? [], [teams.data]);
@@ -61,7 +63,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
   if (!draft || !saved) {
     return (
       <Panel>
-        <EmptyState icon="team" title={tr("teams.team_non_trovato")} description={tr("teams.questo_team_non_esiste_piu")} action={<Link to="/teams" className="btn">{tr("teams.torna_ai_team")}</Link>} />
+        <EmptyState icon="team" headingLevel={isPhone ? 1 : 3} title={tr("teams.team_non_trovato")} description={tr("teams.questo_team_non_esiste_piu")} action={<Link to="/teams" className="btn">{tr("teams.torna_ai_team")}</Link>} />
       </Panel>
     );
   }
@@ -72,17 +74,16 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
   return (
     <div className="stack stack-lg">
       <Panel
-        title={<>
-          <Link to="/teams" className="md-back only-phone" aria-label={tr("teams.torna_ai_team")}><Icon name="back" size={16} /> {tr("teams.team")}</Link>
-          <span className="agent-title">{draft.name.trim() || (isNew ? tr("teams.nuovo_team") : tr("teams.senza_nome"))}</span>
-        </>}
+        headingLevel={isPhone ? 1 : 2}
+        backAction={<BackLink to="/teams" label={tr("teams.team")} srSuffix={tr("teams.torna_ai_team")} />}
+        title={<span className="agent-title">{draft.name.trim() || (isNew ? tr("teams.nuovo_team") : tr("teams.senza_nome"))}</span>}
         actions={!isNew && <div className="detail-actions">
           <Link to={`/teams/${NEW_TEAM}?from=${encodeURIComponent(teamId)}`} className="btn"><Icon name="copy" size={15} /> {tr("teams.duplica")}</Link>
           <Button variant="danger" icon="trash" onClick={() => setConfirmDelete(true)}>{tr("teams.elimina")}</Button>
         </div>}
       >
         {from && isNew && <p className="faint text-sm mb-3">{tr("teams.copia_di_un_team_esistente")}</p>}
-        <FormSections>
+        <FormSections headingLevel={isPhone ? 2 : 3}>
           <FormSection id="identity" title={tr("teams.identita")} hint={tr("teams.come_si_chiama_e_a")}>
             <div className="form-grid">
               <div className="cols-2">

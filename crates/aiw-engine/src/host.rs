@@ -203,30 +203,35 @@ impl RunHost for EngineHost {
     }
 
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
-        if !self.engine.allow_cloud_models() && self.engine.is_remote_runtime(&profile.runtime_id) {
-            return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
-        }
+        let mode = self.engine.routing_mode_for_session(self.session_id.as_deref());
         // The model the router chose for this run (not the models of the roles, or of a sub-agent).
         if let (Some(plan), Some(run_id)) = (&self.route, &self.run_id) {
             let first = &plan.steps[0];
             if profile.runtime_id == first.runtime_id && profile.model == first.model {
+                self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, mode, !self.deny_approvals)?;
                 return self
                     .engine
                     .routed_backend(plan, &profile.params, run_id, self.session_id.clone(), self.deny_approvals, self.approval_timeout)
                     .await;
             }
         }
+        self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, mode, false)?;
         // The profile's context window goes to the runtime (launch argument of a sidecar, or the
         // in-process engine), not only to the compaction threshold of the runner.
+        let hooks = match &self.run_id {
+            Some(rid) => self.engine.privacy_hooks(rid, self.session_id.clone(), self.deny_approvals, self.approval_timeout),
+            None => aiw_runtimes::PrivacyHooks::default(),
+        };
         self.engine
             .0
             .runtimes
-            .backend_for(
+            .backend_for_with_privacy(
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
                 profile.params.context,
                 &profile.params.adapters,
                 None,
+                hooks,
             )
             .await
     }
@@ -260,6 +265,10 @@ impl RunHost for EngineHost {
         // parent cannot (issue #71). With no such agent nothing changes.
         let confined = parent.agent.has_dedicated_workspace() || agent.has_dedicated_workspace();
         let root = confined.then(|| parent.tool_ctx.workspace_root.clone());
+        // Register the parent link before `build_input_at` so root-run origin checks (such as
+        // owner-only browser tools) and interactive prompts resolve through `run_parents`.
+        self.engine.0.run_parents.lock().unwrap().insert(run_id.to_string(), parent.run_id.clone());
+        let _forget = ForgetSubrun(self.engine.clone(), run_id.to_string());
         let mut input = self.engine.build_input_at(
             run_id,
             &parent.thread_id,
@@ -301,6 +310,11 @@ impl RunHost for EngineHost {
         // The management tools (`aiw_*`, `ask_user`) are for the agent the person talks to: a sub-agent never gets one.
         input.agent.tools.retain(|t| !crate::management::is_management(t));
         input.agent.delegate_tools.retain(|t| !crate::management::is_management(t));
+        // Controlled-browser tools are strictly owner-only: ensure narrowing/delegation never re-exposes them.
+        if !self.engine.run_is_owner(run_id) {
+            self.engine.strip_browser_tools(&mut input.agent.tools);
+            self.engine.strip_browser_tools(&mut input.agent.delegate_tools);
+        }
         if let Some(line) = input.tool_ctx.credentials.as_ref().and_then(|b| Engine::credentials_prompt(b, &input.agent.tools)) {
             input.system_extra.push(line);
         }
@@ -318,10 +332,6 @@ impl RunHost for EngineHost {
         host.deny_approvals = self.deny_approvals;
         host.approval_timeout = self.approval_timeout;
         let host = Arc::new(host);
-        // While it runs, the sub-agent is known as part of the parent's run (a tool that has to ask the person, like the browser
-        // handover, asks in the conversation the person is in).
-        self.engine.0.run_parents.lock().unwrap().insert(run_id.to_string(), parent.run_id.clone());
-        let _forget = ForgetSubrun(self.engine.clone(), run_id.to_string());
         let out = AgentRunner::run(input, host).await?;
         Ok(if out.final_text.is_empty() { "(nessuna risposta)".into() } else { out.final_text })
     }
@@ -346,7 +356,8 @@ impl RunHost for EngineHost {
     fn refuse_tool(&self, run_id: &str, tool: &str) -> Option<String> {
         // The same refusal `Engine::execute_tool` gives a workflow or an MCP client: a management tool
         // outside the chat of the owner is refused before a confirmation nobody could answer.
-        crate::management::refusal(&self.engine, run_id, tool)
+        // Controlled-browser tools are owner-only too (see SECURITY.md).
+        crate::management::refusal(&self.engine, run_id, tool).or_else(|| self.engine.browser_tool_refusal(run_id, tool))
     }
 
     fn handoff_target(&self, from: &RunInput, agent_id: &str) -> Result<String> {
@@ -422,6 +433,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
 
     async fn complete(&self, _run_id: &str, profile_id: &str, prompt: &str) -> Result<String> {
         let p = self.engine.profile(profile_id)?;
+        self.engine.ensure_runtime_allowed(&p.runtime_id, false)?;
         let backend = self
             .engine
             .0
@@ -455,6 +467,9 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             .store
             .get_doc("workflow", workflow_id)?
             .ok_or_else(|| Error::NotFound(format!("il sotto-workflow {workflow_id} non esiste")))?;
+        if !wf.enabled {
+            return Err(Error::Denied(format!("il sotto-workflow «{}» è disattivato", wf.name)));
+        }
         let state = WorkflowState::new(&wf, inputs).child_of(parent_run_id, depth);
         let _ = self.engine.0.store.add_audit(&AuditEntry {
             id: new_id("aud"),

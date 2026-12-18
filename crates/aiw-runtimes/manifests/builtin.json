@@ -2,7 +2,10 @@
  {
   "id": "llama-server",
   "route_priority": 10,
-  "thinking": { "style": "template-kwargs", "budget_field": "reasoning_budget_tokens" },
+  "thinking": {
+   "style": "template-kwargs",
+   "budget_field": "reasoning_budget_tokens"
+  },
   "name": "llama.cpp server",
   "vendor": "ggml-org",
   "kind": "sidecar",
@@ -180,7 +183,19 @@
    "linux": "brew install llama.cpp · oppure release ggml-org/llama.cpp"
   },
   "homepage": "https://github.com/ggml-org/llama.cpp",
-  "adapters": { "format": "gguf", "args": ["--lora", "{path}"], "scaled_args": ["--lora-scaled", "{path}", "{scale}"], "max": 8 },
+  "adapters": {
+   "format": "gguf",
+   "args": [
+    "--lora",
+    "{path}"
+   ],
+   "scaled_args": [
+    "--lora-scaled",
+    "{path}",
+    "{scale}"
+   ],
+   "max": 8
+  },
   "api": "openai",
   "installer": {
    "macos": {
@@ -191,12 +206,54 @@
     "kind": "brew",
     "formula": "llama.cpp"
    }
+  },
+  "i18n": {
+   "en": {
+    "description": "OpenAI-compatible server from llama.cpp: CPU, CUDA, ROCm, Metal, Vulkan, SYCL. AIW starts and supervises it.",
+    "settings": {
+     "ctx_size": {
+      "title": "Context window"
+     },
+     "gpu_layers": {
+      "title": "GPU layers",
+      "description": "999 = all on GPU, 0 = CPU only"
+     },
+     "threads": {
+      "title": "CPU threads",
+      "description": "empty = automatic"
+     },
+     "cache_type": {
+      "title": "KV cache quantization"
+     },
+     "parallel": {
+      "title": "Parallel slots"
+     },
+     "mmproj": {
+      "title": "Multimodal projector (mmproj)"
+     },
+     "rpc_servers": {
+      "title": "RPC workers (host:port,…) for distributed inference"
+     },
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
+   }
   }
  },
  {
   "id": "ollama",
   "route_priority": 20,
-  "thinking": { "style": "reasoning-effort" },
+  "thinking": {
+   "style": "reasoning-effort"
+  },
   "name": "Ollama",
   "vendor": "Ollama",
   "kind": "sidecar",
@@ -291,12 +348,35 @@
     "kind": "brew",
     "formula": "ollama"
    }
+  },
+  "i18n": {
+   "en": {
+    "description": "Uses an already-running Ollama server or starts one (`ollama serve`). Models are managed with `ollama pull`.",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "keep_alive": {
+      "description": "How long to keep the model in memory after the last request (e.g. 5m, 1h, -1 = forever). Only applies when AIW starts `ollama serve` (OLLAMA_KEEP_ALIVE)."
+     },
+     "ctx_size": {
+      "title": "Context window",
+      "description": "Empty = Ollama default. If AIW starts `ollama serve`, the profile context takes precedence (OLLAMA_CONTEXT_LENGTH); an already-running Ollama is not modified."
+     }
+    }
+   }
   }
  },
  {
   "id": "lmstudio",
   "route_priority": 30,
-  "thinking": { "style": "prompt-suffix" },
+  "thinking": {
+   "style": "prompt-suffix"
+  },
   "name": "LM Studio",
   "vendor": "Element Labs",
   "kind": "sidecar",
@@ -356,12 +436,25 @@
    "any": "https://lmstudio.ai"
   },
   "homepage": "https://lmstudio.ai",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Local LM Studio server with llama.cpp and MLX engines (`lms server start`).",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     }
+    }
+   }
+  }
  },
  {
   "id": "vllm",
   "route_priority": 10,
-  "thinking": { "style": "template-kwargs" },
+  "thinking": {
+   "style": "template-kwargs"
+  },
   "name": "vLLM",
   "vendor": "vLLM project",
   "kind": "sidecar",
@@ -517,7 +610,39 @@
    "windows": "wsl -- pip install vllm"
   },
   "homepage": "https://github.com/vllm-project/vllm",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "High-throughput serving with PagedAttention and continuous batching. On Windows via WSL2.",
+    "settings": {
+     "gpu_memory_utilization": {
+      "title": "GPU memory utilization"
+     },
+     "max_model_len": {
+      "title": "Maximum length"
+     },
+     "tensor_parallel_size": {
+      "title": "Tensor parallel (GPUs)"
+     },
+     "quantization": {
+      "title": "Quantization"
+     },
+     "tool_parser": {
+      "title": "Tool-calling parser"
+     },
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
+   }
+  }
  },
  {
   "id": "sglang",
@@ -611,7 +736,23 @@
    "linux": "pip install \"sglang[all]\""
   },
   "homepage": "https://github.com/sgl-project/sglang",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Runtime with RadixAttention: prefix reuse ideal for multi-turn agents.",
+    "settings": {
+     "tool_parser": {
+      "title": "Tool-calling parser"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
+   }
+  }
  },
  {
   "id": "trtllm",
@@ -689,12 +830,31 @@
    "any": "pip install tensorrt_llm"
   },
   "homepage": "https://github.com/NVIDIA/TensorRT-LLM",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "`trtllm-serve` with kernels optimized for NVIDIA GPUs (FP8/FP4).",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
+   }
+  }
  },
  {
   "id": "mlx-lm",
   "route_priority": 10,
-  "thinking": { "style": "prompt-suffix" },
+  "thinking": {
+   "style": "prompt-suffix"
+  },
   "name": "MLX LM",
   "vendor": "Apple ML Research",
   "kind": "sidecar",
@@ -772,7 +932,14 @@
    "macos": "pip install mlx-lm"
   },
   "homepage": "https://github.com/ml-explore/mlx-lm",
-  "adapters": { "format": "mlx", "args": ["--adapter-path", "{path}"], "max": 1 },
+  "adapters": {
+   "format": "mlx",
+   "args": [
+    "--adapter-path",
+    "{path}"
+   ],
+   "max": 1
+  },
   "api": "openai",
   "installer": {
    "macos": {
@@ -780,6 +947,23 @@
     "packages": [
      "mlx-lm"
     ]
+   }
+  },
+  "i18n": {
+   "en": {
+    "description": "OpenAI-compatible server from mlx-lm for Apple Silicon (unified memory).",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
    }
   }
  },
@@ -851,6 +1035,16 @@
      "mlx-vlm"
     ]
    }
+  },
+  "i18n": {
+   "en": {
+    "description": "Vision-language models on MLX (useful for computer use on Mac).",
+    "settings": {
+     "port": {
+      "title": "Port (0 = automatic)"
+     }
+    }
+   }
   }
  },
  {
@@ -916,7 +1110,18 @@
    "macos": "brew install microsoft/foundrylocal/foundrylocal"
   },
   "homepage": "https://github.com/microsoft/Foundry-Local",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Microsoft's on-device LLM runtime: selects CPU, GPU, or NPU and downloads the matching ONNX variant.",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     }
+    }
+   }
+  }
  },
  {
   "id": "lemonade",
@@ -984,7 +1189,21 @@
    "any": "https://lemonade-server.ai"
   },
   "homepage": "https://github.com/lemonade-sdk/lemonade",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Ryzen AI NPU + iGPU (OGA) and llama.cpp Vulkan/ROCm behind an OpenAI API.",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     }
+    }
+   }
+  }
  },
  {
   "id": "openvino",
@@ -1068,7 +1287,24 @@
    "any": "https://docs.openvino.ai/nightly/model-server/ovms_what_is_openvino_model_server.html"
   },
   "homepage": "https://github.com/openvinotoolkit/model_server",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Intel CPU, GPU, and NPU with OpenVINO IR models and an OpenAI API.",
+    "settings": {
+     "device": {
+      "title": "Device"
+     },
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     }
+    }
+   }
+  }
  },
  {
   "id": "localai",
@@ -1143,16 +1379,38 @@
    "any": "https://localai.io/docs/getting-started/"
   },
   "installer": {
-   "macos": {"kind": "brew", "formula": "localai"},
-   "linux": {"kind": "brew", "formula": "localai"}
+   "macos": {
+    "kind": "brew",
+    "formula": "localai"
+   },
+   "linux": {
+    "kind": "brew",
+    "formula": "localai"
+   }
   },
   "homepage": "https://localai.io",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "All-in-one OpenAI-compatible server (LLMs, images, audio).",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     }
+    }
+   }
+  }
  },
  {
   "id": "koboldcpp",
   "route_priority": 40,
-  "thinking": { "style": "prompt-suffix" },
+  "thinking": {
+   "style": "prompt-suffix"
+  },
   "name": "KoboldCpp",
   "vendor": "LostRuins",
   "kind": "sidecar",
@@ -1252,12 +1510,37 @@
    "any": "https://github.com/LostRuins/koboldcpp/releases"
   },
   "homepage": "https://github.com/LostRuins/koboldcpp",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Single-executable fork of llama.cpp with an OpenAI API.",
+    "settings": {
+     "ctx_size": {
+      "title": "Context"
+     },
+     "gpu_layers": {
+      "title": "GPU layers"
+     },
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
+   }
+  }
  },
  {
   "id": "llamafile",
   "route_priority": 45,
-  "thinking": { "style": "prompt-suffix" },
+  "thinking": {
+   "style": "prompt-suffix"
+  },
   "name": "llamafile",
   "vendor": "Mozilla.ai",
   "kind": "sidecar",
@@ -1359,7 +1642,31 @@
    "any": "https://github.com/mozilla-ai/llamafile/releases"
   },
   "homepage": "https://github.com/mozilla-ai/llamafile",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Model + runtime in a single cross-platform executable file.",
+    "settings": {
+     "ctx_size": {
+      "title": "Context window"
+     },
+     "gpu_layers": {
+      "title": "GPU layers",
+      "description": "999 = all on GPU, 0 = CPU only"
+     },
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
+   }
+  }
  },
  {
   "id": "nexa",
@@ -1428,7 +1735,21 @@
    "any": "https://github.com/NexaAI/nexa-sdk"
   },
   "homepage": "https://github.com/NexaAI/nexa-sdk",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Runtime with NPU support (Qualcomm, Apple, Intel, AMD) and multimodal models.",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     }
+    }
+   }
+  }
  },
  {
   "id": "mistralrs",
@@ -1497,7 +1818,21 @@
    "any": "cargo install mistralrs-server"
   },
   "homepage": "https://github.com/EricLBuehler/mistral.rs",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Rust engine with in-situ quantization (ISQ), CUDA, and Metal.",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     }
+    }
+   }
+  }
  },
  {
   "id": "tabbyapi",
@@ -1543,7 +1878,17 @@
    "any": "https://github.com/theroyallab/tabbyAPI"
   },
   "homepage": "https://github.com/theroyallab/tabbyAPI",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "ExLlamaV3 for NVIDIA GPUs, EXL3 quantizations.",
+    "settings": {
+     "api_key": {
+      "title": "API key (optional)"
+     }
+    }
+   }
+  }
  },
  {
   "id": "llama-rpc-worker",
@@ -1662,7 +2007,39 @@
    "any": "Compila llama.cpp con -DGGML_RPC=ON (o usa una release che include rpc-server)"
   },
   "homepage": "https://github.com/ggml-org/llama.cpp/tree/master/tools/rpc",
-  "api": "none"
+  "api": "none",
+  "i18n": {
+   "en": {
+    "description": "Shares this device's GPU or CPU with another device's llama-server (\"RPC workers\" setting): model layers are distributed across workers.",
+    "settings": {
+     "bind": {
+      "title": "Listen address",
+      "description": "127.0.0.1 = this device only; 0.0.0.0 = also the LAN (the RPC protocol has no authentication: use only on trusted networks)"
+     },
+     "port": {
+      "title": "Port"
+     },
+     "threads": {
+      "title": "CPU threads",
+      "description": "empty = automatic"
+     },
+     "device": {
+      "title": "ggml device (e.g. CUDA0, Vulkan0)"
+     },
+     "cache": {
+      "title": "Local tensor cache",
+      "description": "Avoids re-transferring weights each time the remote llama-server starts"
+     },
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "extra_args": {
+      "title": "Extra arguments"
+     }
+    }
+   }
+  }
  },
  {
   "id": "exo",
@@ -1715,7 +2092,18 @@
    "any": "https://github.com/exo-explore/exo"
   },
   "homepage": "https://github.com/exo-explore/exo",
-  "api": "openai"
+  "api": "openai",
+  "i18n": {
+   "en": {
+    "description": "Distributed inference across multiple devices on your network (Mac, PC, phones).",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     }
+    }
+   }
+  }
  },
  {
   "id": "whisper-server",
@@ -1799,7 +2187,29 @@
    "any": "https://github.com/ggml-org/whisper.cpp (compila con cmake e usa build/bin/whisper-server)",
    "macos": "brew install whisper-cpp"
   },
-  "homepage": "https://github.com/ggml-org/whisper.cpp"
+  "homepage": "https://github.com/ggml-org/whisper.cpp",
+  "i18n": {
+   "en": {
+    "description": "Local speech-to-text (STT) for voice mode: Whisper models in ggml format.",
+    "settings": {
+     "base_url": {
+      "title": "Already-running server (URL)",
+      "description": "E.g. http://127.0.0.1:8178 if you start whisper-server yourself; empty = AIW starts it"
+     },
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH"
+     },
+     "port": {
+      "title": "Port (0 = automatic)"
+     },
+     "language": {
+      "title": "Default language",
+      "description": "ISO 639-1 code (it, en…) or auto; voice mode specifies it on every request"
+     }
+    }
+   }
+  }
  },
  {
   "id": "piper",
@@ -1842,12 +2252,25 @@
   "install": {
    "any": "Scarica la release di Piper da https://github.com/rhasspy/piper/releases, estraila e metti la cartella nel PATH (o in quella dei runtime di AIW)"
   },
-  "homepage": "https://github.com/rhasspy/piper"
+  "homepage": "https://github.com/rhasspy/piper",
+  "i18n": {
+   "en": {
+    "description": "Local neural voice (TTS) for reading replies aloud: AIW runs the executable per sentence using an .onnx voice downloaded from Models.",
+    "settings": {
+     "binary": {
+      "title": "Executable path",
+      "description": "Leave empty to search in PATH and AIW's runtimes folder"
+     }
+    }
+   }
+  }
  },
  {
   "id": "llama-embedded",
   "route_priority": 12,
-  "thinking": { "style": "prompt-suffix" },
+  "thinking": {
+   "style": "prompt-suffix"
+  },
   "name": "llama.cpp (embedded)",
   "vendor": "ggml-org",
   "kind": "embedded",
@@ -1907,12 +2330,31 @@
   },
   "homepage": "https://github.com/ggml-org/llama.cpp",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "llama.cpp linked in-process via FFI, with no external processes. Default on Android and iOS.",
+    "settings": {
+     "ctx_size": {
+      "title": "Context window"
+     },
+     "gpu_layers": {
+      "title": "GPU layers",
+      "description": "999 = all on GPU, 0 = CPU only"
+     },
+     "temperature": {
+      "title": "Temperature"
+     }
+    }
+   }
+  }
  },
  {
   "id": "ort-genai",
   "route_priority": 15,
-  "thinking": { "style": "prompt-suffix" },
+  "thinking": {
+   "style": "prompt-suffix"
+  },
   "name": "ONNX Runtime GenAI",
   "vendor": "Microsoft",
   "kind": "embedded",
@@ -1988,6 +2430,26 @@
    "windows": "pip install onnxruntime-genai-directml",
    "linux": "pip install onnxruntime-genai",
    "macos": "pip install onnxruntime-genai"
+  },
+  "i18n": {
+   "en": {
+    "description": "ONNX Runtime GenAI loaded at runtime: DirectML, CUDA, QNN, OpenVINO, CoreML, or CPU. The model is an ONNX GenAI folder (genai_config.json).",
+    "settings": {
+     "library_path": {
+      "title": "onnxruntime-genai library",
+      "description": "onnxruntime-genai file or folder (.dll/.so/.dylib). Empty: next to the app, ORT_GENAI_LIB, or system path. ONNX Runtime must be in the same folder."
+     },
+     "execution_provider": {
+      "description": "auto = the one specified in genai_config.json"
+     },
+     "max_length": {
+      "title": "Max tokens (prompt + completion)"
+     },
+     "temperature": {
+      "title": "Temperature"
+     }
+    }
+   }
   }
  },
  {
@@ -2033,7 +2495,20 @@
   },
   "homepage": "https://learn.microsoft.com/windows/ai/new-windows-ml/overview",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "System ONNX Runtime with downloaded execution providers for NPU (Qualcomm, Intel, AMD) and GPU. Windows 11 24H2+.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "mlx-swift",
@@ -2081,7 +2556,20 @@
   },
   "homepage": "https://github.com/ml-explore/mlx-swift",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "In-process MLX on iPhone, iPad, and Mac via the native plugin.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "core-ai",
@@ -2128,7 +2616,20 @@
   },
   "homepage": "https://developer.apple.com/machine-learning/",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "Custom models on Neural Engine and GPU (Core AI from iOS/macOS 27, Core ML earlier).",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "litert-lm",
@@ -2182,7 +2683,20 @@
   },
   "homepage": "https://github.com/google-ai-edge/LiteRT-LM",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "On-device Gemma 3n/4 with CPU, GPU, and NPU; MTP drafter and function calling.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "executorch",
@@ -2234,7 +2748,20 @@
   },
   "homepage": "https://github.com/pytorch/executorch",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "PyTorch runtime for the edge: XNNPACK, CoreML, MPS, QNN, Vulkan, and MediaTek delegates.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "mlc-llm",
@@ -2284,7 +2811,20 @@
   },
   "homepage": "https://github.com/mlc-ai/mlc-llm",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "TVM compilation for Vulkan, Metal, CUDA, OpenCL, and WebGPU.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "apple-fm",
@@ -2335,7 +2875,20 @@
   },
   "homepage": "https://developer.apple.com/documentation/foundationmodels",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "On-device system model (~3B) from Apple Intelligence, with guided generation and tools. iOS/macOS 26+.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "gemini-nano",
@@ -2380,7 +2933,20 @@
   },
   "homepage": "https://developers.google.com/ml-kit/genai",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "Prompt API on AICore, shared model across apps. Foreground app only.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "phi-silica",
@@ -2424,7 +2990,20 @@
   },
   "homepage": "https://learn.microsoft.com/windows/ai/apis/phi-silica",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "description": "Copilot+ PC system model running on the NPU.",
+    "settings": {
+     "temperature": {
+      "title": "Temperature"
+     },
+     "max_tokens": {
+      "title": "Max tokens"
+     }
+    }
+   }
+  }
  },
  {
   "id": "remote-openai",
@@ -2576,14 +3155,14 @@
     "image_policy": {
      "type": "string",
      "title": "Immagini verso endpoint remoto",
-     "description": "Come trattare immagini e screenshot nelle richieste remote (strip, block o allow).",
+     "description": "Come trattare immagini e screenshot nelle richieste remote (ask, strip, block o allow).",
      "enum": [
+      "ask",
       "strip",
       "block",
       "allow"
      ],
-     "default": "strip",
-     "advanced": true
+     "default": "ask"
     },
     "embed_policy": {
      "type": "string",
@@ -2601,7 +3180,73 @@
   },
   "api": "openai",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "name": "OpenAI-compatible endpoint",
+    "description": "Any OpenAI-compatible server on your network or in the cloud (vLLM, OpenAI, Anthropic-compatible, OpenRouter…).",
+    "settings": {
+     "api_key": {
+      "title": "API key (optional)"
+     },
+     "default_model": {
+      "title": "Default cloud model",
+      "description": "Remote model used as a general fallback when no role- or task-specific model is configured."
+     },
+     "chat_model": {
+      "title": "Chat model",
+      "description": "Remote model for the auto:chat profile (empty = use default model)."
+     },
+     "agent_model": {
+      "title": "Agent model",
+      "description": "Remote model for the auto:agent profile (empty = use default model)."
+     },
+     "reasoning_model": {
+      "title": "Reasoning model",
+      "description": "Remote model for the auto:reasoning profile (empty = use default model)."
+     },
+     "plan_model": {
+      "title": "Planning and reasoning model (plan)",
+      "description": "Remote model assigned to the plan role in hybrid routing; empty = default cloud model"
+     },
+     "vision_model": {
+      "title": "Vision model (vision)",
+      "description": "Remote model for auto:vision or when the turn contains images and the local model does not support vision; empty = default cloud model"
+     },
+     "long_context_model": {
+      "title": "Long-context model (long_context)",
+      "description": "Remote model used when the prompt exceeds the local model's context window; empty = default cloud model"
+     },
+     "max_context": {
+      "title": "Maximum context window (tokens)",
+      "description": "Maximum context supported by the configured cloud model"
+     },
+     "privacy": {
+      "title": "Privacy classification",
+      "description": "private_lan = server on your network; cloud_zero_retention = zero-retention cloud provider; cloud_standard = standard cloud provider"
+     },
+     "cost_tier": {
+      "title": "Cost tier"
+     },
+     "privacy_notice": {
+      "title": "Privacy notice for cloud requests",
+      "description": "Indicates that prompts routed to this remote endpoint leave the device."
+     },
+     "privacy_mode": {
+      "title": "Privacy mode",
+      "description": "Masks secrets and personal data before sending requests to remote endpoints (mask, strict, or off)."
+     },
+     "image_policy": {
+      "title": "Images to remote endpoint",
+      "description": "How to handle images and screenshots in remote requests (ask, strip, block, or allow)."
+     },
+     "embed_policy": {
+      "title": "Embeddings to remote endpoint",
+      "description": "How to handle embedding requests to remote endpoints (mask, block, or allow)."
+     }
+    }
+   }
+  }
  },
  {
   "id": "aiw-peer",
@@ -2688,6 +3333,29 @@
   },
   "api": "openai",
   "detect": {},
-  "install": {}
+  "install": {},
+  "i18n": {
+   "en": {
+    "name": "Paired AIW device",
+    "description": "Uses runtimes from another AIW device on the LAN via its /v1 gateway (requires pairing token).",
+    "settings": {
+     "api_key": {
+      "title": "API key (optional)"
+     },
+     "privacy_mode": {
+      "title": "Privacy mode",
+      "description": "Masks secrets and personal data before sending requests to the paired device (off by default on LAN, configurable to mask or strict)."
+     },
+     "image_policy": {
+      "title": "Images to paired device",
+      "description": "How to handle images and screenshots when privacy mode is active (strip, block, or allow)."
+     },
+     "embed_policy": {
+      "title": "Embeddings to paired device",
+      "description": "How to handle embedding requests when privacy mode is active (mask, block, or allow)."
+     }
+    }
+   }
+  }
  }
 ]

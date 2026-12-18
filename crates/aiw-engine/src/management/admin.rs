@@ -31,8 +31,8 @@
 //!   form of [`connector_target`], because what is stored can hold a secret the model must not see.
 
 use super::{
-    args_safe_up_to, clip, hidden_values, is_flag, is_secret_flag, names_a_secret, names_only_what_it_is_about, redact, require_owner,
-    secret_assignment, text, url_safe,
+    args_safe_up_to, clip, finish_json, hidden_values, is_flag, is_secret_flag, names_a_secret, names_only_what_it_is_about, redact,
+    require_owner, secret_assignment, text, url_safe, MIN_SECRET_LEN,
 };
 use crate::{Engine, Inner};
 use aiw_core::api::{AgentProfile, McpServerConfig, SECRET_MASK};
@@ -43,12 +43,8 @@ use aiw_tools::mcp::launch::{approval_hash, command_line};
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 
-/// Longest answer, in characters: the limit the agent loop puts on a tool result.
-const MAX_CHARS: usize = 24_000;
-/// A stored value shorter than this is not hunted for in the answer: it would also match ordinary words.
-const MIN_SECRET_LEN: usize = 6;
 /// Longest value of a variable or header the model may write (a longer one is not a setting).
 const MAX_VALUE_CHARS: usize = 2_000;
 /// Longest command line the card, the answer and the audit show for a connector.
@@ -293,65 +289,14 @@ impl Tool for Admin {
             Kind::MemoryReview => memory_review(&e, &args)?,
             Kind::MemoryDelete => memory_delete(&e, &args)?,
         };
-        Ok(ToolOutput::text(finish(&e, value)))
+        Ok(ToolOutput::text(finish_json(&e, value, "… [risposta troncata]")))
     }
 }
 
-// ------------------------------------------------------------------ the answer
-
-/// Serialises the answer after removing the exact value of every secret the app stores, and keeps it
-/// within the size the agent loop accepts.
-fn finish(e: &Engine, mut value: Value) -> String {
-    let mut secrets: Vec<String> = e.known_secrets().into_iter().filter(|s| s.chars().count() >= MIN_SECRET_LEN).collect();
-    // The longest first, so that a value that contains another is replaced whole.
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    secrets.dedup();
-    scrub(&mut value, &secrets);
-    let text = value.to_string();
-    if text.chars().count() <= MAX_CHARS {
-        return text;
-    }
-    let cut: String = text.chars().take(MAX_CHARS - 80).collect();
-    format!("{cut}… [risposta troncata]")
-}
-
-fn scrub(v: &mut Value, secrets: &[String]) {
-    match v {
-        Value::String(s) => {
-            for secret in secrets {
-                if s.contains(secret.as_str()) {
-                    *s = s.replace(secret.as_str(), SECRET_MASK);
-                }
-            }
-        }
-        Value::Array(a) => a.iter_mut().for_each(|x| scrub(x, secrets)),
-        Value::Object(m) => m.values_mut().for_each(|x| scrub(x, secrets)),
-        _ => {}
-    }
-}
-
-/// The formats of key that are recognised by their shape, wherever they are written (the redactor of the
-/// traces knows the same, without the word boundary, which an ordinary word like `task-` would trip over).
-fn known_key_formats() -> &'static regex::Regex {
-    static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(
-            r"(?x)
-              \bsk-[A-Za-z0-9_\-]{16,}
-            | \bgh[pousr]_[A-Za-z0-9]{20,}
-            | \bgithub_pat_[A-Za-z0-9_]{20,}
-            | \bAKIA[0-9A-Z]{16}\b
-            | \bxox[bp]-[A-Za-z0-9\-]{10,}
-            | -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY-----",
-        )
-        .expect("static pattern")
-    })
-}
-
-/// Does this text carry something the redactor would hide (a credential in a URL, `token=…`, `Bearer …`) or a
-/// key of a known format (`ghp_…`, `sk-…`, `AKIA…`, `xox…`)?
+/// Does this text carry something the redactor would hide (a credential in a URL, `token=…`, `Bearer …`,
+/// or a key of a known format such as `ghp_…`, `sk-…`, `AKIA…`, `xox…`, `AIza…`, JWT, PEM)?
 fn looks_secret(s: &str) -> bool {
-    redact(s) != s || known_key_formats().is_match(s)
+    redact(s) != s
 }
 
 /// A text value of a setting as the model reads it back: an address without credentials, query or long
@@ -1559,7 +1504,7 @@ fn memory_delete(e: &Engine, args: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::management::{is_management, test_ctx, ALL, MODIFYING, STRONG};
+    use crate::management::{is_management, test_ctx, ALL, MAX_OUTPUT, MODIFYING, STRONG};
     use crate::tests::{engine, wait_finished};
     use crate::RunOrigin;
     use aiw_core::api::ApprovalRequest;
@@ -1592,7 +1537,7 @@ mod tests {
     async fn ok(e: &Engine, name: &str, args: Value) -> Value {
         let out = run(e, name, args).await.unwrap_or_else(|err| panic!("{name} failed: {err}"));
         assert!(!out.is_error, "{}", out.content);
-        assert!(out.content.chars().count() <= MAX_CHARS);
+        assert!(out.content.len() <= MAX_OUTPUT);
         serde_json::from_str(&out.content).unwrap_or_else(|err| panic!("{err}: {}", out.content))
     }
 
@@ -1733,10 +1678,12 @@ mod tests {
             }
         }
         assert_eq!(classes, all, "a key of the schema is in no class, or a class names a key that is not in the schema");
-        assert_eq!((secret.len(), protected.len(), forbidden.len()), (1, 6, 20));
-        // A prompt must not be able to point conversations at a remote server.
+        assert_eq!((secret.len(), protected.len(), forbidden.len()), (1, 6, 22));
+        // A prompt must not be able to point conversations at a remote server or loosen cloud privacy.
         assert_eq!(classify(&schema, "routing.cloud_fallback_profile"), Access::Forbidden);
         assert!(forbidden.contains("routing.cloud_fallback_profile"));
+        assert_eq!(classify(&schema, "privacy.cloud_masking_mode"), Access::Forbidden);
+        assert_eq!(classify(&schema, "privacy.cloud_image_policy"), Access::Forbidden);
         assert_eq!(secret, BTreeSet::from(["search.brave_api_key"]));
         for key in &ordinary {
             assert_eq!(classify(&schema, key), Access::Ordinary, "{key}");
@@ -2183,7 +2130,13 @@ mod tests {
             "sk-fakefakefakefakefake0123",
             "AKIAFAKEFAKEFAKE0123",
             "xoxb-fake-0123456789-fake",
+            "xoxa-fake-0123456789-fake",
+            "AIzaSyD1234567890abcdef1234567890abcdef",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
             "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN ED25519 PRIVATE KEY-----",
+            "https://single-token@host.example/mcp",
+            "https://host.example/mcp?my_credential=secret123",
         ] {
             assert!(looks_secret(fake) && looks_secret(&format!("--opt={fake}")), "{fake}");
         }
