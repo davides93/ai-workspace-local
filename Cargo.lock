@@ -108,6 +108,7 @@ dependencies = [
  "dirs 6.0.0",
  "jiff",
  "libc",
+ "regex",
  "rustls",
  "serde",
  "serde_json",

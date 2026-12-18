@@ -40,8 +40,12 @@
 .md .md-al-center { text-align: center; }
 .md .md-al-right { text-align: right; }
 
+.md .md-math-block { overflow-x: auto; max-width: 100%; padding: var(--space-1) 0; text-align: center; }
+.md .md-math-inline { display: inline; }
+.md .md-math-fallback { font-family: var(--font-mono); font-size: 0.9em; }
+
 /* Streaming caret after the last block. */
-.md.is-streaming > :last-child:not(.codeblock):not(.md-table):not(hr)::after,
+.md.is-streaming > :last-child:not(.codeblock):not(.md-table):not(.md-math-block):not(hr)::after,
 .md.is-streaming:empty::after {
   content: ""; display: inline-block; width: 0.5em; height: 1.05em; margin-left: 3px; vertical-align: text-bottom;
   background: var(--accent); border-radius: 1px; animation: md-caret 1s steps(2, start) infinite;

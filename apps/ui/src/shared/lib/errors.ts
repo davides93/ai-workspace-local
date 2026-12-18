@@ -1,4 +1,9 @@
-import { t } from "../i18n";
+import { ApiError } from "../api/http";
+import { t, type MessageKey, type Params } from "../i18n";
+
+const CODE_MESSAGES: Record<string, MessageKey> = {
+  cloud_egress_blocked: "error.cloud_egress_blocked",
+};
 
 /** Human readable message of anything that was thrown. */
 export function errorMessage(e: unknown): string {
@@ -6,6 +11,14 @@ export function errorMessage(e: unknown): string {
   if (e instanceof TypeError && /failed to fetch|networkerror|load failed|network request failed/i.test(e.message)) return t("common.error_network");
   if (e && typeof e === "object" && "name" in e && ((e as { name: unknown }).name === "TimeoutError" || (e as { name: unknown }).name === "AbortError")) {
     return t("common.error_timeout");
+  }
+  if (e instanceof ApiError && e.code && e.code in CODE_MESSAGES) {
+    const params: Params = {};
+    for (const [k, v] of Object.entries(e.params ?? {})) {
+      if (typeof v === "string" || typeof v === "number") params[k] = v;
+      else if (v !== null && v !== undefined) params[k] = String(v);
+    }
+    return t(CODE_MESSAGES[e.code], params);
   }
   if (e instanceof Error && e.message) return e.message;
   if (typeof e === "string" && e) return e;
