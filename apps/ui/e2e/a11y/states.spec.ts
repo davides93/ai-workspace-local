@@ -68,6 +68,8 @@ for (const size of SIZES) {
         await openApp(page, "/models/catalog", { theme, mode: "developer" });
         await startDownloadThenGoSimple(page);
         await expect(page.getByRole("region", { name: "Download in corso" })).toBeVisible();
+        // The page's own heading renders a moment after the strip: scan only once it is there.
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });
