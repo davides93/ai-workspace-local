@@ -48,8 +48,22 @@ describe("tokens.css", () => {
     expect(css.match(/data-theme="dark"\]\s*\{/g)?.length).toBe(1);
     expect(css).not.toMatch(/prefers-color-scheme:\s*dark\)\s*\{\s*:root:not/);
   });
-  it("defines the spacing, z-index, duration and target-size scales", () => {
-    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow", "--target-min", "--target-coarse"]) expect(css).toContain(v);
+  it("defines the spacing, z-index, duration, target-size and focus scales", () => {
+    for (const v of [
+      "--space-1",
+      "--space-8",
+      "--z-overlay",
+      "--z-toast",
+      "--dur-fast",
+      "--dur-slow",
+      "--target-min",
+      "--target-coarse",
+      "--focus-width",
+      "--focus-offset",
+      "--focus-offset-inset",
+      "--focus-ring",
+      "--focus-ring-inset",
+    ]) expect(css).toContain(v);
   });
   it("defines scroll-padding clearance tokens in rem units", () => {
     for (const v of [
@@ -113,6 +127,16 @@ describe("tokens.css", () => {
       it("keeps button text readable", () => {
         expect(contrast(t["on-accent"], t.accent)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(t["on-crit"], t.crit)).toBeGreaterThanOrEqual(4.5);
+      });
+      it("keeps focus indicators at >= 3:1 contrast across surfaces and two-color inset rings (WCAG 2.2 SC 1.4.11)", () => {
+        const surfaces = [t.bg, t.surface, t["surface-2"], t["surface-3"], t["code-bg"]];
+        expect(surfaces.every((b) => /^#[0-9a-f]{6}$/i.test(b))).toBe(true);
+        for (const bg of surfaces) {
+          expect(contrast(t.accent, bg), `accent su ${bg}`).toBeGreaterThanOrEqual(3);
+        }
+        // Two-color inset ring (Technique C40): outer --accent outline + inner --surface halo on pressed --fg controls.
+        expect(contrast(t.accent, t.surface), `accent vs inset halo ${t.surface}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(t.surface, t.fg), `inset halo ${t.surface} vs pressed fg`).toBeGreaterThanOrEqual(3);
       });
     });
   }
