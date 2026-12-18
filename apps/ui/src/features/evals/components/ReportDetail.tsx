@@ -27,7 +27,7 @@ function TaskBlock({ row }: { row: TaskRow }) {
           <ul className="ev-graders" aria-label={tr("evals.grader")}>
             {t.graders.map((g, i) => (
               <li key={i} data-passed={g.passed}>
-                <Led tone={g.passed ? "ok" : "crit"} small label={g.passed ? tr("evals.riuscito") : tr("evals.non_riuscito")} />
+                <Led tone={g.passed ? "ok" : "crit"} small />
                 <span className="mono text-xs">{g.kind}</span>
                 <span className="text-sm">{g.detail}</span>
                 {g.kind === "judge" && <span className="faint text-xs num">{formatFixed(g.score, 2)}</span>}
@@ -61,7 +61,7 @@ export function ReportDetail({ reportId, reports, suites, compareWith }: { repor
           <div className="stack stack-lg ev-report">
             <Panel title={`${r.suite_name}`} icon="check">
               <KeyValue items={[
-                [tr("evals.stato"), <span key="s" className="row">{isRunning(r) && <Led tone="run" small decorative />}{r.status === "running" ? tr("evals.in_corso") : r.status === "failed" ? tr("evals.interrotta") : tr("evals.completata")}</span>],
+                [tr("evals.stato"), <span key="s" className="row">{isRunning(r) && <Led tone="run" small />}{r.status === "running" ? tr("evals.in_corso") : r.status === "failed" ? tr("evals.interrotta") : tr("evals.completata")}</span>],
                 [tr("evals.riusciti_2"), r.summary.total ? tr("evals.passed_of_total", { passed: r.summary.passed, total: r.summary.total, rate: pct(r.summary.pass_rate) }) : "—"],
                 [tr("evals.score_medio"), r.summary.total ? formatFixed(r.summary.score, 2) : "—"],
                 [tr("evals.agente_profilo"), reportWho(r)],
@@ -70,7 +70,7 @@ export function ReportDetail({ reportId, reports, suites, compareWith }: { repor
                 secs !== null && [tr("evals.durata"), formatDuration(secs)],
               ]} />
               {isRunning(r) && (
-                <p className="row text-sm" role="status"><Led tone="run" small decorative /> {(p.total ? tr("evals.in_progress_of", { done: p.done, total: p.total }) : tr("evals.in_corso_prove_completate_la", { done: p.done }))}</p>
+                <p className="row text-sm" role="status"><Led tone="run" small /> {(p.total ? tr("evals.in_progress_of", { done: p.done, total: p.total }) : tr("evals.in_corso_prove_completate_la", { done: p.done }))}</p>
               )}
               {r.error && <p className="run-error" role="alert"><Icon name="alert" size={14} />{r.error}</p>}
             </Panel>

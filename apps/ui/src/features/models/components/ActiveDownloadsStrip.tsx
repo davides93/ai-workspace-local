@@ -21,7 +21,7 @@ export function ActiveDownloadsStrip({ jobs }: { jobs: DownloadProgress[] }) {
           const eta = etaSeconds(d);
           return (
             <li key={d.id}>
-              <Led tone={d.status === "queued" ? "off" : "run"} small decorative />
+              <Led tone={d.status === "queued" ? "off" : "run"} small />
               <span className="mono ellipsis" title={jobName(d)}>{jobName(d)}{d.variant ? ` · ${d.variant}` : ""}</span>
               <Meter label={t("models.avanzamento_di", { p: jobName(d) })} value={d.received} max={d.total} />
               <span className="num faint text-xs mh-strip-stats">

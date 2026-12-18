@@ -46,7 +46,7 @@ export function StatusPill({ status }: { status: string }) {
   const pillTone: PillTone = tone === "off" ? "neutral" : tone;
   return (
     <Pill tone={pillTone}>
-      <Led tone={tone} small decorative />
+      <Led tone={tone} small />
       {statusLabel[status] ?? status}
     </Pill>
   );

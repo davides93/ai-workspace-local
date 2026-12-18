@@ -1,7 +1,7 @@
 // Design system entry point: import components from "shared/ui".
 export { Icon, type IconName } from "./Icon";
 export { Button, IconButton, type ButtonProps, type IconButtonProps } from "./Button";
-export { Pill, Led, Chip, Chips, type PillTone, type LedTone, type LedProps } from "./Pill";
+export { Pill, Led, Chip, Chips, type PillTone, type LedTone } from "./Pill";
 export { StatusPill, statusTone, statusLabel } from "./StatusPill";
 export { Meter } from "./Meter";
 export { Toggle } from "./Toggle";

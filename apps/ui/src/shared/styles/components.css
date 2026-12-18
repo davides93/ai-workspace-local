@@ -196,19 +196,14 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 }
 
 /* ---------- Status ---------- */
-.led { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; color: var(--fg-faint); vertical-align: -0.15em; }
-.led.sm { width: 12px; height: 12px; }
-.led svg { width: 100%; height: 100%; display: block; }
-.led.ok { color: var(--ok); }
-.led.run { color: var(--accent); }
-.led.run svg { animation: led-spin 1s linear infinite; }
-.led.warn { color: var(--warn); }
-.led.crit { color: var(--crit); }
-.led.off { color: var(--fg-faint); }
-@keyframes led-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .led.run svg { animation: none; }
-}
+.led { width: 9px; height: 9px; border-radius: 50%; background: var(--fg-faint); flex: none; }
+.led.sm { width: 7px; height: 7px; box-shadow: none !important; }
+.led.ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.led.run { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.6s ease-in-out infinite; }
+.led.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.led.crit { background: var(--crit); box-shadow: 0 0 0 3px var(--crit-soft); }
+.led.off { background: var(--line-strong); }
+@keyframes pulse { 50% { opacity: 0.45; } }
 
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }

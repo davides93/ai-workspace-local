@@ -40,7 +40,7 @@ export function RuntimeChips({ runtimes, explain = false }: { runtimes: RuntimeC
       <ChipRow label={t("models.runtime_compatibili")}>
         {available.map((r) => (
           <Chip key={r.id} hot title={t("models.pronto_su_questo_device")}>
-            <Led tone="ok" small label={t("models.pronto_su_questo_device")} />
+            <Led tone="ok" small />
             {r.name}
           </Chip>
         ))}

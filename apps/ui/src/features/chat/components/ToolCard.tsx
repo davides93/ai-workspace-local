@@ -42,7 +42,7 @@ function StatusMark({ tool }: { tool: ToolItem }) {
   const info = STATUS_INFO[tool.status];
   switch (tool.status) {
     case "running":
-      return <Led tone="run" label={info.label} />;
+      return <><Led tone="run" /><span className="sr-only">{info.label}</span></>;
     case "done":
       return <><Icon name="check" size={15} className="ws-ok" /><span className="sr-only">{info.label}</span></>;
     default:

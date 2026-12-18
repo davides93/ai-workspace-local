@@ -55,7 +55,7 @@ export function HardwarePanel({ system }: { system: SystemInfo }) {
           <h2>{d.name}</h2>
           <span className="muted text-sm">{d.os_version} · {d.arch} · {d.form_factor}</span>
         </div>
-        <Pill tone="ok"><Led tone="ok" small decorative /> {t("devices.questo_device")}</Pill>
+        <Pill tone="ok"><Led tone="ok" small /> {t("devices.questo_device")}</Pill>
       </div>
       <div className="panel-body stack stack-lg">
         <KeyValue items={[

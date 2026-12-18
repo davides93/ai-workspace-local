@@ -11,7 +11,7 @@ export function DownloadStatusPill({ status }: { status: DownloadProgress["statu
   const s = DOWNLOAD_STATUS[status] ?? { label: status, tone: "neutral" as const, led: "off" as const };
   return (
     <Pill tone={s.tone}>
-      <Led tone={s.led} small decorative />
+      <Led tone={s.led} small />
       {s.label}
     </Pill>
   );
