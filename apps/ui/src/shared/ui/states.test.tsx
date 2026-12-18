@@ -6,11 +6,38 @@ import { ApiError } from "../api/http";
 import { MockTransport } from "../api/mock";
 import { forceLocale } from "../i18n/locale";
 import * as systemQuery from "../query/system";
-import { PageSkeleton, QueryState, SkeletonLines } from "./states";
+import { EmptyState, ErrorState, PageSkeleton, QueryState, SkeletonLines } from "./states";
 
 afterEach(() => {
   vi.restoreAllMocks();
   forceLocale("it");
+});
+
+describe("EmptyState", () => {
+  it("defaults to heading level 3 and supports levels 1, 2, and 3", () => {
+    const { rerender } = render(<EmptyState title="Vuoto" />);
+    expect(screen.getByRole("heading", { level: 3, name: "Vuoto" })).toBeInTheDocument();
+
+    rerender(<EmptyState title="Pagina non trovata" headingLevel={1} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Pagina non trovata" })).toBeInTheDocument();
+
+    rerender(<EmptyState title="Nessun risultato" headingLevel={2} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Nessun risultato" })).toBeInTheDocument();
+  });
+});
+
+describe("ErrorState", () => {
+  it("defaults to heading level 3 and supports levels 1, 2, and 3", () => {
+    const { rerender } = render(<ErrorState title="Errore" error={new Error("boom")} />);
+    expect(screen.getByRole("heading", { level: 3, name: "Errore" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    rerender(<ErrorState title="Pagina non caricata" error={new Error("boom")} headingLevel={1} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Pagina non caricata" })).toBeInTheDocument();
+
+    rerender(<ErrorState title="Sezione in errore" error={new Error("boom")} headingLevel={2} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Sezione in errore" })).toBeInTheDocument();
+  });
 });
 
 describe("loading skeletons live regions", () => {
