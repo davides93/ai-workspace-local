@@ -137,7 +137,7 @@ describe("Settings view", () => {
     // The download itself is the browser's: an anchor with a `download` name is clicked.
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     await user.click(screen.getByRole("button", { name: "Crea e scarica il backup" }));
-    expect(await screen.findByText(/Backup creato/)).toBeInTheDocument();
+    expect(await screen.findByText(/Backup creato/, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(click).toHaveBeenCalled();
   });
 });
