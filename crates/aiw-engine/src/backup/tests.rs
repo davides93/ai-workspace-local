@@ -673,3 +673,48 @@ fn every_document_kind_in_the_sources_is_classified() {
     let stale: Vec<&&str> = known.iter().filter(|k| !found.contains(**k)).collect();
     assert!(stale.is_empty(), "kinds in the lists that nothing writes any more: {stale:?}");
 }
+
+#[test]
+fn non_sensitive_backup_scrubs_workflow_webhook_secret() {
+    let (t, dirs) = dirs_with_data();
+    let s = Store::open(&dirs.db_file()).unwrap();
+    let canary = "inert-webhook-canary-123456";
+    s.put_doc(
+        "workflow",
+        "wf-canary",
+        &serde_json::json!({
+            "id": "wf-canary",
+            "name": "Webhook Canary",
+            "enabled": true,
+            "trigger": {"kind": "webhook", "secret": canary},
+            "inputs": {},
+            "steps": []
+        }),
+    )
+    .unwrap();
+    drop(s);
+
+    // Non-sensitive backup must scrub trigger.secret to "" while keeping the workflow record.
+    let plain_archive = t.path().join("plain.tar.gz");
+    create(&dirs, &BackupOptions { include_secrets: false, codec: None }, &plain_archive).unwrap();
+    let held = contents(&plain_archive);
+    let copy = t.path().join("plain.db");
+    std::fs::write(&copy, &held[DB_NAME]).unwrap();
+    let c = Connection::open(&copy).unwrap();
+    let raw: String = c.query_row("SELECT json FROM documents WHERE kind='workflow' AND id='wf-canary'", [], |r| r.get(0)).unwrap();
+    assert!(!raw.contains(canary), "non-sensitive backup leaked webhook secret: {raw}");
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed["trigger"]["kind"], "webhook");
+    assert_eq!(parsed["trigger"]["secret"], "");
+    assert_eq!(parsed["name"], "Webhook Canary");
+
+    // Sensitive backup keeps the webhook secret.
+    let sensitive_archive = t.path().join("sensitive.tar.gz");
+    create(&dirs, &BackupOptions { include_secrets: true, codec: None }, &sensitive_archive).unwrap();
+    let held = contents(&sensitive_archive);
+    let copy_sens = t.path().join("sensitive.db");
+    std::fs::write(&copy_sens, &held[DB_NAME]).unwrap();
+    let c = Connection::open(&copy_sens).unwrap();
+    let raw_sens: String = c.query_row("SELECT json FROM documents WHERE kind='workflow' AND id='wf-canary'", [], |r| r.get(0)).unwrap();
+    assert!(raw_sens.contains(canary), "sensitive backup should preserve webhook secret: {raw_sens}");
+}

@@ -533,7 +533,7 @@ fn tasks(e: &Engine, a: &Args) -> Result<Value> {
         .filter(|p| hit(&a.query, &[&p.title, &p.instruction]))
         .map(|p| json!({"id": p.id, "title": text(&p.title, 80), "instruction": text(&p.instruction, 300)}))
         .collect();
-    let briefing = e.proposals(Some("open"), Some("briefing"))?.first().is_some();
+    let briefing = !e.proposals(Some("open"), Some("briefing"))?.is_empty();
     let status = e.proactive_status();
     Ok(json!({
         "tasks": listing(items),

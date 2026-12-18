@@ -135,7 +135,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
                 </button>
               </li>
             ) : (
-              <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || "nessun modello" })}>
+              <Meta icon="cube" label={t("chat.modello")} title={t("chat.profilo", { name: profile.name, runtime_id: profile.runtime_id, p: profile.model || t("chat.nessun_modello") })}>
                 <span className="ws-meta-text">{role ?? profile.name}</span>
                 {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
               </Meta>
