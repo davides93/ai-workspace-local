@@ -163,16 +163,6 @@ impl MarkerNormaliser {
     }
 }
 
-/// Instructions appended to the system prompt when the runtime lacks native tool calling.
-pub fn protocol_prompt(tools: &[aiw_runtimes::ToolSpec]) -> String {
-    let list: Vec<String> =
-        tools.iter().map(|t| format!("- {}: {} — argomenti: {}", t.function.name, t.function.description, t.function.parameters)).collect();
-    format!(
-        "Per usare uno strumento rispondi SOLO con un blocco:\n<tool_call>{{\"name\": \"nome_tool\", \"arguments\": {{...}}}}</tool_call>\nStrumenti disponibili:\n{}",
-        list.join("\n")
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

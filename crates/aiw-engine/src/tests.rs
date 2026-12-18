@@ -123,7 +123,7 @@ async fn workflow_runs_tool_and_condition_steps() {
     std::fs::write(ws.path().join("a.pdf"), "x").unwrap();
     e.save_workflow(
         serde_json::from_value(json!({
-            "id": "t", "name": "Test", "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": "t", "name": "Test", "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [
                 {"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "."}},
                 {"id": "c", "kind": "condition", "if": "{{steps.scan.output}} contains pdf", "then": ["mk"]},
