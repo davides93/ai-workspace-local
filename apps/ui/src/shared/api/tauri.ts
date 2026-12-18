@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { translateApiError, type ErrorParams } from "./errors";
 import { ApiError, HttpTransport } from "./http";
+import { getLocale } from "../i18n";
 import type { TransportCapabilities } from "./transport";
 import { blobToBase64 } from "../lib/base64";
 import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript, WorkspaceEvent } from "./types";
@@ -25,11 +26,20 @@ export class TauriTransport extends HttpTransport {
   }
 
   protected override async req<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await invoke<IpcResponse>("aiw_request", { method, path: `/api${path}`, body: body ?? null });
+    const res = await invoke<IpcResponse>("aiw_request", { method, path: `/api${path}`, body: body ?? null, locale: getLocale() });
     if (res.status >= 400) {
-      const b = res.body as { error?: string; error_code?: string; error_params?: ErrorParams } | null;
-      const code = typeof b?.error_code === "string" ? b.error_code : undefined;
-      const params = b?.error_params && typeof b.error_params === "object" ? b.error_params : undefined;
+      const b = res.body as { error?: unknown; error_code?: unknown; error_params?: unknown; code?: unknown; params?: unknown } | null;
+      const code =
+        typeof b?.error_code === "string"
+          ? b.error_code
+          : typeof b?.code === "string"
+            ? b.code
+            : undefined;
+      const rawParams = b?.error_params ?? b?.params;
+      const params =
+        rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
+          ? (rawParams as ErrorParams)
+          : undefined;
       const msg = translateApiError(code, params, typeof b?.error === "string" ? b.error : `HTTP ${res.status}`);
       throw new ApiError(res.status, msg, code, params);
     }

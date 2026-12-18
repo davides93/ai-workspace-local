@@ -120,6 +120,36 @@ fn redactor_masks_known_formats_and_stored_secrets() {
     // Short stored values and ordinary words containing a token prefix are not masked.
     assert_eq!(r.apply("abc e sk-corto"), "abc e sk-corto");
     assert_eq!(r.apply("@scope/task-runner-mcp-server"), "@scope/task-runner-mcp-server");
+
+    // Unified catalog coverage: numeric PEM headers, Slack xox[ars]-, Google AIza, JWTs,
+    // single-token URL userinfo, and broad secret query parameter names.
+    for secret in [
+        "xoxa-123456789012-abcdefghij",
+        "xoxr-123456789012-abcdefghij",
+        "xoxs-123456789012-abcdefghij",
+        "AIzaSyD1234567890abcdef1234567890abcdef",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    ] {
+        assert_eq!(r.apply(&format!("val {secret} end")), format!("val {REDACTED} end"), "{secret}");
+    }
+    assert_eq!(
+        r.apply("-----BEGIN ED25519 PRIVATE KEY-----\nMC4C\n-----END ED25519 PRIVATE KEY-----\nafter"),
+        format!("{REDACTED}\nafter")
+    );
+    assert_eq!(
+        r.apply("https://single-tok@host.example/api?my_credential=cred1&auth=a2&ok=1"),
+        format!("https://{REDACTED}@host.example/api?my_credential={REDACTED}&auth={REDACTED}&ok=1")
+    );
+    // diagnostics::scrub_line preserves SECRET_MASK on the same unified catalog.
+    assert_eq!(
+        crate::diagnostics::scrub_line("AIzaSyD1234567890abcdef1234567890abcdef https://tok@h.example/p?credential=c1"),
+        format!(
+            "{} https://{}@h.example/p?credential={}",
+            aiw_core::api::SECRET_MASK,
+            aiw_core::api::SECRET_MASK,
+            aiw_core::api::SECRET_MASK
+        )
+    );
 }
 
 #[tokio::test]

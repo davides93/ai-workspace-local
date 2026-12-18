@@ -564,4 +564,32 @@ describe("HttpTransport channels and mail accounts", () => {
       forceLocale("it");
     }
   });
+
+  it("sends Accept-Language from the active locale and parses structured ApiError code/params", async () => {
+    const seenHeaders: Record<string, string>[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      seenHeaders.push(init.headers as Record<string, string>);
+      return new Response(
+        JSON.stringify({
+          error: "Remote cloud models are blocked",
+          code: "cloud_egress_blocked",
+          params: { runtime_id: "remote-openai" },
+        }),
+        { status: 403 },
+      );
+    });
+    forceLocale("en");
+    try {
+      await new HttpTransport("http://h", "tok").config();
+      expect.unreachable("should reject with ApiError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ApiError);
+      expect((e as ApiError).status).toBe(403);
+      expect((e as ApiError).code).toBe("cloud_egress_blocked");
+      expect((e as ApiError).params).toEqual({ runtime_id: "remote-openai" });
+      expect((e as ApiError).message).toBe("Remote cloud models are blocked");
+    }
+    expect(seenHeaders[0]["Accept-Language"]).toBe("en");
+    forceLocale("it");
+  });
 });

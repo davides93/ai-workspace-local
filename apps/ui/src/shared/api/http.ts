@@ -1,4 +1,5 @@
 import { translateApiError, type ErrorParams } from "./errors";
+import { getLocale } from "../i18n";
 import { safeStorage, serverOrigin, storeToken } from "./tokens";
 import type { Transport, TransportCapabilities } from "./transport";
 import type {
@@ -28,9 +29,11 @@ export class ApiError extends Error {
 }
 
 interface ErrorBody {
-  error?: string;
-  error_code?: string;
-  error_params?: ErrorParams;
+  error?: unknown;
+  error_code?: unknown;
+  error_params?: unknown;
+  code?: unknown;
+  params?: unknown;
 }
 
 function parseApiError(status: number, text: string, statusText: string): ApiError {
@@ -40,9 +43,19 @@ function parseApiError(status: number, text: string, statusText: string): ApiErr
   try {
     const parsed = JSON.parse(text) as ErrorBody | null;
     if (parsed && typeof parsed === "object") {
-      code = typeof parsed.error_code === "string" ? parsed.error_code : undefined;
-      params = parsed.error_params && typeof parsed.error_params === "object" ? parsed.error_params : undefined;
-      msg = translateApiError(code, params, typeof parsed.error === "string" ? parsed.error : text);
+      const rawMsg = typeof parsed.error === "string" ? parsed.error : text;
+      code =
+        typeof parsed.error_code === "string"
+          ? parsed.error_code
+          : typeof parsed.code === "string"
+            ? parsed.code
+            : undefined;
+      const rawParams = parsed.error_params ?? parsed.params;
+      params =
+        rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
+          ? (rawParams as ErrorParams)
+          : undefined;
+      msg = translateApiError(code, params, rawMsg);
     }
   } catch {
     /* plain text error */
@@ -103,7 +116,7 @@ export class HttpTransport implements Transport {
   constructor(protected base: string, protected token: string | null, protected origin: string | null = null) {}
 
   protected async req<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale() };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const res = await fetch(`${this.base}/api${path}`, {
@@ -112,9 +125,7 @@ export class HttpTransport implements Transport {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    if (!res.ok) {
-      throw parseApiError(res.status, text, res.statusText);
-    }
+    if (!res.ok) throw parseApiError(res.status, text, res.statusText);
     return (text ? JSON.parse(text) : undefined) as T;
   }
 
@@ -211,7 +222,7 @@ export class HttpTransport implements Transport {
 
   /** Raw audio body (no JSON/base64 overhead). The Tauri carrier overrides it. */
   async transcribe(wav: Blob, language?: string): Promise<Transcript> {
-    const headers: Record<string, string> = { Accept: "application/json", "Content-Type": wav.type || "audio/wav" };
+    const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale(), "Content-Type": wav.type || "audio/wav" };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const res = await fetch(`${this.base}/api/voice/transcribe${queryString({ language: language !== "auto" ? language : undefined })}`, {
       method: "POST",
@@ -219,9 +230,7 @@ export class HttpTransport implements Transport {
       body: wav,
     });
     const text = await res.text();
-    if (!res.ok) {
-      throw parseApiError(res.status, text, res.statusText);
-    }
+    if (!res.ok) throw parseApiError(res.status, text, res.statusText);
     return JSON.parse(text) as Transcript;
   }
 
