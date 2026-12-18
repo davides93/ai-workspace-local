@@ -8,9 +8,9 @@ import type { KbCollectionCreate, KbCollectionPatch, KbJob, KbSearchBody } from 
 import { runningJobs, splitBatches } from "./model/kb";
 
 import { t } from "../../shared/i18n";
-export function useKbCollections() {
+export function useKbCollections(enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: qk.kb.collections(), queryFn: () => api.kbCollections() });
+  return useQuery({ queryKey: qk.kb.collections(), queryFn: () => api.kbCollections(), enabled });
 }
 
 export function useKbDocuments(collectionId: string | null) {

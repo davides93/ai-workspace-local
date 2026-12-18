@@ -24,12 +24,13 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     const rename = vi.spyOn(api, "renameSession");
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
 
-    // Clicking the composer footer privacy button opens MoreSheet with the unified Privacy and cloud card.
+    // Clicking the composer footer privacy button opens MoreSheet with the unified Privacy and cloud card and Documents entry.
     const privacyBtn = await screen.findByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
     await user.click(privacyBtn);
     const more = await screen.findByRole("dialog", { name: "Altro" });
     const privacyCard = within(more).getByTestId("privacy-panel");
     expect(privacyCard).toBeInTheDocument();
+    expect(within(more).getByRole("button", { name: "Documenti" })).toBeInTheDocument();
     expect(within(more).getByText("Avanzate").closest("details")).not.toHaveAttribute("open");
     // No raw runtime identifier in Simple mode notice.
     expect(within(more).getByTestId("more-routing-remote-notice").textContent).not.toContain("remote-openai");
