@@ -16,7 +16,8 @@
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
 //! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
 //! 11. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
-//! 12. Turn version snapshots (`turn_versions`) for inline edit and regenerate.
+//! 12. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
+//! 13. Turn version snapshots (`turn_versions`) for inline edit and regenerate.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -208,6 +209,19 @@ CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, sourc
 ";
 
 const STAGE_12: &str = "
+DROP TRIGGER IF EXISTS kb_chunks_ai;
+DROP TRIGGER IF EXISTS kb_chunks_ad;
+DROP TABLE IF EXISTS kb_chunks_fts;
+CREATE VIRTUAL TABLE kb_chunks_fts USING fts5(text, content='kb_chunks', content_rowid='rid', tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+CREATE TRIGGER kb_chunks_ai AFTER INSERT ON kb_chunks BEGIN
+  INSERT INTO kb_chunks_fts(rowid, text) VALUES (new.rid, new.text);
+END;
+CREATE TRIGGER kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN
+  INSERT INTO kb_chunks_fts(kb_chunks_fts, rowid, text) VALUES ('delete', old.rid, old.text);
+END;
+";
+
+const STAGE_13: &str = "
 CREATE TABLE turn_versions (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -219,7 +233,8 @@ CREATE TABLE turn_versions (
 CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
 ";
 
-const STAGES: [&str; 12] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12];
+const STAGES: [&str; 13] =
+    [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -260,7 +275,7 @@ fn data_for(stage: usize) -> &'static str {
         9 => {
             "INSERT INTO compaction_checkpoints (session_id, up_to_seq, summary, created_at) VALUES ('ses_1', 1, 'Riassunto iniziale del contratto', '2026-11-12T10:30:00Z');"
         }
-        12 => {
+        13 => {
             "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
         }
         _ => "",
@@ -384,8 +399,17 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             }
             if stage >= 5 {
                 assert_eq!(s.kb_fts("\"canone\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["chk_1"], "{ctx}");
+                assert_eq!(
+                    s.kb_fts("\"can\"*", &KbFilter::default(), 5).unwrap().unwrap(),
+                    ["chk_1"],
+                    "{ctx}: prefix query after v12 rebuild"
+                );
                 assert_eq!(s.kb_document("doc_2").unwrap().unwrap().status, "failed", "{ctx}: a document left indexing is failed at start");
             }
+            assert!(
+                s.kb_fts_ddl().as_deref().is_some_and(|sql| sql.contains("prefix='2 3'")),
+                "{ctx}: kb_chunks_fts must include prefix='2 3'"
+            );
             if stage >= 6 {
                 assert_eq!(s.token_list().unwrap()[0].name, "Telefono", "{ctx}");
             }
@@ -397,7 +421,7 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
             }
-            if stage >= 12 {
+            if stage >= 13 {
                 let vers = s.turn_versions("ses_1", "m1").unwrap();
                 assert_eq!(vers.len(), 1, "{ctx}");
                 assert_eq!(vers[0].id, "ver_1", "{ctx}");
