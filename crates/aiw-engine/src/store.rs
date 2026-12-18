@@ -40,7 +40,7 @@ mod kb;
 mod migration_tests;
 mod proposals;
 mod tokens;
-pub use kb::{KbChunkRow, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
+pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 pub use tokens::TokenRow;
 
 pub struct Store {
@@ -54,6 +54,10 @@ pub struct Store {
     /// Seals and opens the secrets of the documents of the kinds in `vault::rules` (see [`Store::set_codec`]). Without one,
     /// documents are stored exactly as they are given.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
+    #[cfg(test)]
+    kb_count_queries: AtomicUsize,
+    #[cfg(test)]
+    kb_scope_queries: AtomicUsize,
     #[cfg(test)]
     kb_batch_commits: AtomicUsize,
     #[cfg(test)]
@@ -88,13 +92,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 11] = [
+const MIGRATIONS: [(i64, &str, Step); 12] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -109,6 +113,7 @@ const MIGRATIONS: [(i64, &str, Step); 11] = [
     (9, "checkpoint di compattazione delle sessioni", migrate_v9),
     (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
     (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
+    (12, "indice a prefissi FTS5 (prefix='2 3') per i passaggi della base di conoscenza", kb::migrate_fts_prefix),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -386,11 +391,26 @@ impl Store {
             msg_fts,
             codec: RwLock::new(None),
             #[cfg(test)]
+            kb_count_queries: AtomicUsize::new(0),
+            #[cfg(test)]
+            kb_scope_queries: AtomicUsize::new(0),
+            #[cfg(test)]
             kb_batch_commits: AtomicUsize::new(0),
             #[cfg(test)]
             query_count: AtomicUsize::new(0),
             a2a_get_count: AtomicU64::new(0),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_kb_query_counts(&self) {
+        self.kb_count_queries.store(0, Ordering::Relaxed);
+        self.kb_scope_queries.store(0, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kb_query_counts(&self) -> (usize, usize) {
+        (self.kb_count_queries.load(Ordering::Relaxed), self.kb_scope_queries.load(Ordering::Relaxed))
     }
 
     #[cfg(test)]

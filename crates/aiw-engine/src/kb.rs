@@ -24,8 +24,8 @@
 //! is never loaded whole.
 
 use crate::attachments::{detect, extension, extract_pdf_text, prepare_with, sanitize_name};
-use crate::memory::{fts_expr, fuse, keyword_hits, tokenize, Embedder, MIN_SIMILARITY};
-use crate::store::{KbChunkRow, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
+use crate::memory::{fuse, keyword_hits, tokenize, Embedder, MIN_SIMILARITY};
+use crate::store::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 use crate::Engine;
 use aiw_core::api::{
     AgentProfile, AttachmentKind, AttachmentUpload, KbAddBody, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch,
@@ -34,6 +34,7 @@ use aiw_core::api::{
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -808,7 +809,23 @@ impl Engine {
         let text_bytes = chunks.iter().map(|(_, t)| t.len()).sum();
         Ok((chunks, text_bytes))
     }
+}
 
+/// FTS5 expressions for a knowledge-base query: `(primary, fallback)`.
+/// Single-word queries return `("\"w\"*", None)`.
+/// Multi-word queries return `("\"w1\"* AND \"w2\"* ...", Some("\"w1\"* OR \"w2\"* ..."))`.
+/// Returns `None` when the query has no usable words.
+pub(crate) fn kb_fts_exprs(query: &str) -> Option<(String, Option<String>)> {
+    let mut seen = HashSet::new();
+    let terms: Vec<String> = tokenize(query).into_iter().filter(|w| seen.insert(w.clone())).map(|w| format!("\"{w}\"*")).collect();
+    match terms.len() {
+        0 => None,
+        1 => Some((terms.into_iter().next().unwrap(), None)),
+        _ => Some((terms.join(" AND "), Some(terms.join(" OR ")))),
+    }
+}
+
+impl Engine {
     // ------------------------------------------------------------ search
     /// The collections an agent can search: all of them when its list is empty, otherwise the
     /// listed ones that still exist (a list whose collections are all gone finds nothing: it never
@@ -819,6 +836,14 @@ impl Engine {
             return Ok(all);
         }
         Ok(all.into_iter().filter(|c| knowledge.contains(&c.id)).collect())
+    }
+
+    fn kb_scope_refs(&self, knowledge: &[String]) -> Result<Vec<KbCollectionRef>> {
+        if knowledge.is_empty() {
+            self.0.store.kb_collection_refs()
+        } else {
+            self.0.store.kb_collection_refs_by_ids(knowledge)
+        }
     }
 
     /// Hybrid search over the knowledge base (see the module documentation).
@@ -837,10 +862,22 @@ impl Engine {
         if query.trim().is_empty() {
             return Err(Error::Invalid("Scrivi cosa cercare.".into()));
         }
+        let visible = self.kb_scope_refs(scope)?;
+        self.kb_search_in(query, collection, k, visible, embedder).await
+    }
+
+    async fn kb_search_in(
+        &self,
+        query: &str,
+        collection: Option<&str>,
+        k: usize,
+        mut visible: Vec<KbCollectionRef>,
+        embedder: Embedder,
+    ) -> Result<KbSearchResult> {
         let k = k.clamp(1, MAX_RESULTS);
-        let mut visible = self.kb_scope(scope)?;
         if let Some(wanted) = collection.map(str::trim).filter(|c| !c.is_empty()) {
-            let col = self.kb_collection(wanted)?;
+            let col =
+                self.0.store.kb_collection_ref(wanted)?.ok_or_else(|| Error::NotFound(format!("La raccolta «{wanted}» non esiste.")))?;
             if !visible.iter().any(|c| c.id == col.id) {
                 return Err(Error::Denied(format!("La raccolta «{}» non è a disposizione di questo assistente.", col.name)));
             }
@@ -850,11 +887,28 @@ impl Engine {
             return Ok(KbSearchResult { hits: vec![], semantic: false });
         }
         let filter = KbFilter { collections: visible.iter().map(|c| c.id.clone()).collect() };
-        // Keywords.
-        let keyword: Vec<String> = match fts_expr(query) {
+        // Keywords: AND-first with OR fallback when fewer than CANDIDATES unique matches exist.
+        let keyword: Vec<String> = match kb_fts_exprs(query) {
             None => vec![],
-            Some(expr) => match self.0.store.kb_fts(&expr, &filter, CANDIDATES)? {
-                Some(ids) => ids,
+            Some((primary, fallback)) => match self.0.store.kb_fts(&primary, &filter, CANDIDATES)? {
+                Some(mut ids) => {
+                    if ids.len() < CANDIDATES {
+                        if let Some(or_expr) = fallback {
+                            if let Some(extra) = self.0.store.kb_fts(&or_expr, &filter, CANDIDATES)? {
+                                let mut seen: HashSet<String> = ids.iter().cloned().collect();
+                                for id in extra {
+                                    if ids.len() >= CANDIDATES {
+                                        break;
+                                    }
+                                    if seen.insert(id.clone()) {
+                                        ids.push(id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ids
+                }
                 None => {
                     let words = tokenize(query);
                     let mut passages = vec![];
@@ -918,7 +972,7 @@ impl Engine {
     /// Are the document tools offered to an agent that can see these collections (an empty list is
     /// all of them)? Only when at least one collection exists.
     pub fn kb_available(&self, knowledge: &[String]) -> bool {
-        self.kb_scope(knowledge).map(|c| !c.is_empty()).unwrap_or(false)
+        self.kb_scope_refs(knowledge).map(|c| !c.is_empty()).unwrap_or(false)
     }
 
     /// Runs `kb_search` for a run. Errors are messages for the model.
@@ -934,11 +988,12 @@ impl Engine {
         let query = query.ok_or_else(|| Error::Invalid("`query` mancante".into()))?;
         let collection = args.get("collection").and_then(|v| v.as_str());
         let k = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(5).clamp(1, MAX_RESULTS as u64) as usize;
-        let visible = self.kb_scope(knowledge)?;
-        if visible.iter().all(|c| c.chunks == 0) {
+        let visible = self.kb_scope_refs(knowledge)?;
+        let visible_ids: Vec<String> = visible.iter().map(|c| c.id.clone()).collect();
+        if !self.0.store.kb_has_ready_chunks(&visible_ids)? {
             return Ok("La base di conoscenza è vuota: l'utente non ha ancora aggiunto documenti (può farlo dalla pagina Documenti). Rispondi senza questi documenti.".into());
         }
-        let found = self.kb_search_scoped(query, collection, k, knowledge, embedder).await?;
+        let found = self.kb_search_in(query, collection, k, visible, embedder).await?;
         Ok(render_tool_hits(query, &found.hits, found.semantic))
     }
 
@@ -948,7 +1003,7 @@ impl Engine {
         if !agent.tools.iter().any(|t| t == "*" || t == TOOL_SEARCH) {
             return None;
         }
-        let cols = self.kb_scope(&agent.knowledge).ok()?;
+        let cols = self.kb_scope_refs(&agent.knowledge).ok()?;
         if cols.is_empty() {
             return None;
         }
