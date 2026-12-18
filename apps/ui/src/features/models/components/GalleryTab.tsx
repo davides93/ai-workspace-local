@@ -151,7 +151,9 @@ function GalleryCard({
                   ? t("models.avvio")
                   : state === "blocked"
                     ? t("models.non_compatibile")
-                    : `Scarica ${catalogSize(c) ?? ""}`.trim()}
+                    : catalogSize(c)
+                      ? t("models.scarica_2", { p: catalogSize(c)! })
+                      : t("models.scarica")}
               </Button>
             )}
             {local && (

@@ -96,6 +96,7 @@ export function AdaptersTab({ adapters }: { adapters: UseQueryResult<AdapterInfo
     {
       key: "act",
       header: "",
+      headerLabel: t("training.azioni"),
       render: (a) => (
         <div className="tr-actions">
           <UseButton a={a} />

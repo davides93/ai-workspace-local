@@ -3,6 +3,7 @@ import { Link } from "../../../app/router";
 import type { TeamDef } from "../../../shared/api/types";
 import { tNode, t as tr } from "../../../shared/i18n";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   BackLink,
@@ -33,6 +34,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
   const { options, loaded } = useAgentOptions();
   const save = useSaveTeam();
   const del = useDeleteTeam();
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const isNew = teamId === NEW_TEAM;
   const list = useMemo(() => teams.data ?? [], [teams.data]);
@@ -105,6 +107,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
       <Panel>
         <EmptyState
           icon="team"
+          headingLevel={isPhone ? 1 : 3}
           title={tr("teams.team_non_trovato")}
           description={tr("teams.questo_team_non_esiste_piu")}
           action={
@@ -123,13 +126,12 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
   return (
     <div className="stack stack-lg">
       <Panel
+        headingLevel={isPhone ? 1 : 2}
+        backAction={<BackLink to="/teams" label={tr("teams.team")} srSuffix={tr("teams.torna_ai_team")} />}
         title={
-          <>
-            <BackLink to="/teams" label={tr("teams.team")} srSuffix={tr("teams.torna_ai_team")} />
-            <span className="agent-title">
-              {draft.name.trim() || (isNew ? tr("teams.nuovo_team") : tr("teams.senza_nome"))}
-            </span>
-          </>
+          <span className="agent-title">
+            {draft.name.trim() || (isNew ? tr("teams.nuovo_team") : tr("teams.senza_nome"))}
+          </span>
         }
         actions={
           !isNew && (
@@ -145,7 +147,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
         }
       >
         {from && isNew && <p className="faint text-sm mb-3">{tr("teams.copia_di_un_team_esistente")}</p>}
-        <FormSections>
+        <FormSections headingLevel={isPhone ? 2 : 3}>
           <FormSection id="identity" title={tr("teams.identita")} hint={tr("teams.come_si_chiama_e_a")}>
             <div className="form-grid">
               <div className="cols-2">

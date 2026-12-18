@@ -1,5 +1,5 @@
 import { useApi } from "../../../shared/api/context";
-import type { WorkflowRun } from "../../../shared/api/types";
+import { SECRET_MASK, type WorkflowRun } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
 import { serviceBaseUrl } from "../../../shared/lib/baseUrl";
 import { formatDateTime } from "../../../shared/lib/format";
@@ -14,6 +14,7 @@ const issue = (issues: Issue[], field: string) => issues.find((i) => i.scope ===
 function Webhook({ id, secret }: { id: string; secret: string }) {
   const api = useApi();
   const url = id ? `${serviceBaseUrl({ native: api.capabilities.native })}/hooks/${encodeURIComponent(id)}` : "";
+  const isMasked = secret === SECRET_MASK;
   return (
     <div className="webhook-info">
       {url ? (
@@ -21,15 +22,23 @@ function Webhook({ id, secret }: { id: string; secret: string }) {
       ) : (
         <p className="faint text-sm">{tr("workflows.l_indirizzo_compare_dopo_il")}</p>
       )}
-      {secret ? (
+      {!secret ? (
+        <p className="faint text-sm">{tr("workflows.il_segreto_viene_generato_dal")}</p>
+      ) : isMasked ? (
+        <Field
+          label={tr("workflows.segreto")}
+          htmlFor="wf-webhook-secret"
+          hint={tr("workflows.segreto_salvato_nascosto")}
+        >
+          <Input id="wf-webhook-secret" mono readOnly disabled value={SECRET_MASK} placeholder={SECRET_MASK} />
+        </Field>
+      ) : (
         <CopyField
           label={tr("workflows.segreto")}
           value={secret}
           secret
           hint={tr("workflows.mostralo_solo_a_chi_deve")}
         />
-      ) : (
-        <p className="faint text-sm">{tr("workflows.il_segreto_viene_generato_dal")}</p>
       )}
       <p className="faint text-xs">
         {trNode("workflows.invia_il_segreto_nell_header", {

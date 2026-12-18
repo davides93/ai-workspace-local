@@ -3,6 +3,7 @@ import { navigate } from "../../../app/router";
 import type { EvalSuite } from "../../../shared/api/types";
 import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { Button, DecisionDialog, EmptyState, Field, Icon, Panel, Textarea } from "../../../shared/ui";
 import { useDeleteEvalSuite, useSaveEvalSuite } from "../api";
 import { blankSuite, parseSuiteText, suiteText } from "../model/evals";
@@ -19,6 +20,7 @@ function freeId(suites: EvalSuite[]): string {
 
 /** The open suite: its tasks at a glance, the JSON to edit, run and delete. The server has the last word on what is valid. */
 export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: EvalSuite[] }) {
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const isNew = suiteId === NEW_SUITE;
   const saved = isNew ? undefined : suites.find((s) => s.id === suiteId);
   const initial = isNew ? suiteText(blankSuite(freeId(suites))) : saved ? suiteText(saved) : "";
@@ -34,6 +36,7 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
     return (
       <EmptyState
         icon="check"
+        headingLevel={isPhone ? 1 : 3}
         title={tr("evals.suite_non_trovata")}
         description={tr("evals.potrebbe_essere_stata_eliminata_da")}
       />
@@ -57,6 +60,7 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
   return (
     <div className="stack stack-lg ev-detail">
       <Panel
+        headingLevel={isPhone ? 1 : 2}
         title={saved?.name ?? tr("evals.nuova_suite")}
         icon="check"
         actions={

@@ -247,6 +247,7 @@ export function DatasetsTab({
     {
       key: "rm",
       header: "",
+      headerLabel: t("training.azioni"),
       render: (d) => (
         <Button
           size="sm"

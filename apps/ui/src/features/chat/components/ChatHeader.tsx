@@ -205,7 +205,7 @@ export function ChatHeader({
               title={t("chat.profilo", {
                 name: profile.name,
                 runtime_id: profile.runtime_id,
-                p: profile.model || "nessun modello",
+                p: profile.model || t("chat.nessun_modello"),
               })}
             >
               {simple ? (

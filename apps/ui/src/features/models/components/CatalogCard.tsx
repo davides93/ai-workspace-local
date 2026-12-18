@@ -121,7 +121,9 @@ export function CatalogCard({
               ? tr("models.avvio")
               : state === "blocked"
                 ? tr("models.non_compatibile")
-                : `Scarica ${catalogSize(c) ?? ""}`.trim()}
+                : catalogSize(c)
+                  ? tr("models.scarica_2", { p: catalogSize(c)! })
+                  : tr("models.scarica")}
           </Button>
         )}
         {c.source.kind === "hf" && (

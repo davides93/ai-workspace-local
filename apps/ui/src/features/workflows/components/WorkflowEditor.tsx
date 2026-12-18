@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link, parseHash, setQuery, useQueryParams } from "../../../app/router";
-import type { WorkflowDef } from "../../../shared/api/types";
+import { SECRET_MASK, type WorkflowDef } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
 import { slugify, uniqueSlug } from "../../../shared/lib/slug";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   BackLink,
@@ -76,9 +77,11 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const del = useDeleteWorkflow();
   const run = useRunWorkflow();
   const query = useQueryParams();
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const isNew = workflowId === NEW_WORKFLOW;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
+  const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
   const list = useMemo(() => wfs.data ?? [], [wfs.data]);
   const tab: DetailTab = isNew
     ? query.tab === "advanced"
@@ -150,6 +153,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   );
 
   const secret = saved?.trigger.kind === "webhook" ? (saved.trigger.secret ?? "") : "";
+  const shownSecret = revealedSecret && saved && revealedSecret.id === saved.id ? revealedSecret.secret : secret;
   const wfRuns = useMemo(() => (runs.data ?? []).filter((r) => r.workflow_id === workflowId), [runs.data, workflowId]);
   const openRun = wfRuns.find((r) => r.id === query.run);
 
@@ -163,6 +167,9 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
       const out = await save.mutateAsync(
         defFromPlain({ ...plain, id, enabled: isNew ? false : saved.enabled }, secret),
       );
+      if (out.trigger.kind === "webhook" && out.trigger.secret && out.trigger.secret !== SECRET_MASK) {
+        setRevealedSecret({ id: out.id, secret: out.trigger.secret });
+      }
       if (isNew) guard.go(`/workflows/${encodeURIComponent(out.id)}`);
       return true;
     } catch {
@@ -192,6 +199,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
       <Panel>
         <EmptyState
           icon="flow"
+          headingLevel={isPhone ? 1 : 3}
           title={tr("workflows.workflow_non_trovato")}
           description={tr("workflows.questo_workflow_non_esiste_piu")}
           action={
@@ -209,13 +217,14 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   return (
     <div className="stack stack-lg">
       <Panel
+        headingLevel={isPhone ? 1 : 2}
+        backAction={
+          <BackLink to="/workflows" label={tr("workflows.workflow")} srSuffix={tr("workflows.back_to_workflows")} />
+        }
         title={
-          <>
-            <BackLink to="/workflows" label={tr("workflows.workflow")} srSuffix={tr("workflows.back_to_workflows")} />
-            <span className="wf-title">
-              {plain.name.trim() || (isNew ? tr("workflows.nuovo_workflow") : tr("workflows.senza_nome"))}
-            </span>
-          </>
+          <span className="wf-title">
+            {plain.name.trim() || (isNew ? tr("workflows.nuovo_workflow") : tr("workflows.senza_nome"))}
+          </span>
         }
         actions={
           !isNew && (
@@ -263,12 +272,13 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
         <TabPanel idPrefix="wfd" id={tab}>
           {tab === "editor" && (
             <EditorTab
+              headingLevel={isPhone ? 2 : 3}
               draft={draft}
               setDraft={setDraft}
               issues={shown}
               catalog={catalog}
               workflowId={isNew ? "" : saved.id}
-              savedSecret={secret}
+              savedSecret={shownSecret}
               enabled={saved.enabled}
               lastRun={wfRuns[0]}
               json={previewJson({ ...plain, id: liveId })}

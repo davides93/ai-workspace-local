@@ -68,7 +68,7 @@ import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
 import { forgetSessionImages } from "./model/imageCache";
-import { memoryFitNotice } from "./model/memoryFit";
+import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
 import { toUploads } from "./model/pending";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
@@ -206,7 +206,8 @@ export function ChatView() {
   );
   // "Ragionamento": offered only when the model of the session's profile can reason; the choice goes with every run.
   const models = useModels();
-  const reasons = canReason(models.data?.find((m) => m.id === profile?.model));
+  const profileModel = findLocalModel(models.data, profile?.model);
+  const reasons = canReason(profileModel);
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
   const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined });
   const feedback = useFeedback(openId, conv.items, conv.running);
@@ -538,7 +539,14 @@ export function ChatView() {
               running={conv.running}
               simple={simple}
               onOpenMenu={simple ? openMenu : undefined}
-              onOpenOptions={simple ? () => setShowOptions(true) : undefined}
+              onOpenOptions={
+                simple
+                  ? () => {
+                      setShowOptions(true);
+                      void models.refetch();
+                    }
+                  : undefined
+              }
               sessionsButton={
                 compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined
               }
@@ -759,7 +767,7 @@ export function ChatView() {
               profile={profile}
               role={profileRoleLabel(profile, models.data ?? [])}
               agent={agent}
-              memoryFit={memoryFitNotice(models.data?.find((m) => m.id === profile?.model))}
+              memoryFit={memoryFitNotice(profileModel)}
               thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
               voice={voice}
               models={profiles.data}

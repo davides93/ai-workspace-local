@@ -79,11 +79,21 @@ test.describe("keyboard", () => {
     expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`)).toEqual([]);
   });
 
-  /** A dialog traps the focus (Tab and Shift+Tab never leave it) and Esc closes it, giving the focus back. */
+  /** A dialog traps the focus (Tab and Shift+Tab never leave it), isolates #root while keeping toasts reachable, and Esc closes it, giving the focus back. */
   async function expectModal(page: Page, trigger: Locator, dialog: Locator) {
     await trigger.focus();
     await trigger.press("Enter");
     await expect(dialog).toBeVisible();
+    await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+    expect(await page.locator("#root").evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+    // ToastHost is portaled to document.body outside #root and remains non-inert.
+    expect(
+      await page
+        .locator(".toasts")
+        .evaluate(
+          (el) => el.parentElement === document.body && !(el as HTMLElement).inert && !el.hasAttribute("aria-hidden"),
+        ),
+    ).toBe(true);
     // The focus moved inside at once.
     await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
     for (let i = 0; i < 12; i++) {
@@ -102,6 +112,8 @@ test.describe("keyboard", () => {
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await expect(page.locator("#root")).not.toHaveAttribute("aria-hidden");
+    expect(await page.locator("#root").evaluate((el) => (el as HTMLElement).inert)).toBe(false);
     await expect(trigger).toBeFocused();
   }
 
@@ -276,6 +288,96 @@ test.describe("keyboard", () => {
       await expect(page.getByRole("textbox", { name: "Messaggio" })).toHaveValue(
         "Scarica un modello adatto a questo computer",
       );
+    });
+
+    test("stacked overlays isolate #root and the lower Sheet, and closing the child restores the parent before focus return", async ({
+      page,
+    }) => {
+      await openApp(page, "/chat");
+      const optionsBtn = page.getByRole("button", { name: /^Opzioni della conversazione/ });
+      await optionsBtn.click();
+      const sheet = page.getByRole("dialog", { name: "Opzioni della conversazione" });
+      await expect(sheet).toBeVisible();
+      const sheetOverlay = page.locator(".overlay-sheet");
+      await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+      expect(await sheetOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+
+      const deleteBtn = sheet.getByRole("button", { name: "Elimina chat" });
+      await deleteBtn.focus();
+      await page.keyboard.press("Enter");
+
+      const confirmDialog = page.getByRole("dialog", { name: /Elimina/ });
+      await expect(confirmDialog).toBeVisible();
+      await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+      await expect(sheetOverlay).toHaveAttribute("aria-hidden", "true");
+      expect(await sheetOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+
+      // Closing the child dialog restores the parent sheet and returns focus to the trigger button.
+      await page.keyboard.press("Escape");
+      await expect(confirmDialog).toBeHidden();
+      await expect(sheetOverlay).not.toHaveAttribute("aria-hidden");
+      expect(await sheetOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+      await expect(deleteBtn).toBeFocused();
+
+      // Closing the parent sheet restores #root.
+      await page.keyboard.press("Escape");
+      await expect(sheet).toBeHidden();
+      await expect(page.locator("#root")).not.toHaveAttribute("aria-hidden");
+      expect(await page.locator("#root").evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+    });
+
+    test("stacked MoreSheet + CollaboratorsSheet isolates MoreSheet and Tab reaches every <summary> disclosure", async ({
+      page,
+    }) => {
+      await openApp(page, "/chat");
+      await page
+        .getByRole("complementary", { name: "Sessioni" })
+        .getByRole("button", { name: "Altro", exact: true })
+        .click();
+      const more = page.getByRole("dialog", { name: "Altro" });
+      await expect(more).toBeVisible();
+      const collabTrigger = more.getByRole("button", { name: "Collaboratori" });
+      await collabTrigger.focus();
+      await page.keyboard.press("Enter");
+      const collab = page.getByRole("dialog", { name: "Collaboratori" });
+      await expect(collab).toBeVisible();
+
+      // #root and MoreSheet underneath are isolated while CollaboratorsSheet is open.
+      const moreOverlay = page.locator(".overlay-sheet").first();
+      await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+      await expect(moreOverlay).toHaveAttribute("aria-hidden", "true");
+      expect(await moreOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+
+      const summaries = collab.locator("details > summary");
+      const summaryCount = await summaries.count();
+      expect(summaryCount).toBeGreaterThan(0);
+
+      // Tabbing through CollaboratorsSheet visits every <summary> disclosure and stays inside the sheet.
+      let seenSummaries = 0;
+      const firstControl = collab.getByRole("button", { name: "Chiudi" });
+      await firstControl.focus();
+      for (let i = 0; i < 40; i++) {
+        await page.keyboard.press("Tab");
+        const info = await collab.evaluate((el) => {
+          const active = document.activeElement;
+          return {
+            inside: el.contains(active),
+            tag: active?.tagName.toLowerCase() ?? "",
+            isFirst: active === el.querySelector('button[aria-label="Chiudi"]'),
+          };
+        });
+        expect(info.inside, `Tab #${i + 1} stays inside CollaboratorsSheet`).toBe(true);
+        if (info.tag === "summary") seenSummaries++;
+        if (info.isFirst && i > 0) break;
+      }
+      expect(seenSummaries).toBe(summaryCount);
+
+      // Closing CollaboratorsSheet restores MoreSheet and returns focus to its trigger button.
+      await page.keyboard.press("Escape");
+      await expect(collab).toBeHidden();
+      await expect(moreOverlay).not.toHaveAttribute("aria-hidden");
+      expect(await moreOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+      await expect(collabTrigger).toBeFocused();
     });
   });
 });

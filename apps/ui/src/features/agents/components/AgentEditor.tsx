@@ -4,6 +4,7 @@ import { useUiMode } from "../../../app/useUiMode";
 import type { AgentProfile } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   BackLink,
@@ -50,6 +51,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
   const save = useSaveAgent();
   const [uiMode] = useUiMode();
   const del = useDeleteAgent();
+  const isPhone = useMediaQuery("(max-width: 700px)");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const isNew = agentId === NEW_AGENT;
   const list = useMemo(() => agents.data ?? [], [agents.data]);
@@ -127,6 +129,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
       <Panel>
         <EmptyState
           icon="agent"
+          headingLevel={isPhone ? 1 : 3}
           title={tr("agents.agente_non_trovato")}
           description={tr("agents.questo_agente_non_esiste_piu")}
           action={
@@ -144,14 +147,13 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
   return (
     <div className="stack stack-lg">
       <Panel
+        headingLevel={isPhone ? 1 : 2}
+        backAction={<BackLink to="/agents" label={tr("agents.agenti")} srSuffix={tr("agents.torna_agli_agenti")} />}
         title={
-          <>
-            <BackLink to="/agents" label={tr("agents.agenti")} srSuffix={tr("agents.torna_agli_agenti")} />
-            <span className="agent-title">
-              {draft.name.trim() || (isNew ? tr("agents.nuovo_agente") : tr("agents.senza_nome"))}
-              {builtin && <Pill tone="neutral">{tr("agents.integrato")}</Pill>}
-            </span>
-          </>
+          <span className="agent-title">
+            {draft.name.trim() || (isNew ? tr("agents.nuovo_agente") : tr("agents.senza_nome"))}
+            {builtin && <Pill tone="neutral">{tr("agents.integrato")}</Pill>}
+          </span>
         }
         actions={
           !isNew && (
@@ -178,7 +180,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
           </p>
         )}
         {from && isNew && <p className="faint text-sm mb-3">{tr("agents.copia_di_un_agente_esistente")}</p>}
-        <FormSections>
+        <FormSections headingLevel={isPhone ? 2 : 3}>
           <FormSection id="identity" title={tr("agents.identita")} hint={tr("agents.chi_e_e_come_si")}>
             <IdentitySection agent={draft} issues={shown} onChange={change} isNew={isNew} />
           </FormSection>

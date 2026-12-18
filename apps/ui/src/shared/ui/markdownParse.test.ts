@@ -83,6 +83,38 @@ describe("inline", () => {
   it("decodes the common entities to text", () => {
     expect(parseInline("a &lt; b &amp; c")).toEqual([text("a < b & c")]);
   });
+  it("parses inline math with $...$ and \\(...\\)", () => {
+    expect(parseInline("Energy $E = mc^2$ and \\(a^2 + b^2 = c^2\\).")).toEqual([
+      text("Energy "),
+      { t: "math", v: "E = mc^2" },
+      text(" and "),
+      { t: "math", v: "a^2 + b^2 = c^2" },
+      text("."),
+    ]);
+    expect(parseInline("Inline \\(\\frac{1}{2}\\) inside *emphasis $a * b$*")).toEqual([
+      text("Inline "),
+      { t: "math", v: "\\frac{1}{2}" },
+      text(" inside "),
+      { t: "em", c: [text("emphasis "), { t: "math", v: "a * b" }] },
+    ]);
+  });
+  it("rejects currency patterns and keeps math delimiters literal inside code spans", () => {
+    expect(parseInline("Costs $5 and $10 today.")).toEqual([text("Costs $5 and $10 today.")]);
+    expect(parseInline("Range $5-$10 or $5/$10.")).toEqual([text("Range $5-$10 or $5/$10.")]);
+    expect(parseInline("Costs $5 and $x$ is a variable.")).toEqual([
+      text("Costs $5 and "),
+      { t: "math", v: "x" },
+      text(" is a variable."),
+    ]);
+    expect(parseInline("Escaped \\$x\\$ and spaces $ x $ stay text.")).toEqual([
+      text("Escaped $x$ and spaces $ x $ stay text."),
+    ]);
+    expect(parseInline("`$x$` and `\\(y\\)`")).toEqual([
+      { t: "code", v: "$x$" },
+      text(" and "),
+      { t: "code", v: "\\(y\\)" },
+    ]);
+  });
 });
 
 describe("blocks", () => {
@@ -193,6 +225,22 @@ describe("blocks", () => {
   it("normalizes CRLF and tabs", () => {
     expect(kinds(parseBlocks("- a\r\n\t- b\r\n"))).toEqual(["list"]);
   });
+  it("parses single-line and multi-line display math blocks with $$...$$ and \\[...\\]", () => {
+    expect(parseBlocks("$$E = mc^2$$")).toEqual([{ t: "math", v: "E = mc^2" }]);
+    expect(parseBlocks("\\[a^2 + b^2 = c^2\\]")).toEqual([{ t: "math", v: "a^2 + b^2 = c^2" }]);
+    expect(parseBlocks("Before\n$$\n\\int_0^1 x^2 \\, dx\n$$\nAfter")).toEqual([
+      { t: "p", c: [text("Before")] },
+      { t: "math", v: "\\int_0^1 x^2 \\, dx" },
+      { t: "p", c: [text("After")] },
+    ]);
+    expect(parseBlocks("\\[\n\\sum_{i=1}^n i\n\\]")).toEqual([{ t: "math", v: "\\sum_{i=1}^n i" }]);
+    // Unclosed display math while streaming runs to the end
+    expect(parseBlocks("$$\n\\alpha + \\beta")).toEqual([{ t: "math", v: "\\alpha + \\beta" }]);
+    // Escaped bracket at line start without closing \] stays a paragraph
+    expect(kinds(parseBlocks("\\[1] footnote"))).toEqual(["p"]);
+    // Display math inside a code fence stays code
+    expect(parseBlocks("```tex\n$$\nx^2\n$$\n```")).toEqual([{ t: "code", lang: "tex", v: "$$\nx^2\n$$" }]);
+  });
 });
 
 describe("caching and streaming", () => {
@@ -249,5 +297,33 @@ describe("caching and streaming", () => {
     const list = `${"x".repeat(80)}\n\n- a\n\n- b\n\n- c`;
     expect(stableCut(list)).toBe(0);
     expect(parseMarkdown(list)).toEqual(parseBlocks(list));
+  });
+  it("does not cut inside an open display math block and matches direct parse across streaming prefixes", () => {
+    const dollarMath = `${"x".repeat(80)}\n\n$$\na = 1\n\nb = 2\n$$`;
+    expect(stableCut(dollarMath)).toBe(dollarMath.indexOf("$$"));
+    const bracketMath = `${"x".repeat(80)}\n\n\\[\na = 1\n\nb = 2\n\\]`;
+    expect(stableCut(bracketMath)).toBe(bracketMath.indexOf("\\["));
+
+    const mathDoc = [
+      "Introduzione abbastanza lunga da superare la soglia della cache incrementale in streaming. ".repeat(3),
+      "",
+      "Formula inline $E = mc^2$ e \\(\\alpha + \\beta\\) con prezzo $5 e $10.",
+      "",
+      "$$",
+      "\\int_0^1 x^2 \\, dx",
+      "",
+      "= \\frac{1}{3}",
+      "$$",
+      "",
+      "\\[",
+      "a^2 + b^2 = c^2",
+      "\\]",
+      "",
+      "Conclusione.",
+    ].join("\n");
+    for (let n = 1; n <= mathDoc.length; n += 5) {
+      const part = mathDoc.slice(0, n);
+      expect(parseMarkdown(part)).toEqual(parseBlocks(part));
+    }
   });
 });

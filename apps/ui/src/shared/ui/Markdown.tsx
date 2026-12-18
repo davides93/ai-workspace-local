@@ -1,10 +1,77 @@
-import { createElement, Fragment, memo, type ReactNode, useMemo } from "react";
+import { createElement, Fragment, memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { cx } from "../lib/cx";
 import { CodeBlock } from "./CodeBlock";
 import { type Block, type Inline, type ListItem, parseMarkdown } from "./markdownParse";
 import "./markdown.css";
 
 import { t as tr } from "../i18n";
+
+type Katex = { renderToString: typeof import("katex").renderToString };
+
+let katexMod: Katex | undefined;
+let katexLoading: Promise<Katex> | undefined;
+
+/** Loads KaTeX on demand (separate lazy chunk); a failed fetch is retried on the next math node. */
+export function loadKatex(): Promise<Katex> {
+  katexLoading ??= import("katex").then(
+    (m) => {
+      const resolved = ("default" in m && m.default ? m.default : m) as Katex;
+      katexMod = resolved;
+      return resolved;
+    },
+    (e: unknown) => {
+      katexLoading = undefined;
+      throw e;
+    },
+  );
+  return katexLoading;
+}
+
+const MathView = memo(function MathView({ tex, display }: { tex: string; display: boolean }) {
+  const [katex, setKatex] = useState<Katex | undefined>(katexMod);
+  useEffect(() => {
+    if (katex) return;
+    let alive = true;
+    loadKatex().then(
+      (m) => alive && setKatex(m),
+      () => {
+        /* keep plain TeX fallback */
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [katex]);
+
+  const markup = useMemo(() => {
+    if (!katex || !tex) return null;
+    try {
+      return katex.renderToString(tex, {
+        displayMode: display,
+        output: "mathml",
+        trust: false,
+        throwOnError: false,
+      });
+    } catch {
+      return null;
+    }
+  }, [katex, tex, display]);
+
+  if (display) {
+    return markup ? (
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renders MathML with trust: false
+      <div className="md-math-block" dangerouslySetInnerHTML={{ __html: markup }} />
+    ) : (
+      <div className="md-math-block md-math-fallback">{tex}</div>
+    );
+  }
+  return markup ? (
+    // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renders MathML with trust: false
+    <span className="md-math-inline" dangerouslySetInnerHTML={{ __html: markup }} />
+  ) : (
+    <span className="md-math-inline md-math-fallback">{tex}</span>
+  );
+});
 
 function renderInline(nodes: Inline[]): ReactNode[] {
   return nodes.map((n, i) => {
@@ -13,6 +80,8 @@ function renderInline(nodes: Inline[]): ReactNode[] {
         return <Fragment key={i}>{n.v}</Fragment>;
       case "code":
         return <code key={i}>{n.v}</code>;
+      case "math":
+        return <MathView key={i} tex={n.v} display={false} />;
       case "strong":
         return <strong key={i}>{renderInline(n.c)}</strong>;
       case "em":
@@ -63,6 +132,8 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
       return createElement(`h${block.level + 2}`, { className: `md-h md-h${block.level}` }, renderInline(block.c));
     case "code":
       return <CodeBlock code={block.v} title={block.lang || undefined} lang={block.lang} />;
+    case "math":
+      return <MathView tex={block.v} display />;
     case "list": {
       const items = block.items.map((it, i) => <ListItemView key={i} item={it} tight={block.tight} />);
       return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;

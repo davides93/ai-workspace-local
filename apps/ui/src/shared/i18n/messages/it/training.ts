@@ -22,6 +22,7 @@ export const trainingIt = {
   "training.metodo": "Metodo",
   "training.metriche": "Metriche",
   "training.creato": "Creato",
+  "training.azioni": "Azioni",
   "training.copia_il_percorso": "Copia il percorso",
   "training.elimina": "Elimina {name}",
   "training.un_adapter_va_caricato_insieme":

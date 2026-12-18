@@ -126,6 +126,7 @@ export function App() {
               <div className="page">
                 <EmptyState
                   icon="search"
+                  headingLevel={1}
                   title={t("shell.pagina_non_trovata")}
                   description={t("shell.questo_indirizzo_non_corrisponde_a")}
                   action={

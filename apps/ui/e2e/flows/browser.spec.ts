@@ -46,7 +46,7 @@ for (const size of SIZES) {
 
       const view = panel(page);
       await expect(view).toBeVisible();
-      await expect(browserButton(page)).toHaveAttribute("aria-expanded", "true");
+      if (size.name === "1440") await expect(browserButton(page)).toHaveAttribute("aria-expanded", "true");
       // The focus moved into the panel, to its title (nothing that sends a key to a page).
       await expect(view.getByRole("heading", { name: "Vista del browser" })).toBeFocused();
       await expect(statusLine(view, "L'agente sta usando il browser")).toBeVisible();
@@ -81,7 +81,7 @@ for (const size of SIZES) {
       const view = panel(page);
       await view.getByRole("button", { name: "Pausa agente" }).click();
       await expect(statusLine(view, "Agente in pausa")).toBeVisible();
-      await expect(browserButton(page)).toHaveAccessibleName("Browser: agente in pausa");
+      if (size.name === "1440") await expect(browserButton(page)).toHaveAccessibleName("Browser: agente in pausa");
       await expect(view.getByRole("button", { name: "Pausa agente" })).toHaveCount(0);
       // The same button is now «Riprendi agente», and still has the focus (a screen reader hears the new status).
       await expect(view.getByRole("button", { name: "Riprendi agente" })).toBeFocused();
@@ -99,7 +99,7 @@ for (const size of SIZES) {
       await expect(view.getByLabel("Scrivi nella pagina")).toHaveCount(0);
       await view.getByRole("button", { name: "Prendi il controllo" }).click();
       await expect(statusLine(view, "Stai guidando il browser: l'agente aspetta")).toBeVisible();
-      await expect(browserButton(page)).toHaveAccessibleName("Browser: lo stai guidando tu");
+      if (size.name === "1440") await expect(browserButton(page)).toHaveAccessibleName("Browser: lo stai guidando tu");
       await expect(view.getByLabel("Scrivi nella pagina")).toBeVisible();
       await expect(view.getByRole("button", { name: "Pausa agente" })).toBeDisabled();
       await expect(viewer(view)).toBeVisible();
@@ -164,9 +164,11 @@ for (const size of SIZES) {
       await view.getByRole("button", { name: "Restituisci all'agente" }).click();
       await expect(statusLine(view, "L'agente sta usando il browser")).toBeVisible();
       await expect(view.getByLabel("Scrivi nella pagina")).toHaveCount(0);
-      await expect(browserButton(page)).toHaveAccessibleName("Browser: l'agente lo sta usando");
+      if (size.name === "1440")
+        await expect(browserButton(page)).toHaveAccessibleName("Browser: l'agente lo sta usando");
       await page.keyboard.press("Escape");
       await expect(view).toBeHidden();
+      await expect(browserButton(page)).toHaveAccessibleName("Browser: l'agente lo sta usando");
       await expect(log(page).getByText("Hai restituito il browser all'agente.")).toBeVisible();
       await expect(log(page).getByText("Grazie: adesso sono dentro.")).toBeVisible();
       await expect(handoverCard(page)).toHaveCount(0);

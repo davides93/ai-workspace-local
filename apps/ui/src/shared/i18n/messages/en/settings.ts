@@ -255,6 +255,10 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.privacy_proattivo_locale": "Proactive assistant: does not read the web.",
   "settings.privacy_non_blocca":
     "It does not block: model downloads when you ask, the agent's browser, channels and the MCP servers you connected.",
+  "settings.layer_default": "default",
+  "settings.layer_global": "global",
+  "settings.layer_device": "device",
+  "settings.layer_workspace": "workspace",
   "settings.privacy_cloud_masking": "Cloud masking",
   "settings.privacy_cloud_masking_hint":
     "Default for remote models and non-loopback servers: masks secrets and personal data before sending.",

@@ -13,7 +13,7 @@ import {
 } from "react";
 import type { BrowserDialog, BrowserState } from "../../shared/api/types";
 import { cx } from "../../shared/lib/cx";
-import { Button, Icon } from "../../shared/ui";
+import { Button, Icon, useModal } from "../../shared/ui";
 import { useAnnounce } from "../ask/useAskFocus";
 import { type FrameView, onFlushBrowserInput, useBrowserActions, useBrowserFrames, useDocumentHidden } from "./api";
 import {
@@ -168,6 +168,7 @@ export function BrowserLive({
 
       {state.dialog && (
         <SiteDialog
+          key={`${state.dialog.kind}|${state.dialog.message}|${state.dialog.default_text}`}
           dialog={state.dialog}
           canAnswer={c.canAnswerDialog && !actions.answering}
           onAnswer={(accept, text) =>
@@ -492,7 +493,7 @@ export function focusIsInView(active: Element | null): boolean {
   return active.closest(".bl, .ws-browser, .bl-sheet, .bl-drawer") !== null;
 }
 
-function SiteDialog({
+export function SiteDialog({
   dialog,
   canAnswer,
   onAnswer,
@@ -504,16 +505,26 @@ function SiteDialog({
   const uid = useId();
   const shape = dialogShape(dialog);
   const root = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLElement | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const said = useAnnounce(
     t("browser.finestra_annuncio", { title: shape.title, message: clipDialogMessage(dialog.message) }),
   );
+
+  useEffect(() => {
+    host.current = root.current?.closest<HTMLElement>(".bl") ?? null;
+  }, []);
+
   // A window of the site stops the page: the person is taken to its answer (the field of a prompt, else «OK»), but only from the view or from
   // nowhere. From anywhere else (the message box, say) the focus stays and the live region above says that a window waits.
-  useEffect(() => {
-    if (canAnswer && focusIsInView(document.activeElement))
-      root.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
-  }, [canAnswer, dialog.kind, dialog.message]);
+  useModal(root, () => onAnswer(false), {
+    enabled: canAnswer,
+    autoFocus: (opener) => focusIsInView(opener),
+    escapeCloses: shape.cancel,
+    isolateBackground: false,
+    fallbackFocus: () =>
+      host.current?.querySelector<HTMLElement>('.bl-viewer[tabindex="0"], .bl-actions button:not([disabled])') ?? null,
+  });
 
   const accept = () => onAnswer(true, shape.field ? (field.current?.value ?? dialog.default_text) : undefined);
   return (
@@ -521,17 +532,10 @@ function SiteDialog({
       ref={root}
       className="bl-dialog"
       role="alertdialog"
+      tabIndex={-1}
       data-own-keys=""
       aria-labelledby={`${uid}-t`}
       aria-describedby={`${uid}-m`}
-      onKeyDown={(e) => {
-        if (!canAnswer || e.nativeEvent.isComposing) return;
-        if (e.key === "Escape" && shape.cancel) {
-          e.preventDefault();
-          e.stopPropagation();
-          onAnswer(false);
-        }
-      }}
     >
       <p className="sr-only" role="status">
         {said}

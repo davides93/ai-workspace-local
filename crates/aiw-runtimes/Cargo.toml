@@ -19,7 +19,7 @@ testing = []
 
 [dependencies]
 llama-cpp-2 = { version = "0.1.160", optional = true, default-features = false }
-aiw-core.workspace = true
+aiw-core = { workspace = true, features = ["redaction"] }
 async-trait.workspace = true
 dirs.workspace = true
 futures.workspace = true

@@ -8,4 +8,6 @@ export const commonIt = {
     "Automatica segue la lingua del dispositivo. Vale anche per le risposte degli assistenti nelle nuove conversazioni.",
   "common.error_unknown": "Errore sconosciuto",
   "common.error_network": "Impossibile raggiungere il workspace: controlla la connessione.",
+  "error.cloud_egress_blocked":
+    "I modelli remoti/cloud sono bloccati (Impostazioni → Privacy → Solo locale): scegli un modello locale o consenti i modelli remoti per usare {runtime_id}.",
 } as const;

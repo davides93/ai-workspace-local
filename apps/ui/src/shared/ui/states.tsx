@@ -16,16 +16,17 @@ export function EmptyState({
 }: {
   icon?: string;
   title: string;
-  /** `2` when the state sits straight under the page title (no section heading in between), so no level is skipped. */
-  headingLevel?: 2 | 3;
+  /** `1` for full-page states (404), `2` when the state sits straight under the page title (no section heading in between), so no level is skipped. */
+  headingLevel?: 1 | 2 | 3;
   description?: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
+  const Heading = `h${headingLevel}` as const;
   return (
     <div className={cx("empty", className)}>
       {icon && <Icon name={icon} size={22} />}
-      {headingLevel === 2 ? <h2>{title}</h2> : <h3>{title}</h3>}
+      <Heading>{title}</Heading>
       {description && <p className="muted">{description}</p>}
       {action && <div className="row">{action}</div>}
     </div>
@@ -38,16 +39,20 @@ export function ErrorState({
   onRetry,
   title = tr("ui.qualcosa_non_ha_funzionato"),
   retrying,
+  headingLevel = 3,
 }: {
   error: unknown;
   onRetry?: () => void;
   title?: string;
   retrying?: boolean;
+  /** `1` for full-page error boundaries, `2` directly under the page title, `3` inside a section. */
+  headingLevel?: 1 | 2 | 3;
 }) {
+  const Heading = `h${headingLevel}` as const;
   return (
     <div className="empty error-state" role="alert">
       <Icon name="alert" size={22} />
-      <h3>{title}</h3>
+      <Heading>{title}</Heading>
       <p className="muted">{errorMessage(error)}</p>
       {onRetry && (
         <Button size="sm" icon="refresh" onClick={onRetry} disabled={retrying}>
