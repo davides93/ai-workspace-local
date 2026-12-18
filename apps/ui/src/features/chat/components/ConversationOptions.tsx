@@ -9,8 +9,9 @@ import type { MemoryFitNotice } from "../model/memoryFit";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
+import { openMenu } from "../../../app/shell/openMenu";
 
-import { t } from "../../../shared/i18n";
+import { t, tNode } from "../../../shared/i18n";
 
 const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
 
@@ -43,7 +44,7 @@ export function ConversationOptions({
     override?: RoutingMode;
     workspaceDefault: RoutingMode;
     ceiling: RoutingMode | null;
-    blockedByPrivacy?: boolean;
+    privacyLocked?: boolean;
     onChange: (mode: RoutingMode | null) => void;
   };
   onDeleted?: (id: string) => void;
@@ -60,7 +61,8 @@ export function ConversationOptions({
   const renameErrorId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
   const restoreRenameFocusRef = useRef(false);
-  const routingRestricted = routing?.ceiling !== null && routing?.ceiling !== undefined && routing.ceiling !== "hybrid_auto";
+  const routingPrivacyLocked = routing?.privacyLocked === true;
+  const routingRestricted = !routingPrivacyLocked && routing?.ceiling !== null && routing?.ceiling !== undefined && routing.ceiling !== "hybrid_auto";
 
   useEffect(() => {
     if (!renaming && restoreRenameFocusRef.current) {
@@ -174,7 +176,7 @@ export function ConversationOptions({
               <label className="eyebrow" htmlFor="ws-opt-routing">{t("chat.opz_routing")}</label>
               <Select
                 id="ws-opt-routing"
-                value={routing.override ?? ""}
+                value={routingPrivacyLocked ? "" : (routing.override ?? "")}
                 onChange={(e) => {
                   const v = e.target.value;
                   if (v === "") routing.onChange(null);
@@ -188,11 +190,23 @@ export function ConversationOptions({
                   </option>
                 ))}
               </Select>
-              <span className="muted text-sm">{routingModeHint(routing.blockedByPrivacy ? "local_only" : (routing.override ?? routing.workspaceDefault))}</span>
-              {routing.blockedByPrivacy ? (
+              <span className="muted text-sm">{routingModeHint(routingPrivacyLocked ? "local_only" : (routing.override ?? routing.workspaceDefault))}</span>
+              {routingPrivacyLocked ? (
                 <div className="ws-note ws-note-warn" role="status" data-testid="conv-routing-privacy-notice">
                   <Icon name="lock" size={15} />
-                  <span>{t("shell.routing_privacy_blocked_reason")}</span>
+                  <span>
+                    {tNode("shell.routing_privacy_locked", {
+                      link: (
+                        <button
+                          type="button"
+                          className="ws-note-link"
+                          onClick={() => { onClose(); openMenu("privacy"); }}
+                        >
+                          {t("settings.privacy_e_controllo")}
+                        </button>
+                      ),
+                    })}
+                  </span>
                 </div>
               ) : routingRestricted && routing.ceiling && (
                 <div className="ws-note ws-note-warn" role="status">

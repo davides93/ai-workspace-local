@@ -391,9 +391,7 @@ impl RunHost for EngineHost {
             None => aiw_runtimes::PrivacyHooks::default(),
         };
         self.engine
-            .0
-            .runtimes
-            .backend_for_with_privacy(
+            .open_backend_with_privacy(
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
                 profile.params.context,
@@ -630,9 +628,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
         self.engine.ensure_runtime_allowed(&p.runtime_id, false)?;
         let backend = self
             .engine
-            .0
-            .runtimes
-            .backend_for(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
+            .open_backend(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),
@@ -641,7 +637,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             max_tokens: p.params.max_tokens,
             ..Default::default()
         };
-        Self::collect_text(backend, req, CancellationToken::new()).await
+        Self::collect_text(backend, req, self.cancel.clone()).await
     }
 
     async fn run_subworkflow(&self, parent_run_id: &str, workflow_id: &str, inputs: Map<String, Value>, depth: u32) -> Result<String> {

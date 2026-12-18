@@ -1475,7 +1475,7 @@ pub(crate) async fn start_chain(
                             continue;
                         }
                     }
-                    if matches!(e, Error::Cancelled | Error::Denied(_)) {
+                    if matches!(e, Error::Cancelled) || e.is_denied() {
                         // Not a problem of the runtime: do not hide it behind another one.
                         return Err(e);
                     }
@@ -1684,11 +1684,7 @@ impl crate::Engine {
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine
-                            .0
-                            .runtimes
-                            .backend_for_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks)
-                            .await
+                        engine.open_backend_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks).await
                     })
                 },
             )
