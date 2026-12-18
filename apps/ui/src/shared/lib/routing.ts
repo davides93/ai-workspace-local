@@ -15,20 +15,26 @@ export function routingRank(mode: RoutingMode): number {
   return ROUTING_MODES.indexOf(mode);
 }
 
+/** Whether `privacy.allow_cloud_models` is explicitly `false` (Solo locale / Local only privacy mode). */
+export function isCloudModelsBlocked(config: ConfigView | undefined): boolean {
+  return config?.effective["privacy.allow_cloud_models"] === false;
+}
+
 /** Strictest `routing.mode` set by the workspace config layer, if any (`WORKSPACE_TIGHTEN_ONLY`). */
 export function workspaceRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
   const ws = config?.layers.find((l) => l.name === "workspace")?.values["routing.mode"];
   return isRoutingMode(ws) ? ws : null;
 }
 
+/** Effective ceiling for global/shell routing controls: `local_only` when `privacy.allow_cloud_models` is false, else workspace ceiling. */
+export function effectiveRoutingCeiling(config: ConfigView | undefined): RoutingMode | null {
+  if (isCloudModelsBlocked(config)) return "local_only";
+  return workspaceRoutingCeiling(config);
+}
+
 /** Whether `mode` is forbidden by the workspace config ceiling (looser than the workspace allows). */
 export function isRoutingModeBlocked(mode: RoutingMode, ceiling: RoutingMode | null): boolean {
   return ceiling !== null && routingRank(mode) > routingRank(ceiling);
-}
-
-/** Whether global privacy settings block cloud models (`privacy.allow_cloud_models === false`). */
-export function isCloudModelsBlocked(config: ConfigView | undefined): boolean {
-  return config?.effective["privacy.allow_cloud_models"] === false;
 }
 
 /**
