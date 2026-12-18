@@ -514,7 +514,7 @@ export function ChatView() {
         <ChatHeader
           session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
           routing={routing} cloudMasked={cloudMasked}
-          routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
+          routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined, locked: cloudBlocked }}
           running={conv.running} simple={simple}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => { setShowOptions(true); void models.refetch(); } : undefined}
           onOpenModelControls={!simple ? openModelControls : undefined}
@@ -644,7 +644,7 @@ export function ChatView() {
             override: active?.routing_mode,
             workspaceDefault: workspaceRoutingDefault,
             ceiling: routingCeiling,
-            blockedByPrivacy: cloudBlocked,
+            privacyLocked: cloudBlocked,
             onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
           }}
           running={conv.running}

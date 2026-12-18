@@ -25,6 +25,10 @@ const SANDBOX_DETAIL: &str =
 /// Resolves a model id (as shown in the UI) to a file or directory path.
 pub type ModelResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
+/// Policy callback invoked before opening any `kind == "remote"` runtime backend.
+/// Returns `Ok(())` to allow egress or `Err(Error::Denied(...))` to block it.
+pub type EgressGuard = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;
+
 /// Resolves a model id to its paired multimodal projector (`mmproj`) file path, if any.
 pub type MmprojResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
@@ -53,6 +57,8 @@ pub struct RuntimeRegistry {
     mmproj_resolver: RwLock<Option<MmprojResolver>>,
     /// Exact known secrets loaded from the host engine for cloud privacy masking.
     secrets_provider: RwLock<Option<SecretsProvider>>,
+    /// Policy callback gating any `kind == "remote"` backend creation (e.g. `privacy.allow_cloud_models`).
+    egress_guard: RwLock<Option<EgressGuard>>,
     /// Workspace/global cloud privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
     privacy_defaults_provider: RwLock<Option<PrivacyDefaultsProvider>>,
     /// Single-flight lock per runtime id: check / stop / start of a sidecar never interleave.
@@ -96,6 +102,7 @@ impl RuntimeRegistry {
             resolver: RwLock::new(None),
             mmproj_resolver: RwLock::new(None),
             secrets_provider: RwLock::new(None),
+            egress_guard: RwLock::new(None),
             privacy_defaults_provider: RwLock::new(None),
             start_locks: StdMutex::new(HashMap::new()),
             inflight: StdMutex::new(HashMap::new()),
@@ -196,6 +203,23 @@ impl RuntimeRegistry {
     /// irreversible redaction on remote cloud backends.
     pub fn set_secrets_provider(&self, provider: SecretsProvider) {
         *self.secrets_provider.write().unwrap() = Some(provider);
+    }
+
+    /// Registers a policy callback invoked before opening any `kind == "remote"` runtime backend.
+    pub fn set_egress_guard(&self, guard: EgressGuard) {
+        *self.egress_guard.write().unwrap() = Some(guard);
+    }
+
+    /// Checks the registered egress policy for `kind == "remote"` manifests.
+    fn check_egress(&self, m: &RuntimeManifest) -> Result<()> {
+        if m.kind != "remote" {
+            return Ok(());
+        }
+        let guard = self.egress_guard.read().unwrap().clone();
+        if let Some(guard) = guard {
+            guard(&m.id)?;
+        }
+        Ok(())
     }
 
     /// Registers a callback supplying workspace/global cloud privacy defaults
@@ -912,6 +936,10 @@ impl RuntimeRegistry {
         // A routed offload never exceeds the runtime's own `gpu_layers` setting: someone who limits
         // the GPU by hand (to save memory) keeps that limit when the router picks the runtime.
         let gpu_layers = gpu_layers.map(|g| self.cap_gpu_layers(id, g));
+        // Enforce cloud egress policy even when a bridge is registered for a remote runtime id.
+        if let Ok(m) = self.manifest(id) {
+            self.check_egress(&m)?;
+        }
         let bridge = self.bridges.read().unwrap().get(id).cloned();
         if let Some(b) = bridge {
             let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
@@ -926,6 +954,7 @@ impl RuntimeRegistry {
             return Ok(b);
         }
         let m = self.manifest(id)?;
+        self.check_egress(&m)?;
         crate::adapters::validate(&m, adapters)?;
         let settings = self.settings(id)?;
         let timeout = Duration::from_secs(settings.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(900));
@@ -1023,10 +1052,16 @@ impl RuntimeRegistry {
     /// is already up and serves (or can serve, when it holds many models) `model`: an in-app
     /// bridge, a remote or external server, a running sidecar. `None` otherwise.
     pub async fn embedding_backend(&self, id: &str, model: &str) -> Option<Arc<dyn ChatBackend>> {
+        if let Ok(m) = self.manifest(id) {
+            if self.check_egress(&m).is_err() {
+                return None;
+            }
+        }
         if let Some(b) = self.bridges.read().unwrap().get(id).cloned() {
             return Some(b);
         }
         let m = self.manifest(id).ok()?;
+        self.check_egress(&m).ok()?;
         let settings = self.settings(id).ok()?;
         let timeout = Duration::from_secs(settings.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(900));
         let api_key = settings.get("api_key").and_then(|v| v.as_str()).map(String::from);
@@ -1574,6 +1609,40 @@ mod tests {
         .unwrap();
         let peer_strict = reg.backend_for("aiw-peer", Some("m"), None, &[], None).await.unwrap();
         assert!(matches!(peer_strict.chat(img_req, cancelled).await, Err(Error::Denied(_))));
+    }
+
+    #[tokio::test]
+    async fn egress_guard_blocks_remote_runtimes_and_allows_local_bridges() {
+        let (reg, _dir) = registry("linux");
+        reg.register_bridge("llama-embedded", Arc::new(crate::ScriptedBackend::new(vec![])));
+        reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
+        reg.update_settings("aiw-peer", json!({"base_url": "http://192.0.2.10:7777/v1"}).as_object().unwrap().clone()).unwrap();
+
+        let blocked = Arc::new(AtomicBool::new(true));
+        let flag = blocked.clone();
+        reg.set_egress_guard(Arc::new(move |id| {
+            if flag.load(Ordering::Relaxed) {
+                Err(Error::Denied(format!("egress blocked for {id}")))
+            } else {
+                Ok(())
+            }
+        }));
+
+        // Local bridge stays allowed.
+        assert!(reg.backend("llama-embedded", Some("m")).await.is_ok());
+        // Remote runtimes are rejected with Error::Denied.
+        assert!(matches!(reg.backend("remote-openai", Some("gpt-4o")).await, Err(Error::Denied(_))));
+        assert!(matches!(reg.backend_for("aiw-peer", Some("qwen"), None, &[], None).await, Err(Error::Denied(_))));
+        assert!(reg.embedding_backend("remote-openai", "text-embedding-3-small").await.is_none());
+
+        // Even a bridge registered under a remote runtime id is gated by the egress guard.
+        reg.register_bridge("remote-openai", Arc::new(crate::ScriptedBackend::new(vec![])));
+        assert!(matches!(reg.backend("remote-openai", Some("gpt-4o")).await, Err(Error::Denied(_))));
+
+        // Turning the guard off allows remote runtimes again.
+        blocked.store(false, Ordering::Relaxed);
+        assert!(reg.backend("remote-openai", Some("gpt-4o")).await.is_ok());
+        assert!(reg.backend("aiw-peer", Some("qwen")).await.is_ok());
     }
 
     #[tokio::test]
