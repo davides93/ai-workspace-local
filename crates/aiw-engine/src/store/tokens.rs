@@ -146,16 +146,6 @@ impl Store {
         Ok(())
     }
 
-    /// Replaces the hash, salt and prefix of a token (used only for the owner token, which keeps its row).
-    pub fn token_set_secret(&self, id: &str, salt: &str, hash: &str, prefix: &str) -> Result<()> {
-        self.conn
-            .lock()
-            .unwrap()
-            .execute("UPDATE api_tokens SET salt=?2, hash=?3, prefix=?4 WHERE id=?1", params![id, salt, hash, prefix])
-            .map_err(db)?;
-        Ok(())
-    }
-
     /// Raw dump of the table, for the test that checks that no secret is at rest.
     pub fn token_dump(&self) -> String {
         let c = self.conn.lock().unwrap();

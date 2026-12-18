@@ -3,6 +3,9 @@ import { t } from "../../../shared/i18n";
 
 export type ApprovalCommand = "allow" | "deny" | "prev" | "next";
 
+export const APPROVAL_SHORTCUT_ALLOW = "Alt+Shift+A";
+export const APPROVAL_SHORTCUT_DENY = "Alt+Shift+N";
+
 export interface KeyLike {
   key: string;
   code?: string;

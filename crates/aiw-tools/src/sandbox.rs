@@ -286,11 +286,6 @@ pub fn env_to_strip<I: IntoIterator<Item = String>>(names: I, allow: &[String]) 
     names.into_iter().filter(|n| is_secret_env(n) && !env_allowed(n, allow)).collect()
 }
 
-/// The variables of the daemon's environment a sandboxed child keeps.
-pub fn clean_environment(allow: &[String]) -> Vec<(String, String)> {
-    std::env::vars().filter(|(k, _)| !is_secret_env(k) || env_allowed(k, allow)).collect()
-}
-
 // ------------------------------------------------------------------ hidden paths
 
 pub use aiw_core::config::DEFAULT_DENY_READ;
