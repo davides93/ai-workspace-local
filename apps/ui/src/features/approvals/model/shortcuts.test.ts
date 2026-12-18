@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalShortcut, isTypingTarget, moveSelection, pendingLabel } from "./shortcuts";
+import { APPROVAL_SHORTCUT_ALLOW, APPROVAL_SHORTCUT_DENY, approvalShortcut, isTypingTarget, moveSelection, pendingLabel } from "./shortcuts";
 
 const key = (k: string, extra: Partial<Parameters<typeof approvalShortcut>[0]> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...extra });
 
@@ -50,6 +50,10 @@ describe("approval shortcuts", () => {
     expect(isTypingTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget)).toBe(true);
     expect(isTypingTarget({ tagName: "BUTTON" } as unknown as EventTarget)).toBe(false);
     expect(isTypingTarget(null)).toBe(false);
+  });
+  it("exports Alt+Shift+A and Alt+Shift+N shortcut constants", () => {
+    expect(APPROVAL_SHORTCUT_ALLOW).toBe("Alt+Shift+A");
+    expect(APPROVAL_SHORTCUT_DENY).toBe("Alt+Shift+N");
   });
   it("words the pending count in Italian", () => {
     expect(pendingLabel(1)).toBe("1 conferma in attesa");
