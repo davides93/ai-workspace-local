@@ -543,8 +543,8 @@ export function ChatView() {
   const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
   const routingOverridden = active?.routing_mode !== undefined;
   const headerRoutingMode = useMemo(
-    () => ({ effective: effectiveChatRouting, overridden: routingOverridden }),
-    [effectiveChatRouting, routingOverridden],
+    () => ({ effective: effectiveChatRouting, overridden: routingOverridden, locked: cloudBlocked }),
+    [effectiveChatRouting, routingOverridden, cloudBlocked],
   );
   const headerSessionsButton = useMemo(
     () => (compactSessions ? { onClick: openSessionsDrawer, expanded: showSessions } : undefined),
@@ -715,7 +715,7 @@ export function ChatView() {
             override: active?.routing_mode,
             workspaceDefault: workspaceRoutingDefault,
             ceiling: routingCeiling,
-            blockedByPrivacy: cloudBlocked,
+            privacyLocked: cloudBlocked,
             onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
           }}
           onDeleted={onDeleted} onClose={() => setShowOptions(false)}
