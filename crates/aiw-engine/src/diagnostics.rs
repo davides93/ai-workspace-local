@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 const SECRETS_CACHE_TTL: Duration = Duration::from_secs(5);
 
 /// All distinct `documents.kind` values inspected by [`Engine::known_secrets`].
-const SECRET_DOC_KINDS: [&str; 8] =
-    ["mcp", "mcp_oauth", "secret", "peer_token", "model_provider", "remote_agent", "channel", "agent_credential"];
+const SECRET_DOC_KINDS: [&str; 9] =
+    ["mcp", "mcp_oauth", "secret", "peer_token", "model_provider", "remote_agent", "channel", "agent_credential", "workflow"];
 
 pub(crate) struct CachedSecrets {
     pub(crate) doc_revision: u64,

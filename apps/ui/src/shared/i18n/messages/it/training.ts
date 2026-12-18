@@ -21,6 +21,7 @@ export const trainingIt = {
   "training.metodo": "Metodo",
   "training.metriche": "Metriche",
   "training.creato": "Creato",
+  "training.azioni": "Azioni",
   "training.copia_il_percorso": "Copia il percorso",
   "training.elimina": "Elimina {name}",
   "training.un_adapter_va_caricato_insieme": "Un adapter va caricato insieme al suo modello base, da un profilo di inferenza.",
