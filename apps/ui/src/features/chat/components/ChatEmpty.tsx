@@ -12,7 +12,16 @@ const TASKS = [
 ] as const;
 
 /** A session with no messages yet: what the agent does and a few prompts to start from (`simple`: tasks of everyday life as cards). */
-export function ChatEmpty({ onPick, simple = false }: { onPick: (text: string) => void; simple?: boolean }) {
+export function ChatEmpty({ onPick, simple = false, hasDocuments = true, onOpenDocuments, onPickDocuments }: {
+  onPick: (text: string) => void;
+  simple?: boolean;
+  /** Whether at least one saved document exists in the Knowledge Base. */
+  hasDocuments?: boolean;
+  /** Opens the inline Documents drawer when the user clicks "Search my documents" with an empty archive. */
+  onOpenDocuments?: () => void;
+  /** Inserts the starter prompt and opens the collection picker when documents already exist. */
+  onPickDocuments?: (text: string) => void;
+}) {
   if (simple) {
     return (
       <div className="ws-hero">
@@ -20,7 +29,17 @@ export function ChatEmpty({ onPick, simple = false }: { onPick: (text: string) =
         <ul className="ws-tasks" aria-label={t("chat.idee_per_iniziare")}>
           {TASKS.map((k) => (
             <li key={k.id}>
-              <button type="button" className="ws-task" onClick={() => onPick(t(k.text))}>
+              <button
+                type="button"
+                className="ws-task"
+                onClick={() => {
+                  if (k.id === "documenti") {
+                    if (!hasDocuments && onOpenDocuments) return onOpenDocuments();
+                    if (hasDocuments && onPickDocuments) return onPickDocuments(t(k.text));
+                  }
+                  onPick(t(k.text));
+                }}
+              >
                 <span className="ws-task-title">{t(k.title)}</span>
                 <span className="ws-task-hint">{t(k.hint)}</span>
               </button>

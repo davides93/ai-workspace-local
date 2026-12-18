@@ -85,6 +85,7 @@
 .asb { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); min-width: 0; }
 .asb-stopped { border-color: var(--crit); }
 .asb-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.asb-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .asb-title { font-size: var(--fs-xs); font-weight: 650; color: var(--fg); }
 .asb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--fg-muted); min-width: 0; }
 .asb-sep { opacity: 0.45; }
@@ -101,6 +102,7 @@
 .sr-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .sr-name { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .sr-detail { margin: 0; overflow-wrap: anywhere; }
+.sr-refusal { margin: 2px 0 0; color: var(--crit); overflow-wrap: anywhere; }
 .sr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex: none; }
 
 /* A phone: bigger targets for the commands and the summaries that open the history. */

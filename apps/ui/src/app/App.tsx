@@ -16,7 +16,7 @@ import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
 import { onOpenMenu, type MenuSection } from "./shell/openMenu";
 import { useCommands } from "./palette/useCommands";
-import { routeLabel } from "./navigation";
+import { hasNavigation, routeLabel } from "./navigation";
 import { routeGate, SIMPLE_HOME } from "./routeGate";
 import { useUiMode } from "./useUiMode";
 import { RouteProvider, Link, navigate, useRoute } from "./router";
@@ -101,11 +101,11 @@ export function App() {
   }, [resolved, mode, locale]);
 
   const View = resolved?.route.View;
-  const simple = mode === "simple";
+  const showNav = hasNavigation(ROUTES, mode);
   return (
-    <div className={simple ? "shell is-simple" : "shell"}>
+    <div className={showNav ? "shell" : "shell is-simple"} data-ui-mode={mode}>
       <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>{t("shell.vai_al_contenuto")}</button>
-      {!simple && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => { setMoreSection(undefined); setMoreOpen(true); }} />}
+      {showNav && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => { setMoreSection(undefined); setMoreOpen(true); }} />}
 
       <main className="main" ref={mainRef} tabIndex={-1} id="main">
         <DemoBanner />

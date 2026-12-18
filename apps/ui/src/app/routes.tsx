@@ -24,9 +24,8 @@ export interface AppRoute extends RoutePattern {
   /** Position in the phone tab bar (the fifth slot is always "Altro"). */
   tab?: number;
   /**
-   * Shown in simple mode (`ui.mode`); developer mode shows every route. Only the chat is: any other
-   * address goes to the chat in simple mode (`routeGate`), so a route without this marker is not
-   * reachable there, by URL either.
+   * Shown in simple mode (`ui.mode`); developer mode shows every route. Simple mode keeps five
+   * sections (Home, Chat, Assistants, Models, Settings); any other address redirects to `/` (`routeGate`).
    */
   simple?: boolean;
   /** Plainer name used in simple mode. */
@@ -48,10 +47,10 @@ const view = <K extends string>(load: () => Promise<Record<K, ComponentType>>, n
   lazy(() => load().then((m) => ({ default: m[name] })));
 
 export const ROUTES: AppRoute[] = [
-  { id: "home", path: "/", label: "nav.home", icon: "home", group: "overview", tab: 0, keywords: "nav.home_keywords", View: view(() => import("../features/home/HomeView"), "HomeView") },
+  { id: "home", path: "/", label: "nav.home", icon: "home", group: "overview", tab: 0, simple: true, keywords: "nav.home_keywords", View: view(() => import("../features/home/HomeView"), "HomeView") },
   { id: "chat", path: "/chat/:sessionId?", label: "nav.chat", simpleLabel: "nav.chat_simple", icon: "chat", group: "work", tab: 1, simple: true, keywords: "nav.chat_keywords", View: view(() => import("../features/chat/ChatView"), "ChatView") },
   { id: "inbox", path: "/inbox/:tab?", label: "nav.inbox", icon: "sparkle", group: "work", keywords: "nav.inbox_keywords", View: view(() => import("../features/inbox/InboxView"), "InboxView") },
-  { id: "agents", path: "/agents/:agentId?", label: "nav.agents", simpleLabel: "nav.agents_simple", icon: "agent", group: "work", keywords: "nav.agents_keywords", View: view(() => import("../features/agents/AgentsView"), "AgentsView") },
+  { id: "agents", path: "/agents/:agentId?", label: "nav.agents", simpleLabel: "nav.agents_simple", icon: "agent", group: "work", simple: true, keywords: "nav.agents_keywords", View: view(() => import("../features/agents/AgentsView"), "AgentsView") },
   { id: "teach", path: "/teach", label: "nav.teach", icon: "bulb", group: "work", keywords: "nav.teach_keywords", View: view(() => import("../features/teach/TeachView"), "TeachView") },
   { id: "documents", path: "/documents", label: "nav.documents", icon: "file", group: "work", keywords: "nav.documents_keywords", View: view(() => import("../features/documents/DocumentsView"), "DocumentsView") },
   { id: "channels", path: "/channels", label: "nav.channels", simpleLabel: "nav.channels_simple", icon: "send", group: "work", keywords: "nav.channels_keywords", View: view(() => import("../features/channels/ChannelsView"), "ChannelsView") },
@@ -60,13 +59,13 @@ export const ROUTES: AppRoute[] = [
   { id: "evals", path: "/evals/:tab?", label: "nav.evals", icon: "check", group: "work", keywords: "nav.evals_keywords", View: view(() => import("../features/evals/EvalsView"), "EvalsView") },
   { id: "capabilities", path: "/capabilities/:tab?", label: "nav.capabilities", icon: "tool", group: "capabilities", keywords: "nav.capabilities_keywords", View: view(() => import("../features/capabilities/CapabilitiesView"), "CapabilitiesView") },
   { id: "integrations", path: "/integrations", label: "nav.integrations", icon: "plug", group: "capabilities", keywords: "nav.integrations_keywords", View: view(() => import("../features/integrations/IntegrationsView"), "IntegrationsView") },
-  { id: "models", path: "/models/:tab?", label: "nav.models", icon: "cube", group: "inference", tab: 2, keywords: "nav.models_keywords", View: view(() => import("../features/models/ModelsView"), "ModelsView") },
+  { id: "models", path: "/models/:tab?", label: "nav.models", icon: "cube", group: "inference", tab: 2, simple: true, keywords: "nav.models_keywords", View: view(() => import("../features/models/ModelsView"), "ModelsView") },
   { id: "runtimes", path: "/runtimes/:runtimeId?", label: "nav.runtimes", icon: "chip", group: "inference", tab: 3, keywords: "nav.runtimes_keywords", View: view(() => import("../features/runtimes/RuntimesView"), "RuntimesView") },
   { id: "devices", path: "/devices", label: "nav.devices", icon: "device", group: "inference", keywords: "nav.devices_keywords", View: view(() => import("../features/devices/DevicesView"), "DevicesView") },
   { id: "training", path: "/training/:tab?", label: "nav.training", icon: "bolt", group: "inference", keywords: "nav.training_keywords", View: view(() => import("../features/training/TrainingView"), "TrainingView") },
   { id: "security", path: "/security/:tab?", label: "nav.security", icon: "shield", group: "control", keywords: "nav.security_keywords", View: view(() => import("../features/security/SecurityView"), "SecurityView") },
   { id: "activity", path: "/activity", label: "nav.activity", icon: "activity", group: "control", keywords: "nav.activity_keywords", View: view(() => import("../features/activity/ActivityView"), "ActivityView") },
-  { id: "settings", path: "/settings", label: "nav.settings", icon: "settings", group: "control", keywords: "nav.settings_keywords", View: view(() => import("../features/settings/SettingsView"), "SettingsView") },
+  { id: "settings", path: "/settings", label: "nav.settings", icon: "settings", group: "control", simple: true, keywords: "nav.settings_keywords", View: view(() => import("../features/settings/SettingsView"), "SettingsView") },
 ];
 
 export const routeById = (id: RouteId): AppRoute => ROUTES.find((r) => r.id === id)!;

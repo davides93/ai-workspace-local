@@ -21,6 +21,7 @@ use crate::{Engine, RunOrigin};
 use aiw_agent::PolicyRule;
 use aiw_core::{Error, Result};
 use aiw_tools::ToolContext;
+use serde_json::Value;
 
 mod admin;
 mod inspect;
@@ -157,6 +158,12 @@ pub(crate) fn refusal(engine: &Engine, run_id: &str, tool: &str) -> Option<Strin
 // What a management tool tells the model, the confirmation card, the events and the audit goes through
 // these helpers, so that every area hides the same things in the same way.
 
+/// Longest answer, in bytes: the agent loop keeps a tool result of at most this many bytes
+/// (`MAX_TOOL_OUTPUT` in `runner.rs`, compared with `str::len`) and cuts a longer one in the middle.
+pub(super) const MAX_OUTPUT: usize = 24_000;
+/// A stored value shorter than this is not hunted for in the answer: it would also match ordinary words.
+pub(super) const MIN_SECRET_LEN: usize = 6;
+
 /// `s` cut to `max` characters (with an ellipsis when it was longer).
 pub(super) fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -189,6 +196,69 @@ pub(super) fn url_safe(raw: &str) -> String {
         u.path().split('/').map(|s| if s.chars().count() > 20 { "omesso".to_string() } else { s.to_string() }).collect();
     u.set_path(&path.join("/"));
     u.to_string()
+}
+
+/// The exact values of the secrets the app stores, the longest first (so that a value that
+/// contains another is replaced whole).
+pub(super) fn secret_values(e: &Engine) -> Vec<String> {
+    let mut secrets: Vec<String> = e.known_secrets().into_iter().filter(|s| s.chars().count() >= MIN_SECRET_LEN).collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets.dedup();
+    secrets
+}
+
+/// Redacts free text and replaces every exact stored secret value with [`SECRET_MASK`](aiw_core::api::SECRET_MASK).
+pub(super) fn scrub_str(s: &str, secrets: &[String]) -> String {
+    let mut out = redact(s);
+    for secret in secrets {
+        if out.contains(secret.as_str()) {
+            out = out.replace(secret.as_str(), aiw_core::api::SECRET_MASK);
+        }
+    }
+    out
+}
+
+/// Recursively replaces every exact stored secret value in JSON string fields with
+/// [`SECRET_MASK`](aiw_core::api::SECRET_MASK).
+pub(super) fn scrub_value(v: &mut Value, secrets: &[String]) {
+    match v {
+        Value::String(s) => {
+            for secret in secrets {
+                if s.contains(secret.as_str()) {
+                    *s = s.replace(secret.as_str(), aiw_core::api::SECRET_MASK);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| scrub_value(x, secrets)),
+        Value::Object(m) => m.values_mut().for_each(|x| scrub_value(x, secrets)),
+        _ => {}
+    }
+}
+
+fn truncate_output(text: String, cut_suffix: &str) -> String {
+    if text.len() <= MAX_OUTPUT {
+        return text;
+    }
+    let mut end = MAX_OUTPUT.saturating_sub(cut_suffix.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{cut_suffix}", &text[..end])
+}
+
+/// Serialises a JSON answer after removing every stored secret value, and keeps it within
+/// [`MAX_OUTPUT`] UTF-8 bytes using `cut_suffix` when truncated.
+pub(super) fn finish_json(e: &Engine, mut value: Value, cut_suffix: &str) -> String {
+    let secrets = secret_values(e);
+    scrub_value(&mut value, &secrets);
+    truncate_output(value.to_string(), cut_suffix)
+}
+
+/// Cleans a plain-text answer of every stored secret value and keeps it within [`MAX_OUTPUT`]
+/// UTF-8 bytes using `cut_suffix` when truncated.
+pub(super) fn finish_text(e: &Engine, text: &str, cut_suffix: &str) -> String {
+    let secrets = secret_values(e);
+    truncate_output(scrub_str(text, &secrets), cut_suffix)
 }
 
 /// A value given to a name in one argument (`--key=abc`, `KEY=abc`, `--env=KEY=abc`, `…?access-key=abc`).
@@ -331,7 +401,7 @@ mod tests {
     use aiw_core::api::{AgentProfile, ApprovalRequest};
     use aiw_runtimes::ScriptedBackend;
     use aiw_tools::{Risk, Tool, ToolOutput};
-    use serde_json::{json, Value};
+    use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Weak};
     use std::time::Duration;
@@ -1051,5 +1121,45 @@ mod tests {
             assert!(!a.tools.iter().any(|t| t == "agent" || is_management(t)), "{}: {:?}", a.id, a.tools);
             assert_eq!((a.mode.as_str(), a.sandbox.as_str()), ("plan", "read-only"));
         }
+    }
+
+    #[tokio::test]
+    async fn shared_scrub_and_finish_helpers_mask_secrets_and_truncate_on_utf8_boundaries() {
+        let (e, _d, _w) = engine(vec![]).await;
+        let short_secret = "12345";
+        let medium_secret = "SECRET-PART";
+        let long_secret = "PREFIX-SECRET-PART-SUFFIX";
+        e.0.store.put_doc("secret", "short_k", &json!({"value": short_secret})).unwrap();
+        e.0.store.put_doc("secret", "med_k", &json!({"value": medium_secret})).unwrap();
+        e.0.store.put_doc("secret", "long_k", &json!({"value": long_secret})).unwrap();
+        e.0.store.put_doc("secret", "long_k_dup", &json!({"value": long_secret})).unwrap();
+
+        let secrets = secret_values(&e);
+        assert!(!secrets.iter().any(|s| s == short_secret), "secrets shorter than MIN_SECRET_LEN are skipped");
+        let long_pos = secrets.iter().position(|s| s == long_secret).expect("long secret included");
+        let med_pos = secrets.iter().position(|s| s == medium_secret).expect("medium secret included");
+        assert!(long_pos < med_pos, "longest secrets come first so supersets are replaced whole");
+        assert_eq!(secrets.iter().filter(|s| s.as_str() == long_secret).count(), 1, "duplicates removed");
+
+        let mask = aiw_core::api::SECRET_MASK;
+        assert_eq!(scrub_str(&format!("val {long_secret} and {medium_secret}"), &secrets), format!("val {mask} and {mask}"));
+        assert!(!scrub_str("err token=abc123456789 end", &[]).contains("abc123456789"));
+
+        let mut val = json!({"a": [long_secret], "b": {"c": format!("x{medium_secret}y")}, "n": 42});
+        scrub_value(&mut val, &secrets);
+        assert_eq!(val, json!({"a": [mask], "b": {"c": format!("x{mask}y")}, "n": 42}));
+
+        // Fits within MAX_OUTPUT: returned untouched (except secret scrubbing).
+        let text_ok = finish_text(&e, &format!("ciao {long_secret} è ok"), "… [troncata]");
+        assert_eq!(text_ok, format!("ciao {mask} è ok"));
+        let json_ok = finish_json(&e, json!({"msg": format!("ciao {medium_secret}")}), "… [troncata]");
+        assert_eq!(json_ok, format!("{{\"msg\":\"ciao {mask}\"}}"));
+
+        // Exceeds MAX_OUTPUT with multibyte UTF-8 characters: backs off to a valid char boundary and appends cut_suffix.
+        let suffix = "… [risposta troncata]";
+        let cut_text = finish_text(&e, &"è".repeat(MAX_OUTPUT), suffix);
+        assert!(cut_text.len() <= MAX_OUTPUT && cut_text.ends_with(suffix), "{} bytes", cut_text.len());
+        let cut_json = finish_json(&e, json!({"testo": "…".repeat(MAX_OUTPUT / 2)}), suffix);
+        assert!(cut_json.len() <= MAX_OUTPUT && cut_json.ends_with(suffix), "{} bytes", cut_json.len());
     }
 }

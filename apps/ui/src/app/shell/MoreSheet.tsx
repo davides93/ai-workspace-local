@@ -20,6 +20,7 @@ import { useUiMode } from "../useUiMode";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
 import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
+import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { LanguageSelect } from "../LanguageSelect";
 import { openCollaboratorsSheet } from "../../features/collaborators/openCollaboratorsSheet";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
@@ -95,7 +96,7 @@ export function MoreSheet({
       : routingModeHint(routingMode);
   return (
     <>
-    <Sheet title={sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
+    <Sheet title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
       <div className="stack stack-lg more-sheet">
         <DeviceChip onNavigate={onClose} />
         {simple && (
@@ -103,6 +104,12 @@ export function MoreSheet({
             <Icon name="bulb" size={16} />
             <span>{t("inbox.dal_tuo_assistente")}</span>
             <InboxBadge />
+          </button>
+        )}
+        {simple && (
+          <button type="button" className="rail-search" aria-haspopup="dialog" onClick={() => { onClose(); openDocumentsDrawer(); }}>
+            <Icon name="folder" size={16} />
+            <span>{t("documents.documenti")}</span>
           </button>
         )}
         {mode === "simple" && remote && (
