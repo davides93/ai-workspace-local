@@ -62,9 +62,22 @@ for (const size of SIZES) {
         await frameLoaded(view);
         await signInThroughViewer(page, view);
         await clickFrame(view, 0.9, 0.9);
-        await expect(view.getByRole("alertdialog", { name: "Il sito chiede una conferma" })).toBeVisible();
+        const siteDialog = view.getByRole("alertdialog", { name: "Il sito chiede una conferma" });
+        await expect(siteDialog).toBeVisible();
+        await expect(siteDialog.getByRole("button", { name: "OK" })).toBeFocused();
+        // Tab and Shift+Tab stay trapped inside SiteDialog.
+        await page.keyboard.press("Tab");
+        await expect(siteDialog.getByRole("button", { name: "Annulla" })).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(siteDialog.getByRole("button", { name: "OK" })).toBeFocused();
+        await page.keyboard.press("Shift+Tab");
+        await expect(siteDialog.getByRole("button", { name: "Annulla" })).toBeFocused();
         await expectNoBlockingViolations(page, info);
-        await view.getByRole("alertdialog").getByRole("button", { name: "Annulla" }).click();
+        // Escape dismisses the cancelable site dialog without closing the browser panel and restores focus inside the browser view.
+        await page.keyboard.press("Escape");
+        await expect(siteDialog).toBeHidden();
+        await expect(view).toBeVisible();
+        await expect.poll(() => view.evaluate((el) => el.contains(document.activeElement))).toBe(true);
         await view.getByRole("button", { name: "Restituisci all'agente" }).click();
         await page.keyboard.press("Escape");
         await expect(view).toBeHidden();

@@ -205,9 +205,16 @@ impl Engine {
         device: &DeviceProfile,
         infos: &[RuntimeInfo],
     ) -> Vec<LocalModel> {
+        const DEFAULT_FIT_CONTEXT: u32 = 8192;
+        const MIN_FIT_CONTEXT: u32 = 2048;
+
+        let profiles: Vec<InferenceProfile> = self.0.store.list_docs("profile").unwrap_or_default();
         let mlx_lm = runtime_compat(infos, &device.os, "mlx").into_iter().find(|runtime| runtime.id == "mlx-lm");
         let mut by_format: HashMap<String, Vec<RuntimeCompat>> = HashMap::new();
         for m in models.iter_mut() {
+            if m.format == "system" {
+                continue;
+            }
             let mut compat = by_format.entry(m.format.clone()).or_insert_with(|| runtime_compat(infos, &device.os, &m.format)).clone();
             // Verified with the original Google safetensors: mlx-lm uses the text branch of Gemma 3.
             let is_medgemma = m
@@ -225,9 +232,18 @@ impl Engine {
             m.runtime_compat = compat;
             let kv_per_tok =
                 if m.format == "gguf" { m.path.as_deref().and_then(|p| aiw_models::gguf_kv_bytes_per_token(Path::new(p))) } else { None };
-            let ctx = m.context_length.unwrap_or(4096).min(4096) as u32;
+            let mut ctx = profiles
+                .iter()
+                .filter(|p| p.model == m.id || p.model == m.name)
+                .map(|p| p.params.context.filter(|&c| c > 0).unwrap_or(DEFAULT_FIT_CONTEXT))
+                .max()
+                .unwrap_or(DEFAULT_FIT_CONTEXT);
+            if let Some(limit) = m.context_length.filter(|&c| c > 0) {
+                ctx = ctx.min(u32::try_from(limit).unwrap_or(u32::MAX));
+            }
+            let ctx = ctx.max(MIN_FIT_CONTEXT);
             let (need, _, _) = aiw_models::memory_need_mb(m.size_bytes, kv_per_tok, ctx);
-            let (fit, detail) = aiw_models::fit_need(need, &m.format, device);
+            let (fit, detail) = aiw_models::fit_need_live(need, &m.format, device);
             m.fit = fit;
             m.fit_detail = detail;
         }
@@ -1254,5 +1270,80 @@ mod tests {
         assert!(e.0.models.read().unwrap().is_empty());
         // Deleting a second time returns NotFound after the post-delete rescan cleared it.
         assert!(matches!(e.delete_model("uncached-q4_k_m"), Err(Error::NotFound(_))));
+    }
+
+    fn put_sparse_gguf(p: &Path, size_bytes: u64) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let mut f = std::fs::File::create(p).unwrap();
+        std::io::Write::write_all(&mut f, &tiny_gguf()).unwrap();
+        f.set_len(size_bytes).unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_fit_uses_live_free_ram_while_catalog_fit_stays_static() {
+        let d = tempfile::tempdir().unwrap();
+        let e = engine_in(d.path()).await;
+        let mut dev = e.device();
+        dev.os = "linux".into();
+        dev.arch = "x86_64".into();
+        dev.memory_mb = 16 * 1024;
+        dev.available_memory_mb = 12 * 1024;
+        dev.accelerators.clear();
+        e.set_device(dev);
+        put_sparse_gguf(&e.0.models_dir.join("qwen-4g-Q4_K_M.gguf"), 4 * 1024 * 1024 * 1024);
+
+        let free_mb = Arc::new(std::sync::atomic::AtomicU64::new(12 * 1024));
+        let probe_mb = free_mb.clone();
+        e.set_live_memory_probe(Arc::new(move || probe_mb.load(Ordering::SeqCst)), Duration::ZERO);
+
+        let catalog_before = e.catalog().into_iter().find(|c| c.id == "qwen3-4b").unwrap().fit;
+        let local_plenty = e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap();
+        assert_eq!(local_plenty.fit, "great");
+
+        free_mb.store(4 * 1024, Ordering::SeqCst);
+        let local_low = e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap();
+        assert_eq!(local_low.fit, "no");
+
+        let catalog_after = e.catalog().into_iter().find(|c| c.id == "qwen3-4b").unwrap().fit;
+        assert_eq!(catalog_after, catalog_before, "static catalog fit must ignore live free RAM");
+    }
+
+    #[tokio::test]
+    async fn local_fit_accounts_for_larger_profile_context_matched_by_name_or_id() {
+        let d = tempfile::tempdir().unwrap();
+        let e = engine_in(d.path()).await;
+        let mut dev = e.device();
+        dev.os = "linux".into();
+        dev.arch = "x86_64".into();
+        dev.memory_mb = 16 * 1024;
+        dev.available_memory_mb = 12 * 1024;
+        dev.accelerators.clear();
+        e.set_device(dev);
+        put_sparse_gguf(&e.0.models_dir.join("qwen-4g-Q4_K_M.gguf"), 4 * 1024 * 1024 * 1024);
+
+        let free_mb = Arc::new(std::sync::atomic::AtomicU64::new(12 * 1024));
+        let probe_mb = free_mb.clone();
+        e.set_live_memory_probe(Arc::new(move || probe_mb.load(Ordering::SeqCst)), Duration::ZERO);
+
+        // Default 8192 context fits comfortably at 12 GB free RAM.
+        assert_eq!(e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap().fit, "great");
+
+        // A stored profile referencing the model by name with a 32K context pushes it to tight.
+        let mut p = InferenceProfile {
+            id: "prof-name".into(),
+            name: "Long Context".into(),
+            description: None,
+            runtime_id: "llama-server".into(),
+            model: "Qwen3 Test".into(),
+            params: InferenceParams { context: Some(32_768), ..Default::default() },
+        };
+        e.0.store.put_doc("profile", &p.id, &p).unwrap();
+        assert_eq!(e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap().fit, "tight");
+
+        // Under 8 GB live free RAM, the same 32K context profile (now matched by id) no longer fits.
+        p.model = "qwen-4g-q4_k_m".into();
+        e.0.store.put_doc("profile", &p.id, &p).unwrap();
+        free_mb.store(8 * 1024, Ordering::SeqCst);
+        assert_eq!(e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap().fit, "no");
     }
 }
