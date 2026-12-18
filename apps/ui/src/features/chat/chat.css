@@ -473,6 +473,30 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
   background: var(--info-soft); color: var(--info); font: inherit; font-size: var(--fs-xs); font-weight: 600; cursor: pointer;
 }
 .ws-foot-update:hover { filter: brightness(0.96); }
-.ws-options-actions { display: flex; gap: var(--space-2); width: 100%; }
-.ws-options-actions .btn { flex: 1; }
+.ws-options-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); width: 100%; }
+.ws-options-actions > .btn, .ws-options-actions > .ws-export-wrap { flex: 1 1 auto; display: flex; }
+.ws-options-actions > .ws-export-wrap > .btn { width: 100%; }
 .ws-options-rename { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+
+/* Export menu & sidebar drag-and-drop import */
+.ws-sessions-in { position: relative; }
+.ws-sessions-in.is-drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.ws-sessions-drop {
+  position: absolute; inset: 8px; z-index: 20; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-4);
+  border-radius: var(--r-md); background: color-mix(in srgb, var(--surface) 92%, var(--accent-soft));
+  border: 2px dashed var(--accent); color: var(--accent-ink); text-align: center;
+  font-size: var(--fs-sm); font-weight: 600; pointer-events: none;
+}
+.ws-export-wrap { display: inline-flex; position: relative; }
+.ws-export-menu {
+  position: fixed; z-index: 1200; min-width: 200px; padding: 4px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+.ws-export-item {
+  width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-sm); cursor: pointer;
+}
+.ws-export-item:hover, .ws-export-item:focus-visible { background: var(--surface-2); outline: none; }

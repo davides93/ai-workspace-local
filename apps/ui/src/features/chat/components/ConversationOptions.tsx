@@ -9,6 +9,7 @@ import type { MemoryFitNotice } from "../model/memoryFit";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
+import { ExportChatMenu } from "./ExportChatMenu";
 
 import { t } from "../../../shared/i18n";
 
@@ -133,6 +134,7 @@ export function ConversationOptions({
     ) : (
       <div ref={actionsRef} className="ws-options-actions">
         <Button icon="edit" onClick={startRename}>{t("chat.rinomina")}</Button>
+        <ExportChatMenu session={session} variant="button" />
         {onDeleted && <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>{t("chat.elimina_chat")}</Button>}
       </div>
     )
