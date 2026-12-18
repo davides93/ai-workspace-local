@@ -2,6 +2,7 @@
 //! Each layer is a flat JSON object of dotted keys stored in its own file; later layers win.
 
 use crate::api::{ConfigLayerView, ConfigView, SECRET_MASK};
+use crate::locale::Locale;
 use crate::schema::SettingsSchema;
 use crate::sealed::{is_sealed, SecretCodec, SecretRead};
 use crate::{Error, Result};
@@ -193,6 +194,104 @@ pub fn app_schema() -> SettingsSchema {
     .expect("static schema")
 }
 
+/// English titles and descriptions for all 71 application settings in [`app_schema`].
+/// Organized as `(key, title, description)` so additional locale tables can be added alongside it.
+const APP_SCHEMA_EN: &[(&str, &str, Option<&str>)] = &[
+    ("ui.mode", "Interface mode", Some("Simple shows only everyday sections; Developer shows all of them")),
+    ("ui.theme", "Theme", None),
+    ("ui.language", "Language", Some("Automatic follows your device language; it also sets the language of assistants' replies in new conversations")),
+    ("app.close_to_tray", "Keep the app running when closing the window", Some("Desktop app only: the window hides and the app keeps running in the system tray; use \"Quit\" from its menu to exit completely")),
+    ("app.start_at_login", "Start the app at login", Some("Desktop app only (not in the App Store build): starts automatically in the system tray when you sign in")),
+    ("app.notifications", "Desktop notifications", Some("Desktop app only: alerts you when your confirmation is needed, when a task finishes, or when a download completes")),
+    ("agent.default", "Default agent", None),
+    ("approvals.timeout_s", "Maximum time to answer an approval request (seconds)", Some("0 = no limit. When time expires, the agent's request is rejected")),
+    ("policy.mode", "Approval mode (default)", None),
+    ("sandbox.mode", "Sandbox (default)", None),
+    ("sandbox.shell_network", "Shell network access", Some("off = shell commands have no network access (\"on\" is required to install packages or download files); on = open network. Applies on Linux and macOS: on Windows the sandbox cannot block network access. A repository can only restrict it, never open it")),
+    ("sandbox.shell_network_notice", "Show shell network notice", Some("Set to true by migration for existing installations (network stayed enabled); the UI shows it once and turns it off")),
+    ("sandbox.deny_read", "Folders and files hidden from commands", Some("Paths (~ is your home folder) that shell commands and isolated MCP servers cannot read or write, and that file tools refuse. AIW data folders are always hidden. Remove an entry if a workflow needs it (for example ~/.ssh for git over ssh). Has no effect on Windows")),
+    ("sandbox.env_allow", "Environment variables commands can inherit", Some("Shell commands do not inherit variables that look like secrets (*_TOKEN, *_KEY, *_SECRET, *PASSWORD*, AIW_*, cloud credentials). List names (or a prefix ending with *) to allow through")),
+    ("context.compact_at", "Compact context at", None),
+    ("agents.max_parallel_subagents", "Parallel subagents", None),
+    ("agents.budget.max_tokens", "Token budget per run (0 = no limit)", Some("Sum of prompt and completion tokens across all model calls, including subagents; applies if the agent has no limit of its own")),
+    ("agents.budget.max_turns", "Turn budget per run (0 = no limit)", Some("Total model calls across the run, including subagents; applies if the agent has no limit of its own")),
+    ("agents.budget.max_seconds", "Maximum time per run, in seconds (0 = no limit)", Some("Applies if the agent has no limit of its own")),
+    ("mcp.sampling.max_calls", "MCP sampling requests per run", Some("How many times in a run an MCP server with sampling enabled may request a model completion")),
+    ("mcp.sampling.max_tokens", "MCP sampling tokens per run", Some("Estimated tokens that MCP server sampling requests may use in a run; counted toward the run budget")),
+    ("routing.bandit", "Bandit router across agent candidate profiles", Some("For agents with candidate profiles, selects the profile on each run with UCB1 using thumbs feedback and passed evaluation tasks as reward")),
+    ("routing.cloud_fallback_profile", "Cloud fallback profile", Some("Inference profile (e.g. remote-openai) used as a last resort when no local model is suitable or the local runtime fails; empty = local only")),
+    ("routing.mode", "Hybrid routing mode", Some("local_only = local models only (no data leaves the device); hybrid_ask = try locally first and ask confirmation before sending a turn to the cloud; hybrid_auto = automatically assign allowed roles and escalate to the cloud fallback profile when local is not enough. A repository can only tighten it, never widen it")),
+    ("routing.cloud_roles", "Roles allowed on the cloud", Some("Which roles or escalations may use the configured cloud provider (plan, vision, long_context). A repository can only shrink this list, never add roles")),
+    ("routing.cloud_budget_tokens", "Cloud token budget per run (0 = no limit)", Some("Maximum tokens (prompt + completion) sent to the cloud in a single run; once exhausted, subsequent turns stay local. A repository can only lower it, never raise it")),
+    ("network.allow_domains", "Domains allowed for web/browser (empty = all public)", None),
+    ("server.lan", "LAN access (requires pairing)", None),
+    ("server.port", "API port", None),
+    ("server.tls", "Network encryption (TLS)", Some("When LAN access is enabled, encrypts traffic to other devices. off = plain HTTP; self_signed = certificate generated by AIW (pairing carries its fingerprint); files = your own certificate. Takes effect after restarting the service")),
+    ("server.tls.cert_file", "TLS certificate (PEM file)", Some("Only with server.tls = files: path to the certificate (and optional chain) in PEM format")),
+    ("server.tls.key_file", "TLS private key (PEM file)", Some("Only with server.tls = files: path to the private key in PEM format")),
+    ("security.secrets_at_rest", "Encrypted secrets on disk", Some("auto = secrets (tokens, keys, passwords) are encrypted with a key stored in the system keychain where available; off = stored in plaintext, and already-encrypted secrets are decrypted on next startup. Takes effect on restart. Does not protect against software running as your own user")),
+    ("privacy.allow_cloud_models", "Allow remote or cloud models", Some("When off (or with Local only active), blocks sending conversations to remote runtimes such as OpenAI-compatible servers or paired devices.")),
+    ("privacy.cloud_masking_mode", "Cloud privacy masking", Some("Default for all non-local endpoints (including external sidecars) unless overridden per runtime: mask hides secrets and personal data; strict redacts them irreversibly; off disables masking. A repository can only make it stricter")),
+    ("privacy.cloud_image_policy", "Images to cloud models", Some("How to handle images and screenshots sent to non-local endpoints unless overridden per runtime: ask requests confirmation before sending the image; strip removes it and continues with text only; allow sends it; block rejects the request. A repository can only make it stricter")),
+    ("models.dir", "Models folder", None),
+    ("workspace.root", "Agents working folder", None),
+    ("telemetry.otlp", "OTLP endpoint (empty = disabled)", None),
+    ("update.channel", "Update channel", Some("auto follows the installed version (a beta stays on betas); stable = production; beta and alpha also receive more stable releases")),
+    ("update.auto_check", "Check for updates automatically", Some("At startup and every 6 hours, from releases of the public GitHub repository")),
+    ("update.auto_download", "Download updates automatically", Some("The installer is downloaded and verified (SHA-256) in advance; installation starts only when you confirm")),
+    ("learning.reflect", "Agent reflection", Some("When the agent proposes a lesson for approval: off = never; on_feedback = after a thumbs down; on_failure = also after a failed or budget-stopped run")),
+    ("learning.profile", "Profile for reflection and prompt optimization", Some("Inference profile that writes lessons and prompt variants; empty = the agent's own profile")),
+    ("memory.enabled", "Memory: the assistant remembers what you teach it", Some("Things you ask it to remember stay on your device and are recalled in future conversations. When off, the assistant neither uses nor saves memories")),
+    ("proactive.level", "Proactive assistant", Some("Off for now: you turn it on after trying it. With \"Suggests\", the assistant periodically checks what is new and leaves ready ideas in the Suggestions inbox; it never acts on its own, and each suggestion runs only if you approve it. With \"Suggests and reads\", it can also check the web, always read-only. A kill switch stops it immediately")),
+    ("proactive.interval_minutes", "Check every (minutes)", Some("How often the assistant checks what is new while the app is open")),
+    ("proactive.briefing_time", "Morning briefing at", Some("Time of day (HH:MM) when it prepares the briefing: reminders, open suggestions, yesterday, and watched folders")),
+    ("proactive.quiet_hours", "Quiet hours", Some("Time window (HH:MM-HH:MM, may cross midnight, e.g. 22:00-07:00) during which it neither checks nor alerts you. Empty = no quiet hours")),
+    ("proactive.daily_budget_minutes", "Maximum time per day (minutes)", Some("How much compute time per day the proactive assistant may use. Once used up, it waits until tomorrow")),
+    ("proactive.only_on_power", "Only when plugged into power", Some("Where the system reports battery state; where it does not, this choice has no effect")),
+    ("proactive.agent", "Assistant that prepares suggestions", None),
+    ("proactive.watch_folders", "Folders to watch", Some("New files in these folders are added to the items to check")),
+    ("connectors.calendar.enabled", "Calendar: the assistant can read your events", Some("Read-only: reads .ics files and calendars you choose, and the data stays on your device")),
+    ("connectors.calendar.sources", "Calendars to read", Some(".ics files, folders with .ics files, or subscription URLs (https:// or webcal://)")),
+    ("connectors.mail.enabled", "Mail: the assistant can read mail saved on this computer", Some("Read-only: never sends, deletes, or marks anything; reads only what you choose, and the data stays on your device")),
+    ("connectors.mail.sources", "Mail to read", Some("Maildir folders, .mbox or .eml files")),
+    ("connectors.mail.imap", "Mail accounts (IMAP)", Some("Read-only accounts, always over an encrypted connection: messages are never marked as read. Passwords are not stored here: enter them in the account editor and they stay in the secrets store. Gmail and Microsoft require an app password (OAuth sign-in is not supported)")),
+    ("connectors.mail.imap_days", "IMAP mail: how many days back", Some("How far back to read mail from IMAP servers")),
+    ("connectors.mail.imap_max_messages", "IMAP mail: messages per folder", Some("Maximum number of messages (most recent) read from each folder")),
+    ("search.provider", "Web search engine", Some("With \"Automatic\", uses SearXNG if you set an address, otherwise Brave if you entered a key, otherwise DuckDuckGo. Your search query is sent to the chosen engine. \"Off\" removes the search tool from agents")),
+    ("search.searxng_url", "SearXNG address", Some("A SearXNG instance, on this computer or your home network (for example http://localhost:8080). Must allow the json format")),
+    ("search.brave_api_key", "Brave Search API key", Some("Brave Search API key; stays on this device and is never shown in full")),
+    ("browser.attach_url", "Attach to an already-open Chrome", Some("Debug address of a Chrome instance you launched with --remote-debugging-port and --user-data-dir (for example http://127.0.0.1:9222). Local computer only. The agent opens its own tabs inside that Chrome without seeing yours, but acts with that profile's logins (cookies); downloads stay in Chrome. Left empty, uses its own separate browser. Takes effect on next browser launch")),
+    ("voice.language", "Voice language", Some("ISO 639-1 code (it, en…) or auto to detect it")),
+    ("voice.stt_runtime", "Transcription engine", Some("auto: whisper.cpp, then a local server that transcribes, then a paired device")),
+    ("voice.stt_model", "Whisper model", Some("Empty = the largest installed model that fits in memory")),
+    ("voice.tts_voice", "System voice for reading replies", Some("Name of a local system voice; empty = the first voice for the language")),
+    ("voice.tts.engine", "Voice engine", Some("auto: Piper if installed with a voice in the reply's language, then an OpenAI-compatible server if configured, otherwise system voices. \"System\" always uses operating system voices")),
+    ("voice.tts.voice", "Neural voice per language", Some("For each language (it, en…), the Piper or server voice; languages without a chosen voice use the first available")),
+    ("voice.tts.speed", "Voice speed", Some("1 = normal, 0.5 = half, 2 = double (neural voices only)")),
+    ("voice.tts.server_url", "Voice server (OpenAI-compatible)", Some("For example Kokoro-FastAPI on http://localhost:8880 or LocalAI: AIW calls /v1/audio/speech. The text to read aloud is sent to that server")),
+    ("voice.tts.server_model", "Voice server model", Some("Model name to request from the server (kokoro, tts-1…)")),
+];
+
+/// Application-level settings schema localized for `locale`.
+pub fn app_schema_for(locale: Locale) -> SettingsSchema {
+    let mut schema = app_schema();
+    let table: Option<&[(&str, &str, Option<&str>)]> = match locale {
+        Locale::It => None,
+        Locale::En => Some(APP_SCHEMA_EN),
+    };
+    if let Some(entries) = table {
+        for &(key, title, desc) in entries {
+            if let Some(field) = schema.properties.get_mut(key) {
+                field.title = Some(title.to_string());
+                if let Some(d) = desc {
+                    field.description = Some(d.to_string());
+                }
+            }
+        }
+    }
+    schema
+}
+
 /// Security keys that the workspace layer (repository content) may only make stricter. The
 /// list is ordered from the strictest value to the loosest.
 const WORKSPACE_TIGHTEN_ONLY: &[(&str, &[&str])] = &[
@@ -354,9 +453,7 @@ pub fn is_loopback_endpoint(text: &str) -> bool {
         }
     };
     let port_ok = port.is_some_and(|p| p.parse::<u16>().is_ok_and(|n| n > 0));
-    let host_ok = host == "localhost"
-        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
-        || host.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| ip.is_loopback());
+    let host_ok = crate::net::is_loopback_host(host, false);
     host_ok && port_ok
 }
 
@@ -463,6 +560,8 @@ pub struct LayeredConfig {
     global_path: PathBuf,
     device_path: PathBuf,
     workspace_path: RwLock<Option<PathBuf>>,
+    workspace_root: RwLock<Option<PathBuf>>,
+    hidden_paths: RwLock<Vec<PathBuf>>,
     global: RwLock<Map<String, Value>>,
     device: RwLock<Map<String, Value>>,
     workspace: RwLock<Map<String, Value>>,
@@ -470,6 +569,9 @@ pub struct LayeredConfig {
     /// The maps in memory hold the plain value; a value the codec cannot open stays sealed there and is written back as is.
     codec: RwLock<Option<Arc<dyn SecretCodec>>>,
 }
+
+/// Maximum size of a workspace `.aiw/config.json` read through `confined::read_text_within`.
+const WORKSPACE_CONFIG_MAX_CHARS: usize = 1_048_576;
 
 fn read_layer(p: &Path) -> Map<String, Value> {
     match std::fs::read_to_string(p) {
@@ -482,6 +584,99 @@ fn read_layer(p: &Path) -> Map<String, Value> {
         },
         Err(_) => Map::new(),
     }
+}
+
+fn workspace_root_from_path(workspace_path: &Path) -> Option<PathBuf> {
+    if workspace_path.file_name().is_some_and(|n| n == "config.json")
+        && workspace_path.parent().and_then(|p| p.file_name()).is_some_and(|n| n == ".aiw")
+    {
+        workspace_path.parent().and_then(|p| p.parent()).map(Path::to_path_buf)
+    } else {
+        workspace_path.parent().map(Path::to_path_buf)
+    }
+}
+
+fn read_workspace_layer(root: &Path, hidden: &[PathBuf], p: &Path) -> Map<String, Value> {
+    match crate::confined::read_text_within(root, hidden, p, WORKSPACE_CONFIG_MAX_CHARS) {
+        Some(s) => match serde_json::from_str::<Value>(&s) {
+            Ok(Value::Object(m)) => m,
+            _ => {
+                tracing::warn!(path = %p.display(), "config layer is not a JSON object; ignoring");
+                Map::new()
+            }
+        },
+        None => Map::new(),
+    }
+}
+
+/// Ensures writing the workspace layer at `path` (and its `.aiw` parent and `.json.tmp` staging file) stays inside `root`
+/// and outside `hidden`.
+fn validate_workspace_write_target(root: &Path, hidden: &[PathBuf], path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {}
+    }
+    let canon_root = std::fs::canonicalize(root)?;
+    if let Some(dir) = path.parent() {
+        match std::fs::symlink_metadata(dir) {
+            Ok(_) => {
+                let Some(canon_dir) = crate::confined::resolve_within(root, hidden, dir) else {
+                    return Err(Error::Invalid(
+                        "impossibile scrivere la configurazione del workspace: `.aiw` punta fuori dal workspace o in un percorso nascosto"
+                            .into(),
+                    ));
+                };
+                if !canon_dir.is_dir() {
+                    return Err(Error::Invalid("impossibile scrivere la configurazione del workspace: `.aiw` non è una cartella".into()));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let candidate = dir.strip_prefix(root).map(|rel| canon_root.join(rel)).unwrap_or_else(|_| dir.to_path_buf());
+                if !candidate.starts_with(&canon_root) || crate::confined::is_hidden(&candidate, &canon_root, hidden) {
+                    return Err(Error::Invalid(
+                        "impossibile scrivere la configurazione del workspace: `.aiw` è fuori dal workspace o in un percorso nascosto"
+                            .into(),
+                    ));
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let Some(canon_path) = crate::confined::resolve_within(root, hidden, path) else {
+                return Err(Error::Invalid(
+                    "impossibile scrivere la configurazione del workspace: `.aiw/config.json` punta fuori dal workspace o in un percorso nascosto"
+                        .into(),
+                ));
+            };
+            if meta.file_type().is_symlink() {
+                if !canon_path.is_file() {
+                    return Err(Error::Invalid(
+                        "impossibile scrivere la configurazione del workspace: `.aiw/config.json` non è un file regolare".into(),
+                    ));
+                }
+            } else if !meta.is_file() {
+                return Err(Error::Invalid(
+                    "impossibile scrivere la configurazione del workspace: `.aiw/config.json` non è un file regolare".into(),
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let tmp = path.with_extension("json.tmp");
+    match std::fs::symlink_metadata(&tmp) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || crate::confined::resolve_within(root, hidden, &tmp).is_none() || !meta.is_file() {
+                return Err(Error::Invalid("impossibile scrivere la configurazione del workspace: il file temporaneo non è sicuro".into()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
 }
 
 fn write_layer(p: &Path, m: &Map<String, Value>) -> Result<()> {
@@ -498,12 +693,18 @@ impl LayeredConfig {
     pub fn load(schema: SettingsSchema, global_path: PathBuf, device_path: PathBuf, workspace_path: Option<PathBuf>) -> Self {
         let global = read_layer(&global_path);
         let device = read_layer(&device_path);
-        let workspace = workspace_path.as_deref().map(read_layer).unwrap_or_default();
+        let workspace_root = workspace_path.as_deref().and_then(workspace_root_from_path);
+        let workspace = match (workspace_root.as_deref(), workspace_path.as_deref()) {
+            (Some(root), Some(p)) => read_workspace_layer(root, &[], p),
+            _ => Map::new(),
+        };
         Self {
             schema,
             global_path,
             device_path,
             workspace_path: RwLock::new(workspace_path),
+            workspace_root: RwLock::new(workspace_root),
+            hidden_paths: RwLock::new(Vec::new()),
             global: RwLock::new(global),
             device: RwLock::new(device),
             workspace: RwLock::new(workspace),
@@ -628,15 +829,28 @@ impl LayeredConfig {
     /// said about what it holds, and a caller that is about to remove a key must assume the worst.
     pub fn secrets_on_disk_checked(&self) -> Option<Vec<String>> {
         let mut out = vec![];
-        let paths = [Some(self.global_path.clone()), Some(self.device_path.clone()), self.workspace_path.read().unwrap().clone()];
-        for p in paths.into_iter().flatten() {
-            let text = match std::fs::read_to_string(&p) {
+        for p in [&self.global_path, &self.device_path] {
+            let text = match std::fs::read_to_string(p) {
                 Ok(t) => t,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(_) => return None,
             };
             let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&text) else { return None };
             out.extend(self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string));
+        }
+        // The workspace layer is repository content (and `WORKSPACE_FORBIDDEN` already excludes machine secrets from it):
+        // read it confined and never treat a missing or refused file as an unreadable user secret file blocking vault maintenance.
+        let ws_path = self.workspace_path.read().unwrap().clone();
+        let ws_root = self.workspace_root.read().unwrap().clone();
+        let hidden = self.hidden_paths.read().unwrap().clone();
+        if let (Some(root), Some(p)) = (ws_root, ws_path) {
+            if let Some(text) = crate::confined::read_text_within(&root, &hidden, &p, WORKSPACE_CONFIG_MAX_CHARS) {
+                if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&text) {
+                    out.extend(
+                        self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string),
+                    );
+                }
+            }
         }
         Some(out)
     }
@@ -645,9 +859,15 @@ impl LayeredConfig {
     /// counts as sealed, plain or unreadable.
     pub fn secrets_on_disk(&self) -> Vec<String> {
         let mut out = vec![];
-        let paths = [Some(self.global_path.clone()), Some(self.device_path.clone()), self.workspace_path.read().unwrap().clone()];
-        for p in paths.into_iter().flatten() {
-            let m = read_layer(&p);
+        for p in [&self.global_path, &self.device_path] {
+            let m = read_layer(p);
+            out.extend(self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string));
+        }
+        let ws_path = self.workspace_path.read().unwrap().clone();
+        let ws_root = self.workspace_root.read().unwrap().clone();
+        let hidden = self.hidden_paths.read().unwrap().clone();
+        if let (Some(root), Some(p)) = (ws_root, ws_path) {
+            let m = read_workspace_layer(&root, &hidden, &p);
             out.extend(self.secret_keys().filter_map(|k| m.get(k).and_then(Value::as_str)).filter(|s| !s.is_empty()).map(str::to_string));
         }
         out
@@ -657,13 +877,25 @@ impl LayeredConfig {
         &self.schema
     }
 
-    /// Points the workspace layer at `<root>/.aiw/config.json` and reloads it.
+    /// Points the workspace layer at `<root>/.aiw/config.json` and reloads it, preserving any configured hidden paths.
     pub fn set_workspace_root(&self, root: Option<&Path>) {
+        let hidden = self.hidden_paths.read().unwrap().clone();
+        self.set_workspace_root_with_hidden(root, hidden);
+    }
+
+    /// Points the workspace layer at `<root>/.aiw/config.json`, updates the hidden paths excluded from confined reads/writes,
+    /// and reloads the workspace layer.
+    pub fn set_workspace_root_with_hidden(&self, root: Option<&Path>, hidden: Vec<PathBuf>) {
         let p = root.map(|r| r.join(".aiw").join("config.json"));
-        let mut layer = p.as_deref().map(read_layer).unwrap_or_default();
+        let mut layer = match (root, p.as_deref()) {
+            (Some(r), Some(path)) => read_workspace_layer(r, &hidden, path),
+            _ => Map::new(),
+        };
         self.open_secrets(&mut layer);
         *self.workspace.write().unwrap() = layer;
         *self.workspace_path.write().unwrap() = p;
+        *self.workspace_root.write().unwrap() = root.map(Path::to_path_buf);
+        *self.hidden_paths.write().unwrap() = hidden;
     }
 
     pub fn effective(&self) -> Map<String, Value> {
@@ -763,10 +995,11 @@ impl LayeredConfig {
         ws.iter().filter(|(k, v)| self.workspace_value(k, Some(v)).is_none()).map(|(k, _)| k.clone()).collect()
     }
 
-    /// Strictest `routing.mode` set by the workspace layer (`.aiw/config.json`), if any.
-    /// Session-level overrides can never loosen past this ceiling.
-    pub fn workspace_routing_ceiling(&self) -> Option<RoutingMode> {
-        self.workspace.read().unwrap().get("routing.mode").and_then(|v| v.as_str()).and_then(RoutingMode::parse_strict)
+    /// Strictest `policy.mode` set by the workspace layer (`.aiw/config.json`), if any.
+    /// Only returns a value when the workspace layer passes tighten-only validation.
+    pub fn workspace_policy_mode_ceiling(&self) -> Option<String> {
+        let ws = self.workspace.read().unwrap().get("policy.mode").cloned();
+        self.workspace_value("policy.mode", ws.as_ref()).and_then(|v| v.as_str().map(str::to_string))
     }
 
     pub fn get_str(&self, key: &str) -> Option<String> {
@@ -820,6 +1053,17 @@ impl LayeredConfig {
             Layer::Workspace => (&self.workspace, self.workspace_path.read().unwrap().clone()),
         };
         let path = path.ok_or_else(|| Error::Invalid("nessuna cartella di lavoro aperta".into()))?;
+        if layer == Layer::Workspace {
+            let root = self
+                .workspace_root
+                .read()
+                .unwrap()
+                .clone()
+                .or_else(|| workspace_root_from_path(&path))
+                .ok_or_else(|| Error::Invalid("nessuna cartella di lavoro aperta".into()))?;
+            let hidden = self.hidden_paths.read().unwrap().clone();
+            validate_workspace_write_target(&root, &hidden, &path)?;
+        }
         let mut m = lock.write().unwrap();
         if value.is_null() {
             m.remove(key);
@@ -842,7 +1086,21 @@ impl LayeredConfig {
     }
 
     pub fn view(&self) -> ConfigView {
+        self.view_for(Locale::It)
+    }
+
+    pub fn view_for(&self, locale: Locale) -> ConfigView {
         let defaults = self.schema.defaults();
+        let mut schema = self.schema.clone();
+        if locale != Locale::It {
+            let localized = app_schema_for(locale);
+            for (k, f) in &mut schema.properties {
+                if let Some(lf) = localized.properties.get(k) {
+                    f.title = lf.title.clone();
+                    f.description = lf.description.clone();
+                }
+            }
+        }
         ConfigView {
             layers: vec![
                 ConfigLayerView { name: "defaults".into(), path: None, values: defaults },
@@ -863,7 +1121,7 @@ impl LayeredConfig {
                 },
             ],
             effective: self.masked(self.effective()),
-            schema: self.schema.clone(),
+            schema,
             ignored_workspace_keys: self.ignored_workspace_keys(),
         }
     }
@@ -1271,6 +1529,29 @@ mod tests {
     }
 
     #[test]
+    fn app_schema_for_english_covers_every_setting() {
+        let it = app_schema_for(Locale::It);
+        let en = app_schema_for(Locale::En);
+        assert_eq!(it.properties.len(), 73);
+        assert_eq!(en.properties.len(), it.properties.len());
+        let en_keys: std::collections::BTreeSet<&str> = APP_SCHEMA_EN.iter().map(|(k, _, _)| *k).collect();
+        assert_eq!(en_keys.len(), APP_SCHEMA_EN.len(), "duplicate keys in APP_SCHEMA_EN");
+        for (key, it_field) in &it.properties {
+            assert!(en_keys.contains(key.as_str()), "missing English translation for setting `{key}`");
+            let en_field = &en.properties[key];
+            assert!(en_field.title.as_deref().is_some_and(|s| !s.is_empty()), "empty English title for `{key}`");
+            if key != "sandbox.mode" {
+                assert_ne!(en_field.title, it_field.title, "English title unchanged from Italian for `{key}`");
+            }
+            if it_field.description.is_some() {
+                assert!(en_field.description.as_deref().is_some_and(|s| !s.is_empty()), "missing English description for `{key}`");
+                assert_ne!(en_field.description, it_field.description, "English description unchanged from Italian for `{key}`");
+            }
+        }
+        assert_eq!(en.properties["privacy.allow_cloud_models"].title.as_deref(), Some("Allow remote or cloud models"));
+    }
+
+    #[test]
     fn cloud_privacy_defaults_and_workspace_can_only_tighten() {
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
@@ -1292,5 +1573,157 @@ mod tests {
         c.set_workspace_root(Some(&ws));
         assert_eq!(c.get_str("privacy.cloud_masking_mode").as_deref(), Some("strict"));
         assert_eq!(c.get_str("privacy.cloud_image_policy").as_deref(), Some("block"));
+    }
+
+    #[test]
+    fn missing_workspace_config_or_dot_aiw_dir_loads_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let cfg =
+            LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), Some(ws.join(".aiw/config.json")));
+        assert!(cfg.view().layers[3].values.is_empty());
+        assert_eq!(cfg.secrets_on_disk_checked(), Some(vec![]));
+        cfg.set_workspace_root_with_hidden(Some(&ws), vec![dir.path().join("data")]);
+        assert!(cfg.view().layers[3].values.is_empty());
+        assert_eq!(cfg.secrets_on_disk_checked(), Some(vec![]));
+    }
+
+    #[cfg(unix)]
+    mod unix_confined {
+        use super::*;
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+
+        #[test]
+        fn workspace_config_reads_are_confined_to_regular_single_link_in_workspace_files() {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path().join("ws");
+            let outside = dir.path().join("outside");
+            let hidden_dir = ws.join(".secret_dir");
+            std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::create_dir_all(&hidden_dir).unwrap();
+
+            let outside_json = outside.join("canary.json");
+            std::fs::write(&outside_json, r#"{"canary_key":"outside-secret","search.brave_api_key":"sealed:outside"}"#).unwrap();
+            let hidden_json = hidden_dir.join("hidden.json");
+            std::fs::write(&hidden_json, r#"{"canary_key":"hidden-secret","search.brave_api_key":"sealed:hidden"}"#).unwrap();
+            let ws_target = ws.join("shared-config.json");
+            std::fs::write(&ws_target, r#"{"ui.theme":"dark","custom_key":"in-ws"}"#).unwrap();
+
+            // 1. Symlink outside workspace is refused by LayeredConfig::load, set_workspace_root_with_hidden, and secrets_on_disk*.
+            let ws_cfg = ws.join(".aiw/config.json");
+            symlink(&outside_json, &ws_cfg).unwrap();
+            let loaded = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), Some(ws_cfg.clone()));
+            assert!(loaded.view().layers[3].values.is_empty(), "load must ignore symlink outside workspace");
+            assert_eq!(loaded.secrets_on_disk(), Vec::<String>::new());
+            assert_eq!(
+                loaded.secrets_on_disk_checked(),
+                Some(vec![]),
+                "refused symlinked workspace config must not block vault maintenance"
+            );
+
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty());
+            assert_eq!(loaded.secrets_on_disk_checked(), Some(vec![]));
+
+            // 2. Symlink into a hidden path inside workspace is refused.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            symlink(&hidden_json, &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "symlink into hidden path must be ignored");
+            assert_eq!(loaded.secrets_on_disk(), Vec::<String>::new());
+            assert_eq!(loaded.secrets_on_disk_checked(), Some(vec![]));
+
+            // 3. Hardlink (to outside or in-workspace file) is refused.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            std::fs::hard_link(&outside_json, &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "hardlink to outside file must be ignored");
+
+            std::fs::remove_file(&ws_cfg).unwrap();
+            std::fs::hard_link(&ws_target, &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "hardlink inside workspace must be ignored");
+
+            // 4. FIFO is ignored without blocking.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            let cpath = CString::new(ws_cfg.as_os_str().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert!(loaded.view().layers[3].values.is_empty(), "FIFO must be ignored without hanging");
+            assert_eq!(loaded.secrets_on_disk_checked(), Some(vec![]));
+
+            // 5. In-workspace symlink to a regular single-link file still loads.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            symlink("../shared-config.json", &ws_cfg).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+            assert_eq!(loaded.view().layers[3].values.get("custom_key"), Some(&json!("in-ws")));
+            assert_eq!(loaded.get_str("ui.theme").as_deref(), Some("dark"));
+
+            // 6. Regular file still loads.
+            std::fs::remove_file(&ws_cfg).unwrap();
+            std::fs::write(&ws_cfg, r#"{"ui.theme":"light","custom_key":"regular"}"#).unwrap();
+            loaded.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir]);
+            assert_eq!(loaded.view().layers[3].values.get("custom_key"), Some(&json!("regular")));
+            assert_eq!(loaded.get_str("ui.theme").as_deref(), Some("light"));
+        }
+
+        #[test]
+        fn workspace_config_writes_reject_escaping_or_hidden_targets() {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path().join("ws");
+            let outside = dir.path().join("outside");
+            let hidden_dir = ws.join(".hidden_data");
+            std::fs::create_dir_all(&ws).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::create_dir_all(&hidden_dir).unwrap();
+
+            let outside_file = outside.join("victim.json");
+            std::fs::write(&outside_file, r#"{"untouched":true}"#).unwrap();
+
+            let cfg = LayeredConfig::load(app_schema(), dir.path().join("g.json"), dir.path().join("d.json"), None);
+            cfg.set_workspace_root_with_hidden(Some(&ws), vec![hidden_dir.clone()]);
+
+            // 1. `.aiw` symlinked outside workspace -> rejected.
+            symlink(&outside, ws.join(".aiw")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(cfg.view().layers[3].values.get("ui.theme"), None);
+            assert!(!outside.join("config.json").exists());
+
+            // 2. `.aiw` symlinked into hidden path -> rejected.
+            std::fs::remove_file(ws.join(".aiw")).unwrap();
+            symlink(&hidden_dir, ws.join(".aiw")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert!(!hidden_dir.join("config.json").exists());
+
+            // 3. `.aiw/config.json` symlinked outside workspace -> rejected.
+            std::fs::remove_file(ws.join(".aiw")).unwrap();
+            std::fs::create_dir_all(ws.join(".aiw")).unwrap();
+            symlink(&outside_file, ws.join(".aiw/config.json")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), r#"{"untouched":true}"#);
+
+            // 4. `.aiw/config.json` symlinked into hidden path -> rejected.
+            std::fs::remove_file(ws.join(".aiw/config.json")).unwrap();
+            let hidden_file = hidden_dir.join("secret.json");
+            std::fs::write(&hidden_file, r#"{"secret":true}"#).unwrap();
+            symlink(&hidden_file, ws.join(".aiw/config.json")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(std::fs::read_to_string(&hidden_file).unwrap(), r#"{"secret":true}"#);
+
+            // 5. `.aiw/config.json.tmp` symlinked outside workspace -> rejected.
+            std::fs::remove_file(ws.join(".aiw/config.json")).unwrap();
+            symlink(&outside_file, ws.join(".aiw/config.json.tmp")).unwrap();
+            assert!(cfg.set(Layer::Workspace, "ui.theme", json!("dark")).is_err());
+            assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), r#"{"untouched":true}"#);
+
+            // 6. Regular write inside workspace succeeds.
+            std::fs::remove_file(ws.join(".aiw/config.json.tmp")).unwrap();
+            cfg.set(Layer::Workspace, "ui.theme", json!("dark")).unwrap();
+            assert_eq!(cfg.get_str("ui.theme").as_deref(), Some("dark"));
+        }
     }
 }

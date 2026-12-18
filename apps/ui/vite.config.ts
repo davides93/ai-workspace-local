@@ -22,7 +22,7 @@ export default defineConfig(({ mode }) => ({
     // Two kinds of test: the pure logic (`*.test.ts`, no DOM) and the views (`*.test.tsx`, rendered in jsdom against the
     // demo transport; see `src/test-utils`).
     projects: [
-      { extends: true, test: { name: "logic", environment: "node", include: ["src/**/*.test.ts", "scripts/**/*.test.ts"] } },
+      { extends: true, test: { name: "logic", environment: "node", include: ["src/**/*.test.ts", "e2e/support/**/*.test.ts", "scripts/**/*.test.ts"] } },
       {
         extends: true,
         test: {

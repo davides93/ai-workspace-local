@@ -16,8 +16,8 @@
   --surface: #ffffff;
   --surface-2: #e8eff4;
   --surface-3: #dce6ee;
-  --line: #cfdbe5;
-  --line-strong: #aebfce;
+  --line: #76899b;
+  --line-strong: #65798c;
   --fg: #14202b;
   --fg-muted: #44566a;
   --fg-faint: #566a7e;
@@ -95,13 +95,19 @@
   --inspector-w: 312px;
   --target-min: 24px;
   --target-coarse: 40px;
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
   --scroll-pad-top: 0rem;
   --scroll-pad-bottom: 0rem;
   --sticky-savebar-clear: 7rem;
   --sticky-setbar-clear: 7.5rem;
   --sticky-undo-clear: 5.5rem;
   --fixed-viewbar-clear: 5.5rem;
+
+  /* Focus (WCAG 2.2 SC 2.4.7 / 1.4.11; Techniques C40, G195) */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-offset-inset: -2px;
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
+  --focus-ring-inset: inset 0 0 0 3px var(--surface);
 }
 
 :root[data-theme="dark"] {
@@ -111,8 +117,8 @@
   --surface: #17222c;
   --surface-2: #1e2b37;
   --surface-3: #273846;
-  --line: #2a3a48;
-  --line-strong: #3d5163;
+  --line: #63798c;
+  --line-strong: #748b9f;
   --fg: #e6eef5;
   --fg-muted: #9fb1c2;
   --fg-faint: #8fa3b5;

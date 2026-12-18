@@ -6,7 +6,8 @@ import type { Result } from "axe-core";
  */
 export const DISABLED_RULES: { id: string; reason: string }[] = [];
 
-export const isBlocking = (v: Result): boolean => v.impact === "critical" || v.impact === "serious";
+export const isBlocking = (v: Result): boolean =>
+  v.impact === "critical" || v.impact === "serious" || v.impact === "moderate" || v.impact === "minor";
 
 /** A readable summary: rule, impact, help, and the first targets of every violation. */
 export function formatViolations(violations: Result[]): string {

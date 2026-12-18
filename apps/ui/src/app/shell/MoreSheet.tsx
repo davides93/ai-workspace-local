@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import {
+  isCloudModelsBlocked,
   isRemoteOpenAiConfigured,
   isRoutingModeBlocked,
   parseRoutingMode,
@@ -11,7 +12,7 @@ import {
   workspaceRoutingCeiling,
 } from "../../shared/lib/routing";
 import type { RoutingMode } from "../../shared/api/types";
-import { Icon, Segmented, Sheet } from "../../shared/ui";
+import { Icon, Segmented, Sheet, Toggle } from "../../shared/ui";
 import { Link } from "../router";
 import { hasNavigation, navGroups, routeLabel } from "../navigation";
 import { GROUPS, ROUTES, routeHref, type RouteId } from "../routes";
@@ -19,9 +20,10 @@ import { useUiMode } from "../useUiMode";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
 import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
+import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { LanguageSelect } from "../LanguageSelect";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
-import { PrivacyPanel } from "../../features/settings/components/PrivacyPanel";
+import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
 import { useConfig, useSetConfig } from "../../features/settings/api";
 import { useRuntimes } from "../../features/runtimes/api";
 import { DeviceChip } from "./DeviceChip";
@@ -29,6 +31,7 @@ import { KillSwitch } from "./KillSwitch";
 import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
 import { useSystem } from "../../shared/query/system";
 import { ContainerSetup } from "../../features/containers/ContainerSetup";
+import type { MenuSection } from "./openMenu";
 
 import { t } from "../../shared/i18n";
 /**
@@ -36,30 +39,65 @@ import { t } from "../../shared/i18n";
  * In the simple interface it is the menu of the chat (title «Menu», no grid of sections: there is one place to be):
  * device, search, mode, language, theme and the kill switch.
  */
-export function MoreSheet({ current, onClose, onOpenPalette }: { current?: RouteId; onClose: () => void; onOpenPalette: () => void }) {
+export function MoreSheet({
+  current,
+  focusSection,
+  onClose,
+  onOpenPalette,
+}: {
+  current?: RouteId;
+  focusSection?: MenuSection;
+  onClose: () => void;
+  onOpenPalette: () => void;
+}) {
   const [theme, setTheme] = useTheme();
   const [mode, setMode] = useUiMode();
   const sections = hasNavigation(ROUTES, mode);
   const [collab, setCollab] = useState(false);
   const [containers, setContainers] = useState(false);
   const [watch, setWatch] = useState(false);
+  const privacySectionRef = useRef<HTMLDivElement>(null);
   // Talking to another computer (the phone paired with the desktop): it may ask to look at the agent's browser.
   const remote = useSystem().data?.mode === "daemon";
   const simple = mode === "simple";
   const cfg = useConfig();
   const setConfig = useSetConfig();
   const runtimes = useRuntimes();
-  const routingMode = parseRoutingMode(cfg.data?.effective["routing.mode"]);
-  const routingCeiling = workspaceRoutingCeiling(cfg.data);
-  const routingRestricted = routingCeiling !== null && routingCeiling !== "hybrid_auto";
+  const eff = cfg.data?.effective;
+  const strictOffline = isLocalOnly(eff);
+  const cloudBlocked = isCloudModelsBlocked(cfg.data);
+  const lines = eff ? privacyLines(eff, runtimes.data) : [];
+  const rawRoutingMode = parseRoutingMode(eff?.["routing.mode"]);
+  const routingMode: RoutingMode = cloudBlocked ? "local_only" : rawRoutingMode;
+  const workspaceCeiling = workspaceRoutingCeiling(cfg.data);
+  const effectiveCeiling: RoutingMode | null = cloudBlocked ? "local_only" : workspaceCeiling;
+  const workspaceRestricted = !cloudBlocked && workspaceCeiling !== null && workspaceCeiling !== "hybrid_auto";
   const remoteConfigured = isRemoteOpenAiConfigured(runtimes.data);
+
+  useEffect(() => {
+    if (focusSection === "privacy") {
+      privacySectionRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [focusSection]);
+
+  const applyStrictOffline = (next: boolean) => {
+    if (!eff) return;
+    for (const [key, value] of localOnlyWrites(next, eff)) {
+      setConfig.mutate({ layer: "global", key, value, title: key });
+    }
+  };
   const setRoutingMode = (next: RoutingMode) => {
-    if (isRoutingModeBlocked(next, routingCeiling) || next === routingMode) return;
+    if (isRoutingModeBlocked(next, effectiveCeiling) || next === routingMode) return;
     setConfig.mutate({ layer: "global", key: "routing.mode", value: next, title: t("shell.routing_label") });
   };
+  const routingHint = strictOffline
+    ? t("shell.routing_strict_offline_reason")
+    : cloudBlocked
+      ? t("shell.routing_privacy_blocked_reason")
+      : routingModeHint(routingMode);
   return (
     <>
-    <Sheet title={sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
+    <Sheet title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
       <div className="stack stack-lg more-sheet">
         <DeviceChip onNavigate={onClose} />
         {simple && (
@@ -67,6 +105,12 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
             <Icon name="bulb" size={16} />
             <span>{t("inbox.dal_tuo_assistente")}</span>
             <InboxBadge />
+          </button>
+        )}
+        {simple && (
+          <button type="button" className="rail-search" aria-haspopup="dialog" onClick={() => { onClose(); openDocumentsDrawer(); }}>
+            <Icon name="folder" size={16} />
+            <span>{t("documents.documenti")}</span>
           </button>
         )}
         {mode === "simple" && remote && (
@@ -106,28 +150,52 @@ export function MoreSheet({ current, onClose, onOpenPalette }: { current?: Route
           </div>
         ))}
         {simple && <ProactiveControls />}
-        {!simple && <PrivacyPanel />}
-        <div className="stack stack-sm" data-testid="more-routing-section">
-          <span className="eyebrow">{t("shell.routing_label")}</span>
-          <Segmented
-            className="seg-wrap"
-            label={t("shell.routing_label")}
-            value={routingMode}
-            onChange={setRoutingMode}
-            options={ROUTING_MODES.map((m) => ({
-              id: m,
-              label: routingModeLabel(m),
-              title: routingModeHint(m),
-              disabled: setConfig.isPending || isRoutingModeBlocked(m, routingCeiling),
-            }))}
-          />
-          <span className="muted text-sm">{routingModeHint(routingMode)}</span>
-          {routingRestricted && (
-            <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
-              <Icon name="lock" size={15} />
-              <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(routingCeiling) })}</span>
+        <div ref={privacySectionRef} className="stack stack-sm" data-testid="more-privacy-section">
+          <span className="eyebrow" id="more-privacy-heading">{t("shell.privacy_and_cloud")}</span>
+          <section className="panel set-privacy more-privacy-card" aria-labelledby="more-privacy-heading" data-testid="privacy-panel">
+            <div className="set-privacy-head">
+              <div className="set-mode-text">
+                <b>{t("settings.privacy_solo_locale")}</b>
+                <span className="faint text-sm">{t("settings.privacy_solo_locale_dettaglio")}</span>
+              </div>
+              <Toggle
+                checked={strictOffline}
+                onChange={applyStrictOffline}
+                label={t("settings.privacy_solo_locale")}
+                disabled={setConfig.isPending || !eff}
+              />
             </div>
-          )}
+            {lines.length > 0 && (
+              <ul className="set-privacy-list more-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
+                {lines.map((l) => (
+                  <li key={l.id} data-leaves={l.leaves ? "yes" : "no"}>{l.text}</li>
+                ))}
+              </ul>
+            )}
+            <hr className="more-privacy-divider" />
+            <div className="stack stack-sm" data-testid="more-routing-section">
+              <span className="eyebrow">{t("shell.routing_label")}</span>
+              <Segmented
+                className="seg-wrap"
+                label={t("shell.routing_label")}
+                value={routingMode}
+                onChange={setRoutingMode}
+                options={ROUTING_MODES.map((m) => ({
+                  id: m,
+                  label: routingModeLabel(m),
+                  title: routingModeHint(m),
+                  disabled: setConfig.isPending || isRoutingModeBlocked(m, effectiveCeiling),
+                }))}
+              />
+              <span className="muted text-sm" data-testid="more-routing-hint">{routingHint}</span>
+              {workspaceRestricted && workspaceCeiling && (
+                <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
+                  <Icon name="lock" size={15} />
+                  <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(workspaceCeiling) })}</span>
+                </div>
+              )}
+            </div>
+          </section>
           {runtimes.data && !remoteConfigured && (
             <div className="ws-note" role="status" data-testid="more-routing-remote-notice">
               <Icon name="cloud" size={15} />

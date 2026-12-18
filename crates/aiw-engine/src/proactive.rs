@@ -354,7 +354,7 @@ impl Engine {
     /// Seconds the heartbeat itself used today (the time of the background tasks is counted apart).
     pub(crate) fn proactive_spent_s(&self, now: DateTime<Local>) -> f64 {
         let st = self.state();
-        if st.spent_day == now.format("%Y-%m-%d").to_string() {
+        if st.spent_day == now.format("%Y-%m-%d") {
             st.spent_s
         } else {
             0.0
@@ -410,12 +410,14 @@ impl Engine {
         if let Some(t) = self.0.proactive.current.lock().unwrap().take() {
             t.cancel();
         }
+        self.notify(crate::WorkspaceTopic::Proposals);
     }
 
     /// The person set the level: the heartbeat and scheduled workflows may run again.
     pub(crate) fn proactive_level_set(&self) {
         self.0.proactive.killed.store(false, std::sync::atomic::Ordering::SeqCst);
         *self.0.proactive.last_workflow_skip.lock().unwrap() = None;
+        self.notify(crate::WorkspaceTopic::Proposals);
     }
 
     pub(crate) fn record_workflow_skip(&self, reason: Option<String>) {
@@ -513,6 +515,7 @@ impl Engine {
             return Err(Error::Conflict(format!("la proposta «{}» non è più in attesa ({})", p.title, p.status)));
         }
         self.audit_user("proposal.dismiss", &p.title);
+        self.notify(crate::WorkspaceTopic::Proposals);
         self.proposal(id)
     }
 
@@ -544,6 +547,7 @@ impl Engine {
                 // The first run, when it has started (a rule such as quiet hours may hold the task back).
                 self.0.store.proposal_link(id, task.run_ids.first().map(String::as_str), &task.session_id)?;
                 self.audit_user("proposal.approve", &format!("{} → lavoro {}", p.title, task.id));
+                self.notify(crate::WorkspaceTopic::Proposals);
                 self.proposal(id)
             }
             Err(e) => {
@@ -739,6 +743,7 @@ impl Engine {
             let status = if empty { "done" } else { "open" };
             let p = new_proposal("briefing", "Il riepilogo di oggi".into(), text, String::new(), day_key, status);
             self.0.store.proposal_insert(&p)?;
+            self.notify(crate::WorkspaceTopic::Proposals);
             // The channels the person asked to receive the briefing on (nothing is sent to the others).
             if !empty {
                 self.channels_send_briefing(p.noticed.clone());
@@ -757,6 +762,7 @@ impl Engine {
                 "open",
             );
             self.0.store.proposal_insert(&p)?;
+            self.notify(crate::WorkspaceTopic::Proposals);
             created.push(p.id);
         }
 
@@ -890,6 +896,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
         };
         let p = new_proposal("proposal", short(&title, 80), short(&noticed, 400), instruction, item.source, "open");
         self.0.store.proposal_insert(&p)?;
+        self.notify(crate::WorkspaceTopic::Proposals);
         created.push(p.id);
         result.outcome = "proposed".into();
         result.proposals = created;
