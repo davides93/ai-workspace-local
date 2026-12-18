@@ -70,17 +70,39 @@ export function SimpleEmpty({
   onPick,
   pinnedPrompts,
   onPickPrompt,
+  hasDocuments,
+  onOpenDocuments,
+  onPickDocuments,
   fallback,
 }: {
   noSession: boolean;
   onPick: (text: string) => void;
   pinnedPrompts?: SavedPrompt[];
   onPickPrompt?: (prompt: SavedPrompt) => void;
+  hasDocuments?: boolean;
+  onOpenDocuments?: () => void;
+  onPickDocuments?: (text: string) => void;
   fallback?: ReactNode;
 }) {
   const first = useSimpleFirstRun();
   if (!first.state) {
-    if (first.failed) return <>{fallback ?? <ChatEmpty simple onPick={onPick} pinnedPrompts={pinnedPrompts} onPickPrompt={onPickPrompt} />}</>;
+    if (first.failed) {
+      return (
+        <>
+          {fallback ?? (
+            <ChatEmpty
+              simple
+              onPick={onPick}
+              pinnedPrompts={pinnedPrompts}
+              onPickPrompt={onPickPrompt}
+              hasDocuments={hasDocuments}
+              onOpenDocuments={onOpenDocuments}
+              onPickDocuments={onPickDocuments}
+            />
+          )}
+        </>
+      );
+    }
     return (
       <div className="ws-firstrun" role="status" aria-label={t("chat.carico_la_conversazione")}>
         <SkeletonLines lines={3} />
@@ -99,7 +121,15 @@ export function SimpleEmpty({
   }
   return (
     <>
-      <ChatEmpty simple onPick={onPick} pinnedPrompts={pinnedPrompts} onPickPrompt={onPickPrompt} />
+      <ChatEmpty
+        simple
+        onPick={onPick}
+        pinnedPrompts={pinnedPrompts}
+        onPickPrompt={onPickPrompt}
+        hasDocuments={hasDocuments}
+        onOpenDocuments={onOpenDocuments}
+        onPickDocuments={onPickDocuments}
+      />
       <ProactiveOptIn />
     </>
   );

@@ -494,6 +494,15 @@ impl Engine {
             })
         });
         runtimes.set_model_resolver(resolver.clone());
+        let m3 = models.clone();
+        let mmproj_resolver: aiw_runtimes::MmprojResolver = Arc::new(move |id: &str| {
+            let list = m3.read().unwrap();
+            list.iter()
+                .find(|m| m.id == id || m.name == id || m.path.as_deref() == Some(id))
+                .and_then(|m| m.mmproj_path.clone())
+                .map(PathBuf::from)
+        });
+        runtimes.set_mmproj_resolver(mmproj_resolver);
         #[cfg(feature = "llama-embedded")]
         register_embedded(&runtimes, resolver.clone());
         #[cfg(not(target_os = "ios"))]
@@ -521,7 +530,10 @@ impl Engine {
         let engine = Engine(Arc::new(Inner {
             mode: if opts.mode.is_empty() { "embedded".into() } else { opts.mode.clone() },
             started: Instant::now(),
-            downloads: DownloadManager::with_options(models_dir.clone(), DownloadOptions::default()),
+            downloads: DownloadManager::with_options(
+                models_dir.clone(),
+                DownloadOptions { allow_loopback: opts.allow_loopback_model_urls, ..Default::default() },
+            ),
             hub,
             downloads_seen: Default::default(),
             external_roots: RwLock::new(external_roots),
