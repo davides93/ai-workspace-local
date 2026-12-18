@@ -70,17 +70,9 @@ fn split_authority(a: &str) -> Option<(String, Option<u16>)> {
     (!host.is_empty()).then_some((host, port))
 }
 
-fn is_loopback_name(host: &str) -> bool {
-    host == "localhost"
-        || host.parse::<IpAddr>().is_ok_and(|ip| match ip {
-            IpAddr::V4(v) => v.is_loopback(),
-            IpAddr::V6(v) => v.is_loopback() || v.to_ipv4_mapped().is_some_and(|m| m.is_loopback()),
-        })
-}
-
 /// Is the `Host` header (with any port) a loopback name or address?
 pub(crate) fn is_loopback_host(host: &str) -> bool {
-    split_authority(host).is_some_and(|(h, _)| is_loopback_name(&h))
+    split_authority(host).is_some_and(|(h, _)| aiw_core::net::is_loopback_host(&h, false))
 }
 
 struct ParsedOrigin {
@@ -112,7 +104,7 @@ fn is_builtin_origin(o: &ParsedOrigin) -> bool {
         // macOS, Linux and iOS webviews.
         "tauri" => o.host == "localhost" && o.port.is_none(),
         // Windows and Android webviews, and any dev server or UI on this machine.
-        "http" | "https" => (o.host == "tauri.localhost" && o.port.is_none()) || is_loopback_name(&o.host),
+        "http" | "https" => (o.host == "tauri.localhost" && o.port.is_none()) || aiw_core::net::is_loopback_host(&o.host, false),
         _ => false,
     }
 }
