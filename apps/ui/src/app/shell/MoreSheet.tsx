@@ -112,7 +112,7 @@ export function MoreSheet({
           </button>
         )}
         {mode === "simple" && (
-          <button type="button" className="rail-search" aria-haspopup="dialog" onClick={() => { onClose(); openCollaboratorsSheet(); }}>
+          <button type="button" className="rail-search" aria-haspopup="dialog" onClick={() => openCollaboratorsSheet()}>
             <Icon name="sparkle" size={16} />
             <span>{t("collab.open")}</span>
           </button>

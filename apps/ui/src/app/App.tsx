@@ -79,12 +79,10 @@ export function App() {
     [],
   );
 
-  // Simple mode opens the single Background tasks sheet from either MoreSheet or ProactiveDrawer.
+  // Simple mode opens the single Background tasks sheet from either MoreSheet (stacked) or ProactiveDrawer.
   useEffect(
     () => onOpenCollaboratorsSheet(() => {
       setPaletteOpen(false);
-      setMoreOpen(false);
-      setMoreSection(undefined);
       setCollabOpen(true);
     }),
     [],
