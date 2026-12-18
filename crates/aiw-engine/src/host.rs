@@ -463,6 +463,9 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             .store
             .get_doc("workflow", workflow_id)?
             .ok_or_else(|| Error::NotFound(format!("il sotto-workflow {workflow_id} non esiste")))?;
+        if !wf.enabled {
+            return Err(Error::Denied(format!("il sotto-workflow «{}» è disattivato", wf.name)));
+        }
         let state = WorkflowState::new(&wf, inputs).child_of(parent_run_id, depth);
         let _ = self.engine.0.store.add_audit(&AuditEntry {
             id: new_id("aud"),

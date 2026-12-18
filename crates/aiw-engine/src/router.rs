@@ -1085,15 +1085,18 @@ impl crate::Engine {
 
     /// Clear localized error returned when `privacy.allow_cloud_models` or `routing.mode = "local_only"` blocks a remote runtime.
     pub(crate) fn cloud_egress_blocked_error(&self, runtime_id: &str) -> Error {
-        if self.0.config.get_str("ui.language").as_deref() == Some("en") {
-            Error::Denied(format!(
+        let locale = crate::current_request_locale().unwrap_or_else(|| self.resolve_locale(None));
+        let msg = match locale {
+            aiw_core::Locale::En => format!(
                 "Remote cloud models are blocked (Local only is on): runtime \"{runtime_id}\" would send this conversation off your device. Switch to a local model or allow cloud models in Settings → Privacy and control."
-            ))
-        } else {
-            Error::Denied(format!(
+            ),
+            aiw_core::Locale::It => format!(
                 "I modelli remoti sono bloccati («Solo locale» attivo): il runtime «{runtime_id}» invierebbe la conversazione fuori dal dispositivo. Passa a un modello locale oppure consenti i modelli remoti in Impostazioni → Privacy e controllo."
-            ))
-        }
+            ),
+        };
+        let mut params = serde_json::Map::new();
+        params.insert("runtime_id".into(), serde_json::Value::String(runtime_id.to_string()));
+        Error::Denied(msg).with_code("cloud_egress_blocked", params)
     }
 
     /// Clear localized error returned when `routing.mode = "hybrid_ask"` blocks a remote runtime
@@ -1435,7 +1438,7 @@ pub(crate) async fn start_chain(
                             continue;
                         }
                     }
-                    if matches!(e, Error::Cancelled | Error::Denied(_)) {
+                    if matches!(e, Error::Cancelled) || e.is_denied() {
                         // Not a problem of the runtime: do not hide it behind another one.
                         return Err(e);
                     }
@@ -1546,8 +1549,27 @@ impl crate::Engine {
             let (engine, rid, session_id) = (engine_img.clone(), rid_img.clone(), session_id.clone());
             Box::pin(async move {
                 if deny_approvals {
-                    return Ok(false);
+                    return Ok(std::collections::HashMap::new());
                 }
+                let cache_scope = session_id.clone().unwrap_or_else(|| rid.clone());
+                let cache = engine.session_image_consent(&cache_scope);
+                let mut decisions = std::collections::HashMap::with_capacity(consent_req.image_fingerprints.len());
+                let mut undecided = Vec::new();
+                {
+                    let guard = cache.lock().unwrap();
+                    for fp in &consent_req.image_fingerprints {
+                        if let Some(allowed) = guard.get(&consent_req.runtime_id, fp) {
+                            decisions.insert(fp.clone(), allowed);
+                        } else if !undecided.contains(fp) {
+                            undecided.push(fp.clone());
+                        }
+                    }
+                }
+                if undecided.is_empty() {
+                    return Ok(decisions);
+                }
+
+                let undecided_count = undecided.len();
                 let runtime_name =
                     engine.0.runtimes.manifest(&consent_req.runtime_id).map(|m| m.name).unwrap_or_else(|_| consent_req.runtime_id.clone());
                 let req = ApprovalRequest {
@@ -1558,9 +1580,9 @@ impl crate::Engine {
                         "runtime": consent_req.runtime_id,
                         "runtime_name": runtime_name,
                         "model": consent_req.model,
-                        "image_count": consent_req.image_count,
+                        "image_count": undecided_count,
                     }),
-                    reason: if consent_req.image_count == 1 {
+                    reason: if undecided_count == 1 {
                         format!(
                             "1 immagine allegata trattenuta dalla policy privacy cloud prima dell'invio a {} ({})",
                             consent_req.runtime_id, consent_req.model
@@ -1568,7 +1590,7 @@ impl crate::Engine {
                     } else {
                         format!(
                             "{} immagini allegate trattenute dalla policy privacy cloud prima dell'invio a {} ({})",
-                            consent_req.image_count, consent_req.runtime_id, consent_req.model
+                            undecided_count, consent_req.runtime_id, consent_req.model
                         )
                     },
                     risk: "medium".into(),
@@ -1578,7 +1600,16 @@ impl crate::Engine {
                 let outcome = engine.wait_approval_outcome(req, session_id, approval_timeout.or_else(|| engine.approval_timeout())).await;
                 let allowed = outcome == ApprovalOutcome::Allowed;
                 engine.emit(&rid, aiw_core::events::AgEvent::approval_resolved(&req_id, allowed));
-                Ok(allowed)
+                for fp in &undecided {
+                    decisions.insert(fp.clone(), allowed);
+                }
+                if outcome != ApprovalOutcome::TimedOut {
+                    let mut guard = cache.lock().unwrap();
+                    for fp in undecided {
+                        guard.insert(consent_req.runtime_id.clone(), fp, allowed);
+                    }
+                }
+                Ok(decisions)
             })
         });
 

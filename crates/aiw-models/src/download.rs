@@ -3,7 +3,7 @@
 //! space check, retries with backoff, immediate cancellation, credentials that never leave the
 //! provider's host.
 
-use crate::hub::{net_error, net_why, same_origin, FileJob};
+use crate::hub::{net_error, net_why, same_origin, vet_model_url, FileJob, VettedModelUrl, USER_AGENT};
 use crate::relpath::{is_plain_component, to_logical};
 use crate::sidecar::{self, Install, SidecarFile};
 use aiw_core::api::DownloadProgress;
@@ -12,6 +12,7 @@ use futures::StreamExt;
 use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE};
 use reqwest::{Response, StatusCode, Url};
 use sha2::{Digest, Sha256};
+use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,6 +49,9 @@ pub struct DownloadOptions {
     /// Free space kept on top of the download: `pct` percent plus `bytes`.
     pub space_margin_pct: u64,
     pub space_margin_bytes: u64,
+    /// Tests only: allow vetted download hops to contact loopback addresses (never set in production).
+    #[doc(hidden)]
+    pub allow_loopback: bool,
 }
 
 impl Default for DownloadOptions {
@@ -59,6 +63,7 @@ impl Default for DownloadOptions {
             read_timeout: Duration::from_secs(60),
             space_margin_pct: 5,
             space_margin_bytes: 512 << 20,
+            allow_loopback: false,
         }
     }
 }
@@ -87,6 +92,7 @@ fn active(status: &str) -> bool {
     matches!(status, "queued" | "running" | "verifying")
 }
 
+#[derive(Debug)]
 enum FileErr {
     /// Worth another attempt (network, 5xx): the `.part` is kept for a resume.
     Retry(Error),
@@ -305,7 +311,7 @@ impl DownloadManager {
     pub fn with_options(dir: PathBuf, opts: DownloadOptions) -> Self {
         // Redirects are followed by hand: credentials must not follow them to another host.
         let http = reqwest::Client::builder()
-            .user_agent(concat!("ai-workspace-local/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(opts.connect_timeout)
             .read_timeout(opts.read_timeout)
@@ -816,7 +822,8 @@ impl DownloadManager {
         Ok((size, Some(sha)))
     }
 
-    /// GET with redirects followed by hand: the provider's headers go only to its own host.
+    /// GET with redirects followed by hand: the provider's headers go only to its own host, and
+    /// every untrusted hop is vetted against SSRF and DNS-pinned before connecting.
     async fn request(
         &self,
         req: &DownloadRequest,
@@ -825,11 +832,64 @@ impl DownloadManager {
         if_range: Option<String>,
         cancel: &CancellationToken,
     ) -> std::result::Result<Response, FileErr> {
+        let allow_loopback = self.inner.opts.allow_loopback;
+        self.request_with(req, job, range_from, if_range, cancel, move |u| vet_model_url(u, allow_loopback)).await
+    }
+
+    async fn request_with<V, F>(
+        &self,
+        req: &DownloadRequest,
+        job: &FileJob,
+        range_from: Option<u64>,
+        if_range: Option<String>,
+        cancel: &CancellationToken,
+        vet: V,
+    ) -> std::result::Result<Response, FileErr>
+    where
+        V: Fn(Url) -> F,
+        F: Future<Output = Result<VettedModelUrl>>,
+    {
         let origin = Url::parse(&job.url).map_err(|_| FileErr::Fatal(Error::Invalid(format!("URL non valido: {}", job.url))))?;
         let mut url = origin.clone();
         let mut own_host = true;
         for _ in 0..10 {
-            let mut rb = self.inner.http.get(url.clone()).header("accept-encoding", "identity");
+            // Direct `url` downloads vet every hop (including the initial GET to prevent DNS
+            // rebinding after `HEAD`). Other providers exempt their explicitly configured origin
+            // (so LAN/local mirrors keep working) while always vetting cross-origin redirects.
+            let pinned_addrs = if req.provider == "url" || !own_host {
+                let vetted = tokio::select! {
+                    r = vet(url.clone()) => r,
+                    _ = cancel.cancelled() => return Err(FileErr::Fatal(Error::Cancelled)),
+                };
+                match vetted {
+                    Ok(VettedModelUrl { url: vetted_url, addrs }) => {
+                        url = vetted_url;
+                        addrs
+                    }
+                    Err(e @ Error::Upstream(_)) => return Err(FileErr::Retry(e)),
+                    Err(e) => return Err(FileErr::Fatal(e)),
+                }
+            } else {
+                if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                    return Err(FileErr::Fatal(Error::Invalid("serve un URL http o https".into())));
+                }
+                vec![]
+            };
+
+            let mut rb = if let (Some(host), false) = (url.host_str(), pinned_addrs.is_empty()) {
+                let client = reqwest::Client::builder()
+                    .user_agent(USER_AGENT)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(self.inner.opts.connect_timeout)
+                    .read_timeout(self.inner.opts.read_timeout)
+                    .resolve_to_addrs(host, &pinned_addrs)
+                    .build()
+                    .map_err(|e| FileErr::Fatal(Error::other(e)))?;
+                client.get(url.clone())
+            } else {
+                self.inner.http.get(url.clone())
+            }
+            .header("accept-encoding", "identity");
             if own_host {
                 for (k, v) in &job.headers {
                     rb = rb.header(k, v);
@@ -1005,6 +1065,7 @@ mod tests {
                 retry_delays: vec![Duration::from_millis(10); 3],
                 space_margin_bytes: 0,
                 space_margin_pct: 0,
+                allow_loopback: true,
                 ..Default::default()
             },
         )
@@ -1779,5 +1840,214 @@ mod tests {
         assert_eq!(parse_content_range("bytes */200"), None);
         assert_eq!(part_path(Path::new("a/b/model.gguf")), PathBuf::from("a/b/model.gguf.part"));
         assert_eq!(safe_rel(Path::new("a/./b")).unwrap(), PathBuf::from("a/b"));
+    }
+
+    #[tokio::test]
+    async fn redirects_to_loopback_private_metadata_and_non_http_are_refused_without_retry() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let secret_hits = Arc::new(AtomicUsize::new(0));
+        let sh = secret_hits.clone();
+        let secret_app = Router::new().route(
+            "/secret.gguf",
+            get(move || {
+                let sh = sh.clone();
+                async move {
+                    sh.fetch_add(1, Ordering::SeqCst);
+                    gguf_bytes(64, 7)
+                }
+            }),
+        );
+        let secret_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let secret_addr = secret_listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(secret_listener, secret_app).await.unwrap() });
+
+        let redirector_hits = Arc::new(AtomicUsize::new(0));
+        let rh = redirector_hits.clone();
+        let to_loopback = format!("http://{secret_addr}/secret.gguf");
+        let to_loopback_alt = format!("http://127.0.0.2:{}/secret.gguf", secret_addr.port());
+        let redirector_app = Router::new().route(
+            "/r/{kind}",
+            get(move |AxPath(kind): AxPath<String>| {
+                let rh = rh.clone();
+                let to_loopback = to_loopback.clone();
+                let to_loopback_alt = to_loopback_alt.clone();
+                async move {
+                    rh.fetch_add(1, Ordering::SeqCst);
+                    let target = match kind.as_str() {
+                        "loopback" => to_loopback,
+                        "loopback-alt" => to_loopback_alt,
+                        "v6-loopback" => "http://[::1]:9/secret.gguf".to_string(),
+                        "private-10" => "http://10.0.0.1/model.gguf".to_string(),
+                        "private-192" => "http://192.168.1.1/model.gguf".to_string(),
+                        "metadata" => "http://169.254.169.254/latest/meta-data/model.gguf".to_string(),
+                        "file" => "file:///etc/passwd".to_string(),
+                        _ => unreachable!(),
+                    };
+                    (StatusCode::FOUND, [("location", target)]).into_response()
+                }
+            }),
+        );
+        let base = serve_routes(redirector_app).await;
+
+        let d = tempfile::tempdir().unwrap();
+        // Default `allow_loopback: false` matches production.
+        let m = DownloadManager::with_options(
+            d.path().to_path_buf(),
+            DownloadOptions {
+                retry_delays: vec![Duration::from_millis(10); 3],
+                space_margin_bytes: 0,
+                space_margin_pct: 0,
+                ..Default::default()
+            },
+        );
+
+        let cases = [
+            ("loopback", "non consentito"),
+            ("loopback-alt", "non consentito"),
+            ("v6-loopback", "non consentito"),
+            ("private-10", "non consentito"),
+            ("private-192", "non consentito"),
+            ("metadata", "non consentito"),
+            ("file", "http o https"),
+        ];
+        for (i, (kind, expected_msg)) in cases.iter().enumerate() {
+            let before = redirector_hits.load(Ordering::SeqCst);
+            let folder = format!("hf/acme/m{i}");
+            let j = FileJob {
+                url: format!("{base}/r/{kind}"),
+                dest: PathBuf::from(&folder).join("m.gguf"),
+                size: 0,
+                sha256: None,
+                headers: vec![],
+            };
+            let mut req = request("hf", &folder, vec![j]);
+            req.model_ref = format!("acme/m{i}");
+            let p = m.enqueue(req).unwrap();
+            let done = wait_end(&m, &p.id).await;
+            assert_eq!(done.status, "error", "{kind}: {done:?}");
+            let err = done.error.as_deref().unwrap_or("");
+            assert!(err.contains(expected_msg), "{kind}: unexpected error {err:?}");
+            assert_eq!(redirector_hits.load(Ordering::SeqCst) - before, 1, "{kind}: rejected hop must fail immediately without retries");
+        }
+        assert_eq!(secret_hits.load(Ordering::SeqCst), 0, "loopback redirect target must never be contacted");
+    }
+
+    #[tokio::test]
+    async fn direct_url_downloads_reject_loopback_and_private_addresses_by_default() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let canary = Router::new().route(
+            "/canary.gguf",
+            get(move || {
+                let h = h.clone();
+                async move {
+                    h.fetch_add(1, Ordering::SeqCst);
+                    gguf_bytes(64, 3)
+                }
+            }),
+        );
+        let base = serve_routes(canary).await;
+
+        let d = tempfile::tempdir().unwrap();
+        let m = DownloadManager::with_options(
+            d.path().to_path_buf(),
+            DownloadOptions {
+                retry_delays: vec![Duration::from_millis(10); 3],
+                space_margin_bytes: 0,
+                space_margin_pct: 0,
+                ..Default::default()
+            },
+        );
+
+        for (i, url) in [
+            format!("{base}/canary.gguf"),
+            "http://169.254.169.254/latest/meta-data/model.gguf".to_string(),
+            "http://10.0.0.1/model.gguf".to_string(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let folder = format!("url/h/m{i}");
+            let j = FileJob { url, dest: PathBuf::from(&folder).join("m.gguf"), size: 0, sha256: None, headers: vec![] };
+            let mut req = request("url", &folder, vec![j]);
+            req.model_ref = format!("u{i}");
+            let p = m.enqueue(req).unwrap();
+            let done = wait_end(&m, &p.id).await;
+            assert_eq!(done.status, "error", "{done:?}");
+            assert!(done.error.as_deref().unwrap_or("").contains("non consentito"), "{done:?}");
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "canary must never be contacted");
+    }
+
+    #[tokio::test]
+    async fn dns_rebinding_between_head_and_get_is_refused_and_resolved_addrs_are_pinned() {
+        use crate::hub::vet_model_url_with;
+        use std::net::{IpAddr, SocketAddr};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let body = gguf_bytes(128, 5);
+        let b2 = body.clone();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let app = Router::new().route(
+            "/model.gguf",
+            get(move || {
+                let b = b2.clone();
+                let h = h.clone();
+                async move {
+                    h.fetch_add(1, Ordering::SeqCst);
+                    b
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let d = tempfile::tempdir().unwrap();
+        let m = DownloadManager::with_options(d.path().to_path_buf(), DownloadOptions::default());
+        let cancel = CancellationToken::new();
+
+        // Simulate DNS rebinding: HEAD resolved to a public IP, then GET resolves to 127.0.0.1.
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let resolve_rebind = {
+            let lookups = lookups.clone();
+            move |_h: String, _p: u16| {
+                let n = lookups.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let ip: IpAddr = if n == 0 { "93.184.216.34".parse().unwrap() } else { "127.0.0.1".parse().unwrap() };
+                    Ok(vec![ip])
+                }
+            }
+        };
+        let rebind_url = format!("http://rebind.example:{}/model.gguf", addr.port());
+        // First lookup (HEAD) passes vetting.
+        let head_vetted = vet_model_url_with(Url::parse(&rebind_url).unwrap(), false, resolve_rebind.clone()).await;
+        assert!(head_vetted.is_ok(), "{head_vetted:?}");
+
+        // Second lookup (GET in DownloadManager::request_with) sees the rebound loopback IP and fails fatally.
+        let j = FileJob { url: rebind_url, dest: PathBuf::from("url/rebind/model.gguf"), size: 0, sha256: None, headers: vec![] };
+        let req = request("url", "url/rebind", vec![j.clone()]);
+        let err =
+            m.request_with(&req, &j, None, None, &cancel, |u| vet_model_url_with(u, false, resolve_rebind.clone())).await.unwrap_err();
+        assert!(matches!(err, FileErr::Fatal(Error::Denied(_))), "expected fatal Denied on DNS rebind");
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "rebound loopback server must never be contacted");
+
+        // Verify DNS pinning: a synthetic hostname (which cannot resolve in system DNS) succeeds
+        // when the vetter returns the pinned SocketAddr of our local server.
+        let pinned_url = format!("http://pinned.invalid:{}/model.gguf", addr.port());
+        let j_pin = FileJob { url: pinned_url, dest: PathBuf::from("url/pinned/model.gguf"), size: 0, sha256: None, headers: vec![] };
+        let req_pin = request("url", "url/pinned", vec![j_pin.clone()]);
+        let resp = m
+            .request_with(&req_pin, &j_pin, None, None, &cancel, move |u| async move {
+                Ok(VettedModelUrl { url: u, addrs: vec![SocketAddr::new(addr.ip(), addr.port())] })
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), body.as_slice());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }

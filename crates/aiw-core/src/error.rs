@@ -37,6 +37,14 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Other(String),
+    /// Structured error carrying a stable machine code and parameters alongside the localized display text.
+    #[error("{inner}")]
+    Coded {
+        #[source]
+        inner: Box<Error>,
+        code: &'static str,
+        params: serde_json::Map<String, serde_json::Value>,
+    },
 }
 
 impl Error {
@@ -51,11 +59,38 @@ impl Error {
             Error::Cancelled => 499,
             Error::InsufficientStorage(_) => 507,
             Error::Upstream(_) => 502,
+            Error::Coded { inner, .. } => inner.status(),
             _ => 500,
         }
     }
     pub fn other(msg: impl std::fmt::Display) -> Self {
         Error::Other(msg.to_string())
+    }
+    /// Attaches a stable machine-readable error code and optional parameters to this error.
+    pub fn with_code(self, code: &'static str, params: serde_json::Map<String, serde_json::Value>) -> Self {
+        Error::Coded { inner: Box::new(self), code, params }
+    }
+    /// Machine-readable error code, if this error carries one.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Error::Coded { code, .. } => Some(*code),
+            _ => None,
+        }
+    }
+    /// Structured parameters associated with [`Self::code`], if any.
+    pub fn params(&self) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        match self {
+            Error::Coded { params, .. } => Some(params),
+            _ => None,
+        }
+    }
+    /// True when this error is an [`Error::Denied`], including when wrapped in [`Error::Coded`].
+    pub fn is_denied(&self) -> bool {
+        match self {
+            Error::Denied(_) => true,
+            Error::Coded { inner, .. } => inner.is_denied(),
+            _ => false,
+        }
     }
 }
 
@@ -84,5 +119,16 @@ mod tests {
         assert_eq!(io.to_string(), "errore di I/O: manca");
         let json = Error::from(serde_json::from_str::<serde_json::Value>("{").unwrap_err());
         assert!(json.to_string().starts_with("JSON non valido: "), "{json}");
+    }
+
+    #[test]
+    fn coded_error_preserves_status_display_code_and_params() {
+        let mut params = serde_json::Map::new();
+        params.insert("runtime_id".into(), serde_json::Value::String("remote-openai".into()));
+        let err = Error::Denied("blocked".into()).with_code("cloud_egress_blocked", params);
+        assert_eq!(err.status(), 403);
+        assert_eq!(err.to_string(), "blocked");
+        assert_eq!(err.code(), Some("cloud_egress_blocked"));
+        assert_eq!(err.params().and_then(|p| p.get("runtime_id")).and_then(|v| v.as_str()), Some("remote-openai"));
     }
 }
