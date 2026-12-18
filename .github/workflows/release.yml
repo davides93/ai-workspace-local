@@ -636,7 +636,7 @@ jobs:
           test -n "$(ls -A release)"
           (cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: release/*
       # The repository has immutable releases: files can only be attached while the release is a
