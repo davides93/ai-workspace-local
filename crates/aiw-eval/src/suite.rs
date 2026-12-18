@@ -96,7 +96,7 @@ impl GraderSpec {
 impl Suite {
     /// Reads a suite from YAML or JSON text (JSON is YAML) and validates it.
     pub fn parse(text: &str) -> Result<Suite> {
-        let suite: Suite = serde_yaml::from_str(text).map_err(|e| Error::Invalid(format!("suite non valida: {e}")))?;
+        let suite: Suite = yaml_serde::from_str(text).map_err(|e| Error::Invalid(format!("suite non valida: {e}")))?;
         suite.validate()?;
         Ok(suite)
     }

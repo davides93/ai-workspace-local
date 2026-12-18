@@ -15,7 +15,7 @@ src/
     App.tsx                  layout: Rail | contenuto | TabBar, banner, centro conferme, palette
     providers.tsx            QueryClientProvider + AppProvider (api, toast, tema, kill)
     routes.tsx               UNICA tabella delle rotte (genera rail, tabbar, "Altro", palette, rendering)
-    router.ts                router su hash: parse/match/navigate, useRoute(), useNavigate(), <Link>
+    router.ts                router su hash: parse/match/navigate, useRoute(), <Link>
     shell/                   Rail, TabBar, MoreSheet, DeviceChip, KillSwitch, Banners, ErrorBoundary
     palette/                 CommandPalette (Ctrl/Cmd+K), useCommands, commands.ts (filtro),
                              openPalette.ts (apre la palette da altrove, senza simulare il tasto)

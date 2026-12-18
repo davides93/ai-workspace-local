@@ -30,10 +30,9 @@ export function useSetProactiveLevel() {
     );
   };
 
-  /** Restores the prior non-off proactive level (or `propose`) to clear a Kill Switch halt. */
+  /** Re-writes the current proactive level (preserving `off`) to clear a Kill Switch halt. */
   const resume = (currentLevel?: ProactiveLevel) => {
-    const target: ProactiveLevel = currentLevel && currentLevel !== "off" ? currentLevel : "propose";
-    setLevel(target);
+    setLevel(currentLevel ?? "off");
   };
 
   return { setLevel, resume, isPending: setConfig.isPending };

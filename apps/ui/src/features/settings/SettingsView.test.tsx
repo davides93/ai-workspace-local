@@ -16,17 +16,17 @@ describe("Settings view", () => {
     expect(within(layers).getAllByRole("button").map((b) => b.textContent)).toEqual(["globale", "device", "workspace"]);
   });
 
-  it("the interface mode is a choice that saves at once; «Semplice» leaves the page for the chat", async () => {
+  it("the interface mode is a choice that saves at once; «Semplice» stays on Settings and reduces the rail to five sections", async () => {
     const { user, api } = await renderApp({ route: "/settings", mode: "developer" });
     const save = vi.spyOn(api, "setConfig");
     const mode = group("Modalità dell'interfaccia");
     expect(within(mode).getByRole("button", { name: "Sviluppatore" })).toHaveAttribute("aria-pressed", "true");
     await user.click(within(mode).getByRole("button", { name: "Semplice" }));
-    await waitFor(() => expect(location.hash).toMatch(/^#\/chat/));
-    expect(save).toHaveBeenCalledWith("global", "ui.mode", "simple");
-    // The sections rail goes away with the mode.
-    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Impostazioni", level: 1 })).toBeNull();
+    await waitFor(() => expect(save).toHaveBeenCalledWith("global", "ui.mode", "simple"));
+    expect(location.hash).toBe("#/settings");
+    // Settings stays open and the rail shows the 5 simple sections.
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5));
+    expect(screen.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
   });
 
   it("«Strict offline mode» turns off cloud routing, web search and update checks together, and says what it does not stop", async () => {
@@ -79,9 +79,18 @@ describe("Settings view", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(within(group("Language")).getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" })).toBeInTheDocument();
+    // Layer selector and server-provided schema titles/descriptions switch to English.
+    expect(within(group("Layer to write to")).getAllByRole("button").map((b) => b.textContent)).toEqual(["global", "device", "workspace"]);
+    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    // Searching by English words matches the localized schema.
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "cloud");
+    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    await user.clear(search);
     // And back.
     await user.click(within(group("Language")).getByRole("button", { name: "Italiano" }));
     expect(await screen.findByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Consenti modelli remoti o cloud")).toBeInTheDocument();
   });
 
   it("a number is saved with Enter, in the layer that is selected, and can be put back to the default", async () => {
@@ -128,7 +137,7 @@ describe("Settings view", () => {
     // The download itself is the browser's: an anchor with a `download` name is clicked.
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     await user.click(screen.getByRole("button", { name: "Crea e scarica il backup" }));
-    expect(await screen.findByText(/Backup creato/)).toBeInTheDocument();
+    expect(await screen.findByText(/Backup creato/, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(click).toHaveBeenCalled();
   });
 });

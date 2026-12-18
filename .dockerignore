@@ -1,8 +1,16 @@
 .git
+.github
 target
 **/node_modules
 apps/ui/dist
 apps/ui/dist-mockup
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen
+docs
+!docs/evals/esempio.yaml
+scripts
+!scripts/train/trl_train.py
+tests
+licenses
+*.md
 *.log
