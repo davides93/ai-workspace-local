@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { forceLocale } from "../i18n/locale";
 import { dismissToast, pauseToast, resumeToast, toast, useToasts } from "../lib/toast";
+import { Dialog } from "./Dialog";
 import { ToastHost } from "./Toast";
 
 function clearAllToasts() {
@@ -148,5 +149,47 @@ describe("ToastHost", () => {
 
     act(() => vi.advanceTimersByTime(150));
     expect(within(polite).queryByText("Messaggio temporaneo")).not.toBeInTheDocument();
+  });
+
+  it("portals into document.body outside #root and stays reachable while a Dialog is open", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const rootEl = document.createElement("div");
+    rootEl.id = "root";
+    document.body.appendChild(rootEl);
+
+    try {
+      render(
+        <>
+          <Dialog title="Conferma" onClose={onClose}>
+            <p>Contenuto</p>
+          </Dialog>
+          <ToastHost />
+        </>,
+        { container: rootEl },
+      );
+
+      act(() => toast("Errore durante il salvataggio", "crit"));
+
+      const toastsContainer = document.querySelector(".toasts") as HTMLElement;
+      expect(toastsContainer).toBeInTheDocument();
+      expect(toastsContainer.parentElement).toBe(document.body);
+      expect(rootEl.contains(toastsContainer)).toBe(false);
+      expect(rootEl.inert).toBe(true);
+      expect(rootEl).toHaveAttribute("aria-hidden", "true");
+      expect(toastsContainer.inert).toBeFalsy();
+      expect(toastsContainer).not.toHaveAttribute("inert");
+      expect(toastsContainer).not.toHaveAttribute("aria-hidden");
+
+      const assertive = screen.getByRole("alert");
+      const closeBtn = within(assertive).getByRole("button", { name: "Chiudi" });
+      closeBtn.focus();
+      await user.keyboard("{Escape}");
+
+      expect(within(assertive).queryByText("Errore durante il salvataggio")).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      rootEl.remove();
+    }
   });
 });

@@ -356,8 +356,7 @@ async fn cloud_budget_exhaustion_falls_back_to_local_and_emits_event() {
 async fn missing_hybrid_config_refuses_cloud_and_peer_turns() {
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Resto locale.")], true);
     let cloud = give(&host, "cloud-plan", vec![ScriptedBackend::text_turn("non dovevo")]);
-    let mut rp = RolePlan::default();
-    rp.plan = Some(RoleModel { profile: cloud_prof("cloud-plan"), can_reason: true });
+    let rp = RolePlan { plan: Some(RoleModel { profile: cloud_prof("cloud-plan"), can_reason: true }), ..Default::default() };
     let i = with_roles(dir.path(), rp);
     assert!(i.hybrid.is_none());
     let out = AgentRunner::run(i, host.clone()).await.unwrap();
@@ -370,8 +369,7 @@ async fn missing_hybrid_config_refuses_cloud_and_peer_turns() {
     let peer_be = give(&host, "peer-model", vec![ScriptedBackend::text_turn("non dovevo")]);
     let mut peer = cloud_prof("peer-model");
     peer.runtime_id = "aiw-peer".into();
-    let mut rp = RolePlan::default();
-    rp.plan = Some(RoleModel { profile: peer, can_reason: false });
+    let rp = RolePlan { plan: Some(RoleModel { profile: peer, can_reason: false }), ..Default::default() };
     let i = with_roles(dir.path(), rp);
     let out = AgentRunner::run(i, host.clone()).await.unwrap();
     assert_eq!(out.final_text, "Resto locale.");
@@ -388,9 +386,11 @@ async fn peer_budget_exhaustion_falls_back_to_local() {
     let mut peer = cloud_prof("peer-plan");
     peer.runtime_id = "aiw-peer".into();
     let peer_be = give(&host, "peer-plan", vec![turn1]);
-    let mut rp = RolePlan::default();
-    rp.plan = Some(RoleModel { profile: peer.clone(), can_reason: true });
-    rp.act = Some(RoleModel { profile: peer, can_reason: false });
+    let rp = RolePlan {
+        plan: Some(RoleModel { profile: peer.clone(), can_reason: true }),
+        act: Some(RoleModel { profile: peer, can_reason: false }),
+        ..Default::default()
+    };
     let mut i = with_roles(dir.path(), rp);
     i.hybrid = Some(crate::runner::HybridConfig {
         mode: "hybrid_auto".into(),

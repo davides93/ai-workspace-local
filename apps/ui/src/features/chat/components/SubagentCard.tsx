@@ -33,7 +33,7 @@ export function SubagentCard({ it, renderItem }: { it: SubagentItem; renderItem:
       <div className="ws-subagent">
         <Icon name="agent" size={15} />
         <span>{tNode("chat.subagent_name", { name: <b>{it.name}</b> })}</span>
-        {it.result !== undefined ? <span className="muted">→ {it.result}</span> : it.interrupted ? <span className="muted">{t("chat.interrotto")}</span> : <Led tone="run" />}
+        {it.result !== undefined ? <span className="muted">→ {it.result}</span> : it.interrupted ? <span className="muted">{t("chat.interrotto")}</span> : <Led tone="run" label={t("chat.in_esecuzione")} />}
         {runId && (
           <button type="button" className="ws-subagent-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
             <Icon name="down" size={13} className={open ? undefined : "ws-subagent-chev"} /> {open ? t("chat.nascondi_traccia") : t("chat.mostra_traccia")}

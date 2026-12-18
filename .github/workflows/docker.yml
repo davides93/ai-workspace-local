@@ -3,7 +3,7 @@ name: Immagini su GHCR (daemon aiw e computer dell'agente)
 # Pubblica due immagini su ghcr.io, dentro il repository:
 #   ghcr.io/<proprietario>/aiw                 il daemon `aiw` con la UI web (linux/amd64 + linux/arm64)
 #   ghcr.io/<proprietario>/aiw-agent-computer  il browser dell'agente (linux/amd64 + linux/arm64)
-# Tag: la versione completa (0.5.0-beta.15), `beta` o `latest` (solo le stabili) e `sha-<commit>`.
+# Tag: la versione completa (0.5.0-beta.16), `beta` o `latest` (solo le stabili) e `sha-<commit>`.
 # Sulle PR che toccano i Dockerfile costruisce soltanto. Si lancia a mano (workflow_dispatch, input `tag`), oppure da release.yml dopo la pubblicazione della release.
 # Senza `tag` costruisce soltanto (nessun push): è la prova da fare prima di una release.
 on:
@@ -12,15 +12,19 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag della release (es. v0.5.0-beta.15); vuoto = solo build, nessun push"
+        description: "Tag della release (es. v0.5.0-beta.16); vuoto = solo build, nessun push"
         required: false
         default: ""
   workflow_call:
     inputs:
       tag:
-        description: "Tag della release (es. v0.5.0-beta.15)"
+        description: "Tag della release (es. v0.5.0-beta.16)"
         required: true
         type: string
+
+concurrency:
+  group: docker-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -45,22 +49,22 @@ jobs:
           - { image: aiw-agent-computer, file: crates/aiw-engine/assets/agent-computer/Dockerfile, context: crates/aiw-engine/assets/agent-computer, arch: amd64, runner: ubuntu-latest }
           - { image: aiw-agent-computer, file: crates/aiw-engine/assets/agent-computer/Dockerfile, context: crates/aiw-engine/assets/agent-computer, arch: arm64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Nome dell'immagine (minuscolo)
         id: name
         shell: bash
         run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Accesso a GHCR
         if: ${{ inputs.tag != '' }}
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build (e push per digest se c'è un tag)
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
@@ -78,7 +82,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${RUNNER_TEMP}/digests/${digest#sha256:}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ inputs.tag != '' }}
         with:
           name: digests-${{ matrix.arch }}-${{ matrix.image }}
@@ -101,13 +105,13 @@ jobs:
       matrix:
         image: [aiw, aiw-agent-computer]
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-*-${{ matrix.image }}
           merge-multiple: true
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}

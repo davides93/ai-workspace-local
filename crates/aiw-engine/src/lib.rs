@@ -62,6 +62,20 @@ pub use pairing::PairOutcome;
 use aiw_agent::{AgentRunner, HookConfig, Policy, PolicyRule, RunBudget, RunInput};
 use aiw_core::api::*;
 use aiw_core::config::{app_schema, Layer, LayeredConfig};
+use aiw_core::Locale;
+
+tokio::task_local! {
+    static REQUEST_LOCALE: Locale;
+}
+
+/// Runs `fut` with `locale` bound as the active request locale for error localization.
+pub async fn with_request_locale<F: std::future::Future>(locale: Locale, fut: F) -> F::Output {
+    REQUEST_LOCALE.scope(locale, fut).await
+}
+
+pub(crate) fn current_request_locale() -> Option<Locale> {
+    REQUEST_LOCALE.try_with(|l| *l).ok()
+}
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
 use aiw_core::paths::DataDirs;
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
@@ -305,6 +319,8 @@ pub(crate) struct Inner {
     pub runs: Mutex<HashMap<String, RunHandle>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
+    /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
+    pub(crate) session_image_consent: Mutex<HashMap<String, Arc<Mutex<SessionImageConsentCache>>>>,
     /// Sessions a reflection is being made for (see `learning`).
     pub reflecting: Mutex<HashSet<String>>,
     /// A background pass that computes memory embeddings is running (see `memory`).
@@ -340,6 +356,44 @@ pub(crate) struct Inner {
     pub train: train_jobs::TrainState,
 }
 
+/// Maximum number of `(runtime_id, image_fingerprint)` consent decisions cached per session.
+pub(crate) const MAX_SESSION_IMAGE_CONSENT: usize = 128;
+
+/// Bounded FIFO in-memory cache of per-image cloud consent decisions for a session (or run).
+#[derive(Default)]
+pub(crate) struct SessionImageConsentCache {
+    entries: HashMap<(String, String), bool>,
+    order: std::collections::VecDeque<(String, String)>,
+}
+
+impl SessionImageConsentCache {
+    pub(crate) fn get(&self, runtime_id: &str, fingerprint: &str) -> Option<bool> {
+        self.entries.get(&(runtime_id.to_string(), fingerprint.to_string())).copied()
+    }
+
+    pub(crate) fn insert(&mut self, runtime_id: String, fingerprint: String, allowed: bool) {
+        let key = (runtime_id, fingerprint);
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = allowed;
+            return;
+        }
+        while self.entries.len() >= MAX_SESSION_IMAGE_CONSENT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, allowed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 #[derive(Clone)]
 pub struct Engine(pub(crate) Arc<Inner>);
 
@@ -355,6 +409,19 @@ pub const TEAM_PREFIX: &str = aiw_core::api::TEAM_AGENT_PREFIX;
 fn random_digits(n: usize) -> String {
     let u = uuid::Uuid::new_v4().as_u128();
     format!("{:0width$}", u % 10u128.pow(n as u32), width = n)
+}
+
+/// Paths hidden from workspace reads/writes and sandboxed commands: the app's data folder plus `sandbox.deny_read`.
+fn hidden_paths(dirs: &DataDirs, cfg: &LayeredConfig, bridge_home: Option<&Path>) -> Vec<PathBuf> {
+    let mut hidden = vec![aiw_core::paths::normalize(&dirs.root)];
+    let deny: Vec<String> = cfg.get("sandbox.deny_read").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    hidden.extend(aiw_tools::sandbox::expand_hidden(&deny));
+    // A sandboxed app's `~` is its container: the secret locations also have to be hidden at the real home,
+    // which a folder granted by the person can reach.
+    if let Some(home) = bridge_home {
+        hidden.extend(deny.iter().filter_map(|e| e.trim().strip_prefix("~/")).map(|rest| aiw_core::paths::normalize(&home.join(rest))));
+    }
+    hidden
 }
 
 impl Engine {
@@ -382,7 +449,8 @@ impl Engine {
             .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("AIW-Workspace"));
         std::fs::create_dir_all(&workspace_root)?;
         let workspace_root = workspace_root.canonicalize().unwrap_or(workspace_root);
-        config.set_workspace_root(Some(&workspace_root));
+        let hidden = hidden_paths(&dirs, &config, None);
+        config.set_workspace_root_with_hidden(Some(&workspace_root), hidden);
         let models_dir = config.get_str("models.dir").map(|s| aiw_core::paths::expand_home(&s)).unwrap_or_else(|| dirs.models());
         std::fs::create_dir_all(&models_dir)?;
         let mut bin_dirs = vec![dirs.root.join("bin")];
@@ -425,6 +493,15 @@ impl Engine {
             })
         });
         runtimes.set_model_resolver(resolver.clone());
+        let m3 = models.clone();
+        let mmproj_resolver: aiw_runtimes::MmprojResolver = Arc::new(move |id: &str| {
+            let list = m3.read().unwrap();
+            list.iter()
+                .find(|m| m.id == id || m.name == id || m.path.as_deref() == Some(id))
+                .and_then(|m| m.mmproj_path.clone())
+                .map(PathBuf::from)
+        });
+        runtimes.set_mmproj_resolver(mmproj_resolver);
         #[cfg(feature = "llama-embedded")]
         register_embedded(&runtimes, resolver.clone());
         #[cfg(not(target_os = "ios"))]
@@ -452,7 +529,10 @@ impl Engine {
         let engine = Engine(Arc::new(Inner {
             mode: if opts.mode.is_empty() { "embedded".into() } else { opts.mode.clone() },
             started: Instant::now(),
-            downloads: DownloadManager::with_options(models_dir.clone(), DownloadOptions::default()),
+            downloads: DownloadManager::with_options(
+                models_dir.clone(),
+                DownloadOptions { allow_loopback: opts.allow_loopback_model_urls, ..Default::default() },
+            ),
             hub,
             downloads_seen: Default::default(),
             external_roots: RwLock::new(external_roots),
@@ -483,6 +563,7 @@ impl Engine {
             runs: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
+            session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
             embedder_override: Default::default(),
@@ -683,14 +764,7 @@ impl Engine {
     pub(crate) fn shell_sandbox(&self) -> aiw_tools::ShellSandbox {
         let cfg = &self.0.config;
         let list = |key: &str| -> Vec<String> { cfg.get(key).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default() };
-        let mut hidden = vec![aiw_core::paths::normalize(&self.0.dirs.root)];
-        let deny = list("sandbox.deny_read");
-        hidden.extend(aiw_tools::sandbox::expand_hidden(&deny));
-        // A sandboxed app's `~` is its container: the secret locations also have to be hidden at the real home,
-        // which a folder granted by the person can reach.
-        if let Some(home) = self.folder_bridge_home() {
-            hidden.extend(deny.iter().filter_map(|e| e.trim().strip_prefix("~/")).map(|rest| aiw_core::paths::normalize(&home.join(rest))));
-        }
+        let hidden = hidden_paths(&self.0.dirs, cfg, self.folder_bridge_home().as_deref());
         aiw_tools::ShellSandbox {
             network: cfg.get_str("sandbox.shell_network").as_deref() == Some("on"),
             hidden,
@@ -956,13 +1030,22 @@ impl Engine {
 
     // ------------------------------------------------------------------ runtimes
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
-        self.0.runtimes.list()
+        self.runtimes_for(Locale::It)
+    }
+    pub fn runtimes_for(&self, locale: Locale) -> Vec<RuntimeInfo> {
+        self.0.runtimes.list_for(locale)
     }
     pub async fn refresh_runtimes(&self) -> Vec<RuntimeInfo> {
+        self.refresh_runtimes_for(Locale::It).await
+    }
+    pub async fn refresh_runtimes_for(&self, locale: Locale) -> Vec<RuntimeInfo> {
         self.0.runtimes.refresh().await;
-        self.runtimes()
+        self.runtimes_for(locale)
     }
     pub async fn runtime_action(&self, id: &str, action: &str, model: Option<String>) -> Result<RuntimeInfo> {
+        self.runtime_action_for(id, action, model, Locale::It).await
+    }
+    pub async fn runtime_action_for(&self, id: &str, action: &str, model: Option<String>, locale: Locale) -> Result<RuntimeInfo> {
         let r = match action {
             "start" => {
                 // The profile that uses this runtime (and the requested model, if any) supplies
@@ -980,7 +1063,11 @@ impl Engine {
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;
         self.audit_user(&format!("runtime.{action}"), &r.name);
-        Ok(r)
+        if locale == Locale::It {
+            Ok(r)
+        } else {
+            self.0.runtimes.info_for(id, locale).or(Ok(r))
+        }
     }
     /// What installing the runtime takes on this machine (steps, missing prerequisites).
     pub async fn runtime_install_plan(&self, id: &str) -> Result<aiw_runtimes::install::InstallPlan> {
@@ -1026,6 +1113,9 @@ impl Engine {
         self.0.runtimes.logs(id).await
     }
     pub fn update_runtime_settings(&self, id: &str, settings: Map<String, Value>) -> Result<RuntimeInfo> {
+        self.update_runtime_settings_for(id, settings, Locale::It)
+    }
+    pub fn update_runtime_settings_for(&self, id: &str, settings: Map<String, Value>, locale: Locale) -> Result<RuntimeInfo> {
         let info = self.update_runtime_settings_inner(id, settings)?;
         // In-process engines read their settings when they are created: recreate them.
         #[cfg(feature = "llama-embedded")]
@@ -1036,7 +1126,11 @@ impl Engine {
         if id == "ort-genai" {
             register_ort_genai(&self.0.runtimes, self.0.resolver.clone());
         }
-        Ok(info)
+        if locale == Locale::It {
+            Ok(info)
+        } else {
+            self.0.runtimes.info_for(id, locale).or(Ok(info))
+        }
     }
 
     fn update_runtime_settings_inner(&self, id: &str, settings: Map<String, Value>) -> Result<RuntimeInfo> {
@@ -1739,12 +1833,36 @@ impl Engine {
     }
     /// Overrides the approval mode of a single conversation (`plan` | `ask` | `auto-edit` | `auto` | `yolo`);
     /// `None` clears the override and returns to the agent's own mode.
-    pub fn set_session_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        self.0.store.session(id)?;
+    ///
+    /// Workspace-tightened `policy.mode` acts as an upper ceiling for everyone. Non-owner callers
+    /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
+    /// stricter of the effective `policy.mode` and the session's agent mode).
+    pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
+        let s = self.0.store.session(id)?;
         match mode {
             Some(m) => {
                 if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
                     return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
+                }
+                if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+                    if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
+                        return Err(Error::Denied(format!(
+                            "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
+                        )));
+                    }
+                }
+                if !owner {
+                    let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
+                    let agent_mode = self.session_agent(&s.agent_id).ok().map(|(a, _)| a.mode);
+                    let ceiling = match agent_mode.as_deref() {
+                        Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
+                        _ => policy_mode.as_str(),
+                    };
+                    if host::mode_rank(m) > host::mode_rank(ceiling) {
+                        return Err(Error::Denied(format!(
+                            "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
+                        )));
+                    }
                 }
                 self.0.store.put_doc("session_mode", id, &m.to_string())?;
             }
@@ -1941,6 +2059,7 @@ impl Engine {
         self.0.store.delete_session(id)?;
         self.remove_attachments(id);
         self.remove_agui_threads_of(id);
+        self.0.session_image_consent.lock().unwrap().remove(id);
         Ok(())
     }
 
@@ -2148,6 +2267,10 @@ impl Engine {
 
     fn session_allow(&self, session_id: &str) -> Arc<Mutex<HashSet<String>>> {
         self.0.session_allow.lock().unwrap().entry(session_id.to_string()).or_default().clone()
+    }
+
+    pub(crate) fn session_image_consent(&self, scope_id: &str) -> Arc<Mutex<SessionImageConsentCache>> {
+        self.0.session_image_consent.lock().unwrap().entry(scope_id.to_string()).or_default().clone()
     }
 
     /// One line that makes the assistant answer in the language chosen in `ui.language`. With
@@ -2535,6 +2658,13 @@ impl Engine {
         if let Some(m) = self.session_mode(session_id) {
             agent.mode = m;
         }
+        // A workspace-tightened `policy.mode` (`.aiw/config.json`) caps every run: neither an
+        // agent default nor a stored session override can loosen past it.
+        if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+            if host::mode_rank(&agent.mode) > host::mode_rank(&ws_ceiling) {
+                agent.mode = ws_ceiling;
+            }
+        }
         // A background task works while nobody is watching: never freer than «ask» (nothing that writes or acts without a
         // confirmation), and with what is left of the task's own limits as the budget of this run.
         if let Some(seed) = &task {
@@ -2689,6 +2819,7 @@ impl Engine {
         let channel_kind = channels::agent_kind(&session.agent_id).map(|(k, _)| k);
         let read_only_run = proactive_run || channel_kind == Some(channels::RunKind::ReadOnly);
         if read_only_run {
+            run_input.policy.mode = "plan".into();
             run_input.policy.retain_rules(|r| r.action == "deny");
         }
         if channel_kind == Some(channels::RunKind::Ask) && host::mode_rank(&run_input.policy.mode) > host::mode_rank("ask") {
@@ -2769,20 +2900,24 @@ impl Engine {
                 }
             }
             let _ = engine.0.store.finish_run(&rid, status);
-            if let Ok(mut s) = engine.0.store.session(&session.id) {
+            let should_update_topic = if let Ok(mut s) = engine.0.store.session(&session.id) {
                 s.last_status = Some(status.into());
                 s.updated_at = now_rfc3339();
                 let _ = engine.0.store.upsert_session(&s);
-                if s.kind == "user" && status == "succeeded" {
-                    let bg_engine = engine.clone();
-                    let bg_sid = s.id.clone();
-                    tokio::spawn(async move {
-                        bg_engine.update_session_topic_bg(&bg_sid);
-                    });
+                s.kind == "user" && status == "succeeded"
+            } else {
+                false
+            };
+            // Run topic classification before rolling summary and cached thread embedding work
+            // inside one background task so there is no post-turn write race on session metadata.
+            let bg_engine = engine.clone();
+            let bg_sid = session.id.clone();
+            tokio::spawn(async move {
+                if should_update_topic {
+                    bg_engine.update_session_topic_bg(&bg_sid);
                 }
-            }
-            // Update rolling summary and cached thread embedding asynchronously without blocking streaming.
-            engine.schedule_session_summary(session.id.clone());
+                bg_engine.update_session_summary_bg(&bg_sid).await;
+            });
             let out_of_budget = engine
                 .run_events(&rid)
                 .iter()
@@ -2826,6 +2961,8 @@ impl Engine {
         }
         if let Some(suggestion) = topics::detect_topic_shift(&messages, current_topic.as_deref()) {
             let _ = self.0.store.put_doc("session_topic_suggestion", session_id, &suggestion);
+        } else {
+            let _ = self.0.store.delete_doc("session_topic_suggestion", session_id);
         }
     }
 
@@ -3082,16 +3219,42 @@ impl Engine {
 
     // ------------------------------------------------------------------ workflows
     pub fn workflows(&self) -> Result<Vec<WorkflowDef>> {
-        self.0.store.list_docs("workflow")
+        let mut list: Vec<WorkflowDef> = self.0.store.list_docs("workflow")?;
+        for w in &mut list {
+            if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
+                if !secret.is_empty() {
+                    *secret = aiw_core::api::SECRET_MASK.into();
+                }
+            }
+        }
+        Ok(list)
     }
     pub fn save_workflow(&self, mut w: WorkflowDef) -> Result<WorkflowDef> {
         aiw_workflow::validate(&w)?;
+        let mut preserved_secret = false;
         if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
-            if secret.trim().len() < 16 {
+            let existing = self.0.store.get_doc::<WorkflowDef>("workflow", &w.id)?.and_then(|prev| match prev.trigger {
+                WorkflowTrigger::Webhook { secret } if !secret.is_empty() => Some(secret),
+                _ => None,
+            });
+            let trimmed = secret.trim();
+            if secret == aiw_core::api::SECRET_MASK || trimmed.is_empty() {
+                if let Some(prev) = existing {
+                    *secret = prev;
+                    preserved_secret = true;
+                } else {
+                    *secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+                }
+            } else if trimmed.len() < 16 {
                 *secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
             }
         }
         self.0.store.put_doc("workflow", &w.id, &w)?;
+        if preserved_secret {
+            if let WorkflowTrigger::Webhook { secret } = &mut w.trigger {
+                *secret = aiw_core::api::SECRET_MASK.into();
+            }
+        }
         Ok(w)
     }
 
@@ -3209,6 +3372,9 @@ impl Engine {
             ));
         }
         let wf: WorkflowDef = self.0.store.get_doc("workflow", id)?.ok_or_else(|| Error::NotFound(format!("workflow {id} non trovato")))?;
+        if !wf.enabled {
+            return Err(Error::Denied("workflow disattivato".into()));
+        }
         let state = aiw_workflow::WorkflowState::new(&wf, inputs);
         let run_id = state.run.id.clone();
         let charge_budget = matches!(actor, "workflow" | "webhook")
@@ -3594,10 +3760,19 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ config & audit
+    pub fn resolve_locale(&self, accept_language: Option<&str>) -> Locale {
+        Locale::resolve(accept_language, self.0.config.get_str("ui.language").as_deref())
+    }
     pub fn config(&self) -> ConfigView {
-        self.0.config.view()
+        self.config_for(Locale::It)
+    }
+    pub fn config_for(&self, locale: Locale) -> ConfigView {
+        self.0.config.view_for(locale)
     }
     pub fn set_config(&self, layer: &str, key: &str, value: Value) -> Result<ConfigView> {
+        self.set_config_for(layer, key, value, Locale::It)
+    }
+    pub fn set_config_for(&self, layer: &str, key: &str, value: Value, locale: Locale) -> Result<ConfigView> {
         if key == "workspace.root" && self.0.runtimes.sandboxed() {
             return Err(Error::Unsupported(
                 "la versione Mac App Store (sandbox) lavora nella cartella dell'app: per dare accesso ad altre cartelle del computer usa Impostazioni → Cartelle consentite".into(),
@@ -3626,11 +3801,15 @@ impl Engine {
                 let root = aiw_core::paths::expand_home(&p);
                 std::fs::create_dir_all(&root)?;
                 *self.0.workspace_root.write().unwrap() = root.clone();
-                self.0.config.set_workspace_root(Some(&root));
+                self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
             }
         }
+        if key == "sandbox.deny_read" {
+            let root = self.workspace_root();
+            self.0.config.set_workspace_root_with_hidden(Some(&root), self.shell_sandbox().hidden);
+        }
         self.audit_user("config.set", &format!("{layer}:{key}"));
-        Ok(self.config())
+        Ok(self.config_for(locale))
     }
     pub fn audit(&self) -> Vec<AuditEntry> {
         self.0.store.audit(500).unwrap_or_default()
