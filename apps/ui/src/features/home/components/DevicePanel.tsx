@@ -9,7 +9,7 @@ export function DevicePanel() {
   const system = useSystem();
   const d = system.data?.device;
   return (
-    <Panel title={t("home.questo_dispositivo")} icon="device" actions={d && <Pill tone="ok"><Led tone="ok" small /> {d.tier.toUpperCase()}</Pill>}>
+    <Panel title={t("home.questo_dispositivo")} icon="device" actions={d && <Pill tone="ok"><Led tone="ok" small decorative /> {d.tier.toUpperCase()}</Pill>}>
       <QueryState query={system}>
         {({ device }) => {
           const used = device.memory_mb - device.available_memory_mb;

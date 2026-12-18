@@ -737,6 +737,3 @@ export function parseMarkdown(text: string): Block[] {
   }
   return blocks;
 }
-
-/** Test hook. */
-export const markdownCacheSize = () => cache.size;
