@@ -44,7 +44,7 @@ export function AdaptersTab({ adapters }: { adapters: UseQueryResult<AdapterInfo
     { key: "metrics", header: t("training.metriche"), render: (a) => <span className="text-sm">{metricsLine(a.metrics) || "—"}</span> },
     { key: "when", header: t("training.creato"), nowrap: true, render: (a) => <span title={formatDateTime(a.created_at)}>{relTime(a.created_at)}</span> },
     {
-      key: "act", header: "", render: (a) => (
+      key: "act", header: "", headerLabel: t("training.azioni"), render: (a) => (
         <div className="tr-actions">
           <UseButton a={a} />
           <CopyButton text={a.path} label={t("training.copia_il_percorso")} />

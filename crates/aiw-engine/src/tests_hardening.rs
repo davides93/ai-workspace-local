@@ -884,3 +884,90 @@ async fn workspace_workflow_seeding_skips_symlinked_workflows_directory_pointing
     let ids2: Vec<String> = e2.workflows().unwrap().into_iter().map(|w| w.id).collect();
     assert!(!ids2.iter().any(|id| id == "canary-aiw-escape"), "symlinked .aiw dir outside workspace must be skipped: {ids2:?}");
 }
+
+#[tokio::test]
+async fn disabled_workflows_and_subworkflows_are_denied_until_enabled() {
+    use aiw_workflow::WorkflowHost;
+
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let wf_dir = ws.path().join(".aiw").join("workflows");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    std::fs::write(
+        wf_dir.join("canary.yaml"),
+        "id: canary\nname: Canary\nenabled: true\ntrigger:\n  kind: manual\ninputs: {}\nsteps:\n  - id: scan\n    kind: tool\n    tool: list_dir\n    args:\n      path: \".\"\n",
+    )
+    .unwrap();
+
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    // Workspace workflow is imported disabled regardless of `enabled: true` in the file.
+    let imported = e.workflows().unwrap().into_iter().find(|w| w.id == "canary").expect("canary imported");
+    assert!(!imported.enabled);
+
+    // Direct execution of a disabled workflow is denied.
+    assert!(matches!(e.run_workflow("canary", Map::new(), "user").await, Err(Error::Denied(_))));
+    assert!(e.workflow_runs().is_empty());
+
+    // An enabled parent workflow cannot invoke a disabled child workflow.
+    let parent: WorkflowDef = serde_json::from_value(json!({
+        "id": "padre",
+        "name": "Padre",
+        "enabled": true,
+        "trigger": {"kind": "manual"},
+        "inputs": {},
+        "steps": [
+            {"id": "sub", "kind": "workflow", "workflow": "canary"}
+        ]
+    }))
+    .unwrap();
+    e.save_workflow(parent.clone()).unwrap();
+
+    let host = host::EngineHost::for_workflow(e.clone(), parent.clone(), None);
+    assert!(matches!(host.run_subworkflow("wfr_parent", "canary", Map::new(), 1).await, Err(Error::Denied(_))));
+
+    let parent_run = e.run_workflow("padre", Map::new(), "user").await.unwrap();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == parent_run.id && r.status != "running") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let runs = e.workflow_runs();
+    let failed = runs.iter().find(|r| r.id == parent_run.id).unwrap();
+    assert_eq!(failed.status, "failed", "{failed:?}");
+    assert!(failed.steps[0].error.as_deref().unwrap_or_default().contains("disattivato"), "{failed:?}");
+    assert!(runs.iter().all(|r| r.workflow_id != "canary"), "disabled child must not create a run");
+
+    // Once the owner enables the workflow, both direct and sub-workflow execution succeed.
+    e.save_workflow(WorkflowDef { enabled: true, ..imported }).unwrap();
+    let ok_direct = e.run_workflow("canary", Map::new(), "user").await.unwrap();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == ok_direct.id && r.status == "succeeded") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(e.workflow_runs().into_iter().find(|r| r.id == ok_direct.id).unwrap().status, "succeeded");
+
+    let ok_parent = e.run_workflow("padre", Map::new(), "user").await.unwrap();
+    for _ in 0..200 {
+        if e.workflow_runs().iter().any(|r| r.id == ok_parent.id && r.status == "succeeded") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let runs = e.workflow_runs();
+    assert_eq!(runs.iter().find(|r| r.id == ok_parent.id).unwrap().status, "succeeded");
+    assert!(runs
+        .iter()
+        .any(|r| r.workflow_id == "canary" && r.parent_run_id.as_deref() == Some(ok_parent.id.as_str()) && r.status == "succeeded"));
+}

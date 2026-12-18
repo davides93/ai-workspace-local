@@ -6,13 +6,16 @@
 //! (`cargo bench --no-run`). The numbers depend on the machine: see docs/benchmarks.md.
 //! The corpus comes from a fixed-seed generator, so two runs measure the same data.
 
-use aiw_core::api::{ChatMessage, KbAddBody, KbCollectionCreate, Session};
+use aiw_core::api::{ChatMessage, InferenceParams, InferenceProfile, KbAddBody, KbCollectionCreate, RouteMessageRequest, Session};
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
 use aiw_core::paths::DataDirs;
 use aiw_engine::kb::chunk_text;
 use aiw_engine::store::Store;
 use aiw_engine::{Engine, EngineOptions};
+use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream};
+use async_trait::async_trait;
 use criterion::{black_box, criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Small deterministic generator (xorshift64): the same corpus on every machine.
@@ -328,5 +331,123 @@ fn session_images(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, kb_search, kb_ingest, chunker, store, session_images);
+// ------------------------------------------------------------------------------- inbox_router
+
+struct BenchEmbedChatBackend {
+    query_vec: Vec<f32>,
+}
+
+#[async_trait]
+impl ChatBackend for BenchEmbedChatBackend {
+    async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+        Ok(vec!["bench-chat".into()])
+    }
+    async fn chat(&self, _req: ChatRequest, _cancel: tokio_util::sync::CancellationToken) -> aiw_core::Result<DeltaStream> {
+        let stream = futures::stream::once(async { Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }) });
+        Ok(Box::pin(stream))
+    }
+    async fn embed(&self, _model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|_| self.query_vec.clone()).collect())
+    }
+}
+
+struct RouteCleanupGuard {
+    engine: Engine,
+    run_id: String,
+    created_session_id: Option<String>,
+}
+
+impl Drop for RouteCleanupGuard {
+    fn drop(&mut self) {
+        let _ = self.engine.cancel_run(&self.run_id);
+        if let Some(id) = self.created_session_id.take() {
+            let _ = self.engine.delete_session(&id);
+        }
+    }
+}
+
+fn route_message(c: &mut Criterion) {
+    let rt = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+
+    // Seed 200 older non-candidate embedded sessions and 30 recent candidate sessions (100 messages each).
+    {
+        let st = Store::open(&DataDirs::at(data.path()).db_file()).unwrap();
+        let embed_dim = 384usize;
+        for i in 0..200usize {
+            let mut s = session(1_000 + i);
+            s.updated_at = format!("2026-01-01T00:{:02}:{:02}Z", i / 60, i % 60);
+            st.upsert_session(&s).unwrap();
+            let vec: Vec<f32> = (0..embed_dim).map(|d| if d == (i % embed_dim) { 1.0 } else { 0.01 }).collect();
+            st.set_session_embedding(&s.id, "bench-embed", &vec).unwrap();
+        }
+        for i in 0..30usize {
+            let mut s = session(i);
+            s.title = format!("Archivio documenti progetto {i}");
+            s.updated_at = format!("2026-02-01T12:{:02}:00Z", i);
+            st.upsert_session(&s).unwrap();
+            st.set_session_summary(&s.id, Some(&format!("Riassunto conversazione progetto {i} sui documenti locali."))).unwrap();
+            let vec: Vec<f32> = (0..embed_dim).map(|d| if d == ((i + 1) % embed_dim) { 1.0 } else { 0.01 }).collect();
+            st.set_session_embedding(&s.id, "bench-embed", &vec).unwrap();
+            let msgs: Vec<ChatMessage> = (0..100usize)
+                .map(|m| {
+                    let mut msg = message(i * 100 + m);
+                    msg.id = format!("msg_c{i:02}_{m:04}");
+                    msg
+                })
+                .collect();
+            st.append_messages(&s.id, &msgs).unwrap();
+        }
+    }
+
+    let query_vec: Vec<f32> = (0..384usize).map(|d| if d == 0 { 1.0 } else { 0.0 }).collect();
+    let backend = Arc::new(BenchEmbedChatBackend { query_vec });
+    let engine = rt.block_on(async {
+        let e = Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        e.register_native_runtime("llama-embedded", backend.clone());
+        e.save_profile(InferenceProfile {
+            id: "default".into(),
+            name: "Bench".into(),
+            description: None,
+            runtime_id: "llama-embedded".into(),
+            model: "bench-chat".into(),
+            params: InferenceParams { context: Some(8192), ..Default::default() },
+        })
+        .unwrap();
+        e.use_embedder(Some(backend), "bench-embed");
+        e
+    });
+
+    let mut g = c.benchmark_group("inbox_router");
+    g.bench_function("route_message_30_candidates_100_msgs_200_embedded", |b| {
+        b.iter_batched(
+            || (),
+            |()| {
+                let res = rt
+                    .block_on(engine.route_message(
+                        RouteMessageRequest {
+                            input: black_box("Confronta i preventivi dei fornitori Rossi e Nordtech per la fornitura".into()),
+                            ..Default::default()
+                        },
+                        None,
+                    ))
+                    .unwrap();
+                RouteCleanupGuard { engine: engine.clone(), run_id: res.run_id, created_session_id: res.created.then_some(res.session.id) }
+            },
+            BatchSize::PerIteration,
+        )
+    });
+    g.finish();
+}
+
+criterion_group!(benches, kb_search, kb_ingest, chunker, store, route_message, session_images);
 criterion_main!(benches);

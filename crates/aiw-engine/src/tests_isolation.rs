@@ -803,7 +803,7 @@ async fn a_workflow_step_of_another_agent_does_not_run_as_the_agent_of_the_first
     e.save_agent(shared("altro", &["todo"])).unwrap();
     let workflow = |id: &str, first: &str, second: &str| -> aiw_core::api::WorkflowDef {
         serde_json::from_value(json!({
-            "id": id, "name": id, "enabled": false, "trigger": {"kind": "manual"}, "inputs": {},
+            "id": id, "name": id, "enabled": true, "trigger": {"kind": "manual"}, "inputs": {},
             "steps": [
                 {"id": "uno", "kind": "agent", "agent": first, "prompt": "primo passo"},
                 {"id": "due", "kind": "agent", "agent": second, "prompt": "secondo passo"}

@@ -777,6 +777,66 @@ async fn session_images_endpoint_lists_the_screenshots_of_the_runs() {
     assert!(err.is_object(), "{err}");
 }
 
+#[tokio::test]
+async fn accept_language_localizes_config_runtimes_oauth_and_errors() {
+    let (app, e, _d, _w) = app().await;
+
+    // 1. GET /api/config respects Accept-Language: en under default ui.language = "auto".
+    let (st, cfg_en) = dispatch_with_locale(app.clone(), "GET", "/api/config", None, Some("en-US,en;q=0.9")).await;
+    assert_eq!(st, 200, "{cfg_en}");
+    assert_eq!(cfg_en["schema"]["properties"]["privacy.allow_cloud_models"]["title"], "Allow remote or cloud models");
+    assert_eq!(cfg_en["schema"]["properties"]["ui.mode"]["title"], "Interface mode");
+
+    // Non-Italian languages also resolve to English.
+    let (st, cfg_fr) = dispatch_with_locale(app.clone(), "GET", "/api/config", None, Some("fr-FR,fr;q=0.9")).await;
+    assert_eq!(st, 200, "{cfg_fr}");
+    assert_eq!(cfg_fr["schema"]["properties"]["privacy.allow_cloud_models"]["title"], "Allow remote or cloud models");
+
+    // Italian returns Italian schema.
+    let (st, cfg_it) = dispatch_with_locale(app.clone(), "GET", "/api/config", None, Some("it-IT")).await;
+    assert_eq!(st, 200, "{cfg_it}");
+    assert_eq!(cfg_it["schema"]["properties"]["privacy.allow_cloud_models"]["title"], "Consenti modelli remoti o cloud");
+
+    // 2. GET /api/runtimes returns localized English names, descriptions, and settings schemas.
+    let (st, rts_en) = dispatch_with_locale(app.clone(), "GET", "/api/runtimes", None, Some("en")).await;
+    assert_eq!(st, 200, "{rts_en}");
+    let remote = rts_en.as_array().unwrap().iter().find(|r| r["id"] == "remote-openai").unwrap();
+    assert_eq!(remote["name"], "OpenAI-compatible endpoint");
+    assert_eq!(remote["settings_schema"]["properties"]["api_key"]["title"], "API key (optional)");
+    assert_eq!(remote["settings_schema"]["properties"]["privacy_mode"]["title"], "Privacy mode");
+
+    // 3. OAuth callback renders English HTML when Accept-Language: en is sent.
+    let (st, html) = dispatch_with_locale(app.clone(), "GET", "/api/mcp/oauth/callback?error=access_denied", None, Some("en")).await;
+    assert_eq!(st, 400);
+    let body = html.as_str().unwrap();
+    assert!(body.contains("<html lang=\"en\">") && body.contains("Sign-in failed"), "{body}");
+
+    // 4. Structured cloud_egress_blocked error carries code, params, and English message under ui.language = "auto" + Accept-Language: en.
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.save_profile(InferenceProfile {
+        id: "cloud-test".into(),
+        name: "Cloud".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "gpt-4.1-mini".into(),
+        params: Default::default(),
+    })
+    .unwrap();
+    let mut ag = e.agents().unwrap().into_iter().find(|a| a.id == "planner").unwrap();
+    ag.inference_profile = "cloud-test".into();
+    e.save_agent(ag).unwrap();
+    let (st, ses) = dispatch_with_locale(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "planner"})), Some("en")).await;
+    assert_eq!(st, 200, "{ses}");
+    let sid = ses["id"].as_str().unwrap();
+    let (st, err) =
+        dispatch_with_locale(app.clone(), "POST", &format!("/api/sessions/{sid}/runs"), Some(json!({"input": "Hello"})), Some("en")).await;
+    assert_eq!(st, 403, "{err}");
+    assert_eq!(err["code"], "cloud_egress_blocked");
+    assert_eq!(err["params"]["runtime_id"], "remote-openai");
+    assert!(err["error"].as_str().unwrap().contains("Remote cloud models are blocked"), "{err}");
+}
+
 fn init_git_repo(dir: &std::path::Path) {
     let run = |args: &[&str]| {
         let out = std::process::Command::new("git")

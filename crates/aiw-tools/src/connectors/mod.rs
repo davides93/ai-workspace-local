@@ -62,26 +62,22 @@ const CALENDAR_URL_CONCURRENCY: usize = 4;
 const CALENDAR_FILE_CONCURRENCY: usize = 8;
 const ICS_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-fn build_http_client() -> reqwest::Client {
-    reqwest::Client::builder().timeout(ICS_HTTP_TIMEOUT).build().unwrap_or_else(|_| reqwest::Client::new())
-}
+#[cfg(test)]
+type IcsVetFn =
+    Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::web::Vetted>> + Send>> + Send + Sync>;
 
 /// The connector settings shared by the tools and the engine (the engine refreshes them when the
 /// settings change).
+#[derive(Default)]
 pub struct ConnectorSettings {
     cfg: RwLock<Config>,
-    /// Reusable HTTP client for remote ICS subscriptions.
-    http: reqwest::Client,
     /// Subscription URLs already downloaded: (when, text).
     cache: Mutex<HashMap<String, (Instant, String)>>,
     /// IMAP messages already fetched, by account and settings: (when, mails).
     imap_cache: Mutex<HashMap<String, (Instant, Vec<Mail>)>>,
-}
-
-impl Default for ConnectorSettings {
-    fn default() -> Self {
-        Self { cfg: RwLock::default(), http: build_http_client(), cache: Mutex::default(), imap_cache: Mutex::default() }
-    }
+    /// Test-only URL vetting hook for routing a synthetic public host to a local test server.
+    #[cfg(test)]
+    ics_vet: Option<IcsVetFn>,
 }
 
 pub type Shared = Arc<ConnectorSettings>;
@@ -142,7 +138,17 @@ fn ics_files(spec: &str) -> std::result::Result<Vec<PathBuf>, String> {
 
 impl ConnectorSettings {
     pub fn new(cfg: Config) -> Shared {
-        Arc::new(Self { cfg: RwLock::new(cfg), http: build_http_client(), cache: Mutex::default(), imap_cache: Mutex::default() })
+        Arc::new(Self {
+            cfg: RwLock::new(cfg),
+            cache: Mutex::default(),
+            imap_cache: Mutex::default(),
+            #[cfg(test)]
+            ics_vet: None,
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn with_ics_vet(cfg: Config, vet: IcsVetFn) -> Shared {
+        Arc::new(Self { cfg: RwLock::new(cfg), cache: Mutex::default(), imap_cache: Mutex::default(), ics_vet: Some(vet) })
     }
     pub fn set(&self, cfg: Config) {
         *self.cfg.write().unwrap() = cfg;
@@ -159,6 +165,14 @@ impl ConnectorSettings {
         self.cfg.read().unwrap().mail_enabled
     }
 
+    async fn vet_ics_url(&self, url: String) -> Result<crate::web::Vetted> {
+        #[cfg(test)]
+        if let Some(vet) = &self.ics_vet {
+            return vet(url).await;
+        }
+        crate::web::vet_public_url(&url).await
+    }
+
     async fn fetch_ics(&self, url: &str) -> std::result::Result<String, String> {
         let key = as_http(url);
         let cached = {
@@ -168,18 +182,21 @@ impl ConnectorSettings {
         if let Some(text) = cached {
             return Ok(text);
         }
-        let fetched = async {
-            let resp = self.http.get(&key).send().await.map_err(|e| e.to_string())?;
+        let fetched = tokio::time::timeout(ICS_HTTP_TIMEOUT, async {
+            let (resp, _) = crate::web::fetch_following_with_timeout(&key, ICS_HTTP_TIMEOUT, |u| self.vet_ics_url(u), |_| Ok(None))
+                .await
+                .map_err(|e| e.to_string())?;
             if !resp.status().is_success() {
                 return Err(format!("risposta {}", resp.status()));
             }
-            let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-            if bytes.len() > MAX_ICS_BYTES {
+            let (text, cut) = crate::web::read_capped(resp, MAX_ICS_BYTES).await.map_err(|e| e.to_string())?;
+            if cut {
                 return Err("il calendario è troppo grande".into());
             }
-            Ok(String::from_utf8_lossy(&bytes).to_string())
-        }
-        .await;
+            Ok(text)
+        })
+        .await
+        .unwrap_or_else(|_| Err("timeout della richiesta".into()));
         match fetched {
             Ok(t) => {
                 self.cache.lock().unwrap().insert(key, (Instant::now(), t.clone()));

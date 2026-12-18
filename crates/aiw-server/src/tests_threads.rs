@@ -165,3 +165,89 @@ async fn background_topic_and_dismiss_suggestion_never_move_messages() {
     assert!(dismissed["topic_suggestion"].is_null());
     assert_eq!(e.messages(&ses.id).unwrap().len(), msg_count_before);
 }
+
+#[tokio::test]
+async fn stale_topic_suggestion_is_cleared_on_ontopic_turn_and_legacy_label_matches() {
+    let (app, e, _d, _w) = app().await;
+    let ses = e.create_session("planner", Some("Riordino PDF".into())).unwrap();
+
+    // Simulate a legacy session saved with an Italian topic label from inbox_router.
+    e.set_session_topic(&ses.id, Some("Documenti & File")).unwrap();
+
+    // Turn 1: Files & PDFs
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", ses.id),
+        Some(json!({"input": "Archivio documenti nella cartella locale"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    for _ in 0..40 {
+        if e.active_run(&ses.id).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    // Turn 2: Different tokens but still Files & PDFs -> must NOT trigger a false shift against legacy label.
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", ses.id),
+        Some(json!({"input": "Riordina i PDF in Downloads per anno"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    for _ in 0..40 {
+        if e.active_run(&ses.id).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    e.update_session_topic_bg(&ses.id);
+    assert!(
+        e.session(&ses.id).unwrap().topic_suggestion.is_none(),
+        "legacy Italian topic label should not trigger a false shift suggestion"
+    );
+
+    // Turn 3: Real shift to Quotes & Vendors creates a suggestion.
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", ses.id),
+        Some(json!({"input": "Controlla anche le offerte dei fornitori e confronta i preventivi"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    for _ in 0..40 {
+        if e.active_run(&ses.id).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    e.update_session_topic_bg(&ses.id);
+    let shifted = e.session(&ses.id).unwrap();
+    assert_eq!(shifted.topic_suggestion.as_ref().map(|s| s.topic.as_str()), Some("Quotes & Vendors"));
+
+    // Turn 4: Returning to the original topic clears the stale suggestion.
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", ses.id),
+        Some(json!({"input": "Rinomina i PDF in Downloads per data"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    for _ in 0..40 {
+        if e.active_run(&ses.id).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    e.update_session_topic_bg(&ses.id);
+    assert!(
+        e.session(&ses.id).unwrap().topic_suggestion.is_none(),
+        "stale topic suggestion should be cleared on an on-topic follow-up turn"
+    );
+}
