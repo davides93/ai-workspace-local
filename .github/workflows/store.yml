@@ -49,7 +49,7 @@ jobs:
       full: ${{ steps.v.outputs.full }}
       short: ${{ steps.v.outputs.short }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: v
         run: |
           full=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
@@ -68,12 +68,12 @@ jobs:
     runs-on: macos-15
     environment: app-store
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22 }
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { targets: "aarch64-apple-ios" }
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # App Store Connect accetta solo app iOS compilate con l'SDK iOS 26 (Xcode 26+).
       - name: Xcode 26 (SDK iOS 26)
         shell: bash
@@ -94,7 +94,7 @@ jobs:
           npx tauri ios init --ci
           npx tauri ios build --export-method app-store-connect --ci \
             --config "{\"version\":\"${{ needs.version.outputs.short }}\"}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ios-ipa
           path: apps/desktop/src-tauri/gen/apple/**/*.ipa
@@ -120,12 +120,12 @@ jobs:
     runs-on: macos-15
     environment: app-store
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22 }
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # Come release.yml: Xcode 26 solo per l'helper Swift di Apple Foundation Models (build.rs);
       # llama.cpp si compila con l'Xcode di default del runner.
       - name: Xcode 26 per l'helper Swift
@@ -191,7 +191,7 @@ jobs:
           codesign -d --entitlements - "$app/Contents/MacOS/aiw-apple-fm" 2>&1 | grep -E "app-sandbox|inherit"
           xcrun productbuild --sign "$PKG_SIGN" --component "$app" /Applications "$RUNNER_TEMP/AIW.pkg"
           echo "PKG=$RUNNER_TEMP/AIW.pkg" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-store-pkg
           path: ${{ env.PKG }}
@@ -209,23 +209,57 @@ jobs:
           xcrun altool --upload-app --type macos --file "$PKG" --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
           rm -f ~/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8
 
+  # Dopo il caricamento: aspetta l'elaborazione, risponde alla conformità all'esportazione e assegna la build
+  # ai gruppi di tester, così iOS e macOS diventano «pronte per il test» da sole (scripts/ci/testflight-ready.mjs).
+  # Non blocca nulla: se fallisce la build è comunque su TestFlight e si rifinisce a mano o rilanciando il job.
+  testflight-ready:
+    name: TestFlight pronta per il test (${{ matrix.platform }})
+    needs: [ios, macos]
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.upload) && (needs.ios.result == 'success' || needs.macos.result == 'success') }}
+    runs-on: ubuntu-latest
+    environment: app-store
+    continue-on-error: true
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [IOS, MAC_OS]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 22 }
+      - name: Salta la piattaforma non caricata
+        id: gate
+        shell: bash
+        run: |
+          r='${{ matrix.platform == 'IOS' && needs.ios.result || needs.macos.result }}'
+          echo "run=$([ "$r" = success ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      - name: Build pronta per il test
+        if: steps.gate.outputs.run == 'yes'
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          TF_GROUPS: ${{ vars.TESTFLIGHT_GROUPS }}
+        run: node scripts/ci/testflight-ready.mjs ${{ matrix.platform }}
+
   android:
     if: github.event_name == 'push' || inputs.android
     needs: version  # su un tag controlla anche qui che versione e tag coincidano
     runs-on: ubuntu-latest
     environment: google-play
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22 }
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with: { distribution: temurin, java-version: 17 }
       - name: Android SDK platform
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: npm ci --prefix apps/ui && npm ci --prefix apps/desktop
       - name: Build AAB
         working-directory: apps/desktop
@@ -253,7 +287,7 @@ jobs:
           jarsigner -verify "$aab"
           echo "AAB=$aab" >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/upload.jks"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-aab
           path: ${{ env.AAB }}
@@ -261,7 +295,7 @@ jobs:
           retention-days: 7
       - name: Carica su Google Play
         if: github.event_name == 'push' || inputs.upload
-        uses: r0adkll/upload-google-play@v1
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ env.BUNDLE_ID }}

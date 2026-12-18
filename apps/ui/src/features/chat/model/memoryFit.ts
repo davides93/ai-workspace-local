@@ -11,6 +11,15 @@ export interface MemoryFitNotice {
   detail: string;
 }
 
+/** Resolves a profile's model reference against installed models by id or name (matching the engine's ModelResolver). */
+export function findLocalModel(
+  models: readonly LocalModel[] | undefined,
+  modelRef: string | null | undefined,
+): LocalModel | undefined {
+  if (!models || !modelRef) return undefined;
+  return models.find((m) => m.id === modelRef || m.name === modelRef);
+}
+
 /** Nothing when the model is unknown, system-provided, not rated, or fits well. */
 export function memoryFitNotice(model: LocalModel | undefined): MemoryFitNotice | null {
   if (!model || (model.fit !== "tight" && model.fit !== "no")) return null;

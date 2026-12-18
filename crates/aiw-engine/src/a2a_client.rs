@@ -27,7 +27,10 @@ fn http_url(raw: &str) -> Result<reqwest::Url> {
 }
 
 fn same_origin(a: &reqwest::Url, b: &reqwest::Url) -> bool {
-    a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+    aiw_core::net::same_origin_parts(
+        (a.scheme(), a.host_str(), a.port_or_known_default()),
+        (b.scheme(), b.host_str(), b.port_or_known_default()),
+    )
 }
 
 /// The Agent Card URL for a registered URL: itself when it names a JSON document, else the well-known path.
@@ -227,6 +230,10 @@ impl Engine {
     }
     pub fn a2a_task(&self, id: &str) -> Result<Option<(Value, Option<String>)>> {
         self.0.store.a2a_get(id)
+    }
+    #[doc(hidden)]
+    pub fn a2a_get_count(&self) -> u64 {
+        self.0.store.a2a_get_count()
     }
     /// Changes a task atomically; `None` when it does not exist (any more).
     pub fn a2a_update_task<R>(&self, id: &str, f: impl FnOnce(&mut Value, &mut Option<String>) -> R) -> Result<Option<R>> {

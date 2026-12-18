@@ -478,3 +478,97 @@ async fn remote_progress_reaches_the_trace_of_the_delegating_run() {
         .collect();
     assert_eq!(notes, vec!["Strumento in uso: x"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_api_system_stays_responsive_during_concurrent_10k_vector_scan() {
+    struct FixedEmbedder;
+    #[async_trait::async_trait]
+    impl aiw_runtimes::ChatBackend for FixedEmbedder {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(aiw_core::Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            Ok(texts
+                .iter()
+                .map(|_| {
+                    let mut v = vec![0.0f32; 64];
+                    v[0] = 1.0;
+                    v
+                })
+                .collect())
+        }
+    }
+
+    let (server, _d, _w) = device("Server10k", vec![]).await;
+    let col = server.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "Corpus".into(), description: None }).unwrap();
+    let store = aiw_engine::store::Store::open(&_d.path().join("aiw.db")).unwrap();
+    let doc = aiw_core::api::KbDocument {
+        id: "kbd_srv_10k".into(),
+        collection_id: col.id.clone(),
+        name: "large.txt".into(),
+        source: "caricato".into(),
+        mime: "text/plain".into(),
+        size: 10_000,
+        sha256: "sha-srv-10k".into(),
+        status: "indexing".into(),
+        error: None,
+        chunks: 0,
+        embedded_chunks: 0,
+        created_at: "2026-01-01T00:00:00Z".into(),
+    };
+    store.kb_document_insert(&doc).unwrap();
+    let chunks: Vec<(String, String)> = (0..10_000).map(|i| (format!("srv_chk_{i:05}"), format!("passage {i}"))).collect();
+    store.kb_document_ready(&doc.id, &chunks).unwrap();
+    let embeddings: Vec<(String, Vec<f32>)> = (0..10_000usize)
+        .map(|i| {
+            let mut v = vec![0.0f32; 64];
+            if i == 9_999 {
+                v[0] = 1.0;
+            } else {
+                v[1] = 1.0;
+            }
+            (format!("srv_chk_{i:05}"), v)
+        })
+        .collect();
+    store.kb_set_embeddings("srv-emb", &embeddings).unwrap();
+    drop(store);
+    server.use_embedder(Some(Arc::new(FixedEmbedder)), "srv-emb");
+
+    let url = serve(&server).await;
+    let http = reqwest::Client::new();
+    // Warm up one request.
+    assert!(http.get(format!("{url}/api/system")).send().await.unwrap().status().is_success());
+
+    let search_engine = server.clone();
+    let search_task = tokio::spawn(async move {
+        let mut last_top = String::new();
+        for _ in 0..3 {
+            let res = search_engine.kb_search("unrelated_xyz_term", None, 3).await.unwrap();
+            assert!(res.semantic);
+            last_top = res.hits[0].chunk_id.clone();
+        }
+        last_top
+    });
+
+    let mut latencies_ms = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let t0 = std::time::Instant::now();
+        let status = http.get(format!("{url}/api/system")).send().await.unwrap().status();
+        assert!(status.is_success());
+        latencies_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    let top = search_task.await.unwrap();
+    assert_eq!(top, "srv_chk_09999");
+
+    latencies_ms.sort_by(|a, b| a.total_cmp(b));
+    let p95 = latencies_ms[(latencies_ms.len() * 95 / 100).min(latencies_ms.len() - 1)];
+    assert!(p95 < 250.0, "GET /api/system p95 latency stalled during 10k vector scan: {p95:.2}ms");
+}

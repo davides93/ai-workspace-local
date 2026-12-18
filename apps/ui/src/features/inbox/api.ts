@@ -3,6 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { errorMessage, errorStatus, isNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import type { ApprovalRequest, BackgroundTask, BudgetLimits, ProposalQuery } from "../../shared/api/types";
 import { useRespondApproval } from "../approvals/api";
 import { refetchEvery } from "./model/tasks";
@@ -13,12 +14,14 @@ const POLL_MS = 20_000;
 /** What the assistant noticed. The heartbeat adds items while the page is open, so it is refreshed now and then. */
 export function useProposals(query: ProposalQuery = {}) {
   const api = useApi();
-  return useQuery({ queryKey: qk.proposals.list(query), queryFn: () => api.proposals(query), refetchInterval: POLL_MS, placeholderData: (prev) => prev });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({ queryKey: qk.proposals.list(query), queryFn: () => api.proposals(query), refetchInterval: live ? false : POLL_MS, placeholderData: (prev) => prev });
 }
 
 export function useProactiveStatus() {
   const api = useApi();
-  return useQuery({ queryKey: qk.proactive(), queryFn: () => api.proactiveStatus(), refetchInterval: POLL_MS });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({ queryKey: qk.proactive(), queryFn: () => api.proactiveStatus(), refetchInterval: live ? false : POLL_MS });
 }
 
 function useRefresh() {
@@ -82,9 +85,10 @@ export function useOpenProposalCount(): number {
  */
 export function useTasks() {
   const api = useApi();
+  const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.tasks.list(), queryFn: () => api.tasks(), placeholderData: (prev) => prev,
-    refetchInterval: (q) => refetchEvery(q.state.data, isNotFound(q.state.error)),
+    refetchInterval: (q) => (live ? false : refetchEvery(q.state.data, isNotFound(q.state.error))),
   });
 }
 
