@@ -6,21 +6,31 @@ import { MockTransport } from "../shared/api/mock";
 import { DEMO_PAIRING_CODE, transportForScenario } from "../shared/api/mock/scenario";
 import { renderApp } from "../test-utils/render";
 
-// The shell around the views: the route table, the simple interface's single chat, the palette and the states of the connection.
+// The shell around the views: the route table, the 5-section simple interface, collapsible developer rail, palette and connection states.
 describe("App shell: simple interface", () => {
-  it("every address ends up in the chat: the root, a section, an old hash, a page that does not exist", async () => {
-    for (const route of ["/", "/settings", "/models/catalog", "tools", "/questa-pagina-non-esiste"]) {
+  it("opens all five simple sections and redirects Developer-only or unknown routes to /", async () => {
+    for (const route of ["/", "/chat", "/agents", "/models/catalog", "/settings"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
-      await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
-      expect(screen.getByRole("textbox", { name: "Messaggio" }), route).toBeInTheDocument();
+      if (route === "/chat") await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
+      else await waitFor(() => expect(location.hash, route).toBe(`#${route}`));
+      const nav = screen.getByRole("navigation", { name: "Sezioni" });
+      expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Panoramica", "Chat", "Assistenti", "Modelli", "Impostazioni"]);
+      expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
+      unmount();
+    }
+    for (const route of ["/evals", "/runtimes", "tools", "/questa-pagina-non-esiste"]) {
+      const { unmount } = await renderApp({ route, mode: "simple" });
+      await waitFor(() => expect(location.hash, route).toBe("#/"));
       await waitFor(() => expect(screen.queryByText("Pagina non trovata"), route).toBeNull());
       unmount();
     }
   });
 
-  it("hides the desktop rail and puts the menu trigger in the sidebar footer, with Developer mode tucked under Advanced", async () => {
+  it("shows the 5-item rail with pinned Kill switch and keeps Developer mode tucked under Advanced in the chat menu", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
-    expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Sezioni" });
+    expect(within(nav).getAllByRole("link")).toHaveLength(5);
+    expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
@@ -31,19 +41,66 @@ describe("App shell: simple interface", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("the Advanced disclosure in the menu switches to Developer: the rail and every section appear and the address stays", async () => {
+  it("the Advanced disclosure in the menu switches to Developer: the collapsible rail groups appear and the address stays", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     await user.click(within(sheet).getByText("Avanzate"));
     await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));
-    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link").length).toBeGreaterThan(10));
+    const nav = screen.getByRole("navigation", { name: "Sezioni" });
+    // In Developer mode, Work (active route's group) and Control are expanded; Capabilities and Inference are collapsible toggles.
+    await waitFor(() => expect(within(nav).getByRole("button", { name: /^Lavoro/ })).toHaveAttribute("aria-expanded", "true"));
+    expect(within(nav).getByRole("button", { name: /^Controllo/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "false");
     expect(location.hash).toMatch(/^#\/chat/);
   });
 });
 
 describe("App shell: Developer interface", () => {
+  it("collapses Work, Capabilities, and Inference by default on Home, keeps Control expanded, and persists toggles", async () => {
+    localStorage.removeItem("aiw.rail.groups");
+    const { user, unmount } = await renderApp({ route: "/", mode: "developer" });
+    const nav = screen.getByRole("navigation", { name: "Sezioni" });
+
+    expect(within(nav).getByRole("link", { name: "Panoramica" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("button", { name: /^Lavoro/ })).toHaveAttribute("aria-expanded", "false");
+    expect(within(nav).getByRole("button", { name: /^Capacità/ })).toHaveAttribute("aria-expanded", "false");
+    expect(within(nav).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "false");
+    expect(within(nav).getByRole("button", { name: /^Controllo/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav).getByRole("link", { name: "Sicurezza" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Attività" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Impostazioni" })).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
+
+    // Toggling a group expands it and persists in localStorage.
+    await user.click(within(nav).getByRole("button", { name: /^Inferenza/ }));
+    expect(within(nav).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav).getByRole("link", { name: "Runtime" })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("aiw.rail.groups") ?? "{}").inference).toBe(true);
+    unmount();
+
+    // Reloading remembers the user's persisted toggle state.
+    await renderApp({ route: "/", mode: "developer" });
+    const nav2 = screen.getByRole("navigation", { name: "Sezioni" });
+    expect(within(nav2).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "true");
+    localStorage.removeItem("aiw.rail.groups");
+  });
+
+  it("auto-expands the parent group when navigating directly to /runtimes or /workflows", async () => {
+    localStorage.removeItem("aiw.rail.groups");
+    const first = await renderApp({ route: "/runtimes", mode: "developer" });
+    const nav1 = screen.getByRole("navigation", { name: "Sezioni" });
+    expect(within(nav1).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav1).getByRole("link", { name: "Runtime" })).toHaveAttribute("aria-current", "page");
+    first.unmount();
+
+    await renderApp({ route: "/workflows", mode: "developer" });
+    const nav2 = screen.getByRole("navigation", { name: "Sezioni" });
+    expect(within(nav2).getByRole("button", { name: /^Lavoro/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav2).getByRole("link", { name: "Workflow" })).toHaveAttribute("aria-current", "page");
+  });
+
   it("opens the route that was asked, with its title in the tab and in the page", async () => {
     await renderApp({ route: "/models/catalog", mode: "developer" });
     expect(location.hash).toBe("#/models/catalog");
@@ -77,8 +134,9 @@ describe("App shell: Developer interface", () => {
     await user.keyboard("{Control>}k{/Control}");
     await user.type(within(await screen.findByRole("dialog", { name: "Cerca e comandi" })).getByRole("combobox"), "semplice");
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(location.hash).toMatch(/^#\/chat/));
-    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Sezioni" })).toBeNull());
+    // /runtimes is Developer-only, so switching to simple redirects to / and shows the 5-item rail.
+    await waitFor(() => expect(location.hash).toBe("#/"));
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5));
   });
 
   it("the skip link puts the focus on the main area", async () => {

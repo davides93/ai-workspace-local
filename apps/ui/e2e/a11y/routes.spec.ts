@@ -40,15 +40,15 @@ for (const size of SIZES) {
       });
       test("the menu", async ({ page }, info) => {
         await openApp(page, "/chat", { theme });
-        await page.getByRole("button", { name: /^Altro\b/ }).click();
+        await page.getByRole("button", { name: /^Altro\b/ }).first().click();
         await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });
-      test("an address that redirects to the chat", async ({ page }, info) => {
+      test("an address that redirects to Home", async ({ page }, info) => {
         await openApp(page, "/runtimes", { theme });
-        await expect(page).toHaveURL(/#\/chat/);
-        await expect(page.getByRole("textbox", { name: "Messaggio" })).toBeVisible();
+        await expect(page).toHaveURL(/#\/$/);
+        await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
         await expectNoBlockingViolations(page, info);
       });
     });

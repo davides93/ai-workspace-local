@@ -39,7 +39,7 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Tab");
     expect((await focused(page))?.name).toBe("Vai al contenuto");
 
-    const wanted = ["#/", "#/chat", "#/agents", "#/models", "#/settings"];
+    const wanted = ["#/", "#/settings"];
     const seen = new Set<string>();
     const stops = await tabUntil(page, (f) => {
       if (f.href) seen.add(f.href);
@@ -48,6 +48,13 @@ test.describe("keyboard", () => {
     for (const h of wanted) expect(seen, `the link ${h} was reached`).toContain(h);
     const invisible = stops.filter((s) => !s.visible);
     expect(invisible.map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
+
+    // Collapsed accordion header opens with Enter/Space and reveals its links.
+    const inferenceBtn = page.getByRole("navigation", { name: "Sezioni" }).getByRole("button", { name: /^Inferenza/ });
+    await inferenceBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(inferenceBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Modelli" })).toBeVisible();
 
     // Enter follows the focused link.
     await page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Impostazioni" }).focus();
@@ -69,11 +76,15 @@ test.describe("keyboard", () => {
     expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`)).toEqual([]);
   });
 
-  /** A dialog traps the focus (Tab and Shift+Tab never leave it) and Esc closes it, giving the focus back. */
+  /** A dialog traps the focus (Tab and Shift+Tab never leave it), isolates #root while keeping toasts reachable, and Esc closes it, giving the focus back. */
   async function expectModal(page: Page, trigger: Locator, dialog: Locator) {
     await trigger.focus();
     await trigger.press("Enter");
     await expect(dialog).toBeVisible();
+    await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+    expect(await page.locator("#root").evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+    // ToastHost is portaled to document.body outside #root and remains non-inert.
+    expect(await page.locator(".toasts").evaluate((el) => el.parentElement === document.body && !(el as HTMLElement).inert && !el.hasAttribute("aria-hidden"))).toBe(true);
     // The focus moved inside at once.
     await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
     for (let i = 0; i < 12; i++) {
@@ -86,6 +97,8 @@ test.describe("keyboard", () => {
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await expect(page.locator("#root")).not.toHaveAttribute("aria-hidden");
+    expect(await page.locator("#root").evaluate((el) => (el as HTMLElement).inert)).toBe(false);
     await expect(trigger).toBeFocused();
   }
 
@@ -141,6 +154,145 @@ test.describe("keyboard", () => {
     await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeVisible();
   });
 
+  test("inset focus-visible indicators stay visible across Tabs, TabPanel, Segmented, CodeBlock, and CommandPalette", async ({ page }) => {
+    await openApp(page, "/integrations", { mode: "developer", theme: "light" });
+
+    // 1. Tab & TabPanel: focus a tab via keyboard, then Tab into its TabPanel.
+    const firstTab = page.locator('.tabs [role="tab"][aria-selected="true"]').first();
+    await firstTab.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    const tabStyle = await firstTab.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineWidth: cs.outlineWidth,
+        outlineStyle: cs.outlineStyle,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(tabStyle.focusVisible).toBe(true);
+    expect(tabStyle.outlineStyle).toBe("solid");
+    expect(tabStyle.outlineWidth).toBe("2px");
+    expect(tabStyle.outlineOffset).toBe("-2px");
+    expect(tabStyle.boxShadow).not.toBe("none");
+
+    // Tab moves focus into TabPanel, which shows a keyboard focus ring.
+    await page.keyboard.press("Tab");
+    const panel = page.locator(".tabpanel").first();
+    await expect(panel).toBeFocused();
+    const panelKeyStyle = await panel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { focusVisible: el.matches(":focus-visible"), outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth };
+    });
+    expect(panelKeyStyle.focusVisible).toBe(true);
+    expect(panelKeyStyle.outlineStyle).toBe("solid");
+    expect(panelKeyStyle.outlineWidth).toBe("2px");
+
+    // Clicking inside TabPanel after blurring does not show a focus ring.
+    await page.locator("h1").click();
+    await panel.click({ position: { x: 8, y: 8 } });
+    const panelClickStyle = await panel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { focusVisible: el.matches(":focus-visible"), outlineStyle: cs.outlineStyle };
+    });
+    expect(panelClickStyle.focusVisible).toBe(false);
+    expect(panelClickStyle.outlineStyle).toBe("none");
+
+    // 2. Segmented control (including pressed button): inset two-color focus ring.
+    const pressedSeg = page.locator('.seg button[aria-pressed="true"]').first();
+    await pressedSeg.scrollIntoViewIfNeeded();
+    await pressedSeg.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    const segStyle = await pressedSeg.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(segStyle.focusVisible).toBe(true);
+    expect(segStyle.outlineStyle).toBe("solid");
+    expect(segStyle.outlineWidth).toBe("2px");
+    expect(segStyle.outlineOffset).toBe("-2px");
+    expect(segStyle.boxShadow).not.toBe("none");
+
+    // 3. CodeBlock copy button and scrollable <pre tabIndex={0}>: inset two-color focus ring.
+    const copyBtn = page.locator(".codeblock-head .btn").first();
+    await copyBtn.scrollIntoViewIfNeeded();
+    await copyBtn.focus();
+    await page.keyboard.press("Tab");
+    const codePre = page.locator(".codeblock pre[tabindex='0']").first();
+    await expect(codePre).toBeFocused();
+    const preStyle = await codePre.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(preStyle.focusVisible).toBe(true);
+    expect(preStyle.outlineStyle).toBe("solid");
+    expect(preStyle.outlineWidth).toBe("2px");
+    expect(preStyle.outlineOffset).toBe("-2px");
+    expect(preStyle.boxShadow).not.toBe("none");
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(copyBtn).toBeFocused();
+    const copyStyle = await copyBtn.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(copyStyle.focusVisible).toBe(true);
+    expect(copyStyle.outlineStyle).toBe("solid");
+    expect(copyStyle.outlineWidth).toBe("2px");
+    expect(copyStyle.outlineOffset).toBe("-2px");
+    expect(copyStyle.boxShadow).not.toBe("none");
+
+    // 4. CommandPalette wrapper: real CSS outline on .palette-input:focus-within (preserved in forced-colors).
+    await page.keyboard.press("Control+k");
+    const paletteInputRow = page.locator(".palette-input");
+    await expect(paletteInputRow).toBeVisible();
+    const paletteStyle = await paletteInputRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        focusWithin: el.matches(":focus-within"),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineOffset: cs.outlineOffset,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(paletteStyle.focusWithin).toBe(true);
+    expect(paletteStyle.outlineStyle).toBe("solid");
+    expect(paletteStyle.outlineWidth).toBe("2px");
+    expect(paletteStyle.outlineOffset).toBe("-2px");
+    expect(paletteStyle.boxShadow).not.toBe("none");
+
+    await page.emulateMedia({ forcedColors: "active" });
+    const forcedStyle = await paletteInputRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth };
+    });
+    expect(forcedStyle.outlineStyle).toBe("solid");
+    expect(forcedStyle.outlineWidth).toBe("2px");
+    await page.keyboard.press("Escape");
+  });
+
   test.describe("simple interface", () => {
     test("desktop: the skip link, the menu and the message box are reachable with Tab, in that order of use", async ({ page }) => {
       await openApp(page, "/chat");
@@ -187,16 +339,18 @@ test.describe("keyboard", () => {
         expect([...seen].sort()).toEqual([...wanted].sort());
         expect(stops.filter((s) => !s.visible).map((s) => `${s.tag}:${s.name}`), "stops without a visible focus indicator").toEqual([]);
 
-        // Expand Advanced and switch to Developer view with the keyboard: the section list appears.
+        // Expand Advanced and switch to Developer view with the keyboard: the developer rail/tabbar appears.
         await dialog.locator("summary").focus();
         await page.keyboard.press("Enter");
         await dialog.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).focus();
         await page.keyboard.press("Enter");
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
-        const sections = page.getByRole("navigation", { name: "Sezioni" }).getByRole("link", { name: "Runtime" });
-        const bar = page.getByRole("navigation", { name: "Sezioni principali" }).getByRole("link", { name: "Runtime" });
-        await expect(size.width < 701 ? bar : sections).toBeVisible();
+        if (size.width < 701) {
+          await expect(page.getByRole("navigation", { name: "Sezioni principali" }).getByRole("link", { name: "Runtime" })).toBeVisible();
+        } else {
+          await expect(page.getByRole("navigation", { name: "Sezioni" }).getByRole("button", { name: /^Inferenza/ })).toBeVisible();
+        }
       });
     }
 
@@ -210,20 +364,100 @@ test.describe("keyboard", () => {
       expect([...seen].some((name) => /^Altro\b/.test(name))).toBe(true);
     });
 
-    test("the command palette offers the chat, a new session and the download of a model, and the last types the request in the message box", async ({ page }) => {
+    test("the command palette offers the five simple sections, a new session and the download of a model", async ({ page }) => {
       await openApp(page, "/chat");
       await page.keyboard.press("Control+k");
       const palette = page.getByRole("dialog", { name: "Cerca e comandi" });
       await expect(palette).toBeVisible();
       const options = palette.getByRole("option");
-      await expect(options.filter({ hasText: "Impostazioni" })).toHaveCount(0);
-      await expect(options.filter({ hasText: "Modelli" })).toHaveCount(0);
+      await expect(options.filter({ hasText: "Impostazioni" })).toHaveCount(1);
+      await expect(options.filter({ hasText: "Modelli" })).toHaveCount(1);
+      await expect(options.filter({ hasText: "Runtime" })).toHaveCount(0);
       await expect(options.filter({ hasText: "Nuova sessione" })).toHaveCount(1);
       await palette.getByRole("combobox", { name: "Cerca una sezione o un comando" }).fill("scarica");
       await page.keyboard.press("Enter");
       await expect(palette).toBeHidden();
       await expect(page).toHaveURL(/#\/chat/);
       await expect(page.getByRole("textbox", { name: "Messaggio" })).toHaveValue("Scarica un modello adatto a questo computer");
+    });
+
+    test("stacked overlays isolate #root and the lower Sheet, and closing the child restores the parent before focus return", async ({ page }) => {
+      await openApp(page, "/chat");
+      const optionsBtn = page.getByRole("button", { name: /^Opzioni della conversazione/ });
+      await optionsBtn.click();
+      const sheet = page.getByRole("dialog", { name: "Opzioni della conversazione" });
+      await expect(sheet).toBeVisible();
+      const sheetOverlay = page.locator(".overlay-sheet");
+      await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+      expect(await sheetOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+
+      const deleteBtn = sheet.getByRole("button", { name: "Elimina chat" });
+      await deleteBtn.focus();
+      await page.keyboard.press("Enter");
+
+      const confirmDialog = page.getByRole("dialog", { name: /Elimina/ });
+      await expect(confirmDialog).toBeVisible();
+      await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+      await expect(sheetOverlay).toHaveAttribute("aria-hidden", "true");
+      expect(await sheetOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+
+      // Closing the child dialog restores the parent sheet and returns focus to the trigger button.
+      await page.keyboard.press("Escape");
+      await expect(confirmDialog).toBeHidden();
+      await expect(sheetOverlay).not.toHaveAttribute("aria-hidden");
+      expect(await sheetOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+      await expect(deleteBtn).toBeFocused();
+
+      // Closing the parent sheet restores #root.
+      await page.keyboard.press("Escape");
+      await expect(sheet).toBeHidden();
+      await expect(page.locator("#root")).not.toHaveAttribute("aria-hidden");
+      expect(await page.locator("#root").evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+    });
+
+    test("stacked MoreSheet + CollaboratorsSheet isolates MoreSheet and Tab reaches every <summary> disclosure", async ({ page }) => {
+      await openApp(page, "/chat");
+      await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: /^Altro\b/ }).click();
+      const more = page.getByRole("dialog", { name: "Altro" });
+      await expect(more).toBeVisible();
+      const collabTrigger = more.getByRole("button", { name: "Collaboratori" });
+      await collabTrigger.focus();
+      await page.keyboard.press("Enter");
+      const collab = page.getByRole("dialog", { name: "Collaboratori" });
+      await expect(collab).toBeVisible();
+
+      // #root and MoreSheet underneath are isolated while CollaboratorsSheet is open.
+      const moreOverlay = page.locator(".overlay-sheet").first();
+      await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+      await expect(moreOverlay).toHaveAttribute("aria-hidden", "true");
+      expect(await moreOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+
+      const summaries = collab.locator("details > summary");
+      const summaryCount = await summaries.count();
+      expect(summaryCount).toBeGreaterThan(0);
+
+      // Tabbing through CollaboratorsSheet visits every <summary> disclosure and stays inside the sheet.
+      let seenSummaries = 0;
+      const firstControl = collab.getByRole("button", { name: "Chiudi" });
+      await firstControl.focus();
+      for (let i = 0; i < 40; i++) {
+        await page.keyboard.press("Tab");
+        const info = await collab.evaluate((el) => {
+          const active = document.activeElement;
+          return { inside: el.contains(active), tag: active?.tagName.toLowerCase() ?? "", isFirst: active === el.querySelector('button[aria-label="Chiudi"]') };
+        });
+        expect(info.inside, `Tab #${i + 1} stays inside CollaboratorsSheet`).toBe(true);
+        if (info.tag === "summary") seenSummaries++;
+        if (info.isFirst && i > 0) break;
+      }
+      expect(seenSummaries).toBe(summaryCount);
+
+      // Closing CollaboratorsSheet restores MoreSheet and returns focus to its trigger button.
+      await page.keyboard.press("Escape");
+      await expect(collab).toBeHidden();
+      await expect(moreOverlay).not.toHaveAttribute("aria-hidden");
+      expect(await moreOverlay.evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+      await expect(collabTrigger).toBeFocused();
     });
   });
 });

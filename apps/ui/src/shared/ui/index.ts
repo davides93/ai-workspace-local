@@ -2,7 +2,7 @@
 export { Icon, type IconName } from "./Icon";
 export { AccessibleText, type AccessibleTextProps } from "./AccessibleText";
 export { Button, IconButton, type ButtonProps, type IconButtonProps } from "./Button";
-export { Pill, Led, Chip, Chips, type PillTone, type LedTone } from "./Pill";
+export { Pill, Led, Chip, Chips, type PillTone, type LedTone, type LedProps } from "./Pill";
 export { StatusPill, statusTone, statusLabel } from "./StatusPill";
 export { Meter } from "./Meter";
 export { Toggle } from "./Toggle";
@@ -10,7 +10,7 @@ export { Segmented, type SegmentedOption } from "./Segmented";
 export { Tabs, TabPanel, tabId, panelId, type TabItem } from "./Tabs";
 export { Field, Input, Select, Textarea, useFieldIds, type FieldIds } from "./Field";
 export { Dialog, Drawer, Sheet } from "./Dialog";
-export { ModalShell, useModal } from "./modal";
+export { ModalShell, useModal, type UseModalOptions } from "./modal";
 export { PageHeader, Page, Panel, Section, MasterDetail, BackLink, KeyValue } from "./layout";
 export { DataTable, type Column } from "./DataTable";
 export { EmptyState, ErrorState, Skeleton, SkeletonLines, PageSkeleton, QueryState } from "./states";

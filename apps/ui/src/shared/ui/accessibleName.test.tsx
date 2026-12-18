@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hasNavigation } from "../../app/navigation";
 import { Rail } from "../../app/shell/Rail";
+
+vi.mock("../../app/navigation", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../../app/navigation")>();
+  return { ...mod, hasNavigation: vi.fn(mod.hasNavigation) };
+});
 import { ChatHeader } from "../../features/chat/components/ChatHeader";
 import { SessionList } from "../../features/chat/components/SessionList";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
@@ -192,17 +198,22 @@ describe("accessible-name primitives", () => {
     expect(c2.querySelector(".ws-menu-wrap .nav-badge")).toHaveAttribute("aria-hidden", "true");
     u2();
 
-    const { container: c3, unmount: u3 } = renderIn(
-      <Rail onOpenPalette={vi.fn()} onOpenMenu={vi.fn()} />,
-      withProposals,
-    );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument(),
-    );
-    const railMenuBtn = screen.getByRole("button", { name: "Altro 2 proposte in attesa" });
-    expect(railMenuBtn).not.toHaveAttribute("aria-label");
-    expect(c3.querySelector(".rail-menu-wrap .nav-badge")).toHaveAttribute("aria-hidden", "true");
-    u3();
+    vi.mocked(hasNavigation).mockReturnValue(false);
+    try {
+      const { container: c3, unmount: u3 } = renderIn(
+        <Rail onOpenPalette={vi.fn()} onOpenMenu={vi.fn()} />,
+        withProposals,
+      );
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument(),
+      );
+      const railMenuBtn = screen.getByRole("button", { name: "Altro 2 proposte in attesa" });
+      expect(railMenuBtn).not.toHaveAttribute("aria-label");
+      expect(c3.querySelector(".rail-menu-wrap .nav-badge")).toHaveAttribute("aria-hidden", "true");
+      u3();
+    } finally {
+      vi.mocked(hasNavigation).mockReset();
+    }
 
     const noProposals = new MockTransport();
     vi.spyOn(noProposals, "proposals").mockResolvedValue([]);

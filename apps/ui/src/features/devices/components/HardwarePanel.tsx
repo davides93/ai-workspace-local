@@ -55,7 +55,7 @@ export function HardwarePanel({ system }: { system: SystemInfo }) {
           <h2>{d.name}</h2>
           <span className="muted text-sm">{d.os_version} · {d.arch} · {d.form_factor}</span>
         </div>
-        <Pill tone="ok"><Led tone="ok" small /> {t("devices.questo_device")}</Pill>
+        <Pill tone="ok"><Led tone="ok" small decorative /> {t("devices.questo_device")}</Pill>
       </div>
       <div className="panel-body stack stack-lg">
         <KeyValue items={[
@@ -66,10 +66,10 @@ export function HardwarePanel({ system }: { system: SystemInfo }) {
           system.sandboxed && [tr("devices.versione"), tr("devices.mac_app_store_sandbox_nessun")],
         ]} />
         <MemoryBudget device={d} />
-        <section className="stack stack-sm" aria-label={t("devices.acceleratori")}>
-          <b className="text-sm">{t("devices.acceleratori")}</b>
+        <div className="stack stack-sm">
+          <h3 className="text-sm">{t("devices.acceleratori")}</h3>
           <DataTable label={t("devices.acceleratori")} columns={ACCEL_COLUMNS} rows={d.accelerators} rowKey={(a) => `${a.kind}-${a.name}`} empty={t("devices.nessun_acceleratore_rilevato_i_modelli")} />
-        </section>
+        </div>
       </div>
     </div>
   );
