@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { ConfigView, RuntimeInfo } from "../api/types";
 import {
   chatRoutingCeiling,
+  effectiveRoutingCeiling,
   effectiveRoutingMode,
+  isCloudModelsBlocked,
   isRemoteOpenAiConfigured,
   isRoutingModeBlocked,
   workspaceRoutingCeiling,
 } from "./routing";
 
-function makeConfig(effectiveMode: string, workspaceMode?: string): ConfigView {
+function makeConfig(effectiveMode: string, workspaceMode?: string, allowCloud?: boolean): ConfigView {
+  const effective: Record<string, unknown> = { "routing.mode": workspaceMode ?? effectiveMode };
+  if (allowCloud !== undefined) effective["privacy.allow_cloud_models"] = allowCloud;
   return {
     layers: [
       { name: "defaults", values: { "routing.mode": "local_only" } },
@@ -16,7 +20,7 @@ function makeConfig(effectiveMode: string, workspaceMode?: string): ConfigView {
       { name: "device", values: {} },
       { name: "workspace", values: workspaceMode ? { "routing.mode": workspaceMode } : {} },
     ],
-    effective: { "routing.mode": workspaceMode ?? effectiveMode },
+    effective,
     schema: { type: "object", properties: {} },
   };
 }
@@ -75,5 +79,26 @@ describe("routing helpers", () => {
     expect(isRemoteOpenAiConfigured([rt("stopped")])).toBe(false);
     expect(isRemoteOpenAiConfigured([rt("available")])).toBe(true);
     expect(isRemoteOpenAiConfigured([rt("running")])).toBe(true);
+  });
+
+  it("clamps effective ceiling and mode to local_only when privacy.allow_cloud_models is false", () => {
+    const locked = makeConfig("hybrid_auto", undefined, false);
+    expect(isCloudModelsBlocked(locked)).toBe(true);
+    expect(effectiveRoutingCeiling(locked)).toBe("local_only");
+    expect(chatRoutingCeiling(locked)).toBe("local_only");
+    expect(effectiveRoutingMode(locked, undefined)).toBe("local_only");
+    expect(effectiveRoutingMode(locked, "hybrid_auto")).toBe("local_only");
+    expect(effectiveRoutingMode(locked, "hybrid_ask")).toBe("local_only");
+    expect(isRoutingModeBlocked("local_only", effectiveRoutingCeiling(locked))).toBe(false);
+    expect(isRoutingModeBlocked("hybrid_ask", effectiveRoutingCeiling(locked))).toBe(true);
+    expect(isRoutingModeBlocked("hybrid_auto", effectiveRoutingCeiling(locked))).toBe(true);
+
+    // Restoring privacy.allow_cloud_models = true unlocks the saved hybrid_auto preference.
+    const unlocked = makeConfig("hybrid_auto", undefined, true);
+    expect(isCloudModelsBlocked(unlocked)).toBe(false);
+    expect(effectiveRoutingCeiling(unlocked)).toBeNull();
+    expect(chatRoutingCeiling(unlocked)).toBeNull();
+    expect(effectiveRoutingMode(unlocked, undefined)).toBe("hybrid_auto");
+    expect(effectiveRoutingMode(unlocked, "hybrid_ask")).toBe("hybrid_ask");
   });
 });
