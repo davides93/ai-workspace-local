@@ -43,7 +43,7 @@ use aiw_tools::mcp::launch::{approval_hash, command_line};
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 
 /// Longest answer, in characters: the limit the agent loop puts on a tool result.
 const MAX_CHARS: usize = 24_000;
@@ -330,28 +330,10 @@ fn scrub(v: &mut Value, secrets: &[String]) {
     }
 }
 
-/// The formats of key that are recognised by their shape, wherever they are written (the redactor of the
-/// traces knows the same, without the word boundary, which an ordinary word like `task-` would trip over).
-fn known_key_formats() -> &'static regex::Regex {
-    static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(
-            r"(?x)
-              \bsk-[A-Za-z0-9_\-]{16,}
-            | \bgh[pousr]_[A-Za-z0-9]{20,}
-            | \bgithub_pat_[A-Za-z0-9_]{20,}
-            | \bAKIA[0-9A-Z]{16}\b
-            | \bxox[bp]-[A-Za-z0-9\-]{10,}
-            | -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY-----",
-        )
-        .expect("static pattern")
-    })
-}
-
-/// Does this text carry something the redactor would hide (a credential in a URL, `token=…`, `Bearer …`) or a
-/// key of a known format (`ghp_…`, `sk-…`, `AKIA…`, `xox…`)?
+/// Does this text carry something the redactor would hide (a credential in a URL, `token=…`, `Bearer …`,
+/// or a key of a known format such as `ghp_…`, `sk-…`, `AKIA…`, `xox…`, `AIza…`, JWT, PEM)?
 fn looks_secret(s: &str) -> bool {
-    redact(s) != s || known_key_formats().is_match(s)
+    redact(s) != s
 }
 
 /// A text value of a setting as the model reads it back: an address without credentials, query or long
@@ -2185,7 +2167,13 @@ mod tests {
             "sk-fakefakefakefakefake0123",
             "AKIAFAKEFAKEFAKE0123",
             "xoxb-fake-0123456789-fake",
+            "xoxa-fake-0123456789-fake",
+            "AIzaSyD1234567890abcdef1234567890abcdef",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
             "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN ED25519 PRIVATE KEY-----",
+            "https://single-token@host.example/mcp",
+            "https://host.example/mcp?my_credential=secret123",
         ] {
             assert!(looks_secret(fake) && looks_secret(&format!("--opt={fake}")), "{fake}");
         }

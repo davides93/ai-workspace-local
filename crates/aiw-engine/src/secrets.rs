@@ -42,14 +42,8 @@ fn restore(new: Map<String, Value>, stored: Option<&Map<String, Value>>) -> Map<
 /// An address without the credentials that can ride in it: `https://user:pass@host/` loses `user:pass@`, and the value
 /// of `?api_key=…`, `&token=…` and the like is emptied.
 pub fn scrub_url(s: &str) -> String {
-    use regex::Regex;
-    use std::sync::LazyLock;
-    static USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\b[a-z][a-z0-9+.\-]*://)[^/\s?#@]*@").expect("static pattern"));
-    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)([?&](?:[a-z0-9_.\-]*(?:key|token|secret|passw(?:or)?d|auth|sig|signature|credential)[a-z0-9_.\-]*)=)[^&#\s]*")
-            .expect("static pattern")
-    });
-    QUERY.replace_all(&USERINFO.replace_all(s, "${1}"), "${1}").into_owned()
+    let p = aiw_core::redaction::patterns();
+    p.url_query.replace_all(&p.url_userinfo.replace_all(s, "${1}"), "${1}").into_owned()
 }
 
 /// The configuration as the API shows it.
@@ -192,5 +186,18 @@ mod tests {
             Some(&plain_stored),
         );
         assert_eq!(plain_changed.url.as_deref(), Some("https://mcp.example.invalid/mcp?version=3"));
+    }
+
+    #[test]
+    fn scrub_url_handles_single_token_userinfo_broad_query_names_and_empty_values() {
+        assert_eq!(
+            scrub_url("https://single-token@mcp.example.invalid/mcp?auth=a1&passwd=p2&my_credential=c3&ok=1"),
+            "https://mcp.example.invalid/mcp?auth=&passwd=&my_credential=&ok=1"
+        );
+        // Already-emptied values remain empty (idempotent), and emails in query/fragment stay intact.
+        assert_eq!(
+            scrub_url("https://mcp.example.invalid/mcp?api_key=&email=alice@example.com#bob@example.com"),
+            "https://mcp.example.invalid/mcp?api_key=&email=alice@example.com#bob@example.com"
+        );
     }
 }
