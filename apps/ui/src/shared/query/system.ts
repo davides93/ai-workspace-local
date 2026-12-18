@@ -3,6 +3,7 @@ import { useApi } from "../api/context";
 import { isUnauthorized } from "../lib/errors";
 import { toast } from "../lib/toast";
 import { qk } from "./keys";
+import { useWorkspaceEventsConnected } from "./workspaceEvents";
 
 import { t } from "../i18n";
 /** Polling interval of the system snapshot (device, version, pairing code, peers). */
@@ -10,7 +11,8 @@ export const SYSTEM_POLL_MS = 15_000;
 
 export function useSystem() {
   const api = useApi();
-  return useQuery({ queryKey: qk.system(), queryFn: () => api.system(), refetchInterval: SYSTEM_POLL_MS });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({ queryKey: qk.system(), queryFn: () => api.system(), refetchInterval: live ? false : SYSTEM_POLL_MS });
 }
 
 /**

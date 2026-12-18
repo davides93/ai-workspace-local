@@ -17,7 +17,7 @@ import type { Session } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
-import { memoryFitNotice } from "./model/memoryFit";
+import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
 import { useModels, useRecommend } from "../models/api";
 import { profileRoleLabel } from "../../shared/lib/modelRole";
 import { autoProfileFromAdvice } from "../models/model/adviser";
@@ -27,7 +27,7 @@ import { RememberCard } from "../learning/components/RememberCard";
 import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useTeams } from "../teams/api";
 import { teamAsAgent, teamIdOf } from "../teams/model/teams";
-import { chatRoutingCeiling, effectiveRoutingMode, parseRoutingMode } from "../../shared/lib/routing";
+import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
 import { useConfig } from "../settings/api";
 import { cloudPrivacySummary, isExternalRuntime, isLocalOnly, isMaskingActiveForRuntime } from "../settings/model/privacy";
 import { useRuntimes } from "../runtimes/api";
@@ -178,7 +178,8 @@ export function ChatView() {
   );
   // "Ragionamento": offered only when the model of the session's profile can reason; the choice goes with every run.
   const models = useModels();
-  const reasons = canReason(models.data?.find((m) => m.id === profile?.model));
+  const profileModel = findLocalModel(models.data, profile?.model);
+  const reasons = canReason(profileModel);
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
   const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined });
   const feedback = useFeedback(openId, conv.items, conv.running);
@@ -430,8 +431,9 @@ export function ChatView() {
   const routing: "local" | "cloud" | undefined = profile ? (activeRuntime && isExternalRuntime(activeRuntime) ? "cloud" : "local") : undefined;
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
+  const cloudBlocked = isCloudModelsBlocked(config.data);
   const privacySummary = config.data?.effective ? cloudPrivacySummary(config.data.effective) : undefined;
-  const workspaceRoutingDefault = parseRoutingMode(config.data?.effective["routing.mode"]);
+  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
   const routingCeiling = chatRoutingCeiling(config.data);
   const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
   const inspector = !simple ? (
@@ -454,7 +456,7 @@ export function ChatView() {
           routing={routing} cloudMasked={cloudMasked}
           routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined }}
           running={conv.running} simple={simple}
-          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => setShowOptions(true) : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
+          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => { setShowOptions(true); void models.refetch(); } : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={browser ? { open: browserShown, onToggle: toggleBrowser, status: shortStatus(browser), attention: browser.handover !== null && !browserShown, overlay: mode !== "inline" } : undefined}
         />
@@ -534,7 +536,7 @@ export function ChatView() {
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId ?? "__new__"}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
-          routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? openMenu : undefined}
+          routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? () => openMenu("privacy") : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
           placeholder={!openId ? tr("chat.scrivi_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
         />
@@ -563,7 +565,7 @@ export function ChatView() {
       {simple && showOptions && (
         <ConversationOptions
           session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
-          memoryFit={memoryFitNotice(models.data?.find((m) => m.id === profile?.model))}
+          memoryFit={memoryFitNotice(profileModel)}
           thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
           chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
           chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
@@ -571,6 +573,7 @@ export function ChatView() {
             override: active?.routing_mode,
             workspaceDefault: workspaceRoutingDefault,
             ceiling: routingCeiling,
+            blockedByPrivacy: cloudBlocked,
             onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
           }}
           onDeleted={onDeleted} onClose={() => setShowOptions(false)}

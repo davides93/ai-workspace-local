@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ApiError, HttpTransport } from "./http";
+import { getLocale } from "../i18n";
 import type { TransportCapabilities } from "./transport";
 import { blobToBase64 } from "../lib/base64";
-import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript } from "./types";
+import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript, WorkspaceEvent } from "./types";
 
 interface IpcResponse {
   status: number;
@@ -24,10 +25,13 @@ export class TauriTransport extends HttpTransport {
   }
 
   protected override async req<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await invoke<IpcResponse>("aiw_request", { method, path: `/api${path}`, body: body ?? null });
+    const res = await invoke<IpcResponse>("aiw_request", { method, path: `/api${path}`, body: body ?? null, locale: getLocale() });
     if (res.status >= 400) {
-      const msg = (res.body as { error?: string } | null)?.error ?? `HTTP ${res.status}`;
-      throw new ApiError(res.status, msg);
+      const b = res.body as { error?: unknown; code?: unknown; params?: unknown } | null;
+      const msg = typeof b?.error === "string" ? b.error : `HTTP ${res.status}`;
+      const code = typeof b?.code === "string" ? b.code : undefined;
+      const params = b?.params && typeof b.params === "object" && !Array.isArray(b.params) ? (b.params as Record<string, unknown>) : undefined;
+      throw new ApiError(res.status, msg, code, params);
     }
     return res.body as T;
   }
@@ -89,6 +93,28 @@ export class TauriTransport extends HttpTransport {
     return () => {
       closed = true;
       unlisten?.();
+    };
+  }
+
+  override subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void {
+    let unlisten: (() => void) | null = null;
+    let closed = false;
+    listen<WorkspaceEvent>("aiw://workspace-event", (msg) => {
+      if (!closed && msg.payload && typeof msg.payload.topic === "string") onEvent(msg.payload);
+    }).then((fn) => {
+      if (closed) {
+        fn();
+      } else {
+        unlisten = fn;
+        onStatus?.(true);
+      }
+    }).catch(() => {
+      if (!closed) onStatus?.(false);
+    });
+    return () => {
+      closed = true;
+      unlisten?.();
+      onStatus?.(false);
     };
   }
 }

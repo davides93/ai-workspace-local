@@ -29,4 +29,15 @@ describe("errors", () => {
     await expect(ignoreNotFound(Promise.reject(new ApiError(409, "in uso")))).rejects.toMatchObject({ status: 409 });
     await expect(ignoreNotFound(Promise.reject(new Error("rete")))).rejects.toThrow("rete");
   });
+  it("translates known ApiError codes in the active locale and falls back to the server message for unknown codes", async () => {
+    const { forceLocale } = await import("../i18n");
+    const err = new ApiError(403, "server fallback", "cloud_egress_blocked", { runtime_id: "remote-openai" });
+    forceLocale("en");
+    expect(errorMessage(err)).toContain("Remote cloud models are blocked");
+    expect(errorMessage(err)).toContain("remote-openai");
+    forceLocale("it");
+    expect(errorMessage(err)).toContain("I modelli remoti/cloud sono bloccati");
+    expect(errorMessage(err)).toContain("remote-openai");
+    expect(errorMessage(new ApiError(400, "custom server detail", "unknown_code"))).toBe("custom server detail");
+  });
 });

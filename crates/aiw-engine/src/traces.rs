@@ -105,33 +105,26 @@ pub fn to_jsonl(records: &[TraceRecord]) -> Result<String> {
     Ok(out)
 }
 
-fn redactor_patterns() -> &'static [(Regex, &'static str)] {
-    static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
-        [
-            (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", REDACTED),
-            (r"\bsk-[A-Za-z0-9_\-]{16,}", REDACTED),
-            (r"\bgh[pousr]_[A-Za-z0-9]{20,}", REDACTED),
-            (r"\bgithub_pat_[A-Za-z0-9_]{20,}", REDACTED),
-            (r"\bAKIA[0-9A-Z]{16}\b", REDACTED),
-            (r"\bxox[bp]-[A-Za-z0-9\-]{10,}", REDACTED),
-            (r"(?i)(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=\-]{6,}", "${1}[SEGRETO]"),
-            (
-                r#"(?i)((?:api[_-]?key|token|secret|passw(?:or)?d|authorization|cookie|signature)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?)[^\s"',;&]+"#,
-                "${1}[SEGRETO]",
-            ),
-            (r"(?i)(\b[a-z][a-z0-9+.\-]*://)[^/\s:@]+(?::[^/\s@]*)?@", "${1}[SEGRETO]@"),
-            (r#"(?i)([?&](?:api[_-]?key|key|token|access_token|secret|password|sig|signature)=)[^\s&#"']+"#, "${1}[SEGRETO]"),
-        ]
-        .into_iter()
-        .map(|(re, to)| (Regex::new(re).expect("static pattern"), to))
-        .collect()
+fn redactor_patterns() -> &'static [(&'static Regex, &'static str)] {
+    static PATTERNS: LazyLock<Vec<(&'static Regex, &'static str)>> = LazyLock::new(|| {
+        let p = aiw_core::redaction::patterns();
+        let mut out: Vec<(&'static Regex, &'static str)> = Vec::with_capacity(p.credentials.len() + 5);
+        out.push((&p.pem_key, REDACTED));
+        for re in &p.credentials {
+            out.push((re, REDACTED));
+        }
+        out.push((&p.auth_header, "${1}[SEGRETO]"));
+        out.push((&p.key_value, "${1}[SEGRETO]"));
+        out.push((&p.url_userinfo, "${1}[SEGRETO]@"));
+        out.push((&p.url_query, "${1}[SEGRETO]"));
+        out
     });
     &PATTERNS
 }
 
 /// Masks the secrets that agents and tools tend to leave in a conversation.
 pub struct Redactor {
-    patterns: &'static [(Regex, &'static str)],
+    patterns: &'static [(&'static Regex, &'static str)],
     /// Exact values of secrets the app itself stores.
     known: Vec<String>,
 }
