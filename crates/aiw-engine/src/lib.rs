@@ -662,10 +662,11 @@ impl Engine {
         let s = &self.0.store;
         self.fail_interrupted_train_jobs()?;
         // Tasks served to other agents expire after a day.
-        let _ = s.a2a_cleanup(
-            &(aiw_core::datetime::Utc::now() - aiw_core::datetime::Duration::hours(24))
-                .to_rfc3339_opts(aiw_core::datetime::SecondsFormat::Millis, true),
-        );
+        let _ = s.a2a_cleanup(&aiw_core::datetime::format_rfc3339_utc(
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24),
+            aiw_core::datetime::SecondsFormat::Millis,
+            true,
+        ));
         // Nothing can be running yet: whatever says so was interrupted by a crash or a kill.
         if s.fail_interrupted_runs()? > 0 {
             for mut session in s.all_sessions()?.into_iter().filter(|x| x.last_status.as_deref() == Some("running")) {
@@ -771,7 +772,7 @@ impl Engine {
             loop {
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 tick += 1;
-                e.scheduled_workflows_pass(aiw_core::datetime::Local::now()).await;
+                e.scheduled_workflows_pass(jiff::Zoned::now()).await;
                 e.proactive_pass();
                 e.tasks_pass();
                 if tick % 3 == 0 {
@@ -2493,7 +2494,7 @@ impl Engine {
         let folders_line = if apart { String::new() } else { self.folders_env_line().unwrap_or_default() };
         let env = format!(
             "# Ambiente\n- Data e ora: {}\n- Dispositivo: {} ({} {}, classe {})\n- Cartella di lavoro: {}{isolated}{folders_line}\n- Inferenza locale: runtime `{}`, modello `{}`",
-            aiw_core::datetime::Local::now().format("%A %d %B %Y, %H:%M"),
+            jiff::Zoned::now().strftime("%A %d %B %Y, %H:%M"),
             device.name,
             device.os,
             device.arch,
@@ -3376,8 +3377,8 @@ impl Engine {
                 inputs.insert("payload".into(), Value::String(String::from_utf8_lossy(body).chars().take(100_000).collect()));
             }
         }
-        let now = aiw_core::datetime::Local::now();
-        if let Some(block) = self.automation_gate().evaluate(now, false) {
+        let now = jiff::Zoned::now();
+        if let Some(block) = self.automation_gate().evaluate(&now, false) {
             let _ = self.0.store.add_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
@@ -3411,13 +3412,13 @@ impl Engine {
     /// Evaluates due scheduled workflows against the shared [`automation_gate::AutomationGate`].
     /// Blocked triggers are recorded in audit and status; allowed triggers launch and charge active
     /// execution time to the shared daily budget.
-    pub async fn scheduled_workflows_pass(&self, now: aiw_core::datetime::DateTime<aiw_core::datetime::Local>) -> usize {
+    pub async fn scheduled_workflows_pass(&self, now: jiff::Zoned) -> usize {
         let wfs: Vec<WorkflowDef> = self.0.store.list_docs("workflow").unwrap_or_default();
-        let due = self.0.scheduler.lock().unwrap().due(&wfs, now);
+        let due = self.0.scheduler.lock().unwrap().due(&wfs, &now);
         let mut launched = 0usize;
         for id in due {
             let name = wfs.iter().find(|w| w.id == id).map(|w| w.name.as_str()).unwrap_or(id.as_str());
-            if let Some(block) = self.automation_gate().evaluate(now, false) {
+            if let Some(block) = self.automation_gate().evaluate(&now, false) {
                 tracing::info!(workflow = %id, reason = block.reason, "scheduled trigger skipped by safety gate");
                 self.record_workflow_skip(Some(format!("{name}: {}", block.text)));
                 let _ = self.0.store.add_audit(&AuditEntry {
@@ -3495,7 +3496,7 @@ impl Engine {
             engine.0.workflow_cancels.lock().unwrap().remove(&cleanup_id);
             if charge_budget {
                 let active = started.elapsed().saturating_sub(host.approval_waited());
-                engine.spend_add(aiw_core::datetime::Local::now(), active.as_secs_f64());
+                engine.spend_add(&jiff::Zoned::now(), active.as_secs_f64());
             }
         });
         rx.await.map_err(|_| Error::Runtime("il workflow non è partito".into()))
@@ -3551,7 +3552,7 @@ impl Engine {
         if st.run.status != "paused" {
             return Err(Error::Conflict(format!("l'esecuzione {run_id} non è in pausa (stato: {})", st.run.status)));
         }
-        if let Some(block) = self.automation_gate().evaluate(aiw_core::datetime::Local::now(), force) {
+        if let Some(block) = self.automation_gate().evaluate(&jiff::Zoned::now(), force) {
             return Err(Error::Conflict(block.text));
         }
         let wf: WorkflowDef = match self.0.store.get_doc("workflow", &st.run.workflow_id)? {
