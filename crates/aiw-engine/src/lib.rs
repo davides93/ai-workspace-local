@@ -614,6 +614,16 @@ impl Engine {
             .0
             .runtimes
             .set_secrets_provider(Arc::new(move || weak_engine.upgrade().map(|inner| Engine(inner).known_secrets()).unwrap_or_default()));
+        let weak_egress = Arc::downgrade(&engine.0);
+        engine.0.runtimes.set_egress_guard(Arc::new(move |runtime_id| {
+            if let Some(inner) = weak_egress.upgrade() {
+                let eng = Engine(inner);
+                if !eng.allow_cloud_models() {
+                    return Err(eng.cloud_egress_blocked_error(runtime_id));
+                }
+            }
+            Ok(())
+        }));
         let weak_browser_engine = Arc::downgrade(&engine.0);
         engine.0.browser.set_on_change(Arc::new(move || {
             if let Some(inner) = weak_browser_engine.upgrade() {
@@ -2505,7 +2515,9 @@ impl Engine {
             profile.runtime_id,
             profile.model
         );
-        let subagents = self
+        let session_id = (!thread_id.is_empty()).then_some(thread_id);
+        let routing_policy = self.session_routing_policy(session_id);
+        let mut subagents: Vec<(String, String)> = self
             .agents()
             .unwrap_or_default()
             .into_iter()
@@ -2513,8 +2525,10 @@ impl Engine {
             // tools, so the other agents are not offered it (their `agent` and `handoff` tools stay as they were).
             .filter(|a| a.id != agent.id && a.id != defaults::ASSISTANT_ID)
             .map(|a| (a.id, a.description))
-            .chain(self.remote_subagents())
             .collect();
+        if routing_policy.allows_remote() {
+            subagents.extend(self.remote_subagents());
+        }
         let agent_budget = agent.budget.clone().unwrap_or_default();
         let budget = Arc::new(if depth == 0 { self.run_budget(&agent_budget, None) } else { RunBudget::unlimited() });
         tool_ctx.mcp_run = Some(Arc::new(mcp_host::EngineRunMcp::new(
@@ -2534,8 +2548,8 @@ impl Engine {
             }
         }
         // Models by role: only for the run the person started, never for a sub-agent.
-        let roles = if depth == 0 { self.resolve_roles(&agent, &profile) } else { None };
-        let hybrid = if depth == 0 { self.hybrid_config(&profile) } else { None };
+        let roles = if depth == 0 { self.resolve_roles(&agent, &profile, routing_policy, session_id) } else { None };
+        let hybrid = if depth == 0 { self.hybrid_config(&profile, routing_policy) } else { None };
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
@@ -2922,7 +2936,9 @@ impl Engine {
         let rid = run_id.clone();
         let (from_name, from_mode) = (run_input.agent.name.clone(), run_input.policy.mode.clone());
         tokio::spawn(async move {
-            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None).with_route(rid.clone(), route_plan);
+            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None)
+                .with_route(rid.clone(), route_plan)
+                .with_primary_profile(&run_input.profile);
             let host = if read_only_run { host.denying_approvals() } else { host };
             let host = match &task_ctx {
                 Some(ctx) => host.with_task(ctx.clone()),
@@ -4003,62 +4019,102 @@ impl Engine {
         .map_err(|_| Error::Runtime("Il modello non ha risposto entro 90 secondi. Riprova.".into()))?
     }
 
+    /// Centralized backend-opening guard: enforces `privacy.allow_cloud_models` before opening any
+    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows.
+    pub(crate) async fn open_backend_with_privacy(
+        &self,
+        runtime_id: &str,
+        model: Option<&str>,
+        ctx: Option<u32>,
+        adapters: &[aiw_core::api::AdapterRef],
+        gpu_layers: Option<i32>,
+        hooks: aiw_runtimes::PrivacyHooks,
+    ) -> Result<Arc<dyn ChatBackend>> {
+        if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
+            return Err(self.cloud_egress_blocked_error(runtime_id));
+        }
+        self.0.runtimes.backend_for_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, hooks).await
+    }
+
+    /// Centralized backend-opening guard with default privacy hooks.
+    pub(crate) async fn open_backend(
+        &self,
+        runtime_id: &str,
+        model: Option<&str>,
+        ctx: Option<u32>,
+        adapters: &[aiw_core::api::AdapterRef],
+        gpu_layers: Option<i32>,
+    ) -> Result<Arc<dyn ChatBackend>> {
+        self.open_backend_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, aiw_runtimes::PrivacyHooks::default()).await
+    }
+
+    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
+    pub(crate) async fn open_backend_simple(&self, runtime_id: &str, model: Option<&str>) -> Result<Arc<dyn ChatBackend>> {
+        self.open_backend(runtime_id, model, None, &[], None).await
+    }
+
     /// Resolves a gateway model name to a backend and the model to send to it.
     pub async fn gateway_backend(&self, model: &str) -> Result<(Arc<dyn ChatBackend>, String)> {
         match self.profile(model) {
             Ok(p) => {
                 self.ensure_runtime_allowed(&p.runtime_id, false)?;
-                return Ok((
-                    self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
-                    p.model,
-                ));
+                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model));
             }
-            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
         }
         if let Some(local) = self.available_system_models().into_iter().find(|m| m.id == model) {
             let runtime = &local.runtimes[0];
             self.ensure_runtime_allowed(runtime, false)?;
-            return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
+            return Ok((self.open_backend_simple(runtime, Some(model)).await?, model.to_string()));
         }
         if self.0.models.read().unwrap().iter().any(|m| m.id == model) {
             // A bare local GGUF: llama-server when it is there, else the in-process engine.
             let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
             let runtime = avail.gguf_runtime().unwrap_or("llama-server");
             self.ensure_runtime_allowed(runtime, false)?;
-            return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
+            return Ok((self.open_backend_simple(runtime, Some(model)).await?, model.to_string()));
         }
         if let Some((rt, m)) = model.split_once('/') {
             if self.0.runtimes.manifest(rt).is_ok() {
                 self.ensure_runtime_allowed(rt, false)?;
-                return Ok((self.0.runtimes.backend(rt, Some(m)).await?, m.to_string()));
+                return Ok((self.open_backend_simple(rt, Some(m)).await?, m.to_string()));
             }
         }
         let p = self.fallback_profile()?;
         self.ensure_runtime_allowed(&p.runtime_id, false)?;
-        Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
+        Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the
     /// default agent (`agent.default`), else the first profile (`default` may have been deleted).
+    /// Skips remote profiles when `privacy.allow_cloud_models` is false or `routing.mode` is `local_only`.
     fn fallback_profile(&self) -> Result<InferenceProfile> {
+        let allow_remote = self.allow_cloud_models() && self.routing_mode().allows_remote();
+        let allowed = |p: &InferenceProfile| allow_remote || !self.is_remote_runtime(&p.runtime_id);
         match self.profile("default") {
             Ok(p) => return Ok(p),
-            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
         }
         let agent = self.0.config.get_str("agent.default").unwrap_or_else(|| "operator".into());
         if let Ok(a) = self.agent(&agent) {
             match self.profile(&a.inference_profile) {
                 Ok(p) => return Ok(p),
-                Err(e @ Error::Denied(_)) => return Err(e),
+                Err(e) if e.is_denied() => return Err(e),
                 Err(_) => {}
             }
         }
-        self.profiles()?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::NotFound("nessun profilo di inferenza: creane uno in Agenti → Profili".into()))
+        let profiles = self.profiles()?;
+        if let Some(p) = profiles.iter().find(|p| allowed(p)) {
+            return Ok(p.clone());
+        }
+        if !self.allow_cloud_models() {
+            if let Some(remote) = profiles.iter().find(|p| self.is_remote_runtime(&p.runtime_id)) {
+                return Err(self.cloud_egress_blocked_error(&remote.runtime_id));
+            }
+        }
+        Err(Error::NotFound("nessun profilo di inferenza: creane uno in Agenti → Profili".into()))
     }
 
     /// Runs one tool on behalf of an external caller (workflow, MCP client, API) with the
