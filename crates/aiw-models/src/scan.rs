@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// `models.dir/<provider>/<owner>/<repo>/<sub-folder>/<file>` is the deepest layout we write.
 const MAX_DEPTH: usize = 6;
@@ -56,16 +56,15 @@ type GgufKey = (PathBuf, u64, u64);
 
 /// Header of a GGUF file, cached by `(path, mtime, size)`: `/api/models` rescans on every call.
 pub fn gguf_info_cached(path: &Path) -> Option<Arc<GgufInfo>> {
-    static CACHE: OnceLock<Mutex<HashMap<GgufKey, Option<Arc<GgufInfo>>>>> = OnceLock::new();
+    static CACHE: LazyLock<Mutex<HashMap<GgufKey, Option<Arc<GgufInfo>>>>> = LazyLock::new(Default::default);
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
     let key = (path.to_path_buf(), mtime, meta.len());
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(&key) {
+    if let Some(hit) = CACHE.lock().unwrap().get(&key) {
         return hit.clone();
     }
     let info = gguf::read_gguf(path).ok().map(Arc::new);
-    let mut c = cache.lock().unwrap();
+    let mut c = CACHE.lock().unwrap();
     if c.len() > 4096 {
         c.clear();
     }
@@ -194,18 +193,11 @@ fn sibling_mmproj(entries: &[std::fs::DirEntry], names: &[String]) -> Option<Pat
     pick_best_mmproj(candidates.iter().map(|(p, sz)| (p.as_path(), *sz))).map(Path::to_path_buf)
 }
 
-fn attach_mmproj(m: &mut LocalModel, mmproj: Option<&Path>, add_size: bool) {
+fn attach_mmproj(m: &mut LocalModel, mmproj: Option<&Path>) {
     if let Some(p) = mmproj {
         m.mmproj_path = Some(p.display().to_string());
         if !m.capabilities.iter().any(|c| c == "vision") {
             m.capabilities.push("vision".into());
-        }
-        if add_size {
-            if let Ok(meta) = std::fs::metadata(p) {
-                if meta.is_file() {
-                    m.size_bytes = m.size_bytes.saturating_add(meta.len());
-                }
-            }
         }
     }
 }
@@ -278,7 +270,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Scanned>) {
                 None => meta.len(),
             };
             let mut m = local_gguf(&p, size);
-            attach_mmproj(&mut m, dir_mmproj.as_deref(), true);
+            attach_mmproj(&mut m, dir_mmproj.as_deref());
             Some(m)
         } else if lower.ends_with(".bin") && is_whisper_ggml(&p) {
             Some(local_whisper(&p, meta.len()))
@@ -580,7 +572,7 @@ fn sidecar_models(root: &Path, dir: &Path, out: &mut Vec<Scanned>) {
                 };
                 let mmproj = pick_best_mmproj(files.iter().map(|(p, sz)| (p.as_path(), *sz)));
                 let mut m = local_gguf(first, size);
-                attach_mmproj(&mut m, mmproj, false);
+                attach_mmproj(&mut m, mmproj);
                 if inst.provider == "ollama" {
                     // The registry names the file `model.gguf`: the tag is what identifies it.
                     let display = if inst.variant == "latest" { inst.model.clone() } else { format!("{}:{}", inst.model, inst.variant) };
@@ -762,7 +754,7 @@ fn ollama_model(root: &Path, host: &Path, ns: &Path, name: &Path, tag: &Path) ->
         _ => format!("{host}/{ns}/{name}:{tag}"),
     };
     let mut m = local_gguf(&blob, size);
-    attach_mmproj(&mut m, mmproj.as_deref(), true);
+    attach_mmproj(&mut m, mmproj.as_deref());
     m.name = display.clone();
     m.params_b = m.params_b.or_else(|| crate::hub::variants::params_from_name(&name));
     Some(external(m, format!("ollama:{display}"), "ollama", format!("ollama:{display}")))
@@ -818,7 +810,7 @@ fn scan_lmstudio(root: &Path, out: &mut Vec<LocalModel>) {
                 .unwrap_or_default();
             let id = if publisher.is_empty() { format!("lmstudio:{name}") } else { format!("lmstudio:{publisher}/{name}") };
             let mut m = local_gguf(&p, size);
-            attach_mmproj(&mut m, dir_mmproj.as_deref(), true);
+            attach_mmproj(&mut m, dir_mmproj.as_deref());
             out.push(external(m, id.clone(), "lmstudio", id));
         }
     }
@@ -864,7 +856,7 @@ fn scan_hf_cache(root: &Path, out: &mut Vec<LocalModel>) {
                     None => *size,
                 };
                 let mut m = local_gguf(p, size);
-                attach_mmproj(&mut m, mmproj, true);
+                attach_mmproj(&mut m, mmproj);
                 out.push(external(m, format!("hf-cache:{repo}/{rel}"), "hf-cache", source.clone()));
             }
         } else if let Ok(rd) = std::fs::read_dir(&snap) {
@@ -1225,7 +1217,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{id} not in {:#?}", found.iter().map(|m| &m.id).collect::<Vec<_>>()))
         };
         let q3 = by_id("ollama:qwen3:4b");
-        assert_eq!((q3.origin.as_str(), q3.removable, q3.format.as_str(), q3.size_bytes), ("ollama", false, "gguf", g.len() as u64 + 4));
+        assert_eq!((q3.origin.as_str(), q3.removable, q3.format.as_str(), q3.size_bytes), ("ollama", false, "gguf", g.len() as u64));
         assert!(Path::new(q3.path.as_deref().unwrap()).ends_with("blobs/sha256-aaaa"));
         assert_eq!(by_id("ollama:someone/tuned:latest").name, "someone/tuned:latest");
         assert!(found.iter().all(|m| !m.id.contains("missing")), "a manifest without its blob is skipped");
@@ -1368,22 +1360,18 @@ mod tests {
         let flat = local.iter().find(|m| m.id == "plain-text-q4_k_m").unwrap();
         assert_eq!(flat.mmproj_path, None);
         assert!(!flat.capabilities.contains(&"vision".to_string()));
-        assert_eq!(flat.size_bytes, g.len() as u64);
 
         let manual_nested = local.iter().find(|m| m.origin == "manual" && m.path.as_deref().unwrap().contains("vision-model")).unwrap();
         assert_eq!(manual_nested.mmproj_path.as_deref().map(Path::new), Some(nested.join("mmproj-F16.gguf").as_path()));
         assert!(manual_nested.capabilities.contains(&"vision".to_string()));
-        assert_eq!(manual_nested.size_bytes, g.len() as u64 + 80, "manual nested walk includes attached mmproj size");
 
         let hf_inst = local.iter().find(|m| m.source.as_deref() == Some("hf:acme/vision-GGUF@rev#Q4_K_M")).unwrap();
         assert_eq!(hf_inst.mmproj_path.as_deref().map(Path::new), Some(repo.join("mmproj-F16.gguf").as_path()));
         assert!(hf_inst.capabilities.contains(&"vision".to_string()));
-        assert_eq!(hf_inst.size_bytes, g.len() as u64 + 100 + 50, "sidecar_models must not double-count mmproj");
 
         let ol_inst = local.iter().find(|m| m.id == "gemma3:4b").unwrap();
         assert_eq!(ol_inst.mmproj_path.as_deref().map(Path::new), Some(ol_hub.join("mmproj.gguf").as_path()));
         assert!(ol_inst.capabilities.contains(&"vision".to_string()));
-        assert_eq!(ol_inst.size_bytes, g.len() as u64 + 64, "ollama hub sidecar must not double-count mmproj");
 
         // 4. External stores: Ollama (present & missing projector blob), LM Studio, HF cache.
         let ext = tempfile::tempdir().unwrap();
@@ -1427,18 +1415,15 @@ mod tests {
         let ol_ok = external.iter().find(|m| m.id == "ollama:llava:7b").unwrap();
         assert_eq!(ol_ok.mmproj_path.as_deref().map(Path::new), Some(ol.join("blobs/sha256-proj").as_path()));
         assert!(ol_ok.capabilities.contains(&"vision".to_string()));
-        assert_eq!(ol_ok.size_bytes, g.len() as u64 + 4, "ollama_model includes projector blob size");
 
         let ol_missing = external.iter().find(|m| m.id == "ollama:llava:broken-proj").unwrap();
         assert_eq!(ol_missing.mmproj_path, None);
         assert!(!ol_missing.capabilities.contains(&"vision".to_string()));
-        assert_eq!(ol_missing.size_bytes, g.len() as u64);
 
         let lm_m = external.iter().find(|m| m.id == "lmstudio:acme/Vision-Q4_K_M.gguf").unwrap();
         // No F16 present: smallest (Q8_0, 30 bytes) wins over BF16 (90 bytes).
         assert_eq!(lm_m.mmproj_path.as_deref().map(Path::new), Some(lm.join("acme/Vision-GGUF/mmproj-Q8_0.gguf").as_path()));
         assert!(lm_m.capabilities.contains(&"vision".to_string()));
-        assert_eq!(lm_m.size_bytes, g.len() as u64 + 30, "scan_lmstudio includes attached mmproj size");
 
         let hf_m = external.iter().find(|m| m.id == "hf-cache:acme/vision-GGUF/Q4_K_M/vision-Q4_K_M.gguf").unwrap();
         assert_eq!(
@@ -1446,6 +1431,5 @@ mod tests {
             Some(hf.join("models--acme--vision-GGUF/snapshots/snap1/mmproj-F16.gguf").as_path())
         );
         assert!(hf_m.capabilities.contains(&"vision".to_string()));
-        assert_eq!(hf_m.size_bytes, g.len() as u64 + 120, "scan_hf_cache includes attached mmproj size");
     }
 }

@@ -11,6 +11,7 @@ import { findInstalled, findSystem, galleryModels } from "../model/gallery";
 import { FitPill } from "./common";
 import { InlineError } from "./HubError";
 import { SystemPreview } from "./InstalledCard";
+import { useProviderAuthDialog } from "./ProviderAuthDialog";
 import { UseInProfileDialog } from "./UseInProfileDialog";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -31,6 +32,7 @@ export function GalleryTab({ jobs }: { jobs: DownloadProgress[] }) {
 function Gallery({ list, jobs, installed }: { list: CatalogModel[]; jobs: DownloadProgress[]; installed: LocalModel[] }) {
   const shown = useMemo(() => galleryModels(list), [list]);
   const [use, setUse] = useState<LocalModel | null>(null);
+  const auth = useProviderAuthDialog();
   return (
     <div className="stack stack-lg">
       <h2 className="sr-only">{t("models.galleria_dei_modelli")}</h2>
@@ -40,15 +42,16 @@ function Gallery({ list, jobs, installed }: { list: CatalogModel[]; jobs: Downlo
         <EmptyState icon="cube" title={t("models.nessun_modello_in_galleria")} description={t("models.apri_il_catalogo_per_vedere")} action={<Button onClick={() => navigate("/models/catalog")}>{t("models.apri_il_catalogo")}</Button>} />
       ) : (
         <div className="mh-grid mh-gallery">
-          {shown.map((c) => <GalleryCard key={c.id} model={c} job={findCatalogJob(jobs, c)} local={findInstalled(c, installed) ?? findSystem(c, installed)} onUse={setUse} />)}
+          {shown.map((c) => <GalleryCard key={c.id} model={c} job={findCatalogJob(jobs, c)} local={findInstalled(c, installed) ?? findSystem(c, installed)} onUse={setUse} onSetToken={() => auth.open("hf")} />)}
         </div>
       )}
       {use && <UseInProfileDialog model={use} onClose={() => setUse(null)} />}
+      {auth.dialog}
     </div>
   );
 }
 
-function GalleryCard({ model: c, job, local, onUse }: { model: CatalogModel; job?: DownloadProgress; local?: LocalModel; onUse: (m: LocalModel) => void }) {
+function GalleryCard({ model: c, job, local, onUse, onSetToken }: { model: CatalogModel; job?: DownloadProgress; local?: LocalModel; onUse: (m: LocalModel) => void; onSetToken: () => void }) {
   const pull = usePullModel({ handled: true });
   const cancel = useCancelDownload();
   const [preview, setPreview] = useState(false);
@@ -98,7 +101,7 @@ function GalleryCard({ model: c, job, local, onUse }: { model: CatalogModel; job
         )}
       </footer>
       {preview && local && <SystemPreview model={local} onClose={() => setPreview(false)} />}
-      {pull.isError && <InlineError error={pull.error} onSetToken={() => undefined} />}
+      {pull.isError && <InlineError error={pull.error} onSetToken={onSetToken} />}
     </article>
   );
 }
