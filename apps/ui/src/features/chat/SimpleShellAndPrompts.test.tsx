@@ -35,15 +35,33 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     // No raw runtime identifier in Simple mode notice.
     expect(within(more).getByTestId("more-routing-remote-notice").textContent).not.toContain("remote-openai");
 
+    // Cloud masking and image policy controls are editable directly inside MoreSheet and update the composer footer.
+    const maskingGroup = within(privacyCard).getByRole("group", { name: "Mascheramento cloud" });
+    const imagesGroup = within(privacyCard).getByRole("group", { name: "Immagini verso il cloud" });
+    expect(within(maskingGroup).getByRole("button", { name: "Maschera" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(imagesGroup).getByRole("button", { name: "Chiedi" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(maskingGroup).getByRole("button", { name: "Rigoroso" }));
+    await waitFor(() => expect(setConfig).toHaveBeenCalledWith("global", "privacy.cloud_masking_mode", "strict"));
+    await user.click(within(imagesGroup).getByRole("button", { name: "Rimuovi" }));
+    await waitFor(() => expect(setConfig).toHaveBeenCalledWith("global", "privacy.cloud_image_policy", "strip"));
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());
+    const updatedPrivacyBtn = await screen.findByRole("button", { name: "Privacy: Rigoroso · Immagini: Rimuovi" });
+    await user.click(updatedPrivacyBtn);
+    const reopenedMore = await screen.findByRole("dialog", { name: "Altro" });
+    const reopenedPrivacyCard = within(reopenedMore).getByTestId("privacy-panel");
+
     // Toggling Strict offline mode on writes all 5 keys, disables cloud routing options, and updates the composer footer.
-    await user.click(within(privacyCard).getByRole("switch", { name: "Modalità offline rigorosa" }));
+    await user.click(within(reopenedPrivacyCard).getByRole("switch", { name: "Modalità offline rigorosa" }));
     await waitFor(() => expect(setConfig).toHaveBeenCalledWith("global", "routing.mode", "local_only"));
     expect(setConfig).toHaveBeenCalledWith("global", "privacy.allow_cloud_models", false);
     expect(setConfig).toHaveBeenCalledWith("global", "search.provider", "off");
     expect(setConfig).toHaveBeenCalledWith("global", "update.auto_check", false);
     expect(setConfig).toHaveBeenCalledWith("global", "update.auto_download", false);
 
-    const routingGroup = within(privacyCard).getByRole("group", { name: "Routing modelli cloud" });
+    const routingGroup = within(reopenedPrivacyCard).getByRole("group", { name: "Routing modelli cloud" });
     await waitFor(() => {
       expect(within(routingGroup).getByRole("button", { name: "Chiedi prima" })).toBeDisabled();
       expect(within(routingGroup).getByRole("button", { name: "Automatico" })).toBeDisabled();

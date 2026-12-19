@@ -179,6 +179,12 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 .more-item[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent); }
 .more-sheet .device-chip { margin: 0; }
 .more-sheet .rail-search { margin: 0; }
+.set-mode-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 16rem; min-width: 0; }
+.set-privacy { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); }
+.set-privacy-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.set-privacy-controls { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.set-privacy-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
+.set-privacy-list { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
 .more-sheet .more-privacy-card { gap: var(--space-3); }
 .more-sheet .more-privacy-list { list-style: none; padding-left: 0; color: var(--fg-muted); }
 .more-sheet .more-privacy-divider { margin: 0; border: 0; border-top: 1px solid var(--line); }
