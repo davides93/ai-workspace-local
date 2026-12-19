@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../../shared/api/context";
 import { downloadFile } from "../../../shared/lib/download";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { toast } from "../../../shared/lib/toast";
-import { Button, DecisionDialog, EmptyState, ErrorState, Field, Icon, Input, Pill, SkeletonLines } from "../../../shared/ui";
+import { Button, DecisionDialog, EmptyState, ErrorState, Field, Icon, Input, LiveStatus, Pill, SkeletonLines } from "../../../shared/ui";
 import type { Memory } from "../../../shared/api/types";
 import { useApproveMemory, useDeleteAllMemories, useForgetMemory, useMemories, useRejectMemory, useRestoreMemory, useUpdateMemory } from "../api";
 import { exportFileName, exportJson, splitMemories } from "../model/memories";
@@ -21,6 +22,7 @@ export function MemoryPanel() {
   const api = useApi();
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
+  const [filtered, setFiltered] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setQ(search.trim()), 250);
     return () => clearTimeout(t);
@@ -40,6 +42,13 @@ export function MemoryPanel() {
 
   const { proposed, groups, known } = splitMemories(memories.data);
   const searching = q !== "";
+  const totalMatches = known + proposed.length;
+  const filterStatus = filtered
+    ? (totalMatches === 0 ? tr("teach.nessun_ricordo_corrisponde") : tr("ui.risultati_trovati", { n: totalMatches }))
+    : null;
+  const live = useLiveAnnouncement(filterStatus, {
+    enabled: !memories.isPending && !memories.isFetching && memories.data !== undefined && q === search.trim(),
+  });
 
   const onForget = (m: Memory) => {
     forget.mutate(m.id);
@@ -79,8 +88,18 @@ export function MemoryPanel() {
       <p className="faint text-sm">{tr("teach.resta_tutto_su_questo_dispositivo")}</p>
 
       <Field label={tr("teach.cerca_tra_i_ricordi")} htmlFor="th-search" className="th-search">
-        <Input id="th-search" type="search" placeholder={tr("teach.per_esempio_caffe")} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Input
+          id="th-search"
+          type="search"
+          placeholder={tr("teach.per_esempio_caffe")}
+          value={search}
+          onChange={(e) => {
+            setFiltered(true);
+            setSearch(e.target.value);
+          }}
+        />
       </Field>
+      <LiveStatus message={live.message} />
 
       {memories.isPending && <SkeletonLines lines={4} />}
       {memories.isError && !memories.data && <ErrorState title={tr("teach.non_riesco_a_leggere_i")} error={memories.error} onRetry={() => void memories.refetch()} />}
@@ -111,7 +130,7 @@ export function MemoryPanel() {
 
       {memories.data && known === 0 && proposed.length === 0 && (
         searching
-          ? <EmptyState icon="search" title={tr("teach.nessun_ricordo_corrisponde")} description={tr("teach.prova_con_un_altra_parola")} action={<Button onClick={() => setSearch("")}>{tr("teach.cancella_la_ricerca")}</Button>} />
+          ? <EmptyState icon="search" title={tr("teach.nessun_ricordo_corrisponde")} description={tr("teach.prova_con_un_altra_parola")} action={<Button onClick={() => { setFiltered(true); setSearch(""); }}>{tr("teach.cancella_la_ricerca")}</Button>} />
           : <EmptyState icon="bulb" title={tr("teach.non_so_ancora_nulla")} description={tr("teach.racconta_qualcosa_nella_chat_quello")} />
       )}
 
