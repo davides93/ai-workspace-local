@@ -33,7 +33,16 @@ import { useSystem } from "../../shared/query/system";
 import { ContainerSetup } from "../../features/containers/ContainerSetup";
 import type { MenuSection } from "./openMenu";
 
-import { t, tNode } from "../../shared/i18n";
+import { areNamespacesLoaded, ensureNamespaces, t, tNode, useLocale, type I18nNamespace } from "../../shared/i18n";
+
+export const MORE_SHEET_NAMESPACES: readonly I18nNamespace[] = [
+  "browser",
+  "collab",
+  "containers",
+  "documents",
+  "inbox",
+  "settings",
+];
 /**
  * "Altro" sheet of the phone tab bar: every section, the current device, theme and the kill switch.
  * In the simple interface it is the menu of the chat (title «Menu», no grid of sections: there is one place to be):
@@ -50,6 +59,8 @@ export function MoreSheet({
   onClose: () => void;
   onOpenPalette: () => void;
 }) {
+  const locale = useLocale();
+  const [namespacesReady, setNamespacesReady] = useState(() => areNamespacesLoaded(locale, MORE_SHEET_NAMESPACES));
   const [theme, setTheme] = useTheme();
   const [mode, setMode] = useUiMode();
   const sections = hasNavigation(ROUTES, mode);
@@ -66,7 +77,23 @@ export function MoreSheet({
   const eff = cfg.data?.effective;
   const strictOffline = isLocalOnly(eff);
   const cloudBlocked = isCloudModelsBlocked(cfg.data);
-  const lines = eff ? privacyLines(eff, runtimes.data) : [];
+  const lines = eff && namespacesReady ? privacyLines(eff, runtimes.data) : [];
+
+  useEffect(() => {
+    if (areNamespacesLoaded(locale, MORE_SHEET_NAMESPACES)) {
+      setNamespacesReady(true);
+      return;
+    }
+    let alive = true;
+    setNamespacesReady(false);
+    void ensureNamespaces(locale, MORE_SHEET_NAMESPACES).then(
+      () => { if (alive) setNamespacesReady(true); },
+      () => { if (alive) setNamespacesReady(true); },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
   const routingMode = effectiveRoutingMode(cfg.data);
   const effectiveCeiling = effectiveRoutingCeiling(cfg.data);
   const workspaceRestricted = !cloudBlocked && effectiveCeiling !== null && effectiveCeiling !== "hybrid_auto";
@@ -147,7 +174,7 @@ export function MoreSheet({
             </div>
           </div>
         ))}
-        {simple && <ProactiveControls />}
+        {simple && namespacesReady && <ProactiveControls />}
         <div ref={privacySectionRef} className="stack stack-sm" data-testid="more-privacy-section">
           <span className="eyebrow" id="more-privacy-heading">{t("shell.privacy_and_cloud")}</span>
           <section className="panel set-privacy more-privacy-card" aria-labelledby="more-privacy-heading" data-testid="privacy-panel">
@@ -252,9 +279,9 @@ export function MoreSheet({
         )}
       </div>
     </Sheet>
-    {watch && <PhoneBrowserView onClose={() => setWatch(false)} />}
-    {collab && <CollaboratorsSheet onClose={() => setCollab(false)} />}
-    {containers && <ContainerSetup onClose={() => setContainers(false)} />}
+    {watch && namespacesReady && <PhoneBrowserView onClose={() => setWatch(false)} />}
+    {collab && namespacesReady && <CollaboratorsSheet onClose={() => setCollab(false)} />}
+    {containers && namespacesReady && <ContainerSetup onClose={() => setContainers(false)} />}
     </>
   );
 }
