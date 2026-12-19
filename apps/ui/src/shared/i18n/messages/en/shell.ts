@@ -91,4 +91,6 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.routing_workspace_restricted": "The effective mode restricts routing to “{mode}”: looser options are disabled.",
   "shell.routing_privacy_locked": "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
   "shell.routing_remote_unconfigured": "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
+  "shell.cmd_new_temporary_session": "New temporary chat",
+  "shell.cmd_new_temporary_session_kw": "temporary ephemeral incognito private scratchpad",
 } as const;

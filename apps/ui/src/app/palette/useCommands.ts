@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useRefreshRuntimes } from "../../features/runtimes/api";
 import { useAgents } from "../../features/agents/api";
 import { useCreateSession } from "../../features/chat/api";
+import { openTemporaryChat } from "../../features/chat/openTemporaryChat";
 import { seedComposer } from "../../features/chat/model/composerSeed";
 import { useConfig } from "../../features/settings/api";
 import { simpleAgentId } from "../../shared/lib/agents";
@@ -24,6 +25,8 @@ export interface CommandDeps {
   configuredAgent: unknown;
   /** Creates a session with the agent and opens it. */
   newSession: (agentId: string) => void;
+  /** Opens a new in-memory temporary chat. */
+  newTemporarySession?: () => void;
   refreshRuntimes: () => void;
   kill: () => void;
   setMode: (mode: UiMode) => void;
@@ -52,6 +55,18 @@ export function buildCommands(d: CommandDeps): Command[] {
         const agentId = mode === "simple" ? simpleAgentId(list, d.configuredAgent) : (list.find((a) => a.id === "operator") ?? list[0])?.id;
         if (!agentId) return d.go(mode === "simple" ? "/chat" : "/agents");
         d.newSession(agentId);
+      },
+    },
+    {
+      id: "new-temporary-session",
+      label: t("shell.cmd_new_temporary_session"),
+      hint: "Ctrl+Shift+'",
+      group: "actions",
+      icon: "clock",
+      keywords: splitKeywords(t("shell.cmd_new_temporary_session_kw")),
+      run: () => {
+        if (d.newTemporarySession) d.newTemporarySession();
+        else d.go("/chat?temporary-chat=true");
       },
     },
     {
@@ -86,6 +101,10 @@ export function useCommands(): Command[] {
     () => buildCommands({
       mode, agents: agents.data, configuredAgent, setMode, go: (to) => navigate(to),
       newSession: (agent_id) => createSession.mutate({ agent_id }, { onSuccess: (s) => navigate(`/chat/${encodeURIComponent(s.id)}`) }),
+      newTemporarySession: () => {
+        openTemporaryChat();
+        if (!/^#\/chat(\/|\?|$)/.test(location.hash)) navigate("/chat?temporary-chat=true");
+      },
       refreshRuntimes: () => refresh.mutate(),
       kill: () => kill.mutate(),
       askInChat: (text) => {

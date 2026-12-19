@@ -148,10 +148,12 @@ export function SessionItem({ session, agentName, active, nested = false, renami
               />
             )}
             <IconButton aria-label={t("chat.rinomina_la_sessione")} aria-describedby={titleId} icon="edit" size={14} onClick={onRename} />
-            <IconButton
-              aria-label={t("chat.rifletti_su_questa_conversazione")} aria-describedby={titleId} icon="sparkle" size={14} disabled={reflecting || session.last_status === "running"}
-              title={reflecting ? t("chat.l_agente_sta_scrivendo_una") : t("chat.rifletti_su_questa_conversazione_l")} onClick={onReflect}
-            />
+            {!session.ephemeral && (
+              <IconButton
+                aria-label={t("chat.rifletti_su_questa_conversazione")} aria-describedby={titleId} icon="sparkle" size={14} disabled={reflecting || session.last_status === "running"}
+                title={reflecting ? t("chat.l_agente_sta_scrivendo_una") : t("chat.rifletti_su_questa_conversazione_l")} onClick={onReflect}
+              />
+            )}
             <IconButton aria-label={t("chat.elimina_la_sessione")} aria-describedby={titleId} icon="trash" size={14} onClick={onDelete} />
           </div>
         </>

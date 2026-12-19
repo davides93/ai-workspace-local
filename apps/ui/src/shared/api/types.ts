@@ -854,6 +854,8 @@ export interface Session {
   mode?: PolicyMode;
   /** Hybrid routing override for this conversation only. A chat can only tighten the effective mode. */
   routing_mode?: RoutingMode;
+  /** True when the session lives only in memory (temporary chat) and has not been saved to history. */
+  ephemeral?: boolean;
 }
 
 export interface RouteMessageRequest {

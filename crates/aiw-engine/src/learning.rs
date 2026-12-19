@@ -165,6 +165,11 @@ impl Engine {
     /// `pending`. The answer must be a JSON object that validates; it gets one correction, then
     /// the error is returned and nothing is stored.
     pub async fn reflect(&self, session_id: &str, run_id: Option<&str>) -> Result<Lesson> {
+        if self.is_temporary_session(session_id) {
+            return Err(Error::Invalid(
+                "la riflessione non è disponibile per le chat temporanee: salva prima la conversazione nella cronologia".into(),
+            ));
+        }
         let session = self.0.store.session(session_id)?;
         let trace = self.reflection_trace(session_id, run_id)?;
         let profile = match self.0.config.get_str("learning.profile") {
@@ -211,6 +216,9 @@ impl Engine {
     /// Starts a reflection in the background when `learning.reflect` asks for one on `trigger`,
     /// at most one lesson waiting per session. Failures only go to the log.
     pub(crate) fn maybe_reflect(&self, session_id: &str, run_id: Option<String>, trigger: ReflectTrigger) {
+        if self.is_temporary_session(session_id) {
+            return;
+        }
         let wanted = match self.0.config.get_str("learning.reflect").as_deref() {
             Some("off") => false,
             Some("on_failure") => true,

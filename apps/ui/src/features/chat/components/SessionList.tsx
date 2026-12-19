@@ -30,7 +30,7 @@ export interface NewSessionInput {
 export function SessionList({
   sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating,
   query, onQueryChange, showArchived, onToggleArchived,
-  onCreate, onSelect, onPin, onArchive, onBranch, onDeleted, onClose,
+  onCreate, onCreateTemporary, temporaryActive = false, onSelect, onPin, onArchive, onBranch, onDeleted, onClose,
 }: {
   sessions: UseQueryResult<Session[]>;
   agents: AgentProfile[];
@@ -46,6 +46,8 @@ export function SessionList({
   showArchived: boolean;
   onToggleArchived: () => void;
   onCreate: (input: NewSessionInput) => void;
+  onCreateTemporary?: () => void;
+  temporaryActive?: boolean;
   onSelect: (id: string) => void;
   onPin: (session: Session) => void;
   onArchive: (session: Session) => void;
@@ -136,6 +138,19 @@ export function SessionList({
             onClick={() => onCreate(simple ? { agent_id: defaultAgent, isolation: "none" } : { agent_id: agent, isolation: isolated ? "worktree" : "none" })}
           >
             {tr("chat.nuova")}</Button>
+          {onCreateTemporary && (
+            <Button
+              variant="ghost"
+              icon="clock"
+              className={temporaryActive ? "ws-temp-trigger is-on" : "ws-temp-trigger"}
+              aria-pressed={temporaryActive}
+              title={tr("chat.nuova_chat_temporanea_hint")}
+              disabled={!(simple ? defaultAgent : agent) || creating}
+              onClick={onCreateTemporary}
+            >
+              {tr("chat.temporanea")}
+            </Button>
+          )}
         </div>
         {!simple && (
           <label className="ws-check" title={tr("chat.l_agente_lavora_su_un")}>

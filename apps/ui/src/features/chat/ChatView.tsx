@@ -14,8 +14,9 @@ import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
 import type { KbCollection, Session } from "../../shared/api/types";
-import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
+import { Button, Dialog, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
+import { useUnsavedGuard } from "../../shared/lib/useUnsavedGuard";
 import { useAgents, useProfiles } from "../agents/api";
 import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
 import { useModels, useRecommend } from "../models/api";
@@ -37,8 +38,11 @@ import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
 import {
   useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
-  usePinSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
+  usePinSession, useSaveSession, useSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
 } from "./api";
+import {
+  consumePendingTemporaryChat, hasTemporaryChatParam, markEphemeralSession, onOpenTemporaryChat, unmarkEphemeralSession,
+} from "./openTemporaryChat";
 import { toUploads } from "./model/pending";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
@@ -94,6 +98,9 @@ export function ChatView() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [lazySending, setLazySending] = useState(false);
+  const [temporaryDraft, setTemporaryDraft] = useState(
+    () => hasTemporaryChatParam(location.search, location.hash) || consumePendingTemporaryChat(),
+  );
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
@@ -113,6 +120,7 @@ export function ChatView() {
   const runtimes = useRuntimes();
   const config = useConfig();
   const createSession = useCreateSession();
+  const saveSession = useSaveSession();
   const setSessionProfile = useSetSessionProfile();
   const setSessionMode = useSetSessionMode();
   const setSessionRoutingMode = useSetSessionRoutingMode();
@@ -132,11 +140,21 @@ export function ChatView() {
   const urlId = useParams().sessionId ?? null;
   const qc = useQueryClient();
   const list = sessions.data;
+  const inSessionList = !!(urlId && (list?.some((s) => s.id === urlId) || qc.getQueryData<Session[]>(qk.sessions.list())?.some((s) => s.id === urlId)));
+  // Temporary sessions are intentionally excluded from GET /api/sessions, so fetch them directly by ID.
+  const sessionDetail = useSession(urlId && !inSessionList ? urlId : null);
   const lastActiveRef = useRef<Session | null>(null);
-  const active = resolveOpenSession(urlId, list, qc.getQueryData<Session[]>(qk.sessions.list()), lastActiveRef.current);
-  if (active) lastActiveRef.current = active;
-  else if (!urlId) lastActiveRef.current = null;
+  const resolvedActive = resolveOpenSession(urlId, list, qc.getQueryData<Session[]>(qk.sessions.list()), lastActiveRef.current)
+    ?? (sessionDetail.data && sessionDetail.data.id === urlId ? sessionDetail.data : null);
+  const active = temporaryDraft && !urlId ? null : resolvedActive;
+  if (active) {
+    lastActiveRef.current = active;
+    if (active.ephemeral) markEphemeralSession(active.id);
+  } else if (!urlId) {
+    lastActiveRef.current = null;
+  }
   const openId = active?.id ?? null;
+  const isTemporary = temporaryDraft || !!active?.ephemeral;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
@@ -154,16 +172,19 @@ export function ChatView() {
   const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
 
   // No session in the URL (or a stale one): open the last used one, else the most recent.
+  // Never auto-redirect away from a temporary chat draft or an open ephemeral session.
   useEffect(() => {
+    if (temporaryDraft || active?.ephemeral) return;
+    if (urlId && sessionDetail.isPending) return;
     if (!list || list.length === 0) return;
     if (debouncedQuery || searchQuery.trim()) return;
     if (urlId && list.some((s) => s.id === urlId)) return;
     const target = list.find((s) => s.id === lastChatSession()) ?? list[0];
     navigate(chatPath(target.id), { replace: true });
-  }, [list, urlId, debouncedQuery, searchQuery]);
+  }, [list, urlId, debouncedQuery, searchQuery, temporaryDraft, active?.ephemeral, sessionDetail.isPending]);
   useEffect(() => {
-    if (openId) rememberChatSession(openId);
-  }, [openId]);
+    if (openId && !active?.ephemeral) rememberChatSession(openId);
+  }, [openId, active?.ephemeral]);
 
   // The open session was deleted from another client (404): forget it, go back to the list and say so.
   const gone = useCallback(
@@ -188,12 +209,12 @@ export function ChatView() {
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
   const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined });
   const feedback = useFeedback(openId, conv.items, conv.running);
-  // After a thumbs down the agent may have proposed a lesson: point to it.
+  // After a thumbs down the agent may have proposed a lesson: point to it (never in temporary mode).
   const pendingLessons = useLessons("pending").data;
   // A memory lesson is a small card in the conversation; a skill lesson still points to the Panoramica.
-  const memoryToConfirm = memoryPendingFor(pendingLessons, openId);
-  const lessonToReview = memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
-  const [input, setInput] = useDraft(openId ?? "__new__");
+  const memoryToConfirm = isTemporary ? undefined : memoryPendingFor(pendingLessons, openId);
+  const lessonToReview = isTemporary || memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
+  const [input, setInput] = useDraft(openId ?? (temporaryDraft ? "__temp__" : "__new__"));
   // «Prompt MCP»: developer mode, and only when a connected server has prompts.
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
@@ -299,14 +320,77 @@ export function ChatView() {
     [openId, setInput],
   );
 
+  const evictTemporarySession = useCallback((id: string) => {
+    if (conv.running) conv.stop();
+    forgetSessionImages(id);
+    forgetSessionRuns(id);
+    setDraft(id, "");
+    forgetThinkingChoice(id);
+    unmarkEphemeralSession(id);
+    qc.removeQueries({ queryKey: qk.sessions.detail(id) });
+    void api.deleteSession(id).catch(() => {});
+  }, [api, conv, qc]);
+
+  const hasActiveTempMessages = !!active?.ephemeral && (conv.items.length > 0 || conv.running);
+  const navGuard = useUnsavedGuard(hasActiveTempMessages, {
+    onDiscard: () => {
+      if (openId && active?.ephemeral) evictTemporarySession(openId);
+    },
+    keep: (from, to) => from === to,
+  });
+
+  const enterTemporaryDraft = useCallback(() => {
+    setSearchQuery("");
+    setDebouncedQuery("");
+    setShowSessions(false);
+    setTemporaryDraft(true);
+    setFocusTick((n) => n + 1);
+    if (urlId) navigate("/chat?temporary-chat=true");
+  }, [urlId]);
+
+  useEffect(() => onOpenTemporaryChat(enterTemporaryDraft), [enterTemporaryDraft]);
+
+  const saveTemporary = useCallback(() => {
+    if (!openId || !active?.ephemeral || saveSession.isPending) return;
+    saveSession.mutate(openId, {
+      onSuccess: (saved) => {
+        unmarkEphemeralSession(saved.id);
+        lastActiveRef.current = saved;
+        rememberChatSession(saved.id);
+        toast(tr("chat.salvata_nella_cronologia"));
+      },
+      onError: (e) => toast(errorMessage(e), "crit"),
+    });
+  }, [openId, active?.ephemeral, saveSession]);
+
+  const closeTemporary = useCallback(() => {
+    if (openId && active?.ephemeral) {
+      evictTemporarySession(openId);
+      setTemporaryDraft(false);
+      toast(tr("chat.chat_temporanea_chiusa"));
+      navGuard.go("/chat", { replace: true });
+      return;
+    }
+    setTemporaryDraft(false);
+    setInput("");
+    navGuard.go("/chat", { replace: true });
+  }, [openId, active?.ephemeral, evictTemporarySession, navGuard, setInput]);
+
   const send = () => {
     const rawText = input.trim();
     const files = attachments.files;
     if (!rawText && files.length === 0) return;
+    // `/temporary` slash command opens an in-memory temporary chat from any conversation.
+    if (rawText.toLowerCase() === "/temporary" && files.length === 0) {
+      setInput("");
+      enterTemporaryDraft();
+      return;
+    }
     const pickedIds = selectedCollectionIds;
     const text = withKnowledgeContext(rawText, selectedCollections.map((c) => c.name));
     if (!openId) {
       if (!defaultAgent || lazySending) return;
+      const createAsTemp = temporaryDraft;
       setLazySending(true);
       setInput("");
       attachments.clear();
@@ -315,11 +399,26 @@ export function ChatView() {
       void (async () => {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
-          const s = await api.createSession({ agent_id: defaultAgent, isolation: "none" });
+          const s = await api.createSession({
+            agent_id: defaultAgent,
+            isolation: "none",
+            ...(createAsTemp ? { temporary: true } : {}),
+          });
+          if (s.ephemeral) {
+            markEphemeralSession(s.id);
+            qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
+          } else {
+            qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
+            void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+          }
           await api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined);
-          qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
-          void qc.invalidateQueries({ queryKey: qk.sessions.all() });
-          navigate(chatPath(s.id));
+          if (createAsTemp) {
+            void qc.invalidateQueries({ queryKey: qk.sessions.detail(s.id) });
+            setTemporaryDraft(false);
+            navGuard.go(chatPath(s.id), { replace: true });
+          } else {
+            navigate(chatPath(s.id));
+          }
         } catch (e) {
           setInput(rawText);
           attachments.restore(files);
@@ -395,6 +494,7 @@ export function ChatView() {
   const create = (input: NewSessionInput) =>
     createSession.mutate(input, {
       onSuccess: (s) => {
+        setTemporaryDraft(false);
         setSearchQuery("");
         setDebouncedQuery("");
         navigate(chatPath(s.id));
@@ -417,7 +517,7 @@ export function ChatView() {
       creating={createSession.isPending}
       query={searchQuery} onQueryChange={setSearchQuery}
       showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)}
-      onCreate={create} onDeleted={onDeleted} onClose={onClose}
+      onCreate={create} onCreateTemporary={enterTemporaryDraft} temporaryActive={isTemporary} onDeleted={onDeleted} onClose={onClose}
       onPin={(s) => pinSession.mutate({ id: s.id, pinned: !s.pinned_at })}
       onArchive={(s) => {
         const nextArchived = !s.archived_at;
@@ -435,18 +535,23 @@ export function ChatView() {
       }}
       onBranch={(s) => branchFrom(s.id)}
       onSelect={(id) => {
+        setTemporaryDraft(false);
         navigate(chatPath(id));
         setShowSessions(false);
       }}
     />
   );
 
-  const noSessions = !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
+  const noSessions = !temporaryDraft && !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
-  const logState = listFailed
-    ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
-    : sessions.isPending || (!!list?.length && !openId) ? { status: "loading" as const } : conv.history;
+  const logState = temporaryDraft && !openId
+    ? { status: "ready" as const }
+    : listFailed
+      ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
+      : sessions.isPending || (urlId && !openId && sessionDetail.isPending) || (!!list?.length && !openId)
+        ? { status: "loading" as const }
+        : conv.history;
   const voice = useVoice({
     sessionId: openId, ready: !!openId && logState.status === "ready", running: conv.running, items: conv.items, pending: conv.pending,
     send: (text, onRejected) => {
@@ -500,10 +605,22 @@ export function ChatView() {
           routing={routing} cloudMasked={cloudMasked}
           routingMode={{ effective: effectiveChatRouting, overridden: active?.routing_mode !== undefined, locked: cloudBlocked }}
           running={conv.running} simple={simple}
+          temporary={isTemporary ? {
+            canSave: !!openId && !!active?.ephemeral,
+            saving: saveSession.isPending,
+            onSave: saveTemporary,
+            onClose: closeTemporary,
+          } : undefined}
           onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? () => { setShowOptions(true); void models.refetch(); } : undefined} sessionsButton={compactSessions ? { onClick: () => setShowSessions(true), expanded: showSessions } : undefined}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={browser ? { open: browserShown, onToggle: toggleBrowser, status: shortStatus(browser), attention: browser.handover !== null && !browserShown, overlay: mode !== "inline" } : undefined}
         />
+        {isTemporary && (
+          <div className="ws-temp-banner" role="status">
+            <Icon name="clock" size={15} />
+            <span>{tr("chat.chat_temporanea_avviso")}</span>
+          </div>
+        )}
         {noSessions ? (
           <div className="ws-nosession">
             {(() => {
@@ -518,10 +635,16 @@ export function ChatView() {
         ) : (
           <ConversationLog
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
-            onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
-            onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
+            onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId ?? (temporaryDraft ? "__temp__" : null)} feedback={feedback}
+            onBranch={openId && !isTemporary ? (messageId) => branchFrom(openId, messageId) : undefined}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
-            empty={simple ? <SimpleEmpty noSession={false} onPick={pick} hasDocuments={hasDocuments} onOpenDocuments={() => setShowDocuments(true)} onPickDocuments={pickDocuments} /> : <ChatEmpty onPick={pick} />}
+            empty={isTemporary ? (
+              <div className="ws-hero ws-temp-empty">
+                <div className="ws-temp-empty-icon"><Icon name="clock" size={24} /></div>
+                <h2>{tr("chat.chat_temporanea_vuota_titolo")}</h2>
+                <p className="muted">{tr("chat.chat_temporanea_vuota_desc")}</p>
+              </div>
+            ) : simple ? <SimpleEmpty noSession={false} onPick={pick} hasDocuments={hasDocuments} onOpenDocuments={() => setShowDocuments(true)} onPickDocuments={pickDocuments} /> : <ChatEmpty onPick={pick} />}
           />
         )}
         {lessonToReview && (
@@ -584,14 +707,14 @@ export function ChatView() {
             pickerOpen: knowledgePickerOpen,
             onPickerOpenChange: setKnowledgePickerOpen,
           } : undefined}
-          value={input} onChange={setInput} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop}
+          value={input} onChange={setInput} onSend={send} onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined} onStop={conv.stop}
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
-          disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
+          disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending)}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
-          focusKey={`${openId ?? "__new__"}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          focusKey={`${openId ?? (temporaryDraft ? "__temp__" : "__new__")}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
           routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? () => openMenu("privacy") : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
-          placeholder={!openId ? tr("chat.scrivi_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
+          placeholder={!openId ? (temporaryDraft ? tr("chat.chat_temporanea_placeholder") : tr("chat.scrivi_per_iniziare")) : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
         />
         {promptPicker && mcpPrompts.data && (
           <McpPromptPicker
@@ -646,6 +769,43 @@ export function ChatView() {
             <DocumentsDrawer onClose={() => setShowDocuments(false)} />
           </Suspense>
         </Drawer>
+      )}
+      {navGuard.pending !== null && (
+        <Dialog
+          title={tr("chat.chat_temporanea_lascia_titolo")}
+          size="sm"
+          onClose={navGuard.stay}
+          footer={(
+            <>
+              <Button variant="ghost" onClick={navGuard.stay} data-autofocus>{tr("chat.chat_temporanea_resta")}</Button>
+              <Button variant="danger" onClick={navGuard.leave}>{tr("chat.chat_temporanea_scarta_esci")}</Button>
+              {openId && active?.ephemeral && (
+                <Button
+                  variant="primary"
+                  icon="download"
+                  disabled={saveSession.isPending || conv.running}
+                  onClick={() => {
+                    const target = navGuard.pending;
+                    if (!target) return;
+                    saveSession.mutate(openId, {
+                      onSuccess: (saved) => {
+                        unmarkEphemeralSession(saved.id);
+                        lastActiveRef.current = saved;
+                        toast(tr("chat.salvata_nella_cronologia"));
+                        navGuard.go(target);
+                      },
+                      onError: (e) => toast(errorMessage(e), "crit"),
+                    });
+                  }}
+                >
+                  {saveSession.isPending ? tr("chat.salvataggio_in_corso") : tr("chat.chat_temporanea_salva_esci")}
+                </Button>
+              )}
+            </>
+          )}
+        >
+          <p className="muted">{tr("chat.chat_temporanea_lascia_testo")}</p>
+        </Dialog>
       )}
     </div>
     </BrowserUiContext.Provider>

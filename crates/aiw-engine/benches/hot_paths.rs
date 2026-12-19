@@ -219,6 +219,7 @@ fn session(i: usize) -> Session {
         profile: None,
         mode: None,
         routing_mode: None,
+        ephemeral: false,
     }
 }
 

@@ -259,14 +259,39 @@ impl Engine {
         self.0.dirs.attachments().join(session_id)
     }
 
-    /// Writes the files of a message (and the text of its PDFs) to the session folder. On failure
-    /// nothing is left behind.
+    /// Writes the files of a message (and the text of its PDFs) to the session folder, or stores
+    /// them strictly in memory when `session_id` is a temporary session. On failure nothing is left behind.
     pub(crate) async fn save_attachments(&self, session_id: &str, files: Vec<Prepared>) -> Result<Vec<Attachment>> {
         if files.is_empty() {
             return Ok(vec![]);
         }
         if !safe_component(session_id) {
             return Err(Error::Invalid("sessione non valida".into()));
+        }
+        if self.is_temporary_session(session_id) {
+            let mut entries = Vec::with_capacity(files.len());
+            let mut out = Vec::with_capacity(files.len());
+            for f in files {
+                let id = new_id("att");
+                let mut kind = f.kind;
+                let mut extracted_text = None;
+                if kind == AttachmentKind::Document {
+                    match extract_pdf_text(f.bytes.clone()).await {
+                        Some(text) => extracted_text = Some(text),
+                        None => kind = AttachmentKind::File,
+                    }
+                }
+                let meta = Attachment { id: id.clone(), name: f.name, mime: f.mime, size: f.bytes.len() as u64, kind };
+                entries.push((id, crate::temporary::InMemoryAttachment { meta: meta.clone(), bytes: f.bytes, extracted_text }));
+                out.push(meta);
+            }
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            for (id, att) in entries {
+                entry.attachments.insert(id, att);
+            }
+            entry.touch();
+            return Ok(out);
         }
         let dir = self.attachments_dir(session_id);
         let io = |e: std::io::Error| Error::Other(format!("Non riesco a salvare l'allegato: {e}"));
@@ -302,6 +327,42 @@ impl Engine {
         Ok(out)
     }
 
+    /// Writes all in-memory attachments of a temporary session to disk when promoting it to SQLite.
+    /// Returns the list of written paths so the caller can roll them back if the DB transaction fails.
+    pub(crate) fn persist_temporary_attachments(
+        &self,
+        session_id: &str,
+        atts: &std::collections::HashMap<String, crate::temporary::InMemoryAttachment>,
+    ) -> Result<Vec<PathBuf>> {
+        if atts.is_empty() {
+            return Ok(vec![]);
+        }
+        if !safe_component(session_id) {
+            return Err(Error::Invalid("sessione non valida".into()));
+        }
+        let dir = self.attachments_dir(session_id);
+        let io = |e: std::io::Error| Error::Other(format!("Non riesco a salvare l'allegato: {e}"));
+        std::fs::create_dir_all(&dir).map_err(io)?;
+        let mut written = Vec::new();
+        for (id, att) in atts {
+            let path = dir.join(format!("{id}-{}", att.meta.name));
+            if let Err(e) = std::fs::write(&path, &att.bytes) {
+                cleanup(&written);
+                return Err(io(e));
+            }
+            written.push(path);
+            if let Some(text) = &att.extracted_text {
+                let side = dir.join(format!("{id}{EXTRACTED_SUFFIX}"));
+                if let Err(e) = std::fs::write(&side, text) {
+                    cleanup(&written);
+                    return Err(io(e));
+                }
+                written.push(side);
+            }
+        }
+        Ok(written)
+    }
+
     /// Removes the folder of a session's attachments (the session is being deleted).
     pub(crate) fn remove_attachments(&self, session_id: &str) {
         if !safe_component(session_id) {
@@ -332,6 +393,16 @@ impl Engine {
     /// An attachment of a session, for the UI (thumbnails, downloads).
     pub fn attachment_data(&self, session_id: &str, att_id: &str) -> Result<AttachmentData> {
         let missing = || Error::NotFound("allegato non trovato".into());
+        if let Some(att) = self.0.temporary.lock().unwrap().get(session_id).and_then(|e| e.attachments.get(att_id).cloned()) {
+            return Ok(AttachmentData {
+                name: att.meta.name,
+                mime: att.meta.mime,
+                data: base64::engine::general_purpose::STANDARD.encode(att.bytes),
+            });
+        }
+        if self.is_temporary_session(session_id) {
+            return Err(missing());
+        }
         self.0.store.session(session_id)?;
         let meta = self
             .0
@@ -354,6 +425,32 @@ impl Engine {
 
     /// Reads the files of the attachments of one message. Images are read only when `want_images`.
     pub(crate) fn load_attachment_files(&self, session_id: &str, atts: &[Attachment], want_images: bool) -> Vec<AttFile> {
+        if self.is_temporary_session(session_id) {
+            let temp = self.0.temporary.lock().unwrap();
+            let map = temp.get(session_id).map(|e| &e.attachments);
+            return atts
+                .iter()
+                .map(|a| {
+                    let mut f = AttFile { att: a.clone(), path: None, readable_path: None, text: None, image: None };
+                    let Some(mem) = map.and_then(|m| m.get(&a.id)) else { return f };
+                    match a.kind {
+                        AttachmentKind::Image if want_images => {
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(&mem.bytes);
+                            f.image = Some(format!("data:{};base64,{b64}", a.mime));
+                        }
+                        AttachmentKind::Text => {
+                            let end = mem.bytes.len().min(READ_CAP_BYTES as usize);
+                            f.text = Some(String::from_utf8_lossy(&mem.bytes[..end]).into_owned());
+                        }
+                        AttachmentKind::Document => {
+                            f.text = mem.extracted_text.as_ref().map(|t| t.chars().take(TEXT_BUDGET + 1).collect());
+                        }
+                        _ => {}
+                    }
+                    f
+                })
+                .collect();
+        }
         atts.iter()
             .map(|a| {
                 let path = self.attachment_path(session_id, &a.id);

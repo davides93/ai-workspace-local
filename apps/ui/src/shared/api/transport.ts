@@ -133,7 +133,9 @@ export interface Transport {
 
   sessions(query?: SessionsQuery): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
-  createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }): Promise<Session>;
+  createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }): Promise<Session>;
+  /** Promotes an in-memory temporary session into persistent SQLite history. */
+  saveSession(id: string): Promise<Session>;
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
