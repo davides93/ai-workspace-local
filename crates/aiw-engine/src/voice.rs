@@ -133,8 +133,16 @@ impl Engine {
     /// paired device could bounce audio back and forth between two devices without whisper.
     fn stt_choice(&self, allow_peer: bool) -> std::result::Result<Choice, String> {
         let cfg = self.config().effective;
-        let peer =
-            allow_peer && self.0.runtimes.settings("aiw-peer").ok().and_then(|s| text(&s, "base_url").map(|_| true)).unwrap_or(false);
+        let wanted = text(&cfg, "voice.stt_runtime").unwrap_or("auto");
+        let peer_configured = self.0.runtimes.settings("aiw-peer").ok().and_then(|s| text(&s, "base_url").map(|_| true)).unwrap_or(false);
+        let peer = if wanted == "aiw-peer" {
+            // Explicit aiw-peer: allow choose() to select it when configured (and either caller
+            // permits peers or policy denies it) so transcribe_with() and voice_status() surface
+            // Error::Denied instead of a misleading "no paired device" error.
+            peer_configured && (allow_peer || self.ensure_runtime_allowed("aiw-peer", false).is_err())
+        } else {
+            allow_peer && peer_configured && self.ensure_runtime_allowed("aiw-peer", false).is_ok()
+        };
         choose(
             &self.0.runtimes.list(),
             &self.stt_models(),
@@ -152,7 +160,8 @@ impl Engine {
 
     pub fn voice_status(&self) -> VoiceStatus {
         let cfg = self.config().effective;
-        let choice = self.stt_choice(true);
+        let choice =
+            self.stt_choice(true).and_then(|c| self.ensure_runtime_allowed(&c.runtime, false).map(|()| c).map_err(|e| e.to_string()));
         VoiceStatus {
             available: choice.is_ok(),
             runtime: choice.as_ref().ok().map(|c| c.runtime.clone()),
@@ -185,6 +194,7 @@ impl Engine {
             return Err(Error::Invalid(format!("audio troppo lungo: massimo {} MB", MAX_AUDIO_BYTES >> 20)));
         }
         let choice = self.stt_choice(allow_peer).map_err(|why| Error::Unsupported(format!("trascrizione non disponibile: {why}")))?;
+        self.ensure_runtime_allowed(&choice.runtime, false)?;
         let cfg = self.config().effective;
         let language = language.map(str::trim).filter(|l| !l.is_empty()).or_else(|| text(&cfg, "voice.language")).map(String::from);
         let started = Instant::now();
@@ -275,5 +285,99 @@ mod tests {
             Some("ggml-small-q8_0")
         );
         assert!(choose(&all("available", "stopped"), &models, 8000, &cfg(json!({"voice.stt_runtime": "localai"})), true, false).is_err());
+    }
+
+    async fn test_engine() -> (Engine, tempfile::TempDir, tempfile::TempDir) {
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let e = Engine::new(crate::EngineOptions {
+            data_dir: Some(data.path().into()),
+            workspace_root: Some(ws.path().into()),
+            mode: "daemon".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let mut peer = Map::new();
+        peer.insert("base_url".into(), json!("http://127.0.0.1:9/v1"));
+        e.update_runtime_settings("aiw-peer", peer).unwrap();
+        let mut openai = Map::new();
+        openai.insert("base_url".into(), json!("http://127.0.0.1:9/v1"));
+        e.update_runtime_settings("remote-openai", openai).unwrap();
+        (e, data, ws)
+    }
+
+    #[tokio::test]
+    async fn voice_stt_enforces_routing_and_cloud_egress_policy() {
+        let (e, _data, _ws) = test_engine().await;
+        let wav = vec![0u8; 64];
+
+        // 1. Default routing.mode = "local_only": auto must not advertise or pick aiw-peer.
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert_eq!(st.runtime, None);
+        assert!(matches!(e.transcribe(&wav, "audio/wav", None).await, Err(Error::Unsupported(_))));
+        assert!(matches!(e.transcribe_for_peer(&wav, "audio/wav", None).await, Err(Error::Unsupported(_))));
+
+        // Explicit remote-openai under local_only is denied on both transcribe and transcribe_for_peer.
+        e.set_config("global", "voice.stt_runtime", json!("remote-openai")).unwrap();
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert_eq!(st.runtime, None);
+        assert!(e.transcribe(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+        assert!(e.transcribe_for_peer(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+
+        // Explicit aiw-peer under local_only is also denied on both entrypoints.
+        e.set_config("global", "voice.stt_runtime", json!("aiw-peer")).unwrap();
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert_eq!(st.runtime, None);
+        assert!(e.transcribe(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+        assert!(e.transcribe_for_peer(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+
+        // 2. routing.mode = "hybrid_auto" with privacy.allow_cloud_models = false still blocks remote STT.
+        e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+        e.set_config("global", "voice.stt_runtime", json!("auto")).unwrap();
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert_eq!(st.runtime, None);
+        assert!(matches!(e.transcribe(&wav, "audio/wav", None).await, Err(Error::Unsupported(_))));
+
+        e.set_config("global", "voice.stt_runtime", json!("remote-openai")).unwrap();
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert!(e.transcribe(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+        assert!(e.transcribe_for_peer(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+
+        // 3. routing.mode = "hybrid_ask" with allow_cloud_models = true fails closed without interactive confirm.
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+        e.set_config("global", "voice.stt_runtime", json!("auto")).unwrap();
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert_eq!(st.runtime, None);
+        assert!(matches!(e.transcribe(&wav, "audio/wav", None).await, Err(Error::Unsupported(_))));
+
+        e.set_config("global", "voice.stt_runtime", json!("remote-openai")).unwrap();
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert!(e.transcribe(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+        assert!(e.transcribe_for_peer(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+
+        // 4. routing.mode = "hybrid_auto" with allow_cloud_models = true allows aiw-peer fallback and remote-openai.
+        e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+        e.set_config("global", "voice.stt_runtime", json!("auto")).unwrap();
+        let st = e.voice_status();
+        assert!(st.available, "{st:?}");
+        assert_eq!(st.runtime.as_deref(), Some("aiw-peer"));
+        // transcribe_for_peer still refuses to bounce to aiw-peer.
+        assert!(matches!(e.transcribe_for_peer(&wav, "audio/wav", None).await, Err(Error::Unsupported(_))));
+
+        e.set_config("global", "voice.stt_runtime", json!("remote-openai")).unwrap();
+        let st = e.voice_status();
+        assert!(st.available, "{st:?}");
+        assert_eq!(st.runtime.as_deref(), Some("remote-openai"));
     }
 }
