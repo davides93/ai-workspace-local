@@ -86,4 +86,5 @@ export const uiEn: Record<keyof typeof uiIt, string> = {
   "ui.preview_mermaid_loading": "Loading diagram…",
   "ui.preview_mermaid_error": "Unable to render Mermaid diagram: {error}",
   "ui.preview_mermaid_label": "Mermaid diagram",
+  "ui.risultati_trovati": "{n, plural, one {# result found} other {# results found}}",
 };

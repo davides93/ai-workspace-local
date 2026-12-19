@@ -14,7 +14,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
   PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
-  WorkspaceEvent,
+  WorkspaceEvent, HarnessSummary,
 } from "./types";
 
 export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
@@ -417,6 +417,10 @@ export interface Transport {
   transcribe(wav: Blob, language?: string): Promise<Transcript>;
   /** Text to speech with the neural engine (rejects with 422 when the system voices are the ones to use). */
   speak(req: SpeakRequest, signal?: AbortSignal): Promise<Speech>;
+
+  harnesses(): Promise<HarnessSummary[]>;
+  importHarness(agentId: string): Promise<HarnessSummary>;
+  activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary>;
 
   config(): Promise<ConfigView>;
   setConfig(layer: "global" | "device" | "workspace", key: string, value: unknown): Promise<ConfigView>;

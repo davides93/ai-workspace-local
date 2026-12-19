@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { HarnessVersions } from "./HarnessVersions";
 import { t } from "../../../shared/i18n";
 import { Button, Pill } from "../../../shared/ui";
 import { useProactiveTick } from "../../inbox/api";
@@ -14,6 +16,7 @@ interface Props {
 /** All actions go through the engine. A tick produces proposals and never approves them. */
 export function HarnessControls({ view, layer, pending, commit }: Props) {
   const tick = useProactiveTick();
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const values = view.effective;
   const mode = values["routing.mode"] ?? "local_only";
   const level = values["proactive.level"] ?? "off";
@@ -42,6 +45,10 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
         {result.reason ?? result.model_skipped ?? t("settings.h_count", { count: result.proposals.length })}
         {result.delegated_to && <Pill>{result.delegated_to}</Pill>}
       </p>}
+      <details onToggle={(event) => setVersionsOpen(event.currentTarget.open)}>
+        <summary>{t("settings.h_versions")}</summary>
+        {versionsOpen && <HarnessVersions />}
+      </details>
     </div>
   );
 }
