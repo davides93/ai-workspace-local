@@ -1,4 +1,5 @@
-import { Link } from "../../../app/router";
+import { Link, navigate } from "../../../app/router";
+import { useUiMode } from "../../../app/useUiMode";
 import { Button, Chip, Icon, Meter, Pill } from "../../../shared/ui";
 import { formatContext, formatNumber, formatParams, formatPercent, formatSpeed } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
@@ -12,6 +13,7 @@ import { InlineError } from "./HubError";
 import { t as tr, t } from "../../../shared/i18n";
 /** Curated entry: what it is, how it fits this device, who can run it, and the one-click download (or why there is none). */
 export function CatalogCard({ model: c, job, onSetToken }: { model: CatalogModel; job?: DownloadProgress; onSetToken: () => void }) {
+  const [mode, setMode] = useUiMode();
   const pull = usePullModel({ handled: true });
   const cancel = useCancelDownload();
   const state = catalogState(c, job);
@@ -49,7 +51,13 @@ export function CatalogCard({ model: c, job, onSetToken }: { model: CatalogModel
       {state === "system" ? <p className="mh-note">{systemNote(runtime)}</p> : <RuntimeChips runtimes={c.runtime_compat} explain />}
 
       <footer className="mh-card-foot">
-        {state === "system" && runtime && <Link to={`/runtimes/${runtime}`} className="btn sm">{tr("models.vedi_il_runtime")}{" "}<Icon name="forward" size={13} /></Link>}
+        {state === "system" && runtime && (mode === "developer" ? (
+          <Link to={`/runtimes/${runtime}`} className="btn sm">{tr("models.vedi_il_runtime")}{" "}<Icon name="forward" size={13} /></Link>
+        ) : (
+          <Button size="sm" onClick={() => { setMode("developer"); navigate(`/runtimes/${runtime}`); }}>
+            {tr("models.gestisci_in_sviluppatore")}
+          </Button>
+        ))}
         {state === "installed" && <Pill tone="ok"><Icon name="check" size={13} /> {tr("models.installato")}</Pill>}
         {state === "downloading" && job && (
           <div className="grow stack stack-sm">

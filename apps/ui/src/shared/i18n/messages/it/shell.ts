@@ -89,4 +89,8 @@ export const shellIt = {
   "shell.routing_workspace_restricted": "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
   "shell.routing_privacy_locked": "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
   "shell.routing_remote_unconfigured": "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
+  "shell.developer_route_title": "«{section}» è nella vista Sviluppatore",
+  "shell.developer_route_desc": "Questa sezione è disponibile nella vista Sviluppatore. Puoi passare alla vista Sviluppatore per aprirla ora, oppure tornare alla Panoramica.",
+  "shell.switch_to_developer_view": "Passa alla vista Sviluppatore",
+  "shell.return_to_home": "Torna alla Panoramica",
 } as const;

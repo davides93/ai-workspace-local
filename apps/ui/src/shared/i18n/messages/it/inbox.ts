@@ -172,4 +172,5 @@ export const inboxIt = {
   "inbox.proactive_optin_body": "In modalità «Propone» l'assistente controlla gli aggiornamenti e prepara proposte pronte. Non esegue nulla senza la tua conferma.",
   "inbox.proactive_optin_enable": "Attiva «Propone»",
   "inbox.proactive_optin_dismiss": "Non ora",
+  "inbox.rivedi_in_chat": "Rivedi nella chat",
 } as const;

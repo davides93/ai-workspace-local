@@ -235,4 +235,8 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.privacy_images_strip": "Strip",
   "settings.privacy_images_allow": "Allow",
   "settings.privacy_images_block": "Block",
+  "settings.subtitle_simple": "Theme, language, assistant, voice and backup.",
+  "settings.cerca_placeholder_simple": "Name or description",
+  "settings.salvato_semplice": "“{title}” saved",
+  "settings.ripristinato_semplice": "“{title}” reset",
 };

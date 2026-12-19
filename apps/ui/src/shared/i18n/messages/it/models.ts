@@ -311,4 +311,8 @@ export const modelsIt = {
   "models.updated_when": "aggiornato {when}",
   "models.esempio_indirizzo_modello": "https://esempio.org/modelli/qwen3-4b-Q4_K_M.gguf",
   "models.esempio_nome_file": "modello.gguf",
+  "models.gestisci_in_sviluppatore": "Gestisci nella vista Sviluppatore",
+  "models.apri_i_runtime_in_sviluppatore": "Apri i runtime nella vista Sviluppatore",
+  "models.installazione_avviata_toast": "Installazione di {name} avviata",
+  "models.installazione_in_corso": "Installazione di {name} avviata in background.",
 } as const;
