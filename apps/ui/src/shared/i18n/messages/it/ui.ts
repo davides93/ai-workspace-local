@@ -68,4 +68,5 @@ export const uiIt = {
   "ui.status_approval_required": "Da approvare",
   "ui.status_queued": "In coda",
   "ui.status_paused": "In pausa",
+  "ui.risultati_trovati": "{n, plural, one {# risultato trovato} other {# risultati trovati}}",
 } as const;

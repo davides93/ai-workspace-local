@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
 import { useUpdateStatus } from "../../settings/updateApi";
 import { useSystem } from "../../../shared/query/system";
-import { Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
+import { Button, EmptyState, Icon, IconButton, LiveStatus, QueryState, Select } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
 import { useReflect } from "../../learning/api";
 import { useOpenProposalCount } from "../../inbox/api";
@@ -81,6 +82,15 @@ export function SessionList({
   // Server-side FTS already filters `list` when `query` is set; keep all server hits intact.
   const shown = useMemo(() => list ?? [], [list]);
   const groups = useMemo(() => groupSessions(shown), [shown]);
+  const initialQueryRef = useRef(query);
+  const [filtered, setFiltered] = useState(false);
+  const hasFiltered = filtered || query !== initialQueryRef.current;
+  const filterStatus = hasFiltered
+    ? (shown.length === 0 ? tr("chat.nessun_risultato") : t("ui.risultati_trovati", { n: shown.length }))
+    : null;
+  const live = useLiveAnnouncement(filterStatus, {
+    enabled: !sessions.isPending && !sessions.isFetching && sessions.data !== undefined,
+  });
 
   return (
     <div className="ws-sessions-in">
@@ -152,10 +162,14 @@ export function SessionList({
           aria-label={tr("chat.cerca_nelle_sessioni")}
           placeholder={tr("chat.cerca_chat_e_messaggi")}
           value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
+          onChange={(e) => {
+            setFiltered(true);
+            onQueryChange(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Escape" && query) {
               e.stopPropagation();
+              setFiltered(true);
               onQueryChange("");
             }
           }}
@@ -172,6 +186,7 @@ export function SessionList({
           </button>
         )}
       </div>
+      <LiveStatus message={live.message} />
 
       <div className="ws-sessions-scroll">
         <QueryState

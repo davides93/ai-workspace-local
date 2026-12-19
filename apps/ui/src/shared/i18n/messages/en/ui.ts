@@ -70,4 +70,5 @@ export const uiEn: Record<keyof typeof uiIt, string> = {
   "ui.status_approval_required": "Needs approval",
   "ui.status_queued": "Queued",
   "ui.status_paused": "Paused",
+  "ui.risultati_trovati": "{n, plural, one {# result found} other {# results found}}",
 };
