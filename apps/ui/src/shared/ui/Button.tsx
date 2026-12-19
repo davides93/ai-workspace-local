@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
@@ -29,11 +29,12 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   icon: string;
   size?: number;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
 }
 
-export function IconButton({ icon, size = 18, className, type = "button", title, ...rest }: IconButtonProps) {
+export function IconButton({ icon, size = 18, className, type = "button", title, ref, ...rest }: IconButtonProps) {
   return (
-    <button type={type} className={cx("icon-btn", className)} title={title ?? rest["aria-label"]} {...rest}>
+    <button ref={ref} type={type} className={cx("icon-btn", className)} title={title ?? rest["aria-label"]} {...rest}>
       <Icon name={icon} size={size} />
     </button>
   );
