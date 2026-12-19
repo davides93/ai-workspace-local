@@ -5,7 +5,7 @@
 //! detects the same credential and URL secret formats while keeping its own replacement format.
 
 use regex::Regex;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 /// Lazily compiled canonical credential and URL scrubbing regex catalog.
 ///
@@ -33,8 +33,8 @@ pub struct CredentialPatterns {
 
 /// Returns the process-wide compiled [`CredentialPatterns`] catalog.
 pub fn patterns() -> &'static CredentialPatterns {
-    static PATTERNS: OnceLock<CredentialPatterns> = OnceLock::new();
-    PATTERNS.get_or_init(|| CredentialPatterns {
+    static PATTERNS: LazyLock<CredentialPatterns> = LazyLock::new(|| {
+        CredentialPatterns {
         pem_key: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)")
             .expect("static pem regex"),
         credentials: [
@@ -59,7 +59,9 @@ pub fn patterns() -> &'static CredentialPatterns {
             r#"(?i)([?&](?:[a-z0-9_.\-]*(?:key|token|secret|passw(?:or)?d|auth|sig|signature|credential)[a-z0-9_.\-]*)=)([^\s&#"']+)"#,
         )
         .expect("static url query regex"),
-    })
+    }
+    });
+    &PATTERNS
 }
 
 #[cfg(test)]
