@@ -554,6 +554,7 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .a2ui-field label { font-size: var(--fs-xs); font-weight: 600; color: var(--fg-muted); }
 .a2ui-field input[type=range] { min-height: var(--target-min); accent-color: var(--accent); }
 @media (pointer: coarse) { .a2ui-field input[type=range] { min-height: var(--target-coarse); } }
+.a2ui-check-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .a2ui-check { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
 .a2ui-check input { accent-color: var(--accent); }
 .a2ui-choice { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -571,16 +572,14 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .a2ui-img-largeFeature, .a2ui-img-header { width: 100%; }
 .a2ui-icon { display: inline-flex; color: var(--fg-muted); }
 .a2ui-media { max-width: 100%; }
-.a2ui-tablist { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--line); margin-bottom: 10px; overflow-x: auto; }
-.a2ui-tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; font: inherit; font-size: var(--fs-sm); color: var(--fg-muted); cursor: pointer; white-space: nowrap; }
-.a2ui-tab.on { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
-.a2ui-tab:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
-@media (max-width: 700px) {
-  .a2ui-tablist { flex-wrap: wrap; overflow-x: visible; row-gap: var(--space-1); padding-bottom: var(--space-2); }
-  .a2ui-tab { white-space: normal; overflow-wrap: anywhere; text-align: left; border-radius: var(--r-sm) var(--r-sm) 0 0; }
-  .a2ui-tab.on { background: var(--accent-soft); color: var(--fg); border-bottom-color: var(--accent); }
+.tabs.a2ui-tablist { margin-bottom: 10px; }
+.tabs.a2ui-tablist .tab { padding: 6px 10px; }
+.a2ui-tabs .tabpanel > * + * { margin-top: var(--space-2); }
+.a2ui-modal-trigger {
+  display: inline-flex; align-items: center; padding: 0; border: 0; background: none;
+  font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: var(--r-sm);
 }
-.a2ui-modal-trigger { display: inline-flex; }
+.a2ui-modal-trigger:disabled { opacity: 0.5; cursor: not-allowed; }
 .a2ui-missing { font-size: var(--fs-xs); color: var(--warn); }
 
 /* Responsive helpers */
