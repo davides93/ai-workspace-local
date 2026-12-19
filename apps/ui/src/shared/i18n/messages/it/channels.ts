@@ -197,4 +197,8 @@ export const channelsIt = {
   "channels.bozza_elimina_titolo": "Elimino la bozza dall'elenco?",
   "channels.bozza_elimina_testo": "Sparisce dall'elenco con i suoi allegati. Il registro delle attività resta.",
   "channels.bozza_si_elimina": "Sì, elimina",
+  "channels.il_canale": "il canale «{name}»",
+  "channels.la_bozza_nome": "la bozza «{name}»",
+  "channels.la_nuova_bozza": "la nuova bozza email",
+  "channels.gli_account_di_posta": "gli account di posta (IMAP)",
 } as const;

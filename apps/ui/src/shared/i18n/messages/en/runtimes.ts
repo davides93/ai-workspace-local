@@ -109,4 +109,5 @@ export const runtimesEn: Record<keyof typeof runtimesIt, string> = {
   "runtimes.acceleratori": "Accelerators",
   "runtimes.caricato_label": "Loaded",
   "runtimes.progetto": "Project",
+  "runtimes.il_runtime": "runtime \"{name}\"",
 };

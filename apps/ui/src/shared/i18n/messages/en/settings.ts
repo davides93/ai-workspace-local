@@ -235,4 +235,6 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.privacy_images_strip": "Strip",
   "settings.privacy_images_allow": "Allow",
   "settings.privacy_images_block": "Block",
+  "settings.modifiche_non_salvate_nascoste_posta": "You have unsaved changes in mail accounts (section hidden by search).",
+  "settings.mostra_sezione": "Show section",
 };
