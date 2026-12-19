@@ -410,9 +410,9 @@ pub fn capabilities(tags: &[String], pipeline_tag: Option<&str>, name: &str) -> 
     out
 }
 
-/// Parameter count in billions from a model name (`Qwen3-4B-GGUF` → 4, `SmolLM2-135M` → 0.135).
+/// Parameter count in billions from a model name (`Qwen3-4B-GGUF` → 4, `SmolLM2-135M` → 0.135, `qwen3:4b` → 4).
 pub fn params_from_name(name: &str) -> Option<f64> {
-    name.split(['-', '_', ' ', '/']).filter(|t| t.len() > 1 && t.as_bytes()[0].is_ascii_digit()).find_map(crate::parse_params)
+    name.split(['-', '_', ' ', '/', ':']).filter(|t| t.len() > 1 && t.as_bytes()[0].is_ascii_digit()).find_map(crate::parse_params)
 }
 
 /// Distinct values keeping the first occurrence.
@@ -688,5 +688,10 @@ mod tests {
         assert_eq!(params_from_name("HuggingFaceTB/SmolLM2-135M-Instruct"), Some(0.135));
         assert_eq!(params_from_name("Qwen/Qwen3-0.6B-GGUF"), Some(0.6));
         assert_eq!(params_from_name("some/model-without-size"), None);
+        assert_eq!(params_from_name("qwen3:4b"), Some(4.0));
+        assert_eq!(params_from_name("llama3.2:3b-instruct"), Some(3.0));
+        assert_eq!(params_from_name("gemma3:12b"), Some(12.0));
+        assert_eq!(params_from_name("smollm2:135m"), Some(0.135));
+        assert_eq!(params_from_name("nomic-embed-text:latest"), None);
     }
 }

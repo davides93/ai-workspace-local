@@ -313,7 +313,7 @@ impl ConnectorCtx {
             for e in &self.events {
                 h.update(format!("{}|{}\n", unix_seconds(e.start.timestamp()), e.summary));
             }
-            let digest: String = h.finalize().iter().take(6).map(|b| format!("{b:02x}")).collect();
+            let digest = aiw_core::hex_encode(&h.finalize()[..6]);
             let list: Vec<String> = self.events.iter().take(5).map(aiw_tools::connectors::event_line).collect();
             out.push(Item {
                 source: format!("calendar:{}:{digest}", now.strftime("%Y-%m-%d")),

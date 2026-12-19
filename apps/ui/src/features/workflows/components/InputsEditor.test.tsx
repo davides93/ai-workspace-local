@@ -1,8 +1,15 @@
+import { useState } from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Keyed } from "../../../shared/lib/keyedList";
 import type { InputRow, Issue } from "../model/draft";
 import { InputsEditor } from "./InputsEditor";
+
+function StatefulInputs({ initial }: { initial: Keyed<InputRow>[] }) {
+  const [rows, setRows] = useState(initial);
+  return <InputsEditor rows={rows} setRows={setRows} issues={[]} />;
+}
 
 describe("InputsEditor ARIA associations", () => {
   it("links row key and value errors to their respective inputs via aria-describedby and aria-invalid", () => {
@@ -40,5 +47,25 @@ describe("InputsEditor ARIA associations", () => {
     expect(keyInput).not.toHaveAttribute("aria-describedby");
     expect(valueInput).not.toHaveAttribute("aria-invalid");
     expect(valueInput).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("restores focus to adjacent remove buttons and then to Add input when removing rows via keyboard", async () => {
+    const user = userEvent.setup();
+    render(
+      <StatefulInputs
+        initial={[
+          { uid: 1, value: { key: "first", value: "1", json: false } },
+          { uid: 2, value: { key: "second", value: "2", json: false } },
+        ]}
+      />,
+    );
+
+    const removeFirst = screen.getByRole("button", { name: /Rimuovi l'input first/i });
+    removeFirst.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Rimuovi l'input second/i }));
+
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Aggiungi input/i }));
   });
 });

@@ -70,4 +70,5 @@ export const uiIt = {
   "ui.status_paused": "In pausa",
   "ui.tabella": "Tabella",
   "ui.formula_matematica": "Formula matematica",
+  "ui.risultati_trovati": "{n, plural, one {# risultato trovato} other {# risultati trovati}}",
 } as const;
