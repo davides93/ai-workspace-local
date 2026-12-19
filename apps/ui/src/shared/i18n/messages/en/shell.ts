@@ -106,4 +106,8 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.routing_workspace_restricted": "The effective mode restricts routing to “{mode}”: looser options are disabled.",
   "shell.routing_privacy_locked": "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
   "shell.routing_remote_unconfigured": "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
+  "shell.workspace_offline": "Workspace offline",
+  "shell.backend_non_raggiungibile": "Backend unreachable",
+  "shell.errore_inatteso_workspace": "Something went wrong in the workspace",
+  "shell.ricarica": "Reload",
 } as const;
