@@ -57,8 +57,6 @@ export function shownValue(view: ConfigView, layer: WritableLayer, key: string, 
   return hasOwn(view, layer, key) ? ownValue(view, layer, key) : effectiveValue(view, key, field);
 }
 
-export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
 // ---------------------------------------------------------------- sections
 
 export interface SettingsSection {

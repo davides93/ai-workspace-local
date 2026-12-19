@@ -611,6 +611,7 @@ async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_emb
         id: "nomic-embed-text".into(),
         name: "nomic-embed-text".into(),
         path: Some("/tmp/nomic.gguf".into()),
+        mmproj_path: None,
         format: "gguf".into(),
         size_bytes: 100_000_000,
         quant: Some("Q4_K_M".into()),
