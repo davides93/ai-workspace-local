@@ -259,11 +259,18 @@ impl EvalHost for Engine {
         }
         let run_id = new_id("run");
         let cancel = req.cancel;
-        self.0
-            .runs
-            .lock()
-            .unwrap()
-            .insert(run_id.clone(), RunHandle { session_id: None, cancel: cancel.clone(), events: vec![], done: false, origin: None });
+        self.0.runs.lock().unwrap().insert(
+            run_id.clone(),
+            RunHandle {
+                session_id: None,
+                cancel: cancel.clone(),
+                events: vec![],
+                images: vec![],
+                done: false,
+                persisted: false,
+                origin: None,
+            },
+        );
         let _run_guard = crate::RunCleanupGuard::new(self.clone(), run_id.clone());
         self.0.store.start_run(&run_id, None)?;
 
@@ -287,7 +294,7 @@ impl EvalHost for Engine {
         input.budget = Arc::new(self.run_budget(&own_budget, Some(req.timeout.as_secs().max(1))));
         let budget = input.budget.clone();
 
-        let host = Arc::new(EngineHost::new(self.clone(), None, None).with_primary_profile(&input.profile).denying_approvals());
+        let host = Arc::new(EngineHost::new(self.clone(), None, None).denying_approvals());
         let started = Instant::now();
         let run = AgentRunner::run_partial(input, host);
         tokio::pin!(run);

@@ -33,6 +33,7 @@ describe("Composer dictation", () => {
     );
     expect(screen.getByText("Cloud · Mascherato")).toBeInTheDocument();
     const btn = screen.getByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
+    expect(btn).toHaveAttribute("aria-haspopup", "dialog");
     btn.click();
     expect(onOpenPrivacy).toHaveBeenCalledTimes(1);
   });

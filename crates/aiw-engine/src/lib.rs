@@ -139,7 +139,9 @@ pub(crate) struct RunHandle {
     session_id: Option<String>,
     cancel: CancellationToken,
     events: Vec<SeqEvent>,
+    images: Vec<SessionImage>,
     done: bool,
+    persisted: bool,
     /// Who started the run, for the runs the server starts for a person (see [`RunOrigin`]).
     origin: Option<RunOrigin>,
 }
@@ -185,6 +187,21 @@ const NOT_OWNER_MESSAGE: &str =
 /// with `browser_`. Shared by tool filtering, runtime refusal, and approval checks.
 pub fn is_browser_tool(name: &str) -> bool {
     name.starts_with("browser_")
+}
+
+fn extract_session_image(run_id: &str, ev: &AgEvent) -> Option<SessionImage> {
+    let AgEvent::Custom { name, value } = ev else { return None };
+    if name != aiw_agent::runner::IMAGE_EVENT {
+        return None;
+    }
+    let field = |k: &str| value.get(k).and_then(Value::as_str);
+    let (Some(tool_call_id), Some(mime), Some(data)) = (field("toolCallId"), field("mime"), field("data")) else {
+        return None;
+    };
+    if !mime.starts_with("image/") || data.is_empty() {
+        return None;
+    }
+    Some(SessionImage { run_id: run_id.into(), tool_call_id: tool_call_id.into(), mime: mime.into(), data: data.into() })
 }
 
 pub(crate) struct PendingApproval {
@@ -1200,11 +1217,23 @@ impl Engine {
         id: &str,
         session_id: Option<&str>,
     ) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
+        self.profile_routed_for_session_with_vision(id, session_id, false)
+    }
+
+    /// Like [`Engine::profile_routed_for_session`], additionally taking whether the turn requires
+    /// vision support so vision-capable runtimes rank ahead of text-only ones.
+    pub(crate) fn profile_routed_for_session_with_vision(
+        &self,
+        id: &str,
+        session_id: Option<&str>,
+        require_vision: bool,
+    ) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
         let mode = self.routing_mode_for_session(session_id);
         let Some(task) = adviser::parse_auto_profile(id) else {
             let p = self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?;
-            return self.resolve_runtime_with_mode(p, mode);
+            return self.resolve_runtime_with_options(p, mode, require_vision);
         };
+        let want_vision = require_vision || task == aiw_core::api::AdviserTask::Vision;
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let device = self.device();
         let local = self.live_local_models();
@@ -1212,7 +1241,7 @@ impl Engine {
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
         for p in candidates {
-            match self.resolve_runtime_with_mode(p, mode) {
+            match self.resolve_runtime_with_options(p, mode, want_vision) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
                     tracing::debug!(profile = id, error = %e, "auto profile candidate could not be routed; trying next");
@@ -1222,7 +1251,7 @@ impl Engine {
         }
         if task != aiw_core::api::AdviserTask::Vision {
             if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
-                match self.resolve_runtime_with_mode(p, mode) {
+                match self.resolve_runtime_with_options(p, mode, want_vision) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -1231,14 +1260,14 @@ impl Engine {
         }
         if allow_remote {
             if let Some(fallback) = self.cloud_fallback_profile()? {
-                match self.resolve_runtime_with_mode(fallback, mode) {
+                match self.resolve_runtime_with_options(fallback, mode, want_vision) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
                 }
             }
             if let Some(p) = self.cloud_escalation_profile(task) {
-                match self.resolve_runtime_with_mode(p, mode) {
+                match self.resolve_runtime_with_options(p, mode, want_vision) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -1289,9 +1318,13 @@ impl Engine {
 
     /// The model adviser's answer for this device, from the models found on disk right now.
     pub fn recommend(&self) -> aiw_core::api::Recommendations {
-        let local = self.models();
-        let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
-        adviser::advise(&self.device(), &local, &self.catalog(), &avail)
+        let device = self.device();
+        let infos = self.0.runtimes.list();
+        let entries = self.catalog_entries();
+        let (local, index) = self.rescan_models_with_index(&device, &infos, &entries);
+        let catalog = self.catalog_from(&device, &infos, &index, &local, entries);
+        let avail = defaults::Availability::from_runtimes(&infos);
+        adviser::advise(&device, &local, &catalog, &avail)
     }
     /// The adviser's answer from the models already known (no disk scan), as used at the start
     /// of every run.
@@ -2209,6 +2242,7 @@ impl Engine {
 
     pub(crate) fn emit(&self, run_id: &str, ev: AgEvent) {
         let terminal = ev.is_terminal();
+        let image = extract_session_image(run_id, &ev);
         let timed = TimedEvent::now(ev);
         let mut to_persist = None;
         let seq = {
@@ -2217,11 +2251,16 @@ impl Engine {
                 session_id: None,
                 cancel: CancellationToken::new(),
                 events: vec![],
+                images: vec![],
                 done: false,
+                persisted: false,
                 origin: None,
             });
             let seq = h.events.len() as u64;
             h.events.push(SeqEvent { seq, event: timed.clone() });
+            if let Some(img) = image {
+                h.images.push(img);
+            }
             if terminal {
                 h.done = true;
                 to_persist = Some(h.events.clone());
@@ -2254,25 +2293,46 @@ impl Engine {
         self.0.store.session(session_id)?; // an unknown session is a 404, not "no images"
         let mut out: Vec<SessionImage> = Vec::new();
         let mut total = 0usize;
-        // Newest first, so that going over the cap drops the oldest images.
-        'runs: for run in self.0.store.session_runs(session_id)?.into_iter().rev() {
-            for ev in self.run_events(&run.id).into_iter().rev() {
-                let AgEvent::Custom { name, value } = &ev.event.event else { continue };
-                if name != aiw_agent::runner::IMAGE_EVENT {
-                    continue;
+        let mut seen_runs: HashSet<String> = HashSet::new();
+
+        // Unpersisted in-memory runs first (newest first), then persisted image events from SQLite.
+        let mut in_memory: Vec<(bool, String, Vec<SessionImage>)> = {
+            let runs = self.0.runs.lock().unwrap();
+            runs.iter()
+                .filter(|(_, h)| !h.persisted && h.session_id.as_deref() == Some(session_id))
+                .map(|(run_id, h)| (h.done, run_id.clone(), h.images.clone()))
+                .collect()
+        };
+        in_memory.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+
+        let mut capped = false;
+        'mem: for (_, run_id, images) in in_memory {
+            seen_runs.insert(run_id);
+            for img in images.into_iter().rev() {
+                if total + img.data.len() > max_chars {
+                    capped = true;
+                    break 'mem;
                 }
-                let field = |k: &str| value.get(k).and_then(Value::as_str);
-                let (Some(tool_call_id), Some(mime), Some(data)) = (field("toolCallId"), field("mime"), field("data")) else { continue };
-                if !mime.starts_with("image/") || data.is_empty() {
-                    continue;
-                }
-                if total + data.len() > max_chars {
-                    break 'runs;
-                }
-                total += data.len();
-                out.push(SessionImage { run_id: run.id.clone(), tool_call_id: tool_call_id.into(), mime: mime.into(), data: data.into() });
+                total += img.data.len();
+                out.push(img);
             }
         }
+
+        if !capped {
+            for (run_id, json) in self.0.store.session_image_events(session_id)? {
+                if seen_runs.contains(&run_id) {
+                    continue;
+                }
+                let Ok(ev) = serde_json::from_str::<TimedEvent>(&json) else { continue };
+                let Some(img) = extract_session_image(&run_id, &ev.event) else { continue };
+                if total + img.data.len() > max_chars {
+                    break;
+                }
+                total += img.data.len();
+                out.push(img);
+            }
+        }
+
         out.reverse();
         Ok(out)
     }
@@ -2712,12 +2772,17 @@ impl Engine {
         // alternatives for the fallback.
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
+        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image);
         let (profile, route_plan) = match (&chosen, &routed) {
-            (Some(id), _) => self.profile_routed_for_session(id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
-            (None, Some((p, _))) => self.profile_routed_for_session(&p.id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
-            (None, None) => {
-                self.profile_routed_for_session(&agent.inference_profile, Some(session_id)).map_err(|e| gone("il profilo", e))?
+            (Some(id), _) => {
+                self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
             }
+            (None, Some((p, _))) => {
+                self.profile_routed_for_session_with_vision(&p.id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
+            }
+            (None, None) => self
+                .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
+                .map_err(|e| gone("il profilo", e))?,
         };
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -2758,7 +2823,15 @@ impl Engine {
             }
             runs.insert(
                 run_id.clone(),
-                RunHandle { session_id: Some(session_id.into()), cancel: cancel.clone(), events: vec![], done: false, origin },
+                RunHandle {
+                    session_id: Some(session_id.into()),
+                    cancel: cancel.clone(),
+                    events: vec![],
+                    images: vec![],
+                    done: false,
+                    persisted: false,
+                    origin,
+                },
             );
         }
         let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
@@ -2776,9 +2849,13 @@ impl Engine {
         if let Some(plan) = &route_plan {
             self.emit(&run_id, AgEvent::Custom { name: router::RUNTIME_EVENT.into(), value: router::runtime_event(plan, None) });
         }
-        // Only a model known not to see images loses them; an unknown one gets them and the runner
-        // retries without them if the backend refuses.
-        let vision = self.vision_support(&profile).unwrap_or(true);
+        // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
+        // escalation is enabled for this session, in which case `runner.rs` needs the image parts
+        // to escalate the turn to `vision_profile`.
+        let routing_policy = self.session_routing_policy(Some(session_id));
+        let hybrid_vision =
+            self.hybrid_config(&profile, routing_policy).is_some_and(|h| h.allows_role("vision") && h.vision_profile.is_some());
+        let vision = self.vision_support(&profile).unwrap_or(true) || hybrid_vision;
         let checkpoint = self.0.store.compaction_checkpoint(session_id)?;
         let after_seq = checkpoint.as_ref().map_or(0, |c| c.up_to_seq);
         let stored_after = self.0.store.messages_with_seq(session_id, after_seq)?;
@@ -2867,9 +2944,7 @@ impl Engine {
         let (from_name, from_mode) = (run_input.agent.name.clone(), run_input.policy.mode.clone());
         tokio::spawn(async move {
             let run_guard = run_guard;
-            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None)
-                .with_route(rid.clone(), route_plan)
-                .with_primary_profile(&run_input.profile);
+            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None).with_route(rid.clone(), route_plan);
             let host = if read_only_run { host.denying_approvals() } else { host };
             let host = match &task_ctx {
                 Some(ctx) => host.with_task(ctx.clone()),

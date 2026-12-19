@@ -77,7 +77,7 @@ export function RuntimeDrawer({ runtime: r, models, deviceAccels, onClose }: {
         ) : !canStart ? (
           <p className="faint text-sm">{r.status === "installable" ? t("runtimes.installa_il_runtime_sopra_per") : t("runtimes.questo_runtime_non_e_utilizzabile")}</p>
         ) : options.length === 0 ? (
-          <p className="muted text-sm">{tNode("runtimes.no_compatible_model", { link: <Link to="/models/discover">{t("runtimes.cerca_un_modello")}</Link> }, { formats: r.formats.map((f) => `.${f}`).join(", ") || "—" })}</p>
+          <p className="muted text-sm">{tNode("runtimes.no_compatible_model", { link: <Link to="/models/explore?source=providers">{t("runtimes.cerca_un_modello")}</Link> }, { formats: r.formats.map((f) => `.${f}`).join(", ") || "—" })}</p>
         ) : (
           <div className="rt-start">
             <Field label={t("runtimes.modello")} htmlFor="rt-model" className="grow">
