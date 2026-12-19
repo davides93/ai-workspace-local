@@ -94,9 +94,13 @@ function renderInline(nodes: Inline[]): ReactNode[] {
   });
 }
 
-function ListItemView({ item, tight }: { item: ListItem; tight: boolean }) {
+function ListItemView({ item, tight, streaming = false }: { item: ListItem; tight: boolean; streaming?: boolean }) {
   const content = item.blocks.map((b, i) =>
-    tight && b.t === "p" ? <Fragment key={i}>{renderInline(b.c)}</Fragment> : <BlockView key={i} block={b} />,
+    tight && b.t === "p" ? (
+      <Fragment key={i}>{renderInline(b.c)}</Fragment>
+    ) : (
+      <BlockView key={i} block={b} streaming={streaming && i === item.blocks.length - 1} />
+    ),
   );
   if (item.checked === undefined) return <li>{content}</li>;
   return (
@@ -108,7 +112,7 @@ function ListItemView({ item, tight }: { item: ListItem; tight: boolean }) {
 }
 
 /** One top-level block. Memoized on the block object, which the parse cache keeps stable while a message streams. */
-const BlockView = memo(function BlockView({ block }: { block: Block }) {
+const BlockView = memo(function BlockView({ block, streaming = false }: { block: Block; streaming?: boolean }) {
   switch (block.t) {
     case "p":
       // The role is spelled out (it is the one `<p>` has anyway): in a long conversation the replies far from the end are skipped by
@@ -118,15 +122,23 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
       // Messages sit under the page's h1/h2: their headings start at h3.
       return createElement(`h${block.level + 2}`, { className: `md-h md-h${block.level}` }, renderInline(block.c));
     case "code":
-      return <CodeBlock code={block.v} title={block.lang || undefined} lang={block.lang} />;
+      return <CodeBlock code={block.v} title={block.lang || undefined} lang={block.lang} streaming={streaming} />;
     case "math":
       return <MathView tex={block.v} display />;
     case "list": {
-      const items = block.items.map((it, i) => <ListItemView key={i} item={it} tight={block.tight} />);
+      const items = block.items.map((it, i) => (
+        <ListItemView key={i} item={it} tight={block.tight} streaming={streaming && i === block.items.length - 1} />
+      ));
       return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;
     }
     case "quote":
-      return <blockquote>{block.c.map((b, i) => <BlockView key={i} block={b} />)}</blockquote>;
+      return (
+        <blockquote>
+          {block.c.map((b, i) => (
+            <BlockView key={i} block={b} streaming={streaming && i === block.c.length - 1} />
+          ))}
+        </blockquote>
+      );
     case "hr":
       return <hr />;
     case "table":
@@ -156,7 +168,7 @@ export const Markdown = memo(function Markdown({ text, streaming = false, classN
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <div className={cx("md", streaming && "is-streaming", className)}>
-      {blocks.map((b, i) => <BlockView key={i} block={b} />)}
+      {blocks.map((b, i) => <BlockView key={i} block={b} streaming={streaming && i === blocks.length - 1} />)}
     </div>
   );
 });
