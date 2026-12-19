@@ -399,7 +399,8 @@ async fn single_session_trace_export_uses_constant_query_count() {
     };
     add_run_with_audit(&target.id, "run_t_0", "aud_t_0");
 
-    let filter = TraceFilter { session: Some(target.id.clone()), ..Default::default() };
+    // Disable redaction here so the count measures trace-export queries without cold/warm secrets_cache variance.
+    let filter = TraceFilter { session: Some(target.id.clone()), redact: false, ..Default::default() };
     store.reset_query_count();
     let rec_small = e.export_traces(&filter).unwrap();
     let queries_small = store.query_count();
