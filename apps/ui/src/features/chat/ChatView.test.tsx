@@ -180,6 +180,16 @@ describe("chat, Developer interface", () => {
     expect(within(log()).getByRole("link", { name: /Apri i runtime/ })).toHaveAttribute("href", "#/runtimes");
   });
 
+  it("warns about pasted credentials in Developer mode without blocking sending and omits the protected-field button when the agent lacks aiw_secret_request", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
+    const fakeKey = ["sk", "TEST_ONLY_not_a_real_key_0000"].join("-");
+    await user.type(box(), `Usa ${fakeKey}`);
+    expect(await screen.findByText(/Sembra una chiave o un token/)).toBeInTheDocument();
+    // `operator` does not expose `aiw_secret_request`, so the shortcut button is omitted while the warning stays visible.
+    expect(screen.queryByRole("button", { name: "Togli il testo e chiedi il campo protetto" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Invia" })).toBeEnabled();
+  });
+
   it("the confirmation offers «Consenti per la sessione», and the session keeps what it was told", async () => {
     const { user } = await renderApp({ route: "/chat/ses_ui", mode: "developer" });
     await user.type(box(), "Ordina i PDF in Downloads{Enter}");

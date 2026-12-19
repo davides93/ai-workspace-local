@@ -135,7 +135,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
           </label>
           <Link to={`/workflows/new?from=${encodeURIComponent(saved.id)}`} className="btn"><Icon name="copy" size={15} /> {tr("workflows.duplica")}</Link>
           <Button variant="danger" icon="trash" onClick={() => setConfirmDelete(true)}>{tr("workflows.elimina")}</Button>
-          <Button variant="primary" icon="play" onClick={runNow} disabled={dirty || run.isPending} title={dirty ? tr("workflows.save_before_run") : undefined}>{tr("workflows.esegui_ora")}</Button>
+          <Button variant="primary" icon="play" pending={run.isPending} pendingLabel={tr("workflows.running")} onClick={runNow} disabled={dirty} title={dirty ? tr("workflows.save_before_run") : undefined}>{tr("workflows.esegui_ora")}</Button>
         </div>}
       >
         {dirty && !isNew && <p className="faint text-sm mb-3">{tr("workflows.esegui_ora_usa_la_versione")}</p>}
@@ -148,7 +148,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
             <EditorTab headingLevel={isPhone ? 2 : 3} draft={draft} setDraft={setDraft} issues={shown} catalog={catalog} workflowId={isNew ? "" : saved.id} savedSecret={shownSecret} enabled={saved.enabled} lastRun={wfRuns[0]} json={previewJson({ ...plain, id: liveId })} />
           )}
           {tab === "runs" && (
-            <RunsPanel runs={wfRuns} selectedId={openRun?.id} onOpen={(id) => setQuery({ run: id }, { replace: false })} onRun={runNow} runDisabled={dirty || run.isPending} />
+            <RunsPanel runs={wfRuns} selectedId={openRun?.id} onOpen={(id) => setQuery({ run: id }, { replace: false })} onRun={runNow} runDisabled={dirty} runPending={run.isPending} />
           )}
           {tab === "advanced" && <AdvancedJson plain={{ ...plain, id: liveId }} workflowId={liveId} onApply={(d) => setDraft(keyDraft({ ...d, id: plain.id }))} />}
         </TabPanel>
