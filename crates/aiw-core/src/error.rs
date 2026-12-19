@@ -84,6 +84,14 @@ impl Error {
             _ => None,
         }
     }
+    /// True when this error is an [`Error::Denied`], including when wrapped in [`Error::Coded`].
+    pub fn is_denied(&self) -> bool {
+        match self {
+            Error::Denied(_) => true,
+            Error::Coded { inner, .. } => inner.is_denied(),
+            _ => false,
+        }
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
