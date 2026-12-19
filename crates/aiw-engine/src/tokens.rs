@@ -219,7 +219,7 @@ pub fn generate_token() -> String {
 fn new_salt() -> String {
     let mut bytes = [0u8; 16];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("the system random generator");
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    aiw_core::hex_encode(&bytes)
 }
 
 pub(crate) fn hash_token(salt: &str, token: &str) -> String {
@@ -227,7 +227,7 @@ pub(crate) fn hash_token(salt: &str, token: &str) -> String {
     h.update(salt.as_bytes());
     h.update([0u8]);
     h.update(token.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    aiw_core::hex_encode(&h.finalize())
 }
 
 fn visible_prefix(token: &str) -> String {

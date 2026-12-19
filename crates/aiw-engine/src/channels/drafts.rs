@@ -28,7 +28,6 @@ use super::smtp::{self, Attach, Outgoing};
 use super::*;
 use aiw_tools::{SandboxMode, ToolContext};
 use base64::Engine as _;
-use sha2::{Digest, Sha256};
 
 const MAX_BODY_CHARS: usize = 100_000;
 const MAX_SUBJECT_CHARS: usize = 300;
@@ -110,10 +109,6 @@ fn mime_of(name: &str) -> &'static str {
         Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         _ => "application/octet-stream",
     }
-}
-
-fn sha_hex(data: &[u8]) -> String {
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Characters that print as nothing, or change the direction of the text around them (zero-width and bidirectional
@@ -249,7 +244,7 @@ impl Engine {
             d.references,
             attachments
         ]);
-        sha_hex(canonical.to_string().as_bytes())
+        aiw_core::sha256_hex(canonical.to_string().as_bytes())
     }
 
     fn draft_tool_ctx(&self) -> ToolContext {
@@ -274,7 +269,7 @@ impl Engine {
                 return Err(Error::Invalid(format!("«{raw}» è troppo grande da allegare (al massimo {} MB)", MAX_FILE_BYTES >> 20)));
             }
             let data = std::fs::read(&path).map_err(|e| Error::Invalid(format!("non riesco a leggere «{raw}»: {e}")))?;
-            let sha = sha_hex(&data);
+            let sha = aiw_core::sha256_hex(&data);
             if files.iter().any(|f| f.sha256 == sha) {
                 continue;
             }
@@ -656,7 +651,7 @@ impl Engine {
         let mut attachments = Vec::with_capacity(files.len());
         for f in &files {
             let data = base64::engine::general_purpose::STANDARD.decode(&f.data).map_err(|_| mismatch())?;
-            if data.len() as u64 != f.size || sha_hex(&data) != f.sha256 {
+            if data.len() as u64 != f.size || aiw_core::sha256_hex(&data) != f.sha256 {
                 return Err(mismatch());
             }
             attachments.push(Attach { name: f.name.clone(), mime: f.mime.clone(), data });

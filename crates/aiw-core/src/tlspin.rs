@@ -21,13 +21,12 @@ use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DistinguishedName, Error as TlsError, RootCertStore, SignatureScheme};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
 
 /// Lowercase hex SHA-256 of a DER certificate (64 characters).
 pub fn fingerprint_hex(der: &[u8]) -> String {
-    Sha256::digest(der).iter().map(|b| format!("{b:02x}")).collect()
+    crate::sha256_hex(der)
 }
 
 /// Accepts `AB:CD:…`, `ab cd …` or plain hex and returns the lowercase 64-character form.
