@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../api/context";
+import type { KillResult } from "../api/types";
 import { isUnauthorized } from "../lib/errors";
 import { toast } from "../lib/toast";
 import { qk } from "./keys";
@@ -61,14 +62,32 @@ export function useConnection() {
   };
 }
 
-/** Emergency stop: runs, sidecars started by runs and the controlled browser. */
+/** Builds a human-readable summary of the subsystems stopped by `POST /api/kill`. */
+export function formatKillSummary(result?: KillResult): string {
+  if (!result) return t("lib.kill_switch_attivato_per_run");
+  const parts: string[] = [];
+  if (result.runs > 0) parts.push(t("lib.kill_count_runs", { n: result.runs }));
+  if (result.workflows > 0) parts.push(t("lib.kill_count_workflows", { n: result.workflows }));
+  if (result.approvals > 0) parts.push(t("lib.kill_count_approvals", { n: result.approvals }));
+  if (result.questions > 0) parts.push(t("lib.kill_count_questions", { n: result.questions }));
+  if (result.secret_requests > 0) parts.push(t("lib.kill_count_secret_requests", { n: result.secret_requests }));
+  if (result.training > 0) parts.push(t("lib.kill_count_training", { n: result.training }));
+  if (result.channels > 0) parts.push(t("lib.kill_count_channels", { n: result.channels }));
+  if (result.sidecars > 0) parts.push(t("lib.kill_count_sidecars", { n: result.sidecars }));
+  if (result.browser) parts.push(t("lib.kill_count_browser"));
+  return parts.length > 0
+    ? t("lib.kill_summary", { items: parts.join(", ") })
+    : t("lib.kill_summary_idle");
+}
+
+/** Emergency stop: runs, workflows, approvals, prompts, training, channels, proactive automation, sidecars and the controlled browser. */
 export function useKill() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.kill(),
-    onSuccess: () => {
-      toast(t("lib.kill_switch_attivato_per_run"));
+    onSuccess: (result) => {
+      toast(formatKillSummary(result));
       void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
       void qc.invalidateQueries({ queryKey: qk.approvals() });
@@ -76,6 +95,10 @@ export function useKill() {
       void qc.invalidateQueries({ queryKey: qk.proactive() });
       void qc.invalidateQueries({ queryKey: qk.tasks.all() });
       void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
+      void qc.invalidateQueries({ queryKey: qk.channels.all() });
+      void qc.invalidateQueries({ queryKey: qk.questions() });
+      void qc.invalidateQueries({ queryKey: qk.secretRequests() });
+      void qc.invalidateQueries({ queryKey: qk.browser() });
     },
     onError: (e) => toast(t("lib.kill_switch_non_riuscito", { error: String(e instanceof Error ? e.message : e) }), "crit"),
   });

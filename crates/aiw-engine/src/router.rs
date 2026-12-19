@@ -71,6 +71,32 @@ pub const NON_NATIVE_PENALTY: u32 = 25;
 /// How long a failed candidate is skipped.
 pub const FAILURE_TTL: Duration = Duration::from_secs(10 * 60);
 
+/// Effective routing and cloud-egress policy resolved once for a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionRoutingPolicy {
+    /// Effective routing mode after applying any tighten-only per-session override.
+    pub mode: RoutingMode,
+    /// Workspace/global `privacy.allow_cloud_models` switch.
+    pub allow_cloud_models: bool,
+}
+
+impl SessionRoutingPolicy {
+    /// Whether remote/cloud endpoints (cloud APIs, paired peers, remote subagents) are allowed.
+    pub fn allows_remote(self) -> bool {
+        self.mode.allows_remote() && self.allow_cloud_models
+    }
+
+    /// Whether remote/cloud calls require explicit user confirmation (`hybrid_ask`).
+    pub fn requires_confirmation(self) -> bool {
+        self.allows_remote() && self.mode.requires_confirmation()
+    }
+
+    /// Effective mode string (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    pub fn mode_str(self) -> &'static str {
+        self.mode.as_str()
+    }
+}
+
 /// The model to run, as far as the router needs to know it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModelSpec {
@@ -565,7 +591,7 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
     if r.api == "none" || !r.capabilities.iter().any(|c| c == "chat") {
         return Eval::Irrelevant;
     }
-    let remote = r.kind == "remote";
+    let remote = r.is_external;
     let serves_by_name = r.status == "running" && !spec.id.is_empty() && r.loaded_models.iter().any(|m| m == &spec.id);
     // Which runtimes are relevant at all.
     if let Some(sys) = &spec.system_runtime {
@@ -876,7 +902,9 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
     for (i, r) in input.runtimes.iter().enumerate() {
         match evaluate(r, input) {
             Eval::Irrelevant => {}
-            Eval::Out(reason) => excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason }),
+            Eval::Out(reason) => {
+                excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason, remote: r.is_external })
+            }
             Eval::In(c, score, priority) => found.push((*c, score, priority, i)),
         }
     }
@@ -900,13 +928,13 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
     let hidden = input
         .runtimes
         .iter()
-        .filter(|r| r.api != "none" && r.capabilities.iter().any(|c| c == "chat") && r.kind != "remote")
+        .filter(|r| r.api != "none" && r.capabilities.iter().any(|c| c == "chat") && !r.is_external)
         .filter(|r| !spec.format.is_empty() && spec.system_runtime.is_none() && !r.formats.iter().any(|f| f == &spec.format))
         .count();
     if hidden > 0 {
         notes.push(format!("Altri {hidden} runtime non leggono il formato {}.", spec.format));
     }
-    if candidates.iter().any(|c: &RouteCandidate| c.runtime_id == "remote-openai") {
+    if candidates.iter().any(|c: &RouteCandidate| c.remote && c.runtime_id != "aiw-peer") {
         notes.push("Per un server remoto non ci sono dati sulla memoria: la stima non è fatta.".to_string());
     }
     RouteDecision { model: spec.id.clone(), wanted_context: input.want_context, candidates, excluded, notes }
@@ -989,13 +1017,8 @@ impl RoutePlan {
             }
         }
         let escalation_reason = if steps.first().is_some_and(|s| s.remote) {
-            let local_excluded: Vec<String> = decision
-                .excluded
-                .iter()
-                .filter(|e| !matches!(e.runtime_id.as_str(), "remote-openai" | "aiw-peer"))
-                .take(3)
-                .map(|e| format!("{}: {}", e.runtime_name, e.reason))
-                .collect();
+            let local_excluded: Vec<String> =
+                decision.excluded.iter().filter(|e| !e.remote).take(3).map(|e| format!("{}: {}", e.runtime_name, e.reason)).collect();
             if local_excluded.is_empty() {
                 None
             } else {
@@ -1063,6 +1086,17 @@ impl crate::Engine {
         session.map(|s| s.min(effective)).unwrap_or(effective)
     }
 
+    /// Unified session routing and cloud-egress policy resolved once from `routing_mode_for_session`
+    /// and `privacy.allow_cloud_models`.
+    pub fn session_routing_policy(&self, session_id: Option<&str>) -> SessionRoutingPolicy {
+        SessionRoutingPolicy { mode: self.routing_mode_for_session(session_id), allow_cloud_models: self.allow_cloud_models() }
+    }
+
+    /// Whether the session itself has an explicit `local_only` override.
+    pub(crate) fn session_explicitly_local_only(&self, session_id: Option<&str>) -> bool {
+        session_id.and_then(|id| self.session_routing_mode(id)).and_then(|s| RoutingMode::parse_strict(&s)) == Some(RoutingMode::LocalOnly)
+    }
+
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
@@ -1074,13 +1108,10 @@ impl crate::Engine {
         self.0.config.get("privacy.allow_cloud_models").and_then(|v| v.as_bool()).unwrap_or(true)
     }
 
-    /// True when `runtime_id` refers to a runtime whose manifest/info declares `kind == "remote"`.
+    /// True when `runtime_id` sends prompts off the local device (a `remote` runtime without a
+    /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
     pub(crate) fn is_remote_runtime(&self, runtime_id: &str) -> bool {
-        self.0
-            .runtimes
-            .info(runtime_id)
-            .map(|r| r.kind == "remote")
-            .unwrap_or_else(|_| self.0.runtimes.manifest(runtime_id).map(|m| m.kind == "remote").unwrap_or(false))
+        self.0.runtimes.is_external_runtime(runtime_id)
     }
 
     /// Clear localized error returned when `privacy.allow_cloud_models` or `routing.mode = "local_only"` blocks a remote runtime.
@@ -1168,10 +1199,8 @@ impl crate::Engine {
     }
 
     fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
-        let (runtime_name, remote) = match self.0.runtimes.manifest(&p.runtime_id) {
-            Ok(m) => (m.name, m.kind == "remote"),
-            Err(_) => (p.runtime_id.clone(), false),
-        };
+        let runtime_name = self.0.runtimes.manifest(&p.runtime_id).map(|m| m.name).unwrap_or_else(|_| p.runtime_id.clone());
+        let remote = self.is_remote_runtime(&p.runtime_id);
         RouteStep {
             runtime_id: p.runtime_id.clone(),
             runtime_name,
@@ -1438,7 +1467,7 @@ pub(crate) async fn start_chain(
                             continue;
                         }
                     }
-                    if matches!(e, Error::Cancelled | Error::Denied(_)) {
+                    if matches!(e, Error::Cancelled) || e.is_denied() {
                         // Not a problem of the runtime: do not hide it behind another one.
                         return Err(e);
                     }
@@ -1647,11 +1676,7 @@ impl crate::Engine {
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine
-                            .0
-                            .runtimes
-                            .backend_for_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks)
-                            .await
+                        engine.open_backend_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks).await
                     })
                 },
             )
@@ -1683,6 +1708,7 @@ impl crate::Engine {
                             return Ok(());
                         }
                     }
+                    let privacy = engine.0.runtimes.effective_privacy_config(&step.runtime_id);
                     let req = ApprovalRequest {
                         id: new_id("apr"),
                         run_id: rid.clone(),
@@ -1692,6 +1718,8 @@ impl crate::Engine {
                             "runtime_name": step.runtime_name,
                             "model": step.model,
                             "reason": reason,
+                            "privacy_mode": privacy.mode.as_str(),
+                            "image_policy": privacy.image_policy.as_str(),
                         }),
                         reason: format!("Invio della richiesta al modello remoto «{}» ({}): {}", step.model, step.runtime_name, reason),
                         risk: "medium".into(),

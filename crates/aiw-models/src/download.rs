@@ -1776,7 +1776,8 @@ mod tests {
         let m = manager(d.path());
         let p = m.enqueue(request("url", "u/s", vec![job_no_sha(&base, "/s.gguf", "s.gguf", 0, "u/s")])).unwrap();
         for _ in 0..200 {
-            if d.path().join("u/s/s.gguf.part.meta").exists() {
+            // Both files: on a slow runner the record can be there a moment before the `.part`.
+            if d.path().join("u/s/s.gguf.part.meta").exists() && d.path().join("u/s/s.gguf.part").exists() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
