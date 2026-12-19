@@ -27,6 +27,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify workflow action pins
         run: bash scripts/ci/check-workflow-pins.sh
+      - name: Verify Dockerfile base image pins
+        run: bash scripts/ci/check-dockerfile-pins.sh
 
   workflow-lint:
     name: Workflow job timeouts
