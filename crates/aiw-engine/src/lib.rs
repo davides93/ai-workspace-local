@@ -887,6 +887,8 @@ impl Engine {
                     backend,
                     model,
                     prefix: Some(format!("[Modello di sistema non disponibile ({}): risposta di un modello locale]\n\n", attempt.error)),
+                    in_place: false,
+                    on_success: None,
                 })
             })
         });
