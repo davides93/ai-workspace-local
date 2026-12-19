@@ -28,6 +28,15 @@ jobs:
       - name: Verify workflow action pins
         run: bash scripts/ci/check-workflow-pins.sh
 
+  workflow-lint:
+    name: Workflow job timeouts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify workflow job timeouts
+        run: bash scripts/ci/check-workflow-timeouts.sh
+
   core:
     name: Core Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
@@ -205,6 +214,7 @@ jobs:
   ui-a11y-wcag22:
     name: UI (WCAG 2.2 reflow and OLED)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/ui
