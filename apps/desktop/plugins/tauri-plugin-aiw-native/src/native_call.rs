@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{mpsc, LazyLock, Mutex};
 use std::time::Duration;
 
 /// `@_cdecl` entry point of a Swift piece.
@@ -20,7 +20,7 @@ pub(crate) enum CallError {
 }
 
 type Reply = mpsc::SyncSender<std::result::Result<Value, String>>;
-static PENDING: OnceLock<Mutex<HashMap<u64, Reply>>> = OnceLock::new();
+static PENDING: LazyLock<Mutex<HashMap<u64, Reply>>> = LazyLock::new(Default::default);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 extern "C" fn reply(id: u64, response: *const c_char) {
@@ -35,7 +35,7 @@ extern "C" fn reply(id: u64, response: *const c_char) {
             None => Ok(v["result"].clone()),
         }
     });
-    if let Some(tx) = PENDING.get_or_init(Default::default).lock().unwrap().remove(&id) {
+    if let Some(tx) = PENDING.lock().unwrap().remove(&id) {
         let _ = tx.send(result);
     }
 }
@@ -44,12 +44,11 @@ pub(crate) fn call(abi: Abi, method: &str, payload: Value, timeout: Duration) ->
     let request = CString::new(json!({"method": method, "payload": payload}).to_string()).map_err(|e| CallError::Failed(e.to_string()))?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::sync_channel(1);
-    let pending = PENDING.get_or_init(Default::default);
-    pending.lock().unwrap().insert(id, tx);
+    PENDING.lock().unwrap().insert(id, tx);
     // Swift copies/parses the request before returning, then replies (at once, or later from the main queue).
     unsafe { abi(id, request.as_ptr(), reply) };
     let result = rx.recv_timeout(timeout);
-    pending.lock().unwrap().remove(&id);
+    PENDING.lock().unwrap().remove(&id);
     match result {
         Ok(r) => r.map_err(CallError::Failed),
         Err(_) => Err(CallError::Timeout),

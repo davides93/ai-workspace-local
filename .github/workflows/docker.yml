@@ -3,7 +3,7 @@ name: Immagini su GHCR (daemon aiw e computer dell'agente)
 # Pubblica due immagini su ghcr.io, dentro il repository:
 #   ghcr.io/<proprietario>/aiw                 il daemon `aiw` con la UI web (linux/amd64 + linux/arm64)
 #   ghcr.io/<proprietario>/aiw-agent-computer  il browser dell'agente (linux/amd64 + linux/arm64)
-# Tag: la versione completa (0.5.0-beta.16), `beta` o `latest` (solo le stabili) e `sha-<commit>`.
+# Tag: la versione completa (0.5.0-beta.17), `beta` o `latest` (solo le stabili) e `sha-<commit>`.
 # Sulle PR che toccano i Dockerfile costruisce soltanto. Si lancia a mano (workflow_dispatch, input `tag`), oppure da release.yml dopo la pubblicazione della release.
 # Senza `tag` costruisce soltanto (nessun push): è la prova da fare prima di una release.
 on:
@@ -12,13 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag della release (es. v0.5.0-beta.16); vuoto = solo build, nessun push"
+        description: "Tag della release (es. v0.5.0-beta.17); vuoto = solo build, nessun push"
         required: false
         default: ""
   workflow_call:
     inputs:
       tag:
-        description: "Tag della release (es. v0.5.0-beta.16)"
+        description: "Tag della release (es. v0.5.0-beta.17)"
         required: true
         type: string
 
@@ -54,17 +54,17 @@ jobs:
         id: name
         shell: bash
         run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Accesso a GHCR
         if: ${{ inputs.tag != '' }}
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build (e push per digest se c'è un tag)
         id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
@@ -94,7 +94,7 @@ jobs:
   manifest:
     name: Manifest ${{ matrix.image }}
     needs: images
-    if: ${{ !cancelled() && inputs.tag != '' && needs.images.result != 'cancelled' }}
+    if: ${{ !cancelled() && inputs.tag != '' && needs.images.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -105,13 +105,18 @@ jobs:
       matrix:
         image: [aiw, aiw-agent-computer]
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Scarica digest amd64
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: ${{ runner.temp }}/digests
-          pattern: digests-*-${{ matrix.image }}
-          merge-multiple: true
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+          name: digests-amd64-${{ matrix.image }}
+          path: ${{ runner.temp }}/digests/amd64
+      - name: Scarica digest arm64
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: digests-arm64-${{ matrix.image }}
+          path: ${{ runner.temp }}/digests/arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -122,11 +127,33 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
           image="${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}"
           ver="${TAG#v}"
           tags=(-t "${image}:${ver}" -t "${image}:sha-${GITHUB_SHA::7}")
           if [[ "$ver" == *-* ]]; then tags+=(-t "${image}:beta"); else tags+=(-t "${image}:latest"); fi
-          cd "${RUNNER_TEMP}/digests"
-          ls
-          docker buildx imagetools create "${tags[@]}" $(printf "${image}@sha256:%s " *)
+
+          digests=()
+          for arch in amd64 arm64; do
+            dir="${RUNNER_TEMP}/digests/${arch}"
+            files=("${dir}"/*)
+            if (( ${#files[@]} != 1 )) || [[ ! -f "${files[0]}" ]]; then
+              echo "::error::Expected exactly 1 digest file for ${image} (${arch}), found ${#files[@]} in ${dir}" >&2
+              exit 1
+            fi
+            digest="$(basename "${files[0]}")"
+            if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid sha256 digest for ${image} (${arch}): ${digest}" >&2
+              exit 1
+            fi
+            digests+=("${image}@sha256:${digest}")
+          done
+
+          if (( ${#digests[@]} != 2 )); then
+            echo "::error::Expected exactly 2 architecture digests for ${image}, found ${#digests[@]}" >&2
+            exit 1
+          fi
+
+          printf '%s\n' "${digests[@]}"
+          docker buildx imagetools create "${tags[@]}" "${digests[@]}"
           docker buildx imagetools inspect "${image}:${ver}"

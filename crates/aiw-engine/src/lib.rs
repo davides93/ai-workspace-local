@@ -139,7 +139,9 @@ pub(crate) struct RunHandle {
     session_id: Option<String>,
     cancel: CancellationToken,
     events: Vec<SeqEvent>,
+    images: Vec<SessionImage>,
     done: bool,
+    persisted: bool,
     /// Who started the run, for the runs the server starts for a person (see [`RunOrigin`]).
     origin: Option<RunOrigin>,
 }
@@ -166,6 +168,21 @@ const NOT_OWNER_MESSAGE: &str =
 /// with `browser_`. Shared by tool filtering, runtime refusal, and approval checks.
 pub fn is_browser_tool(name: &str) -> bool {
     name.starts_with("browser_")
+}
+
+fn extract_session_image(run_id: &str, ev: &AgEvent) -> Option<SessionImage> {
+    let AgEvent::Custom { name, value } = ev else { return None };
+    if name != aiw_agent::runner::IMAGE_EVENT {
+        return None;
+    }
+    let field = |k: &str| value.get(k).and_then(Value::as_str);
+    let (Some(tool_call_id), Some(mime), Some(data)) = (field("toolCallId"), field("mime"), field("data")) else {
+        return None;
+    };
+    if !mime.starts_with("image/") || data.is_empty() {
+        return None;
+    }
+    Some(SessionImage { run_id: run_id.into(), tool_call_id: tool_call_id.into(), mime: mime.into(), data: data.into() })
 }
 
 pub(crate) struct PendingApproval {
@@ -592,6 +609,16 @@ impl Engine {
             .0
             .runtimes
             .set_secrets_provider(Arc::new(move || weak_engine.upgrade().map(|inner| Engine(inner).known_secrets()).unwrap_or_default()));
+        let weak_egress = Arc::downgrade(&engine.0);
+        engine.0.runtimes.set_egress_guard(Arc::new(move |runtime_id| {
+            if let Some(inner) = weak_egress.upgrade() {
+                let eng = Engine(inner);
+                if !eng.allow_cloud_models() {
+                    return Err(eng.cloud_egress_blocked_error(runtime_id));
+                }
+            }
+            Ok(())
+        }));
         let weak_browser_engine = Arc::downgrade(&engine.0);
         engine.0.browser.set_on_change(Arc::new(move || {
             if let Some(inner) = weak_browser_engine.upgrade() {
@@ -2180,6 +2207,7 @@ impl Engine {
 
     pub(crate) fn emit(&self, run_id: &str, ev: AgEvent) {
         let terminal = ev.is_terminal();
+        let image = extract_session_image(run_id, &ev);
         let timed = TimedEvent::now(ev);
         let mut to_persist = None;
         let seq = {
@@ -2188,11 +2216,16 @@ impl Engine {
                 session_id: None,
                 cancel: CancellationToken::new(),
                 events: vec![],
+                images: vec![],
                 done: false,
+                persisted: false,
                 origin: None,
             });
             let seq = h.events.len() as u64;
             h.events.push(SeqEvent { seq, event: timed.clone() });
+            if let Some(img) = image {
+                h.images.push(img);
+            }
             if terminal {
                 h.done = true;
                 to_persist = Some(h.events.clone());
@@ -2201,7 +2234,11 @@ impl Engine {
         };
         let _ = self.0.bus.send(RunEventMsg { run_id: run_id.to_string(), seq, event: timed });
         if let Some(evs) = to_persist {
-            let _ = self.0.store.save_events(run_id, &evs);
+            if self.0.store.save_events(run_id, &evs).is_ok() {
+                if let Some(h) = self.0.runs.lock().unwrap().get_mut(run_id) {
+                    h.persisted = true;
+                }
+            }
         }
     }
 
@@ -2222,25 +2259,46 @@ impl Engine {
         self.0.store.session(session_id)?; // an unknown session is a 404, not "no images"
         let mut out: Vec<SessionImage> = Vec::new();
         let mut total = 0usize;
-        // Newest first, so that going over the cap drops the oldest images.
-        'runs: for run in self.0.store.session_runs(session_id)?.into_iter().rev() {
-            for ev in self.run_events(&run.id).into_iter().rev() {
-                let AgEvent::Custom { name, value } = &ev.event.event else { continue };
-                if name != aiw_agent::runner::IMAGE_EVENT {
-                    continue;
+        let mut seen_runs: HashSet<String> = HashSet::new();
+
+        // Unpersisted in-memory runs first (newest first), then persisted image events from SQLite.
+        let mut in_memory: Vec<(bool, String, Vec<SessionImage>)> = {
+            let runs = self.0.runs.lock().unwrap();
+            runs.iter()
+                .filter(|(_, h)| !h.persisted && h.session_id.as_deref() == Some(session_id))
+                .map(|(run_id, h)| (h.done, run_id.clone(), h.images.clone()))
+                .collect()
+        };
+        in_memory.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+
+        let mut capped = false;
+        'mem: for (_, run_id, images) in in_memory {
+            seen_runs.insert(run_id);
+            for img in images.into_iter().rev() {
+                if total + img.data.len() > max_chars {
+                    capped = true;
+                    break 'mem;
                 }
-                let field = |k: &str| value.get(k).and_then(Value::as_str);
-                let (Some(tool_call_id), Some(mime), Some(data)) = (field("toolCallId"), field("mime"), field("data")) else { continue };
-                if !mime.starts_with("image/") || data.is_empty() {
-                    continue;
-                }
-                if total + data.len() > max_chars {
-                    break 'runs;
-                }
-                total += data.len();
-                out.push(SessionImage { run_id: run.id.clone(), tool_call_id: tool_call_id.into(), mime: mime.into(), data: data.into() });
+                total += img.data.len();
+                out.push(img);
             }
         }
+
+        if !capped {
+            for (run_id, json) in self.0.store.session_image_events(session_id)? {
+                if seen_runs.contains(&run_id) {
+                    continue;
+                }
+                let Ok(ev) = serde_json::from_str::<TimedEvent>(&json) else { continue };
+                let Some(img) = extract_session_image(&run_id, &ev.event) else { continue };
+                if total + img.data.len() > max_chars {
+                    break;
+                }
+                total += img.data.len();
+                out.push(img);
+            }
+        }
+
         out.reverse();
         Ok(out)
     }
@@ -2428,7 +2486,9 @@ impl Engine {
             profile.runtime_id,
             profile.model
         );
-        let subagents = self
+        let session_id = (!thread_id.is_empty()).then_some(thread_id);
+        let routing_policy = self.session_routing_policy(session_id);
+        let mut subagents: Vec<(String, String)> = self
             .agents()
             .unwrap_or_default()
             .into_iter()
@@ -2436,8 +2496,10 @@ impl Engine {
             // tools, so the other agents are not offered it (their `agent` and `handoff` tools stay as they were).
             .filter(|a| a.id != agent.id && a.id != defaults::ASSISTANT_ID)
             .map(|a| (a.id, a.description))
-            .chain(self.remote_subagents())
             .collect();
+        if routing_policy.allows_remote() {
+            subagents.extend(self.remote_subagents());
+        }
         let agent_budget = agent.budget.clone().unwrap_or_default();
         let budget = Arc::new(if depth == 0 { self.run_budget(&agent_budget, None) } else { RunBudget::unlimited() });
         tool_ctx.mcp_run = Some(Arc::new(mcp_host::EngineRunMcp::new(
@@ -2457,8 +2519,8 @@ impl Engine {
             }
         }
         // Models by role: only for the run the person started, never for a sub-agent.
-        let roles = if depth == 0 { self.resolve_roles(&agent, &profile) } else { None };
-        let hybrid = if depth == 0 { self.hybrid_config(&profile) } else { None };
+        let roles = if depth == 0 { self.resolve_roles(&agent, &profile, routing_policy, session_id) } else { None };
+        let hybrid = if depth == 0 { self.hybrid_config(&profile, routing_policy) } else { None };
         RunInput {
             run_id: run_id.into(),
             thread_id: thread_id.into(),
@@ -2722,7 +2784,15 @@ impl Engine {
             }
             runs.insert(
                 run_id.clone(),
-                RunHandle { session_id: Some(session_id.into()), cancel: cancel.clone(), events: vec![], done: false, origin },
+                RunHandle {
+                    session_id: Some(session_id.into()),
+                    cancel: cancel.clone(),
+                    events: vec![],
+                    images: vec![],
+                    done: false,
+                    persisted: false,
+                    origin,
+                },
             );
         }
         // The files are written now that the run is registered (a second run on the session is
@@ -2835,7 +2905,9 @@ impl Engine {
         let rid = run_id.clone();
         let (from_name, from_mode) = (run_input.agent.name.clone(), run_input.policy.mode.clone());
         tokio::spawn(async move {
-            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None).with_route(rid.clone(), route_plan);
+            let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None)
+                .with_route(rid.clone(), route_plan)
+                .with_primary_profile(&run_input.profile);
             let host = if read_only_run { host.denying_approvals() } else { host };
             let host = match &task_ctx {
                 Some(ctx) => host.with_task(ctx.clone()),
@@ -3916,62 +3988,102 @@ impl Engine {
         .map_err(|_| Error::Runtime("Il modello non ha risposto entro 90 secondi. Riprova.".into()))?
     }
 
+    /// Centralized backend-opening guard: enforces `privacy.allow_cloud_models` before opening any
+    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows.
+    pub(crate) async fn open_backend_with_privacy(
+        &self,
+        runtime_id: &str,
+        model: Option<&str>,
+        ctx: Option<u32>,
+        adapters: &[aiw_core::api::AdapterRef],
+        gpu_layers: Option<i32>,
+        hooks: aiw_runtimes::PrivacyHooks,
+    ) -> Result<Arc<dyn ChatBackend>> {
+        if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
+            return Err(self.cloud_egress_blocked_error(runtime_id));
+        }
+        self.0.runtimes.backend_for_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, hooks).await
+    }
+
+    /// Centralized backend-opening guard with default privacy hooks.
+    pub(crate) async fn open_backend(
+        &self,
+        runtime_id: &str,
+        model: Option<&str>,
+        ctx: Option<u32>,
+        adapters: &[aiw_core::api::AdapterRef],
+        gpu_layers: Option<i32>,
+    ) -> Result<Arc<dyn ChatBackend>> {
+        self.open_backend_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, aiw_runtimes::PrivacyHooks::default()).await
+    }
+
+    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
+    pub(crate) async fn open_backend_simple(&self, runtime_id: &str, model: Option<&str>) -> Result<Arc<dyn ChatBackend>> {
+        self.open_backend(runtime_id, model, None, &[], None).await
+    }
+
     /// Resolves a gateway model name to a backend and the model to send to it.
     pub async fn gateway_backend(&self, model: &str) -> Result<(Arc<dyn ChatBackend>, String)> {
         match self.profile(model) {
             Ok(p) => {
                 self.ensure_runtime_allowed(&p.runtime_id, false)?;
-                return Ok((
-                    self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?,
-                    p.model,
-                ));
+                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model));
             }
-            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
         }
         if let Some(local) = self.available_system_models().into_iter().find(|m| m.id == model) {
             let runtime = &local.runtimes[0];
             self.ensure_runtime_allowed(runtime, false)?;
-            return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
+            return Ok((self.open_backend_simple(runtime, Some(model)).await?, model.to_string()));
         }
         if self.0.models.read().unwrap().iter().any(|m| m.id == model) {
             // A bare local GGUF: llama-server when it is there, else the in-process engine.
             let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
             let runtime = avail.gguf_runtime().unwrap_or("llama-server");
             self.ensure_runtime_allowed(runtime, false)?;
-            return Ok((self.0.runtimes.backend(runtime, Some(model)).await?, model.to_string()));
+            return Ok((self.open_backend_simple(runtime, Some(model)).await?, model.to_string()));
         }
         if let Some((rt, m)) = model.split_once('/') {
             if self.0.runtimes.manifest(rt).is_ok() {
                 self.ensure_runtime_allowed(rt, false)?;
-                return Ok((self.0.runtimes.backend(rt, Some(m)).await?, m.to_string()));
+                return Ok((self.open_backend_simple(rt, Some(m)).await?, m.to_string()));
             }
         }
         let p = self.fallback_profile()?;
         self.ensure_runtime_allowed(&p.runtime_id, false)?;
-        Ok((self.0.runtimes.backend_for(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
+        Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the
     /// default agent (`agent.default`), else the first profile (`default` may have been deleted).
+    /// Skips remote profiles when `privacy.allow_cloud_models` is false or `routing.mode` is `local_only`.
     fn fallback_profile(&self) -> Result<InferenceProfile> {
+        let allow_remote = self.allow_cloud_models() && self.routing_mode().allows_remote();
+        let allowed = |p: &InferenceProfile| allow_remote || !self.is_remote_runtime(&p.runtime_id);
         match self.profile("default") {
             Ok(p) => return Ok(p),
-            Err(e @ Error::Denied(_)) => return Err(e),
+            Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
         }
         let agent = self.0.config.get_str("agent.default").unwrap_or_else(|| "operator".into());
         if let Ok(a) = self.agent(&agent) {
             match self.profile(&a.inference_profile) {
                 Ok(p) => return Ok(p),
-                Err(e @ Error::Denied(_)) => return Err(e),
+                Err(e) if e.is_denied() => return Err(e),
                 Err(_) => {}
             }
         }
-        self.profiles()?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::NotFound("nessun profilo di inferenza: creane uno in Agenti → Profili".into()))
+        let profiles = self.profiles()?;
+        if let Some(p) = profiles.iter().find(|p| allowed(p)) {
+            return Ok(p.clone());
+        }
+        if !self.allow_cloud_models() {
+            if let Some(remote) = profiles.iter().find(|p| self.is_remote_runtime(&p.runtime_id)) {
+                return Err(self.cloud_egress_blocked_error(&remote.runtime_id));
+            }
+        }
+        Err(Error::NotFound("nessun profilo di inferenza: creane uno in Agenti → Profili".into()))
     }
 
     /// Runs one tool on behalf of an external caller (workflow, MCP client, API) with the
