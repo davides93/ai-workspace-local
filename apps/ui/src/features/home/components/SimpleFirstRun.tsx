@@ -94,7 +94,7 @@ export function SimpleFirstRunPanel({ state, models, runtimes, profile, device, 
     case "connect": sentence = t("home.hai_gia_sul_disco_lo", { name: state.model.name }); break;
     case "no-runtime": sentence = t("home.su_questo_dispositivo_non_c"); action = "developer"; break;
     // The sentence names the button below it (it opens Discover directly in Simple mode): same label, so they never drift apart.
-    case "no-model": sentence = t("home.nessun_modello_del_catalogo_e", { action: t("models.scopri_modelli") }); action = "models"; break;
+    case "no-model": sentence = t("home.nessun_modello_del_catalogo_e", { action: t("home.scopri_modelli") }); action = "models"; break;
     case "loading": sentence = t("home.cerco_il_modello_piu_adatto"); action = "none"; break;
   }
 
@@ -121,7 +121,7 @@ export function SimpleFirstRunPanel({ state, models, runtimes, profile, device, 
         <div className="row">
           {action === "go" && <Button variant="primary" icon={state.kind === "chat" ? "plus" : "download"} disabled={busy && !error} onClick={go}>{error && working ? t("home.riprova") : label}</Button>}
           {action === "developer" && <Button onClick={() => showAll("/")}>{t("home.mostra_tutte_le_sezioni")}</Button>}
-          {action === "models" && <Button variant="primary" onClick={() => navigate("/models/explore?source=providers")}>{t("models.scopri_modelli")}</Button>}
+          {action === "models" && <Button variant="primary" onClick={() => navigate("/models/explore?source=providers")}>{t("home.scopri_modelli")}</Button>}
         </div>
       </div>
     </Panel>

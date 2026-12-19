@@ -1,5 +1,14 @@
 // Italian messages of "settings" (source of truth). One entry per line.
 export const settingsIt = {
+  "settings.h_versions": "Versioni degli harness",
+  "settings.h_archive_hint": "Importa la configurazione di un agente e gestisci le versioni salvate nell’archivio degli harness.",
+  "settings.h_agent": "Configurazione agente",
+  "settings.h_import": "Importa configurazione",
+  "settings.h_none": "Nessun harness salvato.",
+  "settings.h_active": "Versione attiva: {version}",
+  "settings.h_no_active": "Nessuna versione attiva",
+  "settings.h_activate": "Attiva la versione {version}",
+  "settings.h_archive_error": "Impossibile caricare o aggiornare l’archivio degli harness.",
   "settings.h_local": "Solo locale",
   "settings.h_day": "giorno",
   "settings.h_review": "Le routine preparano proposte da approvare. Il routing vale per tutto il livello selezionato. In modalità ibrida la chat può chiedere di usare il cloud.",
