@@ -18,6 +18,8 @@
   --surface-3: #dce6ee;
   --line: #76899b;
   --line-strong: #65798c;
+  --control-border: #73879b;
+  --track-bg: #73879b;
   --fg: #14202b;
   --fg-muted: #44566a;
   --fg-faint: #566a7e;
@@ -106,6 +108,8 @@
   --focus-width: 2px;
   --focus-offset: 2px;
   --focus-offset-inset: -2px;
+  --focus-outline: var(--focus-width) solid var(--accent);
+  --focus-outline-offset: var(--focus-offset);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
   --focus-ring-inset: inset 0 0 0 3px var(--surface);
 }
@@ -119,6 +123,8 @@
   --surface-3: #273846;
   --line: #63798c;
   --line-strong: #748b9f;
+  --control-border: #687e93;
+  --track-bg: #687e93;
   --fg: #e6eef5;
   --fg-muted: #9fb1c2;
   --fg-faint: #8fa3b5;

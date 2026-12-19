@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHotkey } from "../../shared/lib/useHotkey";
 import { toast } from "../../shared/lib/toast";
 import type { ApprovalItem, Item } from "./model/items";
@@ -180,18 +180,30 @@ export function useVoice(input: VoiceInput) {
     if (convoRef.current !== "off") stopConvo();
   });
 
-  return {
-    status: status.data,
-    supported: micSupported(),
-    available,
-    dictation,
-    convo,
-    level,
-    waitingApproval: convo === "thinking" && input.pending.length > 0,
-    toggleDictation: () => void dictate(),
-    toggleConvo,
-    stopConvo,
-  };
+  const dictateRef = useRef(dictate);
+  dictateRef.current = dictate;
+  const toggleConvoRef = useRef(toggleConvo);
+  toggleConvoRef.current = toggleConvo;
+  const stableToggleDictation = useCallback(() => void dictateRef.current(), []);
+  const stableToggleConvo = useCallback(() => toggleConvoRef.current(), []);
+  const supported = micSupported();
+  const waitingApproval = convo === "thinking" && input.pending.length > 0;
+
+  return useMemo(
+    () => ({
+      status: status.data,
+      supported,
+      available,
+      dictation,
+      convo,
+      level,
+      waitingApproval,
+      toggleDictation: stableToggleDictation,
+      toggleConvo: stableToggleConvo,
+      stopConvo,
+    }),
+    [status.data, supported, available, dictation, convo, level, waitingApproval, stableToggleDictation, stableToggleConvo, stopConvo],
+  );
 }
 
 export type VoiceController = ReturnType<typeof useVoice>;

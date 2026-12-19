@@ -65,7 +65,7 @@ for (const size of SIZES) {
       });
 
       test("simple chat: the strip of the downloads that go on", async ({ page }, info) => {
-        await openApp(page, "/models/catalog", { theme, mode: "developer" });
+        await openApp(page, "/models/explore", { theme, mode: "developer" });
         await startDownloadThenGoSimple(page);
         await expect(page.getByRole("region", { name: "Download in corso" })).toBeVisible();
         // The page's own heading renders a moment after the strip: scan only once it is there.
