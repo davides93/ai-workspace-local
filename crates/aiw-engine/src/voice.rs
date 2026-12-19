@@ -7,7 +7,7 @@ use aiw_core::api::{LocalModel, RuntimeInfo, Transcript, VoiceStatus};
 use aiw_core::{Error, Result};
 use aiw_runtimes::stt::{self, Audio};
 use serde_json::{Map, Value};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::time::Instant;
 
 /// Same cap as OpenAI's transcription API.
@@ -33,8 +33,8 @@ struct Choice {
 }
 
 fn http() -> &'static reqwest::Client {
-    static C: OnceLock<reqwest::Client> = OnceLock::new();
-    C.get_or_init(reqwest::Client::new)
+    static C: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+    &C
 }
 
 fn text<'a>(cfg: &'a Map<String, Value>, key: &str) -> Option<&'a str> {

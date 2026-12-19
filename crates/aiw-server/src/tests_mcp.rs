@@ -328,3 +328,56 @@ async fn mcp_enforces_browser_scope_and_explicit_grant_for_mcp_and_device_tokens
     }
     assert!(e.approvals().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oauth_start_blocks_cross_origin_resource_metadata_ssrf() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Canary listener that must receive zero requests.
+    let canary_hits = Arc::new(AtomicUsize::new(0));
+    let ch = canary_hits.clone();
+    let canary_app = axum::Router::new().fallback(move || {
+        let ch = ch.clone();
+        async move {
+            ch.fetch_add(1, Ordering::SeqCst);
+            StatusCode::OK
+        }
+    });
+    let canary_l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let canary_port = canary_l.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(canary_l, canary_app).await.unwrap() });
+
+    // Mock MCP server returning 401 with cross-origin loopback resource_metadata pointing to canary.
+    let mcp_hits = Arc::new(AtomicUsize::new(0));
+    let mh = mcp_hits.clone();
+    let mcp_app = axum::Router::new().route(
+        "/mcp",
+        post(move || {
+            let mh = mh.clone();
+            async move {
+                mh.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::UNAUTHORIZED,
+                    [("www-authenticate", format!("Bearer resource_metadata=\"http://127.0.0.1:{canary_port}/internal-canary\""))],
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let mcp_l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mcp_base = format!("http://{}", mcp_l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(mcp_l, mcp_app).await.unwrap() });
+
+    let (engine, _d, _w) = device("Dev", vec![]).await;
+    let api = serve(&engine).await;
+    let mut c = cfg(&mcp_base);
+    c.id = "ssrf-test".into();
+    c.name = "ssrf-test".into();
+    engine.save_mcp_server(c).await.unwrap();
+
+    let http = reqwest::Client::new();
+    let res = http.post(format!("{api}/api/mcp/servers/ssrf-test/oauth/start")).send().await.unwrap();
+    assert!(!res.status().is_success(), "oauth/start must fail when only cross-origin resource_metadata is provided");
+    assert!(mcp_hits.load(Ordering::SeqCst) >= 1, "mock MCP server must receive POST /mcp");
+    assert_eq!(canary_hits.load(Ordering::SeqCst), 0, "canary listener must receive 0 requests");
+}
