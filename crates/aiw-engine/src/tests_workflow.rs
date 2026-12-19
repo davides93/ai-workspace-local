@@ -395,7 +395,15 @@ async fn rewind_restores_originals_deletes_created_files_and_refuses_a_running_r
     // A run that is still going cannot be rewound.
     engine.0.runs.lock().unwrap().insert(
         "run_rw".into(),
-        RunHandle { session_id: None, cancel: CancellationToken::new(), events: vec![], done: false, origin: None },
+        RunHandle {
+            session_id: None,
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin: None,
+        },
     );
     assert!(matches!(engine.rewind("run_rw"), Err(Error::Conflict(_))));
     assert_eq!(std::fs::read_to_string(ws.path().join("vecchio.md")).unwrap(), "cambiato");

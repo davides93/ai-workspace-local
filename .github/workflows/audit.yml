@@ -45,7 +45,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [ui, desktop]
+        include:
+          - app: ui
+            audit_args: --omit=dev
+          - app: desktop
+            audit_args: ""
     defaults:
       run:
         working-directory: apps/${{ matrix.app }}
@@ -54,5 +58,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-      # Production dependencies only; fails from "high" upwards.
-      - run: npm audit --omit=dev --audit-level=high
+      # apps/ui audits production dependencies; apps/desktop audits all dependencies (fails from "high" upwards).
+      - run: npm audit ${{ matrix.audit_args }} --audit-level=high

@@ -342,14 +342,19 @@ test.describe("a secret typed in the message box", () => {
     });
   }
 
-  test("developer mode stays as it was: no warning and no extra space, for a person who types a key there", async ({ page }) => {
+  test("developer mode also warns without blocking sending, and omits the protected-field button when the agent cannot request one", async ({ page }) => {
     await openApp(page, "/chat/ses_pdf", { mode: "developer" });
-    await messageBox(page).fill(`Usa questa chiave ${FAKE_KEY} per il servizio`);
-    await expect(page.getByRole("status").filter({ hasText: "Sembra una chiave o un token" })).toHaveCount(0);
+    const box = messageBox(page);
+    const warning = page.getByRole("status").filter({ hasText: "Sembra una chiave o un token" });
+    await box.fill(`Usa questa chiave ${FAKE_KEY} per il servizio`);
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("Chiedi all'assistente di usare il campo protetto");
     await expect(page.getByRole("button", { name: "Togli il testo e chiedi il campo protetto" })).toHaveCount(0);
-    await expect(page.locator(".ws-secret")).toHaveCount(0);
     // Nothing blocks sending either.
     await expect(page.getByRole("button", { name: "Invia" })).toBeEnabled();
+    // Gone as soon as the key is removed.
+    await box.fill("Usa la chiave del servizio");
+    await expect(warning).toHaveCount(0);
   });
 
   test("an ordinary message raises nothing", async ({ page }) => {

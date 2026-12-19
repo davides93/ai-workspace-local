@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -316,8 +316,8 @@ pub fn join_wavs(parts: &[Vec<u8>]) -> Result<Vec<u8>> {
 // ----------------------------------------------------------------------------------- synthesis
 
 fn http() -> &'static reqwest::Client {
-    static C: OnceLock<reqwest::Client> = OnceLock::new();
-    C.get_or_init(reqwest::Client::new)
+    static C: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+    &C
 }
 
 fn temp_wav() -> PathBuf {
