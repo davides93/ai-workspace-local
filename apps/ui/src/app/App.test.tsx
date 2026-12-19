@@ -35,7 +35,7 @@ describe("App shell: simple interface", () => {
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     // Developer mode is inside a collapsed disclosure, not a top-level mode toggle.
     const adv = within(sheet).getByText("Avanzate");
@@ -47,7 +47,7 @@ describe("App shell: simple interface", () => {
   it("the Advanced disclosure in the menu switches to Developer: the collapsible rail groups appear and the address stays", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     await user.click(within(sheet).getByText("Avanzate"));
     await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));

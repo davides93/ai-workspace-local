@@ -50,7 +50,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
 
     // 6. Open DocumentsDrawer from MoreSheet
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const more = await screen.findByRole("dialog", { name: "Altro" });
     await user.click(within(more).getByRole("button", { name: "Documenti" }));
     expect(await screen.findByRole("dialog", { name: "Documenti" })).toBeInTheDocument();

@@ -40,7 +40,7 @@ for (const size of SIZES) {
       });
       test("the menu", async ({ page }, info) => {
         await openApp(page, "/chat", { theme });
-        await page.getByRole("button", { name: "Altro", exact: true }).first().click();
+        await page.getByRole("button", { name: /^Altro\b/ }).first().click();
         await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
