@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Link } from "../../../app/router";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
 import { Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
@@ -35,7 +35,7 @@ function Section({ title, aside, children, className }: { title: string; aside?:
  * read-only performance, context, plan, shared state, worktree, and checkpoints.
  * Rendered inline on desktop, in a drawer on tablets and in a sheet on phones.
  */
-export function InspectorBody({
+export const InspectorBody = memo(function InspectorBody({
   runState,
   agent,
   profile,
@@ -234,4 +234,4 @@ export function InspectorBody({
       {session && <CheckpointPanel key={`ck-${session.id}`} sessionId={session.id} running={running} />}
     </div>
   );
-}
+});
