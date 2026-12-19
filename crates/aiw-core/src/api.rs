@@ -3502,3 +3502,28 @@ pub struct AgentComputer {
     #[serde(default)]
     pub detail: Option<String>,
 }
+
+/// One harness (see `aiw_engine::harness`): `scope` is `agent` | `domain`; `active` is the active version, if any.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HarnessSummary {
+    pub id: String,
+    pub scope: String,
+    pub agent_id: Option<String>,
+    pub domain: Option<String>,
+    pub active: Option<u32>,
+    pub versions: Vec<u32>,
+}
+
+/// A version of a harness, named by harness and number (the parent of a new version).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HarnessRefInfo {
+    pub harness_id: String,
+    pub version: u32,
+}
+
+/// The files of one version (without `HARNESS.toml`), by relative path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HarnessVersionFiles {
+    pub n: u32,
+    pub files: std::collections::BTreeMap<String, String>,
+}
