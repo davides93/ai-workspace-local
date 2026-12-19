@@ -170,6 +170,18 @@ describe("QuestionCard: the focus", () => {
     other.remove();
   });
 
+  it("does not take the focus from the message box when the person is already typing in it", async () => {
+    const box = document.createElement("textarea");
+    box.id = "composer";
+    box.value = "Sto scrivendo";
+    document.body.append(box);
+    box.focus();
+    setup();
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(document.activeElement).toBe(box);
+    box.remove();
+  });
+
   it("announces the question for the screen reader a moment after it appears, once", async () => {
     setup();
     const status = screen.getByRole("status");

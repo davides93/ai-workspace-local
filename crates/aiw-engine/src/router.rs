@@ -66,6 +66,8 @@ use std::time::{Duration, Instant};
 pub const MIN_CONTEXT: u32 = 2048;
 /// Fallbacks a run may use after its first choice.
 pub const MAX_FALLBACKS: usize = 2;
+/// Most in-place OOM step-down retries (`gpu_layers` + context halving) on a single candidate.
+pub const MAX_IN_PLACE_RETRIES: usize = 24;
 /// Added to the priority of a runtime for a format that is not the first of its manifest's `formats`.
 pub const NON_NATIVE_PENALTY: u32 = 25;
 /// How long a failed candidate is skipped.
@@ -368,6 +370,8 @@ pub struct RouteInput<'a> {
     pub allow_remote: bool,
     /// Optional adviser task (`auto:<task>`) used to select task-mapped remote cloud models.
     pub task: Option<AdviserTask>,
+    /// True when the turn or task requires image/vision support.
+    pub require_vision: bool,
     pub skips: &'a [Skip],
     /// Accelerators the in-process engine was compiled with.
     pub embedded_accelerators: &'a [&'a str],
@@ -558,8 +562,8 @@ enum Eval {
     /// Not relevant to this model (another format, no chat): not listed.
     Irrelevant,
     Out(String),
-    /// The candidate, its placement score and its priority (lower is better).
-    In(Box<RouteCandidate>, u32, u32),
+    /// The candidate, whether it satisfies vision requirements, its placement score, and its priority (lower is better).
+    In(Box<RouteCandidate>, bool, u32, u32),
 }
 
 fn reason_for(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: u32) -> String {
@@ -591,7 +595,7 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
     if r.api == "none" || !r.capabilities.iter().any(|c| c == "chat") {
         return Eval::Irrelevant;
     }
-    let remote = r.kind == "remote";
+    let remote = r.is_external;
     let serves_by_name = r.status == "running" && !spec.id.is_empty() && r.loaded_models.iter().any(|m| m == &spec.id);
     // Which runtimes are relevant at all.
     if let Some(sys) = &spec.system_runtime {
@@ -652,11 +656,13 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         }
     }
     let ready = r.status == "running";
+    let want_vision = input.require_vision || input.task == Some(AdviserTask::Vision);
+    let vision_ok = !want_vision || r.capabilities.iter().any(|c| c == "vision");
     // A runtime whose manifest lists the format after others is not at home with it (vLLM and GGUF).
     let priority =
         r.route_priority + if r.formats.iter().position(|f| f == &spec.format).is_some_and(|i| i > 0) { NON_NATIVE_PENALTY } else { 0 };
     if remote {
-        return evaluate_remote(r, input, ready);
+        return evaluate_remote(r, input, ready, vision_ok);
     }
     if spec.system_runtime.is_some() {
         let c = RouteCandidate {
@@ -676,7 +682,7 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
             reason: "modello del sistema: nessuna memoria da caricare; ".to_string()
                 + if ready { "integrato nell'app" } else { "disponibile" },
         };
-        return Eval::In(Box::new(c), Place::NativeGpu.score() + 5, r.route_priority);
+        return Eval::In(Box::new(c), vision_ok, Place::NativeGpu.score() + 5, r.route_priority);
     }
     // Accelerators this runtime can use here.
     let mut manifest_accels: Vec<String> = r.accelerators.clone();
@@ -711,13 +717,13 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         };
         let p = Placement { place, accelerator: accel.clone(), context: want, need, kv, kv_estimated: est, gpu_layers: None };
         let c = candidate(r, &p, ready, true, want);
-        return Eval::In(Box::new(c), place.score(), priority);
+        return Eval::In(Box::new(c), vision_ok, place.score(), priority);
     }
     match place(spec, input.device, &usable, cpu_ok, want, cap, gpu_layers_cap) {
         Ok(p) => {
             let place = p.place;
             let c = candidate(r, &p, ready, false, want);
-            Eval::In(Box::new(c), place.score(), priority)
+            Eval::In(Box::new(c), vision_ok, place.score(), priority)
         }
         Err(e) => Eval::Out(e),
     }
@@ -822,7 +828,7 @@ pub(crate) fn resolve_remote_openai_model(r: &RuntimeInfo, task: Option<AdviserT
     r.loaded_models.iter().map(|m| m.trim()).find(|m| !m.is_empty() && !crate::defaults::looks_like_embedding_model(m)).map(str::to_string)
 }
 
-fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
+fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool, vision_ok: bool) -> Eval {
     let spec = input.model;
     let want = input.want_context;
     let (need, kv, est) = need_mb(spec, want);
@@ -892,21 +898,31 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         reason,
     };
     // A device whose memory was checked comes before a server about which nothing is known.
-    Eval::In(Box::new(c), u32::from(checked), r.route_priority)
+    Eval::In(Box::new(c), vision_ok, u32::from(checked), r.route_priority)
 }
 
 /// Ranks the runtimes for a model. See the module documentation for the order.
 pub fn rank(input: &RouteInput) -> RouteDecision {
-    let mut found: Vec<(RouteCandidate, u32, u32, usize)> = Vec::new();
+    let mut found: Vec<(RouteCandidate, bool, u32, u32, usize)> = Vec::new();
     let mut excluded = Vec::new();
     for (i, r) in input.runtimes.iter().enumerate() {
         match evaluate(r, input) {
             Eval::Irrelevant => {}
-            Eval::Out(reason) => excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason }),
-            Eval::In(c, score, priority) => found.push((*c, score, priority, i)),
+            Eval::Out(reason) => {
+                excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason, remote: r.is_external })
+            }
+            Eval::In(c, vision_ok, score, priority) => found.push((*c, vision_ok, score, priority, i)),
         }
     }
-    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.ready.cmp(&a.0.ready)).then_with(|| a.2.cmp(&b.2)).then_with(|| a.3.cmp(&b.3)));
+    found.sort_by(|a, b| {
+        (!b.0.remote)
+            .cmp(&!a.0.remote)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| b.0.ready.cmp(&a.0.ready))
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.4.cmp(&b.4))
+    });
     let candidates: Vec<RouteCandidate> = found
         .into_iter()
         .enumerate()
@@ -926,13 +942,13 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
     let hidden = input
         .runtimes
         .iter()
-        .filter(|r| r.api != "none" && r.capabilities.iter().any(|c| c == "chat") && r.kind != "remote")
+        .filter(|r| r.api != "none" && r.capabilities.iter().any(|c| c == "chat") && !r.is_external)
         .filter(|r| !spec.format.is_empty() && spec.system_runtime.is_none() && !r.formats.iter().any(|f| f == &spec.format))
         .count();
     if hidden > 0 {
         notes.push(format!("Altri {hidden} runtime non leggono il formato {}.", spec.format));
     }
-    if candidates.iter().any(|c: &RouteCandidate| c.runtime_id == "remote-openai") {
+    if candidates.iter().any(|c: &RouteCandidate| c.remote && c.runtime_id != "aiw-peer") {
         notes.push("Per un server remoto non ci sono dati sulla memoria: la stima non è fatta.".to_string());
     }
     RouteDecision { model: spec.id.clone(), wanted_context: input.want_context, candidates, excluded, notes }
@@ -1015,13 +1031,8 @@ impl RoutePlan {
             }
         }
         let escalation_reason = if steps.first().is_some_and(|s| s.remote) {
-            let local_excluded: Vec<String> = decision
-                .excluded
-                .iter()
-                .filter(|e| !matches!(e.runtime_id.as_str(), "remote-openai" | "aiw-peer"))
-                .take(3)
-                .map(|e| format!("{}: {}", e.runtime_name, e.reason))
-                .collect();
+            let local_excluded: Vec<String> =
+                decision.excluded.iter().filter(|e| !e.remote).take(3).map(|e| format!("{}: {}", e.runtime_name, e.reason)).collect();
             if local_excluded.is_empty() {
                 None
             } else {
@@ -1095,15 +1106,10 @@ impl crate::Engine {
         SessionRoutingPolicy { mode: self.routing_mode_for_session(session_id), allow_cloud_models: self.allow_cloud_models() }
     }
 
-    /// Whether the session itself has an explicit `local_only` override.
-    pub(crate) fn session_explicitly_local_only(&self, session_id: Option<&str>) -> bool {
-        session_id.and_then(|id| self.session_routing_mode(id)).and_then(|s| RoutingMode::parse_strict(&s)) == Some(RoutingMode::LocalOnly)
-    }
-
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
-        self.route_spec(&spec, context, allow_remote, None)
+        self.route_spec(&spec, context, allow_remote, None, false)
     }
 
     /// Whether remote cloud runtimes (`kind == "remote"`) are allowed by `privacy.allow_cloud_models`.
@@ -1111,13 +1117,10 @@ impl crate::Engine {
         self.0.config.get("privacy.allow_cloud_models").and_then(|v| v.as_bool()).unwrap_or(true)
     }
 
-    /// True when `runtime_id` refers to a runtime whose manifest/info declares `kind == "remote"`.
+    /// True when `runtime_id` sends prompts off the local device (a `remote` runtime without a
+    /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
     pub(crate) fn is_remote_runtime(&self, runtime_id: &str) -> bool {
-        self.0
-            .runtimes
-            .info(runtime_id)
-            .map(|r| r.kind == "remote")
-            .unwrap_or_else(|_| self.0.runtimes.manifest(runtime_id).map(|m| m.kind == "remote").unwrap_or(false))
+        self.0.runtimes.is_external_runtime(runtime_id)
     }
 
     /// Clear localized error returned when `privacy.allow_cloud_models` or `routing.mode = "local_only"` blocks a remote runtime.
@@ -1184,6 +1187,7 @@ impl crate::Engine {
         context: Option<u32>,
         allow_remote: bool,
         task: Option<AdviserTask>,
+        require_vision: bool,
     ) -> RouteDecision {
         let want =
             context.filter(|c| *c > 0).unwrap_or(8192).min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
@@ -1199,16 +1203,15 @@ impl crate::Engine {
             peers: &peers,
             allow_remote,
             task,
+            require_vision: require_vision || task == Some(AdviserTask::Vision),
             skips: &skips,
             embedded_accelerators: &compiled,
         })
     }
 
     fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
-        let (runtime_name, remote) = match self.0.runtimes.manifest(&p.runtime_id) {
-            Ok(m) => (m.name, m.kind == "remote"),
-            Err(_) => (p.runtime_id.clone(), false),
-        };
+        let runtime_name = self.0.runtimes.manifest(&p.runtime_id).map(|m| m.name).unwrap_or_else(|_| p.runtime_id.clone());
+        let remote = self.is_remote_runtime(&p.runtime_id);
         RouteStep {
             runtime_id: p.runtime_id.clone(),
             runtime_name,
@@ -1246,8 +1249,19 @@ impl crate::Engine {
     /// (a per-session override already clamped so it cannot loosen `local_only`).
     pub(crate) fn resolve_runtime_with_mode(
         &self,
+        p: InferenceProfile,
+        mode: RoutingMode,
+    ) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        self.resolve_runtime_with_options(p, mode, false)
+    }
+
+    /// Like [`Engine::resolve_runtime_with_mode`], additionally taking whether the turn requires
+    /// vision support so vision-capable runtimes rank ahead of text-only ones.
+    pub(crate) fn resolve_runtime_with_options(
+        &self,
         mut p: InferenceProfile,
         mode: RoutingMode,
+        require_vision: bool,
     ) -> Result<(InferenceProfile, Option<RoutePlan>)> {
         let allow_cloud = mode.allows_remote() && self.allow_cloud_models();
         let fallback_step = self.resolve_fallback_step(&p)?;
@@ -1302,7 +1316,7 @@ impl crate::Engine {
         let allow_remote = mode.allows_remote() && (task.is_some() || p.params.allow_remote);
         p.params.allow_remote = allow_remote;
         let spec = self.model_spec(&p.model);
-        let decision = self.route_spec(&spec, p.params.context, allow_remote, task);
+        let decision = self.route_spec(&spec, p.params.context, allow_remote, task, require_vision || task == Some(AdviserTask::Vision));
         let mut extra = Vec::new();
         // A system model that fails continues on the smallest local model.
         if spec.system_runtime.is_some() {
@@ -1405,6 +1419,24 @@ pub(crate) struct RouteEnv {
     pub confirm_remote: Option<RemoteConfirmer>,
 }
 
+fn in_place_oom_note(runtime_name: &str, gpu_retry: bool, ctx_retry: bool, gpu_layers: Option<i32>, ctx: u32) -> String {
+    match (gpu_retry, ctx_retry, gpu_layers) {
+        (true, true, Some(0)) => {
+            format!("{runtime_name} non ha abbastanza memoria: uso solo CPU e contesto {ctx}")
+        }
+        (true, true, Some(g)) => {
+            format!("{runtime_name} non ha abbastanza memoria: uso {g} layer GPU e contesto {ctx}")
+        }
+        (true, false, Some(0)) => {
+            format!("{runtime_name} non ha abbastanza memoria su GPU: uso solo CPU")
+        }
+        (true, false, Some(g)) => {
+            format!("{runtime_name} non ha abbastanza memoria su GPU: uso {g} layer GPU")
+        }
+        _ => format!("{runtime_name} non ha abbastanza memoria con il contesto richiesto: uso contesto {ctx}"),
+    }
+}
+
 /// Starts the first step of `plan`, from `from` on, that works. A step that fails is remembered (so
 /// that it is skipped for a while); a memory failure first steps down `gpu_layers` toward zero
 /// (CPU-only) and then halves the context before failing over to the next candidate. Returns the
@@ -1437,21 +1469,7 @@ pub(crate) async fn start_chain(
                     if let Some((name, kind)) = failed.take() {
                         (env.notify)(&effective, &name, &fallback_note(&name, kind, &step.runtime_name));
                     } else if gpu_retry || ctx_retry {
-                        let note = match (gpu_retry, ctx_retry, gpu_layers) {
-                            (true, true, Some(0)) => {
-                                format!("{} non ha abbastanza memoria: uso solo CPU e contesto {ctx}", step.runtime_name)
-                            }
-                            (true, true, Some(g)) => {
-                                format!("{} non ha abbastanza memoria: uso {g} layer GPU e contesto {ctx}", step.runtime_name)
-                            }
-                            (true, false, Some(0)) => {
-                                format!("{} non ha abbastanza memoria su GPU: uso solo CPU", step.runtime_name)
-                            }
-                            (true, false, Some(g)) => {
-                                format!("{} non ha abbastanza memoria su GPU: uso {g} layer GPU", step.runtime_name)
-                            }
-                            _ => format!("{} non ha abbastanza memoria con il contesto richiesto: uso contesto {ctx}", step.runtime_name),
-                        };
+                        let note = in_place_oom_note(&step.runtime_name, gpu_retry, ctx_retry, gpu_layers, ctx);
                         (env.notify)(&effective, &step.runtime_name, &note);
                     }
                     return Ok((i, effective, b));
@@ -1489,23 +1507,27 @@ pub(crate) async fn start_chain(
     Err(last)
 }
 
+struct ActiveRouteState {
+    step: RouteStep,
+    gpu_retry: bool,
+    ctx_retry: bool,
+}
+
 /// The backend of a run whose runtime was chosen by the router: the first candidate that starts,
-/// and, if it fails on the first request with a load, context-overflow, or unsupported-capability
-/// error, the next ones (up to the remaining steps in the plan, never once the reply has started,
-/// and never a remote device unless hybrid routing / profile policy allows it).
+/// and, if it fails on the first request with a memory error, steps down `gpu_layers` and halves
+/// `context` in place before moving on to the next candidates (up to the remaining steps in the
+/// plan, never once the reply has started, and never a remote device unless hybrid routing /
+/// profile policy allows it).
 pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result<Arc<dyn ChatBackend>> {
     let (index, active_step, backend) = start_chain(plan, 0, None, &env).await?;
-    if index + 1 >= plan.steps.len() {
-        return Ok(backend);
-    }
     let cursor = Arc::new(AtomicUsize::new(index));
-    let current_step = Arc::new(Mutex::new(active_step));
+    let state = Arc::new(Mutex::new(ActiveRouteState { step: active_step, gpu_retry: false, ctx_retry: false }));
     let plan = Arc::new(plan.clone());
     let left = plan.steps.len().saturating_sub(index + 1);
     let resolver: aiw_runtimes::FallbackResolver = {
         let (plan, env) = (plan.clone(), env.clone());
         Arc::new(move |attempt| {
-            let (plan, env, cursor, current_step) = (plan.clone(), env.clone(), cursor.clone(), current_step.clone());
+            let (plan, env, cursor, state) = (plan.clone(), env.clone(), cursor.clone(), state.clone());
             Box::pin(async move {
                 let kind = FailureKind::classify(&attempt.error);
                 let cap_or_ctx = matches!(kind, FailureKind::ContextOverflow | FailureKind::UnsupportedCapability)
@@ -1514,11 +1536,76 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                     return None;
                 }
                 let current = cursor.load(Ordering::SeqCst);
-                let step = current_step.lock().unwrap().clone();
+                let (step, mut gpu_retry, mut ctx_retry) = {
+                    let g = state.lock().unwrap();
+                    (g.step.clone(), g.gpu_retry, g.ctx_retry)
+                };
                 let capability = kind.allows_profile_fallback() || cap_or_ctx;
                 if kind.is_load_error() {
                     env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), step.gpu_layers, &attempt.error);
                 }
+
+                // Handle request-time memory errors in place: step down gpu_layers toward 0
+                // (CPU-only) and then halve context down to MIN_CONTEXT before switching runtimes.
+                if kind == FailureKind::Memory {
+                    let mut ctx = step.context;
+                    let mut gpu_layers = step.gpu_layers;
+                    loop {
+                        if let Some(next_g) = gpu_layers.and_then(|g| next_gpu_layers(g, plan.block_count)) {
+                            gpu_retry = true;
+                            gpu_layers = Some(next_g);
+                        } else if ctx / 2 >= MIN_CONTEXT {
+                            ctx_retry = true;
+                            ctx /= 2;
+                        } else {
+                            break;
+                        }
+                        match (env.starter)(&step, ctx, gpu_layers).await {
+                            Ok(backend) => {
+                                let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
+                                {
+                                    let mut g = state.lock().unwrap();
+                                    g.step = effective.clone();
+                                    g.gpu_retry = gpu_retry;
+                                    g.ctx_retry = ctx_retry;
+                                }
+                                let note = in_place_oom_note(&effective.runtime_name, gpu_retry, ctx_retry, gpu_layers, ctx);
+                                let env_notify = env.clone();
+                                let state_notify = state.clone();
+                                let effective_notify = effective.clone();
+                                let on_success: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                                    (env_notify.notify)(&effective_notify, &effective_notify.runtime_name, &note);
+                                    let mut g = state_notify.lock().unwrap();
+                                    g.gpu_retry = false;
+                                    g.ctx_retry = false;
+                                });
+                                return Some(aiw_runtimes::Fallback {
+                                    backend,
+                                    model: effective.model,
+                                    prefix: None,
+                                    in_place: true,
+                                    on_success: Some(on_success),
+                                });
+                            }
+                            Err(e) => {
+                                let text = e.to_string();
+                                let start_kind = FailureKind::classify(&text);
+                                tracing::warn!("runtime {} non è utilizzabile per {}: {text}", step.runtime_id, step.model);
+                                if start_kind.is_load_error() {
+                                    env.memory.record(&step.runtime_id, &step.model, start_kind, Some(ctx), gpu_layers, &text);
+                                }
+                                if matches!(e, Error::Cancelled) || e.is_denied() {
+                                    return None;
+                                }
+                                if start_kind == FailureKind::Memory {
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 // A missing capability (vision, tools) is a property of the model, so another
                 // local runtime of the same model is skipped. A context overflow is not: the next
                 // local candidate may have a larger window and must be tried before any cloud step.
@@ -1535,14 +1622,25 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                 } else {
                     return None;
                 };
+                if next_from >= plan.steps.len() {
+                    return None;
+                }
                 let (i, next_step, backend) = start_chain(&plan, next_from, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
                 cursor.store(i, Ordering::SeqCst);
-                *current_step.lock().unwrap() = next_step;
-                Some(aiw_runtimes::Fallback { backend, model: plan.steps[i].model.clone(), prefix: None })
+                *state.lock().unwrap() = ActiveRouteState { step: next_step, gpu_retry: false, ctx_retry: false };
+                Some(aiw_runtimes::Fallback {
+                    backend,
+                    model: plan.steps[i].model.clone(),
+                    prefix: None,
+                    in_place: false,
+                    on_success: None,
+                })
             })
         })
     };
-    Ok(Arc::new(aiw_runtimes::FallbackBackend::new(backend, resolver).with_max_fallbacks(left)))
+    Ok(Arc::new(
+        aiw_runtimes::FallbackBackend::new(backend, resolver).with_max_fallbacks(left).with_max_in_place_retries(MAX_IN_PLACE_RETRIES),
+    ))
 }
 
 impl crate::Engine {
@@ -1716,6 +1814,7 @@ impl crate::Engine {
                             return Ok(());
                         }
                     }
+                    let privacy = engine.0.runtimes.effective_privacy_config(&step.runtime_id);
                     let req = ApprovalRequest {
                         id: new_id("apr"),
                         run_id: rid.clone(),
@@ -1725,6 +1824,8 @@ impl crate::Engine {
                             "runtime_name": step.runtime_name,
                             "model": step.model,
                             "reason": reason,
+                            "privacy_mode": privacy.mode.as_str(),
+                            "image_policy": privacy.image_policy.as_str(),
                         }),
                         reason: format!("Invio della richiesta al modello remoto «{}» ({}): {}", step.model, step.runtime_name, reason),
                         risk: "medium".into(),

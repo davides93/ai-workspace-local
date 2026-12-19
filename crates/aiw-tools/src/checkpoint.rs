@@ -5,8 +5,8 @@
 //! folder records the workspace root of the run and the files the run created, which have no
 //! original: a rewind puts the originals back and deletes the created files.
 
-use crate::canonical_lenient;
 use aiw_core::api::{CheckpointInfo, RewindResult};
+use aiw_core::paths::canonical_lenient;
 use aiw_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};

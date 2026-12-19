@@ -1,7 +1,7 @@
 # The agent's computer, first piece: a browser the agent drives and the person can watch (Chrome DevTools Protocol on 9222).
 # Built on the person's computer by `aiw containers up <agent>`; nothing is pulled from an AIW registry.
-# NOTE: the base image is pinned by tag, not yet by digest (the digest could not be verified when this was written).
-FROM debian:bookworm-slim
+# Base image is pinned to a multi-arch manifest-list digest (linux/amd64 + linux/arm64).
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji ca-certificates tini socat \

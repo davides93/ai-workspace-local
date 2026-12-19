@@ -107,4 +107,14 @@ describe("legacyRedirect", () => {
       expect(resolveRoute(ROUTES, legacyRedirect(old)!)).not.toBeNull();
     }
   });
+  it("normalizes legacy model discovery tabs and agents profiles tab while preserving query params", () => {
+    expect(legacyRedirect("#/models/gallery")).toBe("#/models/explore?preset=device");
+    expect(legacyRedirect("#/models/gallery?q=qwen")).toBe("#/models/explore?preset=device&q=qwen");
+    expect(legacyRedirect("#/models/catalog")).toBe("#/models/explore");
+    expect(legacyRedirect("#/models/catalog?q=gemma&compat=1")).toBe("#/models/explore?q=gemma&compat=1");
+    expect(legacyRedirect("#/models/discover")).toBe("#/models/explore?source=providers");
+    expect(legacyRedirect("#/models/discover?provider=url&url=test")).toBe("#/models/explore?source=providers&provider=url&url=test");
+    expect(legacyRedirect("#/agents?tab=profiles")).toBe("#/models/profiles");
+    expect(legacyRedirect("#agents?tab=profiles")).toBe("#/models/profiles");
+  });
 });

@@ -7,7 +7,7 @@ use aiw_core::{Error, Result};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const LOG_LINES: usize = 400;
@@ -176,8 +176,8 @@ const PORT_REUSE_WINDOW: Duration = Duration::from_secs(60);
 const PORT_MAX_ATTEMPTS: usize = 50;
 
 fn free_port() -> Result<u16> {
-    static RECENT: OnceLock<Mutex<HashMap<u16, Instant>>> = OnceLock::new();
-    let mut recent = RECENT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    static RECENT: LazyLock<Mutex<HashMap<u16, Instant>>> = LazyLock::new(Default::default);
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
     claim_port(&mut recent, PORT_REUSE_WINDOW, || {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         Ok((listener.local_addr()?.port(), listener))

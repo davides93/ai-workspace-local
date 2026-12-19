@@ -9,6 +9,9 @@ const CODE_MESSAGES: Record<string, MessageKey> = {
 export function errorMessage(e: unknown): string {
   // Browser network failures have English, engine-specific wording: say it in the interface language.
   if (e instanceof TypeError && /failed to fetch|networkerror|load failed|network request failed/i.test(e.message)) return t("common.error_network");
+  if (e && typeof e === "object" && "name" in e && ((e as { name: unknown }).name === "TimeoutError" || (e as { name: unknown }).name === "AbortError")) {
+    return t("common.error_timeout");
+  }
   if (e instanceof ApiError && e.code && e.code in CODE_MESSAGES) {
     const params: Params = {};
     for (const [k, v] of Object.entries(e.params ?? {})) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { cx } from "../lib/cx";
 import { emptyRow, isKeptRow, renameRow, type KvRow } from "../lib/kvRows";
+import { useListRemovalFocus } from "../lib/useListRemovalFocus";
 import { Button, IconButton } from "./Button";
 import "./KeyValueEditor.css";
 
@@ -30,6 +31,7 @@ export function KeyValueEditor({ idPrefix, label, rows, onChange, keyLabel = t("
   emptyText?: string;
 }) {
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLDivElement, HTMLButtonElement>(rows.length);
   // "Cambia" empties the value: the field takes the focus once it is editable.
   const [focusRow, setFocusRow] = useState<string | null>(null);
   useEffect(() => {
@@ -48,7 +50,7 @@ export function KeyValueEditor({ idPrefix, label, rows, onChange, keyLabel = t("
     });
 
   return (
-    <div className="kve" role="group" aria-label={label}>
+    <div ref={listRef} className="kve" role="group" aria-label={label}>
       {rows.length === 0 && emptyText && <p className="faint text-sm">{emptyText}</p>}
       {rows.map((r, i) => {
         const kept = mask !== undefined && isKeptRow(r, mask);
@@ -85,13 +87,20 @@ export function KeyValueEditor({ idPrefix, label, rows, onChange, keyLabel = t("
                   {shown ? t("ui.nascondi") : t("ui.mostra")}
                 </Button>
               )}
-              <IconButton aria-label={t("ui.rimuovi_la_riga", { p: i + 1 })} icon="trash" size={16} onClick={() => onChange(rows.filter((x) => x.id !== r.id))} />
+              <IconButton
+                aria-label={t("ui.rimuovi_la_riga", { p: i + 1 })}
+                icon="trash" size={16} data-row-remove=""
+                onClick={() => {
+                  markRemoved(i);
+                  onChange(rows.filter((x) => x.id !== r.id));
+                }}
+              />
             </div>
           </div>
         );
       })}
       <div>
-        <Button size="sm" icon="plus" onClick={() => onChange([...rows, emptyRow()])}>{addLabel}</Button>
+        <Button ref={fallbackRef} size="sm" icon="plus" onClick={() => onChange([...rows, emptyRow()])}>{addLabel}</Button>
       </div>
     </div>
   );

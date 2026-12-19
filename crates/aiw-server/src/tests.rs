@@ -291,7 +291,7 @@ async fn webhook_runs_the_workflow_with_the_payload() {
 
     // GitHub-style HMAC signature of the body.
     let mac = aiw_engine::webhook::hmac_sha256(secret.as_bytes(), br#"{"order": "42"}"#);
-    let sig = format!("sha256={}", mac.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let sig = format!("sha256={}", aiw_core::hex_encode(&mac));
     let r = tower::ServiceExt::oneshot(app.clone(), call(Some(("x-hub-signature-256", sig)))).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
@@ -512,15 +512,89 @@ async fn voice_transcribes_with_whisper_and_never_bounces_between_devices() {
     assert!(log[0].contains("file:audio/wav:1200") && log[0].contains("language=it") && log[0].contains("response_format=json"), "{log:?}");
     assert!(!log[1].contains("language="), "with language auto nothing is forced: {log:?}");
 
-    // Only a paired device left: the app may use it, but a request that came from another device
-    // is not forwarded (two devices without whisper would bounce the audio forever).
+    // Only a paired device left: blocked under default local_only, allowed in hybrid_auto,
+    // and a request that came from another device is still never forwarded (no bouncing).
     set(&e, "whisper-server", "base_url", "");
     set(&e, "aiw-peer", "base_url", "http://127.0.0.1:9/v1");
     e.refresh_runtimes().await;
     let (_, st) = dispatch(app.clone(), "GET", "/api/voice", None).await;
+    assert_eq!((st["available"].as_bool(), st["runtime"].as_str()), (Some(false), None), "{st}");
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let (_, st) = dispatch(app.clone(), "GET", "/api/voice", None).await;
     assert_eq!(st["runtime"], "aiw-peer", "{st}");
     let (code, err) = upload(app.clone(), wav(300), "json").await;
     assert_eq!(code, 422, "{err}");
+}
+
+#[tokio::test]
+async fn voice_stt_blocks_remote_egress_under_policy() {
+    use axum::routing::post;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let seen = hits.clone();
+    let mock = Router::new().route(
+        "/v1/audio/transcriptions",
+        post(move || {
+            let seen = seen.clone();
+            async move {
+                seen.fetch_add(1, Ordering::SeqCst);
+                axum::Json(json!({"text": "should not be reached"}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+    let (app, e, _d, _w) = app().await;
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    for id in ["remote-openai", "aiw-peer"] {
+        let mut m = Map::new();
+        m.insert("base_url".into(), json!(mock_url));
+        e.update_runtime_settings(id, m).unwrap();
+    }
+
+    // Case 1 (auto -> aiw-peer): must not advertise or reach mock listener.
+    let (_, st) = dispatch(app.clone(), "GET", "/api/voice", None).await;
+    assert_eq!((st["available"].as_bool(), st["runtime"].as_str()), (Some(false), None), "{st}");
+    let (code, _) = send_bytes(app.clone(), "/api/voice/transcribe", "audio/wav", wav(300)).await;
+    assert_ne!(code, 200);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+    // Case 2 & 3 (explicit remote-openai): HTTP 403 on both endpoints and 0 hits.
+    e.set_config("global", "voice.stt_runtime", json!("remote-openai")).unwrap();
+    let (code, err) = send_bytes(app.clone(), "/api/voice/transcribe", "audio/wav", wav(300)).await;
+    assert_eq!(code, 403, "{err}");
+    let (code, err) = upload(app.clone(), wav(300), "json").await;
+    assert_eq!(code, 403, "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+    // Explicit aiw-peer: HTTP 403 on both endpoints and 0 hits.
+    e.set_config("global", "voice.stt_runtime", json!("aiw-peer")).unwrap();
+    let (code, err) = send_bytes(app.clone(), "/api/voice/transcribe", "audio/wav", wav(300)).await;
+    assert_eq!(code, 403, "{err}");
+    let (code, err) = upload(app.clone(), wav(300), "json").await;
+    assert_eq!(code, 403, "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+    // hybrid_ask with allow_cloud_models = true: still HTTP 403 and 0 hits.
+    e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    e.set_config("global", "voice.stt_runtime", json!("remote-openai")).unwrap();
+    let (code, err) = send_bytes(app.clone(), "/api/voice/transcribe", "audio/wav", wav(300)).await;
+    assert_eq!(code, 403, "{err}");
+    let (code, err) = upload(app.clone(), wav(300), "json").await;
+    assert_eq!(code, 403, "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+    // hybrid_auto with allow_cloud_models = true: explicit remote-openai succeeds.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    let (code, t) = send_bytes(app.clone(), "/api/voice/transcribe", "audio/wav", wav(300)).await;
+    assert_eq!(code, 200, "{t}");
+    assert_eq!(t["text"], "should not be reached");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
