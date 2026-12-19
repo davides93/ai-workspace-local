@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ComponentPropsWithRef, ReactNode } from "react";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
@@ -23,7 +23,7 @@ export function Button({ variant = "default", size = "md", icon, srSuffix, class
   );
 }
 
-export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "aria-label" | "children"> {
+export interface IconButtonProps extends Omit<ComponentPropsWithRef<"button">, "className" | "aria-label" | "children"> {
   /** An icon-only control needs an accessible name. */
   "aria-label": string;
   icon: string;
@@ -31,9 +31,9 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   className?: string;
 }
 
-export function IconButton({ icon, size = 18, className, type = "button", title, ...rest }: IconButtonProps) {
+export function IconButton({ icon, size = 18, className, type = "button", title, ref, ...rest }: IconButtonProps) {
   return (
-    <button type={type} className={cx("icon-btn", className)} title={title ?? rest["aria-label"]} {...rest}>
+    <button ref={ref} type={type} className={cx("icon-btn", className)} title={title ?? rest["aria-label"]} {...rest}>
       <Icon name={icon} size={size} />
     </button>
   );
