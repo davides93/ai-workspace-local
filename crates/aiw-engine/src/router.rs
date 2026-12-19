@@ -1716,6 +1716,7 @@ impl crate::Engine {
                             return Ok(());
                         }
                     }
+                    let privacy = engine.0.runtimes.effective_privacy_config(&step.runtime_id);
                     let req = ApprovalRequest {
                         id: new_id("apr"),
                         run_id: rid.clone(),
@@ -1725,6 +1726,8 @@ impl crate::Engine {
                             "runtime_name": step.runtime_name,
                             "model": step.model,
                             "reason": reason,
+                            "privacy_mode": privacy.mode.as_str(),
+                            "image_policy": privacy.image_policy.as_str(),
                         }),
                         reason: format!("Invio della richiesta al modello remoto «{}» ({}): {}", step.model, step.runtime_name, reason),
                         risk: "medium".into(),

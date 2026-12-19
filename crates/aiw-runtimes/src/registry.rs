@@ -237,6 +237,15 @@ impl RuntimeRegistry {
         PrivacyConfig::resolve(&m.id, overrides.as_ref(), settings, self.privacy_defaults())
     }
 
+    /// Resolves the effective privacy configuration (`privacy_mode`, `image_policy`, `embed_policy`)
+    /// for runtime `id`, combining manifest defaults, per-runtime overrides, and workspace defaults.
+    /// Falls back to workspace defaults when no manifest is registered for `id`.
+    pub fn effective_privacy_config(&self, id: &str) -> PrivacyConfig {
+        let settings = self.settings(id).unwrap_or_default();
+        let overrides = self.overrides.read().unwrap().get(id).cloned();
+        PrivacyConfig::resolve(id, overrides.as_ref(), &settings, self.privacy_defaults())
+    }
+
     /// Wraps any non-loopback backend (`remote` or external `sidecar`) in [`PrivacyMaskingBackend`]
     /// when the effective privacy mode is enabled (`mask` or `strict`). Loopback URLs and runtimes
     /// with `privacy_mode = "off"` (such as trusted `aiw-peer` LAN peers by default) receive the
