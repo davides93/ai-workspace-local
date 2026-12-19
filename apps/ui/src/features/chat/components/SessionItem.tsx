@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { cx } from "../../../shared/lib/cx";
 import { relTime } from "../../../shared/lib/format";
-import { Icon, IconButton, Led, type LedTone } from "../../../shared/ui";
+import { FieldError, Icon, IconButton, Input, Led, type LedTone } from "../../../shared/ui";
 import type { Session } from "../../../shared/api/types";
 import { RUN_STATUS_LABEL } from "../model/labels";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
@@ -17,6 +17,7 @@ function RenameForm({ session, onDone }: { session: Session; onDone: (restoreFoc
   const rename = useRenameSession();
   const [value, setValue] = useState(session.title);
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     input.current?.focus();
@@ -40,11 +41,11 @@ function RenameForm({ session, onDone }: { session: Session; onDone: (restoreFoc
   return (
     <form className="ws-rename" onSubmit={submit} onKeyDown={onKey} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && !rename.isPending && onDone(false)}>
       <div className="ws-rename-row">
-        <input
+        <Input
           ref={input}
-          className="input"
           aria-label={t("chat.nuovo_titolo_della_sessione")}
           aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           value={value}
           maxLength={MAX_TITLE}
           disabled={rename.isPending}
@@ -56,7 +57,7 @@ function RenameForm({ session, onDone }: { session: Session; onDone: (restoreFoc
         <IconButton type="submit" aria-label={t("chat.salva_il_titolo")} icon="check" size={16} disabled={rename.isPending} />
         <IconButton aria-label={t("chat.annulla_la_modifica")} icon="close" size={16} onClick={() => !rename.isPending && onDone(true)} />
       </div>
-      {error && <span className="field-error" role="alert">{error}</span>}
+      {error && <FieldError id={errorId} message={error} />}
     </form>
   );
 }

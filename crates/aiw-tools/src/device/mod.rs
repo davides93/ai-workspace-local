@@ -3,15 +3,18 @@
 //! (`local`, `adb:`, `peer:`, `computer:`); deny-list matching is exact string equality; a lease is
 //! valid on `[granted_at_ms, granted_at_ms + ttl_ms)`; `Drag` checks both endpoints.
 //! Deserialization goes through `DeviceId::parse` and `Lease::new`, so invalid JSON is refused.
-//! NOTE: `deny_apps` naming an app that is unknown to the adapter is fail-open (the app is simply not matched): to be decided in D2.
+//! NOTE: `deny_apps` naming an app that is unknown to the adapter is fail-open (the app is simply not matched): D2 (`AdbAdapter`) is fail-closed: with a non-empty `deny_apps` and an unknown foreground app it rejects.
 
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+pub mod adb;
 pub mod fake;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_adb;
 
 pub use fake::FakeAdapter;
 

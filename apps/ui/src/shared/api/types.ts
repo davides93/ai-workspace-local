@@ -2316,3 +2316,12 @@ export interface WorkspaceEvent {
   topic: WorkspaceTopic;
   ts: number;
 }
+
+export interface HarnessSummary {
+  id: string;
+  scope: "agent" | "domain";
+  agent_id: string | null;
+  domain: string | null;
+  active: number | null;
+  versions: number[];
+}
