@@ -175,8 +175,17 @@ export function useDeleteFeedback(sessionId: string | null) {
 export function useStartRun() {
   const api = useApi();
   return useMutation({
-    mutationFn: (v: { sessionId: string; input: string; kind?: "a2ui.action"; thinking?: ThinkingMode; attachments?: AttachmentUpload[] }) =>
-      api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
+    mutationFn: (v: {
+      sessionId: string;
+      input: string;
+      kind?: "a2ui.action";
+      thinking?: ThinkingMode;
+      attachments?: AttachmentUpload[];
+      knowledgeCollections?: string[];
+    }) =>
+      v.knowledgeCollections?.length
+        ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections)
+        : api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
     // The chat reports the failure itself (with the right wording): skip the generic toast.
     meta: { handled: true },
   });

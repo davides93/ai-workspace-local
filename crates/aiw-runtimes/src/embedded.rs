@@ -143,6 +143,7 @@ impl Inner {
 
 /// Renders the conversation with the model's own chat template (falls back to ChatML).
 pub fn render_prompt(model: &LlamaModel, req: &ChatRequest) -> Result<String> {
+    crate::textproto::reject_embedded_images(req)?;
     let msgs = crate::textproto::chat_turns(req);
     let chat: Vec<LlamaChatMessage> = msgs
         .into_iter()
@@ -300,6 +301,7 @@ impl ChatBackend for EmbeddedLlama {
     }
 
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
+        crate::textproto::reject_embedded_images(&req)?;
         let inner = self.inner.clone();
         let settings = effective_settings(&inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -386,6 +388,30 @@ mod tests {
         p.extend(b"!");
         assert_eq!(take_utf8(&mut p), "è!");
         assert!(p.is_empty());
+    }
+
+    #[tokio::test]
+    async fn chat_rejects_image_requests_fail_closed() {
+        let engine = EmbeddedLlama::new(Arc::new(|_| None), EmbeddedSettings::default());
+        let req = ChatRequest {
+            model: "vision-model".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![
+                    ContentPart::Text { text: "Descrivi".into() },
+                    ContentPart::ImageUrl { image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() } },
+                ])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let err = match engine.chat(req, CancellationToken::new()).await {
+            Ok(_) => panic!("image requests must be rejected by EmbeddedLlama::chat"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, Error::Unsupported(_)), "expected Error::Unsupported, got {err:?}");
+        let msg = err.to_string().to_lowercase();
+        assert!(msg.contains("vision") && msg.contains("non supporta le immagini"), "{msg}");
     }
 
     /// Real model test: `AIW_TEST_GGUF=/path/model.gguf cargo test -p aiw-runtimes --features llama-embedded -- --ignored`

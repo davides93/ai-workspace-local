@@ -9,7 +9,8 @@ import { useCancelDownload, useCatalog, useModelProviders, useModels, usePullMod
 import { hiddenCount } from "../model/adviser";
 import { catalogSize, catalogState, findCatalogJob } from "../model/catalog";
 import { etaSeconds, formatEta, progressRatio } from "../model/downloads";
-import { filterCatalog, matchesQuery } from "../model/filters";
+import { matchesQuery } from "../../../shared/lib/text";
+import { filterCatalog } from "../model/filters";
 import { findInstalled, findSystem, galleryModels } from "../model/gallery";
 import { discoverProviders, hasSettings, isUrlProvider, pickProvider, providerNote } from "../model/providers";
 import { useQueryText } from "../useQueryText";

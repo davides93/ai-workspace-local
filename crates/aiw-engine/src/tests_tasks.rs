@@ -5,11 +5,12 @@
 use super::tests::engine;
 use super::*;
 use aiw_core::api::{BackgroundTask, BudgetLimits, Proposal, TaskResume, TaskStart};
-use aiw_core::datetime::{Duration as D, Local};
+use aiw_core::datetime::{format_rfc3339_zoned, SecondsFormat};
 use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream, ScriptedBackend};
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput};
 use async_trait::async_trait;
 use futures::StreamExt;
+use jiff::{SignedDuration as D, Zoned};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::Notify;
 
@@ -118,8 +119,8 @@ async fn wait_status(e: &Engine, id: &str, status: &str) -> BackgroundTask {
 
 /// A window of quiet hours that contains this moment (and one that does not).
 fn quiet_now() -> String {
-    let n = Local::now();
-    format!("{}-{}", (n - D::hours(1)).format("%H:%M"), (n + D::hours(1)).format("%H:%M"))
+    let n = Zoned::now();
+    format!("{}-{}", (&n - D::from_hours(1)).strftime("%H:%M"), (&n + D::from_hours(1)).strftime("%H:%M"))
 }
 
 fn set(e: &Engine, key: &str, v: serde_json::Value) {
@@ -127,7 +128,7 @@ fn set(e: &Engine, key: &str, v: serde_json::Value) {
 }
 
 fn proposal(e: &Engine, instruction: &str) -> Proposal {
-    let now = Local::now();
+    let now = Zoned::now();
     let p = Proposal {
         id: new_id("prp"),
         kind: "proposal".into(),
@@ -137,8 +138,8 @@ fn proposal(e: &Engine, instruction: &str) -> Proposal {
         source: format!("test:{}", new_id("x")),
         agent_id: "coder".into(),
         status: "open".into(),
-        created_at: now.to_rfc3339(),
-        expires_at: (now + D::days(7)).to_rfc3339(),
+        created_at: format_rfc3339_zoned(&now, SecondsFormat::Auto, false),
+        expires_at: format_rfc3339_zoned(&(&now + D::from_hours(7 * 24)), SecondsFormat::Auto, false),
         decided_at: None,
         run_id: None,
         session_id: None,
@@ -312,14 +313,14 @@ async fn quiet_hours_hold_a_task_back_and_it_goes_on_by_itself_when_they_end() {
     assert!(t.pause_text.as_deref().unwrap().contains("Orario di silenzio"));
     assert_eq!(requests(&r), 0, "nothing ran in the quiet hours");
     // Still quiet: the periodic pass leaves it alone. The person is told how to go on anyway.
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     assert_eq!(e.task(&t.id).unwrap().status, "paused");
     let err = e.task_resume(&t.id, TaskResume::default()).await.unwrap_err().to_string();
     assert!(err.contains("Orario di silenzio") && err.contains("Riprendi comunque"), "{err}");
     // The quiet hours end: it goes on by itself, with the goal as its first message.
     set(e, "proactive.quiet_hours", json!(""));
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     let done = wait_status(e, &t.id, "succeeded").await;
     assert_eq!(user_texts(&r.backend.requests.lock().unwrap()[0]).last().map(String::as_str), Some("Riordina"));
     assert_eq!(done.segments, 1);
@@ -351,7 +352,7 @@ async fn the_battery_stops_a_task_and_the_plug_lets_it_go_on() {
     let t = e.task_start(start("Riordina")).await.unwrap();
     assert_eq!((t.status.as_str(), t.pause_reason.as_deref(), t.auto_resume), ("paused", Some("battery"), true));
     e.set_on_power(Some(true));
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     wait_status(e, &t.id, "succeeded").await;
 }
 
@@ -361,22 +362,22 @@ async fn the_days_time_is_shared_with_the_heartbeat_and_the_next_day_starts_agai
     let e = &r.e;
     set(e, "proactive.daily_budget_minutes", json!(1));
     // Tasks used the minute already: the status says so, and a new one waits for tomorrow.
-    e.spend_add(Local::now(), 61.0);
+    e.spend_add(&Zoned::now(), 61.0);
     assert!(e.proactive_status().budget_used_minutes >= 1.0);
     let t = e.task_start(start("Riordina")).await.unwrap();
     assert_eq!((t.status.as_str(), t.pause_reason.as_deref(), t.auto_resume), ("paused", Some("daily_budget"), true));
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     assert_eq!(e.task(&t.id).unwrap().status, "paused");
     // Tomorrow the rule no longer applies; today, with more time given, it does not either.
     let task = e.task(&t.id).unwrap();
-    assert!(e.task_gate(&task, Local::now()).is_some());
-    assert!(e.task_gate(&task, Local::now() + D::days(1)).is_none());
+    assert!(e.task_gate(&task, &Zoned::now()).is_some());
+    assert!(e.task_gate(&task, &(Zoned::now() + D::from_hours(24))).is_none());
     set(e, "proactive.daily_budget_minutes", json!(100));
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     wait_status(e, &t.id, "succeeded").await;
     // The time of the segment is counted for the day it ran.
-    assert!(e.tasks_seconds_today(Local::now()) >= 61.0);
+    assert!(e.tasks_seconds_today(&Zoned::now()) >= 61.0);
 }
 
 #[tokio::test]
@@ -389,7 +390,7 @@ async fn the_kill_switch_stops_every_task_until_the_level_is_set_again() {
     e.kill().await;
     let paused = wait_status(e, &t.id, "paused").await;
     assert_eq!((paused.pause_reason.as_deref(), paused.auto_resume), (Some("kill_switch"), false));
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(e.task(&t.id).unwrap().status, "paused");
     // Not even «anyway» goes past it.
@@ -423,7 +424,7 @@ async fn approving_a_proposal_makes_a_task_that_the_proposal_follows_to_the_end(
     assert_eq!(a2.session_id.as_deref(), Some(t2.session_id.as_str()));
     assert_eq!(e.proposal(&p2.id).unwrap().status, "approved", "still approved while its task waits");
     set(e, "proactive.quiet_hours", json!(""));
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     wait_status(e, &t2.id, "succeeded").await;
     assert_eq!(e.proposal(&p2.id).unwrap().status, "done");
 }
@@ -446,7 +447,7 @@ async fn the_limits_of_a_task_hold_across_pauses_and_a_resume_cannot_get_around_
     // Resuming gives it no new allowance: it stays stopped until the person adds some.
     let err = e.task_resume(&t.id, TaskResume::default()).await.unwrap_err().to_string();
     assert!(err.contains("budget"), "{err}");
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     assert_eq!(requests(&r), 2);
     // Only the limits the task has are raised: asking for tokens does not give it a token limit.
     let more = BudgetLimits { max_turns: Some(2), max_tokens: Some(5000), ..Default::default() };
@@ -481,7 +482,7 @@ async fn working_time_counts_against_the_limit_but_the_time_spent_waiting_for_a_
     wait_for("a confirmation is asked", || !e.approvals().is_empty()).await;
     // Waiting for longer than the whole allowance (and than the work counted below), so that counting it would show.
     tokio::time::sleep(std::time::Duration::from_millis(6000)).await;
-    assert!(e.tasks_seconds_today(Local::now()) < 4.0, "waiting does not eat the day's time either");
+    assert!(e.tasks_seconds_today(&Zoned::now()) < 4.0, "waiting does not eat the day's time either");
     let ask = e.approvals().remove(0);
     e.respond_approval(&ask.id, true, false).unwrap();
     let done = wait_status(e, &t.id, "succeeded").await;
@@ -638,7 +639,7 @@ async fn after_a_restart_a_task_that_was_running_is_paused_nothing_starts_and_no
     assert_eq!(t.instructions[0].status, "pending", "the instruction that reached the lost segment is delivered again");
     assert!(e.0.runs.lock().unwrap().is_empty(), "nothing started by itself");
     assert_eq!(e.task(&queued.id).unwrap().instructions[0].status, "pending");
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     assert!(e.0.runs.lock().unwrap().is_empty(), "the periodic pass does not resume it either");
     assert_eq!(backend.requests.lock().unwrap().len(), 0);
@@ -852,7 +853,7 @@ async fn a_pause_the_person_asks_for_wins_over_a_rule_that_was_already_stopping_
     let paused = wait_status(e, &t.id, "paused").await;
     assert_eq!((paused.pause_reason.as_deref(), paused.auto_resume), (Some("user"), false));
     set(e, "proactive.quiet_hours", json!(""));
-    e.tasks_pass_at(Local::now());
+    e.tasks_pass_at(&Zoned::now());
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     assert_eq!(e.task(&t.id).unwrap().status, "paused");
 }
@@ -900,7 +901,7 @@ async fn with_no_time_at_all_per_day_a_task_does_not_wait_for_a_tomorrow_that_ne
     let t = e.task_start(start("Riordina")).await.unwrap();
     assert_eq!((t.status.as_str(), t.pause_reason.as_deref(), t.auto_resume), ("paused", Some("daily_budget"), false));
     assert!(t.pause_text.as_deref().unwrap().contains("0 minuti"), "{t:?}");
-    e.tasks_pass_at(Local::now() + D::days(1));
+    e.tasks_pass_at(&(Zoned::now() + D::from_hours(24)));
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     assert_eq!(e.task(&t.id).unwrap().status, "paused");
     e.task_resume(&t.id, TaskResume { force: true, extend: None }).await.unwrap();
@@ -972,7 +973,7 @@ async fn a_one_shot_process_next_to_the_app_leaves_its_running_tasks_alone() {
         t.pause_reason = Some("quiet_hours".into());
     });
     assert_eq!(held.status, "paused");
-    cli.tasks_pass_at(Local::now());
+    cli.tasks_pass_at(&Zoned::now());
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(cli.task(&live.id).unwrap().status, "paused");
     assert!(cli.0.runs.lock().unwrap().is_empty());

@@ -41,5 +41,5 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Current UTC time as RFC 3339 string (the wire format for timestamps).
 pub fn now_rfc3339() -> String {
-    crate::datetime::Utc::now().to_rfc3339_opts(crate::datetime::SecondsFormat::Millis, true)
+    crate::datetime::format_rfc3339_utc(jiff::Timestamp::now(), crate::datetime::SecondsFormat::Millis, true)
 }

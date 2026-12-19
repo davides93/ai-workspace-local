@@ -72,7 +72,15 @@ export function ProfilesPanel() {
         <ProfileDialog
           profile={editing} profiles={profiles.data ?? []} runtimes={runtimes.data} models={models.data} saving={save.isPending}
           onClose={() => setEditing(undefined)}
-          onSave={(p) => save.mutate(p, { onSuccess: () => setEditing(undefined) })}
+          onSave={async (p) => {
+            try {
+              await save.mutateAsync(p);
+              setEditing(undefined);
+              return true;
+            } catch {
+              return false;
+            }
+          }}
         />
       )}
       {removing && (

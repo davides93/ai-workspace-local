@@ -1,6 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { Providers } from "./providers";
 import { ApiError } from "../shared/api/http";
+import { createBootTransport } from "../shared/api/transport";
 import { setStoredUiMode } from "../shared/lib/uiMode";
 import { MockTransport } from "../shared/api/mock";
 import { DEMO_PAIRING_CODE, transportForScenario } from "../shared/api/mock/scenario";
@@ -32,7 +35,7 @@ describe("App shell: simple interface", () => {
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     // Developer mode is inside a collapsed disclosure, not a top-level mode toggle.
     const adv = within(sheet).getByText("Avanzate");
@@ -44,7 +47,7 @@ describe("App shell: simple interface", () => {
   it("the Advanced disclosure in the menu switches to Developer: the collapsible rail groups appear and the address stays", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     await user.click(within(sheet).getByText("Avanzate"));
     await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));
@@ -235,5 +238,86 @@ describe("App shell: the demo", () => {
   it("says it is a demo, because the transport is one", async () => {
     await renderApp({ route: "/chat", mode: "simple" });
     expect(screen.getByText("Demo interattiva")).toBeInTheDocument();
+  });
+});
+
+describe("App shell: HTTP boot cache seeding", () => {
+  const originalDev = import.meta.env.DEV;
+
+  afterEach(() => {
+    import.meta.env.DEV = originalDev;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("triggers only one GET /api/system and one GET /api/config before HomeView renders when Providers is seeded from createBootTransport", async () => {
+    import.meta.env.DEV = false;
+    const mock = new MockTransport();
+    const [systemData, configData, runtimesData, modelsData, catalogData, recommendData, profilesData, agentsData, sessionsData, approvalsData, lessonsData] = await Promise.all([
+      mock.system(),
+      mock.config(),
+      mock.runtimes(),
+      mock.models(),
+      mock.catalog(),
+      mock.recommend(),
+      mock.profiles(),
+      mock.agents(),
+      mock.sessions(),
+      mock.approvals(),
+      mock.lessons(),
+    ]);
+
+    const responses: Record<string, unknown> = {
+      "/api/system": systemData,
+      "/api/config": configData,
+      "/api/runtimes": runtimesData,
+      "/api/models": modelsData,
+      "/api/models/catalog": catalogData,
+      "/api/recommend": recommendData,
+      "/api/downloads": [],
+      "/api/profiles": profilesData,
+      "/api/agents": agentsData,
+      "/api/sessions": sessionsData,
+      "/api/approvals": approvalsData,
+      "/api/lessons": lessonsData,
+      "/api/questions": [],
+      "/api/secret-requests": [],
+      "/api/mcp/elicitations": [],
+      "/api/proposals": [],
+      "/api/tasks": [],
+      "/api/proactive": { level: "off", running: false, pending_proposals: 0 },
+      "/api/update": { current: systemData.version, channel: "beta", configured: "auto", state: "up_to_date", received: 0, total: 0 },
+      "/api/containers": { state: "not_installed", hint: "install_docker", engines: [], os: "linux" },
+      "/api/folders": { supported: false, folders: [] },
+      "/api/browser/view/requests": { requests: [] },
+    };
+
+    const counts: Record<string, number> = {};
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pathname = new URL(url, location.origin).pathname;
+      counts[pathname] = (counts[pathname] ?? 0) + 1;
+      const payload = pathname in responses ? responses[pathname] : [];
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+
+    location.hash = "#/";
+    const boot = await createBootTransport();
+    expect(boot.api.kind).toBe("http");
+    expect(boot.initialSystem).toBeDefined();
+    expect(boot.initialConfig).toBeDefined();
+
+    render(
+      <Providers api={boot.api} initialSystem={boot.initialSystem} initialConfig={boot.initialConfig}>
+        <App />
+      </Providers>,
+    );
+
+    await screen.findByRole("main");
+    await waitFor(() => expect(screen.queryByLabelText("Caricamento")).toBeNull(), { timeout: 5000 });
+    await screen.findByRole("heading", { level: 1 });
+
+    expect(counts["/api/system"]).toBe(1);
+    expect(counts["/api/config"]).toBe(1);
   });
 });
