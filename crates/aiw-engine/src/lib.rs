@@ -20,6 +20,7 @@ mod dataset;
 pub mod defaults;
 pub mod diagnostics;
 pub mod eval;
+mod harness;
 mod host;
 pub mod inbox_router;
 mod isolation;
@@ -4423,6 +4424,8 @@ mod tests_credentials;
 mod tests_folders;
 #[cfg(test)]
 mod tests_hardening;
+#[cfg(test)]
+mod tests_harness;
 #[cfg(test)]
 mod tests_inference;
 #[cfg(test)]
