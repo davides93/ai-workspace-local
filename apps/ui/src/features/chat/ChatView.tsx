@@ -48,11 +48,11 @@ import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
 import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
+import { StreamStatusBanner } from "./components/StreamStatusBanner";
 import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
 import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
 import { useKbCollections } from "../documents/api";
 import { onOpenDocumentsDrawer } from "../documents/openDocumentsDrawer";
-import { withKnowledgeContext } from "./model/knowledge";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import { useAttachments } from "./useAttachments";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
@@ -219,7 +219,7 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
-  const kbCollections = useKbCollections(simple);
+  const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
   const selectedCollections = useMemo(
     () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
@@ -319,11 +319,11 @@ export function ChatView() {
 
   const latestSendRef = useRef({
     input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollectionIds, selectedCollections,
+    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollections,
   });
   latestSendRef.current = {
     input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollectionIds, selectedCollections,
+    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollections,
   };
 
   const send = useCallback(() => {
@@ -331,13 +331,12 @@ export function ChatView() {
       input: curInput, attachments: curAttachments, openId: curOpenId, defaultAgent: curDefaultAgent,
       lazySending: curLazySending, running: curRunning, hasOpenPrompt: curHasOpenPrompt,
       sendConv, webSearch: curWebSearch, activeWebSearch: curActiveWebSearch, api: curApi, qc: curQc, setInput: curSetInput,
-      selectedCollectionIds: curSelectedCollectionIds, selectedCollections: curSelectedCollections,
+      selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if (!rawText && files.length === 0) return;
-    const pickedIds = curSelectedCollectionIds;
-    const text = withKnowledgeContext(rawText, curSelectedCollections.map((c) => c.name));
+    const pickedIds = curSelectedCollections.map((c) => c.id);
     if (!curOpenId) {
       if (!curDefaultAgent || curLazySending) return;
       setLazySending(true);
@@ -350,7 +349,15 @@ export function ChatView() {
           const uploads = files.length > 0 ? await toUploads(files) : [];
           const s = await curApi.createSession({ agent_id: curDefaultAgent, isolation: "none" });
           if (curWebSearch !== "auto") setWebSearchChoice(s.id, curWebSearch);
-          await curApi.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined, curActiveWebSearch);
+          await curApi.startRun(
+            s.id,
+            rawText,
+            undefined,
+            undefined,
+            uploads.length > 0 ? uploads : undefined,
+            pickedIds.length > 0 ? pickedIds : undefined,
+            curActiveWebSearch,
+          );
           curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
           void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
           navigate(chatPath(s.id));
@@ -372,11 +379,11 @@ export function ChatView() {
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
     // A message that could not start gives its text and its files back.
-    void sendConv(text, () => {
+    void sendConv(rawText, () => {
       curSetInput(rawText);
       curAttachments.restore(files);
       setSelectedCollectionIds(pickedIds);
-    }, files);
+    }, files, pickedIds);
   }, []);
 
   const sendInNewBranch = useCallback(() => {
@@ -384,13 +391,12 @@ export function ChatView() {
       input: curInput, attachments: curAttachments, openId: curOpenId, lazySending: curLazySending,
       reasons: curReasons, thinking: curThinking, webSearch: curWebSearch, activeWebSearch: curActiveWebSearch,
       api: curApi, qc: curQc, setInput: curSetInput,
-      selectedCollectionIds: curSelectedCollectionIds, selectedCollections: curSelectedCollections,
+      selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if ((!rawText && files.length === 0) || !curOpenId || curLazySending) return;
-    const pickedIds = curSelectedCollectionIds;
-    const text = withKnowledgeContext(rawText, curSelectedCollections.map((c) => c.name));
+    const pickedIds = curSelectedCollections.map((c) => c.id);
     setLazySending(true);
     curSetInput("");
     curAttachments.clear();
@@ -401,7 +407,15 @@ export function ChatView() {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await curApi.branchSession(curOpenId, { title: rawText.slice(0, 60) || undefined });
         if (curWebSearch !== "auto") setWebSearchChoice(child.id, curWebSearch);
-        await curApi.startRun(child.id, text, undefined, curReasons ? curThinking : undefined, uploads.length > 0 ? uploads : undefined, curActiveWebSearch);
+        await curApi.startRun(
+          child.id,
+          rawText,
+          undefined,
+          curReasons ? curThinking : undefined,
+          uploads.length > 0 ? uploads : undefined,
+          pickedIds.length > 0 ? pickedIds : undefined,
+          curActiveWebSearch,
+        );
         curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
         setSearchQuery("");
@@ -490,6 +504,7 @@ export function ChatView() {
   const openPromptPicker = useCallback(() => setPromptPicker(true), []);
   const openPrivacyMenu = useCallback(() => openMenu("privacy"), []);
   const openDocumentsDrawer = useCallback(() => setShowDocuments(true), []);
+  const openDocumentsPage = useCallback(() => navigate("/documents"), []);
 
   const sessionsProp = useMemo(
     () => sessions,
@@ -572,16 +587,16 @@ export function ChatView() {
     [attachments.files, attachments.add, attachments.remove],
   );
   const composerKnowledge = useMemo(
-    () => (simple ? {
+    () => ({
       collections,
       selected: selectedCollections,
       onToggle: toggleCollection,
       onRemove: removeCollection,
-      onManage: openDocumentsDrawer,
+      onManage: simple ? openDocumentsDrawer : openDocumentsPage,
       pickerOpen: knowledgePickerOpen,
       onPickerOpenChange: setKnowledgePickerOpen,
-    } : undefined),
-    [simple, collections, selectedCollections, toggleCollection, removeCollection, openDocumentsDrawer, knowledgePickerOpen],
+    }),
+    [simple, collections, selectedCollections, toggleCollection, removeCollection, openDocumentsDrawer, openDocumentsPage, knowledgePickerOpen],
   );
   const composerThinking = useMemo(
     () => (reasons ? { value: thinking, onChange: setThinking } : undefined),
@@ -683,6 +698,7 @@ export function ChatView() {
             />
           </div>
         )}
+        <StreamStatusBanner status={conv.streamStatus} onRetry={conv.retryStream} onReload={conv.reload} />
         <Composer
           attachments={composerAttachments}
           knowledge={composerKnowledge}

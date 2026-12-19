@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["e2e", "playwright.config.ts", "scripts/lib/routes.d.mts"]
+  "include": ["e2e", "playwright.config.ts", "scripts/lib/routes.d.mts", "scripts/**/*.test.ts"]
 }

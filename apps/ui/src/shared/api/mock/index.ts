@@ -1,4 +1,4 @@
-import type { Transport, TransportCapabilities } from "../transport";
+import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
 import { ApiError } from "../http";
 import { isSecretName } from "../../lib/secrets";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES, guessKind, humanSize } from "../../lib/attachments";
@@ -1309,12 +1309,13 @@ export class MockTransport implements Transport {
   private workspaceListeners = new Set<(e: WorkspaceEvent) => void>();
   private unsubDrafts?: () => void;
 
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void) {
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void {
+    callbacks?.onStatus?.("connected");
     (this.runLog.get(runId) ?? []).forEach(onEvent);
     const set = this.runListeners.get(runId) ?? new Set();
     set.add(onEvent);
     this.runListeners.set(runId, set);
-    return () => set.delete(onEvent);
+    return () => { set.delete(onEvent); };
   }
 
   subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void) {
@@ -1386,7 +1387,15 @@ export class MockTransport implements Transport {
     return structuredClone(f);
   }
 
-  async startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments: AttachmentUpload[] = [], webSearch?: WebSearchMode) {
+  async startRun(
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments: AttachmentUpload[] = [],
+    _knowledgeCollections: string[] = [],
+    webSearch?: WebSearchMode,
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const stored = this.storeAttachments(sessionId, attachments);

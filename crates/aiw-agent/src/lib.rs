@@ -4,6 +4,7 @@ pub mod a2ui;
 pub mod budget;
 pub mod code;
 pub mod fallback;
+pub mod harness_tree;
 pub mod hooks;
 pub mod internal;
 pub mod narrow;
@@ -206,6 +207,7 @@ mod tests {
             web_search: None,
             roles: None,
             hybrid: None,
+            knowledge_collections: None,
         }
     }
 
@@ -1023,7 +1025,7 @@ mod hook_event_tests {
         let backup_clone = backup.clone();
         let resolver: FallbackResolver = Arc::new(move |_| {
             let b = backup_clone.clone();
-            Box::pin(async move { Some(Fallback { backend: b, model: "backup".into(), prefix: None }) })
+            Box::pin(async move { Some(Fallback { backend: b, model: "backup".into(), prefix: None, in_place: false, on_success: None }) })
         });
         let fb: Arc<dyn ChatBackend> = Arc::new(FallbackBackend::new(primary, resolver));
 

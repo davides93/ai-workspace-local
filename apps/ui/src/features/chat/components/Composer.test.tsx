@@ -1,5 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import type { KbCollection } from "../../../shared/api/types";
 import { Composer } from "./Composer";
 import type { VoiceController } from "../useVoice";
 
@@ -20,26 +23,61 @@ describe("Composer dictation", () => {
     expect(screen.getByRole("button", { name: "Detta il messaggio" })).toBeInTheDocument();
   });
 
-  it("shows Cloud · Masked badge and clickable privacy summary in simple mode", () => {
+  it("suppresses routing and model metadata in simple mode while keeping the clickable privacy summary", () => {
     const onOpenPrivacy = vi.fn();
     render(
       <Composer
         value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
         placeholder="" focusKey={null} voice={voice} simple
         routing="cloud" cloudMasked localOnly={false}
+        modelLabel="llama-server · qwen3.5-35b-a3b-q4_k_m"
         privacySummary="Privacy: Maschera · Immagini: Chiedi"
         onOpenPrivacy={onOpenPrivacy}
       />,
     );
-    expect(screen.getByText("Cloud · Mascherato")).toBeInTheDocument();
+    expect(screen.queryByText("Cloud · Mascherato")).toBeNull();
+    expect(screen.queryByText("llama-server · qwen3.5-35b-a3b-q4_k_m")).toBeNull();
     const btn = screen.getByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
+    expect(btn).toHaveAttribute("aria-haspopup", "dialog");
     btn.click();
     expect(onOpenPrivacy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps routing badge and modelLabel in developer mode", () => {
+    render(
+      <Composer
+        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
+        placeholder="" focusKey={null} voice={voice} simple={false}
+        routing="cloud" cloudMasked
+        modelLabel="llama-server · qwen3.5-35b-a3b-q4_k_m"
+      />,
+    );
+    expect(screen.getByText("Cloud · Mascherato")).toBeInTheDocument();
+    expect(screen.getByText("llama-server · qwen3.5-35b-a3b-q4_k_m")).toBeInTheDocument();
   });
 });
 
 describe("Composer active run parallel action", () => {
-  it("keeps the textarea editable while running and enables «Chiedi in un nuovo branch» when text is present", () => {
+  it("hides «Chiedi in un nuovo branch» when idle or paused on an interactive prompt", () => {
+    const onBranchSend = vi.fn();
+    const { rerender } = render(
+      <Composer
+        value="Testo" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
+        running={false} disabled={false} placeholder="Scrivi…" focusKey={null} simple
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+
+    rerender(
+      <Composer
+        value="Testo" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
+        running={true} waitingPrompt={true} disabled={false} placeholder="Scrivi…" focusKey={null} simple
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+  });
+
+  it("keeps the textarea editable while running, enables «Chiedi in un nuovo branch» when text is present, and preserves the Enter shortcut", () => {
     const onBranchSend = vi.fn();
     const { rerender } = render(
       <Composer
@@ -61,6 +99,208 @@ describe("Composer active run parallel action", () => {
     expect(btn).toBeEnabled();
     fireEvent.click(btn);
     expect(onBranchSend).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Messaggio" }), { key: "Enter" });
+    expect(onBranchSend).toHaveBeenCalledTimes(2);
+  });
+});
+
+const sampleCollections: KbCollection[] = [
+  { id: "col_1", name: "Casa", description: "", created_at: "2026-01-01T00:00:00Z", documents: 3, chunks: 12, embedded_chunks: 12 },
+  { id: "col_2", name: "Lavoro", description: "", created_at: "2026-01-02T00:00:00Z", documents: 5, chunks: 20, embedded_chunks: 20 },
+  { id: "col_3", name: "Viaggi", description: "", created_at: "2026-01-03T00:00:00Z", documents: 1, chunks: 4, embedded_chunks: 4 },
+];
+
+function KnowledgeHarness({
+  collections = sampleCollections,
+  initialPickerOpen,
+  onToggle = vi.fn(),
+  onManage = vi.fn(),
+}: {
+  collections?: KbCollection[];
+  initialPickerOpen?: boolean;
+  onToggle?: (c: KbCollection) => void;
+  onManage?: () => void;
+}) {
+  const [value, setValue] = useState("");
+  const [selected, setSelected] = useState<KbCollection[]>([]);
+  const [pickerOpen, setPickerOpen] = useState<boolean | undefined>(initialPickerOpen);
+
+  return (
+    <div>
+      <Composer
+        value={value}
+        onChange={setValue}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
+        simple
+        knowledge={{
+          collections,
+          selected,
+          onToggle: (col) => {
+            onToggle(col);
+            setSelected((prev) => (prev.some((s) => s.id === col.id) ? prev.filter((s) => s.id !== col.id) : [...prev, col]));
+          },
+          onRemove: (id) => setSelected((prev) => prev.filter((s) => s.id !== id)),
+          onManage,
+          ...(initialPickerOpen !== undefined ? { pickerOpen, onPickerOpenChange: setPickerOpen } : {}),
+        }}
+      />
+      <button type="button">Fuori</button>
+    </div>
+  );
+}
+
+describe("Composer knowledge picker accessibility", () => {
+  it("moves focus to listbox when opened via folder button, places popover after composer box, and avoids nested buttons in options", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<KnowledgeHarness />);
+
+    const folderBtn = screen.getByRole("button", { name: "Allega documenti" });
+    await user.click(folderBtn);
+
+    const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+    const composerBox = container.querySelector(".ws-composer-box")!;
+    // Popover must follow composer box in DOM order (WCAG 2.4.3 / G59).
+    expect(composerBox.compareDocumentPosition(popover) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const listbox = within(popover).getByRole("listbox", { name: "Scegli una raccolta" });
+    expect(listbox).toHaveFocus();
+    expect(listbox).toHaveAttribute("aria-multiselectable", "true");
+
+    const options = within(listbox).getAllByRole("option");
+    expect(options).toHaveLength(3);
+    for (const opt of options) {
+      expect(opt.id).toBeTruthy();
+      expect(within(opt).queryByRole("button")).toBeNull();
+    }
+    expect(listbox).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    // Escape returns focus to the folder button.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+    expect(folderBtn).toHaveFocus();
+  });
+
+  it("supports ArrowDown, ArrowUp, Home, End, Enter, and Space in listbox and returns focus to textarea on selection", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    render(<KnowledgeHarness onToggle={onToggle} />);
+
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    const listbox = screen.getByRole("listbox", { name: "Scegli una raccolta" });
+    const options = within(listbox).getAllByRole("option");
+
+    expect(listbox).toHaveAttribute("aria-activedescendant", options[0].id);
+    await user.keyboard("{ArrowDown}");
+    expect(listbox).toHaveAttribute("aria-activedescendant", options[1].id);
+    await user.keyboard("{End}");
+    expect(listbox).toHaveAttribute("aria-activedescendant", options[2].id);
+    await user.keyboard("{ArrowUp}");
+    expect(listbox).toHaveAttribute("aria-activedescendant", options[1].id);
+    await user.keyboard("{Home}");
+    expect(listbox).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(onToggle).toHaveBeenCalledWith(sampleCollections[1]);
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toHaveFocus();
+
+    // Re-open and select with Space.
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    await user.keyboard("{End} ");
+    expect(onToggle).toHaveBeenCalledWith(sampleCollections[2]);
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toHaveFocus();
+  });
+
+  it("focuses the manage button when folder button opens an empty picker", async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHarness collections={[]} />);
+
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+    expect(within(popover).getByRole("button", { name: "Gestisci documenti" })).toHaveFocus();
+    const status = within(popover).getByRole("status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveTextContent("Nessuna raccolta salvata.");
+  });
+
+  it("applies combobox ARIA attributes during # filtering, updates aria-activedescendant, and announces empty state via mounted status region", async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHarness />);
+
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" });
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+    expect(textarea).not.toHaveAttribute("aria-expanded");
+    expect(textarea).not.toHaveAttribute("aria-controls");
+
+    await user.type(textarea, "#");
+    const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+    const listbox = within(popover).getByRole("listbox", { name: "Scegli una raccolta" });
+    const options = within(listbox).getAllByRole("option");
+
+    expect(textarea).toHaveAttribute("role", "combobox");
+    expect(textarea).toHaveAttribute("aria-autocomplete", "list");
+    expect(textarea).toHaveAttribute("aria-expanded", "true");
+    expect(textarea).toHaveAttribute("aria-controls", listbox.id);
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    // Live region is already mounted before filter empties.
+    const status = within(popover).getByRole("status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveTextContent("");
+
+    await user.keyboard("{ArrowDown}");
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[1].id);
+    await user.keyboard("{ArrowUp}");
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    // Filter to zero results: same mounted live region announces empty message.
+    await user.type(textarea, "zzz");
+    expect(within(popover).getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("Nessuna raccolta salvata.");
+    expect(textarea).not.toHaveAttribute("aria-activedescendant");
+
+    // Escape closes picker, restores plain textbox role, and keeps focus on textarea.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+    expect(textarea).toHaveFocus();
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+    expect(textarea).not.toHaveAttribute("aria-expanded");
+  });
+
+  it("returns focus to textarea on Escape when opened externally via controlled pickerOpen", async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHarness initialPickerOpen={true} />);
+
+    const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+    const listbox = within(popover).getByRole("listbox", { name: "Scegli una raccolta" });
+    listbox.focus();
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toHaveFocus();
+  });
+
+  it("closes the popover when focus leaves the composer anchor", async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+
+    // Tab moves from listbox -> Gestisci documenti -> Fuori (outside composer anchor).
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Gestisci documenti" })).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Fuori" })).toHaveFocus();
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
   });
 });
 
