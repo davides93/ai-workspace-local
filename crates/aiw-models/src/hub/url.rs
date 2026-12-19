@@ -8,7 +8,6 @@ use aiw_core::api::{ModelProviderInfo, ModelVariant, RemoteFile, RemoteModel, Re
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use reqwest::Url;
-use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -238,7 +237,7 @@ fn url_folder(url: &str, file: &str) -> PathBuf {
     // Windows drops trailing dots and spaces from a folder name: keep the name as written.
     let stem = stem.trim_end_matches(['.', ' ']);
     let stem = if stem.is_empty() { "file" } else { stem };
-    let hash: String = Sha256::digest(url.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let hash = &aiw_core::sha256_hex(url.as_bytes())[..8];
     PathBuf::from("url").join(host_dir(url)).join(format!("{stem}-{hash}"))
 }
 

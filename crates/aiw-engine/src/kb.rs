@@ -33,7 +33,6 @@ use aiw_core::api::{
 };
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -334,10 +333,6 @@ enum PrepareResult {
 
 fn unsupported_reason() -> String {
     "tipo di file non supportato: si indicizzano solo testo, Markdown, codice e PDF".into()
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Files of a path to index: a file as it is, or the supported files of a folder (hidden files and
@@ -771,7 +766,7 @@ impl Engine {
             return PrepareResult::Skipped(unsupported_reason());
         }
         let size = bytes.len() as u64;
-        let sha256 = sha256_hex(&bytes);
+        let sha256 = aiw_core::sha256_hex(&bytes);
         let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
             Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
             Err(reason) => (KbPreparedContent::Failed(reason), 0),

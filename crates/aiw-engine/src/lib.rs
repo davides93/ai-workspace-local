@@ -4344,3 +4344,34 @@ fn sandbox_rank(s: &str) -> u8 {
         _ => 2,
     }
 }
+
+/// Lowercase ASCII words joined by `-`, truncated to `max_len` with no trailing `-`.
+/// Returns an empty string when `input` contains no ASCII alphanumeric characters.
+pub(crate) fn slug(input: &str, max_len: usize) -> String {
+    let out: String = input.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    out.split('-')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .chars()
+        .take(max_len)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_string()
+}
+
+#[cfg(test)]
+mod slug_tests {
+    use super::slug;
+
+    #[test]
+    fn slug_lowercases_collapses_and_trims_trailing_dashes_after_truncation() {
+        assert_eq!(slug("Studio PC #2", 32), "studio-pc-2");
+        assert_eq!(slug("qwen3-0.6b-q8_0", 40), "qwen3-0-6b-q8-0");
+        assert_eq!(slug("  ---!!!  ", 48), "");
+        // Truncating right on a dash boundary must trim the trailing dash.
+        let on_boundary = format!("{}-tail", "a".repeat(31));
+        assert_eq!(slug(&on_boundary, 32), "a".repeat(31));
+        assert_eq!(slug("hello---world", 48), "hello-world");
+    }
+}

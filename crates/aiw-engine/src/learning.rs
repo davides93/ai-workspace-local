@@ -39,20 +39,6 @@ fn truncate(s: &str, max: usize) -> String {
     out
 }
 
-/// Lowercase ASCII words joined by `-`; empty when the text has none.
-fn slug(s: &str) -> String {
-    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    out.split('-')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .chars()
-        .take(48)
-        .collect::<String>()
-        .trim_end_matches('-')
-        .to_string()
-}
-
 /// The prompt that asks for a lesson, with the conversation excerpt in it.
 fn reflection_prompt(trace: &str) -> String {
     format!(
@@ -333,7 +319,7 @@ impl Engine {
     /// Creates `~/.aiw/skills/<slug>/SKILL.md`; a name already taken gets `-2`, `-3`…
     fn write_skill_lesson(&self, l: &Lesson) -> Result<String> {
         let root = self.0.dirs.skills();
-        let base = Some(slug(&l.title)).filter(|s| !s.is_empty()).unwrap_or_else(|| "lezione".into());
+        let base = Some(crate::slug(&l.title, 48)).filter(|s| !s.is_empty()).unwrap_or_else(|| "lezione".into());
         let mut name = base.clone();
         let mut n = 1;
         while root.join(&name).exists() {
