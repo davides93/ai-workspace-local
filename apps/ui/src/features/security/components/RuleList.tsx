@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { Field, Input, Pill, Select, RowControls } from "../../../shared/ui";
+import { Field, Input, Pill, Select, RowControls, ToolCombobox } from "../../../shared/ui";
 import type { Keyed } from "../../../shared/lib/keyedList";
-import type { PolicyAction, PolicyRule } from "../../../shared/api/types";
+import type { PolicyAction, PolicyRule, ToolInfo } from "../../../shared/api/types";
 import { ACTION_LABEL, type RuleIssue } from "../model/policy";
 
 import { t } from "../../../shared/i18n";
@@ -10,11 +10,12 @@ export type RuleMark = "winner" | "match";
 const ACTIONS: PolicyAction[] = ["allow", "ask", "deny"];
 
 /** Rules as editable rows: position, tool glob, pattern glob, action and the reorder/remove buttons. */
-export function RuleList({ rows, issues, marks, onChange, onMove, onRemove, focusUid }: {
+export function RuleList({ rows, issues, marks, tools = [], onChange, onMove, onRemove, focusUid }: {
   rows: Keyed<PolicyRule>[];
   issues: RuleIssue[];
   /** Rows highlighted by the rule tester, by position. */
   marks: Map<number, RuleMark>;
+  tools?: ToolInfo[];
   onChange: (uid: number, patch: Partial<PolicyRule>) => void;
   onMove: (uid: number, delta: -1 | 1) => void;
   onRemove: (uid: number) => void;
@@ -35,7 +36,7 @@ export function RuleList({ rows, issues, marks, onChange, onMove, onRemove, focu
           <li key={uid} className="rule-row" data-action={r.action} data-mark={mark}>
             <span className="rule-n" aria-hidden="true">{n}</span>
             <Field label={t("security.tool_della_regola", { n })} htmlFor={`rule-tool-${uid}`} className="rule-tool">
-              <Input id={`rule-tool-${uid}`} mono placeholder={t("security.shell_mcp_github")} value={r.tool} onChange={(e) => onChange(uid, { tool: e.target.value })} />
+              <ToolCombobox id={`rule-tool-${uid}`} tools={tools} placeholder={t("security.shell_mcp_github")} value={r.tool} onChange={(tool) => onChange(uid, { tool })} />
             </Field>
             <Field label={t("security.pattern_della_regola", { n })} htmlFor={`rule-pat-${uid}`} className="rule-pattern">
               <Input id={`rule-pat-${uid}`} mono placeholder={t("security.qualsiasi_git_status_workspace")} value={r.pattern ?? ""} onChange={(e) => onChange(uid, { pattern: e.target.value })} />

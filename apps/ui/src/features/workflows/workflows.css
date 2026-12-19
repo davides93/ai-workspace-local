@@ -122,3 +122,16 @@ select.input.placeholder-select { width: auto; max-width: 100%; font-size: var(-
   select.input.step-kind { flex: 1 1 8rem; }
   .wf-enable { margin-right: 0; }
 }
+
+/* ---------- Guided step forms (tool args, foreach/parallel nested cards, sub-workflow inputs) ---------- */
+.step-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.nested-step-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.nested-step-card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r-md); background: var(--surface-2); }
+.nested-step-head { display: flex; align-items: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+.nested-step-head .field { flex: 1 1 9rem; min-width: 0; }
+.guided-kv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.guided-kv-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) auto; gap: var(--space-2); align-items: start; }
+@media (max-width: 700px) {
+  .guided-kv-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .guided-kv-row .guided-kv-val { grid-column: 1 / -1; }
+}
