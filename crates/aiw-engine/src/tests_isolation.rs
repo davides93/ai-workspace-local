@@ -90,7 +90,15 @@ pub(crate) fn register_run(e: &Engine, origin: Option<crate::RunOrigin>) -> Stri
     let run_id = aiw_core::ids::new_id("run");
     e.0.runs.lock().unwrap().insert(
         run_id.clone(),
-        crate::RunHandle { session_id: None, cancel: CancellationToken::new(), events: vec![], done: false, origin },
+        crate::RunHandle {
+            session_id: None,
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin,
+        },
     );
     run_id
 }
