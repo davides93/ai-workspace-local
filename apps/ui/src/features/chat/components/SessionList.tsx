@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
 import { useUpdateStatus } from "../../settings/updateApi";
 import { useSystem } from "../../../shared/query/system";
-import { Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
+import { AccessibleText, Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
 import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
 import { useReflect } from "../../learning/api";
 import { useOpenProposalCount } from "../../inbox/api";
@@ -27,7 +27,7 @@ export interface NewSessionInput {
  * In the simple interface this is the unified left sidebar: brand header, «Nuova», search with Ctrl K,
  * grouped chats, and a compact footer with Menu and the update trigger.
  */
-export function SessionList({
+export const SessionList = memo(function SessionList({
   sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating,
   query, onQueryChange, showArchived, onToggleArchived,
   onCreate, onSelect, onPin, onArchive, onBranch, onDeleted, onClose,
@@ -63,9 +63,10 @@ export function SessionList({
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
   const openProposals = useOpenProposalCount();
-  const menuLabel = openProposals > 0
-    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
-    : t("shell.menu");
+  const proposalCountLabel = openProposals > 0
+    ? (openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals }))
+    : null;
+  const menuLabel = proposalCountLabel ? `${t("shell.menu")} · ${proposalCountLabel}` : t("shell.menu");
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
@@ -86,6 +87,7 @@ export function SessionList({
     <div className="ws-sessions-in">
       {simple ? (
         <div className="ws-sessions-brand">
+          <h2 className="sr-only">{tr("chat.sessioni")}</h2>
           <div className="brand">
             <div className="brand-mark"><Icon name="bolt" size={18} /></div>
             <div className="brand-text">
@@ -107,7 +109,11 @@ export function SessionList({
       ) : (
         <div className="ws-sessions-head">
           <h2 className="grow">{tr("chat.sessioni")}</h2>
-          {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
+          {list && list.length > 0 && (
+            <AccessibleText className="faint text-xs num" label={tr("chat.sessioni_2", { length: list.length })}>
+              {list.length}
+            </AccessibleText>
+          )}
           <button
             type="button"
             className={`ws-archived-toggle${showArchived ? " is-on" : ""}`}
@@ -132,7 +138,7 @@ export function SessionList({
             ) : agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select>}
           <Button
-            variant="primary" icon="plus" disabled={!(simple ? defaultAgent : agent) || creating}
+            variant="primary" icon="plus" pending={creating} disabled={!(simple ? defaultAgent : agent)}
             onClick={() => onCreate(simple ? { agent_id: defaultAgent, isolation: "none" } : { agent_id: agent, isolation: isolated ? "worktree" : "none" })}
           >
             {tr("chat.nuova")}</Button>
@@ -150,7 +156,7 @@ export function SessionList({
           type="search"
           className="ws-search-input"
           aria-label={tr("chat.cerca_nelle_sessioni")}
-          placeholder={tr("chat.cerca_chat_e_messaggi")}
+          placeholder={simple ? tr("chat.cerca_chat") : tr("chat.cerca_chat_e_messaggi")}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={(e) => {
@@ -230,12 +236,12 @@ export function SessionList({
               aria-haspopup="dialog"
               onClick={() => { onClose?.(); openMenu(); }}
               title={menuLabel}
-              aria-label={t("shell.menu")}
             >
               <Icon name="more" size={16} />
               <span>{t("shell.menu")}</span>
+              {proposalCountLabel && <>{" "}<span className="sr-only">{proposalCountLabel}</span></>}
             </button>
-            <InboxBadge />
+            <InboxBadge decorative />
           </div>
           {update && (
             <button
@@ -256,4 +262,4 @@ export function SessionList({
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </div>
   );
-}
+});

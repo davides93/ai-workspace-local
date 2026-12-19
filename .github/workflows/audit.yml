@@ -21,13 +21,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: audit-${{ github.ref }}
-  cancel-in-progress: true
+  group: audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust:
     name: Rust (cargo audit, cargo deny)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # All external actions are pinned to 40-character commit SHAs: Dependabot keeps them current.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -42,10 +43,15 @@ jobs:
   npm:
     name: npm audit (${{ matrix.app }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        app: [ui, desktop]
+        include:
+          - app: ui
+            audit_args: --omit=dev
+          - app: desktop
+            audit_args: ""
     defaults:
       run:
         working-directory: apps/${{ matrix.app }}
@@ -54,5 +60,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-      # Production dependencies only; fails from "high" upwards.
-      - run: npm audit --omit=dev --audit-level=high
+      # apps/ui audits production dependencies; apps/desktop audits all dependencies (fails from "high" upwards).
+      - run: npm audit ${{ matrix.audit_args }} --audit-level=high

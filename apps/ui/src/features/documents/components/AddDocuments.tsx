@@ -64,8 +64,8 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
             <Input id="kb-path" mono value={path} placeholder={t("documents.esempio_cartella")} onChange={(e) => setPath(e.target.value)} />
           </Field>
           <div className="kb-path-actions">
-            <Button type="submit" icon="file" disabled={!path.trim() || addPath.isPending}>{t("documents.aggiungi_cartella")}</Button>
-            <Button type="button" variant="ghost" icon="refresh" disabled={running || reindex.isPending} onClick={() => reindex.mutate(collectionId)}>{t("documents.reindicizza")}</Button>
+            <Button type="submit" icon="file" pending={addPath.isPending} disabled={!path.trim()}>{t("documents.aggiungi_cartella")}</Button>
+            <Button type="button" variant="ghost" icon="refresh" pending={reindex.isPending} disabled={running} onClick={() => reindex.mutate(collectionId)}>{t("documents.reindicizza")}</Button>
           </div>
           {reindex.isError && <p className="kb-error text-sm" role="alert">{errorMessage(reindex.error)}</p>}
         </form>

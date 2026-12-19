@@ -322,8 +322,7 @@ pub(crate) mod fake {
     pub const REPO: &str = "acme/tiny-GGUF";
 
     pub fn sha(b: &[u8]) -> String {
-        use sha2::{Digest, Sha256};
-        Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+        aiw_core::sha256_hex(b)
     }
 
     pub fn contents() -> HashMap<String, Vec<u8>> {

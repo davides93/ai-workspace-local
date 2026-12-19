@@ -33,7 +33,6 @@ use aiw_core::api::{
 };
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -334,10 +333,6 @@ enum PrepareResult {
 
 fn unsupported_reason() -> String {
     "tipo di file non supportato: si indicizzano solo testo, Markdown, codice e PDF".into()
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Files of a path to index: a file as it is, or the supported files of a folder (hidden files and
@@ -771,7 +766,7 @@ impl Engine {
             return PrepareResult::Skipped(unsupported_reason());
         }
         let size = bytes.len() as u64;
-        let sha256 = sha256_hex(&bytes);
+        let sha256 = aiw_core::sha256_hex(&bytes);
         let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
             Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
             Err(reason) => (KbPreparedContent::Failed(reason), 0),
@@ -816,14 +811,70 @@ pub(crate) fn kb_fts_exprs(query: &str) -> Option<(String, Option<String>)> {
 
 impl Engine {
     // ------------------------------------------------------------ search
+    /// Computes the effective KB collection allowlist for a turn.
+    ///
+    /// - `None` means all collections are visible (both `agent_knowledge` and `turn_knowledge` are unrestricted).
+    /// - `Some(ids)` means only those collection IDs are visible; `Some(vec![])` is strictly empty
+    ///   and never falls back to all collections.
+    pub(crate) fn effective_kb_scope(agent_knowledge: &[String], turn_knowledge: Option<&[String]>) -> Option<Vec<String>> {
+        let dedup = |items: &[String]| -> Vec<String> {
+            let mut seen = HashSet::new();
+            items.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).filter(|s| seen.insert(*s)).map(str::to_string).collect()
+        };
+        match (agent_knowledge.is_empty(), turn_knowledge) {
+            (true, None) => None,
+            (true, Some(turn)) => Some(dedup(turn)),
+            (false, None) => Some(dedup(agent_knowledge)),
+            (false, Some(turn)) => {
+                let turn_set: HashSet<&str> = turn.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                let mut seen = HashSet::new();
+                let intersected = agent_knowledge
+                    .iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && turn_set.contains(*s))
+                    .filter(|s| seen.insert(*s))
+                    .map(str::to_string)
+                    .collect();
+                Some(intersected)
+            }
+        }
+    }
+
     /// The collections an agent can search: all of them when its list is empty, otherwise the
     /// listed ones that still exist (a list whose collections are all gone finds nothing: it never
     /// turns into «all»).
     fn kb_scope_refs(&self, knowledge: &[String]) -> Result<Vec<KbCollectionRef>> {
-        if knowledge.is_empty() {
-            self.0.store.kb_collection_refs()
+        let scope = if knowledge.is_empty() { None } else { Some(knowledge) };
+        self.kb_scope_refs_for(scope)
+    }
+
+    fn kb_scope_refs_for(&self, scope: Option<&[String]>) -> Result<Vec<KbCollectionRef>> {
+        match scope {
+            None => self.0.store.kb_collection_refs(),
+            Some([]) => Ok(vec![]),
+            Some(ids) => self.0.store.kb_collection_refs_by_ids(ids),
+        }
+    }
+
+    fn resolve_requested_collections(&self, visible: Vec<KbCollectionRef>, requested: &[&str]) -> Result<Vec<KbCollectionRef>> {
+        let mut selected: Vec<KbCollectionRef> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut had_request = false;
+        for wanted in requested.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            had_request = true;
+            let col =
+                self.0.store.kb_collection_ref(wanted)?.ok_or_else(|| Error::NotFound(format!("La raccolta «{wanted}» non esiste.")))?;
+            if !visible.iter().any(|c| c.id == col.id) {
+                return Err(Error::Denied(format!("La raccolta «{}» non è a disposizione di questo assistente.", col.name)));
+            }
+            if seen_ids.insert(col.id.clone()) {
+                selected.push(col);
+            }
+        }
+        if had_request {
+            Ok(selected)
         } else {
-            self.0.store.kb_collection_refs_by_ids(knowledge)
+            Ok(visible)
         }
     }
 
@@ -844,26 +895,20 @@ impl Engine {
             return Err(Error::Invalid("Scrivi cosa cercare.".into()));
         }
         let visible = self.kb_scope_refs(scope)?;
-        self.kb_search_in(query, collection, k, visible, embedder).await
+        let requested: Vec<&str> = collection.into_iter().collect();
+        self.kb_search_in(query, &requested, k, visible, embedder).await
     }
 
     async fn kb_search_in(
         &self,
         query: &str,
-        collection: Option<&str>,
+        requested: &[&str],
         k: usize,
-        mut visible: Vec<KbCollectionRef>,
+        visible: Vec<KbCollectionRef>,
         embedder: Embedder,
     ) -> Result<KbSearchResult> {
         let k = k.clamp(1, MAX_RESULTS);
-        if let Some(wanted) = collection.map(str::trim).filter(|c| !c.is_empty()) {
-            let col =
-                self.0.store.kb_collection_ref(wanted)?.ok_or_else(|| Error::NotFound(format!("La raccolta «{wanted}» non esiste.")))?;
-            if !visible.iter().any(|c| c.id == col.id) {
-                return Err(Error::Denied(format!("La raccolta «{}» non è a disposizione di questo assistente.", col.name)));
-            }
-            visible = vec![col];
-        }
+        let visible = self.resolve_requested_collections(visible, requested)?;
         if visible.is_empty() {
             return Ok(KbSearchResult { hits: vec![], semantic: false });
         }
@@ -953,38 +998,84 @@ impl Engine {
     /// Are the document tools offered to an agent that can see these collections (an empty list is
     /// all of them)? Only when at least one collection exists.
     pub fn kb_available(&self, knowledge: &[String]) -> bool {
-        self.kb_scope_refs(knowledge).map(|c| !c.is_empty()).unwrap_or(false)
+        self.kb_available_scoped(knowledge, None)
+    }
+
+    pub(crate) fn kb_available_scoped(&self, agent_knowledge: &[String], turn_knowledge: Option<&[String]>) -> bool {
+        let scope = Self::effective_kb_scope(agent_knowledge, turn_knowledge);
+        self.kb_scope_refs_for(scope.as_deref()).map(|c| !c.is_empty()).unwrap_or(false)
     }
 
     /// Runs `kb_search` for a run. Errors are messages for the model.
     pub async fn kb_tool(&self, knowledge: &[String], name: &str, args: &Value) -> Result<String> {
+        self.kb_tool_scoped(knowledge, None, name, args).await
+    }
+
+    pub(crate) async fn kb_tool_scoped(
+        &self,
+        agent_knowledge: &[String],
+        turn_knowledge: Option<&[String]>,
+        name: &str,
+        args: &Value,
+    ) -> Result<String> {
         if name != TOOL_SEARCH {
             return Err(Error::Invalid(format!("strumento sconosciuto: {name}")));
         }
-        self.kb_tool_with(knowledge, args, Embedder::Auto).await
+        self.kb_tool_with_scoped(agent_knowledge, turn_knowledge, args, Embedder::Auto).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn kb_tool_with(&self, knowledge: &[String], args: &Value, embedder: Embedder) -> Result<String> {
+        self.kb_tool_with_scoped(knowledge, None, args, embedder).await
+    }
+
+    pub(crate) async fn kb_tool_with_scoped(
+        &self,
+        agent_knowledge: &[String],
+        turn_knowledge: Option<&[String]>,
+        args: &Value,
+        embedder: Embedder,
+    ) -> Result<String> {
         let query = args.get("query").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
         let query = query.ok_or_else(|| Error::Invalid("`query` mancante".into()))?;
-        let collection = args.get("collection").and_then(|v| v.as_str());
+        let mut requested: Vec<&str> = Vec::new();
+        if let Some(c) = args.get("collection").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            requested.push(c);
+        }
+        if let Some(arr) = args.get("collections").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(c) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    requested.push(c);
+                }
+            }
+        }
         let k = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(5).clamp(1, MAX_RESULTS as u64) as usize;
-        let visible = self.kb_scope_refs(knowledge)?;
+        let scope = Self::effective_kb_scope(agent_knowledge, turn_knowledge);
+        let visible = self.kb_scope_refs_for(scope.as_deref())?;
+        // Resolve and enforce requested collections before checking for ready chunks so asking for
+        // an unselected or excluded collection always returns `Error::Denied`.
+        let visible = self.resolve_requested_collections(visible, &requested)?;
         let visible_ids: Vec<String> = visible.iter().map(|c| c.id.clone()).collect();
         if !self.0.store.kb_has_ready_chunks(&visible_ids)? {
             return Ok("La base di conoscenza è vuota: l'utente non ha ancora aggiunto documenti (può farlo dalla pagina Documenti). Rispondi senza questi documenti.".into());
         }
-        let found = self.kb_search_in(query, collection, k, visible, embedder).await?;
+        let found = self.kb_search_in(query, &[], k, visible, embedder).await?;
         Ok(render_tool_hits(query, &found.hits, found.semantic))
     }
 
     /// The line of the system prompt that tells an agent which collections exist; `None` when it
     /// cannot use `kb_search` or there is nothing to search.
+    #[cfg(test)]
     pub(crate) fn kb_prompt(&self, agent: &AgentProfile) -> Option<String> {
+        self.kb_prompt_scoped(agent, None)
+    }
+
+    pub(crate) fn kb_prompt_scoped(&self, agent: &AgentProfile, turn_knowledge: Option<&[String]>) -> Option<String> {
         if !agent.tools.iter().any(|t| t == "*" || t == TOOL_SEARCH) {
             return None;
         }
-        let cols = self.kb_scope_refs(&agent.knowledge).ok()?;
+        let scope = Self::effective_kb_scope(&agent.knowledge, turn_knowledge);
+        let cols = self.kb_scope_refs_for(scope.as_deref()).ok()?;
         if cols.is_empty() {
             return None;
         }

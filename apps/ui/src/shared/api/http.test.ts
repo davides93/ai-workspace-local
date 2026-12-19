@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgEvent } from "./types";
-import { ApiError, HttpTransport, pullBody, queryString } from "./http";
+import { ApiError, DEFAULT_TIMEOUT_MS, HttpTransport, LONG_TIMEOUT_MS, pullBody, queryString, RequestTimeoutError, RUN_STREAM_MAX_EMPTY_CLOSES, RUN_STREAM_MAX_RETRIES, RUN_STREAM_STABILITY_MS } from "./http";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -34,6 +34,19 @@ describe("HttpTransport", () => {
   it("is not a demo and supports pairing", () => {
     const t = new HttpTransport("", null);
     expect(t.capabilities).toEqual({ demo: false, native: false, pairing: true });
+  });
+
+  it("calls POST /kill and returns typed shutdown counts", async () => {
+    const payload = { runs: 2, workflows: 1, approvals: 1, questions: 0, secret_requests: 0, training: 1, channels: 2, sidecars: 1, browser: true };
+    const calls: { method: string; url: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url });
+      return new Response(JSON.stringify(payload), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    const res = await t.kill();
+    expect(calls).toEqual([{ method: "POST", url: "http://h/api/kill" }]);
+    expect(res).toEqual(payload);
   });
 
   it("calls the MCP paths (reconnect, sign-in, prompts, questions)", async () => {
@@ -261,11 +274,22 @@ describe("HttpTransport attachments", () => {
     await t.startRun("s 1", "ciao");
     await t.startRun("s 1", "", undefined, "deep", [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }]);
     await t.startRun("s 1", "x", undefined, undefined, []);
+    await t.startRun("s 1", "confronta", undefined, undefined, undefined, ["kbk_1", "kbk_2"]);
+    await t.startRun("s 1", "vuoto", undefined, undefined, undefined, []);
     expect(await t.getAttachment("s 1", "att/1")).toMatchObject({ name: "a.txt", data: "Y2lhbw==" });
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "GET /sessions/s%201/attachments/att%2F1"]);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "GET /sessions/s%201/attachments/att%2F1",
+    ]);
     expect(JSON.parse(calls[0].body!)).toEqual({ input: "ciao" });
     expect(JSON.parse(calls[1].body!)).toEqual({ input: "", thinking: "deep", attachments: [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }] });
     expect(JSON.parse(calls[2].body!)).toEqual({ input: "x" });
+    expect(JSON.parse(calls[3].body!)).toEqual({ input: "confronta", knowledge_collections: ["kbk_1", "kbk_2"] });
+    expect(JSON.parse(calls[4].body!)).toEqual({ input: "vuoto" });
   });
 });
 
@@ -413,6 +437,76 @@ describe("HttpTransport.subscribeRun", () => {
     vi.advanceTimersByTime(10_000);
     expect(FakeEventSource.instances).toHaveLength(1);
   });
+
+  it("stops retrying after consecutive empty HTTP 200 stream closes and notifies callbacks", () => {
+    const statuses: string[] = [];
+    const errors: unknown[] = [];
+    new HttpTransport("", null).subscribeRun("r_empty", () => undefined, {
+      onStatus: (s) => statuses.push(s),
+      onError: (e) => errors.push(e),
+    });
+
+    for (let i = 0; i < RUN_STREAM_MAX_EMPTY_CLOSES; i++) {
+      const es = FakeEventSource.instances[i];
+      expect(es).toBeDefined();
+      es.onopen?.();
+      es.onerror?.();
+      vi.advanceTimersByTime(10_000);
+    }
+
+    // No further reconnects scheduled after the empty-close limit.
+    expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES);
+    expect(statuses[0]).toBe("connected");
+    expect(statuses.filter((s) => s === "reconnecting")).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES - 1);
+    expect(statuses.at(-1)).toBe("disconnected");
+    expect(errors).toHaveLength(1);
+  });
+
+  it("bounds reconnect retries when the backend is unreachable", () => {
+    const statuses: string[] = [];
+    const errors: unknown[] = [];
+    new HttpTransport("", null).subscribeRun("r_down", () => undefined, {
+      onStatus: (s) => statuses.push(s),
+      onError: (e) => errors.push(e),
+    });
+
+    for (let i = 0; i <= RUN_STREAM_MAX_RETRIES; i++) {
+      const es = FakeEventSource.instances[i];
+      expect(es).toBeDefined();
+      es.onerror?.();
+      vi.advanceTimersByTime(10_000);
+    }
+
+    expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_RETRIES + 1);
+    expect(statuses.filter((s) => s === "reconnecting")).toHaveLength(RUN_STREAM_MAX_RETRIES);
+    expect(statuses.at(-1)).toBe("disconnected");
+    expect(errors).toHaveLength(1);
+  });
+
+  it("resets retry counters only after an event arrives or the stability window elapses", () => {
+    const statuses: string[] = [];
+    new HttpTransport("", null).subscribeRun("r_stable", () => undefined, {
+      onStatus: (s) => statuses.push(s),
+    });
+
+    // Two empty closes, then the third stays open past the stability window.
+    for (let i = 0; i < RUN_STREAM_MAX_EMPTY_CLOSES - 1; i++) {
+      const es = FakeEventSource.instances[i];
+      es.onopen?.();
+      es.onerror?.();
+      vi.advanceTimersByTime(10_000);
+    }
+    const stableEs = FakeEventSource.instances[RUN_STREAM_MAX_EMPTY_CLOSES - 1];
+    stableEs.onopen?.();
+    vi.advanceTimersByTime(RUN_STREAM_STABILITY_MS);
+    expect(statuses.at(-1)).toBe("connected");
+
+    // Closing after the stability window starts fresh instead of disconnecting immediately.
+    stableEs.onerror?.();
+    expect(statuses.at(-1)).toBe("reconnecting");
+    vi.advanceTimersByTime(10_000);
+    expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES + 1);
+  });
 });
 
 describe("HttpTransport channels and mail accounts", () => {
@@ -526,5 +620,78 @@ describe("HttpTransport channels and mail accounts", () => {
     }
     expect(seenHeaders[0]["Accept-Language"]).toBe("en");
     forceLocale("it");
+  });
+});
+
+describe("HttpTransport timeouts and cancellation", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function hangFetch() {
+    let capturedSignal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        capturedSignal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      });
+    });
+    return () => capturedSignal;
+  }
+
+  it("aborts standard req() calls after the default 30s timeout and throws a localized timeout error", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").system();
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - 1);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("uses the 60s timeout for long-running endpoints like runWorkflow", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").runWorkflow("wf_1");
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("aborts transcribe() after the 60s timeout and throws a localized timeout error", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").transcribe(new Blob(["wav"], { type: "audio/wav" }), "it");
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("forwards the caller AbortSignal in speak() and aborts fetch immediately when the caller cancels", async () => {
+    const getSignal = hangFetch();
+    const caller = new AbortController();
+    const p = new HttpTransport("http://h", "tok").speak({ text: "Ciao.", language: "it" }, caller.signal);
+    const handled = p.catch((e) => e);
+    expect(getSignal()?.aborted).toBe(false);
+    caller.abort();
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).not.toBeInstanceOf(RequestTimeoutError);
+    expect((err as DOMException).name).toBe("AbortError");
   });
 });

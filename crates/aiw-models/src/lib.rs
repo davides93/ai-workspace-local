@@ -12,13 +12,24 @@ pub mod sidecar;
 
 pub use download::{free_space, DownloadManager, DownloadOptions, DownloadRequest};
 pub use hub::{Hub, HubConfig};
-pub use scan::{gguf_info_cached, installed_index, scan_all, scan_external, scan_models, ExternalRoots, InstalledEntry};
+pub use scan::{
+    gguf_info_cached, installed_index, scan_all, scan_all_with_index, scan_external, scan_models, ExternalRoots, InstalledEntry,
+};
 
 use aiw_core::api::{CatalogModel, DeviceProfile, ModelSource};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
+
+fn builtin_catalog_slice() -> &'static [CatalogModel] {
+    static BUILTIN: OnceLock<Vec<CatalogModel>> = OnceLock::new();
+    BUILTIN.get_or_init(|| serde_json::from_str(include_str!("../catalog/models.json")).expect("catalog JSON is valid"))
+}
 
 /// Curated catalog shipped with the app.
 pub fn builtin_catalog() -> Vec<CatalogModel> {
-    serde_json::from_str(include_str!("../catalog/models.json")).expect("catalog JSON is valid")
+    builtin_catalog_slice().to_vec()
 }
 
 /// Name of the file in the data folder where the person (or a later update) adds models to the catalog.
@@ -32,13 +43,50 @@ pub struct OverlayReport {
     pub skipped: Vec<String>,
 }
 
+struct CachedOverlay {
+    mtime: SystemTime,
+    size: u64,
+    entries: Vec<CatalogModel>,
+    report: OverlayReport,
+}
+
+fn overlay_cache() -> &'static Mutex<HashMap<PathBuf, CachedOverlay>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedOverlay>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// The built-in catalog with the overlay file merged in (missing file: the built-in catalog alone).
 /// Never fails: a broken file or entry is reported and left out, the rest still applies.
 pub fn catalog_with_overlay(file: Option<&std::path::Path>) -> (Vec<CatalogModel>, OverlayReport) {
+    let Some(file) = file else { return (builtin_catalog(), OverlayReport::default()) };
+    let meta = match std::fs::metadata(file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (builtin_catalog(), OverlayReport::default()),
+        Err(e) => return (builtin_catalog(), OverlayReport { skipped: vec![format!("{}: {e}", file.display())], ..Default::default() }),
+    };
+    let size = meta.len();
+    let mtime = meta.modified().ok();
+    if let Some(mtime) = mtime {
+        let guard = overlay_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = guard.get(file) {
+            if hit.mtime == mtime && hit.size == size {
+                return (hit.entries.clone(), hit.report.clone());
+            }
+        }
+    }
     let base = builtin_catalog();
-    let Some(file) = file else { return (base, OverlayReport::default()) };
     match std::fs::read_to_string(file) {
-        Ok(text) => merge_overlay(base, &text),
+        Ok(text) => {
+            let (entries, report) = merge_overlay(base, &text);
+            if let Some(mtime) = mtime {
+                let mut guard = overlay_cache().lock().unwrap_or_else(|e| e.into_inner());
+                if guard.len() >= 64 && !guard.contains_key(file) {
+                    guard.clear();
+                }
+                guard.insert(file.to_path_buf(), CachedOverlay { mtime, size, entries: entries.clone(), report: report.clone() });
+            }
+            (entries, report)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (base, OverlayReport::default()),
         Err(e) => (base, OverlayReport { skipped: vec![format!("{}: {e}", file.display())], ..Default::default() }),
     }
@@ -460,5 +508,52 @@ mod tests {
         assert_eq!(report.skipped.len(), 1);
         let none = std::path::Path::new("/nonexistent/aiw/catalog-overlay.json");
         assert_eq!(catalog_with_overlay(Some(none)).1, OverlayReport::default());
+    }
+
+    #[test]
+    fn overlay_cache_hits_when_unchanged_and_reloads_on_size_or_mtime_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CATALOG_OVERLAY_FILE);
+        let first = serde_json::to_string(&vec![entry("cached-one")]).unwrap();
+        std::fs::write(&path, &first).unwrap();
+
+        let (all1, rep1) = catalog_with_overlay(Some(&path));
+        assert_eq!(rep1.added, 1);
+        assert!(all1.iter().any(|c| c.id == "cached-one"));
+
+        // Second call with identical file hits the cache and returns identical results.
+        let (all2, rep2) = catalog_with_overlay(Some(&path));
+        assert_eq!(rep2, rep1);
+        assert_eq!(all2.len(), all1.len());
+        assert!(all2.iter().any(|c| c.id == "cached-one"));
+
+        // Changing file size invalidates immediately even within the same timestamp tick.
+        let second = serde_json::to_string(&vec![entry("cached-one"), entry("cached-two-extra")]).unwrap();
+        assert_ne!(second.len(), first.len());
+        std::fs::write(&path, &second).unwrap();
+        let (all3, rep3) = catalog_with_overlay(Some(&path));
+        assert_eq!(rep3.added, 2);
+        assert!(all3.iter().any(|c| c.id == "cached-two-extra"));
+
+        // Changing content with the exact same byte length and a new mtime also invalidates immediately.
+        let same_len_a = serde_json::to_string(&vec![entry("same-len-a")]).unwrap();
+        let same_len_b = serde_json::to_string(&vec![entry("same-len-b")]).unwrap();
+        assert_eq!(same_len_a.len(), same_len_b.len());
+        std::fs::write(&path, &same_len_a).unwrap();
+        let (all_a, _) = catalog_with_overlay(Some(&path));
+        assert!(all_a.iter().any(|c| c.id == "same-len-a"));
+        // Advance mtime explicitly so the test does not depend on filesystem timestamp resolution.
+        let newer = std::fs::metadata(&path).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+        std::fs::write(&path, &same_len_b).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(newer).unwrap();
+        let (all_b, _) = catalog_with_overlay(Some(&path));
+        assert!(all_b.iter().any(|c| c.id == "same-len-b"));
+        assert!(!all_b.iter().any(|c| c.id == "same-len-a"));
+
+        // Removing the overlay file falls back immediately to the built-in catalog.
+        std::fs::remove_file(&path).unwrap();
+        let (all_removed, rep_removed) = catalog_with_overlay(Some(&path));
+        assert_eq!(rep_removed, OverlayReport::default());
+        assert_eq!(all_removed.len(), builtin_catalog().len());
     }
 }

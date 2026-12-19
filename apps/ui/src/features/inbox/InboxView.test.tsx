@@ -42,14 +42,19 @@ describe("InboxView automation hub", () => {
     await waitFor(() => expect(within(routines).queryByRole("button", { name: "Riprendi" })).toBeNull());
   });
 
-  it("reflects the emergency kill switch in the safety bar and scheduled routines", async () => {
+  it("reflects the emergency kill switch in the safety bar with an inline Resume control that clears the halt", async () => {
     const { api, unmount } = await renderApp({ route: "/inbox", mode: "developer" });
     await screen.findByRole("status", { name: "Sicurezza in background" });
     await api.kill();
     unmount();
-    await renderApp({ route: "/inbox", mode: "developer", api });
+    const { user } = await renderApp({ route: "/inbox", mode: "developer", api });
     const bar = await screen.findByRole("status", { name: "Sicurezza in background" });
     expect(within(bar).getByText(/Fermata dal pulsante di emergenza/)).toBeInTheDocument();
+    expect(within(bar).queryByText(/impostazioni/i)).toBeNull();
+    const resumeBtn = within(bar).getByRole("button", { name: "Riprendi" });
+    await user.click(resumeBtn);
+    await waitFor(() => expect(within(bar).queryByRole("button", { name: "Riprendi" })).toBeNull());
+    expect(within(bar).getByText("Attiva")).toBeInTheDocument();
   });
 
   it("approves an open proposal and moves it to the done list", async () => {
@@ -128,5 +133,27 @@ describe("InboxView automation hub", () => {
     await user.click(screen.getByRole("button", { name: "Fatto" }));
     await waitFor(() => expect(dismissSpy).toHaveBeenCalledWith("brf_inbox_1"));
     await waitFor(() => expect(screen.queryByText("Buongiorno dal tuo assistente")).toBeNull());
+  });
+
+  it("shows pending spinner and aria-busy on Check now while a proactive tick is in flight", async () => {
+    const api = new MockTransport();
+    const origTick = api.proactiveTick.bind(api);
+    let release!: () => void;
+    api.proactiveTick = () =>
+      new Promise((resolve) => {
+        release = () => void origTick().then(resolve);
+      });
+
+    const { user } = await renderApp({ route: "/inbox", mode: "developer", api });
+    const btn = await screen.findByRole("button", { name: "Controlla adesso" });
+    await user.click(btn);
+
+    await waitFor(() => expect(btn).toHaveAttribute("aria-busy", "true"));
+    expect(btn).toBeDisabled();
+    expect(btn.querySelector(".btn-spinner")).not.toBeNull();
+
+    release();
+    await waitFor(() => expect(btn).not.toHaveAttribute("aria-busy"));
+    expect(btn).not.toBeDisabled();
   });
 });

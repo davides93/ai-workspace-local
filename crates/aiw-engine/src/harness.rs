@@ -1,0 +1,291 @@
+//! Harness store, PR 2a (design `harness-definitivo-design.md` §7): immutable versions of a harness on disk, the active one,
+//! and the `Engine` API on top. No endpoint, CLI or UI yet; the serde types come with the endpoints.
+//!
+//! Layout: `<data>/harness/<id>/v<N>/` holds the tree and `HARNESS.toml` (written by the store); `<id>/active` holds `"N\n"`,
+//! written to a temporary file and renamed. A version is written in `<id>/.tmp-<uuid>/` and renamed to `v<N>`; it is never
+//! rewritten. A `static Mutex` serializes every write.
+//!
+//! Choices where the specification was open (the simplest was taken):
+//! - `harness_version` returns the tree **without** `HARNESS.toml` (so it can be edited and saved again: a save with that file is
+//!   `Invalid`). The manifest of a new version copies scope and agent from `v0` (the oldest version); origin and parent are
+//!   the arguments.
+//! - Validation checks the tree without the manifest, before the first byte is written. An origin that the manifest does not
+//!   accept is `Invalid`.
+//! - The import is refused with `Conflict` when a harness of that agent exists (its `v0` names the agent); the agent must exist.
+//! - `harness_activate` with a corrupt `active` file reads it as "no active version".
+//! - A directory entry in a version that is not a regular file or a directory (a link, a socket) is `Invalid` on read;
+//!   so is a link in place of `<id>` or `v<N>`.
+//! - Version folders are `v0` or `v` + digits without a leading zero; `import` is an origin of `v0` only; a `parent` must be
+//!   an existing version of the same harness.
+
+use crate::traces::Redactor;
+use crate::Engine;
+use aiw_agent::harness_tree::{
+    normalize_path, validate, HarnessManifest, HarnessRef, HarnessTree, Issue, Scope, ValidateCtx, ALWAYS_ON_MAX_CHARS, MANIFEST_FILE,
+};
+use aiw_core::{ids::new_id, Error, Result};
+use aiw_runtimes::privacy::PrivacyMasker;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Serializes every write of the store (and the check-then-write of `activate`).
+static WRITE: Mutex<()> = Mutex::new(());
+
+/// True when `text` holds a secret (a known value or a credential pattern) or personal data.
+pub(crate) fn secret_scan(known: Vec<String>) -> impl Fn(&str) -> bool {
+    let redactor = Redactor::new(known.clone());
+    move |t: &str| {
+        if redactor.apply(t) != t {
+            return true;
+        }
+        let mut m = PrivacyMasker::with_home_dir(known.clone(), None, true);
+        m.mask_text(t);
+        m.masked_pii() + m.redacted_secrets() > 0
+    }
+}
+
+/// `dir` must be a real directory: missing is `NotFound`, a link (or anything else) is `Invalid`.
+fn check_real_dir(dir: &Path, missing: impl FnOnce() -> String) -> Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.is_dir() => Ok(()),
+        Ok(_) => Err(Error::Invalid(format!("non è una cartella regolare: {}", dir.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::NotFound(missing())),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    id.strip_prefix("hrn_").is_some_and(|h| h.len() == 20 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+fn issues_error(issues: &[Issue]) -> Error {
+    let list: Vec<String> = issues.iter().map(|i| format!("{}: {}", i.code.as_str(), i.path)).collect();
+    Error::Invalid(format!("harness non valido: {}", list.join(", ")))
+}
+
+fn read_tree(dir: &Path) -> Result<HarnessTree> {
+    fn walk(root: &Path, dir: &Path, tree: &mut HarnessTree) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            let meta = std::fs::symlink_metadata(&path)?;
+            if meta.is_dir() {
+                walk(root, &path, tree)?;
+            } else if meta.is_file() {
+                let rel = path.strip_prefix(root).map_err(|e| Error::Invalid(e.to_string()))?;
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                if rel == MANIFEST_FILE {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path)?;
+                tree.insert(&rel, text).map_err(Error::Invalid)?;
+            } else {
+                return Err(Error::Invalid(format!("non è un file regolare: {}", path.display())));
+            }
+        }
+        Ok(())
+    }
+    let mut tree = HarnessTree::default();
+    walk(dir, dir, &mut tree)?;
+    Ok(tree)
+}
+
+fn write_tree(dir: &Path, tree: &HarnessTree, manifest: &str) -> Result<()> {
+    for (rel, text) in &tree.files {
+        let rel = normalize_path(rel).map_err(Error::Invalid)?;
+        let path = dir.join(&rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, text.as_bytes())?;
+    }
+    std::fs::write(dir.join(MANIFEST_FILE), manifest)?;
+    Ok(())
+}
+
+impl Engine {
+    fn harness_root(&self) -> PathBuf {
+        self.0.dirs.root.join("harness")
+    }
+
+    /// The folder of harness `id`: `NotFound` for a bad id or a missing folder, `Invalid` when it is a link.
+    fn harness_dir(&self, id: &str) -> Result<PathBuf> {
+        if !valid_id(id) {
+            return Err(Error::NotFound(format!("harness {id:?} non trovato")));
+        }
+        let dir = self.harness_root().join(id);
+        check_real_dir(&dir, || format!("harness {id} non trovato"))?;
+        Ok(dir)
+    }
+
+    fn harness_issues(&self, tree: &HarnessTree, agent_tools: Option<BTreeSet<String>>) -> Vec<Issue> {
+        let scan = secret_scan(self.known_secrets());
+        let ctx = ValidateCtx { always_on_limit: ALWAYS_ON_MAX_CHARS, agent_tools, hook_catalog: BTreeSet::new(), secret_scan: &scan };
+        validate(tree, &ctx)
+    }
+
+    /// Writes `tree` as the next version of `dir` (a harness folder) and returns N. Called with the write lock held.
+    fn harness_write_next(&self, dir: &Path, tree: &HarnessTree, manifest: &HarnessManifest) -> Result<u32> {
+        let text = manifest.render().map_err(Error::Invalid)?;
+        HarnessManifest::parse(&text).map_err(Error::Invalid)?;
+        std::fs::create_dir_all(dir)?;
+        let n = versions_in(dir).last().map_or(0, |m| m + 1);
+        let tmp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4().simple()));
+        let res = std::fs::create_dir(&tmp)
+            .map_err(Error::from)
+            .and_then(|_| write_tree(&tmp, tree, &text))
+            .and_then(|_| std::fs::rename(&tmp, dir.join(format!("v{n}"))).map_err(Error::from));
+        if res.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        res.map(|_| n)
+    }
+
+    /// Creates `v0` of the agent's harness (scope agent, origin `import`): only `prompt.md`, the system prompt verbatim.
+    /// It becomes the active version. A second import of the same agent is a `Conflict`.
+    pub fn harness_import_agent(&self, agent_id: &str) -> Result<String> {
+        let agent = self.agent(agent_id)?;
+        let mut tree = HarnessTree::default();
+        tree.insert("prompt.md", agent.system_prompt.clone()).map_err(Error::Invalid)?;
+        let tools = (!agent.tools.iter().any(|t| t == "*")).then(|| agent.tools.iter().cloned().collect());
+        let issues: Vec<Issue> = self
+            .harness_issues(&tree, tools)
+            .into_iter()
+            .filter(|i| i.code != aiw_agent::harness_tree::IssueCode::AlwaysOnTooLong)
+            .collect();
+        if !issues.is_empty() {
+            return Err(issues_error(&issues));
+        }
+        let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        if self.harness_of_agent(agent_id).is_some() {
+            return Err(Error::Conflict(format!("l'agente {agent_id} ha già un harness")));
+        }
+        let id = new_id("hrn");
+        let manifest = HarnessManifest {
+            id: id.clone(),
+            scope: Scope::Agent,
+            agent_id: Some(agent_id.to_string()),
+            domain: None,
+            parent: None,
+            origin: "import".into(),
+        };
+        let dir = self.harness_root().join(&id);
+        let n = self.harness_write_next(&dir, &tree, &manifest)?;
+        write_active(&dir, n)?;
+        self.audit_user("harness_import", &format!("{id} agente {agent_id}"));
+        Ok(id)
+    }
+
+    fn harness_of_agent(&self, agent_id: &str) -> Option<String> {
+        for entry in std::fs::read_dir(self.harness_root()).ok()?.flatten() {
+            let id = entry.file_name().to_string_lossy().to_string();
+            let Ok(text) = std::fs::read_to_string(entry.path().join("v0").join(MANIFEST_FILE)) else { continue };
+            if HarnessManifest::parse(&text).ok().is_some_and(|m| m.agent_id.as_deref() == Some(agent_id)) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    /// Saves `tree` as the next version (max + 1), without activating it.
+    pub fn harness_save_version(&self, id: &str, tree: HarnessTree, origin: &str, parent: Option<HarnessRef>) -> Result<u32> {
+        let dir = self.harness_dir(id)?;
+        if tree.files.contains_key(MANIFEST_FILE) {
+            return Err(Error::Invalid(format!("{MANIFEST_FILE} non va nell'albero: lo scrive lo store")));
+        }
+        if origin == "import" {
+            return Err(Error::Invalid("l'origine `import` è ammessa solo per v0".into()));
+        }
+        let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = &parent {
+            if p.harness_id != id || !versions_in(&dir).contains(&p.version) {
+                return Err(Error::Invalid(format!("parent {}@v{} non esiste in questo harness", p.harness_id, p.version)));
+            }
+        }
+        check_real_dir(&dir.join("v0"), || format!("harness {id} non trovato"))?;
+        let text = std::fs::read_to_string(dir.join("v0").join(MANIFEST_FILE))
+            .map_err(|_| Error::NotFound(format!("harness {id} non trovato")))?;
+        let base = HarnessManifest::parse(&text).map_err(Error::Invalid)?;
+        let tools = match &base.agent_id {
+            Some(a) => match self.agent(a) {
+                Ok(p) if !p.tools.iter().any(|t| t == "*") => Some(p.tools.iter().cloned().collect()),
+                _ => None,
+            },
+            None => None,
+        };
+        let issues = self.harness_issues(&tree, tools);
+        if !issues.is_empty() {
+            return Err(issues_error(&issues));
+        }
+        let manifest = HarnessManifest { origin: origin.to_string(), parent, ..base };
+        let n = self.harness_write_next(&dir, &tree, &manifest)?;
+        self.audit_user("harness_save", &format!("{id} v{n} origine {origin}"));
+        Ok(n)
+    }
+
+    /// The tree of version `n` (without `HARNESS.toml`).
+    pub fn harness_version(&self, id: &str, n: u32) -> Result<HarnessTree> {
+        let dir = self.harness_dir(id)?.join(format!("v{n}"));
+        check_real_dir(&dir, || format!("harness {id} v{n} non trovato"))?;
+        read_tree(&dir)
+    }
+
+    /// The versions that exist, ascending.
+    pub fn harness_versions(&self, id: &str) -> Result<Vec<u32>> {
+        let dir = self.harness_dir(id)?;
+        Ok(versions_in(&dir))
+    }
+
+    /// The active version, if any.
+    pub fn harness_active(&self, id: &str) -> Result<Option<u32>> {
+        let dir = self.harness_dir(id)?;
+        Ok(read_active(&dir))
+    }
+
+    /// Makes `version` the active one, if the active one is `expected_active` (else `Conflict`). A rollback is an activation.
+    pub fn harness_activate(&self, id: &str, version: u32, expected_active: Option<u32>) -> Result<()> {
+        let dir = self.harness_dir(id)?;
+        let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        check_real_dir(&dir.join(format!("v{version}")), || format!("harness {id} v{version} non trovato"))?;
+        let current = read_active(&dir);
+        if current != expected_active {
+            return Err(Error::Conflict(format!("la versione attiva è {current:?}, non {expected_active:?}")));
+        }
+        write_active(&dir, version)?;
+        self.audit_user("harness_activate", &format!("{id} v{version}"));
+        Ok(())
+    }
+}
+
+fn versions_in(dir: &Path) -> Vec<u32> {
+    let mut v: Vec<u32> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let digits = name.strip_prefix('v')?;
+            let plain = digits.bytes().all(|b| b.is_ascii_digit()) && (digits == "0" || !digits.starts_with('0'));
+            if plain {
+                digits.parse().ok()
+            } else {
+                None
+            }
+        })
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+fn read_active(dir: &Path) -> Option<u32> {
+    std::fs::read_to_string(dir.join("active")).ok()?.trim().parse().ok()
+}
+
+fn write_active(dir: &Path, n: u32) -> Result<()> {
+    let tmp = dir.join(format!(".tmp-active-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp, format!("{n}\n"))?;
+    std::fs::rename(&tmp, dir.join("active")).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(())
+}
