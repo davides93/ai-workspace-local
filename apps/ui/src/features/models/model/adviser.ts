@@ -1,7 +1,12 @@
-import type { AdviserTask, CatalogModel, InferenceProfile, ModelChoice, Recommendations } from "../../../shared/api/types";
-import type { UiMode } from "../../../shared/lib/uiMode";
-
+import type {
+  AdviserTask,
+  CatalogModel,
+  InferenceProfile,
+  ModelChoice,
+  Recommendations,
+} from "../../../shared/api/types";
 import { t as tr } from "../../../shared/i18n";
+import type { UiMode } from "../../../shared/lib/uiMode";
 // The model adviser on the UI side: `auto:<task>` inference profiles, what a picker offers for
 // them, and the "only what runs here" filter of the simple Modelli. Pure, tested without a DOM.
 
@@ -11,10 +16,18 @@ export type AutoTask = Exclude<AdviserTask, "embeddings">;
 export const AUTO_PREFIX = "auto:";
 
 const AUTO_LABEL: Record<AutoTask, string> = {
-  get agent() { return tr("models.automatico_consigliato"); },
-  get chat() { return tr("models.automatico_chat_veloce"); },
-  get reasoning() { return tr("models.automatico_ragionamento"); },
-  get vision() { return tr("models.automatico_immagini"); },
+  get agent() {
+    return tr("models.automatico_consigliato");
+  },
+  get chat() {
+    return tr("models.automatico_chat_veloce");
+  },
+  get reasoning() {
+    return tr("models.automatico_ragionamento");
+  },
+  get vision() {
+    return tr("models.automatico_immagini");
+  },
 };
 
 /** The task of an `auto:<task>` profile id, or undefined for any other id. */
@@ -36,7 +49,9 @@ export interface ProfileChoice {
  * "Automatico (consigliato)" (plus the one an agent already has); the developer view all four.
  */
 export function autoChoices(mode: UiMode, current?: string): ProfileChoice[] {
-  const tasks = (Object.keys(AUTO_LABEL) as AutoTask[]).filter((t) => mode === "developer" || t === "agent" || `${AUTO_PREFIX}${t}` === current);
+  const tasks = (Object.keys(AUTO_LABEL) as AutoTask[]).filter(
+    (t) => mode === "developer" || t === "agent" || `${AUTO_PREFIX}${t}` === current,
+  );
   return tasks.map((t) => ({ value: `${AUTO_PREFIX}${t}`, label: AUTO_LABEL[t] }));
 }
 
@@ -48,7 +63,9 @@ export function autoSummary(id: string, rec: Recommendations | null | undefined)
   const choice = rec[task].installed;
   if (choice) return tr("models.ora_usa", { name: choice.name, reason: choice.reason });
   const dl = rec[task].download;
-  return dl ? tr("models.nessun_modello_adatto_e_installato", { name: dl.name }) : tr("models.nessun_modello_installato_e_adatto");
+  return dl
+    ? tr("models.nessun_modello_adatto_e_installato", { name: dl.name })
+    : tr("models.nessun_modello_installato_e_adatto");
 }
 
 /** The profile an `auto:<task>` id stands for right now (what the engine resolves at run start), for screens that show a model. */
@@ -56,11 +73,20 @@ export function autoProfileFromAdvice(id: string, rec: Recommendations | null | 
   const task = autoTask(id);
   const c = task ? rec?.[task].installed : null;
   if (!task || !c) return null;
-  return { id, name: AUTO_LABEL[task], runtime_id: c.runtime_id, model: c.model, params: { context: c.context, ...(c.thinking ? { thinking: c.thinking } : {}) } };
+  return {
+    id,
+    name: AUTO_LABEL[task],
+    runtime_id: c.runtime_id,
+    model: c.model,
+    params: { context: c.context, ...(c.thinking ? { thinking: c.thinking } : {}) },
+  };
 }
 
 /** The catalog entry behind a download proposal (by catalog id), when the catalog has it. */
-export function catalogForChoice(choice: ModelChoice | null | undefined, catalog: CatalogModel[]): CatalogModel | undefined {
+export function catalogForChoice(
+  choice: ModelChoice | null | undefined,
+  catalog: CatalogModel[],
+): CatalogModel | undefined {
   const id = choice?.catalog_id;
   return id ? catalog.find((c) => c.id === id && c.downloadable !== false && !c.installed) : undefined;
 }

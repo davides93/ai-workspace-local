@@ -1,5 +1,5 @@
-import { isThinkingMode } from "../../../shared/lib/thinking";
 import type { ThinkingMode } from "../../../shared/api/types";
+import { isThinkingMode } from "../../../shared/lib/thinking";
 
 // The "Ragionamento" chosen in each conversation. It is a convenience of this device, not part of the
 // session on the backend: it lives in memory and in the browser storage (which may be unavailable).

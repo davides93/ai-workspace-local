@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { McpServer, ToolInfo } from "../../shared/api/types";
+import { t as tr } from "../../shared/i18n";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { McpServer, ToolInfo } from "../../shared/api/types";
-
-import { t as tr } from "../../shared/i18n";
 export function useTools() {
   const api = useApi();
   return useQuery({ queryKey: qk.tools(), queryFn: () => api.tools() });
@@ -17,7 +16,10 @@ export function useMcpServers() {
     queryKey: qk.mcp(),
     queryFn: () => api.mcpServers(),
     // A server that is reconnecting or waiting for the sign-in changes by itself: look again soon.
-    refetchInterval: (q) => (q.state.data?.some((s) => s.enabled && ["connecting", "reconnecting", "auth_required"].includes(s.status)) ? 3_000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.some((s) => s.enabled && ["connecting", "reconnecting", "auth_required"].includes(s.status))
+        ? 3_000
+        : false,
   });
 }
 
@@ -29,11 +31,14 @@ export function useSetToolsEnabled() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { names: string[]; enabled: boolean }) => Promise.all(v.names.map((n) => api.setToolEnabled(n, v.enabled))),
+    mutationFn: (v: { names: string[]; enabled: boolean }) =>
+      Promise.all(v.names.map((n) => api.setToolEnabled(n, v.enabled))),
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: qk.tools() });
       const previous = qc.getQueryData<ToolInfo[]>(qk.tools());
-      qc.setQueryData<ToolInfo[]>(qk.tools(), (old) => old?.map((t) => (v.names.includes(t.name) ? { ...t, enabled: v.enabled } : t)));
+      qc.setQueryData<ToolInfo[]>(qk.tools(), (old) =>
+        old?.map((t) => (v.names.includes(t.name) ? { ...t, enabled: v.enabled } : t)),
+      );
       return { previous };
     },
     onError: (_e, _v, ctx) => {
@@ -56,8 +61,19 @@ export function useSaveMcpServer() {
   return useMutation({
     mutationFn: (s: SavePayload) => api.saveMcpServer(s),
     onSuccess: (s, v) => {
-      if (s.enabled && (s.status === "unreachable" || s.status === "auth_required")) toast((s.error ? tr("capabilities.saved_unreachable_error", { name: s.name, error: s.error }) : tr("capabilities.salvato_ma_non_si_collega", { name: s.name })), "crit");
-      else toast(v.id ? tr("capabilities.server_mcp_aggiornato", { name: s.name }) : tr("capabilities.server_mcp_aggiunto", { name: s.name }));
+      if (s.enabled && (s.status === "unreachable" || s.status === "auth_required"))
+        toast(
+          s.error
+            ? tr("capabilities.saved_unreachable_error", { name: s.name, error: s.error })
+            : tr("capabilities.salvato_ma_non_si_collega", { name: s.name }),
+          "crit",
+        );
+      else
+        toast(
+          v.id
+            ? tr("capabilities.server_mcp_aggiornato", { name: s.name })
+            : tr("capabilities.server_mcp_aggiunto", { name: s.name }),
+        );
       void qc.invalidateQueries({ queryKey: qk.mcp() });
       void qc.invalidateQueries({ queryKey: qk.tools() });
     },
@@ -85,7 +101,13 @@ export function useReconnectMcp() {
     mutationFn: (s: Pick<McpServer, "id" | "name">) => api.reconnectMcpServer(s.id),
     onSuccess: (s) => {
       if (s.status === "connected") toast(tr("capabilities.e_collegato", { name: s.name }));
-      else toast((s.error ? tr("capabilities.unreachable_error", { name: s.name, error: s.error }) : tr("capabilities.non_si_collega", { name: s.name })), "crit");
+      else
+        toast(
+          s.error
+            ? tr("capabilities.unreachable_error", { name: s.name, error: s.error })
+            : tr("capabilities.non_si_collega", { name: s.name }),
+          "crit",
+        );
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: qk.mcp() });
@@ -100,10 +122,17 @@ export function useApproveMcp() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (s: Pick<McpServer, "id" | "name" | "approval_hash">) => api.approveMcpServer(s.id, s.approval_hash ?? ""),
+    mutationFn: (s: Pick<McpServer, "id" | "name" | "approval_hash">) =>
+      api.approveMcpServer(s.id, s.approval_hash ?? ""),
     onSuccess: (s) => {
       if (s.status === "connected") toast(tr("capabilities.e_consentito_e_collegato", { name: s.name }));
-      else toast((s.error ? tr("capabilities.allowed_unreachable_error", { name: s.name, error: s.error }) : tr("capabilities.e_consentito_ma_non_si", { name: s.name })), "crit");
+      else
+        toast(
+          s.error
+            ? tr("capabilities.allowed_unreachable_error", { name: s.name, error: s.error })
+            : tr("capabilities.e_consentito_ma_non_si", { name: s.name }),
+          "crit",
+        );
     },
     onError: (e) => toast(e instanceof Error ? e.message : tr("capabilities.non_e_stato_possibile_consentire"), "crit"),
     onSettled: () => {

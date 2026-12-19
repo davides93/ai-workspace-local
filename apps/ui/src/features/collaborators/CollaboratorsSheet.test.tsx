@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { t } from "../../shared/i18n";
 import { renderIn } from "../../test-utils/render";
 import { CollaboratorsSheet } from "./CollaboratorsSheet";
-import { t } from "../../shared/i18n";
 
 describe("CollaboratorsSheet", () => {
   it("renders the intro copy once, shows the automation safety bar and scheduled routines, and closes on Open chat", async () => {

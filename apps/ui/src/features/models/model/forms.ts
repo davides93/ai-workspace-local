@@ -22,6 +22,7 @@ export type UrlFormErrors = Partial<Record<keyof UrlFormValues, string>>;
 
 const SHA256 = /^[0-9a-f]{64}$/i;
 /** A bare file name: no folders, no parent references, no control characters. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally rejects ASCII control characters in filenames
 const FILE_NAME = /^[^\\/:*?"<>|\u0000-\u001f]+$/;
 
 /** Errors of the direct URL form; an empty object means it can be submitted. */

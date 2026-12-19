@@ -1,19 +1,23 @@
 // Italian messages of "workflows" (source of truth). One entry per line.
 export const workflowsIt = {
   "workflows.workflow": "Workflow",
-  "workflows.task_operativi_ripetibili_trigger_passi": "Task operativi ripetibili: trigger, passi con tool o agenti, conferme umane.",
+  "workflows.task_operativi_ripetibili_trigger_passi":
+    "Task operativi ripetibili: trigger, passi con tool o agenti, conferme umane.",
   "workflows.nuovo_workflow": "Nuovo workflow",
   "workflows.nessun_workflow": "Nessun workflow",
-  "workflows.un_workflow_concatena_passi_tool": "Un workflow concatena passi (tool, agenti, conferme) e parte a mano, a orari fissi, quando un file cambia o da un webhook.",
+  "workflows.un_workflow_concatena_passi_tool":
+    "Un workflow concatena passi (tool, agenti, conferme) e parte a mano, a orari fissi, quando un file cambia o da un webhook.",
   "workflows.workflow_salvato": "Workflow salvato",
   "workflows.workflow_eliminato": "Workflow eliminato",
   "workflows.workflow_avviato": "Workflow avviato",
-  "workflows.modifica_la_definizione_completa_applica": "Modifica la definizione completa. «Applica al modulo» la controlla e aggiorna il modulo: poi salvi come sempre.",
+  "workflows.modifica_la_definizione_completa_applica":
+    "Modifica la definizione completa. «Applica al modulo» la controlla e aggiorna il modulo: poi salvi come sempre.",
   "workflows.definizione_del_workflow_json": "Definizione del workflow (JSON)",
   "workflows.applicato_controlla_il_modulo_e": "Applicato: controlla il modulo e salva.",
   "workflows.applica_al_modulo": "Applica al modulo",
   "workflows.ripristina_dal_modulo": "Ripristina dal modulo",
-  "workflows.il_segreto_di_un_webhook": "Il segreto di un webhook è nascosto e non si cambia da qui: lo genera il backend. Il backend legge anche file YAML in {span}.",
+  "workflows.il_segreto_di_un_webhook":
+    "Il segreto di un webhook è nascosto e non si cambia da qui: lo genera il backend. Il backend legge anche file YAML in {span}.",
   "workflows.generale": "Generale",
   "workflows.nome": "Nome",
   "workflows.digest_mattutino_dei_download": "Digest mattutino dei download",
@@ -26,7 +30,8 @@ export const workflowsIt = {
   "workflows.si_eseguono_nell_ordine_dell": "Si eseguono nell'ordine dell'elenco.",
   "workflows.controlli_e_anteprima": "Controlli e anteprima",
   "workflows.aggiornati_mentre_scrivi": "Aggiornati mentre scrivi.",
-  "workflows.nessun_input_aggiungine_uno_per": "Nessun input. Aggiungine uno per rendere il workflow riutilizzabile (una cartella, un indirizzo…).",
+  "workflows.nessun_input_aggiungine_uno_per":
+    "Nessun input. Aggiungine uno per rendere il workflow riutilizzabile (una cartella, un indirizzo…).",
   "workflows.input_del_workflow": "Input del workflow",
   "workflows.nome_dell_input": "Nome dell'input {number}",
   "workflows.cartella": "cartella",
@@ -50,13 +55,15 @@ export const workflowsIt = {
   "workflows.esegui_2": "Esegui",
   "workflows.questi_valori_valgono_solo_per": "Questi valori valgono solo per questa esecuzione.",
   "workflows.esecuzione": "Esecuzione",
-  "workflows.in_attesa_della_tua_conferma": "In attesa della tua conferma: rispondi dal riquadro delle conferme in alto.",
+  "workflows.in_attesa_della_tua_conferma":
+    "In attesa della tua conferma: rispondi dal riquadro delle conferme in alto.",
   "workflows.in_corso_la_pagina_si": "In corso: la pagina si aggiorna da sola.",
   "workflows.passi_dell_esecuzione": "Passi dell'esecuzione",
   "workflows.risultato": "Risultato",
   "workflows.saltato_nessuna_condizione_lo_ha": "Saltato: nessuna condizione lo ha scelto.",
   "workflows.nessuna_esecuzione": "Nessuna esecuzione",
-  "workflows.quando_il_workflow_parte_manualmente": "Quando il workflow parte, manualmente o da un trigger, trovi qui lo stato di ogni passo, il risultato e gli errori.",
+  "workflows.quando_il_workflow_parte_manualmente":
+    "Quando il workflow parte, manualmente o da un trigger, trovi qui lo stato di ogni passo, il risultato e gli errori.",
   "workflows.esegui_ora": "Esegui ora",
   "workflows.esecuzioni_del_workflow": "Esecuzioni del workflow",
   "workflows.non_riuscito": "· «{failed}» non riuscito",
@@ -64,7 +71,8 @@ export const workflowsIt = {
   "workflows.tipo_del_passo": "Tipo del passo {number}",
   "workflows.il_passo_2": "il passo {number} ({id})",
   "workflows.nessun_passo": "Nessun passo",
-  "workflows.un_workflow_e_una_sequenza": "Un workflow è una sequenza di passi: chiamare un tool, affidare un compito a un agente, chiedere una conferma o scegliere un ramo.",
+  "workflows.un_workflow_e_una_sequenza":
+    "Un workflow è una sequenza di passi: chiamare un tool, affidare un compito a un agente, chiedere una conferma o scegliere un ramo.",
   "workflows.passi_del_workflow": "Passi del workflow",
   "workflows.aggiungi_un_passo": "Aggiungi un passo",
   "workflows.aggiungi_un_passo_2": "Aggiungi un passo:",
@@ -78,7 +86,8 @@ export const workflowsIt = {
   "workflows.scegli_un_agente": "Scegli un agente…",
   "workflows.non_esiste": "{agent} (non esiste)",
   "workflows.compito": "Compito",
-  "workflows.descrivi_cosa_deve_fare_l": "Descrivi cosa deve fare l'agente. Puoi citare i risultati dei passi precedenti.",
+  "workflows.descrivi_cosa_deve_fare_l":
+    "Descrivi cosa deve fare l'agente. Puoi citare i risultati dei passi precedenti.",
   "workflows.team": "Team",
   "workflows.scegli_un_team": "Scegli un team…",
   "workflows.non_esiste_2": "{team} (non esiste)",
@@ -90,16 +99,19 @@ export const workflowsIt = {
   "workflows.prompt": "Prompt",
   "workflows.una_sola_richiesta_al_modello": "Una sola richiesta al modello, senza tool.",
   "workflows.elenco_da_scorrere": "Elenco da scorrere",
-  "workflows.un_array_json_anche_in": "Un array JSON (anche in un blocco ```json) oppure un testo con una voce per riga; al massimo 200 voci.",
+  "workflows.un_array_json_anche_in":
+    "Un array JSON (anche in un blocco ```json) oppure un testo con una voce per riga; al massimo 200 voci.",
   "workflows.voci_alla_volta": "Voci alla volta",
   "workflows.passo_da_ripetere_json": "Passo da ripetere (JSON)",
   "workflows.passi_da_eseguire_insieme_json": "Passi da eseguire insieme (JSON)",
   "workflows.workflow_da_avviare": "Workflow da avviare",
-  "workflows.anche_un_workflow_disattivato_l": "Anche un workflow disattivato: l'attivazione riguarda solo i suoi trigger.",
+  "workflows.anche_un_workflow_disattivato_l":
+    "Anche un workflow disattivato: l'attivazione riguarda solo i suoi trigger.",
   "workflows.scegli_un_workflow": "Scegli un workflow…",
   "workflows.non_esiste_4": "{workflow} (non esiste)",
   "workflows.input_json": "Input (JSON)",
-  "workflows.un_oggetto_json_i_valori": "Un oggetto JSON; i valori possono usare i segnaposto. Il risultato è l'output dell'ultimo passo del workflow avviato.",
+  "workflows.un_oggetto_json_i_valori":
+    "Un oggetto JSON; i valori possono usare i segnaposto. Il risultato è l'output dell'ultimo passo del workflow avviato.",
   "workflows.domanda_per_te": "Domanda per te",
   "workflows.sposto_i_file_come_proposto": "Sposto i file come proposto?",
   "workflows.attendi_al_massimo_s": "Attendi al massimo (s)",
@@ -109,10 +121,12 @@ export const workflowsIt = {
   "workflows.approva_e_prosegui": "Approva e prosegui",
   "workflows.aggiungi_altri_passi_per_sceglierli": "Aggiungi altri passi per sceglierli qui.",
   "workflows.espressione": "Espressione",
-  "workflows.forme_ammesse_oppure_un_valore": "Forme ammesse: {code}, {code2}, {code3}, {code4}, oppure un valore (vuoto, «0», «no» e «false» sono falsi). I segnaposto si sostituiscono prima.",
+  "workflows.forme_ammesse_oppure_un_valore":
+    "Forme ammesse: {code}, {code2}, {code3}, {code4}, oppure un valore (vuoto, «0», «no» e «false» sono falsi). I segnaposto si sostituiscono prima.",
   "workflows.se_vero_esegui": "Se vero, esegui",
   "workflows.altrimenti_esegui": "Altrimenti, esegui",
-  "workflows.i_passi_non_scelti_vengono": "I passi non scelti vengono saltati. Un passo scelto deve venire dopo la condizione, altrimenti non parte mai.",
+  "workflows.i_passi_non_scelti_vengono":
+    "I passi non scelti vengono saltati. Un passo scelto deve venire dopo la condizione, altrimenti non parte mai.",
   "workflows.tentativi_limite_di_tempo_ed": "Tentativi, limite di tempo ed errori",
   "workflows.nuovi_tentativi": "Nuovi tentativi",
   "workflows.attesa_tra_i_tentativi_s": "Attesa tra i tentativi (s)",
@@ -125,9 +139,11 @@ export const workflowsIt = {
   "workflows.l_indirizzo_compare_dopo_il": "L'indirizzo compare dopo il primo salvataggio.",
   "workflows.segreto": "Segreto",
   "workflows.mostralo_solo_a_chi_deve": "Mostralo solo a chi deve chiamare il workflow.",
-  "workflows.segreto_salvato_nascosto": "Segreto già salvato e nascosto per sicurezza: viene mostrato una sola volta alla creazione o alla rotazione.",
+  "workflows.segreto_salvato_nascosto":
+    "Segreto già salvato e nascosto per sicurezza: viene mostrato una sola volta alla creazione o alla rotazione.",
   "workflows.il_segreto_viene_generato_dal": "Il segreto viene generato dal backend al salvataggio.",
-  "workflows.invia_il_segreto_nell_header": "Invia il segreto nell'header {span} oppure firma il corpo con {span2} (HMAC-SHA256, come GitHub). Il JSON ricevuto diventa gli input del workflow; il workflow deve essere attivo.",
+  "workflows.invia_il_segreto_nell_header":
+    "Invia il segreto nell'header {span} oppure firma il corpo con {span2} (HMAC-SHA256, come GitHub). Il JSON ricevuto diventa gli input del workflow; il workflow deve essere attivo.",
   "workflows.esempio": "Esempio",
   "workflows.quando_parte": "Quando parte",
   "workflows.espressione_cron": "Espressione cron",
@@ -135,14 +151,17 @@ export const workflowsIt = {
   "workflows.pianificazione_personalizzata": "Pianificazione personalizzata",
   "workflows.il_workflow_e_disattivato_quindi": "— il workflow è disattivato, quindi non parte da solo",
   "workflows.nessuna_esecuzione_prevista": "— nessuna esecuzione prevista",
-  "workflows.l_orario_e_quello_del": "L'orario è quello del computer su cui gira il servizio. Giorno del mese e giorno della settimana, se indicati entrambi, devono combaciare insieme.",
+  "workflows.l_orario_e_quello_del":
+    "L'orario è quello del computer su cui gira il servizio. Giorno del mese e giorno della settimana, se indicati entrambi, devono combaciare insieme.",
   "workflows.ogni": "Ogni",
   "workflows.unita": "Unità",
   "workflows.ultima_esecuzione": "Ultima esecuzione: {time}.",
   "workflows.file_o_cartella": "File o cartella",
-  "workflows.parte_quando_la_data_di": "Parte quando la data di modifica cambia. Si può usare ~ per la cartella personale.",
+  "workflows.parte_quando_la_data_di":
+    "Parte quando la data di modifica cambia. Si può usare ~ per la cartella personale.",
   "workflows.workflow_non_trovato": "Workflow non trovato",
-  "workflows.questo_workflow_non_esiste_piu": "Questo workflow non esiste (più). Sceglilo dall'elenco o creane uno nuovo.",
+  "workflows.questo_workflow_non_esiste_piu":
+    "Questo workflow non esiste (più). Sceglilo dall'elenco o creane uno nuovo.",
   "workflows.torna_ai_workflow": "Torna ai workflow",
   "workflows.senza_nome": "Senza nome",
   "workflows.disattiva_il_workflow": "Disattiva il workflow",
@@ -174,7 +193,8 @@ export const workflowsIt = {
   "workflows.l_intervallo_e_al_contrario": "{label}: l'intervallo {range} è al contrario",
   "workflows.dai_un_nome_al_workflow": "Dai un nome al workflow.",
   "workflows.indica_un_intervallo_maggiore_di": "Indica un intervallo maggiore di zero.",
-  "workflows.il_servizio_non_esegue_piu": "Il servizio non esegue più spesso di ogni {seconds} secondi: l'intervallo verrà portato a {seconds} s.",
+  "workflows.il_servizio_non_esegue_piu":
+    "Il servizio non esegue più spesso di ogni {seconds} secondi: l'intervallo verrà portato a {seconds} s.",
   "workflows.indica_il_file_o_la": "Indica il file o la cartella da controllare.",
   "workflows.usa_solo_lettere_cifre_e": "«{key}»: usa solo lettere, cifre, «_» e «-».",
   "workflows.l_input_e_ripetuto": "L'input «{key}» è ripetuto.",
@@ -356,7 +376,8 @@ export const workflowsIt = {
   "workflows.interval_note": "Il conteggio parte all'avvio del servizio (non prima di {seconds} secondi).",
   "workflows.back_to_workflows": "Torna ai workflow",
   "workflows.save_before_run": "Salva le modifiche prima di eseguire",
-  "workflows.confirm_delete": "Vuoi eliminare {name}? I suoi trigger smettono di funzionare e l'azione non si può annullare.",
+  "workflows.confirm_delete":
+    "Vuoi eliminare {name}? I suoi trigger smettono di funzionare e l'azione non si può annullare.",
   "workflows.copy_slug": "copia {name}",
   "workflows.esempio_cartella_osservata": "~/Download",
   "workflows.esempio_file_osservato": "~/Download/ordini.csv",

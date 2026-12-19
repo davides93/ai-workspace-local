@@ -1,10 +1,17 @@
-import { Button, Dialog } from "../../../shared/ui";
 import type { Session } from "../../../shared/api/types";
-import { useDeleteSession } from "../api";
-
 import { t, tNode } from "../../../shared/i18n";
+import { Button, Dialog } from "../../../shared/ui";
+import { useDeleteSession } from "../api";
 /** Asks before a session and its conversation are removed for good. */
-export function DeleteSessionDialog({ session, onClose, onDeleted }: { session: Session; onClose: () => void; onDeleted: (id: string) => void }) {
+export function DeleteSessionDialog({
+  session,
+  onClose,
+  onDeleted,
+}: {
+  session: Session;
+  onClose: () => void;
+  onDeleted: (id: string) => void;
+}) {
   const del = useDeleteSession();
   return (
     <Dialog
@@ -13,12 +20,21 @@ export function DeleteSessionDialog({ session, onClose, onDeleted }: { session: 
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose} data-autofocus>{t("chat.annulla")}</Button>
+          <Button onClick={onClose} data-autofocus>
+            {t("chat.annulla")}
+          </Button>
           <Button
             variant="danger"
             icon="trash"
             disabled={del.isPending}
-            onClick={() => del.mutate(session.id, { onSuccess: () => { onDeleted(session.id); onClose(); } })}
+            onClick={() =>
+              del.mutate(session.id, {
+                onSuccess: () => {
+                  onDeleted(session.id);
+                  onClose();
+                },
+              })
+            }
           >
             {del.isPending ? t("chat.elimino") : t("chat.elimina")}
           </Button>

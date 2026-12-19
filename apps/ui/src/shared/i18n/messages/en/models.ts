@@ -33,7 +33,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.avvio": "Starting…",
   "models.non_compatibile": "Not compatible",
   "models.catalogo_consigliato": "Recommended catalog",
-  "models.modelli_scelti_e_provati_la": "Chosen and tested models. Compatibility is calculated from this device's RAM, VRAM and accelerators: the ones that fit best come first.",
+  "models.modelli_scelti_e_provati_la":
+    "Chosen and tested models. Compatibility is calculated from this device's RAM, VRAM and accelerators: the ones that fit best come first.",
   "models.cerca_nel_catalogo": "Search the catalog",
   "models.agent_vision_mobile_coding": "agent, vision, mobile, coding…",
   "models.mostra": "Show",
@@ -47,7 +48,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.elimina_il_modello": "Delete the model",
   "models.elimino": "Deleting…",
   "models.elimina_dal_disco": "Delete from disk",
-  "models.vengono_tolti_solo_i_file": "Only the files of this model are removed. Files shared with another variant (for example the mmproj projector of a vision model) stay as long as another variant uses them.",
+  "models.vengono_tolti_solo_i_file":
+    "Only the files of this model are removed. Files shared with another variant (for example the mmproj projector of a vision model) stay as long as another variant uses them.",
   "models.scopri_nuovi_modelli": "Discover new models",
   "models.informazioni_su": "About {name}",
   "models.si_apre_in_una_nuova": " (opens in a new tab)",
@@ -64,7 +66,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.vedi_tra_gli_installati": "See in installed models",
   "models.rimuovi_dalla_lista": "Remove from the list",
   "models.nessun_download": "No downloads",
-  "models.i_download_avviati_da_scopri": "Downloads started from Discover or the catalog show up here, with progress, speed, estimated time and any errors.",
+  "models.i_download_avviati_da_scopri":
+    "Downloads started from Discover or the catalog show up here, with progress, speed, estimated time and any errors.",
   "models.scopri_modelli": "Discover models",
   "models.apri_il_catalogo": "Open the catalog",
   "models.coda_dei_download": "Download queue",
@@ -78,7 +81,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.download_conclusi": "Downloads finished.",
   "models.rimuovi_i_conclusi": "Remove finished ({length})",
   "models.galleria_dei_modelli": "Model gallery",
-  "models.modelli_che_girano_sul_dispositivo": "Models that run on the device, without the cloud. Download one, try it with a message and use it in your profiles. System models aren't downloaded.",
+  "models.modelli_che_girano_sul_dispositivo":
+    "Models that run on the device, without the cloud. Download one, try it with a message and use it in your profiles. System models aren't downloaded.",
   "models.nessun_modello_in_galleria": "No models in the gallery",
   "models.apri_il_catalogo_per_vedere": "Open the catalog to see all the models.",
   "models.prova": "Try",
@@ -102,7 +106,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.attendo_la_risposta": "Waiting for the reply…",
   "models.invia": "Send",
   "models.nessun_modello_installato": "No models installed",
-  "models.scarica_un_modello_adatto_a": "Download a model that suits this device from the recommended catalog, or find one on Hugging Face, ModelScope and Ollama. Models you already have in Ollama, LM Studio and the Hugging Face cache show up here automatically.",
+  "models.scarica_un_modello_adatto_a":
+    "Download a model that suits this device from the recommended catalog, or find one on Hugging Face, ModelScope and Ollama. Models you already have in Ollama, LM Studio and the Hugging Face cache show up here automatically.",
   "models.modelli_installati": "Installed models",
   "models.cerca_tra_gli_installati": "Search installed models",
   "models.nome_formato_quantizzazione": "Name, format, quantization…",
@@ -141,7 +146,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.serve_per_i_repository_gated": " It's needed for gated repositories and for higher limits.",
   "models.rimuovi_il_token": "Remove the token",
   "models.endpoint_o_mirror": "Endpoint or mirror",
-  "models.indirizzo_base_del_servizio_cambialo": "Base address of the service: change it to use a mirror. The token is sent to this address.",
+  "models.indirizzo_base_del_servizio_cambialo":
+    "Base address of the service: change it to use a mirror. The token is sent to this address.",
   "models.verra_usato_l_indirizzo_predefinito": "The default address will be used",
   "models.ripristina_l_indirizzo_predefinito": "Restore the default address",
   "models.questo_provider_non_ha_impostazioni": "This provider has no settings.",
@@ -164,9 +170,11 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.nome_del_file_facoltativo": "File name (optional)",
   "models.se_vuoto_si_usa_il": "If left blank, the name in the address is used.",
   "models.sha256_facoltativo": "sha256 (optional)",
-  "models.se_lo_indichi_a_fine": "If you provide one, the file is verified when the download finishes and discarded if it doesn't match.",
+  "models.se_lo_indichi_a_fine":
+    "If you provide one, the file is verified when the download finishes and discarded if it doesn't match.",
   "models.64_caratteri_esadecimali": "64 hexadecimal characters",
-  "models.nessun_token_viene_inviato_a": "No token is sent to this address. Download only from sites you trust: a model is a binary file.",
+  "models.nessun_token_viene_inviato_a":
+    "No token is sent to this address. Download only from sites you trust: a model is a binary file.",
   "models.scarica": "Download",
   "models.profilo_di_inferenza": "Inference profile",
   "models.gli_agenti_che_usano_questo": "The agents that use this profile will use the chosen model.",
@@ -187,7 +195,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.questa_variante_non_ci_sta": "This variant doesn't fit this device",
   "models.scarica_2": "Download {p}",
   "models.non_ci_sta_su_questo": "Doesn't fit this device",
-  "models.repository_gated_per_scaricarlo_serve": "Gated repository: downloading it requires a token with access to this model.",
+  "models.repository_gated_per_scaricarlo_serve":
+    "Gated repository: downloading it requires a token with access to this model.",
   "models.1_variante": "1 variant",
   "models.varianti_2": "{total} variants",
   "models.filtro_varianti": "Variant filter",
@@ -208,7 +217,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.installa": "Install {name}",
   "models.capacita": "Capabilities",
   "models.delete_in_use_one": "The profile {names} uses this model and will stop working until you choose another one.",
-  "models.delete_in_use_other": "The profiles {names} use this model and will stop working until you choose another one.",
+  "models.delete_in_use_other":
+    "The profiles {names} use this model and will stop working until you choose another one.",
   "models.download_completato": "Download complete: {name}",
   "models.download_non_riuscito": "Download failed: {reason}",
   "models.download_riavviato": "Download restarted",
@@ -218,7 +228,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.fornito_dal_sistema_operativo": "Provided by the operating system",
   "models.riapre_il_modulo_con_l": "Reopens the form with the address already entered",
   "models.elimina_2": "Delete {name}",
-  "models.repository_gated_per_scaricarlo_serve_2": "Gated repository: downloading it needs a token with access to the model",
+  "models.repository_gated_per_scaricarlo_serve_2":
+    "Gated repository: downloading it needs a token with access to the model",
   "models.varianti_di": "Variants of {name}",
   "models.la_scelta_migliore_per_questo": "The best choice for this device",
   "models.nessun_token": "No token",
@@ -228,16 +239,21 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.token_richiesto": "Token required",
   "models.senza_token_questo_provider_non": "Without a token this provider doesn't respond.",
   "models.token_opzionale": "Optional token",
-  "models.funziona_senza_token_serve_per": "Works without a token; it's needed for gated repositories and for higher limits.",
+  "models.funziona_senza_token_serve_per":
+    "Works without a token; it's needed for gated repositories and for higher limits.",
   "models.in_download": "Downloading",
-  "models.stai_per_eliminare_dal_disco": "You're about to delete {name} from disk. This can't be undone, but you can download it again.",
+  "models.stai_per_eliminare_dal_disco":
+    "You're about to delete {name} from disk. This can't be undone, but you can download it again.",
   "models.models_from_other_apps": "{n, plural, one {# model from other apps} other {# models from other apps}}",
-  "models.aiw_li_legge_dove_si_trovano": "AIW reads them where they are, without copying or modifying them, and uses them in profiles like the others. To free up space, delete them from the app that downloaded them.",
+  "models.aiw_li_legge_dove_si_trovano":
+    "AIW reads them where they are, without copying or modifying them, and uses them in profiles like the others. To free up space, delete them from the app that downloaded them.",
   "models.non_lo_trovi": "Can't find it?",
   "models.salvato_solo_su_questo_device_e_inviato": "Saved only on this device and sent only to {host}.",
   "models.una_volta_salvato_non_viene_piu": "Once saved, it won't be shown again.",
-  "models.profile_switches_model": "“{name}” will switch from {from} ({from_runtime}) to {to}. The profile's sampling parameters stay as they are.",
-  "models.profile_switches_model_runtime": "“{name}” will switch from {from} ({from_runtime}) to {to} ({runtime}). The profile's sampling parameters stay as they are.",
+  "models.profile_switches_model":
+    "“{name}” will switch from {from} ({from_runtime}) to {to}. The profile's sampling parameters stay as they are.",
+  "models.profile_switches_model_runtime":
+    "“{name}” will switch from {from} ({from_runtime}) to {to} ({runtime}). The profile's sampling parameters stay as they are.",
   "models.no_runtime_ready_on_device": "No runtime is ready on this device: {list}.",
   "models.automatico_ragionamento": "Automatic: reasoning",
   "models.automatico_immagini": "Automatic: images",
@@ -257,12 +273,14 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.nessun_modello_adatto_e_installato": "No suitable model is installed: download {name} from Models.",
   "models.nessun_modello_installato_e_adatto": "No installed model is suited to this task.",
   "models.repository_intero": "whole repository",
-  "models.formato_mlx_si_scarica_il": "MLX format: the whole repository is downloaded and it only runs on macOS with Apple Silicon.",
+  "models.formato_mlx_si_scarica_il":
+    "MLX format: the whole repository is downloaded and it only runs on macOS with Apple Silicon.",
   "models.da_apple_intelligence_su_iphone": "by Apple Intelligence on iPhone and Mac",
   "models.da_android_aicore_sui_telefoni": "by Android (AICore) on phones that support it",
   "models.da_windows_sui_pc_copilot": "by Windows on Copilot+ PCs",
   "models.dal_sistema_operativo": "by the operating system",
-  "models.viene_fornito_non_si_scarica": "Provided {where}: it isn't downloaded and uses no space in the models folder. It appears among the runtimes if this device includes it.",
+  "models.viene_fornito_non_si_scarica":
+    "Provided {where}: it isn't downloaded and uses no space in the models folder. It appears among the runtimes if this device includes it.",
   "models.verifica_sha256_2": "Verifying sha256",
   "models.completato": "Done",
   "models.errore": "Error",
@@ -275,7 +293,8 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.imposta_il_token_del_provider": "Set the provider token and try again.",
   "models.controlla_il_nome_esatto_del": "Check the exact name of the model or file.",
   "models.lo_stesso_file_e_gia": "The same file is already being written by another download: wait for it to finish.",
-  "models.il_provider_non_risponde_controlla": "The provider isn't responding: check the connection or the endpoint (mirror) in the provider settings, then try again.",
+  "models.il_provider_non_risponde_controlla":
+    "The provider isn't responding: check the connection or the endpoint (mirror) in the provider settings, then try again.",
   "models.non_c_e_abbastanza_spazio": "There isn't enough disk space: free some up or delete an installed model.",
   "models.ci_sta_comodo": "Fits comfortably",
   "models.ci_sta": "Fits",
@@ -301,8 +320,10 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.consigliati": "Recommended",
   "models.hugging_face": "Hugging Face",
   "models.registry_ollama": "Ollama registry",
-  "models.ollama_non_ha_una_ricerca": "Ollama has no public search, so this searches a local index of the most popular models. For any other model, type its exact name with the tag, for example qwen3:4b or user/name:tag, and open it from there.",
-  "models.la_ricerca_usa_un_api": "Search uses an undocumented API of the site (best effort). If a model doesn't show up, type the exact name as owner/name and open it from there.",
+  "models.ollama_non_ha_una_ricerca":
+    "Ollama has no public search, so this searches a local index of the most popular models. For any other model, type its exact name with the tag, for example qwen3:4b or user/name:tag, and open it from there.",
+  "models.la_ricerca_usa_un_api":
+    "Search uses an undocumented API of the site (best effort). If a model doesn't show up, type the exact name as owner/name and open it from there.",
   "models.piu_scaricati": "Most downloaded",
   "models.piu_apprezzati": "Most liked",
   "models.aggiornati": "Recently updated",

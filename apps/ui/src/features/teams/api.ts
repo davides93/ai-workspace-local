@@ -1,14 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useApi } from "../../shared/api/context";
+import type { TeamDef } from "../../shared/api/types";
+import { t as tr } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { TeamDef } from "../../shared/api/types";
 import { useAgents } from "../agents/api";
 import { useRemoteAgents } from "../integrations/api";
-import { localOptions, remoteOptions, type AgentOption } from "./model/teams";
-
-import { t as tr } from "../../shared/i18n";
+import { type AgentOption, localOptions, remoteOptions } from "./model/teams";
 export function useTeams(enabled = true) {
   const api = useApi();
   return useQuery({ queryKey: qk.teams(), queryFn: () => api.teams(), enabled });
@@ -18,7 +17,10 @@ export function useTeams(enabled = true) {
 export function useAgentOptions(): { options: AgentOption[]; loaded: boolean } {
   const agents = useAgents();
   const remotes = useRemoteAgents();
-  const options = useMemo(() => [...localOptions(agents.data ?? []), ...remoteOptions(remotes.data ?? [])], [agents.data, remotes.data]);
+  const options = useMemo(
+    () => [...localOptions(agents.data ?? []), ...remoteOptions(remotes.data ?? [])],
+    [agents.data, remotes.data],
+  );
   return { options, loaded: !!agents.data };
 }
 

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Button, Sheet } from "../../../shared/ui";
 import { t } from "../../../shared/i18n";
+import { Button, Sheet } from "../../../shared/ui";
 import { useChannels, useEmailDrafts } from "../../channels/api";
 import { DraftCard } from "../../channels/components/DraftCard";
 import { needsOwner } from "../../channels/model/drafts";
@@ -19,12 +19,16 @@ export function DraftsStrip() {
   const email = (channels.data ?? []).filter((c) => c.kind === "email");
   return (
     <section className="ws-drafts" aria-label={t("chat.bozze_da_rivedere_titolo")}>
-      <Button icon="send" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t("chat.bozze_da_rivedere", { n: waiting.length })}</Button>
+      <Button icon="send" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {t("chat.bozze_da_rivedere", { n: waiting.length })}
+      </Button>
       {open && (
         <Sheet title={t("chat.bozze_da_rivedere_titolo")} onClose={() => setOpen(false)}>
           <p className="muted text-sm">{t("chat.bozze_da_rivedere_nota")}</p>
           <div className="stack stack-lg">
-            {waiting.map((d) => <DraftCard key={d.id} draft={d} channels={email} onGone={() => undefined} />)}
+            {waiting.map((d) => (
+              <DraftCard key={d.id} draft={d} channels={email} onGone={() => undefined} />
+            ))}
           </div>
         </Sheet>
       )}

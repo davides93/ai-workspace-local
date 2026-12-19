@@ -1,7 +1,6 @@
+import { t } from "../../shared/i18n";
 import { useKill } from "../../shared/query/system";
 import { Icon } from "../../shared/ui";
-
-import { t } from "../../shared/i18n";
 /** Emergency stop. Always one tap away: in the rail on desktop, in the "Altro" sheet on phones, in the palette. */
 export function KillSwitch({ variant = "rail" }: { variant?: "rail" | "sheet" }) {
   const kill = useKill();

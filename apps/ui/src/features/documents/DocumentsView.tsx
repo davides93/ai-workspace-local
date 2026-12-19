@@ -37,7 +37,9 @@ export function DocumentsView() {
       {keywordsOnly && (
         <div className="banner" role="status">
           <span>{keywordsOnlyBanner()}</span>
-          <Link to="/models" className="btn btn-sm banner-cta">{t("documents.vai_a_modelli")}</Link>
+          <Link to="/models" className="btn btn-sm banner-cta">
+            {t("documents.vai_a_modelli")}
+          </Link>
         </div>
       )}
       <QueryState query={collections}>
@@ -54,7 +56,11 @@ export function DocumentsView() {
                     {selected.description && <p className="muted text-sm">{selected.description}</p>}
                     {coverageText(selected) && <p className="faint text-xs">{coverageText(selected)}</p>}
                   </div>
-                  <AddDocuments collectionId={selected.id} jobs={status.data?.jobs ?? []} developer={uiMode === "developer"} />
+                  <AddDocuments
+                    collectionId={selected.id}
+                    jobs={status.data?.jobs ?? []}
+                    developer={uiMode === "developer"}
+                  />
                   <DocumentList collectionId={selected.id} />
                   <SearchBox collectionName={selected.name} />
                 </>

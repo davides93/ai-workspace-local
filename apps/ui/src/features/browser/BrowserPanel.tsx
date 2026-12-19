@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { IconButton, ModalShell, SkeletonLines } from "../../shared/ui";
 import type { InspectorMode } from "../chat/useLayout";
 import { useBrowserState } from "./api";
@@ -25,14 +25,21 @@ export function BrowserPanel({ mode, onClose }: { mode: InspectorMode; onClose: 
   const title = t("browser.titolo");
   const head = (
     <div className="overlay-head">
-      <h2 id={titleId} className="grow" tabIndex={-1} data-autofocus>{title}</h2>
+      <h2 id={titleId} className="grow" tabIndex={-1} data-autofocus>
+        {title}
+      </h2>
       <IconButton aria-label={t("browser.chiudi")} icon="close" onClick={onClose} />
     </div>
   );
 
   if (mode === "inline") return <InlineAside titleId={titleId} head={head} body={body} onClose={onClose} />;
   return (
-    <ModalShell variant={mode === "sheet" ? "sheet" : "drawer"} title={title} className={mode === "sheet" ? "bl-sheet" : "bl-drawer"} onClose={onClose}>
+    <ModalShell
+      variant={mode === "sheet" ? "sheet" : "drawer"}
+      title={title}
+      className={mode === "sheet" ? "bl-sheet" : "bl-drawer"}
+      onClose={onClose}
+    >
       {mode === "sheet" && <div className="sheet-grip" aria-hidden="true" />}
       {head}
       <div className="overlay-body">{body}</div>
@@ -40,7 +47,17 @@ export function BrowserPanel({ mode, onClose }: { mode: InspectorMode; onClose: 
   );
 }
 
-function InlineAside({ titleId, head, body, onClose }: { titleId: string; head: ReactNode; body: ReactNode; onClose: () => void }) {
+function InlineAside({
+  titleId,
+  head,
+  body,
+  onClose,
+}: {
+  titleId: string;
+  head: ReactNode;
+  body: ReactNode;
+  onClose: () => void;
+}) {
   const root = useRef<HTMLElement>(null);
   // The focus moves into the panel when it opens (no dialog does it here).
   useEffect(() => {

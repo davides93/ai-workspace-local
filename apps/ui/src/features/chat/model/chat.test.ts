@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { AgEvent, ChatMessage } from "../../../shared/api/types";
 import { getPath, setPath } from "../a2ui/protocol";
 import { historyToItems } from "./history";
-import { lastRunNotice } from "./runNotice";
 import type { Item, ToolItem } from "./items";
 import { parseImageEvent, reduce, settle } from "./reduce";
+import { lastRunNotice } from "./runNotice";
 import { traceItems } from "./trace";
 
-const fold = (events: AgEvent[], from: Item[] = []): Item[] => events.reduce<Item[]>((items, e) => reduce(items, e), from);
+const fold = (events: AgEvent[], from: Item[] = []): Item[] =>
+  events.reduce<Item[]>((items, e) => reduce(items, e), from);
 
 describe("reduce", () => {
   it("streams text into one item and closes it", () => {
@@ -48,13 +49,23 @@ describe("reduce", () => {
       { type: "TOOL_CALL_ARGS", toolCallId: "c1", delta: '"ls"}' },
       { type: "TOOL_CALL_RESULT", messageId: "x", toolCallId: "c1", content: "a.txt", timestamp: 3500 },
     ]);
-    expect(items[0]).toMatchObject({ kind: "tool", name: "shell", args: '{"command":"ls"}', status: "done", startedAt: 1000, endedAt: 3500 });
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      name: "shell",
+      args: '{"command":"ls"}',
+      status: "done",
+      startedAt: 1000,
+      endedAt: 3500,
+    });
   });
   it("tells a denied call from a failed one", () => {
-    const run = (content: string) => (fold([
-      { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "shell" },
-      { type: "TOOL_CALL_RESULT", messageId: "x", toolCallId: "c1", content },
-    ])[0] as ToolItem).status;
+    const run = (content: string) =>
+      (
+        fold([
+          { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "shell" },
+          { type: "TOOL_CALL_RESULT", messageId: "x", toolCallId: "c1", content },
+        ])[0] as ToolItem
+      ).status;
     expect(run("Negato dall'utente.")).toBe("denied");
     expect(run("ERRORE: comando non trovato")).toBe("failed");
     expect(run("ERRORE: strumento non eseguito, il run è stato interrotto prima.")).toBe("interrupted");
@@ -71,19 +82,28 @@ describe("reduce", () => {
 });
 
 describe("run end", () => {
-  const running = (): Item[] => fold([
-    { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
-    { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Sto" },
-    { type: "REASONING_START", messageId: "r1" },
-    { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "shell" },
-    { type: "SUBAGENT_STARTED", subagentId: "s1", name: "Lettore" },
-    { type: "CUSTOM", name: "aiw.approval_request", value: { id: "a1", run_id: "r", tool: "shell", args: {}, reason: "x", risk: "high" } },
-  ]);
+  const running = (): Item[] =>
+    fold([
+      { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Sto" },
+      { type: "REASONING_START", messageId: "r1" },
+      { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "shell" },
+      { type: "SUBAGENT_STARTED", subagentId: "s1", name: "Lettore" },
+      {
+        type: "CUSTOM",
+        name: "aiw.approval_request",
+        value: { id: "a1", run_id: "r", tool: "shell", args: {}, reason: "x", risk: "high" },
+      },
+    ]);
 
   it("keeps the error code and message of RUN_ERROR", () => {
     const items = reduce([], { type: "RUN_ERROR", message: "Run annullato", code: "cancelled" });
     expect(items).toEqual([{ kind: "error", id: "err-0", message: "Run annullato", code: "cancelled" }]);
-    expect(reduce([], { type: "RUN_ERROR", message: "boom" })[0]).toMatchObject({ kind: "error", message: "boom", code: undefined });
+    expect(reduce([], { type: "RUN_ERROR", message: "boom" })[0]).toMatchObject({
+      kind: "error",
+      message: "boom",
+      code: undefined,
+    });
   });
   it("settles whatever was in flight when the run fails or is stopped", () => {
     const items = reduce(running(), { type: "RUN_ERROR", message: "Run annullato", code: "cancelled" });
@@ -103,19 +123,35 @@ describe("run end", () => {
 
 describe("structured answers", () => {
   it("shows the format check, live and from the stored history, as a note", () => {
-    const live = fold([{ type: "CUSTOM", name: "aiw.format_check", value: { errors: ["$.totale: manca il campo obbligatorio"] } }]);
-    expect(live[0]).toMatchObject({ kind: "note", text: expect.stringContaining("$.totale: manca il campo obbligatorio") });
+    const live = fold([
+      { type: "CUSTOM", name: "aiw.format_check", value: { errors: ["$.totale: manca il campo obbligatorio"] } },
+    ]);
+    expect(live[0]).toMatchObject({
+      kind: "note",
+      text: expect.stringContaining("$.totale: manca il campo obbligatorio"),
+    });
     const stored = historyToItems([
-      { id: "1", role: "user", name: "aiw.format_check", content: "[Controllo del formato] La risposta non rispetta lo schema richiesto:\n- $.totale: manca il campo obbligatorio\nRispondi di nuovo.", created_at: "2026-11-02T10:00:00Z" },
+      {
+        id: "1",
+        role: "user",
+        name: "aiw.format_check",
+        content:
+          "[Controllo del formato] La risposta non rispetta lo schema richiesto:\n- $.totale: manca il campo obbligatorio\nRispondi di nuovo.",
+        created_at: "2026-11-02T10:00:00Z",
+      },
     ]);
     expect(stored).toEqual([{ kind: "note", id: "1", text: live[0].kind === "note" ? live[0].text : "" }]);
-    expect(fold([{ type: "CUSTOM", name: "aiw.format_error", value: { errors: ["x"] } }])[0]).toMatchObject({ kind: "note" });
+    expect(fold([{ type: "CUSTOM", name: "aiw.format_error", value: { errors: ["x"] } }])[0]).toMatchObject({
+      kind: "note",
+    });
   });
 });
 
 describe("aiw.budget_exceeded", () => {
   it("becomes a note that names the reason", () => {
-    const items = fold([{ type: "CUSTOM", name: "aiw.budget_exceeded", value: { reason: "2 turni del modello usati" } }]);
+    const items = fold([
+      { type: "CUSTOM", name: "aiw.budget_exceeded", value: { reason: "2 turni del modello usati" } },
+    ]);
     expect(items[0]).toMatchObject({ kind: "note", text: expect.stringContaining("2 turni del modello usati") });
   });
 });
@@ -138,7 +174,11 @@ describe("sub-agent traces", () => {
       { type: "TOOL_CALL_START", toolCallId: "c", toolCallName: "read_file" },
       { type: "TOOL_CALL_ARGS", toolCallId: "c", delta: '{"path":"a"}' },
       { type: "TOOL_CALL_RESULT", messageId: "r", toolCallId: "c", content: "contenuto" },
-      { type: "CUSTOM", name: "aiw.approval_request", value: { id: "a1", run_id: "run_x", tool: "shell", args: {}, reason: "x", risk: "high" } },
+      {
+        type: "CUSTOM",
+        name: "aiw.approval_request",
+        value: { id: "a1", run_id: "run_x", tool: "shell", args: {}, reason: "x", risk: "high" },
+      },
       { type: "RUN_ERROR", message: "Run annullato", code: "cancelled" },
     ]);
     expect(rows.map((r) => r.kind)).toEqual(["text", "tool"]);
@@ -148,12 +188,26 @@ describe("sub-agent traces", () => {
 
 describe("aiw.handoff", () => {
   it("becomes a note live, and the stored messages of the handoff become notes too", () => {
-    const live = fold([{ type: "CUSTOM", name: "aiw.handoff", value: { from: "a", to: "b", to_name: "Revisore", summary: "Controlla" } }]);
+    const live = fold([
+      { type: "CUSTOM", name: "aiw.handoff", value: { from: "a", to: "b", to_name: "Revisore", summary: "Controlla" } },
+    ]);
     expect(live[0]).toMatchObject({ kind: "note", text: expect.stringContaining("Revisore") });
     const at = "2026-11-02T10:00:00Z";
     const stored = historyToItems([
-      { id: "1", role: "user", name: "aiw.handoff", content: "[Passaggio da Pianificatore] Controlla il lavoro", created_at: at },
-      { id: "2", role: "system", name: "aiw.handoff", content: "Limite di 3 passaggi tra agenti raggiunto: la conversazione si ferma qui.", created_at: at },
+      {
+        id: "1",
+        role: "user",
+        name: "aiw.handoff",
+        content: "[Passaggio da Pianificatore] Controlla il lavoro",
+        created_at: at,
+      },
+      {
+        id: "2",
+        role: "system",
+        name: "aiw.handoff",
+        content: "Limite di 3 passaggi tra agenti raggiunto: la conversazione si ferma qui.",
+        created_at: at,
+      },
     ]);
     expect(stored).toEqual([
       { kind: "note", id: "1", text: "Passaggio di conversazione da Pianificatore: Controlla il lavoro" },
@@ -171,11 +225,14 @@ describe("aiw.image", () => {
     expect(items[0]).toMatchObject({ kind: "tool", images: [{ mime: "image/png", data: "iVBORw0KGgo=" }] });
   });
   it("keeps several screenshots of one call and skips an identical one", () => {
-    const items = fold([
-      { type: "CUSTOM", name: "aiw.image", value: png },
-      { type: "CUSTOM", name: "aiw.image", value: png },
-      { type: "CUSTOM", name: "aiw.image", value: { ...png, mime: "image/jpeg", data: "/9j/4AAQ" } },
-    ], tool());
+    const items = fold(
+      [
+        { type: "CUSTOM", name: "aiw.image", value: png },
+        { type: "CUSTOM", name: "aiw.image", value: png },
+        { type: "CUSTOM", name: "aiw.image", value: { ...png, mime: "image/jpeg", data: "/9j/4AAQ" } },
+      ],
+      tool(),
+    );
     expect((items[0] as ToolItem).images).toHaveLength(2);
   });
   it("tolerates a data URL and drops malformed payloads", () => {
@@ -197,11 +254,24 @@ describe("aiw.image", () => {
 
 describe("aiw.attachments", () => {
   it("becomes a small warning row", () => {
-    const items = fold([{ type: "CUSTOM", name: "aiw.attachments", value: { warning: "Questo modello non vede le immagini: scegline uno con visione in Modelli" } }]);
-    expect(items).toEqual([{ kind: "warning", id: "aw-0", text: "Questo modello non vede le immagini: scegline uno con visione in Modelli" }]);
+    const items = fold([
+      {
+        type: "CUSTOM",
+        name: "aiw.attachments",
+        value: { warning: "Questo modello non vede le immagini: scegline uno con visione in Modelli" },
+      },
+    ]);
+    expect(items).toEqual([
+      { kind: "warning", id: "aw-0", text: "Questo modello non vede le immagini: scegline uno con visione in Modelli" },
+    ]);
   });
   it("ignores a warning without text", () => {
-    expect(fold([{ type: "CUSTOM", name: "aiw.attachments", value: {} }, { type: "CUSTOM", name: "aiw.attachments", value: null }])).toEqual([]);
+    expect(
+      fold([
+        { type: "CUSTOM", name: "aiw.attachments", value: {} },
+        { type: "CUSTOM", name: "aiw.attachments", value: null },
+      ]),
+    ).toEqual([]);
   });
 });
 
@@ -244,7 +314,11 @@ describe("aiw.privacy", () => {
   it("ignores events with all zero counts or invalid payloads", () => {
     expect(
       fold([
-        { type: "CUSTOM", name: "aiw.privacy", value: { mode: "mask", redacted_secrets: 0, masked_pii: 0, stripped_images: 0, sent_images: 0 } },
+        {
+          type: "CUSTOM",
+          name: "aiw.privacy",
+          value: { mode: "mask", redacted_secrets: 0, masked_pii: 0, stripped_images: 0, sent_images: 0 },
+        },
         { type: "CUSTOM", name: "aiw.privacy", value: null },
       ]),
     ).toEqual([]);
@@ -266,7 +340,13 @@ describe("historyToItems", () => {
   it("pairs tool calls with their results", () => {
     const msgs: ChatMessage[] = [
       { id: "1", role: "user", content: "ciao", created_at: at },
-      { id: "2", role: "assistant", content: "", tool_calls: [{ id: "c", name: "list_dir", arguments: "{}" }], created_at: at },
+      {
+        id: "2",
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c", name: "list_dir", arguments: "{}" }],
+        created_at: at,
+      },
       { id: "3", role: "tool", tool_call_id: "c", content: "7 file", created_at: at },
       { id: "4", role: "assistant", content: "fatto", created_at: at },
     ];
@@ -275,40 +355,83 @@ describe("historyToItems", () => {
   });
   it("shows a denied or failed call as such, and a call without answer as interrupted", () => {
     const msgs: ChatMessage[] = [
-      { id: "2", role: "assistant", content: "provo", tool_calls: [{ id: "a", name: "write_file", arguments: "{}" }, { id: "b", name: "shell", arguments: "{}" }, { id: "c", name: "grep", arguments: "{}" }], created_at: at },
+      {
+        id: "2",
+        role: "assistant",
+        content: "provo",
+        tool_calls: [
+          { id: "a", name: "write_file", arguments: "{}" },
+          { id: "b", name: "shell", arguments: "{}" },
+          { id: "c", name: "grep", arguments: "{}" },
+        ],
+        created_at: at,
+      },
       { id: "3", role: "tool", tool_call_id: "a", content: "Negato dall'utente.", created_at: at },
       { id: "4", role: "tool", tool_call_id: "b", content: "ERRORE: exit 1", created_at: at },
     ];
-    expect((historyToItems(msgs).filter((i) => i.kind === "tool") as ToolItem[]).map((t) => t.status)).toEqual(["denied", "failed", "interrupted"]);
+    expect((historyToItems(msgs).filter((i) => i.kind === "tool") as ToolItem[]).map((t) => t.status)).toEqual([
+      "denied",
+      "failed",
+      "interrupted",
+    ]);
   });
   it("keeps the partial messages of a run that was stopped (text, then a denied tool)", () => {
     const msgs: ChatMessage[] = [
       { id: "1", role: "user", content: "Crea una nota", created_at: at },
-      { id: "2", role: "assistant", content: "Scrivo la nota.", tool_calls: [{ id: "c1", name: "write_file", arguments: '{"path":"nota.md"}' }], created_at: at },
+      {
+        id: "2",
+        role: "assistant",
+        content: "Scrivo la nota.",
+        tool_calls: [{ id: "c1", name: "write_file", arguments: '{"path":"nota.md"}' }],
+        created_at: at,
+      },
       { id: "3", role: "tool", tool_call_id: "c1", content: "Negato dall'utente.", created_at: at },
     ];
     expect(historyToItems(msgs).map((i) => i.kind)).toEqual(["user", "text", "tool"]);
   });
   it("puts the screenshots seen live back on their cards", () => {
     const msgs: ChatMessage[] = [
-      { id: "2", role: "assistant", content: "", tool_calls: [{ id: "c", name: "browser_screenshot", arguments: "{}" }], created_at: at },
+      {
+        id: "2",
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c", name: "browser_screenshot", arguments: "{}" }],
+        created_at: at,
+      },
       { id: "3", role: "tool", tool_call_id: "c", content: "Screenshot allegato.", created_at: at },
     ];
-    const items = historyToItems(msgs, { images: (id) => (id === "c" ? [{ mime: "image/png", data: "AAAA" }] : undefined) });
+    const items = historyToItems(msgs, {
+      images: (id) => (id === "c" ? [{ mime: "image/png", data: "AAAA" }] : undefined),
+    });
     expect(items[0]).toMatchObject({ kind: "tool", images: [{ mime: "image/png", data: "AAAA" }] });
   });
   it("turns a render_ui call into a surface", () => {
     const args = JSON.stringify({ surfaceId: "s1", components: [{ id: "root", component: "Text", text: "ciao" }] });
     const items = historyToItems([
-      { id: "2", role: "assistant", content: "", tool_calls: [{ id: "c", name: "render_ui", arguments: args }], created_at: at },
+      {
+        id: "2",
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c", name: "render_ui", arguments: args }],
+        created_at: at,
+      },
       { id: "3", role: "tool", tool_call_id: "c", content: "ok", created_at: at },
     ]);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "surface", id: "s1" });
   });
   describe("run errors (system message aiw.run_error)", () => {
-    const run = (extra: ChatMessage[]): ChatMessage[] => [{ id: "1", role: "user", content: "ciao", created_at: at }, ...extra];
-    const err = (content: string, id = "e1"): ChatMessage => ({ id, role: "system", name: "aiw.run_error", content, created_at: at });
+    const run = (extra: ChatMessage[]): ChatMessage[] => [
+      { id: "1", role: "user", content: "ciao", created_at: at },
+      ...extra,
+    ];
+    const err = (content: string, id = "e1"): ChatMessage => ({
+      id,
+      role: "system",
+      name: "aiw.run_error",
+      content,
+      created_at: at,
+    });
     it("shows the stored error as the same error row the live RUN_ERROR makes, with the code read back from the wording", () => {
       const cases: [string, string | undefined][] = [
         ["Errore del runtime: il runtime si è chiuso", "runtime"],
@@ -318,19 +441,32 @@ describe("historyToItems", () => {
         ["qualcosa di nuovo", undefined],
       ];
       for (const [content, code] of cases) {
-        expect(historyToItems(run([err(content)])).at(-1), content).toMatchObject({ kind: "error", id: "e1", message: content, code, stored: true });
+        expect(historyToItems(run([err(content)])).at(-1), content).toMatchObject({
+          kind: "error",
+          id: "e1",
+          message: content,
+          code,
+          stored: true,
+        });
       }
     });
     it("keeps the error where it happened, after what the run had produced", () => {
-      const items = historyToItems(run([
-        { id: "2", role: "assistant", content: "provo", created_at: at },
-        err("Errore del runtime: boom"),
-      ]));
+      const items = historyToItems(
+        run([{ id: "2", role: "assistant", content: "provo", created_at: at }, err("Errore del runtime: boom")]),
+      );
       expect(items.map((i) => i.kind)).toEqual(["user", "text", "error"]);
     });
     it("skips a system message that is not a run error", () => {
-      expect(historyToItems(run([{ id: "s", role: "system", content: "Sei un assistente", created_at: at }])).map((i) => i.kind)).toEqual(["user"]);
-      expect(historyToItems(run([{ id: "s", role: "system", name: "altro", content: "x", created_at: at }])).map((i) => i.kind)).toEqual(["user"]);
+      expect(
+        historyToItems(run([{ id: "s", role: "system", content: "Sei un assistente", created_at: at }])).map(
+          (i) => i.kind,
+        ),
+      ).toEqual(["user"]);
+      expect(
+        historyToItems(run([{ id: "s", role: "system", name: "altro", content: "x", created_at: at }])).map(
+          (i) => i.kind,
+        ),
+      ).toEqual(["user"]);
     });
     it("leaves the note of the last run out, so the same error is not told twice", () => {
       const items = historyToItems(run([err("Errore del runtime: boom")]));
@@ -341,7 +477,13 @@ describe("historyToItems", () => {
   });
   it("keeps the card of a render_ui call that failed", () => {
     const items = historyToItems([
-      { id: "2", role: "assistant", content: "", tool_calls: [{ id: "c", name: "render_ui", arguments: "{}" }], created_at: at },
+      {
+        id: "2",
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c", name: "render_ui", arguments: "{}" }],
+        created_at: at,
+      },
       { id: "3", role: "tool", tool_call_id: "c", content: "ERRORE: componenti mancanti", created_at: at },
     ]);
     expect(items[0]).toMatchObject({ kind: "tool", status: "failed" });

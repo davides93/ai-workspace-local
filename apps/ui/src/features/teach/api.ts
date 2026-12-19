@@ -1,25 +1,31 @@
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { Memory, MemoryPatch, MemoryQuery } from "../../shared/api/types";
+import { t, t as tr } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { Memory, MemoryPatch, MemoryQuery } from "../../shared/api/types";
 import { useCreateSession, useSessions } from "../chat/api";
 import { activated, forgotten, patched, TEACHER_ID, teachSession, without } from "./model/memories";
-
-import { t, t as tr } from "../../shared/i18n";
 /** What the assistant remembers. Proposals can arrive while the page is open (the assistant saved them in a chat), so it is refreshed now and then. */
 export function useMemories(query: MemoryQuery = {}) {
   const api = useApi();
-  return useQuery({ queryKey: qk.memories.list(query), queryFn: () => api.memories(query), refetchInterval: 20_000, placeholderData: (prev) => prev });
+  return useQuery({
+    queryKey: qk.memories.list(query),
+    queryFn: () => api.memories(query),
+    refetchInterval: 20_000,
+    placeholderData: (prev) => prev,
+  });
 }
 
 type Snapshot = [readonly unknown[], Memory[] | undefined][];
 
 /** Applies `change` to every cached list of memories and returns what was there, to put back on failure. */
 function applyToLists(qc: QueryClient, change: (list: Memory[], key: readonly unknown[]) => Memory[]): Snapshot {
-  const snapshot: Snapshot = qc.getQueriesData<Memory[]>({ queryKey: qk.memories.all() }).map(([key, data]) => [key, data]);
+  const snapshot: Snapshot = qc
+    .getQueriesData<Memory[]>({ queryKey: qk.memories.all() })
+    .map(([key, data]) => [key, data]);
   for (const [key, data] of snapshot) if (data) qc.setQueryData<Memory[]>(key, change(data, key));
   return snapshot;
 }
@@ -31,7 +37,11 @@ const statusOf = (key: readonly unknown[]): string => String(key[2] ?? "");
  * An action on one memory: the lists change at once (`optimistic`), a failure puts them back and says why,
  * and the truth is asked for when it is over.
  */
-function useMemoryAction<V>(run: (v: V) => Promise<unknown>, optimistic: (v: V, list: Memory[], key: readonly unknown[]) => Memory[], failure: string) {
+function useMemoryAction<V>(
+  run: (v: V) => Promise<unknown>,
+  optimistic: (v: V, list: Memory[], key: readonly unknown[]) => Memory[],
+  failure: string,
+) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: run,
@@ -60,22 +70,38 @@ export function useUpdateMemory() {
 /** Soft delete: the memory leaves the lists at once and can be restored. */
 export function useForgetMemory() {
   const api = useApi();
-  return useMemoryAction((id: string) => api.forgetMemory(id), (id, list, key) => forgotten(list, id, statusOf(key) === "all"), tr("teach.non_sono_riuscito_a_dimenticarlo"));
+  return useMemoryAction(
+    (id: string) => api.forgetMemory(id),
+    (id, list, key) => forgotten(list, id, statusOf(key) === "all"),
+    tr("teach.non_sono_riuscito_a_dimenticarlo"),
+  );
 }
 
 export function useRestoreMemory() {
   const api = useApi();
-  return useMemoryAction((m: Memory) => api.restoreMemory(m.id), (m, list, key) => (["", "active", "all"].includes(statusOf(key)) ? activated(list, m) : without(list, m.id)), tr("teach.non_sono_riuscito_a_ripristinarlo"));
+  return useMemoryAction(
+    (m: Memory) => api.restoreMemory(m.id),
+    (m, list, key) => (["", "active", "all"].includes(statusOf(key)) ? activated(list, m) : without(list, m.id)),
+    tr("teach.non_sono_riuscito_a_ripristinarlo"),
+  );
 }
 
 export function useApproveMemory() {
   const api = useApi();
-  return useMemoryAction((m: Memory) => api.approveMemory(m.id), (m, list, key) => (statusOf(key) === "proposed" ? without(list, m.id) : activated(list, m)), tr("teach.non_sono_riuscito_a_confermarlo"));
+  return useMemoryAction(
+    (m: Memory) => api.approveMemory(m.id),
+    (m, list, key) => (statusOf(key) === "proposed" ? without(list, m.id) : activated(list, m)),
+    tr("teach.non_sono_riuscito_a_confermarlo"),
+  );
 }
 
 export function useRejectMemory() {
   const api = useApi();
-  return useMemoryAction((id: string) => api.rejectMemory(id), (id, list) => without(list, id), tr("teach.non_sono_riuscito_a_scartarlo"));
+  return useMemoryAction(
+    (id: string) => api.rejectMemory(id),
+    (id, list) => without(list, id),
+    tr("teach.non_sono_riuscito_a_scartarlo"),
+  );
 }
 
 /** Deletes everything for good; the caller has asked for a confirmation. */
@@ -112,7 +138,14 @@ export function useTeachSession() {
   useEffect(() => {
     if (!ready || found || asked.current || isPending || isError) return;
     asked.current = true;
-    mutate({ agent_id: TEACHER_ID, title: t("teach.insegna"), isolation: "none" }, { onError: () => { asked.current = false; } });
+    mutate(
+      { agent_id: TEACHER_ID, title: t("teach.insegna"), isolation: "none" },
+      {
+        onError: () => {
+          asked.current = false;
+        },
+      },
+    );
   }, [ready, found, isPending, isError, mutate]);
   return {
     id: found?.id ?? null,

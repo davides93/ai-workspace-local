@@ -21,9 +21,19 @@ export function notificationLine(status: BackgroundStatus | undefined): Notifica
     case "denied":
       return { tone: "warn", text: t("settings.le_notifiche_sono_spente_per"), canAsk: false, inSystemSettings: true };
     case "not_determined":
-      return { tone: "warn", text: t("settings.senza_notifiche_non_posso_avvisarti"), canAsk: true, inSystemSettings: false };
+      return {
+        tone: "warn",
+        text: t("settings.senza_notifiche_non_posso_avvisarti"),
+        canAsk: true,
+        inSystemSettings: false,
+      };
     default:
-      return { tone: "muted", text: t("settings.le_notifiche_non_sono_disponibili"), canAsk: false, inSystemSettings: false };
+      return {
+        tone: "muted",
+        text: t("settings.le_notifiche_non_sono_disponibili"),
+        canAsk: false,
+        inSystemSettings: false,
+      };
   }
 }
 
@@ -35,10 +45,15 @@ export function scheduleLine(status: BackgroundStatus | undefined, level: Proact
 }
 
 /** The three steps of the timed Shortcut on iPhone (the only way to get a check at a precise time). */
-export const SHORTCUT_STEPS: readonly string[] = tList(["settings.apri_l_app_comandi_e", "settings.scegli_l_orario_per_esempio", "settings.come_azione_cerca_ai_workspace"]);
+export const SHORTCUT_STEPS: readonly string[] = tList([
+  "settings.apri_l_app_comandi_e",
+  "settings.scegli_l_orario_per_esempio",
+  "settings.come_azione_cerca_ai_workspace",
+]);
 
 /** The permission is asked only when the person turns the assistant on, never before. */
-export const shouldAskNotifications = (before: unknown, after: unknown): boolean => (before === "off" || before === undefined) && (after === "propose" || after === "act_readonly");
+export const shouldAskNotifications = (before: unknown, after: unknown): boolean =>
+  (before === "off" || before === undefined) && (after === "propose" || after === "act_readonly");
 
 /** Settings that change what the native side schedules (the phone must be told again). */
 export const changesSchedule = (key: string): boolean => key.startsWith("proactive.") || key === "app.notifications";

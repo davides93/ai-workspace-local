@@ -1,6 +1,5 @@
-import { errorStatus } from "../../../shared/lib/errors";
-
 import { t } from "../../../shared/i18n";
+import { errorStatus } from "../../../shared/lib/errors";
 /**
  * The failure is about credentials: HTTP 401 (token missing or refused by the provider) or 403, or
  * a download job whose message says the repository is gated. Offers the "Imposta token" shortcut.

@@ -1,8 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../app/App";
 import { Providers } from "../../app/providers";
+import { useQuestions, useSecretRequests } from "../../features/ask/api";
+import { DraftsStrip } from "../../features/chat/components/DraftsStrip";
 import { ApiProvider } from "../api/context";
 import { ApiError, HttpTransport } from "../api/http";
 import { MockTransport } from "../api/mock";
@@ -11,8 +13,6 @@ import type { Transport } from "../api/transport";
 import type { WorkspaceEvent, WorkspaceTopic } from "../api/types";
 import { createQueryClient } from "./client";
 import { useWorkspaceEvents, WORKSPACE_TOPIC_KEYS } from "./workspaceEvents";
-import { useQuestions, useSecretRequests } from "../../features/ask/api";
-import { DraftsStrip } from "../../features/chat/components/DraftsStrip";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -50,7 +50,10 @@ describe("HttpTransport.subscribeWorkspaceEvents", () => {
   });
 
   it("opens one EventSource with query token, delivers events, and reconnects with exponential backoff on transient error", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
     const t = new HttpTransport("http://127.0.0.1:7777", "tok-123");
     const events: WorkspaceEvent[] = [];
     const statuses: boolean[] = [];
@@ -133,15 +136,10 @@ describe("useWorkspaceEvents", () => {
       return () => {};
     };
 
-    function Harness() {
-      useWorkspaceEvents(true);
-      return null;
-    }
-
     const { unmount } = render(
       <QueryClientProvider client={qc}>
         <ApiProvider api={api}>
-          <Harness />
+          <WorkspaceEventsHarness />
         </ApiProvider>
       </QueryClientProvider>,
     );
@@ -183,6 +181,17 @@ describe("useWorkspaceEvents", () => {
   });
 });
 
+function WorkspaceEventsHarness() {
+  useWorkspaceEvents(true);
+  return null;
+}
+
+function SentinelProbe() {
+  const q = useQuestions();
+  const s = useSecretRequests();
+  return <div data-testid="state">{`${String(q.data)}:${String(s.data)}`}</div>;
+}
+
 describe("404 sentinel and DraftsStrip channel gating", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -195,16 +204,10 @@ describe("404 sentinel and DraftsStrip channel gating", () => {
     const questionsSpy = vi.spyOn(api, "questions").mockRejectedValue(new ApiError(404, "not found"));
     const secretsSpy = vi.spyOn(api, "secretRequests").mockRejectedValue(new ApiError(404, "not found"));
 
-    function Probe() {
-      const q = useQuestions();
-      const s = useSecretRequests();
-      return <div data-testid="state">{`${String(q.data)}:${String(s.data)}`}</div>;
-    }
-
     const { unmount } = render(
       <QueryClientProvider client={qc}>
         <ApiProvider api={api}>
-          <Probe />
+          <SentinelProbe />
         </ApiProvider>
       </QueryClientProvider>,
     );
@@ -260,7 +263,12 @@ describe("Idle ChatView zero-polling regression", () => {
       const tracked = new Proxy(raw, {
         get(target, prop) {
           const val = Reflect.get(target, prop, target);
-          if (typeof val !== "function" || prop === "subscribeRun" || prop === "subscribeWorkspaceEvents" || prop === "emitWorkspaceEvent") {
+          if (
+            typeof val !== "function" ||
+            prop === "subscribeRun" ||
+            prop === "subscribeWorkspaceEvents" ||
+            prop === "emitWorkspaceEvent"
+          ) {
             return typeof val === "function" ? val.bind(target) : val;
           }
           return (...args: unknown[]) => {

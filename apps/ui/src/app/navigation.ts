@@ -1,4 +1,4 @@
-import { t, type MessageKey } from "../shared/i18n";
+import { type MessageKey, t } from "../shared/i18n";
 import type { UiMode } from "../shared/lib/uiMode";
 import type { AppRoute, GroupId } from "./routes";
 
@@ -18,12 +18,18 @@ export function visibleRoutes<R extends Pick<AppRoute, "simple">>(routes: R[], m
 }
 
 /** Name of a section in `mode` (simple mode may use a plainer word). */
-export const routeLabel = (r: Pick<AppRoute, "label" | "simpleLabel">, mode: UiMode): string => t((mode === "simple" && r.simpleLabel) || r.label);
+export const routeLabel = (r: Pick<AppRoute, "label" | "simpleLabel">, mode: UiMode): string =>
+  t((mode === "simple" && r.simpleLabel) || r.label);
 
-export const groupLabel = (g: Pick<NavGroup, "label" | "simpleLabel">, mode: UiMode): string | undefined => (() => { const k = (mode === "simple" && g.simpleLabel) || g.label; return k ? t(k) : undefined; })();
+export const groupLabel = (g: Pick<NavGroup, "label" | "simpleLabel">, mode: UiMode): string | undefined =>
+  (() => {
+    const k = (mode === "simple" && g.simpleLabel) || g.label;
+    return k ? t(k) : undefined;
+  })();
 
 /** More than one destination in `mode`: only then do the rail, the tab bar and the sheet list sections. */
-export const hasNavigation = <R extends Pick<AppRoute, "simple">>(routes: R[], mode: UiMode): boolean => visibleRoutes(routes, mode).length > 1;
+export const hasNavigation = <R extends Pick<AppRoute, "simple">>(routes: R[], mode: UiMode): boolean =>
+  visibleRoutes(routes, mode).length > 1;
 
 /** Phone tab bar entries in `mode`, in tab order (the fifth slot, "Altro", is not a route). Empty when there is nothing to navigate between. */
 export function visibleTabRoutes<R extends Pick<AppRoute, "simple" | "tab">>(routes: R[], mode: UiMode): R[] {
@@ -34,7 +40,11 @@ export function visibleTabRoutes<R extends Pick<AppRoute, "simple" | "tab">>(rou
 }
 
 /** Groups that still have a visible route, each with its routes and the label to print (none for the unlabelled first group). */
-export function navGroups<R extends NavRoute, G extends NavGroup>(groups: G[], routes: R[], mode: UiMode): { group: G; label?: string; routes: R[] }[] {
+export function navGroups<R extends NavRoute, G extends NavGroup>(
+  groups: G[],
+  routes: R[],
+  mode: UiMode,
+): { group: G; label?: string; routes: R[] }[] {
   const shown = visibleRoutes(routes, mode);
   return groups
     .map((group) => ({ group, label: groupLabel(group, mode), routes: shown.filter((r) => r.group === group.id) }))

@@ -10,7 +10,9 @@ test("documents: add a file to a collection and search for it", async ({ page })
   await (await chooser).setFiles({
     name: "garanzia-caldaia.txt",
     mimeType: "text/plain",
-    buffer: Buffer.from("La caldaia Termo X ha una garanzia di cinque anni dalla data di installazione. Il tagliando annuale è obbligatorio."),
+    buffer: Buffer.from(
+      "La caldaia Termo X ha una garanzia di cinque anni dalla data di installazione. Il tagliando annuale è obbligatorio.",
+    ),
   });
   await expect(page.getByRole("list", { name: "Operazioni" }).getByText("1 documento aggiunto.")).toBeVisible();
   await expect(list.getByText("garanzia-caldaia.txt")).toBeVisible();

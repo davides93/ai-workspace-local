@@ -1,12 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type {
+  AttachmentUpload,
+  BranchSessionInput,
+  Feedback,
+  PolicyMode,
+  RoutingMode,
+  Session,
+  SessionsQuery,
+  ThinkingMode,
+} from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
-
-import { t } from "../../shared/i18n";
 export function useSessions(query?: SessionsQuery) {
   const api = useApi();
   return useQuery({
@@ -20,7 +28,8 @@ export function useCreateSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => api.createSession(input),
+    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) =>
+      api.createSession(input),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -48,7 +57,9 @@ export function useSetSessionProfile() {
   return useMutation({
     mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
     onSuccess: (s) => {
-      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, profile: s.profile } : x)));
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? { ...x, ...s, profile: s.profile } : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -107,7 +118,9 @@ export function useSetSessionMode() {
   return useMutation({
     mutationFn: (v: { id: string; mode: PolicyMode | null }) => api.setSessionMode(v.id, v.mode),
     onSuccess: (s) => {
-      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, mode: s.mode } : x)));
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? { ...x, ...s, mode: s.mode } : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -120,7 +133,9 @@ export function useSetSessionRoutingMode() {
   return useMutation({
     mutationFn: (v: { id: string; routingMode: RoutingMode | null }) => api.setSessionRoutingMode(v.id, v.routingMode),
     onSuccess: (s) => {
-      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, routing_mode: s.routing_mode } : x)));
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? { ...x, ...s, routing_mode: s.routing_mode } : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -156,7 +171,8 @@ export function useSetFeedback(sessionId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { messageId: string; rating: 1 | -1; note?: string }) => api.setFeedback(sessionId!, v.messageId, v.rating, v.note),
+    mutationFn: (v: { messageId: string; rating: 1 | -1; note?: string }) =>
+      api.setFeedback(sessionId!, v.messageId, v.rating, v.note),
     onSuccess: (f) => qc.setQueryData<Feedback[]>(qk.sessions.feedback(f.session_id), (list) => withRating(list, f)),
   });
 }
@@ -167,7 +183,8 @@ export function useDeleteFeedback(sessionId: string | null) {
   return useMutation({
     // Already gone (404 on the message or the session) is what was asked for.
     mutationFn: (messageId: string) => ignoreNotFound(api.deleteFeedback(sessionId!, messageId)),
-    onSuccess: (_r, messageId) => qc.setQueryData<Feedback[]>(qk.sessions.feedback(sessionId ?? ""), (list) => withoutRating(list, messageId)),
+    onSuccess: (_r, messageId) =>
+      qc.setQueryData<Feedback[]>(qk.sessions.feedback(sessionId ?? ""), (list) => withoutRating(list, messageId)),
   });
 }
 
@@ -175,8 +192,13 @@ export function useDeleteFeedback(sessionId: string | null) {
 export function useStartRun() {
   const api = useApi();
   return useMutation({
-    mutationFn: (v: { sessionId: string; input: string; kind?: "a2ui.action"; thinking?: ThinkingMode; attachments?: AttachmentUpload[] }) =>
-      api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
+    mutationFn: (v: {
+      sessionId: string;
+      input: string;
+      kind?: "a2ui.action";
+      thinking?: ThinkingMode;
+      attachments?: AttachmentUpload[];
+    }) => api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
     // The chat reports the failure itself (with the right wording): skip the generic toast.
     meta: { handled: true },
   });
@@ -230,7 +252,11 @@ export function useRewind(sessionId: string) {
   return useMutation({
     mutationFn: (runId: string) => api.rewindRun(runId),
     onSuccess: (r) => {
-      toast(r.failed.length > 0 ? t("chat.ripristino_incompleto_file_non_ripristinati", { count: r.failed.length }) : t("chat.file_ripristinati_eliminati", { restored: r.restored.length, deleted: r.deleted.length }));
+      toast(
+        r.failed.length > 0
+          ? t("chat.ripristino_incompleto_file_non_ripristinati", { count: r.failed.length })
+          : t("chat.file_ripristinati_eliminati", { restored: r.restored.length, deleted: r.deleted.length }),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.checkpoints(sessionId) });
       void qc.invalidateQueries({ queryKey: qk.sessions.worktree(sessionId) });
     },

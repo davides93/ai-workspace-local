@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import css from "./tokens.css?raw";
 import oled from "./oled.css?raw";
+import css from "./tokens.css?raw";
 
 // WCAG 2.2 contrast of the design tokens, computed from tokens.css and oled.css.
 
@@ -15,7 +15,7 @@ function block(source: string, selector: string): Record<string, string> {
 
 function oledBlock(source: string): Record<string, string> {
   const start = source.indexOf(':root[data-theme="dark"] {');
-  if (start < 0) throw new Error("blocco OLED :root[data-theme=\"dark\"] non trovato");
+  if (start < 0) throw new Error('blocco OLED :root[data-theme="dark"] non trovato');
   const open = source.indexOf("{", start);
   const close = source.indexOf("}", open);
   const body = source.slice(open + 1, close);
@@ -63,7 +63,8 @@ describe("tokens.css", () => {
       "--focus-offset-inset",
       "--focus-ring",
       "--focus-ring-inset",
-    ]) expect(css).toContain(v);
+    ])
+      expect(css).toContain(v);
   });
   it("defines scroll-padding clearance tokens in rem units", () => {
     for (const v of [
@@ -85,10 +86,29 @@ describe("tokens.css", () => {
   for (const [name, t] of Object.entries(themes)) {
     describe(`tema ${name}`, () => {
       it("defines every color token used for text and surfaces", () => {
-        for (const k of ["bg", "surface", "surface-2", "surface-3", "line", "line-strong", "accent", "fg", "fg-muted", "fg-faint", "ok", "warn", "crit", "info"]) expect(t[k], k).toBeDefined();
+        for (const k of [
+          "bg",
+          "surface",
+          "surface-2",
+          "surface-3",
+          "line",
+          "line-strong",
+          "accent",
+          "fg",
+          "fg-muted",
+          "fg-faint",
+          "ok",
+          "warn",
+          "crit",
+          "info",
+        ])
+          expect(t[k], k).toBeDefined();
       });
       it("keeps muted and faint text at >= 4.5:1 on every surface", () => {
-        const surfaces = name === "oled" ? ["bg", "surface", "surface-2", "surface-3", "accent-soft"] : ["bg", "surface", "surface-2", "accent-soft"];
+        const surfaces =
+          name === "oled"
+            ? ["bg", "surface", "surface-2", "surface-3", "accent-soft"]
+            : ["bg", "surface", "surface-2", "accent-soft"];
         for (const fg of ["fg", "fg-muted", "fg-faint"]) {
           for (const bg of surfaces) {
             expect(contrast(t[fg], t[bg]), `${fg} su ${bg}`).toBeGreaterThanOrEqual(4.5);
@@ -96,7 +116,8 @@ describe("tokens.css", () => {
         }
       });
       it("keeps status colors at >= 4.5:1 on their soft background", () => {
-        for (const s of ["ok", "warn", "crit", "info"]) expect(contrast(t[s], t[`${s}-soft`]), `${s} su ${s}-soft`).toBeGreaterThanOrEqual(4.5);
+        for (const s of ["ok", "warn", "crit", "info"])
+          expect(contrast(t[s], t[`${s}-soft`]), `${s} su ${s}-soft`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(t["accent-ink"], t["accent-soft"])).toBeGreaterThanOrEqual(4.5);
       });
       it("keeps status colors readable on the surface", () => {
@@ -121,7 +142,8 @@ describe("tokens.css", () => {
         expect(backgrounds.every((b) => /^#[0-9a-f]{6}$/i.test(b))).toBe(true);
         for (const k of kinds) {
           expect(t[`tok-${k}`], `tok-${k}`).toBeDefined();
-          for (const bg of backgrounds) expect(contrast(t[`tok-${k}`], bg), `tok-${k} su ${bg}`).toBeGreaterThanOrEqual(4.5);
+          for (const bg of backgrounds)
+            expect(contrast(t[`tok-${k}`], bg), `tok-${k} su ${bg}`).toBeGreaterThanOrEqual(4.5);
         }
       });
       it("keeps button text readable", () => {

@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useApi } from "../../shared/api/context";
 import type { BrowserControlAction, BrowserDialogReply, BrowserInput, BrowserState } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { errorMessage, errorStatus } from "../../shared/lib/errors";
 import { qk } from "../../shared/query/keys";
 import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import { hidesAfterAction, hidesBrowser, normalizeState, statePollInterval } from "./model";
-
-import { t } from "../../shared/i18n";
 
 /**
  * The state of the controlled browser (who drives it, the page in front, a window of the site, an open request for help).
@@ -55,7 +54,9 @@ export interface FrameView {
 /** A frame the screen can show: only an image data URL is put in `src`, and the size is a real one (the page's CSS pixels). */
 export function toFrame(f: { image: string; width: number; height: number }): FrameView | null {
   const size = (n: number, fallback: number) => (Number.isFinite(n) && n > 0 ? Math.round(n) : fallback);
-  return typeof f.image === "string" && f.image.startsWith("data:image/") ? { image: f.image, width: size(f.width, 1000), height: size(f.height, 500) } : null;
+  return typeof f.image === "string" && f.image.startsWith("data:image/")
+    ? { image: f.image, width: size(f.width, 1000), height: size(f.height, 500) }
+    : null;
 }
 
 /**
@@ -64,7 +65,10 @@ export function toFrame(f: { image: string; width: number; height: number }): Fr
  * frame (and the state is asked once, then the caller stops the loop with `delayMs: null` until the window is gone); a 403 or 404 ends the
  * loop and says so through `onGone`.
  */
-export function useBrowserFrames(delayMs: number | null, { running, onBlocked, onGone }: { running: boolean; onBlocked: () => void; onGone: () => void }) {
+export function useBrowserFrames(
+  delayMs: number | null,
+  { running, onBlocked, onGone }: { running: boolean; onBlocked: () => void; onGone: () => void },
+) {
   const api = useApi();
   const [frame, setFrame] = useState<FrameView | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -155,7 +159,7 @@ export function enqueueBrowserInput(task: () => Promise<void>): void {
 
 /** What waits to be gathered (a scroll) is queued now, then resolves when everything queued has been sent. */
 export function flushBrowserInput(): Promise<void> {
-  flushers.forEach((f) => f());
+  for (const f of flushers) f();
   return inputQueue;
 }
 

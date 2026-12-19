@@ -13,17 +13,36 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   children?: ReactNode;
 }
 
-export function Button({ variant = "default", size = "md", icon, srSuffix, className, children, type = "button", ...rest }: ButtonProps) {
+export function Button({
+  variant = "default",
+  size = "md",
+  icon,
+  srSuffix,
+  className,
+  children,
+  type = "button",
+  ...rest
+}: ButtonProps) {
   return (
-    <button type={type} className={cx("btn", variant !== "default" && variant, size === "sm" && "sm", className)} {...rest}>
+    <button
+      type={type}
+      className={cx("btn", variant !== "default" && variant, size === "sm" && "sm", className)}
+      {...rest}
+    >
       {icon && <Icon name={icon} size={size === "sm" ? 14 : 15} />}
       {children}
-      {srSuffix && <>{" "}<span className="sr-only">{srSuffix}</span></>}
+      {srSuffix && (
+        <>
+          {" "}
+          <span className="sr-only">{srSuffix}</span>
+        </>
+      )}
     </button>
   );
 }
 
-export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "aria-label" | "children"> {
+export interface IconButtonProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "aria-label" | "children"> {
   /** An icon-only control needs an accessible name. */
   "aria-label": string;
   icon: string;

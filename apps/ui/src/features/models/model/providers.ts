@@ -1,8 +1,7 @@
 import type { ModelProviderInfo, RemoteModel } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import type { PillTone } from "../../../shared/ui";
 import { PROVIDER_FORMATS } from "./fit";
-
-import { t as tr, t } from "../../../shared/i18n";
 /** The curated catalog has its own tab, so it is not offered as a discovery source. */
 export function discoverProviders(all: ModelProviderInfo[]): ModelProviderInfo[] {
   return all.filter((p) => p.id !== "catalog");
@@ -12,11 +11,19 @@ export function discoverProviders(all: ModelProviderInfo[]): ModelProviderInfo[]
 export const FALLBACK_PROVIDER = "hf";
 
 const PROVIDER_NAMES: Record<string, string> = {
-  get catalog() { return t("models.consigliati"); },
-  get hf() { return t("models.hugging_face"); },
+  get catalog() {
+    return t("models.consigliati");
+  },
+  get hf() {
+    return t("models.hugging_face");
+  },
   modelscope: "ModelScope",
-  get ollama() { return t("models.registry_ollama"); },
-  get url() { return t("models.url_diretto"); },
+  get ollama() {
+    return t("models.registry_ollama");
+  },
+  get url() {
+    return t("models.url_diretto");
+  },
 };
 
 /** Display name of a provider id (the backend's own name wins when the list is loaded). */
@@ -58,9 +65,12 @@ export interface AuthBadge {
 
 /** Token state of a provider as a badge: set, optional, required or not used. */
 export function authBadge(p: Pick<ModelProviderInfo, "auth" | "auth_configured">): AuthBadge {
-  if (p.auth === "none") return { label: tr("models.nessun_token"), tone: "neutral", detail: tr("models.questo_provider_non_richiede_un") };
-  if (p.auth_configured) return { label: tr("models.token_impostato"), tone: "ok", detail: tr("models.un_token_e_salvato_su") };
-  if (p.auth === "required") return { label: tr("models.token_richiesto"), tone: "warn", detail: tr("models.senza_token_questo_provider_non") };
+  if (p.auth === "none")
+    return { label: tr("models.nessun_token"), tone: "neutral", detail: tr("models.questo_provider_non_richiede_un") };
+  if (p.auth_configured)
+    return { label: tr("models.token_impostato"), tone: "ok", detail: tr("models.un_token_e_salvato_su") };
+  if (p.auth === "required")
+    return { label: tr("models.token_richiesto"), tone: "warn", detail: tr("models.senza_token_questo_provider_non") };
   return { label: tr("models.token_opzionale"), tone: "neutral", detail: tr("models.funziona_senza_token_serve_per") };
 }
 
@@ -112,16 +122,34 @@ export function stubModel(provider: string, id: string): RemoteModel {
 
 /** Label of a sort key in the Scopri filter. */
 export const SORT_OPTIONS = [
-  { id: "downloads", get label() { return t("models.piu_scaricati"); } },
-  { id: "likes", get label() { return t("models.piu_apprezzati"); } },
-  { id: "updated", get label() { return t("models.aggiornati"); } },
+  {
+    id: "downloads",
+    get label() {
+      return t("models.piu_scaricati");
+    },
+  },
+  {
+    id: "likes",
+    get label() {
+      return t("models.piu_apprezzati");
+    },
+  },
+  {
+    id: "updated",
+    get label() {
+      return t("models.aggiornati");
+    },
+  },
 ] as const;
 
 export type SortKey = (typeof SORT_OPTIONS)[number]["id"];
 
 /** Ollama's registry has no likes, so sorting by them is not offered there. */
 export function sortOptionsFor(provider: string): { id: SortKey; label: string }[] {
-  return SORT_OPTIONS.filter((o) => !(provider === "ollama" && o.id === "likes")).map((o) => ({ id: o.id, label: o.label }));
+  return SORT_OPTIONS.filter((o) => !(provider === "ollama" && o.id === "likes")).map((o) => ({
+    id: o.id,
+    label: o.label,
+  }));
 }
 
 export function parseSort(v: string | undefined): SortKey {

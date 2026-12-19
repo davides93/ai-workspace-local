@@ -1,12 +1,11 @@
 import { useId, useRef, useState } from "react";
 import type { ChannelInfo } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { Button, EmptyState, QueryState, Toggle } from "../../../shared/ui";
 import { useEmailDrafts } from "../api";
 import { visibleDrafts } from "../model/drafts";
 import { DraftCard } from "./DraftCard";
 import { DraftEditor } from "./DraftEditor";
-
-import { t } from "../../../shared/i18n";
 
 /**
  * «Bozze email»: what the assistant prepared (or the owner wrote), waiting to be reviewed. Nothing here leaves before
@@ -26,13 +25,32 @@ export function DraftsPanel({ channels }: { channels: ChannelInfo[] }) {
   return (
     <section className="section" aria-labelledby={titleId}>
       <div className="section-head">
-        <h2 id={titleId} ref={heading} tabIndex={-1}>{t("channels.bozze_titolo")}</h2>
-        {email.length > 0 && <div className="section-actions"><Button id={opener} icon="plus" aria-expanded={writing} onClick={() => setWriting(true)}>{t("channels.bozze_scrivi")}</Button></div>}
+        <h2 id={titleId} ref={heading} tabIndex={-1}>
+          {t("channels.bozze_titolo")}
+        </h2>
+        {email.length > 0 && (
+          <div className="section-actions">
+            <Button id={opener} icon="plus" aria-expanded={writing} onClick={() => setWriting(true)}>
+              {t("channels.bozze_scrivi")}
+            </Button>
+          </div>
+        )}
       </div>
       <p className="muted text-sm">{t("channels.bozze_intro")}</p>
       <p className="faint text-sm">{t("channels.bozze_attenzione")}</p>
       {email.length === 0 && <p className="faint text-sm">{t("channels.bozze_senza_canale")}</p>}
-      {writing && <div className="panel draft"><h3>{t("channels.bozza_nuova")}</h3><DraftEditor channels={email} onDone={() => { setWriting(false); setTimeout(backToOpener, 0); }} /></div>}
+      {writing && (
+        <div className="panel draft">
+          <h3>{t("channels.bozza_nuova")}</h3>
+          <DraftEditor
+            channels={email}
+            onDone={() => {
+              setWriting(false);
+              setTimeout(backToOpener, 0);
+            }}
+          />
+        </div>
+      )}
       <label className="chn-switch">
         <Toggle checked={showClosed} label={t("channels.bozze_mostra_chiuse")} onChange={setShowClosed} />
         <span>{t("channels.bozze_mostra_chiuse")}</span>
@@ -41,9 +59,18 @@ export function DraftsPanel({ channels }: { channels: ChannelInfo[] }) {
         {(list) => {
           const shown = visibleDrafts(list, showClosed);
           return shown.length === 0 && !writing ? (
-            <EmptyState headingLevel={3} icon="send" title={t("channels.bozze_nessuna")} description={t("channels.bozze_nessuna_desc")} />
+            <EmptyState
+              headingLevel={3}
+              icon="send"
+              title={t("channels.bozze_nessuna")}
+              description={t("channels.bozze_nessuna_desc")}
+            />
           ) : (
-            <div className="stack stack-lg">{shown.map((d) => <DraftCard key={d.id} draft={d} channels={email} onGone={() => heading.current?.focus()} />)}</div>
+            <div className="stack stack-lg">
+              {shown.map((d) => (
+                <DraftCard key={d.id} draft={d} channels={email} onGone={() => heading.current?.focus()} />
+              ))}
+            </div>
           );
         }}
       </QueryState>

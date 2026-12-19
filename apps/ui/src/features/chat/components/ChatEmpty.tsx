@@ -1,18 +1,59 @@
 import { t, tList } from "../../../shared/i18n";
-const SUGGESTIONS = tList(["chat.riordina_i_pdf_in_downloads", "chat.confronta_i_preventivi_nella_cartella", "chat.apri_il_sito_del_comune"]);
+
+const SUGGESTIONS = tList([
+  "chat.riordina_i_pdf_in_downloads",
+  "chat.confronta_i_preventivi_nella_cartella",
+  "chat.apri_il_sito_del_comune",
+]);
 
 /** What the simple chat offers to start from: tasks of everyday life, each with a one-line hint and the text it puts in the message box. */
 const TASKS = [
-  { id: "posta", title: "chat.compito_posta_titolo", hint: "chat.compito_posta_dettaglio", text: "chat.compito_posta_testo" },
-  { id: "giornata", title: "chat.compito_giornata_titolo", hint: "chat.compito_giornata_dettaglio", text: "chat.compito_giornata_testo" },
-  { id: "documenti", title: "chat.compito_documenti_titolo", hint: "chat.compito_documenti_dettaglio", text: "chat.compito_documenti_testo" },
-  { id: "bozza", title: "chat.compito_bozza_titolo", hint: "chat.compito_bozza_dettaglio", text: "chat.compito_bozza_testo" },
-  { id: "pdf", title: "chat.compito_pdf_titolo", hint: "chat.compito_pdf_dettaglio", text: "chat.riordina_i_pdf_in_downloads" },
-  { id: "memoria", title: "chat.suggerimento_cosa_sai_di_me", hint: "chat.compito_memoria_dettaglio", text: "chat.suggerimento_cosa_sai_di_me" },
+  {
+    id: "posta",
+    title: "chat.compito_posta_titolo",
+    hint: "chat.compito_posta_dettaglio",
+    text: "chat.compito_posta_testo",
+  },
+  {
+    id: "giornata",
+    title: "chat.compito_giornata_titolo",
+    hint: "chat.compito_giornata_dettaglio",
+    text: "chat.compito_giornata_testo",
+  },
+  {
+    id: "documenti",
+    title: "chat.compito_documenti_titolo",
+    hint: "chat.compito_documenti_dettaglio",
+    text: "chat.compito_documenti_testo",
+  },
+  {
+    id: "bozza",
+    title: "chat.compito_bozza_titolo",
+    hint: "chat.compito_bozza_dettaglio",
+    text: "chat.compito_bozza_testo",
+  },
+  {
+    id: "pdf",
+    title: "chat.compito_pdf_titolo",
+    hint: "chat.compito_pdf_dettaglio",
+    text: "chat.riordina_i_pdf_in_downloads",
+  },
+  {
+    id: "memoria",
+    title: "chat.suggerimento_cosa_sai_di_me",
+    hint: "chat.compito_memoria_dettaglio",
+    text: "chat.suggerimento_cosa_sai_di_me",
+  },
 ] as const;
 
 /** A session with no messages yet: what the agent does and a few prompts to start from (`simple`: tasks of everyday life as cards). */
-export function ChatEmpty({ onPick, simple = false, hasDocuments = true, onOpenDocuments, onPickDocuments }: {
+export function ChatEmpty({
+  onPick,
+  simple = false,
+  hasDocuments = true,
+  onOpenDocuments,
+  onPickDocuments,
+}: {
   onPick: (text: string) => void;
   simple?: boolean;
   /** Whether at least one saved document exists in the Knowledge Base. */
@@ -56,7 +97,11 @@ export function ChatEmpty({ onPick, simple = false, hasDocuments = true, onOpenD
       <p className="muted">{t("chat.l_agente_lavora_con_i")}</p>
       <ul className="ws-suggestions" aria-label={t("chat.idee_per_iniziare")}>
         {SUGGESTIONS.map((s) => (
-          <li key={s}><button type="button" className="btn" onClick={() => onPick(s)}>{s}</button></li>
+          <li key={s}>
+            <button type="button" className="btn" onClick={() => onPick(s)}>
+              {s}
+            </button>
+          </li>
         ))}
       </ul>
     </div>

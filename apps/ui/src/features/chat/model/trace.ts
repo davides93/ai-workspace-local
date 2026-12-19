@@ -8,5 +8,7 @@ import { reduce } from "./reduce";
  * run's own error row: the card already says how the sub-agent ended.
  */
 export function traceItems(events: AgEvent[]): Item[] {
-  return events.reduce<Item[]>((items, e) => reduce(items, e), []).filter((i) => i.kind !== "approval" && i.kind !== "error");
+  return events
+    .reduce<Item[]>((items, e) => reduce(items, e), [])
+    .filter((i) => i.kind !== "approval" && i.kind !== "error");
 }

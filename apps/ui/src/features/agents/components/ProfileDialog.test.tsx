@@ -1,7 +1,7 @@
 import { fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { InferenceProfile, LocalModel, RuntimeInfo } from "../../../shared/api/types";
 import { applyMockUiMode } from "../../../shared/api/mock/scenario";
+import type { InferenceProfile, LocalModel, RuntimeInfo } from "../../../shared/api/types";
 import { renderIn, waitFor } from "../../../test-utils/render";
 import { ProfileDialog } from "./ProfileDialog";
 

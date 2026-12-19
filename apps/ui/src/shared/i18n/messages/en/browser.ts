@@ -36,7 +36,8 @@ export const browserEn: Record<keyof typeof browserIt, string> = {
   "browser.carico": "Loading the browser view…",
   "browser.vista_errore": "I cannot read the browser view: {error}",
   "browser.visore_nome": "Browser page, {page}",
-  "browser.visore_istruzioni": "Clicks, keys and paste go to the page. Tab and Shift+Tab leave the view: to send Tab to the page use the buttons below.",
+  "browser.visore_istruzioni":
+    "Clicks, keys and paste go to the page. Tab and Shift+Tab leave the view: to send Tab to the page use the buttons below.",
   "browser.tastiera": "Keyboard for the page",
   "browser.tasto_tab": "Tab",
   "browser.tasto_tab_hint": "Sends Tab to the page: moves to the next field",
@@ -50,11 +51,14 @@ export const browserEn: Record<keyof typeof browserIt, string> = {
   "browser.invia": "Send",
   "browser.mostra_testo": "Show the text",
   "browser.nascondi_testo": "Hide the text",
-  "browser.privacy": "What you type here (passwords, codes) goes only to the website's page: the assistant does not see it and it is not saved.",
+  "browser.privacy":
+    "What you type here (passwords, codes) goes only to the website's page: the assistant does not see it and it is not saved.",
   "browser.focus_pagina": "Selected in the page: {focus}",
   "browser.nota_occupato": "The agent is finishing an action: in a moment you can type into the page.",
-  "browser.nota_finestra_blocca": "A window of the site is waiting for an answer: answer it above before typing into the page.",
-  "browser.nota_finestra_agente": "A window of the site is waiting for an answer. Take control to answer it yourself, or let the agent do it.",
+  "browser.nota_finestra_blocca":
+    "A window of the site is waiting for an answer: answer it above before typing into the page.",
+  "browser.nota_finestra_agente":
+    "A window of the site is waiting for an answer. Take control to answer it yourself, or let the agent do it.",
   "browser.nota_stale": "The agent reads the page again before acting: you used it in the meantime.",
   "browser.nota_sola_lettura": "You are only watching. To click or type in the page, take control.",
   "browser.nota_con_finestra": "You can also use the browser window on the computer.",
@@ -72,27 +76,33 @@ export const browserEn: Record<keyof typeof browserIt, string> = {
   "browser.handover_testo": "Your help is needed in the browser: {message}",
   "browser.handover_fatto": "I'm done: give back control",
   "browser.handover_non_posso": "I can't right now",
-  "browser.handover_nel_pannello": "The browser view is open in the side panel: use it from there, then come back here and press “I'm done: give back control”.",
-  "browser.handover_non_disponibile": "I cannot show you the browser from this device. Sign in from the app on this computer (the browser window works too), then press “I'm done: give back control”.",
+  "browser.handover_nel_pannello":
+    "The browser view is open in the side panel: use it from there, then come back here and press “I'm done: give back control”.",
+  "browser.handover_non_disponibile":
+    "I cannot show you the browser from this device. Sign in from the app on this computer (the browser window works too), then press “I'm done: give back control”.",
   "browser.handover_chiuso_restituito": "You gave the browser back to the agent.",
   "browser.handover_chiuso_non_finito": "You did not finish the step in the browser.",
   "browser.handover_chiuso_non_posso": "You said you could not step in right now.",
   "browser.view_title": "The agent's computer",
-  "browser.view_intro": "You can watch the agent's browser on your computer, watch only. The computer has to give permission first.",
+  "browser.view_intro":
+    "You can watch the agent's browser on your computer, watch only. The computer has to give permission first.",
   "browser.view_ask": "Ask to watch",
   "browser.view_pending": "Confirm on the computer",
-  "browser.view_pending_hint": "The request shows up on the computer. If it is not answered within {left} it is cancelled.",
+  "browser.view_pending_hint":
+    "The request shows up on the computer. If it is not answered within {left} it is cancelled.",
   "browser.view_granted": "You are watching the agent's browser. The permission lasts {left} more.",
   "browser.view_frame_alt": "The agent's browser right now",
   "browser.view_no_browser": "The agent's browser is not open right now.",
-  "browser.view_only": "Watch only: you cannot touch anything from here. To sign in to a site or stop the agent use the computer.",
+  "browser.view_only":
+    "Watch only: you cannot touch anything from here. To sign in to a site or stop the agent use the computer.",
   "browser.view_unavailable": "The computer does not answer the request to watch.",
   "browser.view_request_failed": "I could not ask for permission: {error}",
   "browser.view_minutes": "{n} min",
   "browser.view_less_than_minute": "less than 1 min",
   "browser.ask_title": "A device wants to watch",
   "browser.ask_body": "“{device}” asks to see the agent's browser.",
-  "browser.ask_hint": "It will see images only, for 10 minutes, and cannot touch anything. The request expires in {left}.",
+  "browser.ask_hint":
+    "It will see images only, for 10 minutes, and cannot touch anything. The request expires in {left}.",
   "browser.ask_allow": "Allow for 10 minutes",
   "browser.ask_deny": "Not now",
   "browser.viewing_now": "Someone is watching your browser: {devices}",

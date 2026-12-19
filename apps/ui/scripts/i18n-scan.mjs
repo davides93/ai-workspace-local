@@ -14,9 +14,42 @@ import ts from "typescript";
 
 const ROOT = process.env.I18N_SCAN_ROOT ?? new URL("../src", import.meta.url).pathname;
 const TEXT_ATTRS = new Set([
-  "aria-label", "aria-description", "aria-placeholder", "placeholder", "title", "alt", "label", "description", "hint", "helper",
-  "empty", "emptyText", "tooltip", "caption", "heading", "subtitle", "eyebrow", "text", "message", "confirmLabel", "cancelLabel",
-  "submitLabel", "legend", "summary", "error", "note", "sub", "badge", "actionLabel", "okLabel", "addLabel", "saveLabel", "valuePlaceholder", "blocker", "subject", "noun",
+  "aria-label",
+  "aria-description",
+  "aria-placeholder",
+  "placeholder",
+  "title",
+  "alt",
+  "label",
+  "description",
+  "hint",
+  "helper",
+  "empty",
+  "emptyText",
+  "tooltip",
+  "caption",
+  "heading",
+  "subtitle",
+  "eyebrow",
+  "text",
+  "message",
+  "confirmLabel",
+  "cancelLabel",
+  "submitLabel",
+  "legend",
+  "summary",
+  "error",
+  "note",
+  "sub",
+  "badge",
+  "actionLabel",
+  "okLabel",
+  "addLabel",
+  "saveLabel",
+  "valuePlaceholder",
+  "blocker",
+  "subject",
+  "noun",
 ]);
 
 const letters = /\p{L}/u;
@@ -45,14 +78,25 @@ for (const file of files) {
     if (ts.isJsxText(node)) {
       const text = node.getText(sf);
       if (letters.test(text) && !/^[\s]*[{}]/.test(text)) add(node, text, "text");
-    } else if (ts.isJsxExpression(node) && node.expression && node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
+    } else if (
+      ts.isJsxExpression(node) &&
+      node.expression &&
+      node.parent &&
+      (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+    ) {
       const e = node.expression;
-      if ((ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) && letters.test(e.text)) add(node, e.text, "expr");
+      if ((ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) && letters.test(e.text))
+        add(node, e.text, "expr");
     } else if (ts.isJsxAttribute(node) && node.initializer) {
       const name = node.name.getText(sf);
-      const tag = node.parent?.parent?.tagName?.getText(sf) ?? "";
       const init = node.initializer;
-      const lit = ts.isStringLiteral(init) ? init : ts.isJsxExpression(init) && init.expression && (ts.isStringLiteral(init.expression) || ts.isNoSubstitutionTemplateLiteral(init.expression)) ? init.expression : null;
+      const lit = ts.isStringLiteral(init)
+        ? init
+        : ts.isJsxExpression(init) &&
+            init.expression &&
+            (ts.isStringLiteral(init.expression) || ts.isNoSubstitutionTemplateLiteral(init.expression))
+          ? init.expression
+          : null;
       if (lit && TEXT_ATTRS.has(name) && letters.test(lit.text)) add(node, `${name}="${lit.text}"`, "attr");
     }
     ts.forEachChild(node, visit);
@@ -71,7 +115,8 @@ const rows = [...byArea.entries()].sort((a, b) => b[1] - a[1]);
 if (process.argv.includes("--json")) {
   console.log(JSON.stringify({ total: hits.length, byArea: Object.fromEntries(rows) }, null, 2));
 } else {
-  if (process.argv.includes("--list")) for (const h of hits) console.log(`${h.file}:${h.line}  [${h.kind}] ${h.text.slice(0, 90)}`);
+  if (process.argv.includes("--list"))
+    for (const h of hits) console.log(`${h.file}:${h.line}  [${h.kind}] ${h.text.slice(0, 90)}`);
   console.log("\nJSX literals still outside the catalogs:");
   for (const [a, n] of rows) console.log(`  ${String(n).padStart(5)}  ${a}`);
   console.log(`  ${String(hits.length).padStart(5)}  TOTAL (${files.length} .tsx files scanned)`);

@@ -7,10 +7,18 @@ describe("Panel", () => {
     const { rerender } = render(<Panel title="Dettaglio">Contenuto</Panel>);
     expect(screen.getByRole("heading", { level: 2, name: "Dettaglio" })).toBeInTheDocument();
 
-    rerender(<Panel title="Dettaglio mobile" headingLevel={1}>Contenuto</Panel>);
+    rerender(
+      <Panel title="Dettaglio mobile" headingLevel={1}>
+        Contenuto
+      </Panel>,
+    );
     expect(screen.getByRole("heading", { level: 1, name: "Dettaglio mobile" })).toBeInTheDocument();
 
-    rerender(<Panel title="Sottopannello" headingLevel={3}>Contenuto</Panel>);
+    rerender(
+      <Panel title="Sottopannello" headingLevel={3}>
+        Contenuto
+      </Panel>,
+    );
     expect(screen.getByRole("heading", { level: 3, name: "Sottopannello" })).toBeInTheDocument();
   });
 
@@ -18,7 +26,11 @@ describe("Panel", () => {
     const { container } = render(
       <Panel
         headingLevel={1}
-        backAction={<a href="#/agents" className="md-back">Agenti</a>}
+        backAction={
+          <a href="#/agents" className="md-back">
+            Agenti
+          </a>
+        }
         title="Coder"
       >
         Corpo

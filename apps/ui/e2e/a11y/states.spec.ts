@@ -48,7 +48,9 @@ for (const size of SIZES) {
 
       test("simple chat: a failed session with its notes, and the lesson panel", async ({ page }, info) => {
         await openApp(page, "/chat/ses_bug", { theme });
-        await expect(page.getByRole("log", { name: "Conversazione" }).getByRole("button", { name: /^Chiedi all'assistente/ })).toBeVisible();
+        await expect(
+          page.getByRole("log", { name: "Conversazione" }).getByRole("button", { name: /^Chiedi all'assistente/ }),
+        ).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
         await page.getByRole("button", { name: /^Rivedi la lezione/ }).click();
@@ -95,7 +97,9 @@ for (const size of SIZES) {
         await page.getByRole("button", { name: "Invia" }).click();
         const banner = page.getByRole("button", { name: /1 conferma in attesa/ });
         await expect(banner).toBeVisible();
-        await expect(page.getByRole("log", { name: "Conversazione" }).getByRole("article", { name: "shell" })).toBeVisible();
+        await expect(
+          page.getByRole("log", { name: "Conversazione" }).getByRole("article", { name: "shell" }),
+        ).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await banner.click();
         await expect(page.getByRole("dialog", { name: "Conferme in attesa (1)" })).toBeVisible();
@@ -113,7 +117,9 @@ for (const size of SIZES) {
         await expectNoBlockingViolations(page, info);
       });
 
-      test("proposals: the background tasks in every state, the refusal, the dialog, no sideways scroll", async ({ page }, info) => {
+      test("proposals: the background tasks in every state, the refusal, the dialog, no sideways scroll", async ({
+        page,
+      }, info) => {
         await openApp(page, "/inbox", { theme, mode: "developer" });
         const tasks = page.getByRole("region", { name: "Lavori in background" });
         const run = tasks.getByRole("article", { name: "Archiviare le fatture di ottobre" });
@@ -138,7 +144,10 @@ for (const size of SIZES) {
         await expectNoPlaceholderLeaks(page);
         await expectNoHorizontalScroll(page, ".tk");
         // The engine's refusal to resume in quiet hours, and an instruction that is too long.
-        await tasks.getByRole("article", { name: "Confrontare le offerte dei fornitori" }).getByRole("button", { name: "Riprendi", exact: true }).click();
+        await tasks
+          .getByRole("article", { name: "Confrontare le offerte dei fornitori" })
+          .getByRole("button", { name: "Riprendi", exact: true })
+          .click();
         await expect(tasks.locator(".tk-refusal")).toBeVisible();
         await run.getByRole("textbox", { name: "Istruzione" }).fill("a".repeat(4001));
         await expect(run.getByRole("alert").filter({ hasText: "supera i 4000 caratteri" })).toBeVisible();
@@ -150,7 +159,9 @@ for (const size of SIZES) {
         await expectNoBlockingViolations(page, info);
       });
 
-      test("the workspace does not answer: the connection banner and the error state of the chat", async ({ page }, info) => {
+      test("the workspace does not answer: the connection banner and the error state of the chat", async ({
+        page,
+      }, info) => {
         await openApp(page, "/chat", { theme, scenario: "offline" });
         await expect(page.getByText("Connessione al workspace persa")).toBeVisible();
         await expect(page.getByRole("button", { name: "Riprova" }).first()).toBeVisible();
@@ -177,12 +188,23 @@ for (const size of SIZES) {
         await expect(search.getByText("contratto-affitto.txt").first()).toBeVisible();
         await expectNoBlockingViolations(page, info);
       });
-
     });
 
     test.describe(`${size.name} · ${theme} · English`, () => {
       test.use({ viewport: size.viewport, colorScheme: theme, locale: "en-US" });
-      for (const route of ["/", "/chat/ses_pdf", "/models", "/settings", "/documents", "/devices", "/inbox", "/teams/revisione", "/workflows/inbox-digest", "/agents/coder", "/runtimes"]) {
+      for (const route of [
+        "/",
+        "/chat/ses_pdf",
+        "/models",
+        "/settings",
+        "/documents",
+        "/devices",
+        "/inbox",
+        "/teams/revisione",
+        "/workflows/inbox-digest",
+        "/agents/coder",
+        "/runtimes",
+      ]) {
         test(route, async ({ page }, info) => {
           await openApp(page, route, { theme, mode: "developer" });
           await expect(page.locator("html")).toHaveAttribute("lang", "en");

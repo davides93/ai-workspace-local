@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { isNearBottom } from "../model/scroll";
 
 /**
@@ -10,7 +10,12 @@ import { isNearBottom } from "../model/scroll";
  * conversation looks like, `tailSignature`) changes while the reader is elsewhere. The height of the list also changes while
  * someone scrolls through a long conversation (rows far from the screen are laid out when they come near), and that is not news.
  */
-export function useStickToBottom(scrollRef: RefObject<HTMLElement | null>, contentRef: RefObject<HTMLElement | null>, resetKey: unknown, tail: string) {
+export function useStickToBottom(
+  scrollRef: RefObject<HTMLElement | null>,
+  contentRef: RefObject<HTMLElement | null>,
+  resetKey: unknown,
+  tail: string,
+) {
   const stick = useRef(true);
   const [unseen, setUnseen] = useState(false);
 

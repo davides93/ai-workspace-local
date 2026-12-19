@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../shared/api/http";
+import { type ConfigMode, configModeOf, routeGate, SIMPLE_HOME } from "./routeGate";
 import { legacyRedirect, resolveRoute } from "./router";
 import { ROUTES } from "./routes";
-import { ApiError } from "../shared/api/http";
-import { configModeOf, routeGate, SIMPLE_HOME, type ConfigMode } from "./routeGate";
 
 const gate = (hash: string, mode: "simple" | "developer", configMode: ConfigMode) =>
   routeGate({ routeId: resolveRoute(ROUTES, hash)?.route.id, mode, configMode });
@@ -25,7 +25,7 @@ describe("routeGate", () => {
     }
   });
 
-  it("sends the \"not found\" page to the chat too, but only once simple mode is confirmed", () => {
+  it('sends the "not found" page to the chat too, but only once simple mode is confirmed', () => {
     expect(gate("#/questa-pagina-non-esiste", "simple", "simple")).toBe("redirect");
     expect(gate("#/questa-pagina-non-esiste", "simple", undefined)).toBe("wait");
     expect(gate("#/questa-pagina-non-esiste", "developer", "developer")).toBe("show");
@@ -48,13 +48,22 @@ describe("routeGate", () => {
 
   it("opens all 19 routes in Developer mode, with the configuration confirming it", () => {
     expect(ROUTES).toHaveLength(19);
-    for (const r of ROUTES) expect(routeGate({ routeId: r.id, mode: "developer", configMode: "developer" }), r.id).toBe("show");
+    for (const r of ROUTES)
+      expect(routeGate({ routeId: r.id, mode: "developer", configMode: "developer" }), r.id).toBe("show");
   });
 
   it("applies to the old hashes after they are translated", () => {
     const cases: [string, string][] = [
-      ["#chat", "show"], ["#agents", "show"], ["#workflows", "redirect"], ["#runtimes", "redirect"], ["#models", "show"],
-      ["#devices", "redirect"], ["#tools", "redirect"], ["#activity", "redirect"], ["#preferences", "show"], ["#anything-else", "redirect"],
+      ["#chat", "show"],
+      ["#agents", "show"],
+      ["#workflows", "redirect"],
+      ["#runtimes", "redirect"],
+      ["#models", "show"],
+      ["#devices", "redirect"],
+      ["#tools", "redirect"],
+      ["#activity", "redirect"],
+      ["#preferences", "show"],
+      ["#anything-else", "redirect"],
     ];
     for (const [old, expected] of cases) {
       const target = legacyRedirect(old);
@@ -84,13 +93,19 @@ describe("configModeOf", () => {
   });
 
   it("is `unreadable` when the request failed for good or the answer has no valid `ui.mode`", () => {
-    expect(configModeOf({ fromConfig: undefined, status: "error", error: new TypeError("Failed to fetch") })).toBe("unreadable");
-    expect(configModeOf({ fromConfig: undefined, status: "error", error: new ApiError(500, "errore del server") })).toBe("unreadable");
+    expect(configModeOf({ fromConfig: undefined, status: "error", error: new TypeError("Failed to fetch") })).toBe(
+      "unreadable",
+    );
+    expect(
+      configModeOf({ fromConfig: undefined, status: "error", error: new ApiError(500, "errore del server") }),
+    ).toBe("unreadable");
     expect(configModeOf({ fromConfig: undefined, status: "success" })).toBe("unreadable");
   });
 
   it("does not take a 401 for an unreadable configuration: the pairing screen is up and the answer will come", () => {
-    expect(configModeOf({ fromConfig: undefined, status: "error", error: new ApiError(401, "non autorizzato") })).toBeUndefined();
+    expect(
+      configModeOf({ fromConfig: undefined, status: "error", error: new ApiError(401, "non autorizzato") }),
+    ).toBeUndefined();
   });
 });
 
@@ -122,7 +137,13 @@ describe("routeGate with a configuration that cannot be read", () => {
 
   it("redirects as usual once a later answer says `simple`, and keeps waiting while the pairing screen is up", () => {
     expect(gate("#/runtimes", "simple", configModeOf({ fromConfig: "simple", status: "success" }))).toBe("redirect");
-    expect(gate("#/runtimes", "simple", configModeOf({ fromConfig: undefined, status: "error", error: new ApiError(401, "x") }))).toBe("wait");
+    expect(
+      gate(
+        "#/runtimes",
+        "simple",
+        configModeOf({ fromConfig: undefined, status: "error", error: new ApiError(401, "x") }),
+      ),
+    ).toBe("wait");
     expect(gate("#/runtimes", "simple", configModeOf({ fromConfig: undefined, status: "pending" }))).toBe("wait");
   });
 });

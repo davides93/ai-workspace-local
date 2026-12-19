@@ -1,21 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "../../shared/api/context";
+import type { AgEvent, ApprovalRequest, AttachmentUpload, RunState, ThinkingMode } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
 import { rememberRun } from "../../shared/lib/runIndex";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AgEvent, ApprovalRequest, AttachmentUpload, RunState, ThinkingMode } from "../../shared/api/types";
 import { useRespondApproval } from "../approvals/api";
-import { actionText, type A2uiAction } from "./a2ui";
+import { type A2uiAction, actionText } from "./a2ui";
 import { useCancelRun, useStartRun } from "./api";
 import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
-import { HANDOFF, type ApprovalItem, type Item, type QuestionItem, type SecretItem } from "./model/items";
-import { localAttachments, toUploads, type PendingFile } from "./model/pending";
+import { type ApprovalItem, HANDOFF, type Item, type QuestionItem, type SecretItem } from "./model/items";
+import { localAttachments, type PendingFile, toUploads } from "./model/pending";
 import { parseImageEvent, reduce, settle } from "./model/reduce";
-
-import { t } from "../../shared/i18n";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
 
 /**
@@ -27,7 +26,16 @@ export type HistoryState = { status: "loading" | "ready" | "error"; error?: unkn
  * `onGone` runs when the backend answers 404 for the open session (it was deleted from another client):
  * loading its history, or sending to it. The view then leaves the conversation.
  */
-export function useConversation(sessionId: string | null, opts: { onGone?: (sessionId: string) => void; /** Reasoning for the next runs of this conversation (the "Ragionamento" selector). */ thinking?: ThinkingMode; /** Sees every event of the open conversation's runs (the Insegna page refreshes what it shows). */ onEvent?: (e: AgEvent) => void } = {}) {
+export function useConversation(
+  sessionId: string | null,
+  opts: {
+    onGone?: (
+      sessionId: string,
+    ) => void /** Reasoning for the next runs of this conversation (the "Ragionamento" selector). */;
+    thinking?: ThinkingMode /** Sees every event of the open conversation's runs (the Insegna page refreshes what it shows). */;
+    onEvent?: (e: AgEvent) => void;
+  } = {},
+) {
   const api = useApi();
   const qc = useQueryClient();
   const startRun = useStartRun();
@@ -126,11 +134,20 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
     let alive = true;
     (async () => {
       try {
-        const msgs = await qc.fetchQuery({ queryKey: qk.sessions.messages(sessionId), queryFn: () => api.messages(sessionId), staleTime: 0 });
+        const msgs = await qc.fetchQuery({
+          queryKey: qk.sessions.messages(sessionId),
+          queryFn: () => api.messages(sessionId),
+          staleTime: 0,
+        });
         // A run may still be going on (started elsewhere, or before switching session): re-attach.
         // The screenshots of earlier runs come from the stored run events. An old server, a 404 or a network
         // error only means the cards show no image: it must not stop the conversation from opening.
-        const [running, stored] = await Promise.all([api.activeRun(sessionId).catch(() => null), Promise.resolve().then(() => api.sessionImages(sessionId)).catch(() => [])]);
+        const [running, stored] = await Promise.all([
+          api.activeRun(sessionId).catch(() => null),
+          Promise.resolve()
+            .then(() => api.sessionImages(sessionId))
+            .catch(() => []),
+        ]);
         if (!alive) return;
         rememberSessionImages(sessionId, stored);
         // The history already holds the prompt of the running turn; the events rebuild the rest.
@@ -178,65 +195,98 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
    * `aiw.secret_request`), answers a free-text-capable question directly or supersedes the paused run
    * (declining the prompt first — never forwarding a secret through chat history).
    */
-  const send = useCallback(async (text: string, onRejected?: () => void, files: PendingFile[] = []) => {
-    const { sessionId: sid, runId: rid, startRun: start, attach: join, openQuestion: oq, openSecret: os } = latest.current;
-    if (!sid) return;
-    if (rid) {
-      if (!oq && !os) return;
-      // Free-text answer to an open choice question that accepts «Altro» (no attachments): resume the active run directly.
-      if (oq && !os && oq.q.kind === "choice" && oq.q.allow_other && files.length === 0 && text) {
-        try {
-          await api.answerQuestion(oq.q.id, { action: "answer", selected: null, other: text, confirmed: null, values: null });
-          void qc.invalidateQueries({ queryKey: qk.questions() });
-          return;
-        } catch (e) {
-          onRejected?.();
-          return void toast(t("ask.risposta_non_inviata", { error: errorMessage(e) }), "crit");
+  const send = useCallback(
+    async (text: string, onRejected?: () => void, files: PendingFile[] = []) => {
+      const {
+        sessionId: sid,
+        runId: rid,
+        startRun: start,
+        attach: join,
+        openQuestion: oq,
+        openSecret: os,
+      } = latest.current;
+      if (!sid) return;
+      if (rid) {
+        if (!oq && !os) return;
+        // Free-text answer to an open choice question that accepts «Altro» (no attachments): resume the active run directly.
+        if (oq && !os && oq.q.kind === "choice" && oq.q.allow_other && files.length === 0 && text) {
+          try {
+            await api.answerQuestion(oq.q.id, {
+              action: "answer",
+              selected: null,
+              other: text,
+              confirmed: null,
+              values: null,
+            });
+            void qc.invalidateQueries({ queryKey: qk.questions() });
+            return;
+          } catch (e) {
+            onRejected?.();
+            return void toast(t("ask.risposta_non_inviata", { error: errorMessage(e) }), "crit");
+          }
         }
       }
-    }
-    let uploads: AttachmentUpload[] = [];
-    if (files.length > 0) {
-      try {
-        uploads = await toUploads(files);
-      } catch (e) {
-        onRejected?.();
-        return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
-      }
-      // The conversation changed while the files were read.
-      if (current.current !== sid) return void onRejected?.();
-    }
-    const superseding = !!rid && (!!oq || !!os);
-    const tempId = `u-${Date.now()}`;
-    setItems((prev) => {
-      const base = superseding
-        ? settle(prev.map((it) => {
-            if (oq && it.kind === "question" && it.id === oq.id && it.outcome === undefined) return { ...it, outcome: "declined" as const, answer: null };
-            if (os && it.kind === "secret" && it.id === os.id && it.outcome === undefined) return { ...it, outcome: "declined" as const };
-            return it;
-          }))
-        : prev;
-      return [...base, { kind: "user", id: tempId, text, ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}) }];
-    });
-    start.mutate(
-      { sessionId: sid, input: text, thinking: thinking.current, ...(uploads.length > 0 ? { attachments: uploads } : {}) },
-      {
-        onSuccess: ({ run_id }) => {
-          if (superseding) {
-            void qc.invalidateQueries({ queryKey: qk.questions() });
-            void qc.invalidateQueries({ queryKey: qk.secretRequests() });
-          }
-          join(run_id, sid);
-        },
-        onError: (e) => {
-          setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+      let uploads: AttachmentUpload[] = [];
+      if (files.length > 0) {
+        try {
+          uploads = await toUploads(files);
+        } catch (e) {
           onRejected?.();
-          if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-          toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+          return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
+        }
+        // The conversation changed while the files were read.
+        if (current.current !== sid) return void onRejected?.();
+      }
+      const superseding = !!rid && (!!oq || !!os);
+      const tempId = `u-${Date.now()}`;
+      setItems((prev) => {
+        const base = superseding
+          ? settle(
+              prev.map((it) => {
+                if (oq && it.kind === "question" && it.id === oq.id && it.outcome === undefined)
+                  return { ...it, outcome: "declined" as const, answer: null };
+                if (os && it.kind === "secret" && it.id === os.id && it.outcome === undefined)
+                  return { ...it, outcome: "declined" as const };
+                return it;
+              }),
+            )
+          : prev;
+        return [
+          ...base,
+          {
+            kind: "user",
+            id: tempId,
+            text,
+            ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}),
+          },
+        ];
+      });
+      start.mutate(
+        {
+          sessionId: sid,
+          input: text,
+          thinking: thinking.current,
+          ...(uploads.length > 0 ? { attachments: uploads } : {}),
         },
-      },
-    );
-  }, [api, qc]);
+        {
+          onSuccess: ({ run_id }) => {
+            if (superseding) {
+              void qc.invalidateQueries({ queryKey: qk.questions() });
+              void qc.invalidateQueries({ queryKey: qk.secretRequests() });
+            }
+            join(run_id, sid);
+          },
+          onError: (e) => {
+            setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+            onRejected?.();
+            if (isNotFound(e) && onGone.current) return void onGone.current(sid);
+            toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+          },
+        },
+      );
+    },
+    [api, qc],
+  );
 
   const sendAction = useCallback((a: A2uiAction) => {
     const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
@@ -262,26 +312,62 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   const respond = useCallback((req: ApprovalRequest, decision: "allow" | "deny", remember = false) => {
     latest.current.respondApproval.mutate(
       { request: req, decision, remember },
-      { onSuccess: () => setItems((prev) => prev.map((i) => (i.kind === "approval" && i.req.id === req.id ? { ...i, resolved: decision === "allow" } : i))) },
+      {
+        onSuccess: () =>
+          setItems((prev) =>
+            prev.map((i) =>
+              i.kind === "approval" && i.req.id === req.id ? { ...i, resolved: decision === "allow" } : i,
+            ),
+          ),
+      },
     );
   }, []);
 
-  const pending = useMemo(() => items.filter((i): i is ApprovalItem => i.kind === "approval" && i.resolved === undefined), [items]);
-  const respondingId = respondApproval.isPending ? respondApproval.variables?.request.id ?? null : null;
+  const pending = useMemo(
+    () => items.filter((i): i is ApprovalItem => i.kind === "approval" && i.resolved === undefined),
+    [items],
+  );
+  const respondingId = respondApproval.isPending ? (respondApproval.variables?.request.id ?? null) : null;
 
   /** Attaches to a run already started by `/api/sessions/route` on the currently open session. */
-  const attachRouted = useCallback((rid: string, sid: string, text: string, files: PendingFile[] = [], uploads: AttachmentUpload[] = []) => {
-    const tempId = `u-${Date.now()}`;
-    setItems((prev) => [...prev, { kind: "user", id: tempId, text, ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}) }]);
-    latest.current.attach(rid, sid);
-  }, []);
+  const attachRouted = useCallback(
+    (rid: string, sid: string, text: string, files: PendingFile[] = [], uploads: AttachmentUpload[] = []) => {
+      const tempId = `u-${Date.now()}`;
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: "user",
+          id: tempId,
+          text,
+          ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}),
+        },
+      ]);
+      latest.current.attach(rid, sid);
+    },
+    [],
+  );
 
-  const effectiveHistory: HistoryState = sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
+  const effectiveHistory: HistoryState =
+    sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
 
   return {
-    items, runId, running: runId !== null, runState, history: effectiveHistory, readySessionId, pending, respondingId,
-    openQuestion, openSecret, openPrompt, hasOpenPrompt: openPrompt !== null,
+    items,
+    runId,
+    running: runId !== null,
+    runState,
+    history: effectiveHistory,
+    readySessionId,
+    pending,
+    respondingId,
+    openQuestion,
+    openSecret,
+    openPrompt,
+    hasOpenPrompt: openPrompt !== null,
     reload: () => setReloadTick((n) => n + 1),
-    send, attachRouted, sendAction, stop, respond,
+    send,
+    attachRouted,
+    sendAction,
+    stop,
+    respond,
   };
 }

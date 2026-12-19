@@ -68,7 +68,8 @@ export const shellIt = {
   "shell.demo_text": "dati di esempio; avvia {cmd} o apri l'app desktop per usare i tuoi runtime e modelli",
   "shell.connection_lost_text": "i dati mostrati potrebbero non essere aggiornati.",
   "shell.more": "Altro",
-  "shell.pair_help": "Sul dispositivo che esegue AI Workspace apri {devices} e inserisci qui il codice a 6 cifre. Il codice cambia ogni 10 minuti.",
+  "shell.pair_help":
+    "Sul dispositivo che esegue AI Workspace apri {devices} e inserisci qui il codice a 6 cifre. Il codice cambia ogni 10 minuti.",
   "shell.backend_unreachable_demo": "Backend non raggiungibile: modalità demo",
   "shell.menu": "Altro",
   "shell.aggiornamento_disponibile_titolo": "Aggiornamento disponibile",
@@ -83,10 +84,16 @@ export const shellIt = {
   "shell.routing_hybrid_auto": "Automatico",
   "shell.routing_hint_local_only": "Usa solo modelli sul dispositivo per le risposte.",
   "shell.routing_hint_hybrid_ask": "Prova prima in locale e chiede la tua conferma prima di inviare al cloud.",
-  "shell.routing_hint_hybrid_auto": "Prova prima in locale e scala automaticamente al cloud quando il locale non basta.",
-  "shell.routing_strict_offline_reason": "La modalità offline rigorosa è attiva. Disattivala qui sopra per consentire il routing cloud.",
-  "shell.routing_privacy_blocked_reason": "Le impostazioni globali di privacy bloccano i modelli cloud: l'escalation verso il cloud è disattivata.",
-  "shell.routing_workspace_restricted": "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
-  "shell.routing_privacy_locked": "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
-  "shell.routing_remote_unconfigured": "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
+  "shell.routing_hint_hybrid_auto":
+    "Prova prima in locale e scala automaticamente al cloud quando il locale non basta.",
+  "shell.routing_strict_offline_reason":
+    "La modalità offline rigorosa è attiva. Disattivala qui sopra per consentire il routing cloud.",
+  "shell.routing_privacy_blocked_reason":
+    "Le impostazioni globali di privacy bloccano i modelli cloud: l'escalation verso il cloud è disattivata.",
+  "shell.routing_workspace_restricted":
+    "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
+  "shell.routing_privacy_locked":
+    "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
+  "shell.routing_remote_unconfigured":
+    "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
 } as const;

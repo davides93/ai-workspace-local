@@ -58,7 +58,10 @@ describe("createTransport", () => {
   it("ignores ?demo=1 in production and uses HttpTransport", async () => {
     import.meta.env.DEV = false;
     stubBrowser("?demo=1");
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ mode: "local" }), { status: 200 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ mode: "local" }), { status: 200 })),
+    );
 
     const transport = await createTransport();
 
@@ -69,7 +72,10 @@ describe("createTransport", () => {
   it("returns HttpTransport on 401 so LAN pairing can proceed in both dev and production", async () => {
     for (const dev of [true, false]) {
       import.meta.env.DEV = dev;
-      vi.stubGlobal("fetch", vi.fn(async () => new Response("Unauthorized", { status: 401 })));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("Unauthorized", { status: 401 })),
+      );
 
       const transport = await createTransport();
 
@@ -80,9 +86,12 @@ describe("createTransport", () => {
 
   it("falls back to MockTransport with notice when backend is unreachable in development", async () => {
     import.meta.env.DEV = true;
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw new TypeError("Failed to fetch");
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
 
     const transport = await createTransport();
 
@@ -94,9 +103,12 @@ describe("createTransport", () => {
   it("rethrows unreachable-backend errors in production so BootError can render", async () => {
     import.meta.env.DEV = false;
     const networkError = new TypeError("Failed to fetch");
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw networkError;
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw networkError;
+      }),
+    );
 
     await expect(createTransport()).rejects.toThrow(networkError);
   });

@@ -6,7 +6,8 @@ export function linkableSenders(c: Pick<ChannelInfo, "kind" | "allowed">): strin
 }
 
 /** Channels that have someone to link. */
-export const linkableChannels = (channels: ChannelInfo[]): ChannelInfo[] => channels.filter((c) => linkableSenders(c).length > 0);
+export const linkableChannels = (channels: ChannelInfo[]): ChannelInfo[] =>
+  channels.filter((c) => linkableSenders(c).length > 0);
 
 /** The members the form picked (`""` means «do not link»), in the order of the channels. */
 export function pickedMembers(channels: ChannelInfo[], picks: Record<string, string>): ContextMember[] {

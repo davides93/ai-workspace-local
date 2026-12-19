@@ -25,8 +25,12 @@ describe("chat, simple interface", () => {
     expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();
     expect(screen.queryByRole("button", { name: "Prompt MCP" })).toBeNull();
     // Every link of the page stays within the 5 allowed simple sections.
-    const hrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("#/"));
-    expect(hrefs.filter((h) => !/^#\/($|chat(\/|\?|$)|agents(\/|\?|$)|models(\/|\?|$)|settings(\/|\?|$))/.test(h))).toEqual([]);
+    const hrefs = [...document.querySelectorAll("a[href]")]
+      .map((a) => a.getAttribute("href") ?? "")
+      .filter((h) => h.startsWith("#/"));
+    expect(
+      hrefs.filter((h) => !/^#\/($|chat(\/|\?|$)|agents(\/|\?|$)|models(\/|\?|$)|settings(\/|\?|$))/.test(h)),
+    ).toEqual([]);
   });
 
   it("redirects a Developer-only section to Home while keeping Settings accessible in simple mode", async () => {
@@ -43,7 +47,11 @@ describe("chat, simple interface", () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
     await user.click(screen.getByRole("button", { name: "Nuova" }));
     await screen.findByRole("heading", { name: "Cosa vuoi fare?" });
-    expect(within(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).getByRole("button", { name: /^Nuova sessione.*Assistente/ })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).getByRole("button", {
+        name: /^Nuova sessione.*Assistente/,
+      }),
+    ).toBeInTheDocument();
     const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
     // The header carries one control, the model; the approval mode is in its options.
     expect(within(meta).queryByText("Sandbox")).toBeNull();
@@ -59,9 +67,17 @@ describe("chat, simple interface", () => {
     const again = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
     const picker = within(again).getByRole("combobox", { name: "Cambia modello" });
     expect(picker).toHaveValue("");
-    const other = within(picker).getAllByRole("option").find((o) => (o as HTMLOptionElement).value !== "") as HTMLOptionElement;
+    const other = within(picker)
+      .getAllByRole("option")
+      .find((o) => (o as HTMLOptionElement).value !== "") as HTMLOptionElement;
     await user.selectOptions(picker, other.value);
-    await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Opzioni della conversazione" })).getByRole("combobox", { name: "Cambia modello" })).toHaveValue(other.value));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("dialog", { name: "Opzioni della conversazione" })).getByRole("combobox", {
+          name: "Cambia modello",
+        }),
+      ).toHaveValue(other.value),
+    );
     await user.keyboard("{Escape}");
     // It starts from tasks of everyday life: a card puts its sentence in the message box without sending it.
     const ideas = screen.getByRole("list", { name: "Idee per iniziare" });
@@ -80,7 +96,9 @@ describe("chat, simple interface", () => {
   it("a message starts a run: the reply streams in, a confirmation asks, and allowing lets the run finish", async () => {
     const { user } = await renderApp({ route: "/chat/ses_ui", mode: "simple" });
     await user.type(box(), "Ordina i PDF in Downloads{Enter}");
-    expect(await within(log()).findByText("Inizio guardando cosa c'è nella cartella Downloads.", {}, { timeout: SLOW })).toBeInTheDocument();
+    expect(
+      await within(log()).findByText("Inizio guardando cosa c'è nella cartella Downloads.", {}, { timeout: SLOW }),
+    ).toBeInTheDocument();
     // While it works the message box says so and offers to stop.
     expect(screen.getByRole("button", { name: "Ferma" })).toBeInTheDocument();
     const card = await screen.findByRole("article", { name: "shell" }, { timeout: SLOW });
@@ -148,7 +166,9 @@ describe("chat, simple interface", () => {
 
     // Turn proactive off, then open a new empty chat to see the dismissible opt-in card.
     await user.click(within(proactiveGroup).getByRole("button", { name: "Spento" }));
-    await waitFor(() => expect(within(proactiveGroup).getByRole("button", { name: "Spento" })).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() =>
+      expect(within(proactiveGroup).getByRole("button", { name: "Spento" })).toHaveAttribute("aria-pressed", "true"),
+    );
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "Nuova" }));
@@ -163,7 +183,8 @@ describe("chat, Developer interface", () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
     // Control is expanded by default; expanding Inference reveals Models and Runtimes.
-    for (const name of ["Sicurezza", "Attività", "Impostazioni"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
+    for (const name of ["Sicurezza", "Attività", "Impostazioni"])
+      expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
     const infBtn = within(nav).getByRole("button", { name: /^Inferenza/ });
     if (infBtn.getAttribute("aria-expanded") === "false") await user.click(infBtn);
     for (const name of ["Runtime", "Modelli"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
@@ -191,7 +212,9 @@ describe("chat, Developer interface", () => {
   it("allows typing and sending immediately when zero sessions exist", async () => {
     class EmptySessionsMock extends MockTransport {
       private created: Session[] = [];
-      override async sessions() { return structuredClone(this.created); }
+      override async sessions() {
+        return structuredClone(this.created);
+      }
       override async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
         const s = await super.createSession(input);
         this.created.unshift(s);
@@ -209,12 +232,16 @@ describe("chat, Developer interface", () => {
   it("pins a chat into the top Pinned group and hides archived chats behind the Archived toggle", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
     const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
-    const pdfRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
+    const pdfRow = within(nav)
+      .getByRole("button", { name: /^Riordino PDF in Downloads/ })
+      .closest("li")!;
     await user.click(within(pdfRow).getByRole("button", { name: "Fissa in alto" }));
     const pinnedHeading = await within(nav).findByRole("heading", { name: "Fissate" });
     expect(pinnedHeading).toBeInTheDocument();
 
-    const pinnedRow = within(nav).getByRole("button", { name: /^Riordino PDF in Downloads/ }).closest("li")!;
+    const pinnedRow = within(nav)
+      .getByRole("button", { name: /^Riordino PDF in Downloads/ })
+      .closest("li")!;
     await user.click(within(pinnedRow).getByRole("button", { name: "Archivia la chat" }));
     await waitFor(() => expect(within(nav).queryByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeNull());
 
@@ -233,6 +260,8 @@ describe("chat, Developer interface", () => {
     const prevHash = location.hash;
     await user.click(sendNew);
     await waitFor(() => expect(location.hash).not.toBe(prevHash));
-    expect(await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW })).toBeInTheDocument();
+    expect(
+      await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW }),
+    ).toBeInTheDocument();
   }, 60_000);
 });

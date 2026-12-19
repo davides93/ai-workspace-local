@@ -20,7 +20,11 @@ export function filterCommands(commands: Command[], query: string): Command[] {
     const label = normalizeText(c.label);
     const hay = `${label} ${normalizeText(c.keywords.join(" "))} ${normalizeText(c.hint ?? "")}`;
     if (!words.every((w) => hay.includes(w))) continue;
-    const score = words.every((w) => label.startsWith(w) || label.includes(` ${w}`)) ? 0 : words.every((w) => label.includes(w)) ? 1 : 2;
+    const score = words.every((w) => label.startsWith(w) || label.includes(` ${w}`))
+      ? 0
+      : words.every((w) => label.includes(w))
+        ? 1
+        : 2;
     scored.push({ c, score });
   }
   // Stable sort: equal scores keep the original order (routes first, then actions).
@@ -28,4 +32,8 @@ export function filterCommands(commands: Command[], query: string): Command[] {
 }
 
 /** Keywords of a command as written in a message: comma separated words or phrases. */
-export const splitKeywords = (list: string): string[] => list.split(",").map((w) => w.trim()).filter(Boolean);
+export const splitKeywords = (list: string): string[] =>
+  list
+    .split(",")
+    .map((w) => w.trim())
+    .filter(Boolean);

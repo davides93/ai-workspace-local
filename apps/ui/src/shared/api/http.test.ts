@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgEvent } from "./types";
 import { ApiError, HttpTransport, pullBody, queryString } from "./http";
+import type { AgEvent } from "./types";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -21,7 +21,9 @@ class FakeEventSource {
 
 describe("queryString / pullBody", () => {
   it("skips empty values and encodes the rest", () => {
-    expect(queryString({ provider: "hf", q: "a b", format: undefined, limit: 20, cursor: "" })).toBe("?provider=hf&q=a+b&limit=20");
+    expect(queryString({ provider: "hf", q: "a b", format: undefined, limit: 20, cursor: "" })).toBe(
+      "?provider=hf&q=a+b&limit=20",
+    );
     expect(queryString({})).toBe("");
   });
   it("sends a string as the catalog id", () => {
@@ -51,8 +53,13 @@ describe("HttpTransport", () => {
     await t.mcpElicitations();
     await t.respondMcpElicitation("e1", { action: "accept", content: { n: 1 } });
     expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
-      "POST /mcp/servers/m%201/reconnect", "POST /mcp/servers/m%201/oauth/start", "DELETE /mcp/servers/m%201/oauth",
-      "GET /mcp/prompts", "POST /mcp/prompts/get", "GET /mcp/elicitations", "POST /mcp/elicitations/e1",
+      "POST /mcp/servers/m%201/reconnect",
+      "POST /mcp/servers/m%201/oauth/start",
+      "DELETE /mcp/servers/m%201/oauth",
+      "GET /mcp/prompts",
+      "POST /mcp/prompts/get",
+      "GET /mcp/elicitations",
+      "POST /mcp/elicitations/e1",
     ]);
     expect(JSON.parse(calls[4].body!)).toEqual({ server_id: "m1", name: "p", arguments: { a: "b" } });
     expect(JSON.parse(calls[6].body!)).toEqual({ action: "accept", content: { n: 1 } });
@@ -89,10 +96,20 @@ describe("HttpTransport", () => {
     await t.answerSecretRequest("sec 1", { action: "provide", value: "hf_TEST_ONLY_not_a_real_token" });
     await t.answerSecretRequest("sec 1", { action: "decline" });
     expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
-      "GET /questions", "POST /questions/ask%201", "POST /questions/ask%201",
-      "GET /secret-requests", "POST /secret-requests/sec%201", "POST /secret-requests/sec%201",
+      "GET /questions",
+      "POST /questions/ask%201",
+      "POST /questions/ask%201",
+      "GET /secret-requests",
+      "POST /secret-requests/sec%201",
+      "POST /secret-requests/sec%201",
     ]);
-    expect(JSON.parse(calls[1].body!)).toEqual({ action: "answer", selected: ["q4"], other: null, confirmed: null, values: null });
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      action: "answer",
+      selected: ["q4"],
+      other: null,
+      confirmed: null,
+      values: null,
+    });
     expect(JSON.parse(calls[2].body!)).toEqual({ action: "decline" });
     expect(JSON.parse(calls[4].body!)).toEqual({ action: "provide", value: "hf_TEST_ONLY_not_a_real_token" });
     expect(JSON.parse(calls[5].body!)).toEqual({ action: "decline" });
@@ -112,7 +129,12 @@ describe("HttpTransport", () => {
     await t.browserInput({ type: "text", text: "123456" });
     await t.browserDialog({ action: "accept", text: "ok" });
     expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
-      "GET /browser", "GET /browser/frame", "POST /browser/control", "POST /browser/input", "POST /browser/input", "POST /browser/dialog",
+      "GET /browser",
+      "GET /browser/frame",
+      "POST /browser/control",
+      "POST /browser/input",
+      "POST /browser/input",
+      "POST /browser/dialog",
     ]);
     expect(JSON.parse(calls[2].body!)).toEqual({ action: "take" });
     expect(JSON.parse(calls[3].body!)).toEqual({ type: "click", x: 0.25, y: 0.5, button: "left", count: 1 });
@@ -140,7 +162,13 @@ describe("HttpTransport", () => {
     await t.resetAgentRouting("a/1");
     await t.deleteProfile("p");
     await t.teams();
-    await t.saveTeam({ id: "t 1", name: "T", description: "", strategy: "pipeline", members: [{ agent: "a", role: "" }] });
+    await t.saveTeam({
+      id: "t 1",
+      name: "T",
+      description: "",
+      strategy: "pipeline",
+      members: [{ agent: "a", role: "" }],
+    });
     await t.deleteTeam("t 1");
     await t.renameSession("s", "Titolo");
     await t.getSession("s");
@@ -199,7 +227,8 @@ describe("HttpTransport", () => {
       "DELETE /teams/t%201",
       "PATCH /sessions/s",
       "GET /sessions/s",
-      "PATCH /sessions/s", "PATCH /sessions/s",
+      "PATCH /sessions/s",
+      "PATCH /sessions/s",
       "DELETE /workflows/w",
       "GET /policy",
       "PUT /policy",
@@ -254,17 +283,32 @@ describe("HttpTransport attachments", () => {
   it("sends the files with the run and reads one back", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
-      return new Response(JSON.stringify({ run_id: "r", name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }), { status: 200 });
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
+      return new Response(JSON.stringify({ run_id: "r", name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }), {
+        status: 200,
+      });
     });
     const t = new HttpTransport("http://h", "tok");
     await t.startRun("s 1", "ciao");
     await t.startRun("s 1", "", undefined, "deep", [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }]);
     await t.startRun("s 1", "x", undefined, undefined, []);
     expect(await t.getAttachment("s 1", "att/1")).toMatchObject({ name: "a.txt", data: "Y2lhbw==" });
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "GET /sessions/s%201/attachments/att%2F1"]);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "GET /sessions/s%201/attachments/att%2F1",
+    ]);
     expect(JSON.parse(calls[0].body!)).toEqual({ input: "ciao" });
-    expect(JSON.parse(calls[1].body!)).toEqual({ input: "", thinking: "deep", attachments: [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }] });
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      input: "",
+      thinking: "deep",
+      attachments: [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }],
+    });
     expect(JSON.parse(calls[2].body!)).toEqual({ input: "x" });
   });
 });
@@ -275,7 +319,11 @@ describe("HttpTransport memories", () => {
   it("calls the memory paths of the contract", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
       return new Response("{}", { status: 200 });
     });
     const t = new HttpTransport("http://h", "tok");
@@ -314,7 +362,11 @@ describe("HttpTransport knowledge base", () => {
   it("calls the paths of the contract", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
       return new Response("{}", { status: 200 });
     });
     const t = new HttpTransport("http://h", "tok");
@@ -421,7 +473,11 @@ describe("HttpTransport channels and mail accounts", () => {
   it("calls the paths of the contract", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
       return new Response("{}", { status: 200 });
     });
     const t = new HttpTransport("http://h", "tok");
@@ -433,12 +489,27 @@ describe("HttpTransport channels and mail accounts", () => {
     await t.channelStatus("c/1");
     await t.deleteChannel("c/1");
     await t.mailAccounts();
-    const account = { id: "casa", host: "imap.example.com", port: 993, username: "mario", password: "pw", folders: ["INBOX"] };
+    const account = {
+      id: "casa",
+      host: "imap.example.com",
+      port: 993,
+      username: "mario",
+      password: "pw",
+      folders: ["INBOX"],
+    };
     await t.setMailAccounts([account]);
     await t.testMailAccount(account);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
-      "GET /channels", "POST /channels", "PATCH /channels/c%2F1", "POST /channels/c%2F1/test", "POST /channels/c%2F1/pair",
-      "GET /channels/c%2F1/status", "DELETE /channels/c%2F1", "GET /connectors/mail/accounts", "PUT /connectors/mail/accounts", "POST /connectors/mail/test",
+      "GET /channels",
+      "POST /channels",
+      "PATCH /channels/c%2F1",
+      "POST /channels/c%2F1/test",
+      "POST /channels/c%2F1/pair",
+      "GET /channels/c%2F1/status",
+      "DELETE /channels/c%2F1",
+      "GET /connectors/mail/accounts",
+      "PUT /connectors/mail/accounts",
+      "POST /connectors/mail/test",
     ]);
     expect(JSON.parse(calls[1].body!)).toEqual({ kind: "telegram", name: "Casa", secrets: { bot_token: "1:x" } });
     expect(JSON.parse(calls[8].body!)).toEqual([account]);
@@ -447,7 +518,11 @@ describe("HttpTransport channels and mail accounts", () => {
   it("calls the background task paths with the bodies of the contract", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
       return new Response("[]", { status: 200 });
     });
     const t = new HttpTransport("http://h", "tok");
@@ -463,9 +538,17 @@ describe("HttpTransport channels and mail accounts", () => {
     await t.sendTaskInstruction("tsk/1", "Detto a voce", "voice");
     await t.cancelTask("tsk/1");
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
-      "GET /tasks", "GET /tasks?status=paused", "POST /tasks", "GET /tasks/tsk%2F1", "POST /tasks/tsk%2F1/pause",
-      "POST /tasks/tsk%2F1/resume", "POST /tasks/tsk%2F1/resume", "POST /tasks/tsk%2F1/resume", "POST /tasks/tsk%2F1/instructions",
-      "POST /tasks/tsk%2F1/instructions", "POST /tasks/tsk%2F1/cancel",
+      "GET /tasks",
+      "GET /tasks?status=paused",
+      "POST /tasks",
+      "GET /tasks/tsk%2F1",
+      "POST /tasks/tsk%2F1/pause",
+      "POST /tasks/tsk%2F1/resume",
+      "POST /tasks/tsk%2F1/resume",
+      "POST /tasks/tsk%2F1/resume",
+      "POST /tasks/tsk%2F1/instructions",
+      "POST /tasks/tsk%2F1/instructions",
+      "POST /tasks/tsk%2F1/cancel",
     ]);
     expect(JSON.parse(calls[2].body!)).toEqual({ instruction: "Riordina", limits: { max_seconds: 600 } });
     expect(JSON.parse(calls[5].body!)).toEqual({});
@@ -478,8 +561,14 @@ describe("HttpTransport channels and mail accounts", () => {
   it("speaks through POST /voice/speak with a JSON body", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
-      return new Response(JSON.stringify({ mime: "audio/wav", audio: "AAAA", backend: "Piper", elapsed_ms: 5 }), { status: 200 });
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
+      return new Response(JSON.stringify({ mime: "audio/wav", audio: "AAAA", backend: "Piper", elapsed_ms: 5 }), {
+        status: 200,
+      });
     });
     const out = await new HttpTransport("http://h", "tok").speak({ text: "Ciao.", language: "it" });
     expect(out.mime).toBe("audio/wav");
@@ -490,7 +579,11 @@ describe("HttpTransport channels and mail accounts", () => {
   it("patches pinned and archived flags via PATCH /sessions/{id}", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
       return new Response(JSON.stringify({ id: "s/1", pinned_at: "2026-12-14T10:00:00Z" }), { status: 200 });
     });
     const out = await new HttpTransport("http://h", "tok").patchSession("s/1", { pinned: true, archived: false });

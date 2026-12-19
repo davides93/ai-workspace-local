@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { MODE_INFO, modeInfo, sandboxInfo } from "./labels";
 import { cachedImageChars, forgetSessionImages, imagesFor, rememberImage, rememberSessionImages } from "./imageCache";
 import type { Item } from "./items";
-import { attachmentsNotice, describeRunError, errorDetail, isStandardErrorMessage, lastRunNotice, runErrorCode, type RunNoticeInfo } from "./runNotice";
+import { MODE_INFO, modeInfo, sandboxInfo } from "./labels";
+import {
+  attachmentsNotice,
+  describeRunError,
+  errorDetail,
+  isStandardErrorMessage,
+  lastRunNotice,
+  type RunNoticeInfo,
+  runErrorCode,
+} from "./runNotice";
 import { distanceFromBottom, isNearBottom } from "./scroll";
 
 describe("run errors", () => {
@@ -39,7 +47,9 @@ describe("stored run errors", () => {
   });
   it("drops the words that only repeat the title, keeps the reason as a sentence", () => {
     expect(errorDetail("runtime", "Errore del runtime: il runtime si è chiuso")).toBe("Il runtime si è chiuso");
-    expect(errorDetail("runtime", "Runtime non disponibile: connessione rifiutata")).toBe("Runtime non disponibile: connessione rifiutata");
+    expect(errorDetail("runtime", "Runtime non disponibile: connessione rifiutata")).toBe(
+      "Runtime non disponibile: connessione rifiutata",
+    );
     expect(errorDetail("hook_blocked", "Prompt bloccato da un hook: parola vietata")).toBe("Parola vietata");
     expect(errorDetail("cancelled", "Run annullato")).toBeUndefined();
     expect(errorDetail("runtime", "Errore del runtime: ")).toBeUndefined();
@@ -58,7 +68,9 @@ describe("lastRunNotice", () => {
     expect(lastRunNotice(undefined, items, false)).toBeNull();
     expect(lastRunNotice("cancelled", items, true)).toBeNull();
     expect(lastRunNotice("cancelled", [], false)).toBeNull();
-    expect(lastRunNotice("cancelled", [...items, { kind: "error", id: "e", message: "x", code: "cancelled" }], false)).toBeNull();
+    expect(
+      lastRunNotice("cancelled", [...items, { kind: "error", id: "e", message: "x", code: "cancelled" }], false),
+    ).toBeNull();
   });
 });
 
@@ -118,7 +130,13 @@ describe("images replayed by the backend", () => {
   beforeEach(() => {
     for (const s of ["a", "b"]) forgetSessionImages(s);
   });
-  const entry = (toolCallId: string, data: string, extra: Record<string, unknown> = {}) => ({ run_id: "run1", toolCallId, mime: "image/png", data, ...extra });
+  const entry = (toolCallId: string, data: string, extra: Record<string, unknown> = {}) => ({
+    run_id: "run1",
+    toolCallId,
+    mime: "image/png",
+    data,
+    ...extra,
+  });
   it("remembers the well-formed entries by tool call, in order", () => {
     rememberSessionImages("a", [entry("c1", "AAAA"), entry("c1", "BBBB"), entry("c2", "CCCC")]);
     expect(imagesFor("a")("c1")).toEqual([
@@ -173,14 +191,21 @@ describe("model roles in the conversation", () => {
       ev("aiw.model", { role: "plan", model: "grande" }),
       ev("aiw.model", { role: "act", model: "veloce" }),
       ev("aiw.model", { role: "act", model: "veloce" }),
-    ]) items = reduceEvent(items, e);
-    expect(items.filter((i) => i.kind === "model").map((i) => (i.kind === "model" ? i.label : ""))).toEqual(["Pianifica · grande", "Esegue · veloce"]);
+    ])
+      items = reduceEvent(items, e);
+    expect(items.filter((i) => i.kind === "model").map((i) => (i.kind === "model" ? i.label : ""))).toEqual([
+      "Pianifica · grande",
+      "Esegue · veloce",
+    ]);
     expect(modelLabel(null, "m")).toBe("m");
     items = reduceEvent(items, ev("aiw.check", { passed: false, note: "manca il file" }));
     items = reduceEvent(items, ev("aiw.roles", { notes: ["Un solo modello."] }));
     items = reduceEvent(items, ev("aiw.roles", { notes: [] }));
     const notes = items.filter((i) => i.kind === "note").map((i) => (i.kind === "note" ? i.text : ""));
-    expect(notes).toEqual(["Verifica finale: manca il file. L'agente corregge prima di concludere.", "Un solo modello."]);
+    expect(notes).toEqual([
+      "Verifica finale: manca il file. L'agente corregge prima di concludere.",
+      "Un solo modello.",
+    ]);
   });
 });
 
@@ -188,8 +213,13 @@ describe("notes in the simple interface: nothing leads to a hidden section", () 
   const failed: Item[] = [{ kind: "user", id: "u", text: "ciao" }];
   /** Every note the chat can show, in the mode asked for. */
   const notes = (simple: boolean): RunNoticeInfo[] => [
-    describeRunError("cancelled", simple), describeRunError("runtime", simple), describeRunError("hook_blocked", simple), describeRunError(undefined, simple),
-    attachmentsNotice(simple), lastRunNotice("cancelled", failed, false, simple)!, lastRunNotice("failed", failed, false, simple)!,
+    describeRunError("cancelled", simple),
+    describeRunError("runtime", simple),
+    describeRunError("hook_blocked", simple),
+    describeRunError(undefined, simple),
+    attachmentsNotice(simple),
+    lastRunNotice("cancelled", failed, false, simple)!,
+    lastRunNotice("failed", failed, false, simple)!,
   ];
 
   it("has no link at all in simple mode, only actions", () => {
@@ -197,11 +227,17 @@ describe("notes in the simple interface: nothing leads to a hidden section", () 
   });
   it("offers an ask-the-assistant action in simple mode without any developer escape hatch", () => {
     expect(describeRunError("runtime", true).actions).toEqual([
-      { kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("controlla perché il motore non funziona") },
+      {
+        kind: "ask",
+        label: "Chiedi all'assistente",
+        text: expect.stringContaining("controlla perché il motore non funziona"),
+      },
     ]);
     // A hook block cannot be resolved by the assistant; simple mode does not offer a developer-mode jump.
     expect(describeRunError("hook_blocked", true).actions).toBeUndefined();
-    expect(attachmentsNotice(true).actions).toEqual([{ kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("immagini") }]);
+    expect(attachmentsNotice(true).actions).toEqual([
+      { kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("immagini") },
+    ]);
     expect(lastRunNotice("failed", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["ask"]);
   });
   it("keeps the links of developer mode exactly as they were, and no actions", () => {

@@ -3,10 +3,18 @@
 import type { TtsStatus, TtsVoice } from "../../../shared/api/types";
 
 import { t } from "../../../shared/i18n";
+
 /** Languages the picker always offers, besides what the engine reports. */
 const BASE_LANGUAGES = ["it", "en"];
 
-export const LANGUAGE_NAME: Record<string, string> = { get it() { return t("settings.italiano"); }, get en() { return t("settings.inglese"); } };
+export const LANGUAGE_NAME: Record<string, string> = {
+  get it() {
+    return t("settings.italiano");
+  },
+  get en() {
+    return t("settings.inglese");
+  },
+};
 export const languageName = (code: string) => LANGUAGE_NAME[code] ?? code.toUpperCase();
 
 /** What «Prova» reads for a language. */
@@ -22,7 +30,8 @@ export function pickerLanguages(tts: TtsStatus): string[] {
 }
 
 /** Voices of one language, in the order the engine lists them. */
-export const voicesFor = (tts: TtsStatus, language: string): TtsVoice[] => tts.voices.filter((v) => v.language === language);
+export const voicesFor = (tts: TtsStatus, language: string): TtsVoice[] =>
+  tts.voices.filter((v) => v.language === language);
 
 /** The saved choice for a language (undefined = automatic), read from the `voice.tts.voice` setting. */
 export function savedPick(value: unknown, language: string): string | undefined {

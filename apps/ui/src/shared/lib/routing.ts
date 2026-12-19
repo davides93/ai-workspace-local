@@ -70,24 +70,33 @@ export function isRemoteOpenAiConfigured(runtimes: readonly Pick<RuntimeInfo, "i
 
 export function routingModeLabel(mode: RoutingMode): string {
   switch (mode) {
-    case "local_only": return t("shell.routing_local_only");
-    case "hybrid_ask": return t("shell.routing_hybrid_ask");
-    case "hybrid_auto": return t("shell.routing_hybrid_auto");
+    case "local_only":
+      return t("shell.routing_local_only");
+    case "hybrid_ask":
+      return t("shell.routing_hybrid_ask");
+    case "hybrid_auto":
+      return t("shell.routing_hybrid_auto");
   }
 }
 
 export function routingModeHint(mode: RoutingMode): string {
   switch (mode) {
-    case "local_only": return t("shell.routing_hint_local_only");
-    case "hybrid_ask": return t("shell.routing_hint_hybrid_ask");
-    case "hybrid_auto": return t("shell.routing_hint_hybrid_auto");
+    case "local_only":
+      return t("shell.routing_hint_local_only");
+    case "hybrid_ask":
+      return t("shell.routing_hint_hybrid_ask");
+    case "hybrid_auto":
+      return t("shell.routing_hint_hybrid_auto");
   }
 }
 
 export function routingPillLabel(mode: RoutingMode): string {
   switch (mode) {
-    case "local_only": return t("chat.routing_pill_local");
-    case "hybrid_ask": return t("chat.routing_pill_ask");
-    case "hybrid_auto": return t("chat.routing_pill_auto");
+    case "local_only":
+      return t("chat.routing_pill_local");
+    case "hybrid_ask":
+      return t("chat.routing_pill_ask");
+    case "hybrid_auto":
+      return t("chat.routing_pill_auto");
   }
 }

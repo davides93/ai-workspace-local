@@ -27,7 +27,10 @@ export function filterInstalled(models: LocalModel[], f: InstalledFilter): Local
   return models.filter((m) => {
     if (f.origin && (m.origin || "manual") !== f.origin) return false;
     if (f.format && m.format !== f.format) return false;
-    return matchesQuery(`${m.name} ${m.id} ${m.format} ${m.quant ?? ""} ${m.arch ?? ""} ${m.capabilities.join(" ")} ${m.source ?? ""}`, f.q);
+    return matchesQuery(
+      `${m.name} ${m.id} ${m.format} ${m.quant ?? ""} ${m.arch ?? ""} ${m.capabilities.join(" ")} ${m.source ?? ""}`,
+      f.q,
+    );
   });
 }
 
@@ -78,7 +81,10 @@ export interface CatalogFilter {
 export function filterCatalog(list: CatalogModel[], f: CatalogFilter): CatalogModel[] {
   const kept = list.filter((c) => {
     if (f.fitOnly && c.fit === "no") return false;
-    return matchesQuery(`${c.name} ${c.family} ${c.publisher} ${c.format} ${c.quant} ${c.tags.join(" ")} ${c.capabilities.join(" ")}`, f.q);
+    return matchesQuery(
+      `${c.name} ${c.family} ${c.publisher} ${c.format} ${c.quant} ${c.tags.join(" ")} ${c.capabilities.join(" ")}`,
+      f.q,
+    );
   });
   return kept
     .map((c, i) => ({ c, i }))

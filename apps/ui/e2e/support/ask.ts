@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { openApp, type OpenOptions } from "./app";
+import { type OpenOptions, openApp } from "./app";
 
 /** An obviously fake Hugging Face token (the demo accepts anything that starts with `hf_`): any trace of it anywhere is a leak. */
 export const FAKE_TOKEN = "hf_TEST_ONLY_not_a_real_token_0000";
@@ -11,20 +11,32 @@ export const WRONG_TOKEN = "not-a-token-TEST-ONLY-9999";
  * session by default (the «Nuova» button is in the sessions list: not on a phone, where `session` opens one that exists).
  * Works in Italian and in English; `query` goes in the address of the demo (`?scope=device`).
  */
-export async function chatWith(page: Page, text: string, opts: OpenOptions & { query?: string; session?: string } = {}): Promise<void> {
+export async function chatWith(
+  page: Page,
+  text: string,
+  opts: OpenOptions & { query?: string; session?: string } = {},
+): Promise<void> {
   const { query, session, ...open } = opts;
   if (query) {
     // `openApp` builds the address itself and only knows `?scenario=`: add the query to the one it opens (a file: page cannot change its own query).
     const goto = page.goto.bind(page);
-    page.goto = ((url: string, options?: Parameters<Page["goto"]>[1]) => goto(url.replace("#", `?${query}#`), options)) as Page["goto"];
+    page.goto = ((url: string, options?: Parameters<Page["goto"]>[1]) =>
+      goto(url.replace("#", `?${query}#`), options)) as Page["goto"];
   }
   await openApp(page, session ? `/chat/${session}` : "/chat", open);
   if (session) {
     await expect(page.getByLabel(/^(Caricamento|Loading)$/)).toHaveCount(0);
     await expect(page.getByRole("log", { name: /^(Conversazione|Conversation)$/ })).toBeVisible();
   } else {
-    await page.getByRole("button", { name: /^(Nuova|New)$/ }).first().click();
-    await expect(page.getByRole("heading", { name: /^(Cosa facciamo, in locale\?|What shall we do, locally\?|Cosa vuoi fare\?|What would you like to do\?)$/ })).toBeVisible();
+    await page
+      .getByRole("button", { name: /^(Nuova|New)$/ })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("heading", {
+        name: /^(Cosa facciamo, in locale\?|What shall we do, locally\?|Cosa vuoi fare\?|What would you like to do\?)$/,
+      }),
+    ).toBeVisible();
   }
   const box = page.locator("#composer");
   await expect(box).toBeEnabled();
@@ -46,8 +58,14 @@ export async function whereIs(page: Page, needles: string[]): Promise<string[]> 
     };
     check("markup", document.documentElement.outerHTML);
     check("text", document.body.innerText);
-    check("field value", [...document.querySelectorAll("input, textarea, select")].map((el) => (el as HTMLInputElement).value).join("\n"));
-    for (const [name, store] of [["localStorage", localStorage], ["sessionStorage", sessionStorage]] as const) {
+    check(
+      "field value",
+      [...document.querySelectorAll("input, textarea, select")].map((el) => (el as HTMLInputElement).value).join("\n"),
+    );
+    for (const [name, store] of [
+      ["localStorage", localStorage],
+      ["sessionStorage", sessionStorage],
+    ] as const) {
       check(name, JSON.stringify(Object.fromEntries(Object.entries(store))));
     }
 
@@ -67,20 +85,52 @@ export async function whereIs(page: Page, needles: string[]): Promise<string[]> 
       }
       throw new Error("provider not found in the React tree");
     };
-    const client = find((p) => (typeof (p.client as { getQueryCache?: unknown } | undefined)?.getQueryCache === "function" ? (p.client as Record<string, () => { getAll(): unknown[] }>) : undefined));
-    const api = find((p) => (typeof (p.api as { messages?: unknown } | undefined)?.messages === "function" ? (p.api as Record<string, (...a: string[]) => Promise<unknown>>) : undefined));
+    const client = find((p) =>
+      typeof (p.client as { getQueryCache?: unknown } | undefined)?.getQueryCache === "function"
+        ? (p.client as Record<string, () => { getAll(): unknown[] }>)
+        : undefined,
+    );
+    const api = find((p) =>
+      typeof (p.api as { messages?: unknown } | undefined)?.messages === "function"
+        ? (p.api as Record<string, (...a: string[]) => Promise<unknown>>)
+        : undefined,
+    );
 
-    const queries = client.getQueryCache().getAll() as { queryKey: unknown; state: { data: unknown; error: unknown } }[];
-    check("query cache", JSON.stringify(queries.map((q) => ({ key: q.queryKey, data: q.state.data, error: String(q.state.error ?? "") }))));
-    const mutations = client.getMutationCache().getAll() as { state: { variables: unknown; data: unknown; error: unknown } }[];
-    check("mutation cache", JSON.stringify(mutations.map((m) => ({ variables: m.state.variables, data: m.state.data, error: String(m.state.error ?? "") }))));
+    const queries = client.getQueryCache().getAll() as {
+      queryKey: unknown;
+      state: { data: unknown; error: unknown };
+    }[];
+    check(
+      "query cache",
+      JSON.stringify(queries.map((q) => ({ key: q.queryKey, data: q.state.data, error: String(q.state.error ?? "") }))),
+    );
+    const mutations = client.getMutationCache().getAll() as {
+      state: { variables: unknown; data: unknown; error: unknown };
+    }[];
+    check(
+      "mutation cache",
+      JSON.stringify(
+        mutations.map((m) => ({
+          variables: m.state.variables,
+          data: m.state.data,
+          error: String(m.state.error ?? ""),
+        })),
+      ),
+    );
 
     const sessions = (await api.sessions()) as { id: string }[];
-    const runs = [...new Set((JSON.parse(sessionStorage.getItem("aiw.runs") ?? "[]") as [string, string][]).map(([run]) => run))];
+    const runs = [
+      ...new Set((JSON.parse(sessionStorage.getItem("aiw.runs") ?? "[]") as [string, string][]).map(([run]) => run)),
+    ];
     const stored = await Promise.all([
       ...sessions.map((s) => api.messages(s.id)),
       ...runs.map((r) => api.runEvents(r)),
-      sessions, api.audit(), api.secretRequests(), api.questions(), api.approvals(), api.modelProviders(),
+      sessions,
+      api.audit(),
+      api.secretRequests(),
+      api.questions(),
+      api.approvals(),
+      api.modelProviders(),
     ]);
     check("demo data (messages, events, audit, requests)", JSON.stringify(stored));
     if (runs.length === 0) throw new Error("no run in the session storage: the events of the demo were not looked at");

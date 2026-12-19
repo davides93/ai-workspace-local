@@ -19,19 +19,23 @@ const CONFIG_EN: Record<string, FieldText> = {
   "sandbox.mode": { title: "Sandbox" },
   "sandbox.shell_network": {
     title: "Shell network",
-    description: "off = shell commands have no network (set 'on' to install packages or download files); on = network open. Applies to Linux and macOS: on Windows the sandbox cannot block the network. A repository can only close it, never open it",
+    description:
+      "off = shell commands have no network (set 'on' to install packages or download files); on = network open. Applies to Linux and macOS: on Windows the sandbox cannot block the network. A repository can only close it, never open it",
   },
   "sandbox.shell_network_notice": {
     title: "Show shell network notice",
-    description: "Set to true by migration for existing installations (network stayed on); the interface shows it once and turns it off",
+    description:
+      "Set to true by migration for existing installations (network stayed on); the interface shows it once and turns it off",
   },
   "sandbox.deny_read": {
     title: "Folders and files hidden from commands",
-    description: "Paths (~ is your home folder) that shell commands and isolated MCP servers cannot read or write, and file tools reject. AIW data folders are always hidden. Remove an entry if a workflow needs it (for example ~/.ssh for git over ssh). Has no effect on Windows",
+    description:
+      "Paths (~ is your home folder) that shell commands and isolated MCP servers cannot read or write, and file tools reject. AIW data folders are always hidden. Remove an entry if a workflow needs it (for example ~/.ssh for git over ssh). Has no effect on Windows",
   },
   "sandbox.env_allow": {
     title: "Environment variables commands can inherit",
-    description: "Shell commands do not inherit variables that look like secrets (*_TOKEN, *_KEY, *_SECRET, *PASSWORD*, AIW_*, cloud credentials). List names (or a prefix ending with *) to allow through",
+    description:
+      "Shell commands do not inherit variables that look like secrets (*_TOKEN, *_KEY, *_SECRET, *PASSWORD*, AIW_*, cloud credentials). List names (or a prefix ending with *) to allow through",
   },
   "agents.max_parallel_subagents": { title: "Parallel subagents" },
   "agents.budget.max_tokens": { title: "Token budget per run (0 = no limit)" },
@@ -40,20 +44,24 @@ const CONFIG_EN: Record<string, FieldText> = {
   "context.compact_at": { title: "Compact context at" },
   "routing.mode": {
     title: "Hybrid routing mode",
-    description: "local_only = local models only (no data leaves the device); hybrid_ask = try locally first and ask confirmation before sending to the cloud; hybrid_auto = try locally first and escalate to the configured cloud model when local is not enough. A repository can only restrict it, never relax it",
+    description:
+      "local_only = local models only (no data leaves the device); hybrid_ask = try locally first and ask confirmation before sending to the cloud; hybrid_auto = try locally first and escalate to the configured cloud model when local is not enough. A repository can only restrict it, never relax it",
   },
   "network.allow_domains": { title: "Allowed web/browser domains (empty = all public)" },
   "privacy.allow_cloud_models": {
     title: "Allow remote or cloud models",
-    description: "When off (or with \"Local only\" enabled), prevents sending conversations to remote runtimes such as OpenAI-compatible servers or paired devices",
+    description:
+      'When off (or with "Local only" enabled), prevents sending conversations to remote runtimes such as OpenAI-compatible servers or paired devices',
   },
   "privacy.cloud_masking_mode": {
     title: "Cloud privacy masking",
-    description: "Default for remote runtimes and non-local servers (unless overridden per runtime): mask = hides secrets and personal data; strict = masks everything and blocks images; off = no masking",
+    description:
+      "Default for remote runtimes and non-local servers (unless overridden per runtime): mask = hides secrets and personal data; strict = masks everything and blocks images; off = no masking",
   },
   "privacy.cloud_image_policy": {
     title: "Images to cloud models",
-    description: "Default for image attachments sent to remote or non-local runtimes: ask = ask confirmation once; strip = remove images; allow = always send; block = block request",
+    description:
+      "Default for image attachments sent to remote or non-local runtimes: ask = ask confirmation once; strip = remove images; allow = always send; block = block request",
   },
   "server.lan": { title: "LAN access (requires pairing)" },
   "server.port": { title: "API port" },
@@ -62,7 +70,8 @@ const CONFIG_EN: Record<string, FieldText> = {
   "telemetry.otlp": { title: "OTLP endpoint (empty = disabled)" },
   "update.channel": {
     title: "Update channel",
-    description: "auto follows the installed version (a beta stays on betas); stable = production; beta and alpha also receive more stable versions",
+    description:
+      "auto follows the installed version (a beta stays on betas); stable = production; beta and alpha also receive more stable versions",
   },
   "update.auto_check": {
     title: "Check for updates automatically",
@@ -70,15 +79,18 @@ const CONFIG_EN: Record<string, FieldText> = {
   },
   "update.auto_download": {
     title: "Download updates automatically",
-    description: "The installer is downloaded and verified (SHA-256) in advance; installation starts only when you confirm",
+    description:
+      "The installer is downloaded and verified (SHA-256) in advance; installation starts only when you confirm",
   },
   "memory.enabled": {
     title: "Memory: the assistant remembers what you teach it",
-    description: "Things you ask it to remember stay on your device and are recalled in future conversations. When off, the assistant neither uses nor saves memories",
+    description:
+      "Things you ask it to remember stay on your device and are recalled in future conversations. When off, the assistant neither uses nor saves memories",
   },
   "learning.reflect": {
     title: "Agent reflection",
-    description: "When the agent proposes a lesson for approval: off = never; on_feedback = after a thumbs down; on_failure = also after a failed or budget-stopped run",
+    description:
+      "When the agent proposes a lesson for approval: off = never; on_feedback = after a thumbs down; on_failure = also after a failed or budget-stopped run",
   },
   "learning.profile": {
     title: "Profile for reflection and prompt optimization",
@@ -86,7 +98,8 @@ const CONFIG_EN: Record<string, FieldText> = {
   },
   "proactive.level": {
     title: "Proactive assistant",
-    description: "Off for now: turn it on once you've tried it. With 'Propose', the assistant checks periodically for updates and leaves ready ideas in Proposals; it never acts on its own, and each proposal runs only if you approve it. With 'Propose and read', it can also consult the web, read-only. An emergency button stops it immediately",
+    description:
+      "Off for now: turn it on once you've tried it. With 'Propose', the assistant checks periodically for updates and leaves ready ideas in Proposals; it never acts on its own, and each proposal runs only if you approve it. With 'Propose and read', it can also consult the web, read-only. An emergency button stops it immediately",
   },
   "proactive.interval_minutes": {
     title: "Check every (minutes)",
@@ -94,11 +107,13 @@ const CONFIG_EN: Record<string, FieldText> = {
   },
   "proactive.briefing_time": {
     title: "Morning briefing at",
-    description: "Time of day (HH:MM) to prepare the summary: reminders, open proposals, yesterday, and watched folders",
+    description:
+      "Time of day (HH:MM) to prepare the summary: reminders, open proposals, yesterday, and watched folders",
   },
   "proactive.quiet_hours": {
     title: "Quiet hours",
-    description: "Window (HH:MM-HH:MM, including across midnight, e.g. 22:00-07:00) during which it does not check or notify you. Empty = no window",
+    description:
+      "Window (HH:MM-HH:MM, including across midnight, e.g. 22:00-07:00) during which it does not check or notify you. Empty = no window",
   },
   "proactive.daily_budget_minutes": {
     title: "Daily time limit (minutes)",
@@ -123,7 +138,8 @@ const CONFIG_EN: Record<string, FieldText> = {
   },
   "connectors.mail.enabled": {
     title: "Mail: assistant can read mail saved on this computer",
-    description: "Read-only: never sends, deletes, or marks anything; only reads what you choose, and data stays on the device",
+    description:
+      "Read-only: never sends, deletes, or marks anything; only reads what you choose, and data stays on the device",
   },
   "connectors.mail.sources": {
     title: "Mail to read",
@@ -131,11 +147,13 @@ const CONFIG_EN: Record<string, FieldText> = {
   },
   "search.provider": {
     title: "Web search engine",
-    description: "With 'Automatic', uses SearXNG if you set a URL, otherwise Brave if you entered a key, otherwise DuckDuckGo. The search query is sent to the chosen engine. 'Off' removes the search tool from agents",
+    description:
+      "With 'Automatic', uses SearXNG if you set a URL, otherwise Brave if you entered a key, otherwise DuckDuckGo. The search query is sent to the chosen engine. 'Off' removes the search tool from agents",
   },
   "search.searxng_url": {
     title: "SearXNG URL",
-    description: "SearXNG instance, including on this computer or home network (for example http://localhost:8080). Must allow json format",
+    description:
+      "SearXNG instance, including on this computer or home network (for example http://localhost:8080). Must allow json format",
   },
   "search.brave_api_key": {
     title: "Brave Search API key",
@@ -159,11 +177,13 @@ const CONFIG_EN: Record<string, FieldText> = {
   },
   "voice.tts.engine": {
     title: "Voice engine",
-    description: "auto: Piper if installed with a voice in the reply's language, then an OpenAI-compatible server if configured, otherwise system voices. 'System' always uses OS voices",
+    description:
+      "auto: Piper if installed with a voice in the reply's language, then an OpenAI-compatible server if configured, otherwise system voices. 'System' always uses OS voices",
   },
   "voice.tts.voice": {
     title: "Neural voice per language",
-    description: "For each language (it, en…), the Piper or server voice; languages without a chosen voice use the first available",
+    description:
+      "For each language (it, en…), the Piper or server voice; languages without a chosen voice use the first available",
   },
   "voice.tts.speed": {
     title: "Voice speed",
@@ -171,7 +191,8 @@ const CONFIG_EN: Record<string, FieldText> = {
   },
   "voice.tts.server_url": {
     title: "Voice server (OpenAI-compatible)",
-    description: "For example Kokoro-FastAPI on http://localhost:8880 or LocalAI: AIW calls /v1/audio/speech. Text to read is sent to that server",
+    description:
+      "For example Kokoro-FastAPI on http://localhost:8880 or LocalAI: AIW calls /v1/audio/speech. Text to read is sent to that server",
   },
   "voice.tts.server_model": {
     title: "Voice server model",
@@ -199,40 +220,49 @@ const RUNTIME_FIELDS_EN: Record<string, FieldText> = {
   guided_generation: { title: "Structured output (guided generation)" },
 };
 
-const RUNTIME_META_EN: Record<string, { name?: string; vendor?: string; description?: string; install_hint?: string }> = {
-  "llama-server": { description: "OpenAI-compatible llama.cpp server, supervised by the app." },
-  "llama-embedded": { description: "llama.cpp linked in-process via FFI: no external process. Default on mobile." },
-  ollama: { description: "Detected on this PC. Model management via `ollama pull`." },
-  "whisper-server": { description: "Local speech transcription (whisper-server) for voice mode." },
-  piper: {
-    description: "Local neural voice (TTS) to read replies: AIW starts the executable for each sentence using an .onnx voice downloaded from Models.",
-    install_hint: "Download the Piper release from https://github.com/rhasspy/piper/releases",
-  },
-  lmstudio: { description: "Local LM Studio server (`lms server start`)." },
-  vllm: { description: "High-throughput serving (PagedAttention). On Windows via WSL2." },
-  sglang: { description: "Runtime with RadixAttention, great for multi-turn agents." },
-  trtllm: { description: "`trtllm-serve` with engines compiled for NVIDIA GPUs." },
-  "foundry-local": { description: "Windows LLM runtime: automatically picks CPU, GPU, or NPU." },
-  "windows-ml": { description: "System ONNX Runtime with downloaded execution providers for NPU and GPU." },
-  lemonade: { description: "Ryzen AI NPU + iGPU. No AMD NPU detected on this PC." },
-  "mlx-lm": { description: "Apple Silicon only. Available on the paired Mac." },
-  "apple-fm": { description: "On-device system model (iOS/macOS 26+), with guided generation and tools." },
-  "gemini-nano": { description: "Prompt API on AICore. Foreground app only." },
-  "litert-lm": { description: "On-device Gemma 3n/4 with MTP and function calling." },
-  "remote-macbook": { vendor: "Paired device", description: "Runtime shared from another AIW device on LAN." },
-  "remote-openai": {
-    name: "OpenAI-compatible endpoint",
-    vendor: "Custom",
-    description: "Any OpenAI-compatible server on LAN or cloud (vLLM, LocalAI, KoboldCpp…).",
-  },
-};
+const RUNTIME_META_EN: Record<string, { name?: string; vendor?: string; description?: string; install_hint?: string }> =
+  {
+    "llama-server": { description: "OpenAI-compatible llama.cpp server, supervised by the app." },
+    "llama-embedded": { description: "llama.cpp linked in-process via FFI: no external process. Default on mobile." },
+    ollama: { description: "Detected on this PC. Model management via `ollama pull`." },
+    "whisper-server": { description: "Local speech transcription (whisper-server) for voice mode." },
+    piper: {
+      description:
+        "Local neural voice (TTS) to read replies: AIW starts the executable for each sentence using an .onnx voice downloaded from Models.",
+      install_hint: "Download the Piper release from https://github.com/rhasspy/piper/releases",
+    },
+    lmstudio: { description: "Local LM Studio server (`lms server start`)." },
+    vllm: { description: "High-throughput serving (PagedAttention). On Windows via WSL2." },
+    sglang: { description: "Runtime with RadixAttention, great for multi-turn agents." },
+    trtllm: { description: "`trtllm-serve` with engines compiled for NVIDIA GPUs." },
+    "foundry-local": { description: "Windows LLM runtime: automatically picks CPU, GPU, or NPU." },
+    "windows-ml": { description: "System ONNX Runtime with downloaded execution providers for NPU and GPU." },
+    lemonade: { description: "Ryzen AI NPU + iGPU. No AMD NPU detected on this PC." },
+    "mlx-lm": { description: "Apple Silicon only. Available on the paired Mac." },
+    "apple-fm": { description: "On-device system model (iOS/macOS 26+), with guided generation and tools." },
+    "gemini-nano": { description: "Prompt API on AICore. Foreground app only." },
+    "litert-lm": { description: "On-device Gemma 3n/4 with MTP and function calling." },
+    "remote-macbook": { vendor: "Paired device", description: "Runtime shared from another AIW device on LAN." },
+    "remote-openai": {
+      name: "OpenAI-compatible endpoint",
+      vendor: "Custom",
+      description: "Any OpenAI-compatible server on LAN or cloud (vLLM, LocalAI, KoboldCpp…).",
+    },
+  };
 
-function localizeProperties(props: Record<string, FieldSchema>, table: Record<string, FieldText>): Record<string, FieldSchema> {
+function localizeProperties(
+  props: Record<string, FieldSchema>,
+  table: Record<string, FieldText>,
+): Record<string, FieldSchema> {
   const out: Record<string, FieldSchema> = {};
   for (const [k, field] of Object.entries(props)) {
     const tr = table[k];
     out[k] = tr
-      ? { ...field, ...(tr.title ? { title: tr.title } : {}), ...(tr.description ? { description: tr.description } : {}) }
+      ? {
+          ...field,
+          ...(tr.title ? { title: tr.title } : {}),
+          ...(tr.description ? { description: tr.description } : {}),
+        }
       : field;
   }
   return out;

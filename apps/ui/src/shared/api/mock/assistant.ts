@@ -1,6 +1,16 @@
 import { ApiError } from "../http";
+import type {
+  AgEvent,
+  ChatMessage,
+  Question,
+  QuestionAnswer,
+  QuestionOutcome,
+  QuestionReply,
+  SecretOutcome,
+  SecretReply,
+  SecretRequest,
+} from "../types";
 import type { BrowserDemo } from "./browser";
-import type { AgEvent, ChatMessage, Question, QuestionAnswer, QuestionOutcome, QuestionReply, SecretOutcome, SecretReply, SecretRequest } from "../types";
 
 // The script of the Assistente in the demo: it asks the person (`ask_user`) and asks for a secret (`aiw_secret_request`) like
 // the engine will, with the same events and the same results for the model (docs of the harness, C.2 and C.3). The run waits for
@@ -33,7 +43,10 @@ interface Waiting<R> {
   runId: string;
   resolve: (r: R) => void;
 }
-export interface QuestionResult { outcome: QuestionOutcome; answer: QuestionAnswer | null }
+export interface QuestionResult {
+  outcome: QuestionOutcome;
+  answer: QuestionAnswer | null;
+}
 
 const bad = (message: string) => new ApiError(400, message);
 const gone = (what: string) => new ApiError(404, `${what} non trovata (forse già chiusa)`);
@@ -57,16 +70,24 @@ export function checkAnswer(q: Question, r: Extract<QuestionReply, { action: "an
         if (f.required) throw bad(`il campo «${f.label}» è obbligatorio`);
         continue;
       }
-      if (f.type === "boolean" ? typeof v !== "boolean" : f.type === "number" || f.type === "integer" ? typeof v !== "number" || !Number.isFinite(v) || (f.type === "integer" && !Number.isInteger(v)) : typeof v !== "string") {
+      if (
+        f.type === "boolean"
+          ? typeof v !== "boolean"
+          : f.type === "number" || f.type === "integer"
+            ? typeof v !== "number" || !Number.isFinite(v) || (f.type === "integer" && !Number.isInteger(v))
+            : typeof v !== "string"
+      ) {
         throw bad(`il campo «${f.label}» non ha il tipo giusto`);
       }
-      if (f.type === "enum" && !(f.options ?? []).includes(v as string)) throw bad(`il campo «${f.label}» deve essere uno dei valori proposti`);
+      if (f.type === "enum" && !(f.options ?? []).includes(v as string))
+        throw bad(`il campo «${f.label}» deve essere uno dei valori proposti`);
       out[f.name] = v;
     }
     return { selected: null, other: null, confirmed: null, values: out };
   }
   const selected = r.selected ?? [];
-  if (selected.some((id) => !q.options.some((o) => o.id === id))) throw bad("la risposta nomina un'opzione che non esiste");
+  if (selected.some((id) => !q.options.some((o) => o.id === id)))
+    throw bad("la risposta nomina un'opzione che non esiste");
   if (!q.multiple && selected.length > 1) throw bad("la domanda ammette una sola risposta");
   const other = r.other?.trim() ? r.other.trim() : null;
   if (other !== null && !q.allow_other) throw bad("la domanda non ammette una risposta libera");
@@ -84,8 +105,12 @@ export class AskStore {
 
   constructor(private readonly onChange?: (topic: "questions" | "secret_requests") => void) {}
 
-  openQuestions(): Question[] { return [...this.questions.values()].map((w) => structuredClone(w.q)); }
-  openSecrets(): SecretRequest[] { return [...this.secrets.values()].map((w) => structuredClone(w.req)); }
+  openQuestions(): Question[] {
+    return [...this.questions.values()].map((w) => structuredClone(w.q));
+  }
+  openSecrets(): SecretRequest[] {
+    return [...this.secrets.values()].map((w) => structuredClone(w.req));
+  }
 
   /** Registers the question and waits until it is answered, declined or its run is cancelled. */
   waitQuestion(q: Question): Promise<QuestionResult> {
@@ -104,7 +129,10 @@ export class AskStore {
   answerQuestion(id: string, reply: QuestionReply): void {
     const w = this.questions.get(id);
     if (!w) throw gone("domanda");
-    const result: QuestionResult = reply.action === "decline" ? { outcome: "declined", answer: null } : { outcome: "answered", answer: checkAnswer(w.q, reply) };
+    const result: QuestionResult =
+      reply.action === "decline"
+        ? { outcome: "declined", answer: null }
+        : { outcome: "answered", answer: checkAnswer(w.q, reply) };
     this.questions.delete(id);
     w.resolve(result);
     this.onChange?.("questions");
@@ -156,7 +184,11 @@ export class AskStore {
 export function checkProviderToken(target: string, value: string): void {
   if (target !== "provider_token:hf") return;
   // Hugging Face tokens begin with `hf_`. The message never repeats the value.
-  if (!value.startsWith("hf_") || value.length < 12) throw new ApiError(401, "Hugging Face ha rifiutato il token: non sembra valido (un token di Hugging Face inizia con «hf_»).");
+  if (!value.startsWith("hf_") || value.length < 12)
+    throw new ApiError(
+      401,
+      "Hugging Face ha rifiutato il token: non sembra valido (un token di Hugging Face inizia con «hf_»).",
+    );
 }
 
 // ---------------------------------------------------------------- the scripts
@@ -171,7 +203,13 @@ export interface AssistantDriver {
   /** Streams an assistant message (start, content, end). */
   say(text: string): Promise<void>;
   /** A tool call that needs no confirmation or asks for one; `id` is the id of the call. Resolves to whether it ran. */
-  tool(name: string, args: unknown, result: string, id: string, approval?: { reason: string; risk: "low" | "medium" | "high" }): Promise<boolean>;
+  tool(
+    name: string,
+    args: unknown,
+    result: string,
+    id: string,
+    approval?: { reason: string; risk: "low" | "medium" | "high" },
+  ): Promise<boolean>;
   /** The controlled browser of the demo, and a way to act on it as the agent (it waits while the person has it, and the person's input waits for it). */
   browser: BrowserDemo;
   browserAct<T>(fn: () => Promise<T>): Promise<T>;
@@ -192,12 +230,24 @@ const expires = () => new Date(Date.now() + WAIT_S * 1000).toISOString();
 type RecordCall = (callId: string, name: string, args: unknown, result: string) => void;
 
 /** `ask_user`: the call, the question event, the wait, the closing event and the result for the model. `null` when the run was cancelled. */
-async function askUser(d: AssistantDriver, record: RecordCall, args: { [k: string]: unknown }): Promise<QuestionResult | null> {
+async function askUser(
+  d: AssistantDriver,
+  record: RecordCall,
+  args: { [k: string]: unknown },
+): Promise<QuestionResult | null> {
   const callId = d.nid("call");
   const q: Question = {
-    id: d.nid("ask"), run_id: d.runId, kind: args.kind as Question["kind"], title: (args.title as string | undefined) ?? null, message: args.message as string,
-    options: (args.options as Question["options"] | undefined)?.map((o) => ({ description: null, ...o })) ?? [], multiple: args.multiple === true, allow_other: args.allow_other === true,
-    fields: (args.fields as Question["fields"] | undefined) ?? [], confirm_label: (args.confirm_label as string | undefined) ?? null, deny_label: (args.deny_label as string | undefined) ?? null,
+    id: d.nid("ask"),
+    run_id: d.runId,
+    kind: args.kind as Question["kind"],
+    title: (args.title as string | undefined) ?? null,
+    message: args.message as string,
+    options: (args.options as Question["options"] | undefined)?.map((o) => ({ description: null, ...o })) ?? [],
+    multiple: args.multiple === true,
+    allow_other: args.allow_other === true,
+    fields: (args.fields as Question["fields"] | undefined) ?? [],
+    confirm_label: (args.confirm_label as string | undefined) ?? null,
+    deny_label: (args.deny_label as string | undefined) ?? null,
     expires_at: expires(),
   };
   d.emit({ type: "TOOL_CALL_START", toolCallId: callId, toolCallName: "ask_user" });
@@ -222,8 +272,18 @@ async function handover(d: AssistantDriver, record: RecordCall, reason: string):
   const callId = d.nid("call");
   const args = { reason };
   const q: Question = {
-    id: d.nid("ask"), run_id: d.runId, kind: "handover", title: "Serve il tuo intervento nel browser", message: reason, options: [], multiple: false, allow_other: false, fields: [],
-    confirm_label: "Ho finito: restituisci il controllo", deny_label: "Non posso ora", expires_at: null,
+    id: d.nid("ask"),
+    run_id: d.runId,
+    kind: "handover",
+    title: "Serve il tuo intervento nel browser",
+    message: reason,
+    options: [],
+    multiple: false,
+    allow_other: false,
+    fields: [],
+    confirm_label: "Ho finito: restituisci il controllo",
+    deny_label: "Non posso ora",
+    expires_at: null,
   };
   d.emit({ type: "TOOL_CALL_START", toolCallId: callId, toolCallName: "browser_handover" });
   d.emit({ type: "TOOL_CALL_ARGS", toolCallId: callId, delta: JSON.stringify(args) });
@@ -236,15 +296,26 @@ async function handover(d: AssistantDriver, record: RecordCall, reason: string):
   d.emit({ type: "CUSTOM", name: "aiw.question_resolved", value: { id: q.id, outcome: r.outcome, answer: r.answer } });
   if (r.outcome === "cancelled") return null;
   const returned = r.outcome === "answered" && r.answer?.confirmed === true;
-  const content = JSON.stringify(returned
-    ? { outcome: "returned", hint: "L'utente ha restituito il controllo. Rifai browser_snapshot per vedere dov'è arrivata la pagina: non conosci ciò che ha scritto e non devi chiederlo." }
-    : r.outcome === "timeout" ? { outcome: "timeout" } : { outcome: "declined", hint: "L'utente non può intervenire ora. Spiega cosa serve e aspetta un suo messaggio." });
+  const content = JSON.stringify(
+    returned
+      ? {
+          outcome: "returned",
+          hint: "L'utente ha restituito il controllo. Rifai browser_snapshot per vedere dov'è arrivata la pagina: non conosci ciò che ha scritto e non devi chiederlo.",
+        }
+      : r.outcome === "timeout"
+        ? { outcome: "timeout" }
+        : {
+            outcome: "declined",
+            hint: "L'utente non può intervenire ora. Spiega cosa serve e aspetta un suo messaggio.",
+          },
+  );
   d.emit({ type: "TOOL_CALL_RESULT", messageId: d.nid("m"), toolCallId: callId, content });
   record(callId, "browser_handover", args, content);
   return returned ? r : { outcome: r.outcome === "answered" ? "declined" : r.outcome, answer: null };
 }
 
-const labelsOf = (q: { options: { id: string; label: string }[] }, ids: string[] | null) => (ids ?? []).map((id) => q.options.find((o) => o.id === id)?.label ?? id);
+const labelsOf = (q: { options: { id: string; label: string }[] }, ids: string[] | null) =>
+  (ids ?? []).map((id) => q.options.find((o) => o.id === id)?.label ?? id);
 
 /** Runs one of the scripts. The run is started and ended here; `finish` stores the messages and closes the session's status. */
 export async function runAssistantScript(d: AssistantDriver, script: AssistantScript): Promise<void> {
@@ -258,7 +329,13 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
   };
   const record: RecordCall = (callId, name, args, result) => {
     stored.push(
-      { id: d.nid("m"), role: "assistant", content: lead, tool_calls: [{ id: callId, name, arguments: JSON.stringify(args) }], created_at: d.now() },
+      {
+        id: d.nid("m"),
+        role: "assistant",
+        content: lead,
+        tool_calls: [{ id: callId, name, arguments: JSON.stringify(args) }],
+        created_at: d.now(),
+      },
       { id: d.nid("m"), role: "tool", content: result, tool_call_id: callId, created_at: d.now() },
     );
     lead = "";
@@ -276,7 +353,12 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
     const found = "3 risultati: Qwen3-4B-GGUF (Q4_K_M 4,7 GB · Q5_K_M 5,6 GB · Q8_0 8,5 GB).";
     await d.tool("web_search", search, found, searchId);
     record(searchId, "web_search", search, found);
-    const args = { kind: "choice", title: "Quale modello?", message: "Ho trovato tre varianti adatte a questo computer.", options: MODELS.map((o) => (o.description ? o : { id: o.id, label: o.label })) };
+    const args = {
+      kind: "choice",
+      title: "Quale modello?",
+      message: "Ho trovato tre varianti adatte a questo computer.",
+      options: MODELS.map((o) => (o.description ? o : { id: o.id, label: o.label })),
+    };
     const r = await askUser(d, record, args);
     if (!r) return;
     if (r.outcome !== "answered") return end("Va bene, non scarico nulla.");
@@ -286,7 +368,10 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
     const dlId = d.nid("call");
     const dl = { model: "Qwen/Qwen3-4B-GGUF", variant: pick.id };
     const started = `Download avviato: Qwen3-4B ${variant} (${size}).`;
-    const ok = await d.tool("aiw_model_download", dl, started, dlId, { reason: `Scarica il modello Qwen3-4B (${pick.label}) nella cartella dei modelli.`, risk: "medium" });
+    const ok = await d.tool("aiw_model_download", dl, started, dlId, {
+      reason: `Scarica il modello Qwen3-4B (${pick.label}) nella cartella dei modelli.`,
+      risk: "medium",
+    });
     record(dlId, "aiw_model_download", dl, ok ? started : "Negato dall'utente.");
     return end(ok ? "Fatto: il download è partito." : "Ok, non scarico nulla.");
   }
@@ -294,8 +379,16 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
   if (script === "multiple") {
     await say("Ti propongo qualche modello da mettere a confronto.");
     const args = {
-      kind: "choice", title: "Quali modelli?", message: "Scegli i modelli da confrontare (puoi sceglierne più di uno).", multiple: true, allow_other: true,
-      options: [{ id: "qwen3", label: "Qwen3 4B" }, { id: "gemma", label: "Gemma 4 E4B" }, { id: "llama", label: "Llama 3.2 3B" }],
+      kind: "choice",
+      title: "Quali modelli?",
+      message: "Scegli i modelli da confrontare (puoi sceglierne più di uno).",
+      multiple: true,
+      allow_other: true,
+      options: [
+        { id: "qwen3", label: "Qwen3 4B" },
+        { id: "gemma", label: "Gemma 4 E4B" },
+        { id: "llama", label: "Llama 3.2 3B" },
+      ],
     };
     const r = await askUser(d, record, args);
     if (!r) return;
@@ -306,17 +399,27 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
 
   if (script === "confirm") {
     await say("Guardo quali download sono vecchi.");
-    const args = { kind: "confirm", title: "Cancello i vecchi?", message: "Ci sono 3 download interrotti che occupano 2,1 GB. Li cancello?", confirm_label: "Cancella", deny_label: "Tienili" };
+    const args = {
+      kind: "confirm",
+      title: "Cancello i vecchi?",
+      message: "Ci sono 3 download interrotti che occupano 2,1 GB. Li cancello?",
+      confirm_label: "Cancella",
+      deny_label: "Tienili",
+    };
     const r = await askUser(d, record, args);
     if (!r) return;
     if (r.outcome !== "answered") return end("Va bene, ne riparliamo un'altra volta.");
-    return end(r.answer?.confirmed ? "Fatto: ho cancellato i 3 download interrotti (2,1 GB liberati)." : "Va bene, li tengo.");
+    return end(
+      r.answer?.confirmed ? "Fatto: ho cancellato i 3 download interrotti (2,1 GB liberati)." : "Va bene, li tengo.",
+    );
   }
 
   if (script === "form") {
     await say("Mi servono due dati per prepararlo.");
     const args = {
-      kind: "form", title: "Il nuovo assistente", message: "Come lo vuoi?",
+      kind: "form",
+      title: "Il nuovo assistente",
+      message: "Come lo vuoi?",
       fields: [
         { name: "nome", label: "Nome", type: "string", required: true, placeholder: "Posta" },
         { name: "lingua", label: "Lingua", type: "enum", options: ["italiano", "inglese"], required: true },
@@ -328,7 +431,9 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
     if (!r) return;
     if (r.outcome !== "answered") return end("Va bene, non creo nulla.");
     const v = r.answer?.values ?? {};
-    return end(`Preparo «${String(v.nome ?? "Posta")}» in ${String(v.lingua ?? "italiano")}${v.da_solo ? ", con risposta automatica" : ", con le bozze da approvare"}.`);
+    return end(
+      `Preparo «${String(v.nome ?? "Posta")}» in ${String(v.lingua ?? "italiano")}${v.da_solo ? ", con risposta automatica" : ", con le bozze da approvare"}.`,
+    );
   }
 
   if (script === "login") {
@@ -351,8 +456,18 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
   // script === "secret"
   await say("Mi serve il tuo token di Hugging Face: lo inserisci tu nel campo qui sotto, io non lo vedo.");
   const callId = d.nid("call");
-  const args = { target: "provider_token:hf", label: "Token di Hugging Face", reason: "Serve per scaricare modelli riservati" };
-  const req: SecretRequest = { id: d.nid("sec"), run_id: d.runId, ...args, destination: "Hugging Face (huggingface.co)", expires_at: expires() };
+  const args = {
+    target: "provider_token:hf",
+    label: "Token di Hugging Face",
+    reason: "Serve per scaricare modelli riservati",
+  };
+  const req: SecretRequest = {
+    id: d.nid("sec"),
+    run_id: d.runId,
+    ...args,
+    destination: "Hugging Face (huggingface.co)",
+    expires_at: expires(),
+  };
   d.emit({ type: "TOOL_CALL_START", toolCallId: callId, toolCallName: "aiw_secret_request" });
   d.emit({ type: "TOOL_CALL_ARGS", toolCallId: callId, delta: JSON.stringify(args) });
   d.emit({ type: "TOOL_CALL_END", toolCallId: callId });
@@ -364,5 +479,9 @@ export async function runAssistantScript(d: AssistantDriver, script: AssistantSc
   const content = JSON.stringify({ outcome, ...(outcome === "stored" ? { target: args.target } : {}) });
   d.emit({ type: "TOOL_CALL_RESULT", messageId: d.nid("m"), toolCallId: callId, content });
   record(callId, "aiw_secret_request", args, content);
-  return end(outcome === "stored" ? "Il token è salvato: ora posso scaricare anche i modelli riservati." : "Va bene, non aggiungo il token.");
+  return end(
+    outcome === "stored"
+      ? "Il token è salvato: ora posso scaricare anche i modelli riservati."
+      : "Va bene, non aggiungo il token.",
+  );
 }

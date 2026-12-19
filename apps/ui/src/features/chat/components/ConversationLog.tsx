@@ -1,16 +1,15 @@
-import { forwardRef, useImperativeHandle, useRef, type ReactNode } from "react";
+import { forwardRef, type ReactNode, useImperativeHandle, useRef } from "react";
+import type { ApprovalRequest } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { ErrorState, Icon, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
-import type { ApprovalRequest } from "../../../shared/api/types";
-import { itemKey, type Item } from "../model/items";
-import { coldBefore, tailSignature } from "../model/scroll";
+import { type Item, itemKey } from "../model/items";
 import type { RunNoticeInfo } from "../model/runNotice";
+import { coldBefore, tailSignature } from "../model/scroll";
 import type { FeedbackController } from "../useFeedback";
 import { ItemView } from "./ItemView";
 import { RunNote } from "./RunNote";
 import { useStickToBottom } from "./useStickToBottom";
-
-import { t, t as tr } from "../../../shared/i18n";
 export interface ConversationLogHandle {
   scrollToBottom: () => void;
 }
@@ -44,7 +43,21 @@ interface Props {
  * region of the view tells when a reply starts and ends.
  */
 export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-  { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, footer },
+  {
+    items,
+    state,
+    onRetry,
+    busy,
+    respondingId,
+    onRespond,
+    onAction,
+    notice,
+    empty,
+    sessionKey,
+    feedback,
+    onBranch,
+    footer,
+  },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -52,37 +65,68 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
   // The rows that are far from the end when the conversation opens (see `coldBefore`); the boundary stays where it was while rows arrive.
   const opened = useRef<{ key: string | null; count: number } | null>(null);
   if (state.status !== "ready") opened.current = null;
-  else if (!opened.current || opened.current.key !== sessionKey) opened.current = { key: sessionKey, count: items.length };
+  else if (!opened.current || opened.current.key !== sessionKey)
+    opened.current = { key: sessionKey, count: items.length };
   const cold = opened.current ? coldBefore(opened.current.count) : 0;
-  const { unseen, scrollToBottom } = useStickToBottom(scrollRef, contentRef, sessionKey, tailSignature(items, { notice: !!notice, footer: !!footer }));
+  const { unseen, scrollToBottom } = useStickToBottom(
+    scrollRef,
+    contentRef,
+    sessionKey,
+    tailSignature(items, { notice: !!notice, footer: !!footer }),
+  );
   useImperativeHandle(ref, () => ({ scrollToBottom }), [scrollToBottom]);
 
   return (
     <div className="ws-log-wrap">
-      <div className="ws-log" ref={scrollRef} role="log" aria-label={t("chat.conversazione")} aria-live="off" tabIndex={0}>
+      <div
+        className="ws-log"
+        ref={scrollRef}
+        role="log"
+        aria-label={t("chat.conversazione")}
+        aria-live="off"
+        tabIndex={0}
+      >
         <div className="ws-log-inner" ref={contentRef}>
           {state.status === "loading" && <SkeletonLines lines={5} />}
-          {state.status === "error" && <ErrorState title={state.title ?? t("chat.impossibile_caricare_la_conversazione")} error={state.error} onRetry={onRetry} />}
-          {state.status === "ready" && items.length === 0 && empty}
-          {state.status === "ready" && items.map((it, i) => (
-            <ItemView
-              key={itemKey(it, i)} it={it} cold={i < cold} sessionId={sessionKey ?? undefined} onRespond={onRespond} onAction={onAction} busy={busy} respondingId={respondingId}
-              onBranch={onBranch}
-              {...(it.kind === "text" && feedback
-                ? {
-                    rateable: feedback.rateable.has(it.id), rating: feedback.ratings.get(it.id), ratePending: feedback.pendingId === it.id,
-                    onRate: feedback.onRate, onClear: feedback.onClear,
-                  }
-                : {})}
+          {state.status === "error" && (
+            <ErrorState
+              title={state.title ?? t("chat.impossibile_caricare_la_conversazione")}
+              error={state.error}
+              onRetry={onRetry}
             />
-          ))}
+          )}
+          {state.status === "ready" && items.length === 0 && empty}
+          {state.status === "ready" &&
+            items.map((it, i) => (
+              <ItemView
+                key={itemKey(it, i)}
+                it={it}
+                cold={i < cold}
+                sessionId={sessionKey ?? undefined}
+                onRespond={onRespond}
+                onAction={onAction}
+                busy={busy}
+                respondingId={respondingId}
+                onBranch={onBranch}
+                {...(it.kind === "text" && feedback
+                  ? {
+                      rateable: feedback.rateable.has(it.id),
+                      rating: feedback.ratings.get(it.id),
+                      ratePending: feedback.pendingId === it.id,
+                      onRate: feedback.onRate,
+                      onClear: feedback.onClear,
+                    }
+                  : {})}
+              />
+            ))}
           {state.status === "ready" && notice && <RunNote info={notice} />}
           {state.status === "ready" && footer}
         </div>
       </div>
       {unseen && (
         <button type="button" className="ws-newmsg" onClick={scrollToBottom}>
-          <Icon name="down" size={14} /> {" "}{tr("chat.nuovi_messaggi")}</button>
+          <Icon name="down" size={14} /> {tr("chat.nuovi_messaggi")}
+        </button>
       )}
     </div>
   );

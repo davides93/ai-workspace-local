@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigView, SettingsSchema } from "../../../shared/api/types";
 import {
-  configTheme, configUiMode, DEVELOPER_ONLY, definingLayers, formatValue, groupSettings, hasOwn, hintOf, optionLabel, overriddenBy, parseNumber, sectionOf, shortTitle, shownValue, uiModeLayer, winningLayer,
+  configTheme,
+  configUiMode,
+  DEVELOPER_ONLY,
+  definingLayers,
+  formatValue,
+  groupSettings,
+  hasOwn,
+  hintOf,
+  optionLabel,
+  overriddenBy,
+  parseNumber,
+  sectionOf,
+  shortTitle,
+  shownValue,
+  uiModeLayer,
+  winningLayer,
 } from "./config";
 
 const schema: SettingsSchema = {
@@ -19,12 +34,24 @@ const schema: SettingsSchema = {
 const view: ConfigView = {
   schema,
   layers: [
-    { name: "defaults", values: { "ui.theme": "system", "policy.mode": "ask", "network.allow_domains": [], "server.port": 7777 } },
-    { name: "global", path: "~/.aiw/config.json", values: { "ui.theme": "dark", "policy.mode": "ask", "network.allow_domains": ["docs.rs"] } },
+    {
+      name: "defaults",
+      values: { "ui.theme": "system", "policy.mode": "ask", "network.allow_domains": [], "server.port": 7777 },
+    },
+    {
+      name: "global",
+      path: "~/.aiw/config.json",
+      values: { "ui.theme": "dark", "policy.mode": "ask", "network.allow_domains": ["docs.rs"] },
+    },
     { name: "device", path: "~/.aiw/devices/pc.json", values: { "policy.mode": "plan" } },
     { name: "workspace", values: { "policy.mode": "auto-edit" } },
   ],
-  effective: { "ui.theme": "dark", "policy.mode": "auto-edit", "network.allow_domains": ["docs.rs"], "server.port": 7777 },
+  effective: {
+    "ui.theme": "dark",
+    "policy.mode": "auto-edit",
+    "network.allow_domains": ["docs.rs"],
+    "server.port": 7777,
+  },
 };
 
 describe("layers", () => {
@@ -53,7 +80,10 @@ describe("layers", () => {
     expect(shownValue(view, "global", "models.dir", f("models.dir"))).toBe("");
   });
   it("treats an own empty list as a value (it overrides)", () => {
-    const v: ConfigView = { ...view, layers: view.layers.map((l) => (l.name === "device" ? { ...l, values: { "network.allow_domains": [] } } : l)) };
+    const v: ConfigView = {
+      ...view,
+      layers: view.layers.map((l) => (l.name === "device" ? { ...l, values: { "network.allow_domains": [] } } : l)),
+    };
     expect(winningLayer(v, "network.allow_domains")).toBe("device");
   });
 });
@@ -71,7 +101,13 @@ describe("sections", () => {
     expect(sectionOf("connectors.mail.enabled").title).toBe("Calendario e posta");
     expect(sectionOf("connectors.calendar.sources").id).toBe("connectors");
     expect(sectionOf("connectors.mail.sources").description).toMatch(/Sola lettura.*restano su questo dispositivo/);
-    for (const k of ["connectors.calendar.enabled", "connectors.calendar.sources", "connectors.mail.enabled", "connectors.mail.sources"]) expect(DEVELOPER_ONLY).not.toContain(k);
+    for (const k of [
+      "connectors.calendar.enabled",
+      "connectors.calendar.sources",
+      "connectors.mail.enabled",
+      "connectors.mail.sources",
+    ])
+      expect(DEVELOPER_ONLY).not.toContain(k);
   });
   it("puts the web search settings in their own section, visible in the simple view too", () => {
     const keys = ["search.provider", "search.searxng_url", "search.brave_api_key"];
@@ -79,16 +115,34 @@ describe("sections", () => {
       expect(sectionOf(k)).toMatchObject({ id: "search", title: "Ricerca web" });
       expect(DEVELOPER_ONLY).not.toContain(k);
     }
-    expect(sectionOf("search.provider").description).toMatch(/inviato al motore scelto.*SearXNG può girare su questo computer/);
-    const search = { type: "object", properties: Object.fromEntries(["connectors.mail.enabled", ...keys].map((k) => [k, { type: "string" }])) } as unknown as SettingsSchema;
+    expect(sectionOf("search.provider").description).toMatch(
+      /inviato al motore scelto.*SearXNG può girare su questo computer/,
+    );
+    const search = {
+      type: "object",
+      properties: Object.fromEntries(["connectors.mail.enabled", ...keys].map((k) => [k, { type: "string" }])),
+    } as unknown as SettingsSchema;
     expect(groupSettings(search).map((g) => g.section.id)).toEqual(["connectors", "search"]);
     expect(groupSettings(search, "ricerca")).toEqual([]);
   });
   it("names the choices of the search engine", () => {
-    expect(["auto", "duckduckgo", "searxng", "brave", "off"].map((v) => optionLabel("search.provider", v))).toEqual(["Automatico", "DuckDuckGo", "SearXNG", "Brave Search", "Spenta"]);
+    expect(["auto", "duckduckgo", "searxng", "brave", "off"].map((v) => optionLabel("search.provider", v))).toEqual([
+      "Automatico",
+      "DuckDuckGo",
+      "SearXNG",
+      "Brave Search",
+      "Spenta",
+    ]);
   });
   it("puts the voice settings in their own section", () => {
-    const voice = { type: "object", properties: { "voice.language": { type: "string" }, "voice.stt_runtime": { type: "string" }, "server.port": { type: "integer" } } } as unknown as SettingsSchema;
+    const voice = {
+      type: "object",
+      properties: {
+        "voice.language": { type: "string" },
+        "voice.stt_runtime": { type: "string" },
+        "server.port": { type: "integer" },
+      },
+    } as unknown as SettingsSchema;
     const groups = groupSettings(voice);
     expect(groups.map((g) => g.section.id)).toEqual(["server", "voice"]);
     expect(groups[1].entries.map((e) => e.key)).toEqual(["voice.language", "voice.stt_runtime"]);
@@ -97,12 +151,20 @@ describe("sections", () => {
 
   it("groups the schema in the fixed order and drops empty sections", () => {
     expect(groupSettings(schema).map((g) => g.section.id)).toEqual(["ui", "security", "server", "folders", "other"]);
-    expect(groupSettings(schema).find((g) => g.section.id === "security")!.entries.map((e) => e.key)).toEqual(["policy.mode", "network.allow_domains"]);
+    expect(
+      groupSettings(schema)
+        .find((g) => g.section.id === "security")!
+        .entries.map((e) => e.key),
+    ).toEqual(["policy.mode", "network.allow_domains"]);
   });
   it("filters by key, title and hint", () => {
     expect(groupSettings(schema, "porta").flatMap((g) => g.entries.map((e) => e.key))).toEqual(["server.port"]);
-    expect(groupSettings(schema, "NETWORK").flatMap((g) => g.entries.map((e) => e.key))).toEqual(["network.allow_domains"]);
-    expect(groupSettings(schema, "web_fetch").flatMap((g) => g.entries.map((e) => e.key))).toEqual(["network.allow_domains"]);
+    expect(groupSettings(schema, "NETWORK").flatMap((g) => g.entries.map((e) => e.key))).toEqual([
+      "network.allow_domains",
+    ]);
+    expect(groupSettings(schema, "web_fetch").flatMap((g) => g.entries.map((e) => e.key))).toEqual([
+      "network.allow_domains",
+    ]);
     expect(groupSettings(schema, "zzz")).toEqual([]);
   });
   it("prefers the description of the schema to the written hint", () => {
@@ -129,7 +191,9 @@ describe("parseNumber", () => {
 
 describe("values", () => {
   it("drops the remark in brackets from a title", () => {
-    expect(shortTitle("Domini consentiti a web/browser (vuoto = tutti i pubblici)")).toBe("Domini consentiti a web/browser");
+    expect(shortTitle("Domini consentiti a web/browser (vuoto = tutti i pubblici)")).toBe(
+      "Domini consentiti a web/browser",
+    );
     expect(shortTitle("Sandbox")).toBe("Sandbox");
     expect(shortTitle("(solo note)")).toBe("(solo note)");
   });
@@ -155,7 +219,10 @@ describe("values", () => {
   it("writes the interface mode to the layer that wins today, else to the global one", () => {
     expect(uiModeLayer(undefined)).toBe("global");
     expect(uiModeLayer(view)).toBe("global");
-    const inDevice = { ...view, layers: view.layers.map((l) => (l.name === "device" ? { ...l, values: { "ui.mode": "developer" } } : l)) };
+    const inDevice = {
+      ...view,
+      layers: view.layers.map((l) => (l.name === "device" ? { ...l, values: { "ui.mode": "developer" } } : l)),
+    };
     expect(uiModeLayer(inDevice)).toBe("device");
   });
 });

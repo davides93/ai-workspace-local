@@ -1,13 +1,14 @@
 import { memo, type ReactNode } from "react";
-import { Icon, IconButton, Led, Markdown } from "../../../shared/ui";
+import type { ApprovalRequest, Feedback } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
+import { Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import { CloudEscalationCard } from "../../approvals/components/CloudEscalationCard";
 import { QuestionCard } from "../../ask/QuestionCard";
 import { SecretPrompt } from "../../ask/SecretPrompt";
-import { A2uiSurface, type A2uiAction } from "../a2ui";
-import type { ApprovalRequest, Feedback } from "../../../shared/api/types";
-import { privacyNoticeText, reasoningLabel, type Item } from "../model/items";
+import { type A2uiAction, A2uiSurface } from "../a2ui";
+import { type Item, privacyNoticeText, reasoningLabel } from "../model/items";
 import { attachmentsNotice, describeRunError, errorDetail } from "../model/runNotice";
 import { MessageAttachments } from "./Attachments";
 import { MessageActions } from "./MessageActions";
@@ -15,7 +16,6 @@ import { RunNote } from "./RunNote";
 import { SubagentCard } from "./SubagentCard";
 import { ToolCard } from "./ToolCard";
 
-import { t } from "../../../shared/i18n";
 interface Props {
   it: Item;
   /** The open session: where the attachments of a message are read from. */
@@ -39,16 +39,37 @@ interface Props {
 
 const noop = () => {};
 
-const contextText = (ctx: Record<string, unknown>) => Object.entries(ctx).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join("  ");
+const contextText = (ctx: Record<string, unknown>) =>
+  Object.entries(ctx)
+    .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join("  ");
 
 /**
  * One row of the conversation. Memoized: the reducer keeps the identity of rows that did not
  * change, so while one message streams every other row is skipped.
  */
-export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, onBranch, cold }: Props) {
+export const ItemView = memo(function ItemView({
+  it,
+  sessionId,
+  onRespond,
+  onAction,
+  busy,
+  respondingId,
+  rateable,
+  rating,
+  ratePending,
+  onRate,
+  onClear,
+  onBranch,
+  cold,
+}: Props) {
   switch (it.kind) {
     case "surface":
-      return <div className="ws-msg ws-assistant"><A2uiSurface surface={it.surface} onAction={onAction} disabled={busy} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <A2uiSurface surface={it.surface} onAction={onAction} disabled={busy} />
+        </div>
+      );
     case "action":
       return (
         <div className="ws-msg ws-user">
@@ -62,11 +83,19 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       const canBranchUser = !!onBranch && !!it.id && !it.id.startsWith("u-");
       return (
         <div className="ws-msg ws-user">
-          {it.attachments && it.attachments.length > 0 && <MessageAttachments items={it.attachments} sessionId={sessionId} />}
+          {it.attachments && it.attachments.length > 0 && (
+            <MessageAttachments items={it.attachments} sessionId={sessionId} />
+          )}
           {it.text && <div className="ws-bubble-user">{it.text}</div>}
           {canBranchUser && (
             <div className="ws-msg-tools ws-msg-tools-user">
-              <IconButton icon="branch" size={14} aria-label={t("chat.branch_da_qui")} title={t("chat.branch_da_qui")} onClick={() => onBranch(it.id)} />
+              <IconButton
+                icon="branch"
+                size={14}
+                aria-label={t("chat.branch_da_qui")}
+                title={t("chat.branch_da_qui")}
+                onClick={() => onBranch(it.id)}
+              />
             </div>
           )}
         </div>
@@ -75,11 +104,18 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
     case "text":
       return (
         <div className="ws-msg ws-assistant">
-          <div className="ws-bubble" data-cold={cold || undefined}><Markdown text={it.text} streaming={it.streaming} /></div>
+          <div className="ws-bubble" data-cold={cold || undefined}>
+            <Markdown text={it.text} streaming={it.streaming} />
+          </div>
           {!it.streaming && it.text && (
             <MessageActions
-              messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
-              onRate={onRate ?? noop} onClear={onClear ?? noop}
+              messageId={it.id}
+              text={it.text}
+              rateable={!!rateable && !!onRate && !!onClear}
+              rating={rating}
+              pending={ratePending}
+              onRate={onRate ?? noop}
+              onClear={onClear ?? noop}
               onBranch={onBranch && it.id && !it.id.startsWith("m-") ? onBranch : undefined}
             />
           )}
@@ -89,7 +125,10 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       return (
         <div className="ws-msg ws-assistant">
           <details className="ws-reasoning" open={it.streaming || undefined}>
-            <summary>{it.streaming && <Led tone="run" small decorative />}{reasoningLabel(it)}</summary>
+            <summary>
+              {it.streaming && <Led tone="run" small decorative />}
+              {reasoningLabel(it)}
+            </summary>
             <div className="ws-reasoning-text">{it.text}</div>
           </details>
         </div>
@@ -97,7 +136,11 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
     case "tool":
       // The surface itself is shown; keep the card only when the call did not produce one.
       if (it.name === "render_ui" && it.status === "done") return null;
-      return <div className="ws-msg ws-assistant"><ToolCard tool={it} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <ToolCard tool={it} />
+        </div>
+      );
     case "approval": {
       const Card = it.req.tool === "cloud_escalation" ? CloudEscalationCard : ApprovalCard;
       return (
@@ -114,17 +157,36 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       );
     }
     case "question":
-      return <div className="ws-msg ws-assistant"><QuestionCard it={it} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <QuestionCard it={it} />
+        </div>
+      );
     case "secret":
-      return <div className="ws-msg ws-assistant"><SecretPrompt it={it} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <SecretPrompt it={it} />
+        </div>
+      );
     case "subagent":
       return (
         <div className="ws-msg ws-assistant">
-          <SubagentCard it={it} renderItem={(row) => <ItemView it={row} onRespond={onRespond} onAction={onAction} busy respondingId={null} />} />
+          <SubagentCard
+            it={it}
+            renderItem={(row) => (
+              <ItemView it={row} onRespond={onRespond} onAction={onAction} busy respondingId={null} />
+            )}
+          />
         </div>
       );
     case "model":
-      return <div className="ws-msg ws-assistant"><span className="ws-modelchip" title={it.title}><Icon name="chip" size={12} /> {it.label}</span></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <span className="ws-modelchip" title={it.title}>
+            <Icon name="chip" size={12} /> {it.label}
+          </span>
+        </div>
+      );
     case "route":
       return <RouteRow it={it} />;
     case "cloud_notice": {
@@ -141,22 +203,38 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       );
     }
     case "note":
-      return <div className="ws-msg ws-assistant"><div className="ws-loopnote"><Icon name="refresh" size={14} /> {it.text}</div></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <div className="ws-loopnote">
+            <Icon name="refresh" size={14} /> {it.text}
+          </div>
+        </div>
+      );
     case "privacy":
       return (
         <div className="ws-msg ws-assistant">
           <div className="ws-privacy-notice" role="status">
             <Icon name="shield" size={14} />
             <b>{t("chat.privacy_notice_title")}</b>
-            <span className="ws-privacy-sep" aria-hidden="true">·</span>
+            <span className="ws-privacy-sep" aria-hidden="true">
+              ·
+            </span>
             <span>{privacyNoticeText(it.notice)}</span>
           </div>
         </div>
       );
     case "warning":
-      return <NoticeRow><WarningNote /></NoticeRow>;
+      return (
+        <NoticeRow>
+          <WarningNote />
+        </NoticeRow>
+      );
     case "error":
-      return <NoticeRow><ErrorNote it={it} /></NoticeRow>;
+      return (
+        <NoticeRow>
+          <ErrorNote it={it} />
+        </NoticeRow>
+      );
   }
 });
 
@@ -169,7 +247,13 @@ function WarningNote() {
 
 /** How a run ended badly (its actions depend on the interface mode). */
 function ErrorNote({ it }: { it: Extract<Item, { kind: "error" }> }) {
-  return <RunNote live={!it.stored} info={describeRunError(it.code, useStoredUiMode() === "simple")} message={errorDetail(it.code, it.message)} />;
+  return (
+    <RunNote
+      live={!it.stored}
+      info={describeRunError(it.code, useStoredUiMode() === "simple")}
+      message={errorDetail(it.code, it.message)}
+    />
+  );
 }
 
 /** Which runtime the router chose and why: details for Developer mode, nothing in Simple mode. */
@@ -179,8 +263,16 @@ function RouteRow({ it }: { it: Extract<Item, { kind: "route" }> }) {
   return (
     <div className="ws-msg ws-assistant">
       <details className="ws-routeinfo">
-        <summary><span className="ws-modelchip"><Icon name="chip" size={12} /> {it.label}</span></summary>
-        <ul>{it.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+        <summary>
+          <span className="ws-modelchip">
+            <Icon name="chip" size={12} /> {it.label}
+          </span>
+        </summary>
+        <ul>
+          {it.lines.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ul>
       </details>
     </div>
   );

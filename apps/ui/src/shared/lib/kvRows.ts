@@ -31,7 +31,8 @@ export function recordToRows(rec: Record<string, unknown> | null | undefined, ma
 }
 
 /** The row still stands for the secret the server keeps: same name, value untouched (still the mask). */
-export const isKeptRow = (r: KvRow, mask: string): boolean => r.value === mask && r.kept !== undefined && r.kept === r.key.trim();
+export const isKeptRow = (r: KvRow, mask: string): boolean =>
+  r.value === mask && r.kept !== undefined && r.kept === r.key.trim();
 
 /**
  * The row after its name was edited. A kept secret does not travel to another name (the backend looks it up by

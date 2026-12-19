@@ -72,9 +72,11 @@ export const homeIt = {
   "home.comandi_e_pagine": "{kbd} {kbd2} · comandi e pagine",
   "home.nasconde_questo_riquadro": "Nasconde questo riquadro",
   "home.nessun_runtime_e_pronto_rileva": "Nessun runtime è pronto: rileva quelli installati o aggiungine uno.",
-  "home.scegli_un_modello_da_scaricare": "Scegli un modello da scaricare: la compatibilità è calcolata sulla memoria e sugli acceleratori del dispositivo.",
+  "home.scegli_un_modello_da_scaricare":
+    "Scegli un modello da scaricare: la compatibilità è calcolata sulla memoria e sugli acceleratori del dispositivo.",
   "home.un_profilo_collega_un_runtime": "Un profilo collega un runtime a un modello e ai suoi parametri.",
-  "home.una_conversazione_con_un_agente": "Una conversazione con un agente: gli strumenti chiedono conferma prima di agire.",
+  "home.una_conversazione_con_un_agente":
+    "Una conversazione con un agente: gli strumenti chiedono conferma prima di agire.",
   "home.un_runtime_disponibile": "Un runtime disponibile",
   "home.un_modello_adatto_a_questo": "Un modello adatto a questo dispositivo",
   "home.un_profilo_di_inferenza": "Un profilo di inferenza",
@@ -92,8 +94,10 @@ export const homeIt = {
   "home.download_non_riuscito": "Download non riuscito.",
   "home.il_tuo_assistente_e_pronto": "Il tuo assistente è pronto: puoi iniziare una conversazione.",
   "home.hai_gia_sul_disco_lo": "Hai già {name} sul disco: lo preparo e apro una conversazione.",
-  "home.su_questo_dispositivo_non_c": "Su questo dispositivo non c'è ancora nulla in grado di far funzionare un modello. La vista Sviluppatore permette di sistemarlo.",
-  "home.nessun_modello_del_catalogo_e": "Nessun modello del catalogo è adatto a questo dispositivo: con «{action}» puoi cercarne uno a mano.",
+  "home.su_questo_dispositivo_non_c":
+    "Su questo dispositivo non c'è ancora nulla in grado di far funzionare un modello. La vista Sviluppatore permette di sistemarlo.",
+  "home.nessun_modello_del_catalogo_e":
+    "Nessun modello del catalogo è adatto a questo dispositivo: con «{action}» puoi cercarne uno a mano.",
   "home.cerco_il_modello_piu_adatto": "Cerco il modello più adatto a questo dispositivo…",
   "home.inizia_una_chat": "Inizia una chat",
   "home.prepara_tutto": "Prepara tutto",
@@ -105,5 +109,6 @@ export const homeIt = {
   "home.runtime_rilevato_parte_al_primo_uso": "{name}: rilevato, parte al primo uso",
   "home.profilo_ancora_senza_modello": "{name} · ancora senza modello",
   "home.ti_consiglio_per_dispositivo": "Ti consiglio {model} ({size}), il modello più adatto per {device}. {detail}",
-  "home.ti_consiglio_per_questo_dispositivo": "Ti consiglio {model} ({size}), il modello più adatto per questo dispositivo. {detail}",
+  "home.ti_consiglio_per_questo_dispositivo":
+    "Ti consiglio {model} ({size}), il modello più adatto per questo dispositivo. {detail}",
 } as const;

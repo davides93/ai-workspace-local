@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { BackgroundTask } from "../../../shared/api/types";
 import { renderIn } from "../../../test-utils/render";
-import { TaskCard, type TaskActions } from "./TaskCard";
+import { type TaskActions, TaskCard } from "./TaskCard";
 
 const pausedTask: BackgroundTask = {
   id: "tsk_1",

@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ApiError, HttpTransport } from "./http";
 import { getLocale } from "../i18n";
-import type { TransportCapabilities } from "./transport";
 import { blobToBase64 } from "../lib/base64";
+import { ApiError, HttpTransport } from "./http";
+import type { TransportCapabilities } from "./transport";
 import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript, WorkspaceEvent } from "./types";
 
 interface IpcResponse {
@@ -25,19 +25,28 @@ export class TauriTransport extends HttpTransport {
   }
 
   protected override async req<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await invoke<IpcResponse>("aiw_request", { method, path: `/api${path}`, body: body ?? null, locale: getLocale() });
+    const res = await invoke<IpcResponse>("aiw_request", {
+      method,
+      path: `/api${path}`,
+      body: body ?? null,
+      locale: getLocale(),
+    });
     if (res.status >= 400) {
       const b = res.body as { error?: unknown; code?: unknown; params?: unknown } | null;
       const msg = typeof b?.error === "string" ? b.error : `HTTP ${res.status}`;
       const code = typeof b?.code === "string" ? b.code : undefined;
-      const params = b?.params && typeof b.params === "object" && !Array.isArray(b.params) ? (b.params as Record<string, unknown>) : undefined;
+      const params =
+        b?.params && typeof b.params === "object" && !Array.isArray(b.params)
+          ? (b.params as Record<string, unknown>)
+          : undefined;
       throw new ApiError(res.status, msg, code, params);
     }
     return res.body as T;
   }
 
   /** The native side of the background checks (`aiw_background` in the shell; the desktop answers "not supported"). */
-  private background = (action: "status" | "request_notifications" | "configure" | "check_now") => invoke<BackgroundStatus>("aiw_background", { action });
+  private background = (action: "status" | "request_notifications" | "configure" | "check_now") =>
+    invoke<BackgroundStatus>("aiw_background", { action });
   backgroundStatus = () => this.background("status");
   backgroundRequestNotifications = () => this.background("request_notifications");
   backgroundConfigure = () => this.background("configure");
@@ -86,9 +95,9 @@ export class TauriTransport extends HttpTransport {
     invoke<{ seq: number; event: AgEvent }[]>("aiw_run_events", { runId })
       .catch(() => [] as { seq: number; event: AgEvent }[])
       .then((evs) => {
-        evs.forEach((e) => deliver(e.seq, e.event));
+        for (const e of evs) deliver(e.seq, e.event);
         replayed = true;
-        buffered.splice(0).forEach((e) => deliver(e.seq, e.event));
+        for (const e of buffered.splice(0)) deliver(e.seq, e.event);
       });
     return () => {
       closed = true;
@@ -96,21 +105,26 @@ export class TauriTransport extends HttpTransport {
     };
   }
 
-  override subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void {
+  override subscribeWorkspaceEvents(
+    onEvent: (event: WorkspaceEvent) => void,
+    onStatus?: (connected: boolean) => void,
+  ): () => void {
     let unlisten: (() => void) | null = null;
     let closed = false;
     listen<WorkspaceEvent>("aiw://workspace-event", (msg) => {
       if (!closed && msg.payload && typeof msg.payload.topic === "string") onEvent(msg.payload);
-    }).then((fn) => {
-      if (closed) {
-        fn();
-      } else {
-        unlisten = fn;
-        onStatus?.(true);
-      }
-    }).catch(() => {
-      if (!closed) onStatus?.(false);
-    });
+    })
+      .then((fn) => {
+        if (closed) {
+          fn();
+        } else {
+          unlisten = fn;
+          onStatus?.(true);
+        }
+      })
+      .catch(() => {
+        if (!closed) onStatus?.(false);
+      });
     return () => {
       closed = true;
       unlisten?.();

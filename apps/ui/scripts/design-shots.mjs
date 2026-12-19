@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 // Captures of docs/design/screenshots, taken from the mockup build (the real UI against the demo transport) so that they can be
 // made again whenever the interface changes: one script, the same pages, the same window sizes, a frozen clock (the demo's
 // «4 min fa» does not depend on the day it is run) and the bundled fonts. It builds nothing: run `npm run build:mockup` first.
@@ -12,7 +13,6 @@
 // `AIW_SHOTS_HTML` points the script at another build. Chromium comes from Playwright (`npx playwright install chromium`) or
 // from `AIW_CHROMIUM`. Nothing here talks to the network.
 import { createRequire } from "node:module";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -32,41 +32,102 @@ const NOW = new Date("2026-11-15T10:00:00+01:00");
  * `scenario`: see src/shared/api/mock/scenario.ts. `prepare`: what a person does before the page is worth a picture.
  */
 const SHOTS = [
-  { name: "chat-completata", about: "Developer: a finished run with its tool card, the run panel on the right", size: DESKTOP, route: "/chat/ses_pdf", ui: "developer" },
   {
-    name: "chat-conferma", about: "Developer: the shell waits for the person's approval (the picture of the README)", size: DESKTOP, route: "/chat/ses_pdf", ui: "developer",
+    name: "chat-completata",
+    about: "Developer: a finished run with its tool card, the run panel on the right",
+    size: DESKTOP,
+    route: "/chat/ses_pdf",
+    ui: "developer",
+  },
+  {
+    name: "chat-conferma",
+    about: "Developer: the shell waits for the person's approval (the picture of the README)",
+    size: DESKTOP,
+    route: "/chat/ses_pdf",
+    ui: "developer",
     async prepare(page) {
       await page.getByRole("textbox", { name: "Messaggio" }).fill("Ordina i PDF in Downloads");
       await page.getByRole("button", { name: "Invia" }).click();
-      await page.getByRole("log", { name: "Conversazione" }).getByRole("article", { name: "shell" }).waitFor({ timeout: 20000 });
+      await page
+        .getByRole("log", { name: "Conversazione" })
+        .getByRole("article", { name: "shell" })
+        .waitFor({ timeout: 20000 });
     },
   },
-  { name: "mobile-chat", about: "Simple interface on a phone: the chat and nothing else", size: PHONE, route: "/chat/ses_pdf" },
-  { name: "chat-semplice", about: "Simple interface on a desktop: the list of chats and the conversation", size: DESKTOP, route: "/chat/ses_pdf" },
-  { name: "chat-scuro", about: "Simple interface in the dark theme", size: DESKTOP, route: "/chat/ses_pdf", theme: "dark" },
   {
-    name: "chat-codice", about: "Code blocks coloured by language in a long conversation (scenario long-chat)", size: DESKTOP, route: "/chat/ses_long", scenario: "long-chat",
+    name: "mobile-chat",
+    about: "Simple interface on a phone: the chat and nothing else",
+    size: PHONE,
+    route: "/chat/ses_pdf",
+  },
+  {
+    name: "chat-semplice",
+    about: "Simple interface on a desktop: the list of chats and the conversation",
+    size: DESKTOP,
+    route: "/chat/ses_pdf",
+  },
+  {
+    name: "chat-scuro",
+    about: "Simple interface in the dark theme",
+    size: DESKTOP,
+    route: "/chat/ses_pdf",
+    theme: "dark",
+  },
+  {
+    name: "chat-codice",
+    about: "Code blocks coloured by language in a long conversation (scenario long-chat)",
+    size: DESKTOP,
+    route: "/chat/ses_long",
+    scenario: "long-chat",
     async prepare(page) {
       await page.locator(".ws-log-inner .tok-kw").first().waitFor({ timeout: 10000 });
       await page.evaluate(() => {
-        const row = [...document.querySelectorAll(".ws-log-inner > .ws-msg")].find((r) => r.textContent?.includes("Domanda numero 76:"));
+        const row = [...document.querySelectorAll(".ws-log-inner > .ws-msg")].find((r) =>
+          r.textContent?.includes("Domanda numero 76:"),
+        );
         row?.scrollIntoView({ block: "start" });
       });
       await page.waitForTimeout(400);
     },
   },
-  { name: "modelli", about: "Developer: the models that can run on this device", size: DESKTOP, route: "/models", ui: "developer" },
-  { name: "runtime", about: "Developer: the runtimes", size: DESKTOP, route: "/runtimes", ui: "developer" },
-  { name: "impostazioni", about: "Developer: the settings, in layers", size: DESKTOP, route: "/settings", ui: "developer" },
-  { name: "prima-accensione", about: "A new installation (scenario first-run): the preparation of the first model", size: DESKTOP, route: "/chat", scenario: "first-run" },
   {
-    name: "connessione-persa", about: "The workspace does not answer (scenario offline)", size: DESKTOP, route: "/chat", scenario: "offline",
+    name: "modelli",
+    about: "Developer: the models that can run on this device",
+    size: DESKTOP,
+    route: "/models",
+    ui: "developer",
+  },
+  { name: "runtime", about: "Developer: the runtimes", size: DESKTOP, route: "/runtimes", ui: "developer" },
+  {
+    name: "impostazioni",
+    about: "Developer: the settings, in layers",
+    size: DESKTOP,
+    route: "/settings",
+    ui: "developer",
+  },
+  {
+    name: "prima-accensione",
+    about: "A new installation (scenario first-run): the preparation of the first model",
+    size: DESKTOP,
+    route: "/chat",
+    scenario: "first-run",
+  },
+  {
+    name: "connessione-persa",
+    about: "The workspace does not answer (scenario offline)",
+    size: DESKTOP,
+    route: "/chat",
+    scenario: "offline",
     async prepare(page) {
       await page.getByText("Connessione al workspace persa").waitFor({ timeout: 15000 });
     },
   },
   {
-    name: "accoppiamento", about: "A browser that is not paired yet (scenario unpaired)", size: PHONE, route: "/", scenario: "unpaired",
+    name: "accoppiamento",
+    about: "A browser that is not paired yet (scenario unpaired)",
+    size: PHONE,
+    route: "/",
+    scenario: "unpaired",
     async prepare(page) {
       await page.getByRole("heading", { name: "Accoppia questo dispositivo" }).waitFor({ timeout: 15000 });
     },
@@ -81,11 +142,16 @@ if (!existsSync(htmlPath)) {
   console.error(`Manca ${path.relative(process.cwd(), htmlPath)}: esegui prima "npm run build:mockup".`);
   process.exit(2);
 }
-const only = argValue("only")?.split(",").map((s) => s.trim()).filter(Boolean);
+const only = argValue("only")
+  ?.split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
 const chosen = SHOTS.filter((s) => !only || only.includes(s.name));
 const unknown = (only ?? []).filter((n) => !SHOTS.some((s) => s.name === n));
 if (unknown.length > 0 || chosen.length === 0) {
-  console.error(`Nessuna cattura con questo nome: ${unknown.join(", ") || "(vuoto)"}. Quelle che esistono: ${SHOTS.map((s) => s.name).join(", ")}.`);
+  console.error(
+    `Nessuna cattura con questo nome: ${unknown.join(", ") || "(vuoto)"}. Quelle che esistono: ${SHOTS.map((s) => s.name).join(", ")}.`,
+  );
   process.exit(2);
 }
 const outDir = path.resolve(argValue("out") ?? path.join(root, "..", "..", "docs", "design", "screenshots"));
@@ -95,7 +161,13 @@ const browser = await chromium.launch(process.env.AIW_CHROMIUM ? { executablePat
 const problems = [];
 try {
   for (const shot of chosen) {
-    const context = await browser.newContext({ viewport: shot.size, locale: "it-IT", colorScheme: shot.theme ?? "light", deviceScaleFactor: 1, reducedMotion: "reduce" });
+    const context = await browser.newContext({
+      viewport: shot.size,
+      locale: "it-IT",
+      colorScheme: shot.theme ?? "light",
+      deviceScaleFactor: 1,
+      reducedMotion: "reduce",
+    });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));

@@ -1,15 +1,26 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Link } from "../../../app/router";
+import type { ChannelInfo, EmailDraft } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { formatBytes, formatDateTime } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
-import type { ChannelInfo, EmailDraft } from "../../../shared/api/types";
 import { Button, DecisionDialog, Field, Icon, Input, KeyValue, Pill } from "../../../shared/ui";
-import { Link } from "../../../app/router";
 import { useCancelDraft, useDeleteDraft, useRejectDraft, useSendDraft } from "../api";
-import { DRAFT_TONE, canEdit, canResend, canSend, canStop, draftStatusLabel, draftTitle, isClosed, recipientsSummary, shortHash, sourceLabel } from "../model/drafts";
+import {
+  canEdit,
+  canResend,
+  canSend,
+  canStop,
+  DRAFT_TONE,
+  draftStatusLabel,
+  draftTitle,
+  isClosed,
+  recipientsSummary,
+  shortHash,
+  sourceLabel,
+} from "../model/drafts";
 import { DraftEditor } from "./DraftEditor";
-
-import { t } from "../../../shared/i18n";
 
 type Panel = "none" | "edit" | "send" | "resend" | "reject";
 
@@ -18,7 +29,15 @@ type Panel = "none" | "edit" | "send" | "resend" | "reject";
  * attachments and the fingerprint of what is shown. «Approva e invia» asks again, with the recipients, and sends the
  * fingerprint it showed: if the draft changed in between, nothing goes out.
  */
-export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; channels: ChannelInfo[]; onGone: () => void }) {
+export function DraftCard({
+  draft,
+  channels,
+  onGone,
+}: {
+  draft: EmailDraft;
+  channels: ChannelInfo[];
+  onGone: () => void;
+}) {
   const send = useSendDraft();
   const reject = useRejectDraft();
   const cancel = useCancelDraft();
@@ -44,9 +63,17 @@ export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; chan
   const doSend = (resend: boolean) => {
     if (!armed) return;
     setError(null);
-    send.mutate({ id: draft.id, body: { approved_hash: armed.hash, resend } }, {
-      onSuccess: () => { setPanel("none"); setArmed(null); toast(t("channels.bozza_inviata_msg")); onGone(); },
-    });
+    send.mutate(
+      { id: draft.id, body: { approved_hash: armed.hash, resend } },
+      {
+        onSuccess: () => {
+          setPanel("none");
+          setArmed(null);
+          toast(t("channels.bozza_inviata_msg"));
+          onGone();
+        },
+      },
+    );
   };
 
   // The draft changed under an open confirmation (the assistant revised it): what was shown is not what would go, so the
@@ -69,15 +96,34 @@ export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; chan
   return (
     <article className="panel draft" aria-labelledby={title} ref={card} tabIndex={-1}>
       <header className="draft-head">
-        <h3 id={title} className="grow">{draftTitle(draft)}</h3>
+        <h3 id={title} className="grow">
+          {draftTitle(draft)}
+        </h3>
         <Pill tone={DRAFT_TONE[draft.status]}>{draftStatusLabel(draft.status)}</Pill>
       </header>
       <p className="faint text-xs">
-        {draft.created_by === "assistant" ? t("channels.bozza_da_assistente") : t("channels.bozza_da_te")} · {t("channels.bozza_origine", { source: sourceLabel(draft) })} · {t("channels.bozza_revisione", { n: draft.revision })}
+        {draft.created_by === "assistant" ? t("channels.bozza_da_assistente") : t("channels.bozza_da_te")} ·{" "}
+        {t("channels.bozza_origine", { source: sourceLabel(draft) })} ·{" "}
+        {t("channels.bozza_revisione", { n: draft.revision })}
       </p>
-      {draft.created_by === "assistant" && draft.status === "draft" && <p className="chn-warn"><Icon name="alert" size={14} /> {t("channels.bozza_avviso_assistente")}</p>}
-      {draft.duplicate_of && <p className="chn-warn"><Icon name="alert" size={14} /> {t("channels.bozza_duplicata")}</p>}
-      {draft.note && <p className={draft.status === "rejected" || draft.status === "cancelled" ? "muted text-sm" : "chn-error"} role={draft.status === "failed" || draft.status === "uncertain" ? "alert" : undefined}>{draft.note}</p>}
+      {draft.created_by === "assistant" && draft.status === "draft" && (
+        <p className="chn-warn">
+          <Icon name="alert" size={14} /> {t("channels.bozza_avviso_assistente")}
+        </p>
+      )}
+      {draft.duplicate_of && (
+        <p className="chn-warn">
+          <Icon name="alert" size={14} /> {t("channels.bozza_duplicata")}
+        </p>
+      )}
+      {draft.note && (
+        <p
+          className={draft.status === "rejected" || draft.status === "cancelled" ? "muted text-sm" : "chn-error"}
+          role={draft.status === "failed" || draft.status === "uncertain" ? "alert" : undefined}
+        >
+          {draft.note}
+        </p>
+      )}
 
       {panel === "edit" ? (
         <DraftEditor draft={draft} channels={channels} onDone={() => setPanel("none")} />
@@ -85,10 +131,36 @@ export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; chan
         <>
           <KeyValue
             items={[
-              [t("channels.bozza_da"), <span key="f" className="mono">{draft.from || "—"}</span>],
-              [t("channels.bozza_a"), draft.to.length ? <span key="t" className="mono">{draft.to.join(", ")}</span> : <span key="t" className="faint">{t("channels.bozza_nessun_destinatario")}</span>],
-              draft.cc.length > 0 && [t("channels.bozza_cc"), <span key="c" className="mono">{draft.cc.join(", ")}</span>],
-              draft.bcc.length > 0 && [t("channels.bozza_ccn"), <span key="b" className="mono">{draft.bcc.join(", ")}</span>],
+              [
+                t("channels.bozza_da"),
+                <span key="f" className="mono">
+                  {draft.from || "—"}
+                </span>,
+              ],
+              [
+                t("channels.bozza_a"),
+                draft.to.length ? (
+                  <span key="t" className="mono">
+                    {draft.to.join(", ")}
+                  </span>
+                ) : (
+                  <span key="t" className="faint">
+                    {t("channels.bozza_nessun_destinatario")}
+                  </span>
+                ),
+              ],
+              draft.cc.length > 0 && [
+                t("channels.bozza_cc"),
+                <span key="c" className="mono">
+                  {draft.cc.join(", ")}
+                </span>,
+              ],
+              draft.bcc.length > 0 && [
+                t("channels.bozza_ccn"),
+                <span key="b" className="mono">
+                  {draft.bcc.join(", ")}
+                </span>,
+              ],
               [t("channels.bozza_oggetto"), draftTitle(draft)],
             ]}
           />
@@ -104,27 +176,67 @@ export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; chan
               <ul className="draft-files">
                 {draft.attachments.map((a) => (
                   <li key={a.sha256}>
-                    <span className="grow"><strong>{a.name}</strong> · {formatBytes(a.size)} · <span className="mono">{a.mime}</span> · <span className="mono faint">{shortHash(a.sha256)}</span></span>
+                    <span className="grow">
+                      <strong>{a.name}</strong> · {formatBytes(a.size)} · <span className="mono">{a.mime}</span> ·{" "}
+                      <span className="mono faint">{shortHash(a.sha256)}</span>
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
           </div>
-          <p className="faint text-xs">{t("channels.bozza_impronta", { hash: shortHash(draft.content_hash) })}{draft.sent_at && ` · ${t("channels.bozza_inviata_il", { date: formatDateTime(draft.sent_at) })}`}</p>
+          <p className="faint text-xs">
+            {t("channels.bozza_impronta", { hash: shortHash(draft.content_hash) })}
+            {draft.sent_at && ` · ${t("channels.bozza_inviata_il", { date: formatDateTime(draft.sent_at) })}`}
+          </p>
         </>
       )}
 
-      {draft.status === "uncertain" && <p className="chn-warn"><Icon name="alert" size={14} /> {t("channels.bozza_incerta")}</p>}
-      {error && <p className="chn-error" role="alert">{error}</p>}
+      {draft.status === "uncertain" && (
+        <p className="chn-warn">
+          <Icon name="alert" size={14} /> {t("channels.bozza_incerta")}
+        </p>
+      )}
+      {error && (
+        <p className="chn-error" role="alert">
+          {error}
+        </p>
+      )}
 
       {panel === "reject" && (
-        <form className="draft-reject" onSubmit={(e) => { e.preventDefault(); reject.mutate({ id: draft.id, reason: reason.trim() || undefined }, { onSuccess: () => { setPanel("none"); toast(t("channels.bozza_rifiutata_msg")); onGone(); }, onError: fail }); }}>
+        <form
+          className="draft-reject"
+          onSubmit={(e) => {
+            e.preventDefault();
+            reject.mutate(
+              { id: draft.id, reason: reason.trim() || undefined },
+              {
+                onSuccess: () => {
+                  setPanel("none");
+                  toast(t("channels.bozza_rifiutata_msg"));
+                  onGone();
+                },
+                onError: fail,
+              },
+            );
+          }}
+        >
           <Field label={t("channels.bozza_motivo")} htmlFor={`${title}-reason`}>
-            <Input id={`${title}-reason`} value={reason} maxLength={300} autoFocus onChange={(e) => setReason(e.target.value)} />
+            <Input
+              id={`${title}-reason`}
+              value={reason}
+              maxLength={300}
+              autoFocus
+              onChange={(e) => setReason(e.target.value)}
+            />
           </Field>
           <div className="row">
-            <Button variant="danger" type="submit" disabled={reject.isPending}>{t("channels.bozza_rifiuta_conferma")}</Button>
-            <Button variant="ghost" onClick={() => setPanel("none")}>{t("channels.bozza_conferma_no")}</Button>
+            <Button variant="danger" type="submit" disabled={reject.isPending}>
+              {t("channels.bozza_rifiuta_conferma")}
+            </Button>
+            <Button variant="ghost" onClick={() => setPanel("none")}>
+              {t("channels.bozza_conferma_no")}
+            </Button>
           </div>
         </form>
       )}
@@ -132,15 +244,58 @@ export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; chan
       {/* The buttons stay while the confirmation is open: the dialog gives the focus back to the one that opened it. */}
       {(panel === "none" || panel === "send" || panel === "resend") && (
         <div className="row draft-actions">
-          {canSend(draft) && <Button variant="primary" icon="send" disabled={draft.to.length === 0} onClick={() => openSend("send")}>{t("channels.bozza_invia")}</Button>}
-          {canResend(draft) && <Button variant="danger" onClick={() => openSend("resend")}>{t("channels.bozza_invia_comunque")}</Button>}
-          {canEdit(draft) && <Button icon="edit" onClick={() => setPanel("edit")}>{t("channels.bozza_modifica")}</Button>}
-          {canStop(draft) && <Button onClick={() => { setError(null); setPanel("reject"); }}>{t("channels.bozza_rifiuta")}</Button>}
-          {canStop(draft) && <Button variant="ghost" disabled={cancel.isPending} onClick={() => cancel.mutate(draft.id, { onSuccess: () => { toast(t("channels.bozza_annullata_msg")); onGone(); }, onError: fail })}>{t("channels.bozza_annulla")}</Button>}
-          {draft.session_id && <Link to={`/chat/${draft.session_id}`} className="btn ghost">{t("channels.bozza_apri_chat")}</Link>}
+          {canSend(draft) && (
+            <Button variant="primary" icon="send" disabled={draft.to.length === 0} onClick={() => openSend("send")}>
+              {t("channels.bozza_invia")}
+            </Button>
+          )}
+          {canResend(draft) && (
+            <Button variant="danger" onClick={() => openSend("resend")}>
+              {t("channels.bozza_invia_comunque")}
+            </Button>
+          )}
+          {canEdit(draft) && (
+            <Button icon="edit" onClick={() => setPanel("edit")}>
+              {t("channels.bozza_modifica")}
+            </Button>
+          )}
+          {canStop(draft) && (
+            <Button
+              onClick={() => {
+                setError(null);
+                setPanel("reject");
+              }}
+            >
+              {t("channels.bozza_rifiuta")}
+            </Button>
+          )}
+          {canStop(draft) && (
+            <Button
+              variant="ghost"
+              disabled={cancel.isPending}
+              onClick={() =>
+                cancel.mutate(draft.id, {
+                  onSuccess: () => {
+                    toast(t("channels.bozza_annullata_msg"));
+                    onGone();
+                  },
+                  onError: fail,
+                })
+              }
+            >
+              {t("channels.bozza_annulla")}
+            </Button>
+          )}
+          {draft.session_id && (
+            <Link to={`/chat/${draft.session_id}`} className="btn ghost">
+              {t("channels.bozza_apri_chat")}
+            </Link>
+          )}
           <span className="grow" />
           {(isClosed(draft) || draft.status === "uncertain" || draft.status === "failed") && (
-            <Button variant="ghost" icon="trash" onClick={() => setConfirmDelete(true)}>{t("channels.bozza_elimina")}</Button>
+            <Button variant="ghost" icon="trash" onClick={() => setConfirmDelete(true)}>
+              {t("channels.bozza_elimina")}
+            </Button>
           )}
         </div>
       )}
@@ -152,7 +307,14 @@ export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; chan
           pending={remove.isPending}
           error={remove.error ?? undefined}
           onCancel={() => setConfirmDelete(false)}
-          onConfirm={() => remove.mutate(draft.id, { onSuccess: () => { setConfirmDelete(false); onGone(); } })}
+          onConfirm={() =>
+            remove.mutate(draft.id, {
+              onSuccess: () => {
+                setConfirmDelete(false);
+                onGone();
+              },
+            })
+          }
         >
           <p>{t("channels.bozza_elimina_testo")}</p>
         </DecisionDialog>
@@ -167,12 +329,24 @@ export function DraftCard({ draft, channels, onGone }: { draft: EmailDraft; chan
           cancelLabel={t("channels.bozza_conferma_no")}
           pending={send.isPending}
           error={send.error ?? undefined}
-          onCancel={() => { setPanel("none"); setArmed(null); }}
+          onCancel={() => {
+            setPanel("none");
+            setArmed(null);
+          }}
           onConfirm={() => doSend(panel === "resend")}
         >
-          <p>{t("channels.bozza_conferma_testo", { to: sum.to, cc: sum.cc, bcc: sum.bcc, n: draft.attachments.length })}</p>
-          <p className="faint text-sm"><strong>{draftTitle(draft)}</strong> · {t("channels.bozza_impronta", { hash: shortHash(draft.content_hash) })}</p>
-          {panel === "resend" && <p className="chn-warn"><Icon name="alert" size={14} /> {t("channels.bozza_incerta")}</p>}
+          <p>
+            {t("channels.bozza_conferma_testo", { to: sum.to, cc: sum.cc, bcc: sum.bcc, n: draft.attachments.length })}
+          </p>
+          <p className="faint text-sm">
+            <strong>{draftTitle(draft)}</strong> ·{" "}
+            {t("channels.bozza_impronta", { hash: shortHash(draft.content_hash) })}
+          </p>
+          {panel === "resend" && (
+            <p className="chn-warn">
+              <Icon name="alert" size={14} /> {t("channels.bozza_incerta")}
+            </p>
+          )}
         </DecisionDialog>
       )}
     </article>

@@ -1,32 +1,54 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type {
+  ChannelCreate,
+  ChannelPatch,
+  ContextCreate,
+  EmailDraftCreate,
+  EmailDraftPatch,
+  EmailDraftSend,
+  MailAccount,
+} from "../../shared/api/types";
 import { qk } from "../../shared/query/keys";
 import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
-import type { ChannelCreate, ChannelPatch, ContextCreate, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, MailAccount } from "../../shared/api/types";
 
 /** The channels with their live status, asked again every few seconds while the page is open (when push events are offline). */
 export function useChannels(enabled = true) {
   const api = useApi();
   const live = useWorkspaceEventsConnected();
-  return useQuery({ queryKey: qk.channels.list(), queryFn: () => api.channels(), enabled, refetchInterval: live ? false : 5000 });
+  return useQuery({
+    queryKey: qk.channels.list(),
+    queryFn: () => api.channels(),
+    enabled,
+    refetchInterval: live ? false : 5000,
+  });
 }
 
 export function useCreateChannel() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (b: ChannelCreate) => api.createChannel(b), onSuccess: () => void qc.invalidateQueries({ queryKey: qk.channels.all() }) });
+  return useMutation({
+    mutationFn: (b: ChannelCreate) => api.createChannel(b),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.channels.all() }),
+  });
 }
 
 export function useUpdateChannel() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (v: { id: string; patch: ChannelPatch }) => api.updateChannel(v.id, v.patch), onSuccess: () => void qc.invalidateQueries({ queryKey: qk.channels.all() }) });
+  return useMutation({
+    mutationFn: (v: { id: string; patch: ChannelPatch }) => api.updateChannel(v.id, v.patch),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.channels.all() }),
+  });
 }
 
 export function useDeleteChannel() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: string) => api.deleteChannel(id), onSuccess: () => void qc.invalidateQueries({ queryKey: qk.channels.all() }) });
+  return useMutation({
+    mutationFn: (id: string) => api.deleteChannel(id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.channels.all() }),
+  });
 }
 
 export function useTestChannel() {
@@ -83,7 +105,10 @@ export function useCreateContext() {
 export function useDeleteContext() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: string) => api.deleteContext(id), onSuccess: () => void qc.invalidateQueries({ queryKey: qk.contexts.all() }) });
+  return useMutation({
+    mutationFn: (id: string) => api.deleteContext(id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.contexts.all() }),
+  });
 }
 
 // ---- email drafts
@@ -92,12 +117,19 @@ export function useDeleteContext() {
 export function useEmailDrafts() {
   const api = useApi();
   const live = useWorkspaceEventsConnected();
-  return useQuery({ queryKey: qk.emailDrafts.list(), queryFn: () => api.emailDrafts(), refetchInterval: live ? false : 5000 });
+  return useQuery({
+    queryKey: qk.emailDrafts.list(),
+    queryFn: () => api.emailDrafts(),
+    refetchInterval: live ? false : 5000,
+  });
 }
 
 function useDraftMutation<V, R>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: fn, onSettled: () => void qc.invalidateQueries({ queryKey: qk.emailDrafts.all() }) });
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.emailDrafts.all() }),
+  });
 }
 
 export function useCreateDraft() {

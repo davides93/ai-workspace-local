@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState, type ReactNode } from "react";
+import { type ReactNode, useId, useLayoutEffect, useState } from "react";
 import { IconButton } from "./Button";
 import "./RowControls.css";
 
@@ -8,7 +8,14 @@ import { t } from "../i18n";
  * on the same button (or its twin when the row reached an end), so a row can be pushed several
  * places with the keyboard. The row must be keyed by a stable id, not by its position.
  */
-export function RowControls({ index, count, noun, onMove, onRemove, children }: {
+export function RowControls({
+  index,
+  count,
+  noun,
+  onMove,
+  onRemove,
+  children,
+}: {
   index: number;
   count: number;
   /** Accessible name of the row: "la regola 3", "il passo scan". */
@@ -37,8 +44,23 @@ export function RowControls({ index, count, noun, onMove, onRemove, children }: 
   return (
     <div className="row-controls">
       {children}
-      <IconButton id={upId} aria-label={t("ui.sposta_su", { noun })} icon="down" className="flip" size={16} disabled={index === 0} onClick={() => move(-1)} />
-      <IconButton id={downId} aria-label={t("ui.sposta_giu", { noun })} icon="down" size={16} disabled={index === count - 1} onClick={() => move(1)} />
+      <IconButton
+        id={upId}
+        aria-label={t("ui.sposta_su", { noun })}
+        icon="down"
+        className="flip"
+        size={16}
+        disabled={index === 0}
+        onClick={() => move(-1)}
+      />
+      <IconButton
+        id={downId}
+        aria-label={t("ui.sposta_giu", { noun })}
+        icon="down"
+        size={16}
+        disabled={index === count - 1}
+        onClick={() => move(1)}
+      />
       <IconButton aria-label={t("ui.rimuovi", { noun })} icon="trash" size={16} onClick={onRemove} />
     </div>
   );

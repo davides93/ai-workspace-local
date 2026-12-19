@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { cx } from "../lib/cx";
-import { emptyRow, isKeptRow, renameRow, type KvRow } from "../lib/kvRows";
+import { emptyRow, isKeptRow, type KvRow, renameRow } from "../lib/kvRows";
 import { Button, IconButton } from "./Button";
 import "./KeyValueEditor.css";
 
@@ -13,7 +13,20 @@ import { t, t as tr } from "../i18n";
  * read-only masked field with a "Cambia" button: there is nothing to reveal, and saving sends the mask back
  * unchanged so the stored value stays. After a change, "Mantieni" puts the mask back.
  */
-export function KeyValueEditor({ idPrefix, label, rows, onChange, keyLabel = t("ui.nome"), valueLabel = t("ui.valore"), keyPlaceholder, valuePlaceholder, isSecret, mask, addLabel = t("ui.aggiungi_riga"), emptyText }: {
+export function KeyValueEditor({
+  idPrefix,
+  label,
+  rows,
+  onChange,
+  keyLabel = t("ui.nome"),
+  valueLabel = t("ui.valore"),
+  keyPlaceholder,
+  valuePlaceholder,
+  isSecret,
+  mask,
+  addLabel = t("ui.aggiungi_riga"),
+  emptyText,
+}: {
   idPrefix: string;
   /** Accessible name of the group. */
   label: string;
@@ -58,40 +71,76 @@ export function KeyValueEditor({ idPrefix, label, rows, onChange, keyLabel = t("
         return (
           <div className="kve-row" key={r.id}>
             <input
-              id={`${idPrefix}-k${i}`} className="input mono kve-key" aria-label={`${keyLabel} ${i + 1}`} placeholder={keyPlaceholder}
-              value={r.key} autoComplete="off" spellCheck={false}
+              id={`${idPrefix}-k${i}`}
+              className="input mono kve-key"
+              aria-label={`${keyLabel} ${i + 1}`}
+              placeholder={keyPlaceholder}
+              value={r.key}
+              autoComplete="off"
+              spellCheck={false}
               onChange={(e) => onChange(rows.map((x) => (x.id === r.id ? renameRow(x, e.target.value, mask) : x)))}
             />
             <input
-              id={`${idPrefix}-v${i}`} className={cx("input mono kve-value", kept && "kve-kept")} placeholder={valuePlaceholder}
+              id={`${idPrefix}-v${i}`}
+              className={cx("input mono kve-value", kept && "kve-kept")}
+              placeholder={valuePlaceholder}
               aria-label={kept ? t("ui.nascosto_resta_invariato", { valueLabel, p: i + 1 }) : `${valueLabel} ${i + 1}`}
-              type={secret && !shown ? "password" : "text"} value={r.value} readOnly={kept} autoComplete="off" spellCheck={false}
+              type={secret && !shown ? "password" : "text"}
+              value={r.value}
+              readOnly={kept}
+              autoComplete="off"
+              spellCheck={false}
               onChange={(e) => patch(r.id, { value: e.target.value })}
             />
             <div className="kve-actions">
               {kept && (
-                <Button size="sm" variant="ghost" aria-label={tr("ui.cambia_il_valore", { number: i + 1 })} onClick={() => { patch(r.id, { value: "" }); setFocusRow(r.id); }}>
-                  {t("ui.cambia")}</Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={tr("ui.cambia_il_valore", { number: i + 1 })}
+                  onClick={() => {
+                    patch(r.id, { value: "" });
+                    setFocusRow(r.id);
+                  }}
+                >
+                  {t("ui.cambia")}
+                </Button>
               )}
               {restorable && mask !== undefined && (
-                <Button size="sm" variant="ghost" aria-label={tr("ui.mantieni_il_valore_salvato", { number: i + 1 })} onClick={() => patch(r.id, { value: mask })}>
-                  {t("ui.mantieni")}</Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={tr("ui.mantieni_il_valore_salvato", { number: i + 1 })}
+                  onClick={() => patch(r.id, { value: mask })}
+                >
+                  {t("ui.mantieni")}
+                </Button>
               )}
               {secret && !kept && (
                 <Button
-                  size="sm" variant="ghost" aria-label={shown ? t("ui.nascondi_il_valore", { p: i + 1 }) : t("ui.mostra_il_valore", { p: i + 1 })}
-                  aria-pressed={shown} onClick={() => toggleReveal(r.id)}
+                  size="sm"
+                  variant="ghost"
+                  aria-label={shown ? t("ui.nascondi_il_valore", { p: i + 1 }) : t("ui.mostra_il_valore", { p: i + 1 })}
+                  aria-pressed={shown}
+                  onClick={() => toggleReveal(r.id)}
                 >
                   {shown ? t("ui.nascondi") : t("ui.mostra")}
                 </Button>
               )}
-              <IconButton aria-label={t("ui.rimuovi_la_riga", { p: i + 1 })} icon="trash" size={16} onClick={() => onChange(rows.filter((x) => x.id !== r.id))} />
+              <IconButton
+                aria-label={t("ui.rimuovi_la_riga", { p: i + 1 })}
+                icon="trash"
+                size={16}
+                onClick={() => onChange(rows.filter((x) => x.id !== r.id))}
+              />
             </div>
           </div>
         );
       })}
       <div>
-        <Button size="sm" icon="plus" onClick={() => onChange([...rows, emptyRow()])}>{addLabel}</Button>
+        <Button size="sm" icon="plus" onClick={() => onChange([...rows, emptyRow()])}>
+          {addLabel}
+        </Button>
       </div>
     </div>
   );

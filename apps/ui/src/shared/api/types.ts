@@ -5,8 +5,7 @@
 export type Platform = "windows" | "macos" | "linux" | "android" | "ios" | "web";
 
 export type AcceleratorKind =
-  | "cpu" | "cuda" | "rocm" | "metal" | "vulkan" | "sycl" | "opencl"
-  | "directml" | "npu" | "coreml" | "qnn" | "webgpu";
+  "cpu" | "cuda" | "rocm" | "metal" | "vulkan" | "sycl" | "opencl" | "directml" | "npu" | "coreml" | "qnn" | "webgpu";
 
 export interface Accelerator {
   kind: AcceleratorKind;
@@ -291,8 +290,7 @@ export interface SettingsSchema {
 
 // ---------- Runtimes ----------
 export type RuntimeKind = "embedded" | "sidecar" | "system" | "remote";
-export type RuntimeStatus =
-  | "running" | "starting" | "available" | "installable" | "unsupported" | "stopped" | "error";
+export type RuntimeStatus = "running" | "starting" | "available" | "installable" | "unsupported" | "stopped" | "error";
 
 export interface RuntimeInfo {
   id: string;
@@ -381,7 +379,11 @@ export interface UpdateStatus {
 }
 
 // ---------- Backup and diagnostics ----------
-export interface BackupManifestFile { path: string; size: number; sha256: string }
+export interface BackupManifestFile {
+  path: string;
+  size: number;
+  sha256: string;
+}
 /** `manifest.json` of a backup archive. */
 export interface BackupManifest {
   format: number;
@@ -1365,14 +1367,25 @@ export type AgEvent = { timestamp?: number } & (
   | { type: "TOOL_CALL_END"; toolCallId: string }
   | { type: "TOOL_CALL_RESULT"; messageId: string; toolCallId: string; content: string }
   | { type: "STATE_SNAPSHOT"; snapshot: RunState }
-  | { type: "SUBAGENT_STARTED"; subagentId: string; name: string; /** Run of the sub-agent: its events are at `runEvents(runId)`. */ runId?: string }
+  | {
+      type: "SUBAGENT_STARTED";
+      subagentId: string;
+      name: string /** Run of the sub-agent: its events are at `runEvents(runId)`. */;
+      runId?: string;
+    }
   | { type: "SUBAGENT_FINISHED"; subagentId: string; result?: string }
   | { type: "CUSTOM"; name: string; value: unknown }
 );
 
 export interface RunState {
   todos?: { content: string; status: "pending" | "in_progress" | "completed" }[];
-  usage?: { prompt_tokens: number; completion_tokens: number; tokens_per_s?: number; context_used?: number; context_max?: number };
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    tokens_per_s?: number;
+    context_used?: number;
+    context_max?: number;
+  };
   runtime?: string;
   model?: string;
   /** State shared by the agents of a team run (the `team_state` tool). */
@@ -1446,7 +1459,13 @@ export interface WorkflowRun {
   pause_reason?: string;
   /** Human-readable explanation of why the run is paused or stopped. */
   pause_text?: string;
-  steps: { id: string; status: "pending" | "running" | "done" | "failed" | "skipped" | "waiting"; output?: string; error?: string; attempts?: number }[];
+  steps: {
+    id: string;
+    status: "pending" | "running" | "done" | "failed" | "skipped" | "waiting";
+    output?: string;
+    error?: string;
+    attempts?: number;
+  }[];
 }
 
 // ---------- Tools & MCP ----------
@@ -1518,7 +1537,14 @@ export interface McpServer {
    * `auth_required` (the server answered 401: «Accedi»), `disconnected` (switched off), `approval_required`
    * (a stdio command the person has not confirmed yet, or that changed since: it does not run).
    */
-  status: "connected" | "connecting" | "reconnecting" | "unreachable" | "auth_required" | "disconnected" | "approval_required";
+  status:
+    | "connected"
+    | "connecting"
+    | "reconnecting"
+    | "unreachable"
+    | "auth_required"
+    | "disconnected"
+    | "approval_required";
   /** The command waits for the confirmation of the person (`POST /api/mcp/servers/{id}/approve` with `approval_hash`). */
   approval_required?: boolean;
   approval_hash?: string;
@@ -1555,7 +1581,10 @@ export interface McpElicitation {
   message: string;
   schema: {
     type: "object";
-    properties: Record<string, { type: "string" | "number" | "integer" | "boolean"; title?: string; description?: string; enum?: string[] }>;
+    properties: Record<
+      string,
+      { type: "string" | "number" | "integer" | "boolean"; title?: string; description?: string; enum?: string[] }
+    >;
     required?: string[];
   };
 }
@@ -1753,7 +1782,15 @@ export interface PolicyRule {
   action: PolicyAction;
 }
 
-export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "Stop" | "SubagentStart" | "SubagentStop" | "PreCompact";
+export type HookEvent =
+  | "SessionStart"
+  | "UserPromptSubmit"
+  | "PreToolUse"
+  | "PostToolUse"
+  | "Stop"
+  | "SubagentStart"
+  | "SubagentStop"
+  | "PreCompact";
 
 export interface HookConfig {
   event: HookEvent;
@@ -1803,7 +1840,14 @@ export interface TrainerInfo {
 
 export interface TrainDoctor {
   device: {
-    name: string; os: string; arch: string; tier: string; memory_mb: number; vram_mb: number; unified_memory: boolean; accelerators: string[];
+    name: string;
+    os: string;
+    arch: string;
+    tier: string;
+    memory_mb: number;
+    vram_mb: number;
+    unified_memory: boolean;
+    accelerators: string[];
   };
   trainers: TrainerInfo[];
   can_train: string[];
@@ -2013,7 +2057,8 @@ export type TaskStatus = "queued" | "running" | "paused" | "succeeded" | "failed
  * budget (resuming needs `extend`). `kill_switch`: stopped by the emergency button (not even forcing resumes it).
  * `restart`: the app was restarted, nothing starts by itself. `error`: it could not start.
  */
-export type TaskPauseReason = "user" | "quiet_hours" | "battery" | "daily_budget" | "task_budget" | "kill_switch" | "restart" | "error";
+export type TaskPauseReason =
+  "user" | "quiet_hours" | "battery" | "daily_budget" | "task_budget" | "kill_switch" | "restart" | "error";
 
 export type TaskInstructionStatus = "pending" | "delivered" | "blocked";
 
@@ -2098,7 +2143,6 @@ export interface TaskResume {
 
 /** Longest instruction the engine accepts for a task (in characters). */
 export const MAX_TASK_INSTRUCTION_CHARS = 4000;
-
 
 // ---- Channels (Telegram, Slack, email) and the IMAP accounts of the mail connector
 

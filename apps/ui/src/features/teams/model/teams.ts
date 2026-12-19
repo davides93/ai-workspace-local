@@ -1,18 +1,28 @@
 // Teams: defaults, ids, normalization and the checks made before saving. Pure, so it can be tested
 // without a DOM. The rules mirror `save_team` (crates/aiw-engine/src/lib.rs).
 
-import { REMOTE_PREFIX, TEAM_PREFIX, type AgentProfile, type RemoteAgent, type TeamDef, type TeamMember, type TeamStrategy } from "../../../shared/api/types";
+import {
+  type AgentProfile,
+  REMOTE_PREFIX,
+  type RemoteAgent,
+  TEAM_PREFIX,
+  type TeamDef,
+  type TeamMember,
+  type TeamStrategy,
+} from "../../../shared/api/types";
+import { tFields, t as tr } from "../../../shared/i18n";
 import { slugify as slug, uniqueSlug } from "../../../shared/lib/slug";
 import { cleanBudget } from "../../agents/model/agents";
-
-import { t as tr, tFields } from "../../../shared/i18n";
 /** URL segment of a team that does not exist yet (`#/teams/new`); never used as a real id. */
 export const NEW_TEAM = "new";
 /** Most members a team can have. */
 export const MAX_MEMBERS = 8;
 
 export const STRATEGIES: { id: TeamStrategy; label: string; hint: string }[] = [
-  tFields({ id: "supervisor" as const }, { label: "teams.strategy_supervisor", hint: "teams.strategy_supervisor_hint" }),
+  tFields(
+    { id: "supervisor" as const },
+    { label: "teams.strategy_supervisor", hint: "teams.strategy_supervisor_hint" },
+  ),
   tFields({ id: "parallel" as const }, { label: "teams.strategy_parallel", hint: "teams.strategy_parallel_hint" }),
   tFields({ id: "pipeline" as const }, { label: "teams.strategy_pipeline", hint: "teams.strategy_pipeline_hint" }),
 ];
@@ -22,13 +32,18 @@ export const strategyInfo = (id: string) => STRATEGIES.find((s) => s.id === id);
 /** `team:<id>` is how a chat session names a team as its agent. */
 export const teamAgentId = (teamId: string): string => `${TEAM_PREFIX}${teamId}`;
 export const isTeamAgentId = (agentId: string): boolean => agentId.startsWith(TEAM_PREFIX);
-export const teamIdOf = (agentId: string): string | null => (isTeamAgentId(agentId) ? agentId.slice(TEAM_PREFIX.length) : null);
+export const teamIdOf = (agentId: string): string | null =>
+  isTeamAgentId(agentId) ? agentId.slice(TEAM_PREFIX.length) : null;
 export const isRemoteAgent = (agentId: string): boolean => agentId.startsWith(REMOTE_PREFIX);
 
 /** `Revisione` → `revisione`; never the reserved `new`. */
 export const slugify = (name: string, fallback = "team"): string => slug(name, fallback);
 export const idForNew = (name: string, existing: readonly TeamDef[]): string =>
-  uniqueSlug(slugify(name), existing.map((t) => t.id), [NEW_TEAM]);
+  uniqueSlug(
+    slugify(name),
+    existing.map((t) => t.id),
+    [NEW_TEAM],
+  );
 
 /** A new team starts as a chain of nothing: the user adds members. */
 export function blankTeam(): TeamDef {
@@ -45,7 +60,10 @@ const copyName = (name: string, existing: readonly string[]): string => {
 export const duplicateTeam = (src: TeamDef, existing: readonly TeamDef[]): TeamDef => ({
   ...structuredClone(src),
   id: "",
-  name: copyName(src.name, existing.map((t) => t.name)),
+  name: copyName(
+    src.name,
+    existing.map((t) => t.name),
+  ),
 });
 
 /** Form values trimmed the way the backend will keep them; fields that do not apply to the strategy are dropped. */
@@ -91,22 +109,44 @@ export function validateTeam(t: TeamDef, ctx: TeamContext): TeamIssue[] {
   }
   const loaded = ctx.agentsLoaded ?? ctx.agentIds.length > 0;
   const missing = (id: string) => loaded && !isRemoteAgent(id) && !ctx.agentIds.includes(id);
-  if (t.members.length === 0) issues.push({ field: "members", level: "error", message: tr("teams.aggiungi_almeno_un_membro") });
-  if (t.members.length > MAX_MEMBERS) issues.push({ field: "members", level: "error", message: tr("teams.un_team_ha_al_massimo", { max: MAX_MEMBERS }) });
+  if (t.members.length === 0)
+    issues.push({ field: "members", level: "error", message: tr("teams.aggiungi_almeno_un_membro") });
+  if (t.members.length > MAX_MEMBERS)
+    issues.push({ field: "members", level: "error", message: tr("teams.un_team_ha_al_massimo", { max: MAX_MEMBERS }) });
   const seen = new Set<string>();
   for (const m of t.members) {
     if (!m.agent) issues.push({ field: "members", level: "error", message: tr("teams.scegli_l_agente_di_ogni") });
-    else if (seen.has(m.agent)) issues.push({ field: "members", level: "error", message: tr("teams.l_agente_compare_piu_volte", { agent: m.agent }) });
-    else if (missing(m.agent)) issues.push({ field: "members", level: "error", message: tr("teams.l_agente_non_esiste_piu", { agent: m.agent }) });
+    else if (seen.has(m.agent))
+      issues.push({
+        field: "members",
+        level: "error",
+        message: tr("teams.l_agente_compare_piu_volte", { agent: m.agent }),
+      });
+    else if (missing(m.agent))
+      issues.push({
+        field: "members",
+        level: "error",
+        message: tr("teams.l_agente_non_esiste_piu", { agent: m.agent }),
+      });
     seen.add(m.agent);
   }
   if (t.strategy === "supervisor") {
     if (!t.supervisor) issues.push({ field: "supervisor", level: "error", message: tr("teams.scegli_il_supervisore") });
-    else if (missing(t.supervisor)) issues.push({ field: "supervisor", level: "error", message: tr("teams.il_supervisore_non_esiste_piu", { supervisor: t.supervisor }) });
-    else if (seen.has(t.supervisor)) issues.push({ field: "supervisor", level: "error", message: tr("teams.il_supervisore_non_puo_essere") });
+    else if (missing(t.supervisor))
+      issues.push({
+        field: "supervisor",
+        level: "error",
+        message: tr("teams.il_supervisore_non_esiste_piu", { supervisor: t.supervisor }),
+      });
+    else if (seen.has(t.supervisor))
+      issues.push({ field: "supervisor", level: "error", message: tr("teams.il_supervisore_non_puo_essere") });
   }
   if (t.strategy === "parallel" && t.aggregator && missing(t.aggregator)) {
-    issues.push({ field: "aggregator", level: "error", message: tr("teams.l_aggregatore_non_esiste_piu", { aggregator: t.aggregator }) });
+    issues.push({
+      field: "aggregator",
+      level: "error",
+      message: tr("teams.l_aggregatore_non_esiste_piu", { aggregator: t.aggregator }),
+    });
   }
   for (const v of [t.budget?.max_tokens, t.budget?.max_turns, t.budget?.max_seconds]) {
     if (v !== undefined && Number.isFinite(v) && (!Number.isInteger(v) || v < 1)) {
@@ -126,14 +166,16 @@ export interface AgentOption {
   remote?: boolean;
 }
 
-export const localOptions = (agents: readonly AgentProfile[]): AgentOption[] => agents.map((a) => ({ id: a.id, name: a.name }));
+export const localOptions = (agents: readonly AgentProfile[]): AgentOption[] =>
+  agents.map((a) => ({ id: a.id, name: a.name }));
 
 /** The remote agents (registered ones and paired devices) as `remote:<id>` choices. */
 export const remoteOptions = (remotes: readonly RemoteAgent[]): AgentOption[] =>
   remotes.map((r) => ({ id: `${REMOTE_PREFIX}${r.id}`, name: r.name, remote: true }));
 
 /** Display name of an agent id of a team: the agent's name, `remote:` ids as they are written. */
-export const agentLabel = (id: string, options: readonly AgentOption[]): string => options.find((o) => o.id === id)?.name ?? id;
+export const agentLabel = (id: string, options: readonly AgentOption[]): string =>
+  options.find((o) => o.id === id)?.name ?? id;
 
 /**
  * The profile the chat header shows for a team session, as the engine runs it

@@ -3,7 +3,11 @@ import type { ReleaseInfo } from "../../../shared/api/types";
 import { downloadPercent, updateStep } from "./update";
 
 const release = (asset: boolean): ReleaseInfo => ({
-  tag: "v0.5.0", version: "0.5.0", channel: "stable", notes: "", page: "https://github.com/o/r/releases/tag/v0.5.0",
+  tag: "v0.5.0",
+  version: "0.5.0",
+  channel: "stable",
+  notes: "",
+  page: "https://github.com/o/r/releases/tag/v0.5.0",
   asset: asset ? { name: "a.dmg", size: 10, url: "https://github.com/o/r/a.dmg" } : null,
 });
 

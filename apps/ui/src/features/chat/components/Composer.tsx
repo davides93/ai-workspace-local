@@ -1,14 +1,24 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from "react";
-import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
+import {
+  type ClipboardEvent,
+  type CSSProperties,
+  type DragEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { KbCollection, ThinkingMode } from "../../../shared/api/types";
+import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
-import type { VoiceController } from "../useVoice";
+import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
+import { activeHashQuery, type HashMatch, stripHashToken } from "../model/knowledge";
 import type { PendingFile } from "../model/pending";
-import { activeHashQuery, stripHashToken, type HashMatch } from "../model/knowledge";
+import type { VoiceController } from "../useVoice";
 import { PendingAttachments } from "./Attachments";
 import { VoiceBar } from "./VoiceBar";
 
-import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 const MAX_HEIGHT = 200;
 
 const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: fine)").matches;
@@ -18,7 +28,30 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, simple }: {
+export function Composer({
+  value,
+  onChange,
+  onSend,
+  onBranchSend,
+  onStop,
+  running,
+  waitingPrompt = false,
+  disabled,
+  placeholder,
+  modelLabel,
+  routing,
+  cloudMasked = false,
+  localOnly,
+  privacySummary,
+  onOpenPrivacy,
+  focusKey,
+  voice,
+  thinking,
+  attachments,
+  knowledge,
+  onMcpPrompt,
+  simple,
+}: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -50,7 +83,11 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   /** "Ragionamento" of the conversation; only given when the model can reason. */
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
   /** Files for the message: chosen with the paperclip, dropped on the box or pasted. Without it the box takes text only. */
-  attachments?: { items: PendingFile[]; onAdd: (files: File[], opts?: { pasted?: boolean }) => void; onRemove: (key: string) => void };
+  attachments?: {
+    items: PendingFile[];
+    onAdd: (files: File[], opts?: { pasted?: boolean }) => void;
+    onRemove: (key: string) => void;
+  };
   /** Knowledge Base collections that can be attached via the folder button or `#` in the textarea. */
   knowledge?: {
     collections: KbCollection[];
@@ -167,8 +204,13 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   };
   return (
     <div
-      className={`ws-composer${simple ? " is-simple" : ""}${waitingPrompt ? " is-prompt" : ""}${dragging ? " is-dragging" : ""}`} ref={root}
-      onDragOver={onDragOver} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}
+      className={`ws-composer${simple ? " is-simple" : ""}${waitingPrompt ? " is-prompt" : ""}${dragging ? " is-dragging" : ""}`}
+      ref={root}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={onDrop}
     >
       {attachments && <PendingAttachments items={attachments.items} onRemove={attachments.onRemove} />}
       {knowledge && knowledge.selected.length > 0 && (
@@ -188,7 +230,13 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
         </ul>
       )}
       {voice && voice.convo !== "off" && (
-        <VoiceBar convo={voice.convo} level={voice.level} waiting={voice.waitingApproval} backend={voice.status?.backend} onStop={voice.stopConvo} />
+        <VoiceBar
+          convo={voice.convo}
+          level={voice.level}
+          waiting={voice.waitingApproval}
+          backend={voice.status?.backend}
+          onStop={voice.stopConvo}
+        />
       )}
       <div className="ws-composer-anchor">
         {kbOpen && knowledge && (
@@ -231,163 +279,209 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
             </div>
           </div>
         )}
-      <div className="ws-composer-box">
-        {attachments && (
-          <>
-            <input
-              ref={picker} type="file" multiple hidden tabIndex={-1} aria-hidden="true"
-              onChange={(e) => {
-                attachments.onAdd(Array.from(e.target.files ?? []));
-                e.target.value = ""; // the same file can be chosen again
+        <div className="ws-composer-box">
+          {attachments && (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(e) => {
+                  attachments.onAdd(Array.from(e.target.files ?? []));
+                  e.target.value = ""; // the same file can be chosen again
+                }}
+              />
+              <IconButton
+                icon="paperclip"
+                className="ws-attach"
+                aria-label={t("chat.allega_un_file_o_un")}
+                title={t("chat.allega_un_file_o_un_2")}
+                disabled={disabled}
+                onClick={() => picker.current?.click()}
+              />
+            </>
+          )}
+          {knowledge && (
+            <IconButton
+              icon="folder"
+              className={`ws-attach ws-knowledge-btn${kbOpen || knowledge.selected.length > 0 ? " is-on" : ""}`}
+              aria-label={t("chat.allega_conoscenza")}
+              title={t("chat.allega_conoscenza_hint")}
+              aria-haspopup="dialog"
+              aria-expanded={kbOpen}
+              aria-controls={kbOpen ? kbPopoverId : undefined}
+              disabled={disabled}
+              onClick={() => {
+                setHashMatch(null);
+                setKbOpen(!kbOpen);
               }}
             />
+          )}
+          {onMcpPrompt && (
             <IconButton
-              icon="paperclip" className="ws-attach" aria-label={t("chat.allega_un_file_o_un")}
-              title={t("chat.allega_un_file_o_un_2")} disabled={disabled} onClick={() => picker.current?.click()}
+              icon="plug"
+              aria-label={t("chat.prompt_mcp")}
+              title={t("chat.inserisci_un_prompt_di_un")}
+              disabled={disabled}
+              onClick={onMcpPrompt}
             />
-          </>
-        )}
-        {knowledge && (
-          <IconButton
-            icon="folder"
-            className={`ws-attach ws-knowledge-btn${kbOpen || knowledge.selected.length > 0 ? " is-on" : ""}`}
-            aria-label={t("chat.allega_conoscenza")}
-            title={t("chat.allega_conoscenza_hint")}
-            aria-haspopup="dialog"
-            aria-expanded={kbOpen}
-            aria-controls={kbOpen ? kbPopoverId : undefined}
+          )}
+          <textarea
+            ref={ref}
+            id="composer"
+            aria-label={t("chat.messaggio")}
+            aria-describedby={hintId}
+            rows={1}
+            placeholder={placeholder}
+            value={value}
             disabled={disabled}
-            onClick={() => {
-              setHashMatch(null);
-              setKbOpen(!kbOpen);
+            onChange={(e) => {
+              const next = e.target.value;
+              onChange(next);
+              if (knowledge) {
+                const cursor = e.target.selectionStart ?? next.length;
+                const match = activeHashQuery(next, cursor);
+                if (match) {
+                  setHashMatch(match);
+                  setKbOpen(true);
+                } else if (hashMatch) {
+                  setKbOpen(false);
+                }
+              }
+            }}
+            onPaste={onPaste}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (kbOpen) {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setKbOpen(false);
+                  return;
+                }
+                if (e.key === "ArrowDown" && filteredCollections.length > 0) {
+                  e.preventDefault();
+                  setKbActiveIndex((i) => (i + 1) % filteredCollections.length);
+                  return;
+                }
+                if (e.key === "ArrowUp" && filteredCollections.length > 0) {
+                  e.preventDefault();
+                  setKbActiveIndex((i) => (i - 1 + filteredCollections.length) % filteredCollections.length);
+                  return;
+                }
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.altKey &&
+                  filteredCollections.length > 0
+                ) {
+                  e.preventDefault();
+                  chooseCollection(filteredCollections[Math.min(kbActiveIndex, filteredCollections.length - 1)]);
+                  return;
+                }
+              }
+              if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                if (canSend) onSend();
+                else if (running && canBranchSend) onBranchSend?.();
+              } else if (e.key === "Escape" && running && !converse) {
+                e.preventDefault();
+                onStop();
+              }
             }}
           />
-        )}
-        {onMcpPrompt && (
-          <IconButton icon="plug" aria-label={t("chat.prompt_mcp")} title={t("chat.inserisci_un_prompt_di_un")} disabled={disabled} onClick={onMcpPrompt} />
-        )}
-        <textarea
-          ref={ref}
-          id="composer"
-          aria-label={t("chat.messaggio")}
-          aria-describedby={hintId}
-          rows={1}
-          placeholder={placeholder}
-          value={value}
-          disabled={disabled}
-          onChange={(e) => {
-            const next = e.target.value;
-            onChange(next);
-            if (knowledge) {
-              const cursor = e.target.selectionStart ?? next.length;
-              const match = activeHashQuery(next, cursor);
-              if (match) {
-                setHashMatch(match);
-                setKbOpen(true);
-              } else if (hashMatch) {
-                setKbOpen(false);
-              }
-            }
-          }}
-          onPaste={onPaste}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (kbOpen) {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setKbOpen(false);
-                return;
-              }
-              if (e.key === "ArrowDown" && filteredCollections.length > 0) {
-                e.preventDefault();
-                setKbActiveIndex((i) => (i + 1) % filteredCollections.length);
-                return;
-              }
-              if (e.key === "ArrowUp" && filteredCollections.length > 0) {
-                e.preventDefault();
-                setKbActiveIndex((i) => (i - 1 + filteredCollections.length) % filteredCollections.length);
-                return;
-              }
-              if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && filteredCollections.length > 0) {
-                e.preventDefault();
-                chooseCollection(filteredCollections[Math.min(kbActiveIndex, filteredCollections.length - 1)]);
-                return;
-              }
-            }
-            if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-              e.preventDefault();
-              if (canSend) onSend();
-              else if (running && canBranchSend) onBranchSend?.();
-            } else if (e.key === "Escape" && running && !converse) {
-              e.preventDefault();
-              onStop();
-            }
-          }}
-        />
-        {voice && voice.supported && (
-          <>
-            {simple ? (
-              <Button
-                variant="default" icon={voice.dictation === "busy" ? "more" : "mic"}
-                className={`ws-mic ws-mic-labelled ${voice.dictation}`}
-                aria-pressed={voice.dictation === "rec"}
-                title={!voice.available ? t("chat.voce_non_disponibile", { p: voice.status?.detail ?? "" }) : undefined}
-                disabled={disabled || voice.dictation === "busy" || converse}
-                style={voice.dictation === "rec" ? { "--mic-level": voice.level } as CSSProperties : undefined}
-                onClick={voice.toggleDictation}
-              >{voice.dictation === "rec" ? t("chat.dettatura_ferma") : t("chat.dettatura_detta")}</Button>
-            ) : (
-              <IconButton
-              icon={voice.dictation === "busy" ? "more" : "mic"}
-              className={`ws-mic ${voice.dictation}`}
-              aria-label={voice.dictation === "rec" ? t("chat.ferma_la_dettatura") : t("chat.detta_il_messaggio")}
-              aria-pressed={voice.dictation === "rec"}
-              title={!voice.available ? t("chat.voce_non_disponibile", { p: voice.status?.detail ?? "" }) : voice.dictation === "rec" ? t("chat.ferma_la_dettatura") : t("chat.detta", { p: voice.status?.backend ?? "trascrizione locale" })}
-              disabled={disabled || voice.dictation === "busy" || converse}
-              style={voice.dictation === "rec" ? { "--mic-level": voice.level } as CSSProperties : undefined}
-              onClick={voice.toggleDictation}
-            />
-            )}
-            {!simple && <IconButton
-              icon="wave"
-              className={`ws-talk ${converse ? "on" : ""}`}
-              aria-label={converse ? t("chat.termina_la_conversazione_a_voce") : t("chat.conversazione_a_voce")}
-              aria-pressed={converse}
-              title={converse ? t("chat.termina_la_conversazione_a_voce_2") : t("chat.conversazione_a_voce_parli_l")}
-              disabled={disabled || voice.dictation !== "off"}
-              onClick={voice.toggleConvo}
-            />}
-          </>
-        )}
-        {onBranchSend && (
-          <Button
-            variant="default"
-            icon="branch"
-            className="ws-branch-send"
-            onClick={onBranchSend}
-            disabled={!canBranchSend}
-            title={t("chat.chiedi_in_nuovo_branch")}
-          >
-            <span className="ws-branch-send-label">{t("chat.chiedi_in_nuovo_branch")}</span>
-          </Button>
-        )}
-        {running && (
-          <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">{t("chat.ferma")}</Button>
-        )}
-        {(!running || waitingPrompt) && (
-          <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
-        )}
-      </div>
+          {voice && voice.supported && (
+            <>
+              {simple ? (
+                <Button
+                  variant="default"
+                  icon={voice.dictation === "busy" ? "more" : "mic"}
+                  className={`ws-mic ws-mic-labelled ${voice.dictation}`}
+                  aria-pressed={voice.dictation === "rec"}
+                  title={
+                    !voice.available ? t("chat.voce_non_disponibile", { p: voice.status?.detail ?? "" }) : undefined
+                  }
+                  disabled={disabled || voice.dictation === "busy" || converse}
+                  style={voice.dictation === "rec" ? ({ "--mic-level": voice.level } as CSSProperties) : undefined}
+                  onClick={voice.toggleDictation}
+                >
+                  {voice.dictation === "rec" ? t("chat.dettatura_ferma") : t("chat.dettatura_detta")}
+                </Button>
+              ) : (
+                <IconButton
+                  icon={voice.dictation === "busy" ? "more" : "mic"}
+                  className={`ws-mic ${voice.dictation}`}
+                  aria-label={voice.dictation === "rec" ? t("chat.ferma_la_dettatura") : t("chat.detta_il_messaggio")}
+                  aria-pressed={voice.dictation === "rec"}
+                  title={
+                    !voice.available
+                      ? t("chat.voce_non_disponibile", { p: voice.status?.detail ?? "" })
+                      : voice.dictation === "rec"
+                        ? t("chat.ferma_la_dettatura")
+                        : t("chat.detta", { p: voice.status?.backend ?? "trascrizione locale" })
+                  }
+                  disabled={disabled || voice.dictation === "busy" || converse}
+                  style={voice.dictation === "rec" ? ({ "--mic-level": voice.level } as CSSProperties) : undefined}
+                  onClick={voice.toggleDictation}
+                />
+              )}
+              {!simple && (
+                <IconButton
+                  icon="wave"
+                  className={`ws-talk ${converse ? "on" : ""}`}
+                  aria-label={converse ? t("chat.termina_la_conversazione_a_voce") : t("chat.conversazione_a_voce")}
+                  aria-pressed={converse}
+                  title={
+                    converse ? t("chat.termina_la_conversazione_a_voce_2") : t("chat.conversazione_a_voce_parli_l")
+                  }
+                  disabled={disabled || voice.dictation !== "off"}
+                  onClick={voice.toggleConvo}
+                />
+              )}
+            </>
+          )}
+          {onBranchSend && (
+            <Button
+              variant="default"
+              icon="branch"
+              className="ws-branch-send"
+              onClick={onBranchSend}
+              disabled={!canBranchSend}
+              title={t("chat.chiedi_in_nuovo_branch")}
+            >
+              <span className="ws-branch-send-label">{t("chat.chiedi_in_nuovo_branch")}</span>
+            </Button>
+          )}
+          {running && (
+            <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">
+              {t("chat.ferma")}
+            </Button>
+          )}
+          {(!running || waitingPrompt) && (
+            <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>
+              {t("chat.invia")}
+            </Button>
+          )}
+        </div>
       </div>
       <div className="ws-composer-meta">
         {thinking && !simple && (
           <label className="ws-think" title={THINKING_HINT[thinking.value]}>
             <span>{tr("chat.ragionamento_2")}</span>
             <Select
-              aria-label={t("chat.ragionamento")} value={thinking.value}
+              aria-label={t("chat.ragionamento")}
+              value={thinking.value}
               onChange={(e) => isThinkingMode(e.target.value) && thinking.onChange(e.target.value)}
             >
-              {THINKING_MODES.map((m) => <option key={m} value={m}>{THINKING_LABEL[m]}</option>)}
+              {THINKING_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {THINKING_LABEL[m]}
+                </option>
+              ))}
             </Select>
           </label>
         )}
@@ -399,33 +493,55 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
                 className="ws-composer-badge"
                 title={t(
                   routing === "cloud"
-                    ? (cloudMasked ? "chat.badge_cloud_masked_hint" : "chat.badge_cloud_hint")
+                    ? cloudMasked
+                      ? "chat.badge_cloud_masked_hint"
+                      : "chat.badge_cloud_hint"
                     : "chat.badge_locale_hint",
                 )}
               >
                 {routing === "cloud" && cloudMasked && <Icon name="shield" size={12} />}
-                {t(routing === "cloud" ? (cloudMasked ? "chat.badge_cloud_masked" : "chat.badge_cloud") : "chat.badge_locale")}
+                {t(
+                  routing === "cloud"
+                    ? cloudMasked
+                      ? "chat.badge_cloud_masked"
+                      : "chat.badge_cloud"
+                    : "chat.badge_locale",
+                )}
               </Pill>
             )}
-            {modelLabel && <span className="mono ws-composer-model" title={t("chat.runtime_e_modello_della_sessione")}>{modelLabel}</span>}
+            {modelLabel && (
+              <span className="mono ws-composer-model" title={t("chat.runtime_e_modello_della_sessione")}>
+                {modelLabel}
+              </span>
+            )}
           </span>
         )}
-        {simple && (localOnly !== undefined || privacySummary) && (
-          onOpenPrivacy ? (
+        {simple &&
+          (localOnly !== undefined || privacySummary) &&
+          (onOpenPrivacy ? (
             <button type="button" className="ws-composer-privacy" onClick={onOpenPrivacy}>
-              {localOnly ? t("settings.privacy_solo_locale_attivo") : (privacySummary ?? t("settings.privacy_solo_locale_spento"))}
+              {localOnly
+                ? t("settings.privacy_solo_locale_attivo")
+                : (privacySummary ?? t("settings.privacy_solo_locale_spento"))}
             </button>
           ) : (
             <span className="ws-composer-privacy">
-              {localOnly ? t("settings.privacy_solo_locale_attivo") : (privacySummary ?? t("settings.privacy_solo_locale_spento"))}
+              {localOnly
+                ? t("settings.privacy_solo_locale_attivo")
+                : (privacySummary ?? t("settings.privacy_solo_locale_spento"))}
             </span>
-          )
-        )}
+          ))}
         <span id={hintId} className={simple ? "sr-only" : "ws-composer-hint"}>
           {running ? (
             <>{trNode("chat.risposta_in_corso_per_fermarla", { kbd: <kbd>{tr("chat.esc")}</kbd> })}</>
           ) : (
-            <>{trNode("chat.per_inviare_per_andare_a", { kbd: <kbd>{tr("chat.invio")}</kbd>, kbd2: <kbd>{tr("chat.maiusc")}</kbd>, kbd3: <kbd>{tr("chat.invio")}</kbd> })}</>
+            <>
+              {trNode("chat.per_inviare_per_andare_a", {
+                kbd: <kbd>{tr("chat.invio")}</kbd>,
+                kbd2: <kbd>{tr("chat.maiusc")}</kbd>,
+                kbd3: <kbd>{tr("chat.invio")}</kbd>,
+              })}
+            </>
           )}
         </span>
       </div>

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // Smoke test of the mockup build: opens dist-mockup/index.html on every route of the route table
 // (src/app/routes.tsx), at 1440x900 and 390x844, in light and dark theme, and fails on
 //   - console errors and uncaught page errors,
@@ -21,8 +22,8 @@
 //
 // `AIW_SMOKE_HTML` points the script at another build.
 
-import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectRoutePaths } from "./lib/routes.mjs";
@@ -72,7 +73,6 @@ if (routePaths.length === 0) {
 }
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
-
 /** `simple`: a visit of the simple interface that must end on `simple.lands`; otherwise a developer visit that must stay on `routePath`. */
 async function visit(page, routePath, size, theme, lang, problems, errors, simple) {
   errors.length = 0;
@@ -84,9 +84,11 @@ async function visit(page, routePath, size, theme, lang, problems, errors, simpl
   await page.waitForSelector("#main", { timeout: 8000 }).catch(() => {
     errors.push("l'app non si è avviata in 8 s (manca #main)");
   });
-  await page.waitForFunction(() => !document.querySelector('[aria-label="Caricamento"]'), null, { timeout: 8000 }).catch(() => {
-    errors.push("la pagina è rimasta in caricamento (skeleton) per 8 s");
-  });
+  await page
+    .waitForFunction(() => !document.querySelector('[aria-label="Caricamento"]'), null, { timeout: 8000 })
+    .catch(() => {
+      errors.push("la pagina è rimasta in caricamento (skeleton) per 8 s");
+    });
   await page.waitForTimeout(250);
 
   const m = await page.evaluate(() => {
@@ -109,7 +111,8 @@ async function visit(page, routePath, size, theme, lang, problems, errors, simpl
   const fail = (msg) => problems.push(`${tag}: ${msg}`);
   const wanted = simple ? simple.lands : routePath;
   // The route opened as asked (a session of the chat counts as the chat).
-  if (m.hash !== wanted && !m.hash.startsWith(`${wanted}/`)) fail(`l'indirizzo finale è "#${m.hash}" invece di "#${wanted}"`);
+  if (m.hash !== wanted && !m.hash.startsWith(`${wanted}/`))
+    fail(`l'indirizzo finale è "#${m.hash}" invece di "#${wanted}"`);
   if (m.lang !== lang) fail(`<html lang> è "${m.lang}" invece di "${lang}"`);
   if (m.theme !== theme) fail(`tema "${m.theme}" invece di "${theme}"`);
   if (m.docOverflow > 1) fail(`scroll orizzontale del documento (+${m.docOverflow}px)`);
@@ -129,7 +132,9 @@ let browser;
 try {
   browser = await chromium.launch();
 } catch (e) {
-  console.error(`Impossibile avviare Chromium: ${e.message}\nInstalla il browser con "npx playwright install chromium".`);
+  console.error(
+    `Impossibile avviare Chromium: ${e.message}\nInstalla il browser con "npx playwright install chromium".`,
+  );
   process.exit(2);
 }
 
@@ -138,49 +143,57 @@ const results = new Map(); // route -> Map("1440 light" -> ok)
 let visits = 0;
 
 try {
-  for (const lang of LANGS) for (const size of SIZES) {
-    for (const theme of THEMES) {
-      const ctx = await browser.newContext({ viewport: size.viewport, colorScheme: theme, locale: lang === "it" ? "it-IT" : "en-US" });
-      await ctx.addInitScript(([t, l]) => {
-        try {
-          localStorage.setItem("aiw.theme", t);
-          localStorage.setItem("aiw.ui.language", l);
-        } catch {
-          /* storage unavailable */
-        }
-      }, [theme, lang]);
-      const page = await ctx.newPage();
-      const errors = [];
-      page.on("console", (msg) => {
-        if (msg.type() !== "error") return;
-        errors.push(`errore in console: ${msg.text()}`);
-      });
-      // The app is local-first: a build opened from a file must not reach for any network origin (fonts included).
-      page.on("request", (req) => {
-        if (/^https?:/.test(req.url())) errors.push(`richiesta di rete verso ${req.url()}`);
-      });
-      page.on("pageerror", (e) => errors.push(`errore non gestito: ${e.message}`));
-      page.on("crash", () => errors.push("la pagina è andata in crash"));
+  for (const lang of LANGS)
+    for (const size of SIZES) {
+      for (const theme of THEMES) {
+        const ctx = await browser.newContext({
+          viewport: size.viewport,
+          colorScheme: theme,
+          locale: lang === "it" ? "it-IT" : "en-US",
+        });
+        await ctx.addInitScript(
+          ([t, l]) => {
+            try {
+              localStorage.setItem("aiw.theme", t);
+              localStorage.setItem("aiw.ui.language", l);
+            } catch {
+              /* storage unavailable */
+            }
+          },
+          [theme, lang],
+        );
+        const page = await ctx.newPage();
+        const errors = [];
+        page.on("console", (msg) => {
+          if (msg.type() !== "error") return;
+          errors.push(`errore in console: ${msg.text()}`);
+        });
+        // The app is local-first: a build opened from a file must not reach for any network origin (fonts included).
+        page.on("request", (req) => {
+          if (/^https?:/.test(req.url())) errors.push(`richiesta di rete verso ${req.url()}`);
+        });
+        page.on("pageerror", (e) => errors.push(`errore non gestito: ${e.message}`));
+        page.on("crash", () => errors.push("la pagina è andata in crash"));
 
-      const todo = [
-        ...SIMPLE_VISITS.map((v) => ({ key: v.label, routePath: v.hash, simple: v })),
-        ...routePaths.map((routePath) => ({ key: routePath, routePath, simple: undefined })),
-      ];
-      for (const { key, routePath, simple } of todo) {
-        const before = problems.length;
-        try {
-          await visit(page, routePath, size, theme, lang, problems, errors, simple);
-        } catch (e) {
-          problems.push(`${key} · ${size.name} · ${theme} · ${lang}: ${e.message}`);
+        const todo = [
+          ...SIMPLE_VISITS.map((v) => ({ key: v.label, routePath: v.hash, simple: v })),
+          ...routePaths.map((routePath) => ({ key: routePath, routePath, simple: undefined })),
+        ];
+        for (const { key, routePath, simple } of todo) {
+          const before = problems.length;
+          try {
+            await visit(page, routePath, size, theme, lang, problems, errors, simple);
+          } catch (e) {
+            problems.push(`${key} · ${size.name} · ${theme} · ${lang}: ${e.message}`);
+          }
+          visits++;
+          const row = results.get(key) ?? new Map();
+          row.set(`${lang} ${size.name} ${theme}`, problems.length === before);
+          results.set(key, row);
         }
-        visits++;
-        const row = results.get(key) ?? new Map();
-        row.set(`${lang} ${size.name} ${theme}`, problems.length === before);
-        results.set(key, row);
+        await ctx.close();
       }
-      await ctx.close();
     }
-  }
 } finally {
   await browser.close();
 }
@@ -195,7 +208,9 @@ for (const r of rows) {
 }
 for (const w of warnings) console.warn(`attenzione: ${w}`);
 const seconds = ((Date.now() - started) / 1000).toFixed(1);
-console.log(`\n${routePaths.length} rotte di Sviluppatore + ${SIMPLE_VISITS.length} visite della modalità semplice x ${LANGS.length} lingue x ${SIZES.length} dimensioni x ${THEMES.length} temi = ${visits} visite in ${seconds} s`);
+console.log(
+  `\n${routePaths.length} rotte di Sviluppatore + ${SIMPLE_VISITS.length} visite della modalità semplice x ${LANGS.length} lingue x ${SIZES.length} dimensioni x ${THEMES.length} temi = ${visits} visite in ${seconds} s`,
+);
 if (problems.length > 0) {
   console.error(`\n${problems.length} problemi:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   process.exit(1);

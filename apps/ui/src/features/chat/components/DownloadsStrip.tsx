@@ -1,9 +1,8 @@
+import { t } from "../../../shared/i18n";
 import { formatPercent } from "../../../shared/lib/format";
 import { Meter } from "../../../shared/ui";
 import { downloadFraction } from "../../home/model/overview";
 import { isActiveDownload, useDownloads } from "../../models/api";
-
-import { t } from "../../../shared/i18n";
 /**
  * The downloads that are going on, in a compact strip above the message box (the simple interface has no Modelli page to watch them
  * in). Nothing when there are none. No live region: the meter has its value, and a percentage read out at every step would drown the chat.

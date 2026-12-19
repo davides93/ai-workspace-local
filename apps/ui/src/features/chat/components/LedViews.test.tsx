@@ -8,9 +8,9 @@ import type { EvalReport, Session } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { ReportDetail } from "../../evals/components/ReportDetail";
 import { RecentSessions } from "../../home/components/RecentSessions";
+import { RUN_STATUS_LABEL } from "../model/labels";
 import { SessionItem } from "./SessionItem";
 import { SubagentCard } from "./SubagentCard";
-import { RUN_STATUS_LABEL } from "../model/labels";
 
 afterEach(cleanup);
 
@@ -31,31 +31,34 @@ describe("SessionItem Led accessibility", () => {
     ["running", "run", () => RUN_STATUS_LABEL.running],
     ["cancelled", "warn", () => RUN_STATUS_LABEL.cancelled],
     [undefined, "off", () => t("chat.nessun_run")],
-  ] as const)("renders tone %s with a single localized sr-only label for status %s", (lastStatus, expectedTone, expectedLabel) => {
-    const { container } = render(
-      <ul>
-        <SessionItem
-          session={baseSession({ last_status: lastStatus })}
-          agentName="Operatore"
-          active={false}
-          renaming={false}
-          reflecting={false}
-          onSelect={vi.fn()}
-          onRename={vi.fn()}
-          onRenamed={vi.fn()}
-          onReflect={vi.fn()}
-          onDelete={vi.fn()}
-        />
-      </ul>,
-    );
-    const led = container.querySelector(".ws-session-meta .led");
-    expect(led).toHaveAttribute("data-tone", expectedTone);
-    expect(led).not.toHaveAttribute("aria-hidden");
-    expect(led?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-    const srLabels = container.querySelectorAll(".ws-session-meta .sr-only");
-    expect(srLabels).toHaveLength(1);
-    expect(srLabels[0]?.textContent).toBe(expectedLabel());
-  });
+  ] as const)(
+    "renders tone %s with a single localized sr-only label for status %s",
+    (lastStatus, expectedTone, expectedLabel) => {
+      const { container } = render(
+        <ul>
+          <SessionItem
+            session={baseSession({ last_status: lastStatus })}
+            agentName="Operatore"
+            active={false}
+            renaming={false}
+            reflecting={false}
+            onSelect={vi.fn()}
+            onRename={vi.fn()}
+            onRenamed={vi.fn()}
+            onReflect={vi.fn()}
+            onDelete={vi.fn()}
+          />
+        </ul>,
+      );
+      const led = container.querySelector(".ws-session-meta .led");
+      expect(led).toHaveAttribute("data-tone", expectedTone);
+      expect(led).not.toHaveAttribute("aria-hidden");
+      expect(led?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+      const srLabels = container.querySelectorAll(".ws-session-meta .sr-only");
+      expect(srLabels).toHaveLength(1);
+      expect(srLabels[0]?.textContent).toBe(expectedLabel());
+    },
+  );
 });
 
 describe("SubagentCard Led accessibility", () => {
@@ -64,10 +67,7 @@ describe("SubagentCard Led accessibility", () => {
     const { container } = render(
       <ApiProvider api={{} as Transport}>
         <QueryClientProvider client={qc}>
-          <SubagentCard
-            it={{ kind: "subagent", id: "sub-1", name: "Ricercatore" }}
-            renderItem={() => null}
-          />
+          <SubagentCard it={{ kind: "subagent", id: "sub-1", name: "Ricercatore" }} renderItem={() => null} />
         </QueryClientProvider>
       </ApiProvider>,
     );
@@ -85,7 +85,12 @@ describe("RecentSessions Led accessibility", () => {
       sessions: async () => [
         baseSession({ id: "s-ok", title: "Done chat", last_status: "succeeded", updated_at: "2026-01-01T10:05:00Z" }),
         baseSession({ id: "s-fail", title: "Failed chat", last_status: "failed", updated_at: "2026-01-01T10:04:00Z" }),
-        baseSession({ id: "s-warn", title: "Cancelled chat", last_status: "cancelled", updated_at: "2026-01-01T10:03:00Z" }),
+        baseSession({
+          id: "s-warn",
+          title: "Cancelled chat",
+          last_status: "cancelled",
+          updated_at: "2026-01-01T10:03:00Z",
+        }),
         baseSession({ id: "s-off", title: "Fresh chat", last_status: undefined, updated_at: "2026-01-01T10:02:00Z" }),
       ],
       agents: async () => [],

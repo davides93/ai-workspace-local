@@ -1,15 +1,14 @@
 import { useState } from "react";
 import { navigate } from "../../../app/router";
-import { Button, DecisionDialog, EmptyState, Field, Icon, Panel, Textarea } from "../../../shared/ui";
+import type { EvalSuite } from "../../../shared/api/types";
+import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
-import type { EvalSuite } from "../../../shared/api/types";
+import { Button, DecisionDialog, EmptyState, Field, Icon, Panel, Textarea } from "../../../shared/ui";
 import { useDeleteEvalSuite, useSaveEvalSuite } from "../api";
 import { blankSuite, parseSuiteText, suiteText } from "../model/evals";
 import { OptimizeDialog } from "./OptimizeDialog";
 import { RunDialog } from "./RunDialog";
-
-import { t as tr, tNode as trNode, t } from "../../../shared/i18n";
 export const NEW_SUITE = "new";
 
 /** Free id for a new suite: `nuova-suite`, `nuova-suite-2`… */
@@ -34,7 +33,14 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
   const [deleting, setDeleting] = useState(false);
 
   if (!isNew && !saved) {
-    return <EmptyState icon="check" headingLevel={isPhone ? 1 : 3} title={tr("evals.suite_non_trovata")} description={tr("evals.potrebbe_essere_stata_eliminata_da")} />;
+    return (
+      <EmptyState
+        icon="check"
+        headingLevel={isPhone ? 1 : 3}
+        title={tr("evals.suite_non_trovata")}
+        description={tr("evals.potrebbe_essere_stata_eliminata_da")}
+      />
+    );
   }
   const dirty = text !== initial;
   const parsed = parseSuiteText(text);
@@ -55,12 +61,36 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
     <div className="stack stack-lg ev-detail">
       <Panel
         headingLevel={isPhone ? 1 : 2}
-        title={saved?.name ?? tr("evals.nuova_suite")} icon="check"
+        title={saved?.name ?? tr("evals.nuova_suite")}
+        icon="check"
         actions={
           <>
-            {saved && <Button variant="primary" icon="play" onClick={() => setRunning(true)} disabled={dirty} title={dirty ? t("evals.salva_le_modifiche_prima_di") : undefined}>{tr("evals.esegui_2")}</Button>}
-            {saved && <Button icon="sparkle" onClick={() => setOptimizing(true)} disabled={dirty} title={dirty ? t("evals.salva_le_modifiche_prima_di_2") : t("evals.prova_varianti_del_prompt_di")}>{tr("evals.ottimizza_il_prompt")}</Button>}
-            {saved && <Button variant="ghost" icon="trash" onClick={() => setDeleting(true)}>{tr("evals.elimina")}</Button>}
+            {saved && (
+              <Button
+                variant="primary"
+                icon="play"
+                onClick={() => setRunning(true)}
+                disabled={dirty}
+                title={dirty ? t("evals.salva_le_modifiche_prima_di") : undefined}
+              >
+                {tr("evals.esegui_2")}
+              </Button>
+            )}
+            {saved && (
+              <Button
+                icon="sparkle"
+                onClick={() => setOptimizing(true)}
+                disabled={dirty}
+                title={dirty ? t("evals.salva_le_modifiche_prima_di_2") : t("evals.prova_varianti_del_prompt_di")}
+              >
+                {tr("evals.ottimizza_il_prompt")}
+              </Button>
+            )}
+            {saved && (
+              <Button variant="ghost" icon="trash" onClick={() => setDeleting(true)}>
+                {tr("evals.elimina")}
+              </Button>
+            )}
           </>
         }
       >
@@ -69,26 +99,51 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
           {(shown?.tasks ?? []).map((t) => (
             <li key={t.id}>
               <b className="mono text-sm">{t.id}</b>
-              <span className="faint text-xs">{Array.isArray(t.graders) ? t.graders.map((g) => g.kind).join(", ") : ""}</span>
+              <span className="faint text-xs">
+                {Array.isArray(t.graders) ? t.graders.map((g) => g.kind).join(", ") : ""}
+              </span>
             </li>
           ))}
         </ol>
       </Panel>
 
       <Panel title={tr("evals.definizione_json")} icon="file">
-        <Field
-          label={tr("evals.suite")} htmlFor="ev-json" error={error}
-          hint={tr("evals.id_nome_task_con_prompt")}
-        >
+        <Field label={tr("evals.suite")} htmlFor="ev-json" error={error} hint={tr("evals.id_nome_task_con_prompt")}>
           <Textarea
-            id="ev-json" className="mono ev-json" rows={18} spellCheck={false} value={text}
-            onChange={(e) => { setText(e.target.value); setLocalError(undefined); save.reset(); }}
+            id="ev-json"
+            className="mono ev-json"
+            rows={18}
+            spellCheck={false}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setLocalError(undefined);
+              save.reset();
+            }}
           />
         </Field>
-        <p className="faint text-xs row"><Icon name="shield" size={13} /> {trNode("evals.i_grader_eseguono_comandi_con", { code: <code>{tr("evals.command")}</code>, code2: <code>~/.aiw/evals</code> })}</p>
+        <p className="faint text-xs row">
+          <Icon name="shield" size={13} />{" "}
+          {trNode("evals.i_grader_eseguono_comandi_con", {
+            code: <code>{tr("evals.command")}</code>,
+            code2: <code>~/.aiw/evals</code>,
+          })}
+        </p>
         <div className="row ev-actions">
-          <Button variant="primary" onClick={submit} disabled={save.isPending || (!dirty && !isNew)}>{save.isPending ? tr("evals.salvataggio") : isNew ? tr("evals.crea_suite") : tr("evals.salva")}</Button>
-          <Button variant="ghost" onClick={() => { setText(initial); setLocalError(undefined); save.reset(); }} disabled={!dirty || save.isPending}>{tr("evals.annulla_modifiche")}</Button>
+          <Button variant="primary" onClick={submit} disabled={save.isPending || (!dirty && !isNew)}>
+            {save.isPending ? tr("evals.salvataggio") : isNew ? tr("evals.crea_suite") : tr("evals.salva")}
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setText(initial);
+              setLocalError(undefined);
+              save.reset();
+            }}
+            disabled={!dirty || save.isPending}
+          >
+            {tr("evals.annulla_modifiche")}
+          </Button>
         </div>
       </Panel>
 
@@ -96,11 +151,25 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
       {optimizing && saved && <OptimizeDialog suite={saved} onClose={() => setOptimizing(false)} />}
       {deleting && saved && (
         <DecisionDialog
-          title={t("evals.eliminare", { name: saved.name })} confirmLabel={t("evals.elimina")} pending={remove.isPending} error={remove.error}
-          onCancel={() => { setDeleting(false); remove.reset(); }}
-          onConfirm={() => remove.mutate(saved.id, { onSuccess: () => { setDeleting(false); navigate("/evals/suites", { replace: true }); } })}
+          title={t("evals.eliminare", { name: saved.name })}
+          confirmLabel={t("evals.elimina")}
+          pending={remove.isPending}
+          error={remove.error}
+          onCancel={() => {
+            setDeleting(false);
+            remove.reset();
+          }}
+          onConfirm={() =>
+            remove.mutate(saved.id, {
+              onSuccess: () => {
+                setDeleting(false);
+                navigate("/evals/suites", { replace: true });
+              },
+            })
+          }
         >
-          {tr("evals.la_suite_sparisce_i_report")}</DecisionDialog>
+          {tr("evals.la_suite_sparisce_i_report")}
+        </DecisionDialog>
       )}
     </div>
   );

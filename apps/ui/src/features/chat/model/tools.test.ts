@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { imageExtension, resultPreview, resultStatus, splitMcpName, toolCategory, toolDuration, toolTitle } from "./tools";
+import {
+  imageExtension,
+  resultPreview,
+  resultStatus,
+  splitMcpName,
+  toolCategory,
+  toolDuration,
+  toolTitle,
+} from "./tools";
 
 describe("toolCategory", () => {
   it("groups the built-in tools", () => {
@@ -19,7 +27,16 @@ describe("toolCategory", () => {
   });
   it("groups browser, computer-use and MCP tools by prefix", () => {
     expect(toolCategory("browser_navigate")).toMatchObject({ id: "browser", icon: "globe" });
-    for (const n of ["browser_tabs", "browser_tab_new", "browser_select", "browser_hover", "browser_upload", "browser_downloads", "browser_eval", "browser_console"]) {
+    for (const n of [
+      "browser_tabs",
+      "browser_tab_new",
+      "browser_select",
+      "browser_hover",
+      "browser_upload",
+      "browser_downloads",
+      "browser_eval",
+      "browser_console",
+    ]) {
       expect(toolCategory(n)).toMatchObject({ id: "browser", icon: "globe" });
     }
     expect(toolCategory("computer_screenshot")).toMatchObject({ id: "computer", icon: "mouse" });

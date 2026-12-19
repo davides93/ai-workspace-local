@@ -24,7 +24,10 @@ describe("toUploads / localAttachments", () => {
   it("encodes the bytes as base64 and shows them to the row of the message just sent", async () => {
     const files = [toPending(file("a.txt", "text/plain", "ciao")), toPending(file("b.png", "image/png", "RIFF"))];
     const uploads = await toUploads(files);
-    expect(uploads).toEqual([{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }, { name: "b.png", mime: "image/png", data: "UklGRg==" }]);
+    expect(uploads).toEqual([
+      { name: "a.txt", mime: "text/plain", data: "Y2lhbw==" },
+      { name: "b.png", mime: "image/png", data: "UklGRg==" },
+    ]);
     expect(localAttachments(files, uploads)).toMatchObject([
       { id: files[0].key, name: "a.txt", size: 4, kind: "text", data: "Y2lhbw==" },
       { id: files[1].key, name: "b.png", kind: "image", data: "UklGRg==" },

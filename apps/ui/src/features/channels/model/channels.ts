@@ -1,4 +1,11 @@
-import type { ChannelInfo, ChannelKind, ChannelMode, ChannelPatch, ChannelState, MailAccount } from "../../../shared/api/types";
+import type {
+  ChannelInfo,
+  ChannelKind,
+  ChannelMode,
+  ChannelPatch,
+  ChannelState,
+  MailAccount,
+} from "../../../shared/api/types";
 import { SECRET_MASK } from "../../../shared/api/types";
 
 import { t } from "../../../shared/i18n";
@@ -33,96 +40,216 @@ export const CHANNEL_KINDS: KindInfo[] = [
   {
     id: "telegram",
     label: "Telegram",
-    get blurb() { return t("channels.scrivi_all_assistente_da_telegram"); },
-    get steps() { return [
-      t("channels.apri_telegram_e_scrivi_a"),
-      t("channels.scegli_un_nome_e_un"),
-      t("channels.incolla_qui_sotto_il_token"),
-      // The code is read by the connector: the channel must be on before it can be answered.
-      t("channels.accendi_il_canale"),
-      t("channels.premi_genera_il_codice_e"),
-    ]; },
-    secrets: [{ key: "bot_token", get label() { return t("channels.token_del_bot"); }, placeholder: "123456:ABC-DEF…" }],
+    get blurb() {
+      return t("channels.scrivi_all_assistente_da_telegram");
+    },
+    get steps() {
+      return [
+        t("channels.apri_telegram_e_scrivi_a"),
+        t("channels.scegli_un_nome_e_un"),
+        t("channels.incolla_qui_sotto_il_token"),
+        // The code is read by the connector: the channel must be on before it can be answered.
+        t("channels.accendi_il_canale"),
+        t("channels.premi_genera_il_codice_e"),
+      ];
+    },
+    secrets: [
+      {
+        key: "bot_token",
+        get label() {
+          return t("channels.token_del_bot");
+        },
+        placeholder: "123456:ABC-DEF…",
+      },
+    ],
     settings: [],
-    get allowedLabel() { return t("channels.chi_puo_scrivere"); },
-    get allowedHint() { return t("channels.il_numero_di_telegram_di"); },
-    get allowedPlaceholder() { return t("channels.numero_per_esempio_123456789"); },
+    get allowedLabel() {
+      return t("channels.chi_puo_scrivere");
+    },
+    get allowedHint() {
+      return t("channels.il_numero_di_telegram_di");
+    },
+    get allowedPlaceholder() {
+      return t("channels.numero_per_esempio_123456789");
+    },
   },
   {
     id: "slack",
     label: "Slack",
-    get blurb() { return t("channels.scrivi_all_assistente_in_un"); },
-    get steps() { return [
-      t("channels.su_api_slack_com_apps"),
-      t("channels.in_socket_mode_attiva_socket"),
-      t("channels.in_oauth_permissions_aggiungi_i"),
-      t("channels.in_event_subscriptions_attiva_gli"),
-      t("channels.in_app_home_consenti_i"),
-    ]; },
+    get blurb() {
+      return t("channels.scrivi_all_assistente_in_un");
+    },
+    get steps() {
+      return [
+        t("channels.su_api_slack_com_apps"),
+        t("channels.in_socket_mode_attiva_socket"),
+        t("channels.in_oauth_permissions_aggiungi_i"),
+        t("channels.in_event_subscriptions_attiva_gli"),
+        t("channels.in_app_home_consenti_i"),
+      ];
+    },
     secrets: [
-      { key: "app_token", get label() { return t("channels.token_dell_app_xapp"); }, placeholder: "xapp-1-…" },
-      { key: "bot_token", get label() { return t("channels.token_del_bot_xoxb"); }, placeholder: "xoxb-…" },
+      {
+        key: "app_token",
+        get label() {
+          return t("channels.token_dell_app_xapp");
+        },
+        placeholder: "xapp-1-…",
+      },
+      {
+        key: "bot_token",
+        get label() {
+          return t("channels.token_del_bot_xoxb");
+        },
+        placeholder: "xoxb-…",
+      },
     ],
     settings: [],
-    get allowedLabel() { return t("channels.chi_puo_scrivere"); },
-    get allowedHint() { return t("channels.gli_identificativi_slack_delle_persone"); },
-    get allowedPlaceholder() { return t("channels.per_esempio_u024be7lh"); },
+    get allowedLabel() {
+      return t("channels.chi_puo_scrivere");
+    },
+    get allowedHint() {
+      return t("channels.gli_identificativi_slack_delle_persone");
+    },
+    get allowedPlaceholder() {
+      return t("channels.per_esempio_u024be7lh");
+    },
   },
   {
     id: "email",
     label: "Email",
-    get blurb() { return t("channels.scrivi_un_email_all_assistente"); },
-    get steps() { return [
-      t("channels.crea_una_casella_dedicata_all"),
-      t("channels.per_gmail_e_microsoft_serve_2"),
-      t("channels.scrivi_i_server_di_posta"),
-      t("channels.scrivi_gli_indirizzi_che_possono"),
-      t("channels.accendi_il_canale_e_premi"),
-    ]; },
+    get blurb() {
+      return t("channels.scrivi_un_email_all_assistente");
+    },
+    get steps() {
+      return [
+        t("channels.crea_una_casella_dedicata_all"),
+        t("channels.per_gmail_e_microsoft_serve_2"),
+        t("channels.scrivi_i_server_di_posta"),
+        t("channels.scrivi_gli_indirizzi_che_possono"),
+        t("channels.accendi_il_canale_e_premi"),
+      ];
+    },
     secrets: [
-      { key: "imap_password", get label() { return t("channels.password_della_posta_in_arrivo"); }, get placeholder() { return t("channels.password_per_le_app"); } },
-      { key: "smtp_password", get label() { return t("channels.password_della_posta_in_uscita"); }, get placeholder() { return t("channels.password_per_le_app"); } },
+      {
+        key: "imap_password",
+        get label() {
+          return t("channels.password_della_posta_in_arrivo");
+        },
+        get placeholder() {
+          return t("channels.password_per_le_app");
+        },
+      },
+      {
+        key: "smtp_password",
+        get label() {
+          return t("channels.password_della_posta_in_uscita");
+        },
+        get placeholder() {
+          return t("channels.password_per_le_app");
+        },
+      },
     ],
     settings: [
-      { key: "imap_host", get label() { return t("channels.server_imap"); }, placeholder: "imap.example.com" },
-      { key: "imap_user", get label() { return t("channels.utente_imap"); }, placeholder: "assistente@example.com" },
-      { key: "smtp_host", get label() { return t("channels.server_smtp"); }, placeholder: "smtp.example.com" },
-      { key: "smtp_user", get label() { return t("channels.utente_smtp"); }, get placeholder() { return t("channels.come_l_utente_imap_se"); } },
-      { key: "from", get label() { return t("channels.indirizzo_da_cui_rispondere"); }, placeholder: "assistente@example.com" },
+      {
+        key: "imap_host",
+        get label() {
+          return t("channels.server_imap");
+        },
+        placeholder: "imap.example.com",
+      },
+      {
+        key: "imap_user",
+        get label() {
+          return t("channels.utente_imap");
+        },
+        placeholder: "assistente@example.com",
+      },
+      {
+        key: "smtp_host",
+        get label() {
+          return t("channels.server_smtp");
+        },
+        placeholder: "smtp.example.com",
+      },
+      {
+        key: "smtp_user",
+        get label() {
+          return t("channels.utente_smtp");
+        },
+        get placeholder() {
+          return t("channels.come_l_utente_imap_se");
+        },
+      },
+      {
+        key: "from",
+        get label() {
+          return t("channels.indirizzo_da_cui_rispondere");
+        },
+        placeholder: "assistente@example.com",
+      },
     ],
-    get allowedLabel() { return t("channels.indirizzi_che_possono_scrivere"); },
-    get allowedHint() { return t("channels.solo_la_posta_da_questi"); },
+    get allowedLabel() {
+      return t("channels.indirizzi_che_possono_scrivere");
+    },
+    get allowedHint() {
+      return t("channels.solo_la_posta_da_questi");
+    },
     allowedPlaceholder: "nome@example.com",
   },
 ];
 
 export const kindInfo = (kind: ChannelKind): KindInfo => CHANNEL_KINDS.find((k) => k.id === kind) ?? CHANNEL_KINDS[0];
 
-export const MODE_LABEL: Record<ChannelMode, string> = { get read_only() { return t("channels.solo_lettura"); }, get ask() { return t("channels.chiede_conferma"); } };
+export const MODE_LABEL: Record<ChannelMode, string> = {
+  get read_only() {
+    return t("channels.solo_lettura");
+  },
+  get ask() {
+    return t("channels.chiede_conferma");
+  },
+};
 
 export const MODE_NOTE: Record<ChannelMode, string> = {
-  get read_only() { return t("channels.l_assistente_puo_rispondere_e"); },
-  get ask() { return t("channels.l_assistente_puo_agire_ma"); },
+  get read_only() {
+    return t("channels.l_assistente_puo_rispondere_e");
+  },
+  get ask() {
+    return t("channels.l_assistente_puo_agire_ma");
+  },
 };
 
 export const downgradeNote = (): string => t("channels.l_assistente_scelto_ha_la");
 
 export const STATE_LABEL: Record<ChannelState, string> = {
-  get off() { return t("channels.spento"); },
-  get connecting() { return t("channels.si_sta_collegando"); },
-  get connected() { return t("channels.connesso"); },
-  get error() { return t("channels.errore"); },
-  get unavailable() { return t("channels.non_disponibile"); },
+  get off() {
+    return t("channels.spento");
+  },
+  get connecting() {
+    return t("channels.si_sta_collegando");
+  },
+  get connected() {
+    return t("channels.connesso");
+  },
+  get error() {
+    return t("channels.errore");
+  },
+  get unavailable() {
+    return t("channels.non_disponibile");
+  },
 };
 
 export type StateTone = "ok" | "run" | "crit" | "off" | "warn";
-export const stateTone = (s: ChannelState): StateTone => (s === "connected" ? "ok" : s === "connecting" ? "run" : s === "error" ? "crit" : s === "unavailable" ? "warn" : "off");
+export const stateTone = (s: ChannelState): StateTone =>
+  s === "connected" ? "ok" : s === "connecting" ? "run" : s === "error" ? "crit" : s === "unavailable" ? "warn" : "off";
 
 export const alwaysOnNote = (): string => t("channels.i_canali_funzionano_solo_mentre");
 
 /** Which secrets still need a value before the channel can be turned on. */
 export function missingSecrets(channel: Pick<ChannelInfo, "kind" | "secrets">): string[] {
-  return kindInfo(channel.kind).secrets.filter((f) => !channel.secrets[f.key]).map((f) => f.label);
+  return kindInfo(channel.kind)
+    .secrets.filter((f) => !channel.secrets[f.key])
+    .map((f) => f.label);
 }
 
 /** Why the channel cannot be turned on yet, in plain words; null when it can. */
@@ -152,7 +279,9 @@ export function pairProblem(channel: ChannelInfo): string | null {
 /** The sentence under the counters: how many messages from strangers were dropped. */
 export function ignoredNote(n: number): string {
   if (n === 0) return t("channels.nessun_messaggio_ignorato");
-  return n === 1 ? t("channels.1_messaggio_ignorato_da_sconosciuti") : t("channels.messaggi_ignorati_da_sconosciuti", { n });
+  return n === 1
+    ? t("channels.1_messaggio_ignorato_da_sconosciuti")
+    : t("channels.messaggi_ignorati_da_sconosciuti", { n });
 }
 
 /** The body of a save: only the secrets the person actually typed (an untouched field stays masked and is kept). */
@@ -165,7 +294,13 @@ export function secretsToSend(typed: Record<string, string>): Record<string, str
 /** What changed between the stored channel and the form, as a PATCH body (empty when nothing changed). */
 export function diffPatch(
   stored: ChannelInfo,
-  form: { name: string; mode: ChannelMode; allowed: string[]; settings: Record<string, string>; typedSecrets: Record<string, string> },
+  form: {
+    name: string;
+    mode: ChannelMode;
+    allowed: string[];
+    settings: Record<string, string>;
+    typedSecrets: Record<string, string>;
+  },
 ): ChannelPatch {
   const patch: ChannelPatch = {};
   if (form.name.trim() !== stored.name) patch.name = form.name.trim();
@@ -192,7 +327,14 @@ export function minutesLeft(expiresAt: string, now = Date.now()): number {
 
 export const MAIL_ACCOUNT_LIMIT = 5;
 
-export const emptyAccount = (): MailAccount => ({ id: "", host: "", port: 993, username: "", password: "", folders: ["INBOX"] });
+export const emptyAccount = (): MailAccount => ({
+  id: "",
+  host: "",
+  port: 993,
+  username: "",
+  password: "",
+  folders: ["INBOX"],
+});
 
 /** Plain-words problem with an account form; null when it can be saved. */
 export function accountProblem(a: MailAccount): string | null {
@@ -207,5 +349,8 @@ export const hasStoredPassword = (a: MailAccount): boolean => a.password === SEC
 
 /** Folders typed one per line or separated by commas. */
 export function parseFolders(raw: string): string[] {
-  return raw.split(/[\n,]/).map((f) => f.trim()).filter(Boolean);
+  return raw
+    .split(/[\n,]/)
+    .map((f) => f.trim())
+    .filter(Boolean);
 }

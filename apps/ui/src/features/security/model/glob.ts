@@ -1,4 +1,5 @@
 import { t as tr } from "../../../shared/i18n";
+
 // Port of the glob dialect of the Rust crate `globset` (0.4.21) with the options the backend uses:
 // `Glob::new(pattern)` — `*` and `?` also match `/`, `\` escapes, `{a,b}` alternates, `[a-z]` classes,
 // `**` as a whole path component. See crates/aiw-agent/src/policy.rs and hooks.rs.
@@ -54,11 +55,22 @@ class Parser {
   parse(): Token[] {
     for (let c = this.bump(); c !== undefined; c = this.bump()) {
       switch (c) {
-        case "?": this.push({ t: "any" }); break;
-        case "*": this.star(); break;
-        case "[": this.cls(); break;
-        case "{": this.altStack.push(this.branches.length); this.branches.push([]); break;
-        case "}": this.closeAlt(); break;
+        case "?":
+          this.push({ t: "any" });
+          break;
+        case "*":
+          this.star();
+          break;
+        case "[":
+          this.cls();
+          break;
+        case "{":
+          this.altStack.push(this.branches.length);
+          this.branches.push([]);
+          break;
+        case "}":
+          this.closeAlt();
+          break;
         case ",":
           if (this.altStack.length === 0) this.push({ t: "lit", c: "," });
           else this.branches.push([]);
@@ -69,7 +81,8 @@ class Parser {
           this.push({ t: "lit", c: n });
           break;
         }
-        default: this.push({ t: "lit", c });
+        default:
+          this.push({ t: "lit", c });
       }
     }
     if (this.branches.length > 1) throw new GlobSyntaxError(tr("security.unclosed_brace"));
@@ -172,12 +185,24 @@ function toRegexSource(tokens: Token[]): string {
   let re = "";
   for (const tok of tokens) {
     switch (tok.t) {
-      case "lit": re += esc(tok.c); break;
-      case "any": re += "."; break;
-      case "star": re += ".*"; break;
-      case "rprefix": re += "(?:/?|.*/)"; break;
-      case "rsuffix": re += "/.*"; break;
-      case "rzero": re += "(?:/|/.*/)"; break;
+      case "lit":
+        re += esc(tok.c);
+        break;
+      case "any":
+        re += ".";
+        break;
+      case "star":
+        re += ".*";
+        break;
+      case "rprefix":
+        re += "(?:/?|.*/)";
+        break;
+      case "rsuffix":
+        re += "/.*";
+        break;
+      case "rzero":
+        re += "(?:/|/.*/)";
+        break;
       case "class":
         re += `[${tok.negated ? "^" : ""}${tok.ranges.map(([a, b]) => (a === b ? esc(a) : `${esc(a)}-${esc(b)}`)).join("")}]`;
         break;

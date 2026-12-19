@@ -1,4 +1,4 @@
-import { useRef, useState, type AriaAttributes, type ClipboardEvent, type KeyboardEvent } from "react";
+import { type AriaAttributes, type ClipboardEvent, type KeyboardEvent, useRef, useState } from "react";
 import { cx } from "../lib/cx";
 import { splitList } from "../lib/tokens";
 import { mergeDescribedBy, useFieldIds } from "./Field";
@@ -12,7 +12,20 @@ import { t as tr } from "../i18n";
  * the last one, pasting several values adds them all. `parse` decides how a line splits: the
  * default splits on whitespace and commas; pass `splitShellWords` to keep spaces inside quotes.
  */
-export function TagInput({ id, label, value, onChange, parse = splitList, liveSplit = false, unique = false, placeholder, mono = true, disabled, describedBy, "aria-invalid": ariaInvalid }: {
+export function TagInput({
+  id,
+  label,
+  value,
+  onChange,
+  parse = splitList,
+  liveSplit = false,
+  unique = false,
+  placeholder,
+  mono = true,
+  disabled,
+  describedBy,
+  "aria-invalid": ariaInvalid,
+}: {
   /** Id of the text field, so a `<label htmlFor>` can name it. */
   id?: string;
   /** Accessible name of the whole group. */
@@ -71,8 +84,16 @@ export function TagInput({ id, label, value, onChange, parse = splitList, liveSp
     >
       {value.map((t, i) => (
         <span className="ti-tag" key={`${i}-${t}`}>
-          <span className="ti-text" title={t}>{t === "" ? "\"\"" : t}</span>
-          <button type="button" className="ti-x" aria-label={tr("ui.rimuovi_2", { p: t === "" ? "argomento vuoto" : t })} disabled={disabled} onClick={() => removeAt(i)}>
+          <span className="ti-text" title={t}>
+            {t === "" ? '""' : t}
+          </span>
+          <button
+            type="button"
+            className="ti-x"
+            aria-label={tr("ui.rimuovi_2", { p: t === "" ? "argomento vuoto" : t })}
+            disabled={disabled}
+            onClick={() => removeAt(i)}
+          >
             <Icon name="close" size={12} />
           </button>
         </span>

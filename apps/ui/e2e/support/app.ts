@@ -1,7 +1,7 @@
-import { expect, test as base, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { test as base, expect, type Page } from "@playwright/test";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const mockupPath = path.resolve(process.env.AIW_E2E_HTML ?? path.join(root, "dist-mockup", "index.html"));
@@ -49,7 +49,11 @@ export async function openApp(page: Page, route = "/", opts: OpenOptions = {}): 
   await expect(page.getByLabel(/^(Caricamento|Loading)$/)).toHaveCount(0);
   if (mode === "developer") {
     const want = pathOf(route);
-    await expect.poll(() => new URL(page.url()).hash.replace(/^#/, "").split("?")[0], { message: `developer mode opens ${want} as asked` }).toMatch(new RegExp(`^${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/|$)`));
+    await expect
+      .poll(() => new URL(page.url()).hash.replace(/^#/, "").split("?")[0], {
+        message: `developer mode opens ${want} as asked`,
+      })
+      .toMatch(new RegExp(`^${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/|$)`));
   }
 }
 

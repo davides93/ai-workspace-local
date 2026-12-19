@@ -1,4 +1,4 @@
-import { Fragment, StrictMode, useEffect, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode, StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./shared/styles/fonts.css";
 import "./shared/styles/tokens.css";
@@ -9,8 +9,8 @@ import "./shared/styles/utilities.css";
 import { App } from "./app/App";
 import { Providers } from "./app/providers";
 import { createTransport, type Transport } from "./shared/api/transport";
-import { errorMessage } from "./shared/lib/errors";
 import { ensureLocale, getLocale, t, useLocale } from "./shared/i18n";
+import { errorMessage } from "./shared/lib/errors";
 import { initTheme } from "./shared/lib/theme";
 
 initTheme();
@@ -23,7 +23,9 @@ function BootError({ error, onRetry }: { error: unknown; onRetry: () => void }) 
     <div className="boot" role="alert">
       <h1>{t("shell.non_riesco_ad_avviare_il")}</h1>
       <p className="muted">{errorMessage(error)}</p>
-      <button type="button" className="btn primary" onClick={onRetry}>{t("shell.riprova")}</button>
+      <button type="button" className="btn primary" onClick={onRetry}>
+        {t("shell.riprova")}
+      </button>
     </div>
   );
 }
@@ -51,7 +53,12 @@ function Boot() {
   }, [attempt]);
 
   if (state.status === "error") return <BootError error={state.error} onRetry={() => setAttempt((n) => n + 1)} />;
-  if (state.status === "loading") return <div className="boot muted" role="status">{t("shell.avvio_del_workspace")}</div>;
+  if (state.status === "loading")
+    return (
+      <div className="boot muted" role="status">
+        {t("shell.avvio_del_workspace")}
+      </div>
+    );
   return (
     <Providers api={state.api}>
       <LocaleBoundary>

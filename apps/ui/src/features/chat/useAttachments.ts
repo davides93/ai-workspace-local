@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { addWithLimits } from "../../shared/lib/attachments";
 import { toast } from "../../shared/lib/toast";
-import { toPending, type PendingFile } from "./model/pending";
+import { type PendingFile, toPending } from "./model/pending";
 
 /**
  * Files chosen for the next message. `add` keeps what fits the limits (the same as the server's)
@@ -17,12 +17,18 @@ export function useAttachments() {
     setFilesState(next);
   }, []);
 
-  const add = useCallback((picked: File[], opts: { pasted?: boolean } = {}) => {
-    if (picked.length === 0) return;
-    const { files: next, errors } = addWithLimits(latest.current, picked.map((f) => toPending(f, opts.pasted)));
-    setFiles(next);
-    errors.forEach((e) => toast(e, "crit"));
-  }, [setFiles]);
+  const add = useCallback(
+    (picked: File[], opts: { pasted?: boolean } = {}) => {
+      if (picked.length === 0) return;
+      const { files: next, errors } = addWithLimits(
+        latest.current,
+        picked.map((f) => toPending(f, opts.pasted)),
+      );
+      setFiles(next);
+      for (const e of errors) toast(e, "crit");
+    },
+    [setFiles],
+  );
   const remove = useCallback((key: string) => setFiles(latest.current.filter((f) => f.key !== key)), [setFiles]);
   const clear = useCallback(() => setFiles([]), [setFiles]);
   /** Puts back the files of a message that could not be sent, before anything chosen since. */

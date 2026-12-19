@@ -1,9 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { MAX_LESSON_CONTENT_CHARS, MAX_LESSON_TITLE_CHARS, type Lesson } from "../../../shared/api/types";
-import { approvedMessage, checkLessonEdit, editOf, memoryPendingFor, pendingFor, reflectedMessage, rememberText, withDecided } from "./lessons";
+import { type Lesson, MAX_LESSON_CONTENT_CHARS, MAX_LESSON_TITLE_CHARS } from "../../../shared/api/types";
+import {
+  approvedMessage,
+  checkLessonEdit,
+  editOf,
+  memoryPendingFor,
+  pendingFor,
+  reflectedMessage,
+  rememberText,
+  withDecided,
+} from "./lessons";
 
 const lesson = (id: string, session_id: string, status: Lesson["status"] = "pending"): Lesson => ({
-  id, session_id, agent_id: "operator", kind: "memory", title: "Titolo", content: "Contenuto", reason: "perché", status, created_at: "t",
+  id,
+  session_id,
+  agent_id: "operator",
+  kind: "memory",
+  title: "Titolo",
+  content: "Contenuto",
+  reason: "perché",
+  status,
+  created_at: "t",
 });
 
 describe("checkLessonEdit", () => {
@@ -13,7 +30,10 @@ describe("checkLessonEdit", () => {
   it("refuses empty or too long text, like the engine", () => {
     expect(checkLessonEdit(" ", "x")).toMatchObject({ ok: false });
     expect(checkLessonEdit("t", " \n")).toMatchObject({ ok: false });
-    expect(checkLessonEdit("t".repeat(MAX_LESSON_TITLE_CHARS + 1), "x")).toMatchObject({ ok: false, error: expect.stringContaining(String(MAX_LESSON_TITLE_CHARS)) });
+    expect(checkLessonEdit("t".repeat(MAX_LESSON_TITLE_CHARS + 1), "x")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining(String(MAX_LESSON_TITLE_CHARS)),
+    });
     expect(checkLessonEdit("t", "x".repeat(MAX_LESSON_CONTENT_CHARS + 1))).toMatchObject({ ok: false });
     expect(checkLessonEdit("t".repeat(MAX_LESSON_TITLE_CHARS), "x".repeat(MAX_LESSON_CONTENT_CHARS)).ok).toBe(true);
   });
@@ -41,7 +61,10 @@ describe("lists", () => {
     const list = [lesson("a", "s"), lesson("b", "s")];
     const done = lesson("a", "s", "approved");
     expect(withDecided(list, done, true).map((l) => l.id)).toEqual(["b"]);
-    expect(withDecided(list, done, false).map((l) => [l.id, l.status])).toEqual([["a", "approved"], ["b", "pending"]]);
+    expect(withDecided(list, done, false).map((l) => [l.id, l.status])).toEqual([
+      ["a", "approved"],
+      ["b", "pending"],
+    ]);
     expect(withDecided(undefined, lesson("n", "s"), true).map((l) => l.id)).toEqual(["n"]);
   });
   it("says where the lesson went", () => {

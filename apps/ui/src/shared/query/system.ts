@@ -1,18 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../api/context";
+import { t } from "../i18n";
 import { isUnauthorized } from "../lib/errors";
 import { toast } from "../lib/toast";
 import { qk } from "./keys";
 import { useWorkspaceEventsConnected } from "./workspaceEvents";
-
-import { t } from "../i18n";
 /** Polling interval of the system snapshot (device, version, pairing code, peers). */
 export const SYSTEM_POLL_MS = 15_000;
 
 export function useSystem() {
   const api = useApi();
   const live = useWorkspaceEventsConnected();
-  return useQuery({ queryKey: qk.system(), queryFn: () => api.system(), refetchInterval: live ? false : SYSTEM_POLL_MS });
+  return useQuery({
+    queryKey: qk.system(),
+    queryFn: () => api.system(),
+    refetchInterval: live ? false : SYSTEM_POLL_MS,
+  });
 }
 
 /**
@@ -47,6 +50,7 @@ export function useKill() {
       void qc.invalidateQueries({ queryKey: qk.tasks.all() });
       void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
     },
-    onError: (e) => toast(t("lib.kill_switch_non_riuscito", { error: String(e instanceof Error ? e.message : e) }), "crit"),
+    onError: (e) =>
+      toast(t("lib.kill_switch_non_riuscito", { error: String(e instanceof Error ? e.message : e) }), "crit"),
   });
 }

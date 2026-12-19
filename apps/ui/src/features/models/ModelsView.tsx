@@ -1,20 +1,21 @@
 import { ProfilesPanel } from "../agents/components/ProfilesPanel";
 import "../agents/agents.css";
 import { navigate, useParams } from "../../app/router";
-import { isApplePhoneOrTablet } from "../../shared/lib/platform";
 import { formatBytes, formatMb } from "../../shared/lib/format";
+import { isApplePhoneOrTablet } from "../../shared/lib/platform";
 import { useSystem } from "../../shared/query/system";
 import { Page, PageHeader, QueryState, TabPanel, Tabs } from "../../shared/ui";
 import { isActiveDownload, useDownloads, useModels } from "./api";
 import { ActiveDownloadsStrip } from "./components/ActiveDownloadsStrip";
 import { CatalogTab } from "./components/CatalogTab";
-import { GalleryTab } from "./components/GalleryTab";
 import { DiscoverTab } from "./components/DiscoverTab";
 import { DownloadsTab } from "./components/DownloadsTab";
+import { GalleryTab } from "./components/GalleryTab";
 import { InstalledTab } from "./components/InstalledTab";
 import "./models.css";
 
 import { t as tr } from "../../shared/i18n";
+
 type Tab = "gallery" | "installed" | "discover" | "downloads" | "catalog" | "profiles";
 const TABS: Tab[] = ["gallery", "installed", "discover", "downloads", "catalog", "profiles"];
 /** Tab of `/models`: the gallery on iPhone and iPad, the installed models elsewhere. */
@@ -35,11 +36,20 @@ export function ModelsView() {
   return (
     <Page>
       <PageHeader
-        eyebrow={tr("nav.group_inference")} title={tr("models.modelli")}
-        subtitle={tr("models.disponibili_su_disco_memoria_disponibile", { p: models.data?.length ?? 0, p2: formatBytes(totalInstalled), p3: formatMb(system.data?.device.memory_mb), p4: vram ? `, VRAM ${formatMb(vram)}` : "" })}
+        eyebrow={tr("nav.group_inference")}
+        title={tr("models.modelli")}
+        subtitle={tr("models.disponibili_su_disco_memoria_disponibile", {
+          p: models.data?.length ?? 0,
+          p2: formatBytes(totalInstalled),
+          p3: formatMb(system.data?.device.memory_mb),
+          p4: vram ? `, VRAM ${formatMb(vram)}` : "",
+        })}
       />
       <Tabs
-        idPrefix="models" label={tr("models.sezioni_dei_modelli")} value={tab} onChange={(t) => navigate(t === defaultTab() ? "/models" : `/models/${t}`)}
+        idPrefix="models"
+        label={tr("models.sezioni_dei_modelli")}
+        value={tab}
+        onChange={(t) => navigate(t === defaultTab() ? "/models" : `/models/${t}`)}
         tabs={[
           { id: "gallery", label: tr("models.galleria") },
           { id: "installed", label: tr("models.disponibili_qui"), count: models.data?.length },

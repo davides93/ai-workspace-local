@@ -3,7 +3,11 @@ import { joinShellWords, splitList, splitShellWords } from "./tokens";
 
 describe("splitShellWords", () => {
   it("splits on whitespace", () => {
-    expect(splitShellWords("npx -y  @modelcontextprotocol/server-filesystem")).toEqual(["npx", "-y", "@modelcontextprotocol/server-filesystem"]);
+    expect(splitShellWords("npx -y  @modelcontextprotocol/server-filesystem")).toEqual([
+      "npx",
+      "-y",
+      "@modelcontextprotocol/server-filesystem",
+    ]);
     expect(splitShellWords("  ")).toEqual([]);
     expect(splitShellWords("")).toEqual([]);
   });

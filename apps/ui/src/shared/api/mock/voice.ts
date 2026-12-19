@@ -1,7 +1,7 @@
 // Demo of the neural speech: a Piper with four voices "installed" and a tone in place of the speech.
 
-import type { SpeakRequest, Speech, TtsStatus, TtsVoice } from "../types";
 import { ApiError } from "../http";
+import type { SpeakRequest, Speech, TtsStatus, TtsVoice } from "../types";
 
 export const MOCK_MAX_CHARS = 4000;
 
@@ -21,22 +21,44 @@ const SERVER_VOICES: TtsVoice[] = [
 
 /** What the engine would report with Piper installed (the demo has no server unless an address is set). */
 export function mockTtsStatus(eff: Record<string, unknown>): TtsStatus {
-  const setting = (["auto", "system", "piper", "openai"].includes(String(eff["voice.tts.engine"])) ? eff["voice.tts.engine"] : "auto") as TtsStatus["setting"];
+  const setting = (
+    ["auto", "system", "piper", "openai"].includes(String(eff["voice.tts.engine"])) ? eff["voice.tts.engine"] : "auto"
+  ) as TtsStatus["setting"];
   const server = String(eff["voice.tts.server_url"] ?? "").trim() !== "";
-  const engine: TtsStatus["engine"] = setting === "system" ? "system" : setting === "openai" ? (server ? "openai" : "system") : setting === "auto" || setting === "piper" ? "piper" : "system";
+  const engine: TtsStatus["engine"] =
+    setting === "system"
+      ? "system"
+      : setting === "openai"
+        ? server
+          ? "openai"
+          : "system"
+        : setting === "auto" || setting === "piper"
+          ? "piper"
+          : "system";
   const voices = engine === "piper" ? PIPER_VOICES : engine === "openai" ? SERVER_VOICES : [];
   const chosen = (eff["voice.tts.voice"] ?? {}) as Record<string, string>;
   const picks: Record<string, string> = {};
   for (const lang of ["it", "en"]) {
-    const v = voices.find((x) => x.language === lang && x.id === chosen[lang]) ?? voices.find((x) => x.language === lang);
+    const v =
+      voices.find((x) => x.language === lang && x.id === chosen[lang]) ?? voices.find((x) => x.language === lang);
     if (v) picks[lang] = v.id;
   }
   return {
     setting,
     engine,
     neural: engine !== "system",
-    backend: engine === "piper" ? `Piper · ${picks.it ?? "it_it-paola-medium"}` : engine === "openai" ? `${String(eff["voice.tts.server_url"])} · ${picks.it ?? "if_sara"}` : null,
-    detail: engine === "system" ? (setting === "openai" ? "indica l'indirizzo del server della voce (per esempio http://localhost:8880)" : null) : null,
+    backend:
+      engine === "piper"
+        ? `Piper · ${picks.it ?? "it_it-paola-medium"}`
+        : engine === "openai"
+          ? `${String(eff["voice.tts.server_url"])} · ${picks.it ?? "if_sara"}`
+          : null,
+    detail:
+      engine === "system"
+        ? setting === "openai"
+          ? "indica l'indirizzo del server della voce (per esempio http://localhost:8880)"
+          : null
+        : null,
     voices,
     languages: engine === "piper" ? ["en", "it"] : [],
     any_language: engine === "openai",
@@ -51,7 +73,11 @@ export function toneWav(ms: number, rate = 16000): Uint8Array {
   const samples = Math.round((rate * ms) / 1000);
   const out = new Uint8Array(44 + samples * 2);
   const v = new DataView(out.buffer);
-  const tag = (at: number, s: string) => [...s].forEach((c, i) => out.set([c.charCodeAt(0)], at + i));
+  const tag = (at: number, s: string) => {
+    [...s].forEach((c, i) => {
+      out.set([c.charCodeAt(0)], at + i);
+    });
+  };
   tag(0, "RIFF");
   v.setUint32(4, 36 + samples * 2, true);
   tag(8, "WAVEfmt ");
@@ -83,8 +109,10 @@ export function mockSpeak(req: SpeakRequest, eff: Record<string, unknown>): Spee
   const status = mockTtsStatus(eff);
   const text = req.text.trim();
   if (!text) throw new ApiError(400, "nessun testo da leggere");
-  if ([...text].length > MOCK_MAX_CHARS) throw new ApiError(400, `testo troppo lungo: massimo ${MOCK_MAX_CHARS} caratteri`);
-  if (!status.neural) throw new ApiError(422, "la voce neurale non è attiva: nessun motore installato, si usano le voci del sistema");
+  if ([...text].length > MOCK_MAX_CHARS)
+    throw new ApiError(400, `testo troppo lungo: massimo ${MOCK_MAX_CHARS} caratteri`);
+  if (!status.neural)
+    throw new ApiError(422, "la voce neurale non è attiva: nessun motore installato, si usano le voci del sistema");
   const ms = Math.min(1800, Math.max(250, text.length * 20));
   return { mime: "audio/wav", audio: base64Of(toneWav(ms)), backend: status.backend ?? "demo", elapsed_ms: 40 };
 }

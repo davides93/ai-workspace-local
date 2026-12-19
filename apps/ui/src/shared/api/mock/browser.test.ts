@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../http";
 import type { AgEvent, BrowserState, Question } from "../types";
-import { MockTransport } from "./index";
 import { BrowserDemo } from "./browser";
+import { MockTransport } from "./index";
 
 const noAnswer = () => {};
 
@@ -15,10 +15,21 @@ const frameText = (b: BrowserDemo): string => {
 describe("the browser of the demo", () => {
   it("is closed until the agent opens a page, and a closed browser has no frame", () => {
     const b = new BrowserDemo();
-    expect(b.state()).toMatchObject({ running: false, mode: "agent", page: null, handover: null, dialog: null, focus: null });
+    expect(b.state()).toMatchObject({
+      running: false,
+      mode: "agent",
+      page: null,
+      handover: null,
+      dialog: null,
+      focus: null,
+    });
     expect(b.frame()).toEqual({ running: false });
     b.open("quotes");
-    expect(b.state()).toMatchObject({ running: true, mode: "agent", page: { host: "fornitori.example.com", secure: true } });
+    expect(b.state()).toMatchObject({
+      running: true,
+      mode: "agent",
+      page: { host: "fornitori.example.com", secure: true },
+    });
     const f = b.frame();
     expect(f).toMatchObject({ running: true, width: 1000, height: 500 });
     expect(f.running && f.image.startsWith("data:image/svg+xml")).toBe(true);
@@ -97,7 +108,11 @@ describe("the browser of the demo", () => {
     expect(b.state().page?.title).toBe("Area riservata · Fornitori");
 
     b.input({ type: "click", x: 0.9, y: 0.9, button: "left", count: 1 });
-    expect(b.state().dialog).toEqual({ kind: "confirm", message: "Vuoi davvero uscire dall'area riservata?", default_text: "" });
+    expect(b.state().dialog).toEqual({
+      kind: "confirm",
+      message: "Vuoi davvero uscire dall'area riservata?",
+      default_text: "",
+    });
     expect(() => b.frame()).toThrowError(/finestra del sito/);
     expect(() => b.input({ type: "key", key: "a", shift: false })).toThrowError(/finestra del sito/);
     b.answerDialog({ action: "dismiss" });
@@ -126,12 +141,18 @@ describe("the browser of the demo", () => {
       }
       return null;
     };
-    expect(refused(() => b.answerDialog({ action: "accept" }))).toMatchObject({ status: 409, message: "prima prendi il controllo del browser" });
+    expect(refused(() => b.answerDialog({ action: "accept" }))).toMatchObject({
+      status: 409,
+      message: "prima prendi il controllo del browser",
+    });
     b.control("take", noAnswer);
     b.input({ type: "click", x: 0.9, y: 0.9, button: "left", count: 1 });
     expect(b.state().dialog).not.toBeNull();
     b.setBusy(true);
-    expect(refused(() => b.answerDialog({ action: "accept" }))).toMatchObject({ status: 409, message: expect.stringContaining("l'agente sta finendo un'azione") });
+    expect(refused(() => b.answerDialog({ action: "accept" }))).toMatchObject({
+      status: 409,
+      message: expect.stringContaining("l'agente sta finendo un'azione"),
+    });
     expect(b.state().dialog).not.toBeNull();
     b.setBusy(false);
     expect(() => b.answerDialog({ action: "dismiss" })).not.toThrow();
@@ -173,7 +194,10 @@ function waitFor<T extends AgEvent>(api: MockTransport, runId: string, fits: (e:
     if (done) queueMicrotask(stop);
   });
 }
-const custom = (name: string) => (e: AgEvent): e is Custom => e.type === "CUSTOM" && e.name === name;
+const custom =
+  (name: string) =>
+  (e: AgEvent): e is Custom =>
+    e.type === "CUSTOM" && e.name === name;
 const finished = (e: AgEvent): e is Extract<AgEvent, { type: "RUN_FINISHED" }> => e.type === "RUN_FINISHED";
 
 async function start(api: MockTransport, text: string) {
@@ -194,7 +218,11 @@ describe("the demo of the live view (MockTransport)", () => {
     const { runId } = await start(api, "Accedi al sito dei fornitori");
     const asked = await waitFor(api, runId, custom("aiw.question"));
     const q = asked.value as Question;
-    expect(q).toMatchObject({ kind: "handover", confirm_label: "Ho finito: restituisci il controllo", deny_label: "Non posso ora" });
+    expect(q).toMatchObject({
+      kind: "handover",
+      confirm_label: "Ho finito: restituisci il controllo",
+      deny_label: "Non posso ora",
+    });
     expect(q.message).toContain("fornitori.example.com");
     expect((await api.questions()).map((x) => x.id)).toEqual([q.id]);
 
@@ -211,7 +239,12 @@ describe("the demo of the live view (MockTransport)", () => {
     await waitFor(api, runId, finished);
     expect(await api.questions()).toEqual([]);
     const sessions = await api.sessions();
-    const everything = JSON.stringify([await Promise.all(sessions.map((x) => api.messages(x.id))), await api.audit(), await api.browserState(), await api.questions()]);
+    const everything = JSON.stringify([
+      await Promise.all(sessions.map((x) => api.messages(x.id))),
+      await api.audit(),
+      await api.browserState(),
+      await api.questions(),
+    ]);
     expect(everything).not.toContain("TEST-ONLY-secret-code");
   });
 
@@ -236,14 +269,23 @@ describe("the demo of the live view (MockTransport)", () => {
   it("a paired device (`?scope=device`) gets a 403 on every route of the browser", async () => {
     const api = new MockTransport();
     api.secretScope = "device";
-    for (const call of [() => api.browserState(), () => api.browserFrame(), () => api.browserControl("pause"), () => api.browserInput({ type: "text", text: "x" }), () => api.browserDialog({ action: "accept" })]) {
+    for (const call of [
+      () => api.browserState(),
+      () => api.browserFrame(),
+      () => api.browserControl("pause"),
+      () => api.browserInput({ type: "text", text: "x" }),
+      () => api.browserDialog({ action: "accept" }),
+    ]) {
       await expect(call()).rejects.toMatchObject({ status: 403 });
     }
   });
 
   it("input before taking control is a 409 with the engine's sentence", async () => {
     const api = new MockTransport();
-    await expect(api.browserInput({ type: "text", text: "x" })).rejects.toMatchObject({ status: 409, message: "prima prendi il controllo del browser" });
+    await expect(api.browserInput({ type: "text", text: "x" })).rejects.toMatchObject({
+      status: 409,
+      message: "prima prendi il controllo del browser",
+    });
   });
 
   it("a phone looks only after the computer says yes, and the computer can end it", async () => {

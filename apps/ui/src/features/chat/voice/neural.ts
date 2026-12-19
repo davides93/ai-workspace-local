@@ -21,8 +21,59 @@ export function neuralPieces(markdown: string, max = PIECE_CHARS): string[] {
   return chunks(plainText(markdown), max);
 }
 
-const IT = new Set(["il", "lo", "la", "gli", "le", "che", "di", "è", "un", "una", "per", "non", "sono", "con", "come", "del", "della", "anche", "questo", "questa", "ma", "più", "ho", "hai", "nel", "alla", "ciao", "grazie"]);
-const EN = new Set(["the", "and", "is", "are", "of", "to", "that", "with", "for", "this", "it", "you", "have", "not", "was", "be", "on", "hello", "what", "can", "will"]);
+const IT = new Set([
+  "il",
+  "lo",
+  "la",
+  "gli",
+  "le",
+  "che",
+  "di",
+  "è",
+  "un",
+  "una",
+  "per",
+  "non",
+  "sono",
+  "con",
+  "come",
+  "del",
+  "della",
+  "anche",
+  "questo",
+  "questa",
+  "ma",
+  "più",
+  "ho",
+  "hai",
+  "nel",
+  "alla",
+  "ciao",
+  "grazie",
+]);
+const EN = new Set([
+  "the",
+  "and",
+  "is",
+  "are",
+  "of",
+  "to",
+  "that",
+  "with",
+  "for",
+  "this",
+  "it",
+  "you",
+  "have",
+  "not",
+  "was",
+  "be",
+  "on",
+  "hello",
+  "what",
+  "can",
+  "will",
+]);
 
 /** Italian or English from common words (undefined when unsure): picks the voice when the language setting is "auto". */
 export function guessLanguage(text: string): "it" | "en" | undefined {
@@ -53,7 +104,12 @@ export interface PiecesResult {
 }
 
 /** Speaks the pieces in order, requesting the next while the current one plays. Stops at the first error. */
-export async function speakPieces(pieces: readonly string[], deps: NeuralDeps, signal: AbortSignal, language = ""): Promise<PiecesResult> {
+export async function speakPieces(
+  pieces: readonly string[],
+  deps: NeuralDeps,
+  signal: AbortSignal,
+  language = "",
+): Promise<PiecesResult> {
   const request = (i: number) => {
     const p = deps.synth(pieces[i], language);
     p.catch(() => undefined); // a rejection nobody awaits (we stopped first) is not an error

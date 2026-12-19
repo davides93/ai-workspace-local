@@ -3,13 +3,22 @@ import type { TtsStatus } from "../../../shared/api/types";
 import { engineLine, nextPicks, pickerLanguages, savedPick, voicesFor } from "./voicePicker";
 
 const status = (over: Partial<TtsStatus> = {}): TtsStatus => ({
-  setting: "auto", engine: "piper", neural: true, backend: "Piper · it_it-paola-medium", detail: null,
+  setting: "auto",
+  engine: "piper",
+  neural: true,
+  backend: "Piper · it_it-paola-medium",
+  detail: null,
   voices: [
     { id: "it_it-paola-medium", name: "Voce paola", language: "it", engine: "piper" },
     { id: "it_it-riccardo-x_low", name: "Voce riccardo", language: "it", engine: "piper" },
     { id: "de_de-thorsten-medium", name: "Voce thorsten", language: "de", engine: "piper" },
   ],
-  languages: ["de", "it"], any_language: false, picks: { it: "it_it-paola-medium" }, speed: 1, max_chars: 4000, ...over,
+  languages: ["de", "it"],
+  any_language: false,
+  picks: { it: "it_it-paola-medium" },
+  speed: 1,
+  max_chars: 4000,
+  ...over,
 });
 
 describe("voice picker model", () => {
@@ -35,7 +44,9 @@ describe("voice picker model", () => {
   });
   it("says what speaks and why a neural voice is missing", () => {
     expect(engineLine(status())).toEqual({ tone: "ok", text: "Voce neurale: Piper · it_it-paola-medium" });
-    expect(engineLine(status({ neural: false, engine: "system", backend: null, detail: "Piper non è installato" }))).toEqual({ tone: "info", text: "Piper non è installato" });
+    expect(
+      engineLine(status({ neural: false, engine: "system", backend: null, detail: "Piper non è installato" })),
+    ).toEqual({ tone: "info", text: "Piper non è installato" });
     expect(engineLine(status({ neural: false, engine: "system", backend: null })).text).toContain("voci del sistema");
   });
 });

@@ -1,9 +1,8 @@
-import { Button, EmptyState, Icon, StatusPill } from "../../../shared/ui";
-import { formatDateTime, formatDuration, relTime } from "../../../shared/lib/format";
 import type { WorkflowRun } from "../../../shared/api/types";
-import { runSeconds } from "../model/triggers";
-
 import { t, tNode } from "../../../shared/i18n";
+import { formatDateTime, formatDuration, relTime } from "../../../shared/lib/format";
+import { Button, EmptyState, Icon, StatusPill } from "../../../shared/ui";
+import { runSeconds } from "../model/triggers";
 /** Number of steps finished out of the total, and the first one that failed. */
 export function runProgress(run: WorkflowRun): { done: number; total: number; failed?: string } {
   return {
@@ -14,7 +13,13 @@ export function runProgress(run: WorkflowRun): { done: number; total: number; fa
 }
 
 /** Runs of this workflow, newest first; each row opens its detail. */
-export function RunsPanel({ runs, selectedId, onOpen, onRun, runDisabled }: {
+export function RunsPanel({
+  runs,
+  selectedId,
+  onOpen,
+  onRun,
+  runDisabled,
+}: {
   runs: WorkflowRun[];
   selectedId?: string;
   onOpen: (id: string) => void;
@@ -24,9 +29,14 @@ export function RunsPanel({ runs, selectedId, onOpen, onRun, runDisabled }: {
   if (runs.length === 0) {
     return (
       <EmptyState
-        icon="play" title={t("workflows.nessuna_esecuzione")}
+        icon="play"
+        title={t("workflows.nessuna_esecuzione")}
         description={t("workflows.quando_il_workflow_parte_manualmente")}
-        action={<Button variant="primary" icon="play" onClick={onRun} disabled={runDisabled}>{t("workflows.esegui_ora")}</Button>}
+        action={
+          <Button variant="primary" icon="play" onClick={onRun} disabled={runDisabled}>
+            {t("workflows.esegui_ora")}
+          </Button>
+        }
       />
     );
   }
@@ -41,10 +51,22 @@ export function RunsPanel({ runs, selectedId, onOpen, onRun, runDisabled }: {
               <StatusPill status={r.status} />
               <span className="run-meta">
                 <span className="mono text-xs">{r.id}</span>
-                {r.parent_run_id && <span className="faint text-xs">{tNode("workflows.run_parent_inline", { id: <span className="mono">{r.parent_run_id}</span> })}</span>}
-                <span className="faint text-xs" title={formatDateTime(r.started_at)}>{relTime(r.started_at)}{secs !== null ? ` · ${formatDuration(secs)}` : ""}</span>
+                {r.parent_run_id && (
+                  <span className="faint text-xs">
+                    {tNode("workflows.run_parent_inline", { id: <span className="mono">{r.parent_run_id}</span> })}
+                  </span>
+                )}
+                <span className="faint text-xs" title={formatDateTime(r.started_at)}>
+                  {relTime(r.started_at)}
+                  {secs !== null ? ` · ${formatDuration(secs)}` : ""}
+                </span>
               </span>
-              <span className="run-steps text-xs num">{t("workflows.steps_done", { done: p.done, total: p.total })}{p.failed ? <span className="run-failed">{" "}{t("workflows.non_riuscito", { failed: p.failed })}</span> : null}</span>
+              <span className="run-steps text-xs num">
+                {t("workflows.steps_done", { done: p.done, total: p.total })}
+                {p.failed ? (
+                  <span className="run-failed"> {t("workflows.non_riuscito", { failed: p.failed })}</span>
+                ) : null}
+              </span>
               <Icon name="forward" size={14} />
             </button>
           </li>

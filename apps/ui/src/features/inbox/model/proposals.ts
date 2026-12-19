@@ -2,14 +2,17 @@ import type { ProactiveStatus, Proposal, ProposalStatus } from "../../../shared/
 
 import { t as tr } from "../../../shared/i18n";
 /** Proposals waiting for the person: only real proposals, never the briefing (a note, not a task). */
-export const waiting = (list: Proposal[]): Proposal[] => list.filter((p) => p.kind === "proposal" && p.status === "open");
+export const waiting = (list: Proposal[]): Proposal[] =>
+  list.filter((p) => p.kind === "proposal" && p.status === "open");
 
 /** The number on the badge of the "Proposte" section. */
 export const badgeCount = (list: Proposal[] | undefined): number => (list ? waiting(list).length : 0);
 
 /** The latest briefing that has something to say (open); a "nothing to report" note is already marked done and stays out of the way. */
 export function latestBriefing(list: Proposal[]): Proposal | undefined {
-  return list.filter((p) => p.kind === "briefing" && p.status === "open").sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  return list
+    .filter((p) => p.kind === "briefing" && p.status === "open")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
 }
 
 /** What was decided or finished, newest decision first (the "Fatte" list). */
@@ -22,9 +25,15 @@ export function decided(list: Proposal[]): Proposal[] {
 export const STATUS_LABEL: Record<ProposalStatus, string> = {
   open: "In attesa",
   approved: "In corso",
-  get done() { return tr("inbox.fatta"); },
-  get dismissed() { return tr("inbox.scartata"); },
-  get expired() { return tr("inbox.scaduta"); },
+  get done() {
+    return tr("inbox.fatta");
+  },
+  get dismissed() {
+    return tr("inbox.scartata");
+  },
+  get expired() {
+    return tr("inbox.scaduta");
+  },
 };
 
 export const STATUS_TONE: Record<ProposalStatus, "warn" | "info" | "ok" | "neutral"> = {

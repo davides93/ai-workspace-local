@@ -34,7 +34,11 @@ export function resample(input: Float32Array, from: number, to: number): Float32
 export function wavBytes(samples: Float32Array, rate: number): Uint8Array<ArrayBuffer> {
   const buf = new ArrayBuffer(44 + samples.length * 2);
   const v = new DataView(buf);
-  const ascii = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  const ascii = (at: number, s: string) => {
+    [...s].forEach((c, i) => {
+      v.setUint8(at + i, c.charCodeAt(0));
+    });
+  };
   ascii(0, "RIFF");
   v.setUint32(4, 36 + samples.length * 2, true);
   ascii(8, "WAVE");

@@ -8,7 +8,7 @@ type Props = McpElicitation["schema"]["properties"];
 export function initialValues(schema: McpElicitation["schema"]): FormValues {
   const out: FormValues = {};
   for (const [name, p] of Object.entries(schema.properties)) {
-    out[name] = p.type === "boolean" ? false : p.enum?.[0] ?? "";
+    out[name] = p.type === "boolean" ? false : (p.enum?.[0] ?? "");
   }
   return out;
 }
@@ -17,7 +17,10 @@ export function initialValues(schema: McpElicitation["schema"]): FormValues {
  * The form as the content of an `accept` answer, or the first problem (in Italian). Empty optional fields are
  * left out; numbers are checked here and again by the engine against the schema.
  */
-export function toContent(schema: McpElicitation["schema"], values: FormValues): { content: Record<string, string | number | boolean> } | { error: string } {
+export function toContent(
+  schema: McpElicitation["schema"],
+  values: FormValues,
+): { content: Record<string, string | number | boolean> } | { error: string } {
   const props: Props = schema.properties;
   const content: Record<string, string | number | boolean> = {};
   for (const [name, p] of Object.entries(props)) {
@@ -35,7 +38,10 @@ export function toContent(schema: McpElicitation["schema"], values: FormValues):
     }
     if (p.type === "number" || p.type === "integer") {
       const n = Number(text);
-      if (!Number.isFinite(n) || (p.type === "integer" && !Number.isInteger(n))) return { error: t(p.type === "integer" ? "mcp.deve_essere_un_numero_intero" : "mcp.deve_essere_un_numero", { label }) };
+      if (!Number.isFinite(n) || (p.type === "integer" && !Number.isInteger(n)))
+        return {
+          error: t(p.type === "integer" ? "mcp.deve_essere_un_numero_intero" : "mcp.deve_essere_un_numero", { label }),
+        };
       content[name] = n;
     } else {
       if (p.enum && !p.enum.includes(text)) return { error: t("mcp.scegli_uno_dei_valori_proposti", { label }) };

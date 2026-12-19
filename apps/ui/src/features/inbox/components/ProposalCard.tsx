@@ -1,13 +1,17 @@
 import { useId, useState } from "react";
 import { Link } from "../../../app/router";
+import type { Proposal } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { relTime } from "../../../shared/lib/format";
 import { Button, Field, Pill, Textarea } from "../../../shared/ui";
-import type { Proposal } from "../../../shared/api/types";
 import { editedInstruction, STATUS_LABEL, STATUS_TONE } from "../model/proposals";
-
-import { t } from "../../../shared/i18n";
 /** One thing the assistant noticed: what, and what it would do. Nothing happens until Approva. */
-export function ProposalCard({ proposal, busy, onApprove, onDismiss }: {
+export function ProposalCard({
+  proposal,
+  busy,
+  onApprove,
+  onDismiss,
+}: {
   proposal: Proposal;
   busy: boolean;
   onApprove: (instruction?: string) => void;
@@ -23,8 +27,12 @@ export function ProposalCard({ proposal, busy, onApprove, onDismiss }: {
   return (
     <article className="ib-card" aria-labelledby={`${id}-t`}>
       <header className="ib-head">
-        <b id={`${id}-t`} className="ib-title">{proposal.title}</b>
-        <time className="faint text-xs" dateTime={proposal.created_at}>{relTime(proposal.created_at)}</time>
+        <b id={`${id}-t`} className="ib-title">
+          {proposal.title}
+        </b>
+        <time className="faint text-xs" dateTime={proposal.created_at}>
+          {relTime(proposal.created_at)}
+        </time>
       </header>
       <p className="muted text-sm">{proposal.noticed}</p>
       {editing ? (
@@ -32,16 +40,33 @@ export function ProposalCard({ proposal, busy, onApprove, onDismiss }: {
           <Textarea id={`${id}-i`} rows={4} value={text} onChange={(e) => setText(e.target.value)} />
         </Field>
       ) : (
-        <p className="ib-plan text-sm"><span className="faint">{t("inbox.cosa_farei")}{" "}</span>{proposal.instruction}</p>
+        <p className="ib-plan text-sm">
+          <span className="faint">{t("inbox.cosa_farei")} </span>
+          {proposal.instruction}
+        </p>
       )}
       <div className="ib-actions">
-        <Button size="sm" variant="primary" icon="check" disabled={busy || !text.trim()} onClick={() => onApprove(editedInstruction(proposal, text))}>{t("inbox.approva")}</Button>
+        <Button
+          size="sm"
+          variant="primary"
+          icon="check"
+          disabled={busy || !text.trim()}
+          onClick={() => onApprove(editedInstruction(proposal, text))}
+        >
+          {t("inbox.approva")}
+        </Button>
         {editing ? (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>{t("inbox.annulla_le_modifiche")}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>
+            {t("inbox.annulla_le_modifiche")}
+          </Button>
         ) : (
-          <Button size="sm" icon="edit" disabled={busy} onClick={() => setEditing(true)}>{t("inbox.modifica")}</Button>
+          <Button size="sm" icon="edit" disabled={busy} onClick={() => setEditing(true)}>
+            {t("inbox.modifica")}
+          </Button>
         )}
-        <Button size="sm" variant="ghost" icon="close" disabled={busy} onClick={onDismiss}>{t("inbox.scarta")}</Button>
+        <Button size="sm" variant="ghost" icon="close" disabled={busy} onClick={onDismiss}>
+          {t("inbox.scarta")}
+        </Button>
       </div>
     </article>
   );
@@ -54,11 +79,17 @@ export function DoneRow({ proposal, onNavigate }: { proposal: Proposal; onNaviga
       <Pill tone={STATUS_TONE[proposal.status]}>{STATUS_LABEL[proposal.status]}</Pill>
       <span className="ib-done-title">{proposal.title}</span>
       {proposal.session_id && (
-        <Link to={`/chat/${encodeURIComponent(proposal.session_id)}`} className="text-sm ib-done-chat" onClick={onNavigate}>
+        <Link
+          to={`/chat/${encodeURIComponent(proposal.session_id)}`}
+          className="text-sm ib-done-chat"
+          onClick={onNavigate}
+        >
           {t("inbox.apri_la_chat")}
         </Link>
       )}
-      <time className="faint text-xs" dateTime={proposal.decided_at ?? proposal.created_at}>{relTime(proposal.decided_at ?? proposal.created_at)}</time>
+      <time className="faint text-xs" dateTime={proposal.decided_at ?? proposal.created_at}>
+        {relTime(proposal.decided_at ?? proposal.created_at)}
+      </time>
     </li>
   );
 }

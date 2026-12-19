@@ -93,7 +93,8 @@ export function formatDuration(totalSeconds: number): string {
 let relFormat: { locale: string; f: Intl.RelativeTimeFormat } | null = null;
 function rtf(): Intl.RelativeTimeFormat {
   const LOCALE = intlTag();
-  if (!relFormat || relFormat.locale !== LOCALE) relFormat = { locale: LOCALE, f: new Intl.RelativeTimeFormat(LOCALE, { numeric: "always", style: "short" }) };
+  if (!relFormat || relFormat.locale !== LOCALE)
+    relFormat = { locale: LOCALE, f: new Intl.RelativeTimeFormat(LOCALE, { numeric: "always", style: "short" }) };
   return relFormat.f;
 }
 

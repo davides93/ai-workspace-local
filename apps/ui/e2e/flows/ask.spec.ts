@@ -9,7 +9,9 @@ const log = (page: Page) => page.getByRole("log", { name: "Conversazione" });
 const sessionList = (page: Page) => page.getByRole("navigation", { name: "Elenco delle sessioni" });
 
 test.describe("questions of the agent", () => {
-  test("single choice: answered from the keyboard, the run goes on, the card stays as a closed row, and it is still there after reopening the conversation", async ({ page }) => {
+  test("single choice: answered from the keyboard, the run goes on, the card stays as a closed row, and it is still there after reopening the conversation", async ({
+    page,
+  }) => {
     await chatWith(page, "Scarica un modello");
     const card = log(page).getByRole("form", { name: "Quale modello?" });
     await expect(card).toBeVisible();
@@ -50,15 +52,21 @@ test.describe("questions of the agent", () => {
     await expect(log(page).getByText("Hai risposto: Q4_K_M · 4,7 GB")).toHaveCount(1);
 
     // Another conversation, and back: the conversation is rebuilt from the stored messages, with the same closed row.
-    await sessionList(page).getByRole("button", { name: /^Riordino PDF in Downloads/ }).click();
+    await sessionList(page)
+      .getByRole("button", { name: /^Riordino PDF in Downloads/ })
+      .click();
     await expect(log(page).getByText("Hai risposto: Q4_K_M · 4,7 GB")).toBeHidden();
-    await sessionList(page).getByRole("button", { name: /^Scarica un modello/ }).click();
+    await sessionList(page)
+      .getByRole("button", { name: /^Scarica un modello/ })
+      .click();
     await expect(log(page).getByText("Hai risposto: Q4_K_M · 4,7 GB")).toBeVisible();
     await expect(log(page).getByRole("form")).toHaveCount(0);
     await expect(log(page).getByText("Fatto: il download è partito")).toBeVisible();
   });
 
-  test("«Non ora» closes the question, and a question left open when the run is stopped ends as without an answer", async ({ page }) => {
+  test("«Non ora» closes the question, and a question left open when the run is stopped ends as without an answer", async ({
+    page,
+  }) => {
     await chatWith(page, "Scarica un modello");
     const card = log(page).getByRole("form", { name: "Quale modello?" });
     await expect(card).toBeVisible();
@@ -79,7 +87,9 @@ test.describe("questions of the agent", () => {
     await expect(log(page).getByText("Senza risposta: il run è finito prima.")).toBeVisible();
   });
 
-  test("an answer that the card cannot send is not lost: nothing is chosen, it says so, and the question stays", async ({ page }) => {
+  test("an answer that the card cannot send is not lost: nothing is chosen, it says so, and the question stays", async ({
+    page,
+  }) => {
     await chatWith(page, "Quali modelli confrontiamo?");
     const card = log(page).getByRole("form", { name: "Quali modelli?" });
     await expect(card).toBeVisible();
@@ -92,10 +102,14 @@ test.describe("questions of the agent", () => {
     await expect(card).toBeVisible();
   });
 
-  test("several answers and «Altro», from the keyboard: digits choose, but not while typing in the field", async ({ page }) => {
+  test("several answers and «Altro», from the keyboard: digits choose, but not while typing in the field", async ({
+    page,
+  }) => {
     await chatWith(page, "Quali modelli confrontiamo?");
     const card = log(page).getByRole("form", { name: "Quali modelli?" });
-    await expect(card.getByRole("group", { name: "Scegli i modelli da confrontare (puoi sceglierne più di uno)." })).toBeVisible();
+    await expect(
+      card.getByRole("group", { name: "Scegli i modelli da confrontare (puoi sceglierne più di uno)." }),
+    ).toBeVisible();
     const qwen = card.getByRole("checkbox", { name: "Qwen3 4B" });
     const gemma = card.getByRole("checkbox", { name: "Gemma 4 E4B" });
     const llama = card.getByRole("checkbox", { name: "Llama 3.2 3B" });
@@ -129,7 +143,9 @@ test.describe("questions of the agent", () => {
     const card = log(page).getByRole("form", { name: "Cancello i vecchi?" });
     await expect(card).toBeVisible();
     // `exact`: the screen-reader announcement inside the card says «L'assistente ha una domanda: …» with the same sentence.
-    await expect(card.getByText("Ci sono 3 download interrotti che occupano 2,1 GB. Li cancello?", { exact: true })).toBeVisible();
+    await expect(
+      card.getByText("Ci sono 3 download interrotti che occupano 2,1 GB. Li cancello?", { exact: true }),
+    ).toBeVisible();
     await expect(card.getByRole("button", { name: "Cancella", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(card.getByRole("button", { name: "Tienili", exact: true })).toBeFocused();
@@ -170,7 +186,11 @@ test.describe("questions of the agent", () => {
     await page.keyboard.press("Enter");
 
     await expect(card).toBeHidden();
-    await expect(log(page).getByText("Hai risposto: Nome: Posta · Lingua: inglese · Quante bozze alla volta: 3 · Risponde da solo: Sì")).toBeVisible();
+    await expect(
+      log(page).getByText(
+        "Hai risposto: Nome: Posta · Lingua: inglese · Quante bozze alla volta: 3 · Risponde da solo: Sì",
+      ),
+    ).toBeVisible();
     await expect(log(page).getByText("Preparo «Posta» in inglese, con risposta automatica.")).toBeVisible();
   });
 
@@ -182,7 +202,9 @@ test.describe("questions of the agent", () => {
     // In its own conversation the card is enough: no banner.
     await expect(banner).toHaveCount(0);
 
-    await sessionList(page).getByRole("button", { name: /^Riordino PDF in Downloads/ }).click();
+    await sessionList(page)
+      .getByRole("button", { name: /^Riordino PDF in Downloads/ })
+      .click();
     await expect(banner).toBeVisible();
     await expect(banner.getByText("Rispondi nella sessione «Scarica un modello».")).toBeVisible();
     await banner.getByRole("link", { name: "Apri la sessione" }).click();
@@ -193,13 +215,18 @@ test.describe("questions of the agent", () => {
     await card.getByRole("radio", { name: "Q8_0 · 8,5 GB" }).check();
     await card.getByRole("button", { name: "Invia" }).click();
     await expect(log(page).getByText("Hai risposto: Q8_0 · 8,5 GB")).toBeVisible();
-    await log(page).getByRole("article", { name: "aiw_model_download" }).getByRole("button", { name: "Nega", exact: true }).click();
+    await log(page)
+      .getByRole("article", { name: "aiw_model_download" })
+      .getByRole("button", { name: "Nega", exact: true })
+      .click();
     await expect(log(page).getByText("Ok, non scarico nulla.")).toBeVisible();
   });
 });
 
 test.describe("request for a secret", () => {
-  test("the value goes from the field to the destination and is nowhere else: not in the page, the storage, the caches, the messages", async ({ page }) => {
+  test("the value goes from the field to the destination and is nowhere else: not in the page, the storage, the caches, the messages", async ({
+    page,
+  }) => {
     await chatWith(page, "Aggiungi il token di Hugging Face");
     const card = log(page).getByRole("form", { name: "Token di Hugging Face" });
     await expect(card).toBeVisible();
@@ -228,7 +255,9 @@ test.describe("request for a secret", () => {
 
     // The detector sees what it should: a typed value is in the field, and the demo data does hold other text.
     expect(await whereIs(page, [WRONG_TOKEN])).toEqual(expect.arrayContaining(["field value"]));
-    expect(await whereIs(page, ["Riordino PDF in Downloads"])).toEqual(expect.arrayContaining(["query cache", "demo data (messages, events, audit, requests)"]));
+    expect(await whereIs(page, ["Riordino PDF in Downloads"])).toEqual(
+      expect.arrayContaining(["query cache", "demo data (messages, events, audit, requests)"]),
+    );
 
     // A value the destination refuses: the card stays, says so (without repeating the value), the field is empty again and focused.
     await field.press("Enter");
@@ -249,12 +278,15 @@ test.describe("request for a secret", () => {
     expect(await whereIs(page, [FAKE_TOKEN, WRONG_TOKEN])).toEqual([]);
 
     // Reopened from the stored messages: the same line, and still no value anywhere.
-    await sessionList(page).getByRole("button", { name: /^Riordino PDF in Downloads/ }).click();
-    await sessionList(page).getByRole("button", { name: /^Aggiungi il token di Hugging Face/ }).click();
+    await sessionList(page)
+      .getByRole("button", { name: /^Riordino PDF in Downloads/ })
+      .click();
+    await sessionList(page)
+      .getByRole("button", { name: /^Aggiungi il token di Hugging Face/ })
+      .click();
     await expect(log(page).getByText("Salvato: Token di Hugging Face")).toBeVisible();
     await expect(log(page).getByRole("form")).toHaveCount(0);
     expect(await whereIs(page, [FAKE_TOKEN, WRONG_TOKEN])).toEqual([]);
-
   });
 
   test("«Non ora» closes the request: not provided, and the run goes on without it", async ({ page }) => {
@@ -267,7 +299,9 @@ test.describe("request for a secret", () => {
     await expect(log(page).getByText("Va bene, non aggiungo il token.")).toBeVisible();
   });
 
-  test("a device that may not provide secrets gets no field, only where to do it, and the typed value is gone", async ({ page }) => {
+  test("a device that may not provide secrets gets no field, only where to do it, and the typed value is gone", async ({
+    page,
+  }) => {
     await chatWith(page, "Aggiungi il token di Hugging Face", { query: "scope=device" });
     const card = log(page).getByRole("form", { name: "Token di Hugging Face" });
     const field = card.getByLabel("Valore di «Token di Hugging Face»");

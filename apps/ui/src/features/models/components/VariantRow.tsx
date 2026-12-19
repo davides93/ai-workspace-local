@@ -1,16 +1,24 @@
-import { Button, Chip, Icon, Meter, Pill } from "../../../shared/ui";
+import type { DownloadProgress, ModelVariant } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { formatBytes, formatPercent, formatSpeed } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
-import type { DownloadProgress, ModelVariant } from "../../../shared/api/types";
+import { Button, Chip, Icon, Meter, Pill } from "../../../shared/ui";
 import { useCancelDownload, usePullModel } from "../api";
 import { etaSeconds, formatEta, progressRatio } from "../model/downloads";
 import { FILE_ROLE_LABEL, fileCountLabel } from "../model/variants";
 import { FitPill, RuntimeChips } from "./common";
 import { InlineError } from "./HubError";
-
-import { t, t as tr } from "../../../shared/i18n";
 /** One downloadable variant of a remote model: size, fit for this device, files, runtimes and its own download button. */
-export function VariantRow({ variant: v, provider, modelId, modelName, revision, job, showRuntimes, onSetToken }: {
+export function VariantRow({
+  variant: v,
+  provider,
+  modelId,
+  modelName,
+  revision,
+  job,
+  showRuntimes,
+  onSetToken,
+}: {
   variant: ModelVariant;
   provider: string;
   modelId: string;
@@ -34,17 +42,32 @@ export function VariantRow({ variant: v, provider, modelId, modelName, revision,
   return (
     <li className="mh-variant" data-recommended={v.recommended || undefined}>
       <div className="mh-variant-head">
-        <b className="mono ellipsis" title={v.label}>{v.label}</b>
+        <b className="mono ellipsis" title={v.label}>
+          {v.label}
+        </b>
         <span className="mh-badges">
-          {v.recommended && <Pill tone="run" title={tr("models.la_scelta_migliore_per_questo")}>{t("models.consigliata")}</Pill>}
-          {v.installed && <Pill tone="ok"><Icon name="check" size={12} /> {t("models.installata")}</Pill>}
+          {v.recommended && (
+            <Pill tone="run" title={tr("models.la_scelta_migliore_per_questo")}>
+              {t("models.consigliata")}
+            </Pill>
+          )}
+          {v.installed && (
+            <Pill tone="ok">
+              <Icon name="check" size={12} /> {t("models.installata")}
+            </Pill>
+          )}
           <FitPill fit={v.fit} detail={v.fit_detail} />
         </span>
       </div>
 
       <p className="mh-variant-meta num">
         <b>{formatBytes(v.size_bytes)}</b> · {fileCountLabel(v.files)}
-        {v.quant && !v.label.startsWith(v.quant) && <> · <Chip>{v.quant}</Chip></>}
+        {v.quant && !v.label.startsWith(v.quant) && (
+          <>
+            {" "}
+            · <Chip>{v.quant}</Chip>
+          </>
+        )}
       </p>
       {v.fit_detail && <p className="faint text-xs">{v.fit_detail}</p>}
       {showRuntimes && <RuntimeChips runtimes={v.runtimes} explain />}
@@ -55,7 +78,9 @@ export function VariantRow({ variant: v, provider, modelId, modelName, revision,
           <ul>
             {v.files.map((f) => (
               <li key={f.path}>
-                <span className="mono ellipsis" title={f.path}>{f.path}</span>
+                <span className="mono ellipsis" title={f.path}>
+                  {f.path}
+                </span>
                 <Chip>{FILE_ROLE_LABEL[f.role] ?? f.role}</Chip>
                 <span className="num faint">{formatBytes(f.size_bytes)}</span>
               </li>
@@ -69,19 +94,30 @@ export function VariantRow({ variant: v, provider, modelId, modelName, revision,
           <Meter label={t("models.download_di_2", { label: v.label })} value={job.received} max={job.total} />
           <div className="row row-between text-xs faint num">
             <span>
-              {job.status === "queued" ? t("models.in_coda") : job.status === "verifying" ? t("models.verifica_sha256") : formatPercent(progressRatio(job))}
+              {job.status === "queued"
+                ? t("models.in_coda")
+                : job.status === "verifying"
+                  ? t("models.verifica_sha256")
+                  : formatPercent(progressRatio(job))}
               {job.status === "running" && job.speed_bps > 0 && ` · ${formatSpeed(job.speed_bps)}`}
-              {job.status === "running" && etaSeconds(job) !== null && t("models.mancano", { p: formatEta(etaSeconds(job)) })}
+              {job.status === "running" &&
+                etaSeconds(job) !== null &&
+                t("models.mancano", { p: formatEta(etaSeconds(job)) })}
             </span>
-            <Button size="sm" variant="ghost" onClick={() => cancel.mutate(job.id)} disabled={cancel.isPending}>{t("models.annulla")}</Button>
+            <Button size="sm" variant="ghost" onClick={() => cancel.mutate(job.id)} disabled={cancel.isPending}>
+              {t("models.annulla")}
+            </Button>
           </div>
         </div>
       ) : (
         !v.installed && (
           <div className="mh-variant-action">
             <Button
-              variant={v.recommended ? "primary" : "default"} size="sm" icon="download"
-              disabled={blocked || pull.isPending} onClick={start}
+              variant={v.recommended ? "primary" : "default"}
+              size="sm"
+              icon="download"
+              disabled={blocked || pull.isPending}
+              onClick={start}
               title={blocked ? t("models.questa_variante_non_ci_sta") : undefined}
             >
               {pull.isPending ? t("models.avvio") : t("models.scarica_2", { p: formatBytes(v.size_bytes) })}

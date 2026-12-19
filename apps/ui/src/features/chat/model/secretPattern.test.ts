@@ -27,8 +27,10 @@ describe("looksLikeSecret", () => {
   it("takes `sk-` at the start of the text, of a line or after any sign, but never as the tail of a word or a number", () => {
     expect(looksLikeSecret(FAKE.openai)).toBe(true);
     expect(looksLikeSecret(`riga uno\n${FAKE.openai}`)).toBe(true);
-    for (const before of [" ", "\t", "=", ":", "\"", "'", "(", "_", "/"]) expect(looksLikeSecret(`chiave${before}${FAKE.openai}`), JSON.stringify(before)).toBe(true);
-    for (const before of ["a", "Z", "k", "7", "0"]) expect(looksLikeSecret(`chiave ${before}${FAKE.openai}`), before).toBe(false);
+    for (const before of [" ", "\t", "=", ":", '"', "'", "(", "_", "/"])
+      expect(looksLikeSecret(`chiave${before}${FAKE.openai}`), JSON.stringify(before)).toBe(true);
+    for (const before of ["a", "Z", "k", "7", "0"])
+      expect(looksLikeSecret(`chiave ${before}${FAKE.openai}`), before).toBe(false);
   });
   it("uses no lookbehind: WebKit before Safari 16.4 (macOS 11 to 13) cannot even parse the literal, and the chat block would not load", () => {
     expect(SECRET_PATTERNS.length).toBeGreaterThan(0);

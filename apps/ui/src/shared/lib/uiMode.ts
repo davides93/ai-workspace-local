@@ -6,7 +6,10 @@ export type UiMode = "simple" | "developer";
 
 export const UI_MODES: UiMode[] = ["simple", "developer"];
 export const DEFAULT_UI_MODE: UiMode = "simple";
-export const UI_MODE_LABEL: Record<UiMode, string> = labelMap({ simple: "shell.mode_simple", developer: "shell.mode_developer" });
+export const UI_MODE_LABEL: Record<UiMode, string> = labelMap({
+  simple: "shell.mode_simple",
+  developer: "shell.mode_developer",
+});
 
 export const isUiMode = (v: unknown): v is UiMode => v === "simple" || v === "developer";
 

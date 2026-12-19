@@ -1,10 +1,10 @@
 import { useCallback, useEffect } from "react";
 import { useConfig, useSetConfig } from "../features/settings/api";
 import { configUiMode, uiModeLayer } from "../features/settings/model/config";
-import { setStoredUiMode, useStoredUiMode, type UiMode } from "../shared/lib/uiMode";
-import { configModeOf, type ConfigMode } from "./routeGate";
-
 import { t } from "../shared/i18n";
+import { setStoredUiMode, type UiMode, useStoredUiMode } from "../shared/lib/uiMode";
+import { type ConfigMode, configModeOf } from "./routeGate";
+
 /** The last value the configuration reported for `ui.mode` (shared by every consumer of the hook). */
 let lastFromConfig: UiMode | undefined;
 /**

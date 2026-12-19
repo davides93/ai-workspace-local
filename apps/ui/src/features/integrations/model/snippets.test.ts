@@ -12,12 +12,14 @@ describe("serviceBaseUrl", () => {
     expect(serviceBaseUrl({ protocol: "tauri:", origin: "tauri://localhost" })).toBe("http://127.0.0.1:7777");
   });
   it("never trusts the Tauri webview origin (http://tauri.localhost on Windows)", () => {
-    expect(serviceBaseUrl({ native: true, protocol: "http:", origin: "http://tauri.localhost" })).toBe("http://127.0.0.1:7777");
+    expect(serviceBaseUrl({ native: true, protocol: "http:", origin: "http://tauri.localhost" })).toBe(
+      "http://127.0.0.1:7777",
+    );
   });
 });
 
 const BASE = "http://127.0.0.1:7777";
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (body: string) => unknown;
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (body: string) => unknown;
 
 describe("buildEndpoints", () => {
   const eps = buildEndpoints(`${BASE}/`);
@@ -43,7 +45,8 @@ describe("buildEndpoints", () => {
       }
     }
     const langs = (id: string) => byId(id).snippets.map((s) => s.lang);
-    for (const id of ["openai", "anthropic", "a2a", "webhook"]) expect(langs(id)).toEqual(["curl", "python", "javascript"]);
+    for (const id of ["openai", "anthropic", "a2a", "webhook"])
+      expect(langs(id)).toEqual(["curl", "python", "javascript"]);
     expect(langs("mcp")).toEqual(["config", "curl", "javascript"]);
     expect(langs("agui")).toEqual(["curl", "javascript", "typescript"]);
   });
@@ -68,14 +71,17 @@ describe("buildEndpoints", () => {
 
   describe("with the pairing token", () => {
     const withToken = buildEndpoints(BASE, { token: true });
-    const code = (list: typeof eps, id: string, lang: string) => byId(id, list).snippets.find((s) => s.lang === lang)!.code;
+    const code = (list: typeof eps, id: string, lang: string) =>
+      byId(id, list).snippets.find((s) => s.lang === lang)!.code;
     it("adds the header each protocol expects", () => {
       expect(code(withToken, "openai", "curl")).toContain(`Authorization: Bearer ${TOKEN_PLACEHOLDER}`);
       expect(code(withToken, "openai", "python")).toContain(`api_key="${TOKEN_PLACEHOLDER}"`);
       expect(code(withToken, "openai", "javascript")).toContain(`Authorization: "Bearer ${TOKEN_PLACEHOLDER}"`);
       expect(code(withToken, "anthropic", "curl")).toContain(`x-api-key: ${TOKEN_PLACEHOLDER}`);
       expect(code(withToken, "anthropic", "javascript")).toContain(`"x-api-key": "${TOKEN_PLACEHOLDER}"`);
-      expect(JSON.parse(code(withToken, "mcp", "config")).mcpServers["ai-workspace"].headers.Authorization).toBe(`Bearer ${TOKEN_PLACEHOLDER}`);
+      expect(JSON.parse(code(withToken, "mcp", "config")).mcpServers["ai-workspace"].headers.Authorization).toBe(
+        `Bearer ${TOKEN_PLACEHOLDER}`,
+      );
       expect(code(withToken, "a2a", "python")).toContain(TOKEN_PLACEHOLDER);
     });
     it("leaves the examples without it by default, and the webhooks always (their secret is the credential)", () => {

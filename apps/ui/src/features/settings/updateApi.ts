@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { UpdateStatus } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
-import type { UpdateStatus } from "../../shared/api/types";
 
-import { t } from "../../shared/i18n";
 /** While an installer downloads the status is read every second; otherwise once a minute. */
 const DOWNLOAD_POLL_MS = 1_000;
 const IDLE_POLL_MS = 60_000;
@@ -21,7 +21,10 @@ export function useUpdateStatus() {
   });
 }
 
-function useUpdateAction(run: (api: ReturnType<typeof useApi>) => Promise<UpdateStatus>, done?: (s: UpdateStatus) => string | undefined) {
+function useUpdateAction(
+  run: (api: ReturnType<typeof useApi>) => Promise<UpdateStatus>,
+  done?: (s: UpdateStatus) => string | undefined,
+) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
@@ -37,6 +40,14 @@ function useUpdateAction(run: (api: ReturnType<typeof useApi>) => Promise<Update
 }
 
 export const useCheckUpdate = () =>
-  useUpdateAction((api) => api.checkUpdate(), (s) => (s.available ? t("settings.update_available", { version: s.available.version }) : t("settings.sei_aggiornato")));
+  useUpdateAction(
+    (api) => api.checkUpdate(),
+    (s) =>
+      s.available ? t("settings.update_available", { version: s.available.version }) : t("settings.sei_aggiornato"),
+  );
 export const useDownloadUpdate = () => useUpdateAction((api) => api.downloadUpdate());
-export const useInstallUpdate = () => useUpdateAction((api) => api.installUpdate(), (s) => s.message ?? t("settings.installer_avviato"));
+export const useInstallUpdate = () =>
+  useUpdateAction(
+    (api) => api.installUpdate(),
+    (s) => s.message ?? t("settings.installer_avviato"),
+  );

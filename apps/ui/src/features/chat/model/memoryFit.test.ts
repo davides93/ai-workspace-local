@@ -39,8 +39,14 @@ describe("findLocalModel", () => {
 
   it("feeds memoryFitNotice for tight and no fits when matched by id or name", () => {
     expect(memoryFitNotice(findLocalModel(models, "Qwen3 8B"))).toMatchObject({ fit: "tight", detail: "servono 9 GB" });
-    expect(memoryFitNotice(findLocalModel(models, "llama3-70b-q4"))).toMatchObject({ fit: "no", detail: "servono 16 GB" });
-    expect(memoryFitNotice(findLocalModel(models, "Llama 3 70B"))).toMatchObject({ fit: "no", detail: "servono 16 GB" });
+    expect(memoryFitNotice(findLocalModel(models, "llama3-70b-q4"))).toMatchObject({
+      fit: "no",
+      detail: "servono 16 GB",
+    });
+    expect(memoryFitNotice(findLocalModel(models, "Llama 3 70B"))).toMatchObject({
+      fit: "no",
+      detail: "servono 16 GB",
+    });
   });
 });
 

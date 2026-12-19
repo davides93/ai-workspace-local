@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { grammarFor } from "../../ui/highlight/languages";
 import { agents, catalog, models, runtimes, sessions } from "./fixtures";
 import { MockTransport } from "./index";
-import { grammarFor } from "../../ui/highlight/languages";
-import { LONG_CHAT_FIRST, LONG_CHAT_ID, LONG_CHAT_LAST, LONG_CHAT_NEEDLE, LONG_CHAT_TURNS, longChatMessages } from "./long-chat";
-import { DEMO_PAIRING_CODE, applyMockScenario, applyMockUiMode, isMockScenario, transportForScenario } from "./scenario";
+import {
+  LONG_CHAT_FIRST,
+  LONG_CHAT_ID,
+  LONG_CHAT_LAST,
+  LONG_CHAT_NEEDLE,
+  LONG_CHAT_TURNS,
+  longChatMessages,
+} from "./long-chat";
+import {
+  applyMockScenario,
+  applyMockUiMode,
+  DEMO_PAIRING_CODE,
+  isMockScenario,
+  transportForScenario,
+} from "./scenario";
 
 describe("mock scenarios", () => {
   it("knows its names", () => {
@@ -68,7 +81,9 @@ describe("mock scenarios", () => {
     // Every fenced block is closed, and the languages are the ones the highlighter knows.
     const fences = [...text.matchAll(/```(\w*)\n[\s\S]*?\n```/g)].map((m) => m[1]);
     expect(fences).toHaveLength(LONG_CHAT_TURNS);
-    expect(new Set(fences)).toEqual(new Set(["ts", "python", "rust", "bash", "json", "sql", "css", "diff", "yaml", "go"]));
+    expect(new Set(fences)).toEqual(
+      new Set(["ts", "python", "rust", "bash", "json", "sql", "css", "diff", "yaml", "go"]),
+    );
     expect(fences.every((l) => grammarFor(l) !== undefined)).toBe(true);
     // Nothing is random: two builds give the same text.
     const fixed = () => "2026-11-15T00:00:00.000Z";
@@ -93,7 +108,14 @@ describe("mock agents", () => {
     const list = await api.agents();
     expect(list[0].id).toBe("operator");
     const assistant = list.find((a) => a.id === "assistant");
-    expect(assistant).toMatchObject({ name: "Assistente", inference_profile: "auto:agent", mode: "ask", sandbox: "workspace-write", max_turns: 40, delegate_tools: ["*"] });
+    expect(assistant).toMatchObject({
+      name: "Assistente",
+      inference_profile: "auto:agent",
+      mode: "ask",
+      sandbox: "workspace-write",
+      max_turns: 40,
+      delegate_tools: ["*"],
+    });
     expect(assistant?.tools).toContain("ask_user");
     expect(assistant?.tools).toContain("aiw_secret_request");
     expect(agents).toHaveLength(7);
@@ -102,7 +124,10 @@ describe("mock agents", () => {
   it("mail: two channels on, linked into one conversation, and drafts in four states (one of them already sent)", async () => {
     applyMockScenario("mail");
     const api = new MockTransport();
-    expect((await api.channels()).map((c) => [c.kind, c.enabled])).toEqual([["telegram", true], ["email", true]]);
+    expect((await api.channels()).map((c) => [c.kind, c.enabled])).toEqual([
+      ["telegram", true],
+      ["email", true],
+    ]);
     const ctx = await api.contexts();
     expect(ctx).toHaveLength(1);
     expect(ctx[0].members_info.map((m) => m.problem)).toEqual([undefined, undefined]);

@@ -5,7 +5,9 @@
 import { chunks, pickVoice, plainText } from "./speech";
 
 export function ttsSupported(): boolean {
-  return typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
+  return (
+    typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined"
+  );
 }
 
 /** Voices that run on this device (voices are listed asynchronously by some engines). */
@@ -15,7 +17,14 @@ export async function localVoices(): Promise<SpeechSynthesisVoice[]> {
   if (get().length) return get();
   await new Promise<void>((done) => {
     const t = window.setTimeout(done, 1500);
-    window.speechSynthesis.addEventListener("voiceschanged", () => { window.clearTimeout(t); done(); }, { once: true });
+    window.speechSynthesis.addEventListener(
+      "voiceschanged",
+      () => {
+        window.clearTimeout(t);
+        done();
+      },
+      { once: true },
+    );
   });
   return get();
 }
@@ -37,7 +46,14 @@ export function speak(markdown: string, voice: SpeechSynthesisVoice, signal?: Ab
       finished = true;
       resolve();
     };
-    signal?.addEventListener("abort", () => { synth.cancel(); finish(); }, { once: true });
+    signal?.addEventListener(
+      "abort",
+      () => {
+        synth.cancel();
+        finish();
+      },
+      { once: true },
+    );
     const next = () => {
       if (signal?.aborted || i >= parts.length) return finish();
       const u = new SpeechSynthesisUtterance(parts[i++]);

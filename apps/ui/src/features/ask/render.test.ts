@@ -1,6 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { ApiProvider } from "../../shared/api/context";
 import { MockTransport } from "../../shared/api/mock";
@@ -14,14 +14,32 @@ import { SecretPrompt } from "./SecretPrompt";
 // The behaviour itself (keys, focus, what is sent, what is shown when it fails) is in QuestionCard.test.tsx and SecretPrompt.test.tsx
 // (jsdom), and the whole flow in the end-to-end and accessibility tests.
 const render = (el: ReactElement) =>
-  renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(ApiProvider, { api: new MockTransport(), children: el })));
+  renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(ApiProvider, { api: new MockTransport() }, el),
+    ),
+  );
 
 const base: Question = {
-  id: "ask_1", run_id: "run_1", kind: "choice", title: "Quale modello?", message: "Ho trovato tre varianti.",
-  options: [{ id: "q4", label: "Q4_K_M · 4,7 GB", description: "Consigliata" }, { id: "q8", label: "Q8_0 · 8,5 GB", description: null }],
-  multiple: false, allow_other: false, fields: [], confirm_label: null, deny_label: null,
+  id: "ask_1",
+  run_id: "run_1",
+  kind: "choice",
+  title: "Quale modello?",
+  message: "Ho trovato tre varianti.",
+  options: [
+    { id: "q4", label: "Q4_K_M · 4,7 GB", description: "Consigliata" },
+    { id: "q8", label: "Q8_0 · 8,5 GB", description: null },
+  ],
+  multiple: false,
+  allow_other: false,
+  fields: [],
+  confirm_label: null,
+  deny_label: null,
 };
-const question = (q: Partial<Question>, extra: Partial<QuestionItem> = {}): string => render(createElement(QuestionCard, { it: { kind: "question", id: "ask_1", q: { ...base, ...q }, ...extra } }));
+const question = (q: Partial<Question>, extra: Partial<QuestionItem> = {}): string =>
+  render(createElement(QuestionCard, { it: { kind: "question", id: "ask_1", q: { ...base, ...q }, ...extra } }));
 
 describe("QuestionCard markup", () => {
   it("a single choice is a form named by its title, with a radio group of native radios sharing one name", () => {
@@ -66,8 +84,13 @@ describe("QuestionCard markup", () => {
 
   it("a form has a labelled control per field and does not let the browser fill it in", () => {
     const html = question({
-      kind: "form", options: [],
-      fields: [{ name: "nome", label: "Nome", type: "string", required: true }, { name: "lingua", label: "Lingua", type: "enum", options: ["it", "en"] }, { name: "ok", label: "Va bene", type: "boolean" }],
+      kind: "form",
+      options: [],
+      fields: [
+        { name: "nome", label: "Nome", type: "string", required: true },
+        { name: "lingua", label: "Lingua", type: "enum", options: ["it", "en"] },
+        { name: "ok", label: "Va bene", type: "boolean" },
+      ],
     });
     expect(html).toMatch(/<label[^>]* for="[^"]+-f-nome"[^>]*>Nome \*<\/label>/);
     expect(html).toContain('autoComplete="off"');
@@ -81,7 +104,10 @@ describe("QuestionCard markup", () => {
   });
 
   it("a closed question is one line with the answer, with no form", () => {
-    const html = question({}, { outcome: "answered", answer: { selected: ["q4"], other: null, confirmed: null, values: null } });
+    const html = question(
+      {},
+      { outcome: "answered", answer: { selected: ["q4"], other: null, confirmed: null, values: null } },
+    );
     expect(html).not.toContain("<form");
     expect(html).toContain("Quale modello?");
     expect(html).toContain("Hai risposto: Q4_K_M · 4,7 GB");
@@ -91,7 +117,11 @@ describe("QuestionCard markup", () => {
 });
 
 const secretReq: SecretRequest = {
-  id: "sec_1", run_id: "run_1", target: "provider_token:hf", label: "Token di Hugging Face", reason: "Serve per scaricare modelli riservati",
+  id: "sec_1",
+  run_id: "run_1",
+  target: "provider_token:hf",
+  label: "Token di Hugging Face",
+  reason: "Serve per scaricare modelli riservati",
   destination: "Hugging Face (huggingface.co)",
 };
 /** The card with what the app already knows about how secrets are kept on this computer (nothing yet, when `status` is absent). */
@@ -99,10 +129,24 @@ const secret = (extra: Partial<SecretItem> = {}, status?: SecretsAtRest): string
   const client = new QueryClient();
   if (status) client.setQueryData(qk.secretsAtRest(), status);
   const card = createElement(SecretPrompt, { it: { kind: "secret", id: "sec_1", req: secretReq, ...extra } });
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ApiProvider, { api: new MockTransport(), children: card })));
+  return renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(ApiProvider, { api: new MockTransport() }, card)),
+  );
 };
-const keptEncrypted: SecretsAtRest = { state: "active", backend: "Portachiavi di macOS (Keychain)", encrypted: 3, plain: 0, unreadable: 0 };
-const keptPlain = (state: SecretsAtRest["state"]): SecretsAtRest => ({ state, detail: "nessun servizio dei segreti", encrypted: 0, plain: 3, unreadable: 0 });
+const keptEncrypted: SecretsAtRest = {
+  state: "active",
+  backend: "Portachiavi di macOS (Keychain)",
+  encrypted: 3,
+  plain: 0,
+  unreadable: 0,
+};
+const keptPlain = (state: SecretsAtRest["state"]): SecretsAtRest => ({
+  state,
+  detail: "nessun servizio dei segreti",
+  encrypted: 0,
+  plain: 3,
+  unreadable: 0,
+});
 
 describe("SecretPrompt markup", () => {
   it("shows what is asked, why, and where the value will be written", () => {

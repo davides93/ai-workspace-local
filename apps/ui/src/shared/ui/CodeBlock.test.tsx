@@ -32,7 +32,12 @@ describe("CodeBlock", () => {
   });
 
   it("leaves a language without a grammar (or none) plain", async () => {
-    const { container } = render(<><CodeBlock code="if x then y" lang="cobol" /><CodeBlock code="if x then y" /></>);
+    const { container } = render(
+      <>
+        <CodeBlock code="if x then y" lang="cobol" />
+        <CodeBlock code="if x then y" />
+      </>,
+    );
     await new Promise((r) => setTimeout(r, 50));
     expect(container.querySelector("[class^='tok-']")).toBeNull();
     expect(container.querySelectorAll("pre code")[0].className).toBe("");
@@ -66,7 +71,9 @@ describe("CodeBlock", () => {
 
 describe("Markdown code fences", () => {
   it("colours a fence by the first word of its info string and still labels it", async () => {
-    const { container } = render(<Markdown text={"Ecco:\n\n```rust title=main.rs\nfn main() { println!(\"ciao\"); }\n```\n"} />);
+    const { container } = render(
+      <Markdown text={'Ecco:\n\n```rust title=main.rs\nfn main() { println!("ciao"); }\n```\n'} />,
+    );
     await waitFor(() => expect(container.querySelector(".tok-kw")?.textContent).toBe("fn"));
     expect(container.querySelector(".codeblock-title")?.textContent).toBe("rust");
     expect(container.querySelector("pre code")?.textContent).toBe('fn main() { println!("ciao"); }');

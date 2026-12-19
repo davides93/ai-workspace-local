@@ -80,10 +80,20 @@ describe("Solo locale", () => {
     expect(stoppedRemote.find((l) => l.id === "data")?.leaves).toBe(false);
 
     const activeRemote = privacyLines(
-      { "privacy.allow_cloud_models": true, "search.provider": "auto", "update.auto_check": true, "proactive.level": "act_readonly" },
+      {
+        "privacy.allow_cloud_models": true,
+        "search.provider": "auto",
+        "update.auto_check": true,
+        "proactive.level": "act_readonly",
+      },
       [remoteRuntime({ status: "running" })],
     );
-    expect(activeRemote.map((l) => [l.id, l.leaves])).toEqual([["data", true], ["search", true], ["updates", true], ["proactive", true]]);
+    expect(activeRemote.map((l) => [l.id, l.leaves])).toEqual([
+      ["data", true],
+      ["search", true],
+      ["updates", true],
+      ["proactive", true],
+    ]);
     expect(activeRemote[0].text).toContain("Endpoint compatibile OpenAI");
   });
 
@@ -93,12 +103,25 @@ describe("Solo locale", () => {
     expect(isLoopbackEndpoint("http://[::1]:8000/v1")).toBe(true);
     expect(isLoopbackEndpoint("https://gpu.example.com/v1")).toBe(false);
 
-    const localSidecar = remoteRuntime({ id: "ollama", name: "Ollama", kind: "sidecar", endpoint: "http://127.0.0.1:11434" });
-    const remoteSidecar = remoteRuntime({ id: "vllm", name: "vLLM Cluster", kind: "sidecar", endpoint: "https://gpu.example.com/v1" });
+    const localSidecar = remoteRuntime({
+      id: "ollama",
+      name: "Ollama",
+      kind: "sidecar",
+      endpoint: "http://127.0.0.1:11434",
+    });
+    const remoteSidecar = remoteRuntime({
+      id: "vllm",
+      name: "vLLM Cluster",
+      kind: "sidecar",
+      endpoint: "https://gpu.example.com/v1",
+    });
     expect(isExternalRuntime(localSidecar)).toBe(false);
     expect(isExternalRuntime(remoteSidecar)).toBe(true);
 
-    const lines = privacyLines({ "privacy.allow_cloud_models": true, "search.provider": "off", "update.auto_check": false }, [localSidecar, remoteSidecar]);
+    const lines = privacyLines(
+      { "privacy.allow_cloud_models": true, "search.provider": "off", "update.auto_check": false },
+      [localSidecar, remoteSidecar],
+    );
     expect(lines[0].leaves).toBe(true);
     expect(lines[0].text).toContain("vLLM Cluster");
     expect(lines[0].text).not.toContain("Ollama");
@@ -114,7 +137,14 @@ describe("Solo locale", () => {
     expect(isMaskingActiveForRuntime(remote, eff)).toBe(true);
     expect(isMaskingActiveForRuntime(remote, { "privacy.cloud_masking_mode": "off" })).toBe(false);
     expect(isMaskingActiveForRuntime({ ...remote, settings: { privacy_mode: "off" } }, eff)).toBe(false);
-    expect(isMaskingActiveForRuntime({ ...remote, settings: { privacy_mode: "strict" } }, { "privacy.cloud_masking_mode": "off" })).toBe(true);
-    expect(isMaskingActiveForRuntime(remoteRuntime({ id: "aiw-peer", endpoint: "http://192.168.1.42:7777/v1" }), eff)).toBe(false);
+    expect(
+      isMaskingActiveForRuntime(
+        { ...remote, settings: { privacy_mode: "strict" } },
+        { "privacy.cloud_masking_mode": "off" },
+      ),
+    ).toBe(true);
+    expect(
+      isMaskingActiveForRuntime(remoteRuntime({ id: "aiw-peer", endpoint: "http://192.168.1.42:7777/v1" }), eff),
+    ).toBe(false);
   });
 });

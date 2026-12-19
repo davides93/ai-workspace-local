@@ -4,9 +4,20 @@ import type { Transport } from "../transport";
 import { createChannel, updateChannel } from "./channels";
 import { createContext } from "./contexts";
 import { seedDraft } from "./drafts";
-import { catalog, configLayers, folderGrants, models, nid, now, runtimes, sessionMessages, sessions, system } from "./fixtures";
-import { taskScenario } from "./tasks";
+import {
+  catalog,
+  configLayers,
+  folderGrants,
+  models,
+  nid,
+  now,
+  runtimes,
+  sessionMessages,
+  sessions,
+  system,
+} from "./fixtures";
 import { LONG_CHAT_ID, longChatMessages } from "./long-chat";
+import { taskScenario } from "./tasks";
 
 /**
  * Named starting states of the demo, picked with `?scenario=<name>` in the address of the mockup.
@@ -43,29 +54,86 @@ export function applyMockScenario(name: MockScenario): void {
     taskScenario.empty = true;
   }
   if (name === "long-chat") {
-    sessions.unshift({ id: LONG_CHAT_ID, title: "Domande di programmazione (lunga)", agent_id: "coder", created_at: now(), updated_at: now(), last_status: "succeeded", topic: "Sviluppo" });
+    sessions.unshift({
+      id: LONG_CHAT_ID,
+      title: "Domande di programmazione (lunga)",
+      agent_id: "coder",
+      created_at: now(),
+      updated_at: now(),
+      last_status: "succeeded",
+      topic: "Sviluppo",
+    });
     sessionMessages[LONG_CHAT_ID] = longChatMessages();
   }
   if (name === "mail") {
-    const tg = createChannel({ kind: "telegram", name: "Telegram", mode: "ask", allowed: ["111"], secrets: { bot_token: "123456:demo" } });
+    const tg = createChannel({
+      kind: "telegram",
+      name: "Telegram",
+      mode: "ask",
+      allowed: ["111"],
+      secrets: { bot_token: "123456:demo" },
+    });
     const mail = createChannel({
-      kind: "email", name: "Posta", mode: "ask", allowed: ["mario@example.it"],
+      kind: "email",
+      name: "Posta",
+      mode: "ask",
+      allowed: ["mario@example.it"],
       secrets: { imap_password: "demo", smtp_password: "demo" },
-      settings: { imap_host: "imap.example.org", imap_user: "assistente", smtp_host: "smtp.example.org", from: "assistente@casa.example" },
+      settings: {
+        imap_host: "imap.example.org",
+        imap_user: "assistente",
+        smtp_host: "smtp.example.org",
+        from: "assistente@casa.example",
+      },
     });
     updateChannel(tg.id, { enabled: true });
     updateChannel(mail.id, { enabled: true });
-    createContext({ name: "Mario, ovunque", members: [{ channel_id: tg.id, sender: "111" }, { channel_id: mail.id, sender: "mario@example.it" }] });
-    seedDraft({
-      to: ["anna@cliente.it"], cc: ["capo@esempio.it"], bcc: ["archivio@esempio.it"], subject: "Preventivo per il cantiere",
-      body: "Buongiorno Anna,\nin allegato il preventivo richiesto per il cantiere di via Roma.\n\nResto a disposizione.\nMario",
-      in_reply_to: "<richiesta@cliente.it>", attachments: ["docs/preventivo-cantiere.pdf"], source: "mail:<richiesta@cliente.it>",
-    }, "assistant");
-    seedDraft({ to: ["luca@esempio.it"], subject: "Conferma riunione di giovedì", body: "Ciao Luca, confermo la riunione di giovedì alle 15.", source: "calendar:Riunione di giovedì" }, "assistant");
-    seedDraft({ to: ["rotto@cliente.it"], subject: "Sollecito fattura", body: "Gentile cliente, ricordo la fattura in scadenza." }, "user", {
-      status: "failed", note: "il server di posta ha rifiutato il destinatario rotto@cliente.it (550 no such user) (non è partito nulla)",
+    createContext({
+      name: "Mario, ovunque",
+      members: [
+        { channel_id: tg.id, sender: "111" },
+        { channel_id: mail.id, sender: "mario@example.it" },
+      ],
     });
-    seedDraft({ to: ["bruno@esempio.it"], subject: "Grazie", body: "Grazie per l'incontro di ieri." }, "user", { status: "sent", sent_at: now(), message_id: "<draft-demo@aiw.local>" });
+    seedDraft(
+      {
+        to: ["anna@cliente.it"],
+        cc: ["capo@esempio.it"],
+        bcc: ["archivio@esempio.it"],
+        subject: "Preventivo per il cantiere",
+        body: "Buongiorno Anna,\nin allegato il preventivo richiesto per il cantiere di via Roma.\n\nResto a disposizione.\nMario",
+        in_reply_to: "<richiesta@cliente.it>",
+        attachments: ["docs/preventivo-cantiere.pdf"],
+        source: "mail:<richiesta@cliente.it>",
+      },
+      "assistant",
+    );
+    seedDraft(
+      {
+        to: ["luca@esempio.it"],
+        subject: "Conferma riunione di giovedì",
+        body: "Ciao Luca, confermo la riunione di giovedì alle 15.",
+        source: "calendar:Riunione di giovedì",
+      },
+      "assistant",
+    );
+    seedDraft(
+      {
+        to: ["rotto@cliente.it"],
+        subject: "Sollecito fattura",
+        body: "Gentile cliente, ricordo la fattura in scadenza.",
+      },
+      "user",
+      {
+        status: "failed",
+        note: "il server di posta ha rifiutato il destinatario rotto@cliente.it (550 no such user) (non è partito nulla)",
+      },
+    );
+    seedDraft({ to: ["bruno@esempio.it"], subject: "Grazie", body: "Grazie per l'incontro di ieri." }, "user", {
+      status: "sent",
+      sent_at: now(),
+      message_id: "<draft-demo@aiw.local>",
+    });
   }
   if (name === "mas") {
     system.sandboxed = true;
@@ -73,15 +141,41 @@ export function applyMockScenario(name: MockScenario): void {
     system.shell_sandbox = undefined;
     system.workspace_root = "/Users/demo/Library/Containers/dev.aiworkspace.local/Data/Documents/AIW-Workspace";
     system.device.os = "macos";
-    folderGrants.push({ id: nid("fld"), name: "Download", path: "/Users/demo/Downloads", available: true, added: now() });
+    folderGrants.push({
+      id: nid("fld"),
+      name: "Download",
+      path: "/Users/demo/Downloads",
+      available: true,
+      added: now(),
+    });
     // A conversation where the agent met the wall: the card of the refused tool says where the person can allow the folder.
-    const refused = "Negato: /Users/demo/Library/Containers/dev.aiworkspace.local/Data/Downloads è fuori dal workspace (/Users/demo/Library/Containers/dev.aiworkspace.local/Data/Documents/AIW-Workspace). Se serve lavorare lì, solo l'utente può dare accesso a una cartella del computer: da Impostazioni → Cartelle consentite (non si fa dalla chat né dall'agente)";
-    sessions.unshift({ id: "ses_mas", title: "Guarda la cartella Download", agent_id: "operator", created_at: now(), updated_at: now(), last_status: "succeeded" });
+    const refused =
+      "Negato: /Users/demo/Library/Containers/dev.aiworkspace.local/Data/Downloads è fuori dal workspace (/Users/demo/Library/Containers/dev.aiworkspace.local/Data/Documents/AIW-Workspace). Se serve lavorare lì, solo l'utente può dare accesso a una cartella del computer: da Impostazioni → Cartelle consentite (non si fa dalla chat né dall'agente)";
+    sessions.unshift({
+      id: "ses_mas",
+      title: "Guarda la cartella Download",
+      agent_id: "operator",
+      created_at: now(),
+      updated_at: now(),
+      last_status: "succeeded",
+    });
     sessionMessages.ses_mas = [
       { id: "mas1", role: "user", content: "Cosa c'è nella cartella Download?", created_at: now() },
-      { id: "mas2", role: "assistant", content: "", tool_calls: [{ id: "c_mas", name: "list_dir", arguments: JSON.stringify({ path: "~/Downloads" }) }], created_at: now() },
+      {
+        id: "mas2",
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c_mas", name: "list_dir", arguments: JSON.stringify({ path: "~/Downloads" }) }],
+        created_at: now(),
+      },
       { id: "mas3", role: "tool", tool_call_id: "c_mas", name: "list_dir", content: refused, created_at: now() },
-      { id: "mas4", role: "assistant", content: "Non posso guardare quella cartella: è fuori dal workspace. Puoi consentirla tu da **Impostazioni → Cartelle consentite**.", created_at: now() },
+      {
+        id: "mas4",
+        role: "assistant",
+        content:
+          "Non posso guardare quella cartella: è fuori dal workspace. Puoi consentirla tu da **Impostazioni → Cartelle consentite**.",
+        created_at: now(),
+      },
     ];
   }
 }
@@ -107,7 +201,10 @@ export const DEMO_PAIRING_CODE = "123456";
 export function transportForScenario(demo: Transport, name: MockScenario | null): Transport {
   if (name !== "offline" && name !== "unpaired") return demo;
   let paired = name !== "unpaired";
-  const refusal = () => (name === "offline" ? new ApiError(503, "il workspace non risponde") : new ApiError(401, "serve il pairing: inserisci il codice mostrato sull'altro dispositivo"));
+  const refusal = () =>
+    name === "offline"
+      ? new ApiError(503, "il workspace non risponde")
+      : new ApiError(401, "serve il pairing: inserisci il codice mostrato sull'altro dispositivo");
   return new Proxy(demo, {
     get(target, prop) {
       if (name === "unpaired") {
@@ -120,7 +217,10 @@ export function transportForScenario(demo: Transport, name: MockScenario | null)
         }
       }
       if (prop === "subscribeWorkspaceEvents") {
-        return (onEvent: Parameters<NonNullable<Transport["subscribeWorkspaceEvents"]>>[0], onStatus?: Parameters<NonNullable<Transport["subscribeWorkspaceEvents"]>>[1]) => {
+        return (
+          onEvent: Parameters<NonNullable<Transport["subscribeWorkspaceEvents"]>>[0],
+          onStatus?: Parameters<NonNullable<Transport["subscribeWorkspaceEvents"]>>[1],
+        ) => {
           if (paired && name === "unpaired") {
             return target.subscribeWorkspaceEvents?.(onEvent, onStatus) ?? (() => {});
           }
@@ -129,8 +229,12 @@ export function transportForScenario(demo: Transport, name: MockScenario | null)
         };
       }
       const value = Reflect.get(target, prop, target) as unknown;
-      if (typeof value !== "function" || prop === "subscribeRun") return typeof value === "function" ? value.bind(target) : value;
-      return (...args: unknown[]) => (paired && name === "unpaired") ? (value as (...a: unknown[]) => unknown).apply(target, args) : Promise.reject(refusal());
+      if (typeof value !== "function" || prop === "subscribeRun")
+        return typeof value === "function" ? value.bind(target) : value;
+      return (...args: unknown[]) =>
+        paired && name === "unpaired"
+          ? (value as (...a: unknown[]) => unknown).apply(target, args)
+          : Promise.reject(refusal());
     },
   });
 }

@@ -77,7 +77,8 @@ export const homeEn: Record<keyof typeof homeIt, string> = {
   "home.recommended_for_device": "Recommended for {device}: {name} ({size}). {fit_detail}",
   "home.recommended_here": "Recommended for this device: {name} ({size}). {fit_detail}",
   "home.nessun_runtime_e_pronto_rileva": "No runtime is ready: detect the installed ones or add one.",
-  "home.scegli_un_modello_da_scaricare": "Choose a model to download: compatibility is computed from the device's memory and accelerators.",
+  "home.scegli_un_modello_da_scaricare":
+    "Choose a model to download: compatibility is computed from the device's memory and accelerators.",
   "home.un_profilo_collega_un_runtime": "A profile connects a runtime to a model and its parameters.",
   "home.una_conversazione_con_un_agente": "A conversation with an agent: tools ask for approval before acting.",
   "home.un_runtime_disponibile": "An available runtime",
@@ -94,8 +95,10 @@ export const homeEn: Record<keyof typeof homeIt, string> = {
   "home.download_non_riuscito": "Download failed.",
   "home.il_tuo_assistente_e_pronto": "Your assistant is ready: you can start a conversation.",
   "home.hai_gia_sul_disco_lo": "You already have {name} on disk: I'll prepare it and open a conversation.",
-  "home.su_questo_dispositivo_non_c": "Nothing on this device can run a model yet. The Developer view lets you fix that.",
-  "home.nessun_modello_del_catalogo_e": "No model in the catalog suits this device: use “{action}” to look for one manually.",
+  "home.su_questo_dispositivo_non_c":
+    "Nothing on this device can run a model yet. The Developer view lets you fix that.",
+  "home.nessun_modello_del_catalogo_e":
+    "No model in the catalog suits this device: use “{action}” to look for one manually.",
   "home.cerco_il_modello_piu_adatto": "Looking for the best model for this device…",
   "home.inizia_una_chat": "Start a chat",
   "home.prepara_tutto": "Set everything up",

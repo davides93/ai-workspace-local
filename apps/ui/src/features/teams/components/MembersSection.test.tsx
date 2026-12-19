@@ -39,10 +39,10 @@ describe("MembersSection ARIA associations", () => {
   });
 
   it("links only tm-members-hint on tm-add when there is no members error, and inherits FieldContext on aggregator", () => {
-    const issues: TeamIssue[] = [
-      { field: "aggregator", level: "error", message: "Aggregatore non valido" },
-    ];
-    render(<MembersSection team={baseTeam({ strategy: "parallel" })} options={options} issues={issues} onChange={vi.fn()} />);
+    const issues: TeamIssue[] = [{ field: "aggregator", level: "error", message: "Aggregatore non valido" }];
+    render(
+      <MembersSection team={baseTeam({ strategy: "parallel" })} options={options} issues={issues} onChange={vi.fn()} />,
+    );
 
     const add = document.getElementById("tm-add")!;
     expect(add).not.toHaveAttribute("aria-invalid");

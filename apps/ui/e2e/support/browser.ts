@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { chatWith } from "./ask";
 import type { OpenOptions } from "./app";
+import { chatWith } from "./ask";
 
 // The controlled browser in the chat of the demo: the session of the Navigatore opens a page (and leaves the browser open), and the phrase
 // «Accedi al sito dei fornitori» makes the agent ask the person to log in (a request for help in the browser). See src/shared/api/mock/browser.ts.
@@ -17,7 +17,9 @@ export const header = (page: Page) => page.locator("header.ws-head");
 export const browserButton = (page: Page) => header(page).getByRole("button", { name: /^Browser: / });
 /** The panel of the live view: a column on a wide screen (a landmark), a dialog on a phone or a tablet. */
 export const panel = (page: Page): Locator =>
-  page.getByRole("complementary", { name: /^(Vista del browser|Browser view)$/ }).or(page.getByRole("dialog", { name: /^(Vista del browser|Browser view)$/ }));
+  page
+    .getByRole("complementary", { name: /^(Vista del browser|Browser view)$/ })
+    .or(page.getByRole("dialog", { name: /^(Vista del browser|Browser view)$/ }));
 /** The card of the request in the conversation: a group (not a form: the field that types into the page must not sit in one). */
 export const handoverCard = (page: Page) => log(page).getByRole("group", { name: CARD_TITLE });
 /** The viewer while the person drives it. */
@@ -58,7 +60,8 @@ export async function clickFrame(scope: Locator, x: number, y: number): Promise<
 }
 
 /** The status line (a polite live region) of the view. */
-export const statusLine = (scope: Locator, text: string | RegExp) => scope.getByRole("status").filter({ hasText: text });
+export const statusLine = (scope: Locator, text: string | RegExp) =>
+  scope.getByRole("status").filter({ hasText: text });
 
 /** Signs in on the fake page through the viewer of `scope` (the panel or the card), so that «Esci» can ask its question. Leaves the page on the members' area. */
 export async function signInThroughViewer(page: Page, scope: Locator): Promise<void> {
@@ -95,7 +98,9 @@ export function withApi<A, R>(page: Page, fn: (api: DemoApi, arg: A) => R | Prom
         if (f.child) stack.push(f.child);
       }
       if (!api) throw new Error("the transport was not found in the React tree");
-      return await (new Function("api", "arg", `return (${src})(api, arg);`) as (api: unknown, arg: unknown) => unknown)(api, a);
+      return await (
+        new Function("api", "arg", `return (${src})(api, arg);`) as (api: unknown, arg: unknown) => unknown
+      )(api, a);
     },
     { src: fn.toString(), a: arg },
   ) as Promise<R>;

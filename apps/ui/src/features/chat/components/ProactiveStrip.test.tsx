@@ -215,9 +215,7 @@ describe("ProactiveStrip", () => {
     api.proactiveStatus = async () => statusOn;
     api.proposals = async () => [];
     api.workflowRuns = async () => [];
-    api.tasks = async () => [
-      makeTask({ id: "tsk_done", title: "Done", status: "succeeded", finished_at: NOW }),
-    ];
+    api.tasks = async () => [makeTask({ id: "tsk_done", title: "Done", status: "succeeded", finished_at: NOW })];
 
     const { container, client } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
     await waitFor(() => expect(client.isFetching()).toBe(0));

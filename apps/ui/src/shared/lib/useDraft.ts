@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { type Dispatch, type SetStateAction, useCallback, useRef, useState } from "react";
 
 export interface DraftState<D> {
   draft: D;
@@ -16,7 +16,10 @@ export interface DraftState<D> {
  *  - the saved value changed while the user is editing → keep the draft (their work wins).
  * `draftKey` is the serialized draft in the same form as `savedKey`.
  */
-export function syncDraft<D>(state: DraftState<D> | null, input: { savedKey: string | null; scope: string; draftKey: string | null; make: () => D }): DraftState<D> | null {
+export function syncDraft<D>(
+  state: DraftState<D> | null,
+  input: { savedKey: string | null; scope: string; draftKey: string | null; make: () => D },
+): DraftState<D> | null {
   const { savedKey, scope, draftKey, make } = input;
   if (savedKey === null) return state;
   if (state === null || state.scope !== scope) return { draft: make(), scope, base: savedKey };
@@ -31,7 +34,13 @@ export function syncDraft<D>(state: DraftState<D> | null, input: { savedKey: str
  * the editable form (for example rows with stable ids) and `toSaved` goes back; `normalize` makes the
  * two comparable (trimming, defaults). `dirty` is true when the draft differs from where it started.
  */
-export function useDraft<S, D>({ saved, fromSaved, toSaved, normalize, scope = "" }: {
+export function useDraft<S, D>({
+  saved,
+  fromSaved,
+  toSaved,
+  normalize,
+  scope = "",
+}: {
   saved: S | undefined;
   fromSaved: (s: S) => D;
   toSaved: (d: D) => S;
@@ -56,8 +65,15 @@ export function useDraft<S, D>({ saved, fromSaved, toSaved, normalize, scope = "
     setState((s) => (s ? { ...s, draft: typeof u === "function" ? (u as (d: D) => D)(s.draft) : u } : s));
   }, []);
   const reset = useCallback(() => {
-    if (saved !== undefined) setState({ draft: fns.current.fromSaved(saved), scope, base: JSON.stringify(fns.current.norm(saved)) });
+    if (saved !== undefined)
+      setState({ draft: fns.current.fromSaved(saved), scope, base: JSON.stringify(fns.current.norm(saved)) });
   }, [saved, scope]);
 
-  return { draft: current?.draft ?? null, setDraft, dirty, reset, stale: current !== null && savedKey !== null && savedKey !== current.base };
+  return {
+    draft: current?.draft ?? null,
+    setDraft,
+    dirty,
+    reset,
+    stale: current !== null && savedKey !== null && savedKey !== current.base,
+  };
 }

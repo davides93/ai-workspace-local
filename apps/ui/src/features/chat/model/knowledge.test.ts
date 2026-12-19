@@ -18,7 +18,11 @@ describe("knowledge picker helpers", () => {
 
   it("prepends explicit collection context only when collections are selected", () => {
     expect(withKnowledgeContext("Quanto costa l'affitto?", [])).toBe("Quanto costa l'affitto?");
-    expect(withKnowledgeContext("Quanto costa l'affitto?", ["Casa"])).toBe("[Documenti: Casa]\n\nQuanto costa l'affitto?");
-    expect(withKnowledgeContext("Confronta", ["Casa", "Lavoro", "Casa"])).toBe("[Documenti: Casa, Lavoro]\n\nConfronta");
+    expect(withKnowledgeContext("Quanto costa l'affitto?", ["Casa"])).toBe(
+      "[Documenti: Casa]\n\nQuanto costa l'affitto?",
+    );
+    expect(withKnowledgeContext("Confronta", ["Casa", "Lavoro", "Casa"])).toBe(
+      "[Documenti: Casa, Lavoro]\n\nConfronta",
+    );
   });
 });

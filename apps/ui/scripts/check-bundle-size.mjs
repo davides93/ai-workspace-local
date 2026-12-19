@@ -9,7 +9,7 @@
 //
 // Sizes are bytes on disk; "gzip" is the gzip (level 9) size of every .js and .css file, summed, which
 // is what a browser would download from `aiw serve` (the mockup is one HTML file, measured raw).
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -19,7 +19,9 @@ const budgets = JSON.parse(readFileSync(path.join(root, "scripts", "bundle-budge
 const reportOnly = process.argv.includes("--report");
 
 const walk = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)],
+  );
 const kb = (n) => `${(n / 1024).toFixed(1)} KiB`;
 
 /** Measures one build folder; `undefined` when it has not been built. */
@@ -31,7 +33,9 @@ function measure(dir) {
   const total = files.reduce((n, f) => n + statSync(f).size, 0);
   const code = files.filter((f) => /\.(js|css|html)$/.test(f));
   const gzip = code.reduce((n, f) => n + gzipSync(readFileSync(f), { level: 9 }).length, 0);
-  const biggest = files.map((f) => ({ f: path.relative(abs, f), size: statSync(f).size })).sort((a, b) => b.size - a.size)[0];
+  const biggest = files
+    .map((f) => ({ f: path.relative(abs, f), size: statSync(f).size }))
+    .sort((a, b) => b.size - a.size)[0];
   return { total, gzip, files: files.length, relFiles, biggest };
 }
 
@@ -44,10 +48,14 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
     continue;
   }
   measured++;
-  console.log(`${dir}: ${m.files} files, ${kb(m.total)} on disk (budget ${kb(budget.total)}), ${kb(m.gzip)} gzip (budget ${kb(budget.gzip)}); biggest ${m.biggest.f} ${kb(m.biggest.size)}`);
+  console.log(
+    `${dir}: ${m.files} files, ${kb(m.total)} on disk (budget ${kb(budget.total)}), ${kb(m.gzip)} gzip (budget ${kb(budget.gzip)}); biggest ${m.biggest.f} ${kb(m.biggest.size)}`,
+  );
   if (reportOnly) continue;
-  if (m.total > budget.total) problems.push(`${dir}: ${m.total} bytes on disk, over the budget of ${budget.total} (+${m.total - budget.total})`);
-  if (m.gzip > budget.gzip) problems.push(`${dir}: ${m.gzip} bytes gzip, over the budget of ${budget.gzip} (+${m.gzip - budget.gzip})`);
+  if (m.total > budget.total)
+    problems.push(`${dir}: ${m.total} bytes on disk, over the budget of ${budget.total} (+${m.total - budget.total})`);
+  if (m.gzip > budget.gzip)
+    problems.push(`${dir}: ${m.gzip} bytes gzip, over the budget of ${budget.gzip} (+${m.gzip - budget.gzip})`);
   if (dir === "dist") {
     const leaked = m.relFiles.filter((f) => /^(mock|scenario)([-_.].*)?\.js$/i.test(path.basename(f)));
     if (leaked.length > 0) {

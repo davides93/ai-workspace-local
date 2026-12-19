@@ -1,15 +1,15 @@
-import { Pill, Segmented, Toggle } from "../../../shared/ui";
 import { t } from "../../../shared/i18n";
+import { Pill, Segmented, Toggle } from "../../../shared/ui";
 import { useRuntimes } from "../../runtimes/api";
 import { useConfig, useSetConfig } from "../api";
 import {
+  type CloudImagePolicy,
+  type CloudMaskingMode,
   cloudImagePolicy,
   cloudMaskingMode,
   isLocalOnly,
   localOnlyWrites,
   privacyLines,
-  type CloudImagePolicy,
-  type CloudMaskingMode,
 } from "../model/privacy";
 
 /**
@@ -28,12 +28,23 @@ export function PrivacyPanel() {
   const imagePolicy = cloudImagePolicy(eff);
   const lines = privacyLines(eff, runtimes.data);
   const apply = (next: boolean) => {
-    for (const [key, value] of localOnlyWrites(next, eff)) setConfig.mutate({ layer: "global", key, value, title: key });
+    for (const [key, value] of localOnlyWrites(next, eff))
+      setConfig.mutate({ layer: "global", key, value, title: key });
   };
   const setMasking = (value: CloudMaskingMode) =>
-    setConfig.mutate({ layer: "global", key: "privacy.cloud_masking_mode", value, title: t("settings.privacy_cloud_masking") });
+    setConfig.mutate({
+      layer: "global",
+      key: "privacy.cloud_masking_mode",
+      value,
+      title: t("settings.privacy_cloud_masking"),
+    });
   const setImagePolicy = (value: CloudImagePolicy) =>
-    setConfig.mutate({ layer: "global", key: "privacy.cloud_image_policy", value, title: t("settings.privacy_cloud_images") });
+    setConfig.mutate({
+      layer: "global",
+      key: "privacy.cloud_image_policy",
+      value,
+      title: t("settings.privacy_cloud_images"),
+    });
   return (
     <section className="panel set-privacy" aria-labelledby="privacy-title" data-testid="privacy-panel">
       <div className="set-privacy-head">
@@ -41,9 +52,18 @@ export function PrivacyPanel() {
           <b id="privacy-title">{t("settings.privacy_e_controllo")}</b>
           <span className="faint text-sm">{t("settings.privacy_solo_locale_dettaglio")}</span>
         </div>
-        <Toggle checked={on} onChange={apply} label={t("settings.privacy_solo_locale")} disabled={setConfig.isPending} />
+        <Toggle
+          checked={on}
+          onChange={apply}
+          label={t("settings.privacy_solo_locale")}
+          disabled={setConfig.isPending}
+        />
       </div>
-      <p className="set-privacy-state"><Pill tone={on ? "ok" : "neutral"}>{on ? t("settings.privacy_solo_locale_attivo") : t("settings.privacy_solo_locale_spento")}</Pill></p>
+      <p className="set-privacy-state">
+        <Pill tone={on ? "ok" : "neutral"}>
+          {on ? t("settings.privacy_solo_locale_attivo") : t("settings.privacy_solo_locale_spento")}
+        </Pill>
+      </p>
       <div className="set-privacy-controls">
         <div className="set-privacy-control">
           <div className="set-mode-text">
@@ -81,7 +101,9 @@ export function PrivacyPanel() {
       </div>
       <ul className="set-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
         {lines.map((l) => (
-          <li key={l.id} data-leaves={l.leaves ? "yes" : "no"}>{l.text}</li>
+          <li key={l.id} data-leaves={l.leaves ? "yes" : "no"}>
+            {l.text}
+          </li>
         ))}
       </ul>
       <p className="set-hint">{t("settings.privacy_non_blocca")}</p>

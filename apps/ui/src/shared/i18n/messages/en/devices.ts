@@ -3,14 +3,16 @@ import type { devicesIt } from "../it/devices";
 
 export const devicesEn: Record<keyof typeof devicesIt, string> = {
   "devices.dispositivi": "Devices",
-  "devices.il_profilo_hardware_guida_la": "The hardware profile guides the automatic choice of runtimes and models; you can always override it.",
+  "devices.il_profilo_hardware_guida_la":
+    "The hardware profile guides the automatic choice of runtimes and models; you can always override it.",
   "devices.nella_rete": "On the network",
   "devices.cerca_di_nuovo_nella_rete": "Search the network again",
   "devices.dispositivi_trovati_nella_rete": "Devices found on the network",
   "devices.accoppiato": "paired",
   "devices.accoppia": "Pair",
   "devices.nessun_altro_dispositivo_ai_workspace": "No other AI Workspace devices found on this network.",
-  "devices.la_scoperta_automatica_funziona_con": "Automatic discovery works when LAN access is on. You can always pair by address.",
+  "devices.la_scoperta_automatica_funziona_con":
+    "Automatic discovery works when LAN access is on. You can always pair by address.",
   "devices.memoria": "Memory",
   "devices.ram_in_uso": "RAM in use",
   "devices.usati_di": "{p} used of {p2}",
@@ -22,7 +24,8 @@ export const devicesEn: Record<keyof typeof devicesIt, string> = {
   "devices.nessun_acceleratore_rilevato_i_modelli": "No accelerator detected: models run on the CPU.",
   "devices.rete_di_dispositivi": "Device network",
   "devices.aiw_peer": "aiw-peer",
-  "devices.un_dispositivo_accoppiato_presta_i": "A paired device lends its models (runtime {span}) and its agents and tools (MCP servers): the phone uses the PC's GPU, the PC delegates tasks that make sense on the phone. Other apps talk to the agents via A2A.",
+  "devices.un_dispositivo_accoppiato_presta_i":
+    "A paired device lends its models (runtime {span}) and its agents and tools (MCP servers): the phone uses the PC's GPU, the PC delegates tasks that make sense on the phone. Other apps talk to the agents via A2A.",
   "devices.accoppia_per_indirizzo": "Pair by address",
   "devices.indirizzo": "Address",
   "devices.codice": "Code",
@@ -36,12 +39,14 @@ export const devicesEn: Record<keyof typeof devicesIt, string> = {
   "devices.codice_di_pairing": "Pairing code",
   "devices.codice_di_pairing_2": "Pairing code {p}",
   "devices.copia": "Copy",
-  "devices.inquadra_il_qr_con_la": "Scan the QR code with the phone's camera: it opens the app already paired. From another PC, enter the address and the code.",
+  "devices.inquadra_il_qr_con_la":
+    "Scan the QR code with the phone's camera: it opens the app already paired. From another PC, enter the address and the code.",
   "devices.solo_locale": "local only",
   "devices.mdns_attivo": "mDNS on",
   "devices.spenta": "off",
   "devices.aiw_serve_lan": "aiw serve --lan",
-  "devices.attiva_accesso_dalla_lan_nelle": "Turn on “LAN access” in Settings (or start {span}): requests from the LAN always require the pairing token.",
+  "devices.attiva_accesso_dalla_lan_nelle":
+    "Turn on “LAN access” in Settings (or start {span}): requests from the LAN always require the pairing token.",
   "devices.dispositivi_accoppiati": "Paired devices",
   "devices.runtime_condivisi_da": "Runtimes shared by {name}",
   "devices.rimuovi": "Remove {name}",
@@ -78,8 +83,10 @@ export const devicesEn: Record<keyof typeof devicesIt, string> = {
   "devices.poca_memoria_sulla_gpu_i": "Little GPU memory: larger models run partly on the CPU, using half of the RAM.",
   "devices.indica_l_indirizzo_del_dispositivo": "Enter the device address (host:port)",
   "devices.il_codice_e_di_6": "The code is 6 digits",
-  "devices.serve_l_impronta_del_certificato": "The certificate fingerprint is required (64 hex digits); you can find it under Security → Network on the other device",
-  "devices.vuoi_rimuovere_il_dispositivo": "Remove {name}? Its models and agents will no longer be available here; you can pair it again with the code.",
+  "devices.serve_l_impronta_del_certificato":
+    "The certificate fingerprint is required (64 hex digits); you can find it under Security → Network on the other device",
+  "devices.vuoi_rimuovere_il_dispositivo":
+    "Remove {name}? Its models and agents will no longer be available here; you can pair it again with the code.",
   "devices.densi_da_70b_moe_da": "Dense from 70B, MoE over 100B with offload",
   "devices.non_disponibile": "not available",
 };

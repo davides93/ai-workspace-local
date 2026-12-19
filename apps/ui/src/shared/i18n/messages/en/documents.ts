@@ -14,7 +14,8 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
   "documents.scegli_file": "Choose files",
   "documents.file_lasciati_fuori": "Files left out",
   "documents.aggiungi_una_cartella_o_un": "Add a folder or a file from the computer",
-  "documents.percorso_assoluto_ad_esempio_home": "Absolute path, for example /home/name/Documents. It only works from this computer.",
+  "documents.percorso_assoluto_ad_esempio_home":
+    "Absolute path, for example /home/name/Documents. It only works from this computer.",
   "documents.aggiungi_cartella": "Add folder",
   "documents.reindicizza": "Reindex",
   "documents.operazioni": "Operations",
@@ -23,17 +24,20 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
   "documents.avanzamento": "Progress",
   "documents.e_altri": "…and {p} more.",
   "documents.nessuna_raccolta": "No collections",
-  "documents.crea_una_raccolta_e_aggiungi": "Create a collection and add your documents: the assistant will be able to search them.",
+  "documents.crea_una_raccolta_e_aggiungi":
+    "Create a collection and add your documents: the assistant will be able to search them.",
   "documents.nuova_raccolta": "New collection",
   "documents.ad_esempio_casa": "For example: Household",
   "documents.crea": "Create",
   "documents.elimina": "Delete “{name}”",
   "documents.eliminare_la_raccolta": "Delete the collection?",
   "documents.elimina_2": "Delete",
-  "documents.e_i_suoi_escono_dall": "“{name}” and its {p} are removed from the assistant's archive. The original files on your computer aren't touched.",
+  "documents.e_i_suoi_escono_dall":
+    "“{name}” and its {p} are removed from the assistant's archive. The original files on your computer aren't touched.",
   "documents.documenti_della_raccolta": "Documents in the collection",
   "documents.ancora_nessun_documento": "No documents yet",
-  "documents.aggiungi_file_di_testo_markdown": "Add text files, Markdown, code or PDFs: I split them into passages and the assistant searches them when needed.",
+  "documents.aggiungi_file_di_testo_markdown":
+    "Add text files, Markdown, code or PDFs: I split them into passages and the assistant searches them when needed.",
   "documents.passaggi": "{p} · {chunks} passages{p2}",
   "documents.passaggio": "{p} · 1 passage{p2}",
   "documents.elimina_3": "Delete {name}",
@@ -48,7 +52,8 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
   "documents.non_ho_trovato_nulla_in": "I couldn't find anything in these documents.",
   "documents.parte": "part {part} · {collection_name}",
   "documents.raccolta_eliminata": "Collection deleted",
-  "documents.la_ricerca_funziona_per_parole": "Search works by keywords. To search by meaning too, download an embedding model in Models.",
+  "documents.la_ricerca_funziona_per_parole":
+    "Search works by keywords. To search by meaning too, download an embedding model in Models.",
   "documents.e_vuoto_non_c_e": "“{name}” is empty: there's nothing to index.",
   "documents.e_troppo_grande_ogni_file": "“{name}” is too large ({size}): each file can be at most {max}.",
   "documents.nessuna_novita": "nothing new",
@@ -69,5 +74,6 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
   "documents.esempio_cartella": "/home/name/Documents",
   "documents.scarica_modello_embedding": "Download model",
   "documents.scarica_modello_embedding_prompt": "Download an embedding model to search my documents by meaning",
-  "documents.la_ricerca_funziona_per_parole_semplice": "Search works by keywords. To search by meaning too, ask the assistant to download an embedding model.",
+  "documents.la_ricerca_funziona_per_parole_semplice":
+    "Search works by keywords. To search by meaning too, ask the assistant to download an embedding model.",
 };

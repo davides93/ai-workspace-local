@@ -1,14 +1,38 @@
 import { describe, expect, it } from "vitest";
 import type { ModelProviderInfo } from "../../../shared/api/types";
-import { authBadge, discoverProviders, exactRef, formatOptions, hasSettings, parseSort, pickProvider, providerName, providerNote, pullRevision, sortOptionsFor, stubModel } from "./providers";
+import {
+  authBadge,
+  discoverProviders,
+  exactRef,
+  formatOptions,
+  hasSettings,
+  parseSort,
+  pickProvider,
+  providerName,
+  providerNote,
+  pullRevision,
+  sortOptionsFor,
+  stubModel,
+} from "./providers";
 
 const info = (over: Partial<ModelProviderInfo>): ModelProviderInfo => ({
-  id: "hf", name: "Hugging Face", description: "", homepage: "", capabilities: [], formats: ["gguf", "mlx"], auth: "optional", auth_configured: false, endpoint: "https://huggingface.co", ...over,
+  id: "hf",
+  name: "Hugging Face",
+  description: "",
+  homepage: "",
+  capabilities: [],
+  formats: ["gguf", "mlx"],
+  auth: "optional",
+  auth_configured: false,
+  endpoint: "https://huggingface.co",
+  ...over,
 });
 
 describe("providers", () => {
   it("leaves the curated catalog to its own tab", () => {
-    expect(discoverProviders([info({ id: "catalog" }), info({ id: "hf" }), info({ id: "url" })]).map((p) => p.id)).toEqual(["hf", "url"]);
+    expect(
+      discoverProviders([info({ id: "catalog" }), info({ id: "hf" }), info({ id: "url" })]).map((p) => p.id),
+    ).toEqual(["hf", "url"]);
   });
 
   it("picks the provider named in the URL, else Hugging Face, else the first one", () => {
@@ -36,9 +60,18 @@ describe("providers", () => {
 
 describe("token state", () => {
   it("shows set, optional, required and not-used", () => {
-    expect(authBadge({ auth: "optional", auth_configured: true })).toMatchObject({ label: "Token impostato", tone: "ok" });
-    expect(authBadge({ auth: "optional", auth_configured: false })).toMatchObject({ label: "Token opzionale", tone: "neutral" });
-    expect(authBadge({ auth: "required", auth_configured: false })).toMatchObject({ label: "Token richiesto", tone: "warn" });
+    expect(authBadge({ auth: "optional", auth_configured: true })).toMatchObject({
+      label: "Token impostato",
+      tone: "ok",
+    });
+    expect(authBadge({ auth: "optional", auth_configured: false })).toMatchObject({
+      label: "Token opzionale",
+      tone: "neutral",
+    });
+    expect(authBadge({ auth: "required", auth_configured: false })).toMatchObject({
+      label: "Token richiesto",
+      tone: "warn",
+    });
     expect(authBadge({ auth: "required", auth_configured: true }).label).toBe("Token impostato");
     expect(authBadge({ auth: "none", auth_configured: false }).label).toBe("Nessun token");
   });
@@ -72,7 +105,13 @@ describe("search helpers", () => {
   });
 
   it("builds a stub record for a model that is not in the results", () => {
-    expect(stubModel("hf", "Qwen/Qwen3-4B-GGUF")).toMatchObject({ provider: "hf", id: "Qwen/Qwen3-4B-GGUF", name: "Qwen3-4B-GGUF", publisher: "Qwen", gated: false });
+    expect(stubModel("hf", "Qwen/Qwen3-4B-GGUF")).toMatchObject({
+      provider: "hf",
+      id: "Qwen/Qwen3-4B-GGUF",
+      name: "Qwen3-4B-GGUF",
+      publisher: "Qwen",
+      gated: false,
+    });
     expect(stubModel("ollama", "qwen3:4b")).toMatchObject({ name: "qwen3:4b", publisher: "library" });
   });
 

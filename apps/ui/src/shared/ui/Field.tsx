@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, type ComponentPropsWithRef, type ReactNode } from "react";
+import { type ComponentPropsWithRef, createContext, type ReactNode, useContext, useId } from "react";
 import { cx } from "../lib/cx";
 
 export interface FieldIds {
@@ -40,7 +40,15 @@ export function mergeDescribedBy(...parts: (string | undefined)[]): string | und
  * Raw `<input>`, `<select>`, or `<textarea>` elements placed directly inside `<Field>` do not
  * consume `FieldContext`; use the shared primitives or `useFieldIds()`.
  */
-export function Field({ label, htmlFor, hint, error, errorId: customErrorId, children, className }: {
+export function Field({
+  label,
+  htmlFor,
+  hint,
+  error,
+  errorId: customErrorId,
+  children,
+  className,
+}: {
   label: string;
   htmlFor?: string;
   hint?: ReactNode;
@@ -63,10 +71,20 @@ export function Field({ label, htmlFor, hint, error, errorId: customErrorId, chi
   return (
     <FieldContext.Provider value={{ controlId, labelId, hintId, errorId, describedBy, invalid }}>
       <div className={cx("field", className)}>
-        <label id={labelId} htmlFor={controlId}>{label}</label>
+        <label id={labelId} htmlFor={controlId}>
+          {label}
+        </label>
         {children}
-        {hasHint && <span id={hintId} className="hint">{hint}</span>}
-        {hasError && <span id={errorId} className="field-error" role="alert">{error}</span>}
+        {hasHint && (
+          <span id={hintId} className="hint">
+            {hint}
+          </span>
+        )}
+        {hasError && (
+          <span id={errorId} className="field-error" role="alert">
+            {error}
+          </span>
+        )}
       </div>
     </FieldContext.Provider>
   );

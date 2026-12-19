@@ -16,7 +16,8 @@ export function useQuestions() {
   const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.questions(),
-    queryFn: (): Promise<Question[] | null> => api.questions().catch((e: unknown) => (isNotFound(e) ? null : Promise.reject(e))),
+    queryFn: (): Promise<Question[] | null> =>
+      api.questions().catch((e: unknown) => (isNotFound(e) ? null : Promise.reject(e))),
     refetchInterval: (q) => (live || q.state.data === null ? false : ASK_POLL_MS),
     refetchOnWindowFocus: (q) => q.state.data !== null,
   });
@@ -28,7 +29,8 @@ export function useSecretRequests() {
   const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.secretRequests(),
-    queryFn: (): Promise<SecretRequest[] | null> => api.secretRequests().catch((e: unknown) => (isNotFound(e) ? null : Promise.reject(e))),
+    queryFn: (): Promise<SecretRequest[] | null> =>
+      api.secretRequests().catch((e: unknown) => (isNotFound(e) ? null : Promise.reject(e))),
     refetchInterval: (q) => (live || q.state.data === null ? false : ASK_POLL_MS),
     refetchOnWindowFocus: (q) => q.state.data !== null,
   });

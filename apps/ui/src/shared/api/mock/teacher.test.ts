@@ -3,16 +3,25 @@ import type { Memory } from "../types";
 import { asNote, dueFrom, guessKind, splitFacts, teacherTurn } from "./teacher";
 
 const mem = (id: string, text: string, status: Memory["status"] = "active"): Memory => ({
-  id, text, kind: "fact", scope: "all", pinned: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", status,
+  id,
+  text,
+  kind: "fact",
+  scope: "all",
+  pinned: false,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  status,
 });
 
 describe("the demo Insegnante", () => {
   it("saves one memory per distinct fact, written as a note, with the right kind", () => {
     const t = teacherTurn("Mi chiamo Giulia e preferisco che mi dai del tu.", []);
-    expect(t.steps.map((s) => (s.tool === "memory_save" ? [s.args.text, s.args.kind, s.args.explicit] : null))).toEqual([
-      ["Si chiama Giulia.", "about_you", true],
-      ["Preferisce che mi dai del tu.", "preference", true],
-    ]);
+    expect(t.steps.map((s) => (s.tool === "memory_save" ? [s.args.text, s.args.kind, s.args.explicit] : null))).toEqual(
+      [
+        ["Si chiama Giulia.", "about_you", true],
+        ["Preferisce che mi dai del tu.", "preference", true],
+      ],
+    );
     expect(t.reply).toContain("Ricordate 2 cose");
   });
   it("pins a name and a rule of work, not a plain fact", () => {
@@ -28,7 +37,10 @@ describe("the demo Insegnante", () => {
     expect(new Date(due!).getTime()).toBeGreaterThan(now.getTime());
   });
   it("answers «cosa sai di me?» from what it knows, and says so when it knows nothing", () => {
-    const some = teacherTurn("Cosa sai di me?", [mem("a", "Si chiama Giulia."), mem("b", "Forse ama il jazz.", "proposed")]);
+    const some = teacherTurn("Cosa sai di me?", [
+      mem("a", "Si chiama Giulia."),
+      mem("b", "Forse ama il jazz.", "proposed"),
+    ]);
     expect(some.steps[0].tool).toBe("memory_search");
     expect(some.reply).toContain("Si chiama Giulia.");
     expect(some.reply).not.toContain("jazz");
@@ -39,11 +51,16 @@ describe("the demo Insegnante", () => {
     const t = teacherTurn("Dimentica il caffè", known);
     expect(t.steps).toEqual([{ tool: "memory_forget", args: { id: "a" }, summary: "Beve il caffè senza zucchero." }]);
     expect(t.reply).toContain("ripristinarlo");
-    expect(teacherTurn("dimentica la zebra", known)).toEqual({ steps: [], reply: expect.stringContaining("Non trovo nulla") });
+    expect(teacherTurn("dimentica la zebra", known)).toEqual({
+      steps: [],
+      reply: expect.stringContaining("Non trovo nulla"),
+    });
   });
   it("applies a correction to the memory it matches", () => {
     const t = teacherTurn("In realtà ho tre gatti", [mem("b", "Ha due gatti.")]);
-    expect(t.steps).toEqual([{ tool: "memory_update", args: { id: "b", text: "Ha tre gatti." }, summary: "Ha tre gatti." }]);
+    expect(t.steps).toEqual([
+      { tool: "memory_update", args: { id: "b", text: "Ha tre gatti." }, summary: "Ha tre gatti." },
+    ]);
   });
   it("asks one short question instead of saving something it did not understand", () => {
     const t = teacherTurn("ok", []);

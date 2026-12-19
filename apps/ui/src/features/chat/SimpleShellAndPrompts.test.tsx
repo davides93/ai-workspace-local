@@ -122,7 +122,15 @@ describe("Interruptible interactive prompts", () => {
       return () => true;
     });
     const answerQuestion = vi.spyOn(api, "answerQuestion").mockImplementation(async () => {
-      emitEvent?.({ type: "CUSTOM", name: "aiw.question_resolved", value: { id: "q_1", outcome: "answered", answer: { selected: [], other: "Scrivania/Archivio", confirmed: null, values: null } } });
+      emitEvent?.({
+        type: "CUSTOM",
+        name: "aiw.question_resolved",
+        value: {
+          id: "q_1",
+          outcome: "answered",
+          answer: { selected: [], other: "Scrivania/Archivio", confirmed: null, values: null },
+        },
+      });
       emitEvent?.({ type: "RUN_FINISHED", threadId: "ses_pdf", runId: "run_q1" });
     });
 
@@ -132,10 +140,20 @@ describe("Interruptible interactive prompts", () => {
     await screen.findByText("Quale cartella preferisci?", {}, { timeout: SLOW });
     // Composer stays unlocked with Send button available while paused on the question.
     expect(box()).toBeEnabled();
-    expect(within(box().closest(".ws-composer") as HTMLElement).getByRole("button", { name: "Invia" })).toBeInTheDocument();
+    expect(
+      within(box().closest(".ws-composer") as HTMLElement).getByRole("button", { name: "Invia" }),
+    ).toBeInTheDocument();
 
     await user.type(box(), "Scrivania/Archivio{Enter}");
-    await waitFor(() => expect(answerQuestion).toHaveBeenCalledWith("q_1", { action: "answer", selected: null, other: "Scrivania/Archivio", confirmed: null, values: null }));
+    await waitFor(() =>
+      expect(answerQuestion).toHaveBeenCalledWith("q_1", {
+        action: "answer",
+        selected: null,
+        other: "Scrivania/Archivio",
+        confirmed: null,
+        values: null,
+      }),
+    );
     expect(api.startRun).toHaveBeenCalledTimes(1);
   });
 
@@ -181,7 +199,13 @@ describe("Interruptible interactive prompts", () => {
 
     await user.type(box(), "Lascia stare, riassumi i miei PDF{Enter}");
     await waitFor(() => expect(startRun).toHaveBeenCalledTimes(2));
-    expect(startRun).toHaveBeenLastCalledWith("ses_pdf", "Lascia stare, riassumi i miei PDF", undefined, "auto", undefined);
+    expect(startRun).toHaveBeenLastCalledWith(
+      "ses_pdf",
+      "Lascia stare, riassumi i miei PDF",
+      undefined,
+      "auto",
+      undefined,
+    );
     expect(answerSecret).not.toHaveBeenCalled();
     expect(await screen.findByText("Va bene, parliamo d'altro.", {}, { timeout: SLOW })).toBeInTheDocument();
   });

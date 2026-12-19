@@ -1,6 +1,6 @@
-import { createElement, Fragment, useCallback, type ReactNode } from "react";
-import { getLocale, intlTag, useLocale, type Locale } from "./locale";
+import { createElement, Fragment, type ReactNode, useCallback } from "react";
 import type { MessageKey } from "./it";
+import { getLocale, intlTag, type Locale, useLocale } from "./locale";
 
 export type { MessageKey } from "./it";
 export type Params = Record<string, string | number>;
@@ -147,7 +147,10 @@ export type TFunction = typeof t;
 /** `t` bound to the active language; the component re-renders when the language changes. */
 export function useT(): TFunction {
   const locale = useLocale();
-  return useCallback<TFunction>((key, params) => formatMessage(resolveRawMessage(key, locale), params, locale), [locale]);
+  return useCallback<TFunction>(
+    (key, params) => formatMessage(resolveRawMessage(key, locale), params, locale),
+    [locale],
+  );
 }
 
 /**
@@ -165,7 +168,10 @@ export function labelMap<K extends string>(keys: Record<K, MessageKey>): Record<
  * An object that mixes plain fields and translated ones, safe at module level: `tFields({ tone: "ok" }, { label: "x.key" })`
  * has `tone` as given and a `label` that is read through `t()` every time, so it follows the active language.
  */
-export function tFields<B extends object, K extends string>(base: B, keys: Record<K, MessageKey>): B & Record<K, string> {
+export function tFields<B extends object, K extends string>(
+  base: B,
+  keys: Record<K, MessageKey>,
+): B & Record<K, string> {
   const out = { ...base } as B & Record<K, string>;
   for (const k of Object.keys(keys) as K[]) Object.defineProperty(out, k, { enumerable: true, get: () => t(keys[k]) });
   return out;
@@ -197,6 +203,8 @@ export function tNode(key: MessageKey, slots: Record<string, ReactNode>, params?
  */
 export function tList(keys: readonly MessageKey[]): readonly string[] {
   const list: string[] = [];
-  keys.forEach((key, i) => Object.defineProperty(list, i, { get: () => t(key), enumerable: true }));
+  keys.forEach((key, i) => {
+    Object.defineProperty(list, i, { get: () => t(key), enumerable: true });
+  });
   return list;
 }

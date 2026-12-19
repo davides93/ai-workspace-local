@@ -1,21 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
-import { useUpdateStatus } from "../../settings/updateApi";
+import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { useSystem } from "../../../shared/query/system";
 import { Button, EmptyState, Icon, IconButton, QueryState, Select } from "../../../shared/ui";
-import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
-import { useReflect } from "../../learning/api";
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
+import { useReflect } from "../../learning/api";
+import { useUpdateStatus } from "../../settings/updateApi";
 import { teamAgentId } from "../../teams/model/teams";
 import { groupSessions } from "../model/sessions";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { SessionItem } from "./SessionItem";
-
-import { t as tr, t } from "../../../shared/i18n";
 export interface NewSessionInput {
   agent_id: string;
   isolation: "none" | "worktree";
@@ -28,9 +27,24 @@ export interface NewSessionInput {
  * grouped chats, and a compact footer with Menu and the update trigger.
  */
 export function SessionList({
-  sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating,
-  query, onQueryChange, showArchived, onToggleArchived,
-  onCreate, onSelect, onPin, onArchive, onBranch, onDeleted, onClose,
+  sessions,
+  agents,
+  teams = [],
+  defaultAgent,
+  simple = false,
+  activeId,
+  creating,
+  query,
+  onQueryChange,
+  showArchived,
+  onToggleArchived,
+  onCreate,
+  onSelect,
+  onPin,
+  onArchive,
+  onBranch,
+  onDeleted,
+  onClose,
 }: {
   sessions: UseQueryResult<Session[]>;
   agents: AgentProfile[];
@@ -63,9 +77,10 @@ export function SessionList({
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
   const openProposals = useOpenProposalCount();
-  const menuLabel = openProposals > 0
-    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
-    : t("shell.menu");
+  const menuLabel =
+    openProposals > 0
+      ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
+      : t("shell.menu");
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
@@ -87,7 +102,9 @@ export function SessionList({
       {simple ? (
         <div className="ws-sessions-brand">
           <div className="brand">
-            <div className="brand-mark"><Icon name="bolt" size={18} /></div>
+            <div className="brand-mark">
+              <Icon name="bolt" size={18} />
+            </div>
             <div className="brand-text">
               <div className="brand-name">{t("shell.ai_workspace")}</div>
               <div className="brand-sub">{t("shell.locale", { p: system?.version ?? "…" })}</div>
@@ -102,12 +119,18 @@ export function SessionList({
           >
             {tr("chat.archiviate")}
           </button>
-          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+          {onClose && (
+            <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />
+          )}
         </div>
       ) : (
         <div className="ws-sessions-head">
           <h2 className="grow">{tr("chat.sessioni")}</h2>
-          {list && list.length > 0 && <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>{list.length}</span>}
+          {list && list.length > 0 && (
+            <span className="faint text-xs num" aria-label={tr("chat.sessioni_2", { length: list.length })}>
+              {list.length}
+            </span>
+          )}
           <button
             type="button"
             className={`ws-archived-toggle${showArchived ? " is-on" : ""}`}
@@ -117,30 +140,67 @@ export function SessionList({
           >
             {tr("chat.archiviate")}
           </button>
-          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+          {onClose && (
+            <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />
+          )}
         </div>
       )}
 
       <div className="ws-new">
         <div className="ws-new-row">
-          {!simple && <Select aria-label={tr("chat.agente_della_nuova_sessione")} value={agent} onChange={(e) => setAgent(e.target.value)} disabled={agents.length === 0}>
-            {teams.length > 0 ? (
-              <>
-                <optgroup label={tr("chat.agenti")}>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>
-                <optgroup label={tr("chat.team")}>{teams.map((t) => <option key={t.id} value={teamAgentId(t.id)}>{t.name}</option>)}</optgroup>
-              </>
-            ) : agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </Select>}
+          {!simple && (
+            <Select
+              aria-label={tr("chat.agente_della_nuova_sessione")}
+              value={agent}
+              onChange={(e) => setAgent(e.target.value)}
+              disabled={agents.length === 0}
+            >
+              {teams.length > 0 ? (
+                <>
+                  <optgroup label={tr("chat.agenti")}>
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={tr("chat.team")}>
+                    {teams.map((t) => (
+                      <option key={t.id} value={teamAgentId(t.id)}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </>
+              ) : (
+                agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))
+              )}
+            </Select>
+          )}
           <Button
-            variant="primary" icon="plus" disabled={!(simple ? defaultAgent : agent) || creating}
-            onClick={() => onCreate(simple ? { agent_id: defaultAgent, isolation: "none" } : { agent_id: agent, isolation: isolated ? "worktree" : "none" })}
+            variant="primary"
+            icon="plus"
+            disabled={!(simple ? defaultAgent : agent) || creating}
+            onClick={() =>
+              onCreate(
+                simple
+                  ? { agent_id: defaultAgent, isolation: "none" }
+                  : { agent_id: agent, isolation: isolated ? "worktree" : "none" },
+              )
+            }
           >
-            {tr("chat.nuova")}</Button>
+            {tr("chat.nuova")}
+          </Button>
         </div>
         {!simple && (
           <label className="ws-check" title={tr("chat.l_agente_lavora_su_un")}>
             <input type="checkbox" checked={isolated} onChange={(e) => setIsolated(e.target.checked)} />
-            <Icon name="branch" size={14} /> {" "}{t("chat.isola_in_un_worktree_git")}</label>
+            <Icon name="branch" size={14} /> {t("chat.isola_in_un_worktree_git")}
+          </label>
         )}
       </div>
 
@@ -164,7 +224,10 @@ export function SessionList({
           <button
             type="button"
             className="ws-search-kbd"
-            onClick={() => { onClose?.(); openPalette(); }}
+            onClick={() => {
+              onClose?.();
+              openPalette();
+            }}
             title={t("shell.cerca_e_comandi_ctrl_k")}
             aria-label={t("shell.cerca_nome_accessibile")}
           >
@@ -177,7 +240,14 @@ export function SessionList({
         <QueryState
           query={sessions}
           isEmpty={(l) => l.length === 0 && !query.trim()}
-          empty={<EmptyState className="ws-sessions-empty" icon="chat" title={tr("chat.nessuna_sessione")} description={simple ? tr("chat.crea_la_prima_sessione_per") : tr("chat.scegli_un_agente_qui_sopra")} />}
+          empty={
+            <EmptyState
+              className="ws-sessions-empty"
+              icon="chat"
+              title={tr("chat.nessuna_sessione")}
+              description={simple ? tr("chat.crea_la_prima_sessione_per") : tr("chat.scegli_un_agente_qui_sopra")}
+            />
+          }
         >
           {() =>
             groups.length === 0 ? (
@@ -186,13 +256,19 @@ export function SessionList({
                 icon="search"
                 title={tr("chat.nessun_risultato")}
                 description={<>{t("chat.nessuna_sessione_contiene", { query })}</>}
-                action={<Button size="sm" onClick={() => onQueryChange("")}>{tr("chat.azzera_la_ricerca")}</Button>}
+                action={
+                  <Button size="sm" onClick={() => onQueryChange("")}>
+                    {tr("chat.azzera_la_ricerca")}
+                  </Button>
+                }
               />
             ) : (
               <nav aria-label={tr("chat.elenco_delle_sessioni")}>
                 {groups.map((g) => (
                   <section key={g.id} aria-labelledby={`ws-group-${g.id}`}>
-                    <h3 id={`ws-group-${g.id}`} className="ws-group">{g.label}</h3>
+                    <h3 id={`ws-group-${g.id}`} className="ws-group">
+                      {g.label}
+                    </h3>
                     <ul className="ws-sessionlist">
                       {g.entries.map(({ session: s, nested }) => (
                         <SessionItem
@@ -228,7 +304,10 @@ export function SessionList({
               type="button"
               className="ws-foot-btn"
               aria-haspopup="dialog"
-              onClick={() => { onClose?.(); openMenu(); }}
+              onClick={() => {
+                onClose?.();
+                openMenu();
+              }}
               title={menuLabel}
               aria-label={t("shell.menu")}
             >

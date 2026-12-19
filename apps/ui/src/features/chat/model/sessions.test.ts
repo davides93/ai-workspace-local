@@ -5,7 +5,13 @@ import { dayGroup, filterSessions, groupSessions, resolveOpenSession, validateTi
 // Wednesday 4 November 2026, 15:00 local time.
 const now = new Date(2026, 10, 4, 15, 0, 0);
 const at = (dayOffset: number, hour = 10) => new Date(2026, 10, 4 + dayOffset, hour, 0, 0).toISOString();
-const session = (id: string, title: string, updated: string, agent = "operator"): Session => ({ id, title, agent_id: agent, created_at: updated, updated_at: updated });
+const session = (id: string, title: string, updated: string, agent = "operator"): Session => ({
+  id,
+  title,
+  agent_id: agent,
+  created_at: updated,
+  updated_at: updated,
+});
 
 describe("dayGroup", () => {
   it("buckets by calendar day in local time", () => {

@@ -1,15 +1,19 @@
 import { useId, useRef, useState } from "react";
+import { t } from "../../../shared/i18n";
 import { formatNumber } from "../../../shared/lib/format";
 import { Button, Icon, Textarea } from "../../../shared/ui";
 import { appendDictated, checkInstruction } from "../model/tasks";
 import { useDictation } from "./useDictation";
-
-import { t } from "../../../shared/i18n";
 /**
  * «Istruzione»: what the person wants to say to a task. A dictated text goes into the box so that it is read (and
  * corrected) before it is sent; only then does it go, with `source: "voice"` for as long as the box was not emptied.
  */
-export function TaskInstructionBox({ busy, disabled, hint, onSend }: {
+export function TaskInstructionBox({
+  busy,
+  disabled,
+  hint,
+  onSend,
+}: {
   busy: boolean;
   /** The task is finished: nothing can be said to it any more. */
   disabled?: boolean;
@@ -38,14 +42,31 @@ export function TaskInstructionBox({ busy, disabled, hint, onSend }: {
       setDictated(false);
     });
   };
-  const micLabel = voice.state === "rec" ? t("inbox.task_dictate_stop") : voice.state === "busy" ? t("inbox.task_dictate_busy") : t("inbox.task_dictate");
+  const micLabel =
+    voice.state === "rec"
+      ? t("inbox.task_dictate_stop")
+      : voice.state === "busy"
+        ? t("inbox.task_dictate_busy")
+        : t("inbox.task_dictate");
   return (
-    <form className="tk-say" onSubmit={(e) => { e.preventDefault(); send(); }}>
+    <form
+      className="tk-say"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
       <div className="field">
         <label htmlFor={`${id}-i`}>{t("inbox.task_instruction")}</label>
         <Textarea
-          id={`${id}-i`} rows={2} value={text} disabled={disabled} placeholder={t("inbox.task_instruction_placeholder")}
-          aria-invalid={check.over || undefined} aria-describedby={`${id}-h ${id}-c`} aria-keyshortcuts="Control+Enter Meta+Enter"
+          id={`${id}-i`}
+          rows={2}
+          value={text}
+          disabled={disabled}
+          placeholder={t("inbox.task_instruction_placeholder")}
+          aria-invalid={check.over || undefined}
+          aria-describedby={`${id}-h ${id}-c`}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           onChange={(e) => {
             setText(e.target.value);
             // Cleared by hand: what comes next is typed again.
@@ -61,7 +82,7 @@ export function TaskInstructionBox({ busy, disabled, hint, onSend }: {
       </div>
       <div className="tk-say-row">
         <span id={`${id}-h`} className="hint tk-say-hint">
-          {disabled ? hint : dictated ? t("inbox.task_dictate_check") : hint ?? t("inbox.task_instruction_hint")}
+          {disabled ? hint : dictated ? t("inbox.task_dictate_check") : (hint ?? t("inbox.task_instruction_hint"))}
         </span>
         <span id={`${id}-c`} className={`tk-count text-xs num${check.over ? " over" : ""}`}>
           {check.over && <Icon name="alert" size={12} />}
@@ -69,13 +90,24 @@ export function TaskInstructionBox({ busy, disabled, hint, onSend }: {
         </span>
         {voice.supported && (
           <Button
-            size="sm" icon={voice.state === "busy" ? "more" : "mic"} aria-pressed={voice.state === "rec"} aria-label={micLabel}
-            title={!voice.available ? voice.detail : micLabel} disabled={disabled || voice.state === "busy"} onClick={voice.toggle}
+            size="sm"
+            icon={voice.state === "busy" ? "more" : "mic"}
+            aria-pressed={voice.state === "rec"}
+            aria-label={micLabel}
+            title={!voice.available ? voice.detail : micLabel}
+            disabled={disabled || voice.state === "busy"}
+            onClick={voice.toggle}
           />
         )}
-        <Button type="submit" size="sm" variant="primary" icon="send" disabled={disabled || busy || !check.ok}>{t("inbox.task_instruction_send")}</Button>
+        <Button type="submit" size="sm" variant="primary" icon="send" disabled={disabled || busy || !check.ok}>
+          {t("inbox.task_instruction_send")}
+        </Button>
       </div>
-      {check.over && <p className="field-error tk-over" role="alert">{t("inbox.task_instruction_too_long", { max: formatNumber(check.max, 0) })}</p>}
+      {check.over && (
+        <p className="field-error tk-over" role="alert">
+          {t("inbox.task_instruction_too_long", { max: formatNumber(check.max, 0) })}
+        </p>
+      )}
     </form>
   );
 }

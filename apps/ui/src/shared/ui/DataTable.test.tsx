@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { DataTable, type Column } from "./DataTable";
+import { type Column, DataTable } from "./DataTable";
 
 interface Row {
   id: string;
@@ -49,9 +49,7 @@ describe("DataTable", () => {
       { key: "empty", header: "", headerLabel: "Azioni", render: () => <button type="button">Elimina</button> },
       { key: "omitted", headerLabel: "Altre azioni", render: () => <button type="button">Copia</button> },
     ];
-    const { container } = render(
-      <DataTable label="Dataset" columns={columns} rows={ROWS} rowKey={(r) => r.id} />,
-    );
+    const { container } = render(<DataTable label="Dataset" columns={columns} rows={ROWS} rowKey={(r) => r.id} />);
     const headers = [...container.querySelectorAll("thead th")];
     expect(headers).toHaveLength(3);
     expect(headers[0].textContent).toBe("Nome");
@@ -167,7 +165,9 @@ describe("DataTable", () => {
   it("ignores row clicks while text is selected", async () => {
     const user = userEvent.setup();
     const onRowClick = vi.fn();
-    const getSelectionSpy = vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "Variante" } as Selection);
+    const getSelectionSpy = vi
+      .spyOn(window, "getSelection")
+      .mockReturnValue({ toString: () => "Variante" } as Selection);
     try {
       render(<DataTable label="Varianti" columns={COLUMNS} rows={ROWS} rowKey={(r) => r.id} onRowClick={onRowClick} />);
       await user.click(screen.getByText("—"));

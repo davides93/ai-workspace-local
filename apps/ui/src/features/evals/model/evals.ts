@@ -19,7 +19,9 @@ export function blankSuite(id = "nuova-suite"): EvalSuite {
   return {
     id,
     name: t("evals.blank_suite_name"),
-    tasks: [{ id: "primo-task", prompt: t("evals.blank_suite_prompt"), graders: [{ kind: "file_exists", path: "note.md" }] }],
+    tasks: [
+      { id: "primo-task", prompt: t("evals.blank_suite_prompt"), graders: [{ kind: "file_exists", path: "note.md" }] },
+    ],
   };
 }
 
@@ -65,12 +67,24 @@ export function taskRows(report: Pick<EvalReport, "tasks">): TaskRow[] {
     const n = results.length;
     const passed = results.filter((r) => r.passed).length;
     const mean = (f: (r: EvalTaskResult) => number) => results.reduce((s, r) => s + f(r), 0) / n;
-    return { task_id, attempts: n, passed, pass_rate: passed / n, score: mean((r) => r.score), avg_tokens: mean((r) => r.tokens), avg_duration_ms: mean((r) => r.duration_ms), results };
+    return {
+      task_id,
+      attempts: n,
+      passed,
+      pass_rate: passed / n,
+      score: mean((r) => r.score),
+      avg_tokens: mean((r) => r.tokens),
+      avg_duration_ms: mean((r) => r.duration_ms),
+      results,
+    };
   });
 }
 
 /** How far along a running report is: attempts done out of the total (tasks × repeat). */
-export function progress(report: Pick<EvalReport, "tasks" | "repeat">, suite: Pick<EvalSuite, "tasks"> | undefined): { done: number; total: number | null } {
+export function progress(
+  report: Pick<EvalReport, "tasks" | "repeat">,
+  suite: Pick<EvalSuite, "tasks"> | undefined,
+): { done: number; total: number | null } {
   return { done: report.tasks.length, total: suite ? suite.tasks.length * report.repeat : null };
 }
 

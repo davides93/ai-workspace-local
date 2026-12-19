@@ -1,6 +1,6 @@
-import { useLanguage } from "./useLanguage";
-import { Segmented } from "../shared/ui";
 import { LANGUAGE_NAME, t } from "../shared/i18n";
+import { Segmented } from "../shared/ui";
+import { useLanguage } from "./useLanguage";
 
 /** The language choice (`ui.language`): automatic, Italiano, English. Used in Settings, the "Altro" sheet and the first-run screen. */
 export function LanguageSelect({ label }: { label?: string }) {

@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { reasoningLabel, type Item } from "./items";
+import { type Item, reasoningLabel } from "./items";
 import { reduce } from "./reduce";
 
 type Reasoning = Extract<Item, { kind: "reasoning" }>;
-const row = (over: Partial<Reasoning> = {}): Reasoning => ({ kind: "reasoning", id: "r1", text: "hmm", streaming: false, ...over });
+const row = (over: Partial<Reasoning> = {}): Reasoning => ({
+  kind: "reasoning",
+  id: "r1",
+  text: "hmm",
+  streaming: false,
+  ...over,
+});
 
 describe("reasoning row", () => {
   it("says it is thinking while it streams", () => {

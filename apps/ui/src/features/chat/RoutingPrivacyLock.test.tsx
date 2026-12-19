@@ -40,7 +40,10 @@ describe("Solo locale derived routing ceiling across MoreSheet, ConversationOpti
     const more = await screen.findByRole("dialog", { name: "Altro" });
     const routingSection = within(more).getByTestId("more-routing-section");
     expect(within(routingSection).getByTestId("more-routing-privacy-notice")).toBeInTheDocument();
-    expect(within(routingSection).getByRole("button", { name: "Solo sul dispositivo" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(routingSection).getByRole("button", { name: "Solo sul dispositivo" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     expect(within(routingSection).getByRole("button", { name: "Chiedi prima" })).toBeDisabled();
     expect(within(routingSection).getByRole("button", { name: "Automatico" })).toBeDisabled();
 
@@ -48,7 +51,10 @@ describe("Solo locale derived routing ceiling across MoreSheet, ConversationOpti
     await user.click(within(more).getByRole("switch", { name: "Modalità offline rigorosa" }));
     await waitFor(() => {
       expect(within(routingSection).queryByTestId("more-routing-privacy-notice")).toBeNull();
-      expect(within(routingSection).getByRole("button", { name: "Automatico" })).toHaveAttribute("aria-pressed", "true");
+      expect(within(routingSection).getByRole("button", { name: "Automatico" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       expect(within(routingSection).getByRole("button", { name: "Automatico" })).toBeEnabled();
     });
 

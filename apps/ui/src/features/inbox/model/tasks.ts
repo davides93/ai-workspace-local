@@ -1,9 +1,14 @@
+import type {
+  BackgroundTask,
+  TaskInstruction,
+  TaskInstructionStatus,
+  TaskPauseReason,
+  TaskProgress,
+} from "../../../shared/api/types";
 import { MAX_TASK_INSTRUCTION_CHARS } from "../../../shared/api/types";
-import type { BackgroundTask, TaskInstruction, TaskInstructionStatus, TaskPauseReason, TaskProgress } from "../../../shared/api/types";
+import { t as tr } from "../../../shared/i18n";
 import { formatDuration } from "../../../shared/lib/format";
 import type { PillTone } from "../../../shared/ui";
-
-import { t as tr } from "../../../shared/i18n";
 // Background tasks: what the assistant does while the person is elsewhere. Pure functions of the task the engine sent.
 
 /** Page refresh while something is at work, and when nothing is (the same pace as the proposals). */
@@ -19,15 +24,18 @@ export const ADD_TIME = { max_seconds: ADD_TIME_SECONDS, max_turns: 30, max_toke
 /** How many finished tasks the page lists. */
 export const FINISHED_SHOWN = 10;
 
-export const isFinished = (t: BackgroundTask): boolean => t.status === "succeeded" || t.status === "failed" || t.status === "cancelled";
+export const isFinished = (t: BackgroundTask): boolean =>
+  t.status === "succeeded" || t.status === "failed" || t.status === "cancelled";
 
 /** At work now, or finishing the step before a pause: the page refreshes quickly. */
 export const isWorking = (t: BackgroundTask): boolean => t.status === "running" || t.stopping;
 
-export const pollInterval = (list: BackgroundTask[] | undefined): number => (list?.some(isWorking) ? FAST_POLL_MS : SLOW_POLL_MS);
+export const pollInterval = (list: BackgroundTask[] | undefined): number =>
+  list?.some(isWorking) ? FAST_POLL_MS : SLOW_POLL_MS;
 
 /** When to ask again: never after the engine said 404 (it has no tasks: an older one), else at the pace of what is going on. */
-export const refetchEvery = (list: BackgroundTask[] | undefined, notFound: boolean): number | false => (notFound ? false : pollInterval(list));
+export const refetchEvery = (list: BackgroundTask[] | undefined, notFound: boolean): number | false =>
+  notFound ? false : pollInterval(list);
 
 /** Pauses of the rules of the proactive assistant: they end by themselves, and the person may go past them. */
 const RULE_PAUSES: readonly TaskPauseReason[] = ["quiet_hours", "battery", "daily_budget"];
@@ -85,7 +93,8 @@ export function commands(t: BackgroundTask, opts: { resumeRefused?: boolean } = 
   };
 }
 
-export type TaskVisualStatus = "queued" | "running" | "stopping" | "waiting" | "paused" | "succeeded" | "failed" | "cancelled";
+export type TaskVisualStatus =
+  "queued" | "running" | "stopping" | "waiting" | "paused" | "succeeded" | "failed" | "cancelled";
 
 /** The state as the person reads it: waiting for a confirmation and finishing a step are shown apart from "at work". */
 export function visualStatus(t: BackgroundTask): TaskVisualStatus {
@@ -95,7 +104,14 @@ export function visualStatus(t: BackgroundTask): TaskVisualStatus {
 }
 
 const STATUS_TONE: Record<TaskVisualStatus, PillTone> = {
-  queued: "neutral", running: "run", stopping: "warn", waiting: "warn", paused: "warn", succeeded: "ok", failed: "crit", cancelled: "neutral",
+  queued: "neutral",
+  running: "run",
+  stopping: "warn",
+  waiting: "warn",
+  paused: "warn",
+  succeeded: "ok",
+  failed: "crit",
+  cancelled: "neutral",
 };
 
 export function statusInfo(t: BackgroundTask): { label: string; tone: PillTone } {
@@ -131,20 +147,26 @@ export function progressLine(p: TaskProgress): string {
 // ---- the lists
 
 /** What needs the person comes first: a confirmation, then what is at work, what waits for its turn, what is paused. */
-const rank = (t: BackgroundTask): number => (t.waiting_approval ? 0 : t.status === "running" ? 1 : t.status === "queued" ? 2 : 3);
+const rank = (t: BackgroundTask): number =>
+  t.waiting_approval ? 0 : t.status === "running" ? 1 : t.status === "queued" ? 2 : 3;
 
 /** Not finished: at work, waiting, paused. The newest task first within the same kind. */
 export function openTasks(list: BackgroundTask[]): BackgroundTask[] {
   // By creation, not by change: the engine saves a running task at every step, and cards that swap places on every refresh
   // would move the box someone is typing in.
-  return list.filter((t) => !isFinished(t)).sort((a, b) => rank(a) - rank(b) || b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
+  return list
+    .filter((t) => !isFinished(t))
+    .sort((a, b) => rank(a) - rank(b) || b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
 }
 
 /** Finished, the latest first (`limit` of them). */
 export function finishedTasks(list: BackgroundTask[], limit: number = FINISHED_SHOWN): BackgroundTask[] {
   return list
     .filter(isFinished)
-    .sort((a, b) => (b.finished_at ?? b.updated_at).localeCompare(a.finished_at ?? a.updated_at) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        (b.finished_at ?? b.updated_at).localeCompare(a.finished_at ?? a.updated_at) || a.id.localeCompare(b.id),
+    )
     .slice(0, limit);
 }
 
@@ -163,11 +185,16 @@ export function taskSummary(list: BackgroundTask[] | undefined): string | undefi
 
 // ---- instructions
 
-const INSTRUCTION_TONE: Record<TaskInstructionStatus, PillTone> = { pending: "neutral", delivered: "ok", blocked: "crit" };
+const INSTRUCTION_TONE: Record<TaskInstructionStatus, PillTone> = {
+  pending: "neutral",
+  delivered: "ok",
+  blocked: "crit",
+};
 
 export function instructionInfo(i: TaskInstruction, task?: BackgroundTask): { label: string; tone: PillTone } {
   // What was never read by a task that ended (cancelled, or finished before the next step) is not «in attesa» for ever.
-  if (i.status === "pending" && task && isFinished(task)) return { label: tr("inbox.task_instr_unread"), tone: "neutral" };
+  if (i.status === "pending" && task && isFinished(task))
+    return { label: tr("inbox.task_instr_unread"), tone: "neutral" };
   return { label: tr(`inbox.task_instr_${i.status}`), tone: INSTRUCTION_TONE[i.status] };
 }
 

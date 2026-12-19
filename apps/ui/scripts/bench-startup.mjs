@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 // Time to the first usable screen of the mockup (demo transport, opened from the file system).
 // It only REPORTS: there is no threshold, the numbers depend on the machine. See docs/benchmarks.md.
 //
@@ -11,7 +12,6 @@
 //
 // `AIW_SMOKE_HTML` points the script at another build, like the smoke test.
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -47,7 +47,10 @@ try {
         window.__aiwUsableAt = undefined;
         const check = () => {
           if (window.__aiwUsableAt !== undefined) return;
-          const ready = document.querySelector("h1") && document.querySelector("nav") && !document.querySelector('[aria-label="Caricamento"]');
+          const ready =
+            document.querySelector("h1") &&
+            document.querySelector("nav") &&
+            !document.querySelector('[aria-label="Caricamento"]');
           if (ready) window.__aiwUsableAt = performance.now();
         };
         new MutationObserver(check).observe(document, { childList: true, subtree: true });
@@ -66,14 +69,25 @@ try {
       if (m.dcl !== undefined) dcl.push(m.dcl);
       await ctx.close();
     }
-    const row = { viewport: size.name, runs, usable_ms: { median: median(usable), min: Math.min(...usable), max: Math.max(...usable) }, fcp_ms_median: fcp.length ? median(fcp) : null, dom_content_loaded_ms_median: dcl.length ? median(dcl) : null };
+    const row = {
+      viewport: size.name,
+      runs,
+      usable_ms: { median: median(usable), min: Math.min(...usable), max: Math.max(...usable) },
+      fcp_ms_median: fcp.length ? median(fcp) : null,
+      dom_content_loaded_ms_median: dcl.length ? median(dcl) : null,
+    };
     out.push(row);
   }
 } finally {
   await browser.close();
 }
 
-const machine = { cpu: os.cpus()[0]?.model, cores: os.cpus().length, platform: `${os.platform()} ${os.arch()}`, node: process.version };
+const machine = {
+  cpu: os.cpus()[0]?.model,
+  cores: os.cpus().length,
+  platform: `${os.platform()} ${os.arch()}`,
+  node: process.version,
+};
 if (asJson) {
   console.log(JSON.stringify({ machine, results: out }, null, 2));
 } else {
@@ -81,6 +95,8 @@ if (asJson) {
   console.log(`machine: ${machine.cpu} x${machine.cores}, ${machine.platform}, node ${machine.node}\n`);
   for (const r of out) {
     const f = (n) => (n === null ? "n/a" : `${Math.round(n)} ms`);
-    console.log(`${r.viewport}: usable median ${f(r.usable_ms.median)} (min ${f(r.usable_ms.min)}, max ${f(r.usable_ms.max)}); first contentful paint ${f(r.fcp_ms_median)}; DOMContentLoaded ${f(r.dom_content_loaded_ms_median)}`);
+    console.log(
+      `${r.viewport}: usable median ${f(r.usable_ms.median)} (min ${f(r.usable_ms.min)}, max ${f(r.usable_ms.max)}); first contentful paint ${f(r.fcp_ms_median)}; DOMContentLoaded ${f(r.dom_content_loaded_ms_median)}`,
+    );
   }
 }

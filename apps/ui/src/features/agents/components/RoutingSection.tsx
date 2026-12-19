@@ -1,10 +1,10 @@
-import { Button, Pill } from "../../../shared/ui";
-import { errorMessage } from "../../../shared/lib/errors";
 import type { AgentProfile, InferenceProfile } from "../../../shared/api/types";
+import { t, tNode } from "../../../shared/i18n";
+import { errorMessage } from "../../../shared/lib/errors";
+import { formatFixed } from "../../../shared/lib/format";
+import { Button, Pill } from "../../../shared/ui";
 import { useAgentRouting, useResetRouting } from "../api";
 
-import { t, tNode } from "../../../shared/i18n";
-import { formatFixed } from "../../../shared/lib/format";
 /** "0,75" for a reward mean; "—" while nothing was rewarded. */
 const meanText = (m: number | undefined): string => (m === undefined ? "—" : formatFixed(m, 2));
 
@@ -25,12 +25,16 @@ export function RoutingSection({ agent, savedAgent, profiles, onChange }: Props)
   const hasSaved = (savedAgent?.candidate_profiles ?? []).length > 0;
   const stats = useAgentRouting(agent.id, hasSaved);
   const reset = useResetRouting();
-  const toggle = (id: string) => onChange({ candidate_profiles: candidates.includes(id) ? candidates.filter((c) => c !== id) : [...candidates, id] });
+  const toggle = (id: string) =>
+    onChange({
+      candidate_profiles: candidates.includes(id) ? candidates.filter((c) => c !== id) : [...candidates, id],
+    });
   const rows = stats.data?.candidates ?? [];
   return (
     <div className="form-grid">
       <p className="faint text-sm">
-        {tNode("agents.facoltativo_elenca_i_profili_tra", { span: <span className="mono">routing.bandit</span> })}</p>
+        {tNode("agents.facoltativo_elenca_i_profili_tra", { span: <span className="mono">routing.bandit</span> })}
+      </p>
       <fieldset className="tr-sources">
         <legend className="field-label">{t("agents.profili_candidati")}</legend>
         {profiles.map((p) => (
@@ -44,13 +48,33 @@ export function RoutingSection({ agent, savedAgent, profiles, onChange }: Props)
         <div>
           <div className="row mb-2">
             <b className="text-sm">{t("agents.cosa_ha_imparato_finora")}</b>
-            {stats.data && <Pill tone={stats.data.enabled ? "ok" : "neutral"}>{stats.data.enabled ? t("agents.router_attivo") : t("agents.router_spento")}</Pill>}
-            <Button size="sm" onClick={() => reset.mutate(agent.id)} disabled={reset.isPending || rows.every((r) => r.n === 0)}>{t("agents.azzera")}</Button>
+            {stats.data && (
+              <Pill tone={stats.data.enabled ? "ok" : "neutral"}>
+                {stats.data.enabled ? t("agents.router_attivo") : t("agents.router_spento")}
+              </Pill>
+            )}
+            <Button
+              size="sm"
+              onClick={() => reset.mutate(agent.id)}
+              disabled={reset.isPending || rows.every((r) => r.n === 0)}
+            >
+              {t("agents.azzera")}
+            </Button>
           </div>
-          {stats.isError && <p className="tr-error" role="alert">{errorMessage(stats.error)}</p>}
+          {stats.isError && (
+            <p className="tr-error" role="alert">
+              {errorMessage(stats.error)}
+            </p>
+          )}
           {rows.length > 0 && (
             <table className="table text-sm" aria-label={t("agents.statistiche_del_router")}>
-              <thead><tr><th>{t("agents.profilo")}</th><th className="num">{t("agents.valutazioni")}</th><th className="num">{t("agents.reward_media")}</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>{t("agents.profilo")}</th>
+                  <th className="num">{t("agents.valutazioni")}</th>
+                  <th className="num">{t("agents.reward_media")}</th>
+                </tr>
+              </thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.profile}>

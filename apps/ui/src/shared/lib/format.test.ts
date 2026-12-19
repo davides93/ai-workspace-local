@@ -1,6 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { forceLocale } from "../i18n/locale";
-import { formatBytes, formatFixed, formatCompact, formatContext, formatDuration, formatMb, formatNumber, formatParams, formatPercent, formatSpeed, relTime } from "./format";
+import {
+  formatBytes,
+  formatCompact,
+  formatContext,
+  formatDuration,
+  formatFixed,
+  formatMb,
+  formatNumber,
+  formatParams,
+  formatPercent,
+  formatSpeed,
+  relTime,
+} from "./format";
 
 const GB = 1024 ** 3;
 

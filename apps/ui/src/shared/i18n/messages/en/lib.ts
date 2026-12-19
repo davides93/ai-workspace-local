@@ -10,19 +10,24 @@ export const libEn: Record<keyof typeof libIt, string> = {
   "lib.non_entra_in_totale_gli": "“{name}” doesn't fit: attachments can total at most {max}.",
   "lib.piano": "Plan",
   "lib.solo_lettura_analizza_e_propone": "Read-only: analyzes and proposes, changes nothing.",
-  "lib.consente_lettura_e_rete_nega": "Allows reading and network access; denies writes, commands and mouse and keyboard actions.",
+  "lib.consente_lettura_e_rete_nega":
+    "Allows reading and network access; denies writes, commands and mouse and keyboard actions.",
   "lib.chiedi": "Ask",
   "lib.chiede_conferma_per_ogni_modifica": "Asks for approval before every change, command or action on the computer.",
-  "lib.legge_e_naviga_da_solo": "Reads and browses on its own; asks for your consent before writing files, running commands or using the mouse and keyboard.",
+  "lib.legge_e_naviga_da_solo":
+    "Reads and browses on its own; asks for your consent before writing files, running commands or using the mouse and keyboard.",
   "lib.modifica": "Edit",
   "lib.modifica_i_file_da_solo": "Edits files on its own; asks before running commands.",
-  "lib.lettura_rete_e_scrittura_di": "Reading, network access and file writes need no approval; commands and mouse and keyboard actions ask for approval.",
+  "lib.lettura_rete_e_scrittura_di":
+    "Reading, network access and file writes need no approval; commands and mouse and keyboard actions ask for approval.",
   "lib.auto": "Auto",
   "lib.esegue_anche_i_comandi_ma": "Also runs commands, but inside the sandbox.",
-  "lib.chiede_solo_per_mouse_e": "Asks only about the mouse and keyboard and, if the system has no sandbox, about every command.",
+  "lib.chiede_solo_per_mouse_e":
+    "Asks only about the mouse and keyboard and, if the system has no sandbox, about every command.",
   "lib.senza_freni": "No brakes",
   "lib.nessuna_conferma_sconsigliato": "No approvals: not recommended.",
-  "lib.consente_tutto_comprese_le_azioni": "Allows everything, including destructive actions. The policy's deny rules still apply.",
+  "lib.consente_tutto_comprese_le_azioni":
+    "Allows everything, including destructive actions. The policy's deny rules still apply.",
   "lib.sola_lettura": "Read-only",
   "lib.i_comandi_leggono_ma_non": "Commands can read but not write; file tools change nothing.",
   "lib.scrittura_nel_workspace": "Workspace write",

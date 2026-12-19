@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import { cx } from "../lib/cx";
 
 export interface TabItem<T extends string> {
@@ -13,7 +13,14 @@ export const tabId = (prefix: string, id: string) => `${prefix}-tab-${id}`;
 export const panelId = (prefix: string, id: string) => `${prefix}-panel-${id}`;
 
 /** Tab list with roving tabindex: arrows, Home and End move between tabs. */
-export function Tabs<T extends string>({ tabs, value, onChange, label, idPrefix, className }: {
+export function Tabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+  label,
+  idPrefix,
+  className,
+}: {
   tabs: TabItem<T>[];
   value: T;
   onChange: (id: T) => void;
@@ -61,7 +68,13 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, idPrefix,
 
 export function TabPanel({ idPrefix, id, children }: { idPrefix: string; id: string; children: ReactNode }) {
   return (
-    <div role="tabpanel" id={panelId(idPrefix, id)} aria-labelledby={tabId(idPrefix, id)} tabIndex={0} className="tabpanel">
+    <div
+      role="tabpanel"
+      id={panelId(idPrefix, id)}
+      aria-labelledby={tabId(idPrefix, id)}
+      tabIndex={0}
+      className="tabpanel"
+    >
       {children}
     </div>
   );

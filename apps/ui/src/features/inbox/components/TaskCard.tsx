@@ -1,15 +1,22 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "../../../app/router";
+import type { ApprovalRequest, BackgroundTask } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { errorMessage, errorStatus } from "../../../shared/lib/errors";
 import { formatDateTime, relTime } from "../../../shared/lib/format";
 import { Button, DecisionDialog, Icon, Pill } from "../../../shared/ui";
-import type { ApprovalRequest, BackgroundTask } from "../../../shared/api/types";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import type { ResumeRequest } from "../api";
-import { ADD_TIME, commands, instructionInfo, pauseSentence, progressLine, statusInfo, stoppingSentence } from "../model/tasks";
+import {
+  ADD_TIME,
+  commands,
+  instructionInfo,
+  pauseSentence,
+  progressLine,
+  statusInfo,
+  stoppingSentence,
+} from "../model/tasks";
 import { TaskInstructionBox } from "./TaskInstructionBox";
-
-import { t } from "../../../shared/i18n";
 /** Per-call callbacks of a mutation (the screen reacts to how one command ended). */
 export interface Done {
   onSuccess?: () => void;
@@ -39,7 +46,9 @@ export function TaskInstructions({ task }: { task: BackgroundTask }) {
             <span className="tk-instr-meta">
               <Pill tone={info.tone}>{info.label}</Pill>
               {i.source === "voice" && <span className="faint text-xs">{t("inbox.task_instr_voice")}</span>}
-              <time className="faint text-xs" dateTime={i.created_at}>{relTime(i.created_at)}</time>
+              <time className="faint text-xs" dateTime={i.created_at}>
+                {relTime(i.created_at)}
+              </time>
             </span>
             {i.note && <span className="muted text-xs tk-instr-note">{i.note}</span>}
           </li>
@@ -58,7 +67,10 @@ export function TaskNotes({ task }: { task: BackgroundTask }) {
       <ol className="tk-notes-list">
         {task.notes.map((n, i) => (
           <li key={`${n.at}-${i}`}>
-            <time className="faint text-xs" dateTime={n.at}>{formatDateTime(n.at)}</time> <span className="text-sm">{n.text}</span>
+            <time className="faint text-xs" dateTime={n.at}>
+              {formatDateTime(n.at)}
+            </time>{" "}
+            <span className="text-sm">{n.text}</span>
           </li>
         ))}
       </ol>
@@ -70,7 +82,13 @@ export function TaskNotes({ task }: { task: BackgroundTask }) {
  * A task that is not finished: its state, why it is paused, how far it got, the confirmation it waits for, the commands
  * that make sense now and the box to tell it something. It never acts alone: whatever it wants to write asks as always.
  */
-export function TaskCard({ task, busy, answering, actions, onNavigate }: {
+export function TaskCard({
+  task,
+  busy,
+  answering,
+  actions,
+  onNavigate,
+}: {
   task: BackgroundTask;
   busy: boolean;
   /** The id of the confirmation whose answer is on its way. */
@@ -95,53 +113,134 @@ export function TaskCard({ task, busy, answering, actions, onNavigate }: {
     if (task.status === "running") setRefusal(undefined);
   }, [task.status]);
   const resume = (v: Omit<ResumeRequest, "id">) =>
-    actions.resume({ id: task.id, ...v }, {
-      onSuccess: () => {
-        setRefusal(undefined);
-        keepFocus();
+    actions.resume(
+      { id: task.id, ...v },
+      {
+        onSuccess: () => {
+          setRefusal(undefined);
+          keepFocus();
+        },
+        onError: (e) => setRefusal(errorStatus(e) === 409 ? errorMessage(e) : undefined),
       },
-      onError: (e) => setRefusal(errorStatus(e) === 409 ? errorMessage(e) : undefined),
-    });
+    );
   const { progress } = task;
   return (
-    <article ref={card} tabIndex={-1} className="tk-card" aria-labelledby={`${id}-t`} data-task={task.id} data-status={task.status}>
+    <article
+      ref={card}
+      tabIndex={-1}
+      className="tk-card"
+      aria-labelledby={`${id}-t`}
+      data-task={task.id}
+      data-status={task.status}
+    >
       <header className="tk-head">
-        <b id={`${id}-t`} className="tk-title">{task.title}</b>
+        <b id={`${id}-t`} className="tk-title">
+          {task.title}
+        </b>
         <Pill tone={status.tone}>{status.label}</Pill>
-        <time className="faint text-xs" dateTime={task.updated_at}>{relTime(task.updated_at)}</time>
+        <time className="faint text-xs" dateTime={task.updated_at}>
+          {relTime(task.updated_at)}
+        </time>
       </header>
-      {sentence && <p className="tk-pause text-sm"><Icon name={task.stopping ? "pause" : "clock"} size={14} /><span>{sentence}</span></p>}
+      {sentence && (
+        <p className="tk-pause text-sm">
+          <Icon name={task.stopping ? "pause" : "clock"} size={14} />
+          <span>{sentence}</span>
+        </p>
+      )}
       <div role="alert" className="tk-refusal-live">
-        {refused && <p className="tk-refusal text-sm"><Icon name="alert" size={14} /><span>{refused}</span></p>}
+        {refused && (
+          <p className="tk-refusal text-sm">
+            <Icon name="alert" size={14} />
+            <span>{refused}</span>
+          </p>
+        )}
       </div>
       <p className="muted text-sm tk-progress">{progressLine(progress)}</p>
-      {progress.last_text && <p className="text-sm tk-said"><span className="faint">{t("inbox.task_last_text")}{" "}</span>{progress.last_text}</p>}
+      {progress.last_text && (
+        <p className="text-sm tk-said">
+          <span className="faint">{t("inbox.task_last_text")} </span>
+          {progress.last_text}
+        </p>
+      )}
       {task.waiting_approval && (
         <div className="tk-ask" role="group" aria-label={t("inbox.task_waiting_group")}>
           <ApprovalCard
-            request={task.waiting_approval} variant="compact" pending={answering === task.waiting_approval.id}
+            request={task.waiting_approval}
+            variant="compact"
+            pending={answering === task.waiting_approval.id}
             onRespond={(decision) => actions.respond(task.waiting_approval!, decision)}
           />
         </div>
       )}
       <div className="tk-actions">
-        {can.pause && <Button size="sm" icon="pause" disabled={busy} onClick={() => actions.pause(task.id, { onSuccess: keepFocus })}>{t("inbox.task_pause")}</Button>}
-        {can.resume && <Button size="sm" variant="primary" icon="play" disabled={busy} onClick={() => resume({})}>{t("inbox.task_resume")}</Button>}
-        {can.resumeAnyway && <Button size="sm" icon="bolt" disabled={busy} onClick={() => resume({ force: true })}>{t("inbox.task_resume_anyway")}</Button>}
-        {can.addTime && <Button size="sm" variant="primary" icon="plus" disabled={busy} onClick={() => resume({ extend: { ...ADD_TIME } })}>{t("inbox.task_add_time")}</Button>}
-        {can.addTimeAnyway && <Button size="sm" icon="bolt" disabled={busy} onClick={() => resume({ force: true, extend: { ...ADD_TIME } })}>{t("inbox.task_add_time_anyway")}</Button>}
-        {can.cancel && <Button size="sm" variant="danger" icon="close" disabled={busy} onClick={() => setAsking(true)}>{t("inbox.task_cancel")}</Button>}
-        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm tk-chat" onClick={onNavigate}>{t("inbox.apri_la_chat")}</Link>
+        {can.pause && (
+          <Button
+            size="sm"
+            icon="pause"
+            disabled={busy}
+            onClick={() => actions.pause(task.id, { onSuccess: keepFocus })}
+          >
+            {t("inbox.task_pause")}
+          </Button>
+        )}
+        {can.resume && (
+          <Button size="sm" variant="primary" icon="play" disabled={busy} onClick={() => resume({})}>
+            {t("inbox.task_resume")}
+          </Button>
+        )}
+        {can.resumeAnyway && (
+          <Button size="sm" icon="bolt" disabled={busy} onClick={() => resume({ force: true })}>
+            {t("inbox.task_resume_anyway")}
+          </Button>
+        )}
+        {can.addTime && (
+          <Button
+            size="sm"
+            variant="primary"
+            icon="plus"
+            disabled={busy}
+            onClick={() => resume({ extend: { ...ADD_TIME } })}
+          >
+            {t("inbox.task_add_time")}
+          </Button>
+        )}
+        {can.addTimeAnyway && (
+          <Button
+            size="sm"
+            icon="bolt"
+            disabled={busy}
+            onClick={() => resume({ force: true, extend: { ...ADD_TIME } })}
+          >
+            {t("inbox.task_add_time_anyway")}
+          </Button>
+        )}
+        {can.cancel && (
+          <Button size="sm" variant="danger" icon="close" disabled={busy} onClick={() => setAsking(true)}>
+            {t("inbox.task_cancel")}
+          </Button>
+        )}
+        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm tk-chat" onClick={onNavigate}>
+          {t("inbox.apri_la_chat")}
+        </Link>
       </div>
       {can.instruct && (
-        <TaskInstructionBox busy={busy} onSend={(text, source, sent) => actions.send({ id: task.id, text, source }, { onSuccess: sent })} />
+        <TaskInstructionBox
+          busy={busy}
+          onSend={(text, source, sent) => actions.send({ id: task.id, text, source }, { onSuccess: sent })}
+        />
       )}
       <TaskInstructions task={task} />
       <TaskNotes task={task} />
       {asking && (
         <DecisionDialog
-          title={t("inbox.task_cancel_title")} confirmLabel={t("inbox.task_cancel_confirm")} cancelLabel={t("inbox.task_cancel_keep")} icon="close"
-          pending={busy} onCancel={() => setAsking(false)} onConfirm={() => actions.cancel(task.id, { onSettled: () => setAsking(false) })}
+          title={t("inbox.task_cancel_title")}
+          confirmLabel={t("inbox.task_cancel_confirm")}
+          cancelLabel={t("inbox.task_cancel_keep")}
+          icon="close"
+          pending={busy}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => actions.cancel(task.id, { onSettled: () => setAsking(false) })}
         >
           <p>{t("inbox.task_cancel_body", { title: task.title })}</p>
         </DecisionDialog>
@@ -160,11 +259,22 @@ export function TaskDoneRow({ task, onNavigate }: { task: BackgroundTask; onNavi
     <li className="tk-done" data-task={task.id} data-status={task.status}>
       <div className="tk-done-head">
         <Pill tone={status.tone}>{status.label}</Pill>
-        <span id={`${id}-t`} className="tk-done-title">{task.title}</span>
-        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm tk-done-chat" onClick={onNavigate}>{t("inbox.apri_la_chat")}</Link>
-        <time className="faint text-xs" dateTime={task.finished_at ?? task.updated_at}>{relTime(task.finished_at ?? task.updated_at)}</time>
+        <span id={`${id}-t`} className="tk-done-title">
+          {task.title}
+        </span>
+        <Link to={`/chat/${encodeURIComponent(task.session_id)}`} className="text-sm tk-done-chat" onClick={onNavigate}>
+          {t("inbox.apri_la_chat")}
+        </Link>
+        <time className="faint text-xs" dateTime={task.finished_at ?? task.updated_at}>
+          {relTime(task.finished_at ?? task.updated_at)}
+        </time>
       </div>
-      {ended && <p className="text-sm muted tk-done-text"><span className="faint">{task.error ? t("inbox.task_error") : t("inbox.task_result")}{" "}</span>{ended}</p>}
+      {ended && (
+        <p className="text-sm muted tk-done-text">
+          <span className="faint">{task.error ? t("inbox.task_error") : t("inbox.task_result")} </span>
+          {ended}
+        </p>
+      )}
       <details className="tk-more" onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary aria-describedby={`${id}-t`}>{t("inbox.task_details")}</summary>
         {open && (
@@ -172,7 +282,12 @@ export function TaskDoneRow({ task, onNavigate }: { task: BackgroundTask; onNavi
             <p className="muted text-sm">{progressLine(task.progress)}</p>
             <TaskInstructions task={task} />
             <TaskNotes task={task} />
-            <TaskInstructionBox busy={false} disabled hint={t("inbox.task_finished_no_instructions")} onSend={() => undefined} />
+            <TaskInstructionBox
+              busy={false}
+              disabled
+              hint={t("inbox.task_finished_no_instructions")}
+              onSend={() => undefined}
+            />
           </div>
         )}
       </details>

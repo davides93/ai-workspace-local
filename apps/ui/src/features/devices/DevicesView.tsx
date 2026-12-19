@@ -1,5 +1,5 @@
 import { useSystem } from "../../shared/query/system";
-import { Page, PageHeader, QueryState, PageSkeleton } from "../../shared/ui";
+import { Page, PageHeader, PageSkeleton, QueryState } from "../../shared/ui";
 import { AccessPanel } from "../security/components/AccessPanel";
 import { HardwarePanel } from "./components/HardwarePanel";
 import { MeshSection } from "./components/MeshSection";
@@ -12,7 +12,11 @@ export function DevicesView() {
   const system = useSystem();
   return (
     <Page>
-      <PageHeader eyebrow={t("nav.group_inference")} title={t("devices.dispositivi")} subtitle={t("devices.il_profilo_hardware_guida_la")} />
+      <PageHeader
+        eyebrow={t("nav.group_inference")}
+        title={t("devices.dispositivi")}
+        subtitle={t("devices.il_profilo_hardware_guida_la")}
+      />
       <QueryState query={system} skeleton={<PageSkeleton />}>
         {(info) => (
           <>

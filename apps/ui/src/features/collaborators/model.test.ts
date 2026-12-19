@@ -12,7 +12,10 @@ describe("collaborators model", () => {
     expect(problem({ name: "", job: "a".repeat(MAX_TASK_INSTRUCTION_CHARS + 1) })).toBe("too_long");
   });
   it("builds the task, leaving the title to the engine when no name is given", () => {
-    expect(toTask({ name: "  Posta ", job: " Leggi la posta " })).toEqual({ instruction: "Leggi la posta", title: "Posta" });
+    expect(toTask({ name: "  Posta ", job: " Leggi la posta " })).toEqual({
+      instruction: "Leggi la posta",
+      title: "Posta",
+    });
     expect(toTask({ name: " ", job: "Leggi" })).toEqual({ instruction: "Leggi" });
   });
   it("names the computer only when the work runs on another one", () => {

@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
 import type { RemoteAgent } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-
-import { t } from "../../shared/i18n";
 /**
  * LAN address of this device (`null` while the server only listens on this computer). Shares the
  * `mesh` query with the devices page, so opening both costs one request.

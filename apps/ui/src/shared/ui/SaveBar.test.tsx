@@ -10,9 +10,7 @@ afterEach(() => {
 
 describe("SaveBar", () => {
   it("renders nothing when clean without saving or extra children", () => {
-    const { container } = render(
-      <SaveBar dirty={false} onSave={vi.fn()} onDiscard={vi.fn()} />,
-    );
+    const { container } = render(<SaveBar dirty={false} onSave={vi.fn()} onDiscard={vi.fn()} />);
     expect(container.firstChild).toBeNull();
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
@@ -51,13 +49,7 @@ describe("SaveBar", () => {
 
   it("shows the blocker message and disables saving when canSave is false", () => {
     render(
-      <SaveBar
-        dirty
-        canSave={false}
-        blocker="Correggi i campi evidenziati"
-        onSave={vi.fn()}
-        onDiscard={vi.fn()}
-      />,
+      <SaveBar dirty canSave={false} blocker="Correggi i campi evidenziati" onSave={vi.fn()} onDiscard={vi.fn()} />,
     );
 
     expect(screen.getByRole("status")).toHaveTextContent("Correggi i campi evidenziati");
