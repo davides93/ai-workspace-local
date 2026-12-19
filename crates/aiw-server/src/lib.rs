@@ -1323,7 +1323,9 @@ async fn active_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiRes
 }
 /// Screenshots tools took in the session's runs, so the chat can show them again after a reload.
 async fn session_images(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<SessionImage>> {
-    ok(s.engine.session_images(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_images(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 #[derive(Deserialize)]
 struct RunBody {

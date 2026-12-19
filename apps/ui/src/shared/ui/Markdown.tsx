@@ -154,7 +154,7 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
  * of the conversation cost nothing.
  */
 export const Markdown = memo(function Markdown({ text, streaming = false, className }: { text: string; streaming?: boolean; className?: string }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const blocks = useMemo(() => parseMarkdown(text, { streaming }), [text, streaming]);
   return (
     <div className={cx("md", streaming && "is-streaming", className)}>
       {blocks.map((b, i) => <BlockView key={i} block={b} />)}
