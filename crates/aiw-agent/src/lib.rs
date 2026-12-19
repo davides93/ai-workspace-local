@@ -205,6 +205,7 @@ mod tests {
             thinking: None,
             roles: None,
             hybrid: None,
+            knowledge_collections: None,
         }
     }
 
