@@ -5,12 +5,13 @@ use super::background::{normalize_reason, run_background_blocking};
 use super::tests::engine;
 use super::*;
 use aiw_core::api::{BackgroundRequest, PeerDevice, PeerHardware};
-use aiw_core::datetime::{DateTime, Duration as D, Local};
+use aiw_core::datetime::{format_rfc3339_zoned, resolve_local_earliest, SecondsFormat};
 use aiw_runtimes::{ChatBackend, ScriptedBackend};
+use jiff::{SignedDuration as D, Zoned};
 use std::time::Duration;
 
-fn at(h: u32, m: u32) -> DateTime<Local> {
-    Local.from_local_datetime(&Local::now().date_naive().and_hms_opt(h, m, 0).unwrap()).earliest().unwrap()
+fn at(h: i8, m: i8) -> Zoned {
+    resolve_local_earliest(Zoned::now().date().at(h, m, 0, 0)).unwrap()
 }
 
 fn on(e: &Engine) {
@@ -41,7 +42,7 @@ fn due_reminder(e: &Engine, text: &str) {
     e.memory_create(MemoryCreate {
         text: text.into(),
         kind: Some("reminder".into()),
-        due_at: Some((Local::now() - D::days(2)).to_rfc3339()),
+        due_at: Some(format_rfc3339_zoned(&(Zoned::now() - D::from_hours(48)), SecondsFormat::Auto, false)),
         ..Default::default()
     })
     .unwrap();
@@ -91,7 +92,7 @@ async fn the_briefing_reasons_give_todays_text_and_write_it_when_it_is_missing()
     e.memory_create(MemoryCreate {
         text: "Riunione con Anna".into(),
         kind: Some("reminder".into()),
-        due_at: Some((at(7, 0) + D::hours(5)).to_rfc3339()),
+        due_at: Some(format_rfc3339_zoned(&(at(7, 0) + D::from_hours(5)), SecondsFormat::Auto, false)),
         ..Default::default()
     })
     .unwrap();
@@ -120,7 +121,7 @@ async fn the_morning_briefing_makes_a_notification_when_it_has_something_to_say(
     e.memory_create(MemoryCreate {
         text: "Portare il passaporto".into(),
         kind: Some("reminder".into()),
-        due_at: Some((at(8, 5) + D::hours(3)).to_rfc3339()),
+        due_at: Some(format_rfc3339_zoned(&(at(8, 5) + D::from_hours(3)), SecondsFormat::Auto, false)),
         ..Default::default()
     })
     .unwrap();
@@ -144,9 +145,9 @@ async fn something_to_look_at_and_no_model_skips_the_filter_and_records_the_reas
     without_model(&e);
     on(&e);
     let inbox = watch_new_file(&e, w.path());
-    assert_eq!(e.proactive_background_tick_at(&req("interval"), Local::now() - D::seconds(5)).await.unwrap().model_step, "not_needed");
+    assert_eq!(e.proactive_background_tick_at(&req("interval"), Zoned::now() - D::from_secs(5)).await.unwrap().model_step, "not_needed");
     std::fs::write(inbox.join("fattura.pdf"), "x").unwrap();
-    let s = e.proactive_background_tick_at(&req("interval"), Local::now() + D::seconds(5)).await.unwrap();
+    let s = e.proactive_background_tick_at(&req("interval"), Zoned::now() + D::from_secs(5)).await.unwrap();
     assert_eq!((s.outcome.as_str(), s.model_step.as_str()), ("nothing", "skipped"), "{s:?}");
     assert!(s.model_note.as_deref().unwrap().contains("non c'è un modello"), "{s:?}");
     // The reason is in the status the app shows, too.
@@ -193,9 +194,9 @@ async fn a_paired_device_answers_the_filter_when_this_one_has_no_model() {
     e.register_native_runtime("aiw-peer", Arc::new(peer.clone()));
     pair_fake_peer(&e);
     let inbox = watch_new_file(&e, w.path());
-    e.proactive_background_tick_at(&req("interval"), Local::now() - D::seconds(5)).await.unwrap();
+    e.proactive_background_tick_at(&req("interval"), Zoned::now() - D::from_secs(5)).await.unwrap();
     std::fs::write(inbox.join("fattura.pdf"), "x").unwrap();
-    let s = e.proactive_background_tick_at(&req("interval"), Local::now() + D::seconds(5)).await.unwrap();
+    let s = e.proactive_background_tick_at(&req("interval"), Zoned::now() + D::from_secs(5)).await.unwrap();
     assert_eq!((s.model_step.as_str(), s.model_note.as_deref()), ("delegated", Some("Studio-PC")), "{s:?}");
     {
         let asked = peer.requests.lock().unwrap();
@@ -233,11 +234,11 @@ async fn the_time_budget_stops_the_check_and_keeps_what_was_done() {
     e.register_native_runtime("llama-embedded", Arc::new(Silent));
     on(&e);
     let inbox = watch_new_file(&e, w.path());
-    e.proactive_background_tick_at(&req("interval"), Local::now() - D::seconds(5)).await.unwrap();
+    e.proactive_background_tick_at(&req("interval"), Zoned::now() - D::from_secs(5)).await.unwrap();
     due_reminder(&e, "Pagare la bolletta");
     std::fs::write(inbox.join("nuovo.txt"), "x").unwrap();
     let started = std::time::Instant::now();
-    let s = e.background_tick_within(&req("interval"), Local::now() + D::seconds(5), Duration::from_millis(3100)).await.unwrap();
+    let s = e.background_tick_within(&req("interval"), Zoned::now() + D::from_secs(5), Duration::from_millis(3100)).await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(5), "the budget is hard");
     assert!(s.timed_out, "{s:?}");
     assert_eq!(s.model_step, "skipped");
@@ -249,7 +250,7 @@ async fn the_time_budget_stops_the_check_and_keeps_what_was_done() {
     assert!(e.0.proactive.current.lock().unwrap().is_none());
     // A deadline must release the tick lock, allowing the next check to run.
     without_model(&e);
-    let next = e.proactive_background_tick_at(&req("interval"), Local::now() + D::seconds(10)).await.unwrap();
+    let next = e.proactive_background_tick_at(&req("interval"), Zoned::now() + D::from_secs(10)).await.unwrap();
     assert_ne!(next.outcome, "skipped");
 }
 

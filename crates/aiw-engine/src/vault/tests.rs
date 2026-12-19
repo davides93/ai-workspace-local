@@ -122,7 +122,7 @@ fn a_secret_written_with_a_keychain_is_sealed_on_disk_and_reads_back_plain() {
     assert_no_plain_on_disk(&home);
     // Only the key's identity is in the database; the key is not.
     let row = raw_doc(&home, "vault", "main");
-    let key_hex: String = ks.get(&ks.accounts()[0]).unwrap().iter().map(|b| format!("{b:02x}")).collect();
+    let key_hex = aiw_core::hex_encode(&ks.get(&ks.accounts()[0]).unwrap());
     assert!(!row.contains(&key_hex));
 }
 
@@ -842,7 +842,7 @@ mod real_keychain {
     fn the_system_keychain_stores_reads_and_removes_an_item() {
         let ks = Arc::new(OsKeyStore::with_service(SERVICE));
         println!("keychain: {}", ks.backend());
-        let account = format!("test-{}", super::super::hex(&envelope::random_bytes(8).unwrap()));
+        let account = format!("test-{}", aiw_core::hex_encode(&envelope::random_bytes(8).unwrap()));
         let _cleanup = Cleanup(ks.clone(), account.clone());
         assert_eq!(ks.read(&account), KeyRead::Missing, "an item that was never written is missing, not an error");
         let key = envelope::random_bytes(envelope::KEY_LEN).unwrap();

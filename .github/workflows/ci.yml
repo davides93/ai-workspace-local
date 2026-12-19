@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,6 +27,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify workflow action pins
         run: bash scripts/ci/check-workflow-pins.sh
+      - name: Verify Dockerfile base image pins
+        run: bash scripts/ci/check-dockerfile-pins.sh
+
+  workflow-lint:
+    name: Workflow job timeouts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify workflow job timeouts
+        run: bash scripts/ci/check-workflow-timeouts.sh
 
   core:
     name: Core Rust (fmt, clippy, test)
@@ -40,7 +51,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets
+      - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       # The benchmarks (criterion) compile and run once each in test mode: no timing, no thresholds.
       # The numbers are measured by hand, see docs/benchmarks.md.
@@ -163,7 +174,35 @@ jobs:
       # The size of both builds stays under the budget in scripts/bundle-budget.json.
       - run: npm run check:bundle
       # Every route of the mockup at 1440 and 390 px, light and dark: no console errors, no horizontal scroll.
-      - run: npx playwright install --with-deps chromium
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          version=$(node -e '
+            const fs = require("node:fs");
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const v =
+              lock.packages?.["node_modules/playwright"]?.version ||
+              lock.packages?.["node_modules/@playwright/test"]?.version ||
+              lock.dependencies?.playwright?.version;
+            if (!v) {
+              console.error("Could not resolve playwright version from package-lock.json");
+              process.exit(1);
+            }
+            process.stdout.write(v);
+          ')
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright Chromium (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Install Playwright OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
       - run: npm run test:smoke
 
   ui-e2e:
@@ -182,7 +221,35 @@ jobs:
           cache-dependency-path: apps/ui/package-lock.json
       - run: npm ci
       - run: npm run build:mockup
-      - run: npx playwright install --with-deps chromium
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          version=$(node -e '
+            const fs = require("node:fs");
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const v =
+              lock.packages?.["node_modules/playwright"]?.version ||
+              lock.packages?.["node_modules/@playwright/test"]?.version ||
+              lock.dependencies?.playwright?.version;
+            if (!v) {
+              console.error("Could not resolve playwright version from package-lock.json");
+              process.exit(1);
+            }
+            process.stdout.write(v);
+          ')
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright Chromium (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Install Playwright OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
       # The main flows against the mockup (demo transport): first run, chat, documents, approvals, settings, tokens.
       - run: npm run test:e2e
         env:
@@ -205,6 +272,7 @@ jobs:
   ui-a11y-wcag22:
     name: UI (WCAG 2.2 reflow and OLED)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/ui
@@ -217,7 +285,35 @@ jobs:
           cache-dependency-path: apps/ui/package-lock.json
       - run: npm ci
       - run: npm run build:mockup
-      - run: npx playwright install --with-deps chromium
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          version=$(node -e '
+            const fs = require("node:fs");
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const v =
+              lock.packages?.["node_modules/playwright"]?.version ||
+              lock.packages?.["node_modules/@playwright/test"]?.version ||
+              lock.dependencies?.playwright?.version;
+            if (!v) {
+              console.error("Could not resolve playwright version from package-lock.json");
+              process.exit(1);
+            }
+            process.stdout.write(v);
+          ')
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright Chromium (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Install Playwright OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
       # WCAG 2.2 AA 320px reflow and OLED dark touch mode across every route.
       - run: npm run test:a11y:wcag22
         env:
@@ -243,6 +339,10 @@ jobs:
         with:
           # The major the suite was run with (macOS); the other jobs of this file use 22, which was not tried here.
           node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            tests/agui-client/package-lock.json
+            tests/agui-copilotkit/package-lock.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build -p aiw-cli
@@ -268,6 +368,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
       # tauri::generate_context! embeds the built UI at compile time.
       - run: npm ci --prefix apps/ui && npm run build --prefix apps/ui
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

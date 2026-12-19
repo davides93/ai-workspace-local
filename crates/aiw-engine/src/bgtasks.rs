@@ -35,8 +35,8 @@ use aiw_agent::{Checkpoint, RunBudget, RunEnd, RunInput};
 use aiw_core::api::{
     AgentProfile, BackgroundTask, BudgetLimits, ChatMessage, Proposal, TaskInstruction, TaskNote, TaskResume, TaskStart, TASK_STATUSES,
 };
-use aiw_core::datetime::{DateTime, Local};
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
+use jiff::Zoned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -263,8 +263,8 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ the day's time
-    fn spend_today(&self, now: DateTime<Local>) -> f64 {
-        let today = now.format("%Y-%m-%d").to_string();
+    fn spend_today(&self, now: &Zoned) -> f64 {
+        let today = now.strftime("%Y-%m-%d").to_string();
         let s: Spend = self.0.store.get_doc(SPEND_KIND, SPEND_ID).ok().flatten().unwrap_or_default();
         if s.day == today {
             s.seconds
@@ -273,9 +273,9 @@ impl Engine {
         }
     }
 
-    pub(crate) fn spend_add(&self, now: DateTime<Local>, seconds: f64) {
+    pub(crate) fn spend_add(&self, now: &Zoned, seconds: f64) {
         let _guard = self.0.tasks.spend.lock().unwrap();
-        let today = now.format("%Y-%m-%d").to_string();
+        let today = now.strftime("%Y-%m-%d").to_string();
         let mut s: Spend = self.0.store.get_doc(SPEND_KIND, SPEND_ID).ok().flatten().unwrap_or_default();
         if s.day != today {
             s = Spend { day: today, seconds: 0.0 };
@@ -286,13 +286,13 @@ impl Engine {
 
     /// Seconds of work the tasks used today. A step is added when it ends a turn (waiting for the person is never added),
     /// so what is going on right now is counted a turn late, never twice.
-    pub(crate) fn tasks_seconds_today(&self, now: DateTime<Local>) -> f64 {
+    pub(crate) fn tasks_seconds_today(&self, now: &Zoned) -> f64 {
         self.spend_today(now)
     }
 
     // ------------------------------------------------------------------ the rules
     /// What stops `t` right now, if anything.
-    pub(crate) fn task_gate(&self, t: &BackgroundTask, now: DateTime<Local>) -> Option<Gate> {
+    pub(crate) fn task_gate(&self, t: &BackgroundTask, now: &Zoned) -> Option<Gate> {
         self.automation_gate().evaluate(now, t.forced)
     }
 
@@ -379,8 +379,8 @@ impl Engine {
 
     /// First start of a new task: a rule that applies now holds it back instead.
     async fn task_begin(&self, t: BackgroundTask) -> Result<BackgroundTask> {
-        let now = Local::now();
-        if let Some(g) = self.task_gate(&t, now) {
+        let now = Zoned::now();
+        if let Some(g) = self.task_gate(&t, &now) {
             let (t, _) = self.task_mut(&t.id, |t| {
                 self.mark_paused(t, g.reason, &g.text, g.auto);
                 note(t, format!("In attesa: {}", g.text));
@@ -468,7 +468,7 @@ impl Engine {
             note(t, if first { "Partito.".to_string() } else { format!("Ripreso (passo {segment}).") });
             Ok((text, seed))
         })?;
-        match self.start_run_inner(&t.session_id, text, None, 0, None, vec![], None, None, Some(seed.clone()), None).await {
+        match self.start_run_inner(&t.session_id, text, None, 0, None, vec![], None, None, Some(seed.clone()), vec![], None).await {
             Ok(run_id) => {
                 let (t, ()) = self.task_mut(id, |t| {
                     // A run that was over before this ran (a task that finishes at once) leaves the record as it is.
@@ -557,7 +557,7 @@ impl Engine {
                 return Err(Error::Conflict(format!("il lavoro «{}» non è in pausa ({})", probe.title, probe.status)));
             }
             probe.forced = req.force;
-            if let Some(g) = self.task_gate(&probe, Local::now()) {
+            if let Some(g) = self.task_gate(&probe, &Zoned::now()) {
                 let hint = if g.hard { "" } else { " Se vuoi andare avanti adesso, scegli «Riprendi comunque»." };
                 return Err(Error::Conflict(format!("{}{hint}", g.text)));
             }
@@ -660,7 +660,7 @@ impl Engine {
     /// The turn boundary of a task's run: writes what the run has produced to the session, records the progress, and says
     /// whether to stop (a request, or a rule) and what the person said meanwhile.
     pub(crate) async fn task_checkpoint(&self, ctx: &RunCtx, input: &RunInput, new: &[ChatMessage]) -> Checkpoint {
-        let now = Local::now();
+        let now = Zoned::now();
         // What the run produced goes to the session now, so that a restart loses at most the step that was running.
         let saved = ctx.saved.load(Ordering::SeqCst);
         let fresh = new.get(1 + saved..).unwrap_or(&[]);
@@ -683,7 +683,7 @@ impl Engine {
             t.progress.seconds = ctx.base_seconds + wall_ms.saturating_sub(t.segment_wait_ms) / 1000;
             let working = t.progress.seconds - ctx.base_seconds;
             if working > t.segment_billed_s {
-                self.spend_add(now, (working - t.segment_billed_s) as f64);
+                self.spend_add(&now, (working - t.segment_billed_s) as f64);
                 t.segment_billed_s = working;
             }
             if last_tool.is_some() {
@@ -705,7 +705,7 @@ impl Engine {
                 note(t, format!("Si ferma: {text}"));
                 return Ok((Some(text), vec![]));
             }
-            if let Some(g) = self.task_gate(t, now) {
+            if let Some(g) = self.task_gate(t, &now) {
                 t.stopping = true;
                 t.pause_reason = Some(g.reason.into());
                 t.pause_text = Some(g.text.clone());
@@ -775,14 +775,14 @@ impl Engine {
 
     /// A segment's run ended. Decides what the task does next: finish, pause, or go straight on with a new segment.
     pub(crate) async fn task_segment_ended(&self, ctx: &RunCtx, outcome: SegmentEnd, final_text: &str) {
-        let now = Local::now();
+        let now = Zoned::now();
         let wall = ctx.started.elapsed();
         let used_turns = ctx.budget.used_turns();
         let used_tokens = ctx.budget.used_tokens();
         // Only the time the task worked counts (not the minutes it waited for a confirmation).
         let (waited_ms, billed) = self.task_load(&ctx.task_id).map(|t| (t.segment_wait_ms, t.segment_billed_s)).unwrap_or((0, 0));
         let elapsed = wall.saturating_sub(std::time::Duration::from_millis(waited_ms));
-        self.spend_add(now, (elapsed.as_secs_f64() - billed as f64).max(0.0));
+        self.spend_add(&now, (elapsed.as_secs_f64() - billed as f64).max(0.0));
         let mut next: Option<u32> = None;
         let res = self.task_mut(&ctx.task_id, |t| {
             if t.segments != ctx.segment {
@@ -863,7 +863,7 @@ impl Engine {
                         let text = t.pause_text.clone().unwrap_or_else(|| "Messo in pausa.".into());
                         let auto = t.auto_resume;
                         hold(t, &reason, text, auto);
-                    } else if let Some(g) = self.task_gate(t, now) {
+                    } else if let Some(g) = self.task_gate(t, &now) {
                         hold(t, g.reason, g.text, g.auto);
                     } else if let Some(what) = exhausted(t) {
                         hold(
@@ -892,10 +892,10 @@ impl Engine {
     // ------------------------------------------------------------------ the heartbeat, the kill switch, the restart
     /// What the periodic loop does for tasks: those paused by a rule that no longer applies go on by themselves.
     pub(crate) fn tasks_pass(&self) {
-        self.tasks_pass_at(Local::now());
+        self.tasks_pass_at(&Zoned::now());
     }
 
-    pub(crate) fn tasks_pass_at(&self, now: DateTime<Local>) {
+    pub(crate) fn tasks_pass_at(&self, now: &Zoned) {
         if !self.0.tasks.driven {
             return;
         }

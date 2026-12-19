@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FieldSchema } from "../../../shared/api/types";
-import { Input, Select, Toggle, TagInput } from "../../../shared/ui";
+import { cx } from "../../../shared/lib/cx";
+import { FieldError, Input, Select, Toggle, TagInput } from "../../../shared/ui";
 import { parseNumber } from "../model/config";
 
 import { t } from "../../../shared/i18n";
@@ -42,6 +43,8 @@ function NumberSetting({ id, field, value, onCommit }: { id: string; field: Fiel
   const [draft, setDraft] = useDraft(shown);
   const parsed = parseNumber(draft, field);
   const dirty = draft !== shown;
+  const showError = dirty && !parsed.ok;
+  const errorId = `${id}-err`;
   const step = field.step ?? (field.type === "integer" ? 1 : 0.01);
   const ranged = field.minimum !== undefined && field.maximum !== undefined && field.maximum - field.minimum <= 100000;
   const commit = (raw: string) => {
@@ -58,8 +61,10 @@ function NumberSetting({ id, field, value, onCommit }: { id: string; field: Fiel
             onPointerUp={(e) => commit(e.currentTarget.value)} onKeyUp={(e) => commit(e.currentTarget.value)}
           />
         )}
-        <input
-          id={id} className={`input mono num${ranged ? " input-num" : ""}`} inputMode="decimal" value={draft} aria-invalid={dirty && !parsed.ok}
+        <Input
+          id={id} mono className={cx("num", ranged && "input-num")} inputMode="decimal" value={draft}
+          aria-invalid={showError ? true : undefined}
+          aria-describedby={showError ? errorId : undefined}
           onChange={(e) => setDraft(e.target.value)} onBlur={() => dirty && commit(draft)}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
@@ -67,7 +72,7 @@ function NumberSetting({ id, field, value, onCommit }: { id: string; field: Fiel
           }}
         />
       </div>
-      {dirty && !parsed.ok && <span className="field-error" role="alert">{parsed.error}</span>}
+      {showError && <FieldError id={errorId} message={parsed.error} />}
     </>
   );
 }
