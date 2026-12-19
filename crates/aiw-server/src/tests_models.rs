@@ -6,12 +6,11 @@ use aiw_engine::EngineOptions;
 use axum::extract::{Path as AxPath, Query as AxQuery, State as AxState};
 use axum::http::HeaderMap;
 use axum::routing::get as ax_get;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 fn sha(b: &[u8]) -> String {
-    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    aiw_core::sha256_hex(b)
 }
 
 /// A minimal GGUF header (Qwen3 Test, Q4_K_M) padded to `n` bytes.

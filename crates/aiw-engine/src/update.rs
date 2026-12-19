@@ -537,7 +537,7 @@ impl Updater {
             let _ = std::fs::remove_file(&part);
             return Err(e);
         }
-        let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let actual = aiw_core::hex_encode(&hasher.finalize());
         if actual != expected {
             let _ = std::fs::remove_file(&part);
             return Err(Error::Invalid(format!("checksum non valido per {}: il file è stato scartato", asset.name)));

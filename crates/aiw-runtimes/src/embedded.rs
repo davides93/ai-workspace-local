@@ -128,6 +128,59 @@ fn cached_or_load<T: Clone>(
     Ok(model)
 }
 
+/// Normalizes `llama.cpp` model-load errors so allocation failures (which `llama-cpp-2` surfaces
+/// as `NullResult` / `null result`) are recognized as `FailureKind::Memory` by the router.
+fn format_model_load_error(path: &std::path::Path, gpu_layers: u32, detail: &str) -> Error {
+    let lower = detail.to_lowercase();
+    let is_oom = [
+        "null result",
+        "null return",
+        "out of memory",
+        "outofmemory",
+        "oom",
+        "failed to allocate",
+        "cannot allocate",
+        "not enough memory",
+        "insufficient memory",
+        "memoria insufficiente",
+        "memoria esaurita",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    if is_oom {
+        Error::Runtime(format!("caricamento di {} fallito: memoria insufficiente (gpu_layers={gpu_layers}): {detail}", path.display()))
+    } else {
+        Error::Runtime(format!("caricamento di {}: {detail}", path.display()))
+    }
+}
+
+/// Normalizes `llama.cpp` context/KV-cache creation errors so allocation failures (which
+/// `llama-cpp-2` surfaces as `NullReturn` / `null return`) are recognized as `FailureKind::Memory`
+/// by the router.
+fn format_context_load_error(n_ctx: u32, gpu_layers: u32, detail: &str) -> Error {
+    let lower = detail.to_lowercase();
+    let is_oom = [
+        "null return",
+        "null result",
+        "out of memory",
+        "outofmemory",
+        "oom",
+        "failed to allocate",
+        "cannot allocate",
+        "not enough memory",
+        "insufficient memory",
+        "memoria insufficiente",
+        "memoria esaurita",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    if is_oom {
+        Error::Runtime(format!("allocazione contesto (n_ctx={n_ctx}, gpu_layers={gpu_layers}) fallita: memoria insufficiente: {detail}"))
+    } else {
+        Error::Runtime(format!("contesto: {detail}"))
+    }
+}
+
 impl Inner {
     fn load(&self, model_id: &str, gpu_layers: u32) -> Result<Arc<LlamaModel>> {
         let path =
@@ -135,7 +188,7 @@ impl Inner {
         cached_or_load(&self.models, path, gpu_layers, |path, gpu_layers| {
             let params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
             let model = LlamaModel::load_from_file(backend()?, path, &params)
-                .map_err(|e| Error::Runtime(format!("caricamento di {}: {e}", path.display())))?;
+                .map_err(|e| format_model_load_error(path, gpu_layers, &e.to_string()))?;
             Ok(Arc::new(model))
         })
     }
@@ -201,7 +254,8 @@ fn generate(
     let mut ctx_params = LlamaContextParams::default().with_n_ctx(NonZeroU32::new(n_ctx)).with_n_batch(n_batch as u32);
     let threads = settings.threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get() as i32).unwrap_or(4));
     ctx_params = ctx_params.with_n_threads(threads).with_n_threads_batch(threads);
-    let mut ctx = model.new_context(backend, ctx_params).map_err(|e| Error::Runtime(format!("contesto: {e}")))?;
+    let mut ctx =
+        model.new_context(backend, ctx_params).map_err(|e| format_context_load_error(n_ctx, settings.gpu_layers, &e.to_string()))?;
     let mut batch = LlamaBatch::new(n_batch, 1);
     let n_prompt = tokens.len();
     for (ci, chunk) in tokens.chunks(n_batch).enumerate() {
@@ -284,6 +338,11 @@ impl ChatBackend for EmbeddedLlama {
         Ok(vec![])
     }
 
+    fn served_context(&self) -> Option<u32> {
+        let settings = effective_settings(&self.inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
+        Some(settings.ctx_size.max(512))
+    }
+
     /// Same engine and resident model, with the profile's context window instead of the
     /// `ctx_size` setting.
     fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
@@ -344,9 +403,23 @@ mod tests {
         assert_eq!(normalize_gpu_layers(2000), 999);
         // Views share the engine and preserve both overrides when chained.
         let engine = EmbeddedLlama::new(Arc::new(|_| None), base);
+        assert_eq!(engine.served_context(), Some(8192));
         let view = engine.with_context(4096).expect("embedded engine supports per-profile context");
+        assert_eq!(view.served_context(), Some(4096));
         let view = view.with_gpu_layers(8).expect("embedded engine supports per-run gpu_layers");
+        assert_eq!(view.served_context(), Some(4096));
+        assert_eq!(engine.with_context(100).unwrap().served_context(), Some(512));
         assert!(view.availability().is_ok());
+    }
+
+    #[test]
+    fn normalizes_llama_cpp_null_allocation_errors_as_oom() {
+        let model_err = format_model_load_error(std::path::Path::new("/models/qwen.gguf"), 999, "null result from llama cpp");
+        assert!(model_err.to_string().contains("memoria insufficiente"), "{model_err}");
+        let path_err = format_model_load_error(std::path::Path::new("/models/qwen.gguf"), 999, "nul error: interior nul byte");
+        assert!(!path_err.to_string().contains("memoria insufficiente"), "{path_err}");
+        let ctx_err = format_context_load_error(8192, 16, "null return from llama cpp");
+        assert!(ctx_err.to_string().contains("memoria insufficiente"), "{ctx_err}");
     }
 
     #[test]

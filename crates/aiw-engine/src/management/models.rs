@@ -574,25 +574,6 @@ fn auto_profile_of(agent_id: &str) -> String {
     crate::defaults::agents().into_iter().find(|a| a.id == agent_id).map(|a| a.inference_profile).unwrap_or_else(|| AUTO_PROFILE.into())
 }
 
-/// Lowercase ASCII slug of a name (`qwen3-0.6b-q8_0` is `qwen3-0-6b-q8-0`); never empty and never `auto:…`.
-fn slug(name: &str) -> String {
-    let s: String = name
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect::<String>()
-        .split('-')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-    let s: String = s.chars().take(40).collect::<String>().trim_end_matches('-').to_string();
-    if s.is_empty() {
-        "modello".into()
-    } else {
-        s
-    }
-}
-
 /// The local model an installed catalog entry became (its file in the models folder, or its repository).
 fn installed_catalog_model(models: &[LocalModel], c: &CatalogModel) -> Option<LocalModel> {
     let ModelSource::Hf { repo, file } = &c.source else { return None };
@@ -687,7 +668,7 @@ fn model_for_engine(e: &Engine, wanted: String) -> Result<String> {
 /// stopped or installed later is picked up by itself.
 fn pinned_profile(e: &Engine, m: &LocalModel) -> Result<(aiw_core::api::InferenceProfile, bool)> {
     let profiles = e.profiles()?;
-    let base = slug(&m.id);
+    let base = Some(crate::slug(&m.id, 40)).filter(|s| !s.is_empty()).unwrap_or_else(|| "modello".into());
     let (mut id, mut n) = (base.clone(), 2);
     loop {
         match profiles.iter().find(|p| p.id == id) {
@@ -1121,7 +1102,6 @@ mod tests {
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
     use axum::routing::get;
-    use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
@@ -1140,7 +1120,7 @@ mod tests {
     }
 
     fn sha(b: &[u8]) -> String {
-        Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+        aiw_core::sha256_hex(b)
     }
 
     /// A minimal GGUF header (qwen3, "Qwen3 Test", Q4_K_M) padded to `n` bytes.

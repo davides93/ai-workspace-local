@@ -49,9 +49,15 @@ export function Drawer({ title, subtitle, actions, onClose, children, footer }: 
 }
 
 /** Bottom sheet on phones, centered dialog on wider screens. */
-export function Sheet({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Sheet({ title, onClose, children, footer, restoreFocus }: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  restoreFocus?: boolean;
+}) {
   return (
-    <ModalShell variant="sheet" title={title} onClose={onClose}>
+    <ModalShell variant="sheet" title={title} onClose={onClose} restoreFocus={restoreFocus}>
       <div className="sheet-grip" aria-hidden="true" />
       <div className="overlay-head">
         <h2 className="grow">{title}</h2>

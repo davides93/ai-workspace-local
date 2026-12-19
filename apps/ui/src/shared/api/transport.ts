@@ -14,8 +14,15 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
   PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
-  WorkspaceEvent,
+  WorkspaceEvent, HarnessSummary,
 } from "./types";
+
+export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
+
+export interface RunSubscriptionCallbacks {
+  onStatus?: (status: RunStreamStatus, detail?: { attempt?: number; maxAttempts?: number; error?: unknown }) => void;
+  onError?: (error: unknown) => void;
+}
 
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
 export interface TransportCapabilities {
@@ -270,7 +277,7 @@ export interface Transport {
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
   cancelRun(runId: string): Promise<void>;
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void;
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void;
   /**
    * Subscribes to workspace-level topic invalidation events (`GET /api/events` over SSE or
    * `aiw://workspace-event` in Tauri). `onStatus` reports whether the push channel is currently connected.
@@ -410,6 +417,10 @@ export interface Transport {
   transcribe(wav: Blob, language?: string): Promise<Transcript>;
   /** Text to speech with the neural engine (rejects with 422 when the system voices are the ones to use). */
   speak(req: SpeakRequest, signal?: AbortSignal): Promise<Speech>;
+
+  harnesses(): Promise<HarnessSummary[]>;
+  importHarness(agentId: string): Promise<HarnessSummary>;
+  activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary>;
 
   config(): Promise<ConfigView>;
   setConfig(layer: "global" | "device" | "workspace", key: string, value: unknown): Promise<ConfigView>;

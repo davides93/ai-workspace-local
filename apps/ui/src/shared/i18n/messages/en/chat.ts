@@ -368,6 +368,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.crea_un_branch": "Branch chat",
   "chat.chiedi_in_nuovo_branch": "Ask in new branch",
   "chat.branch_da_qui": "Branch from this message",
+  "chat.cerca_chat": "Search chats",
   "chat.cerca_chat_e_messaggi": "Search chats and messages",
   "chat.scrivi_per_iniziare": "Write a message to start a new chat…",
   "chat.cambio_argomento_rilevato": "Topic shift detected · Split into a new thread?",
@@ -413,4 +414,9 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.stat_tokens_with_prompt_hint": "Output tokens ({out}) · Prompt ({prompt})",
   "chat.stat_stop_reason_hint": "Stop reason: {reason}",
   "chat.contesto_pill_hint": "Context window used: {used} / {max} ({pct}). Click for details.",
+  "chat.stream_reconnecting": "Connection interrupted. Reconnecting…",
+  "chat.stream_disconnected": "Connection lost. Unable to receive updates.",
+  "chat.stream_retry": "Retry",
+  "chat.stream_reload": "Reload conversation",
+  "chat.impossibile_fermare_il_run": "Couldn't stop the reply: {error}",
 } as const;

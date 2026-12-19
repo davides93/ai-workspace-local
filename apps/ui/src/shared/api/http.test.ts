@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgEvent } from "./types";
-import { ApiError, DEFAULT_TIMEOUT_MS, HttpTransport, LONG_TIMEOUT_MS, pullBody, queryString, RequestTimeoutError } from "./http";
+import { ApiError, DEFAULT_TIMEOUT_MS, HttpTransport, LONG_TIMEOUT_MS, pullBody, queryString, RequestTimeoutError, RUN_STREAM_MAX_EMPTY_CLOSES, RUN_STREAM_MAX_RETRIES, RUN_STREAM_STABILITY_MS } from "./http";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -436,6 +436,76 @@ describe("HttpTransport.subscribeRun", () => {
     stop();
     vi.advanceTimersByTime(10_000);
     expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  it("stops retrying after consecutive empty HTTP 200 stream closes and notifies callbacks", () => {
+    const statuses: string[] = [];
+    const errors: unknown[] = [];
+    new HttpTransport("", null).subscribeRun("r_empty", () => undefined, {
+      onStatus: (s) => statuses.push(s),
+      onError: (e) => errors.push(e),
+    });
+
+    for (let i = 0; i < RUN_STREAM_MAX_EMPTY_CLOSES; i++) {
+      const es = FakeEventSource.instances[i];
+      expect(es).toBeDefined();
+      es.onopen?.();
+      es.onerror?.();
+      vi.advanceTimersByTime(10_000);
+    }
+
+    // No further reconnects scheduled after the empty-close limit.
+    expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES);
+    expect(statuses[0]).toBe("connected");
+    expect(statuses.filter((s) => s === "reconnecting")).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES - 1);
+    expect(statuses.at(-1)).toBe("disconnected");
+    expect(errors).toHaveLength(1);
+  });
+
+  it("bounds reconnect retries when the backend is unreachable", () => {
+    const statuses: string[] = [];
+    const errors: unknown[] = [];
+    new HttpTransport("", null).subscribeRun("r_down", () => undefined, {
+      onStatus: (s) => statuses.push(s),
+      onError: (e) => errors.push(e),
+    });
+
+    for (let i = 0; i <= RUN_STREAM_MAX_RETRIES; i++) {
+      const es = FakeEventSource.instances[i];
+      expect(es).toBeDefined();
+      es.onerror?.();
+      vi.advanceTimersByTime(10_000);
+    }
+
+    expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_RETRIES + 1);
+    expect(statuses.filter((s) => s === "reconnecting")).toHaveLength(RUN_STREAM_MAX_RETRIES);
+    expect(statuses.at(-1)).toBe("disconnected");
+    expect(errors).toHaveLength(1);
+  });
+
+  it("resets retry counters only after an event arrives or the stability window elapses", () => {
+    const statuses: string[] = [];
+    new HttpTransport("", null).subscribeRun("r_stable", () => undefined, {
+      onStatus: (s) => statuses.push(s),
+    });
+
+    // Two empty closes, then the third stays open past the stability window.
+    for (let i = 0; i < RUN_STREAM_MAX_EMPTY_CLOSES - 1; i++) {
+      const es = FakeEventSource.instances[i];
+      es.onopen?.();
+      es.onerror?.();
+      vi.advanceTimersByTime(10_000);
+    }
+    const stableEs = FakeEventSource.instances[RUN_STREAM_MAX_EMPTY_CLOSES - 1];
+    stableEs.onopen?.();
+    vi.advanceTimersByTime(RUN_STREAM_STABILITY_MS);
+    expect(statuses.at(-1)).toBe("connected");
+
+    // Closing after the stability window starts fresh instead of disconnecting immediately.
+    stableEs.onerror?.();
+    expect(statuses.at(-1)).toBe("reconnecting");
+    vi.advanceTimersByTime(10_000);
+    expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES + 1);
   });
 });
 
