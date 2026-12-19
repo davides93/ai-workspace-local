@@ -2,7 +2,7 @@
 
 **English summary.** AI Workspace Local (AIW) is a Rust workspace (daemon/CLI `aiw`, Tauri 2 desktop and mobile shell) with a
 React UI. Build the daemon with `cargo build --release -p aiw-cli`; run the UI in dev mode with `npm ci && npm run dev` in
-`apps/ui` (it proxies `/api` to a daemon on `127.0.0.1:7777`). CI runs `cargo fmt --all --check`, `cargo clippy --all-targets`,
+`apps/ui` (it proxies `/api` to a daemon on `127.0.0.1:7777`). CI runs `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test`, and in `apps/ui` `npm run typecheck`, `npm test`, `npm run build`, `npm run build:mockup`, `npm run test:smoke`, `npm run test:e2e`, `npm run test:a11y`:
 please run the same before opening a pull request. Code comments are in English; user-visible strings are in Italian **and**
 English through the i18n catalog under `apps/ui/src/shared/i18n/`. Update `CHANGELOG.md` ("Non rilasciato") and keep
@@ -78,7 +78,7 @@ La CI (`.github/workflows/ci.yml`) esegue queste prove: fai lo stesso in locale 
 
 ```bash
 cargo fmt --all --check                     # rustfmt.toml: larghezza 140
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 cargo test                                  # tutto il workspace
 cargo test -p aiw-engine                    # o un crate solo (aiw-core, aiw-tools, aiw-server, …)
 cargo test -p aiw-engine nome_del_test      # o un solo test per nome
@@ -161,7 +161,7 @@ Dettagli e decisioni in [docs/architecture/ARCHITECTURE.md](docs/architecture/AR
   passa dal catalogo in `apps/ui/src/shared/i18n/` (messaggi `it` ed `en`; non scrivere testi fissi nei componenti: se `npm run
   i18n:scan` è disponibile elencali). Documentazione, `CHANGELOG.md`, `docs/STATUS.md`, messaggi di commit e note di release
   sono in italiano; `SECURITY.md` e questo file hanno un riassunto in inglese.
-- **Stile Rust.** `cargo fmt` (`rustfmt.toml`) e `cargo clippy --all-targets` senza avvisi: la CI li esegue.
+- **Stile Rust.** `cargo fmt` (`rustfmt.toml`) e `cargo clippy --all-targets -- -D warnings` senza avvisi: la CI li esegue.
 - **Test.** Ogni correzione porta il test che l'avrebbe vista; i test non toccano la rete né la cartella dei dati
   dell'utente (usano server finti e cartelle temporanee, come quelli esistenti).
 - **Commit.** Una riga in italiano che dice cosa cambia, al presente o come titolo, senza prefissi («Router automatico dei
