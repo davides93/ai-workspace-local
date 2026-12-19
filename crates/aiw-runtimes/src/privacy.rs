@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 use tokio_util::sync::CancellationToken;
 
 /// Irreversible replacement for known vault secrets (and detected credentials in `strict` mode).
@@ -321,8 +321,7 @@ struct CompiledPatterns {
 }
 
 fn patterns() -> &'static CompiledPatterns {
-    static PATTERNS: OnceLock<CompiledPatterns> = OnceLock::new();
-    PATTERNS.get_or_init(|| CompiledPatterns {
+    static PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| CompiledPatterns {
         email: Regex::new(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b").expect("email regex"),
         card: Regex::new(r"\b\d(?:[ \-]?\d){12,18}\b").expect("card regex"),
         iban: Regex::new(r"\b[A-Z]{2}\d{2}(?:[ \-]?[A-Z0-9]{4}){2,7}(?:[ \-]?[A-Z0-9]{1,4})?\b").expect("iban regex"),
@@ -334,7 +333,8 @@ fn patterns() -> &'static CompiledPatterns {
         unix_home: Regex::new(r"(?:/Users/|/home/)[A-Za-z0-9._\-]+").expect("unix home regex"),
         windows_home: Regex::new(r"[A-Za-z]:\\Users\\[A-Za-z0-9._\-]+").expect("windows home regex"),
         phone: Regex::new(r"(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{2,4}\)[\s.\-]?|\b\d{2,4}[\s.\-])\d{3,4}[\s.\-]\d{3,4}\b").expect("phone regex"),
-    })
+    });
+    &PATTERNS
 }
 
 fn luhn_valid(candidate: &str) -> bool {
