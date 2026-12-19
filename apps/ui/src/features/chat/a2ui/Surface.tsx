@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Icon, IconButton, Markdown, ModalShell } from "../../../shared/ui";
+import { Field, Icon, IconButton, Input, Markdown, ModalShell, TabPanel, Tabs as SharedTabs, Textarea } from "../../../shared/ui";
 import {
   abs, failingChecks, getPath, isBinding, resolve, setPath, str,
   type A2uiAction, type A2uiComponent, type Json, type Obj, type Scope, type SurfaceState,
@@ -44,7 +44,7 @@ export function A2uiSurface({ surface, onAction, disabled = false }: { surface: 
   if (surface.deleted) return <div className="a2ui-surface faint">{tr("chat.interfaccia_chiusa")}</div>;
   if (!surface.components.root) return <div className="a2ui-surface faint">{tr("chat.interfaccia_senza_componente_root")}</div>;
   return (
-    <div className="a2ui-surface" data-surface={surface.surfaceId} aria-label={tr("chat.interfaccia", { surfaceId: surface.surfaceId })}>
+    <div className="a2ui-surface" role="group" data-surface={surface.surfaceId} aria-label={tr("chat.interfaccia", { surfaceId: surface.surfaceId })}>
       <Node id="root" ctx={ctx} scope={{ data, base: "" }} />
     </div>
   );
@@ -79,8 +79,10 @@ function Node({ id, ctx, scope }: { id: string; ctx: Ctx; scope: Scope }): React
     return [];
   };
   const errors = ctx.touched.has(c.id) ? failingChecks(c, scope) : [];
+  const errorText = errors.length > 0 ? errors.join(" · ") : undefined;
   const label = c.label !== undefined ? str(r(c.label)) : "";
   const fieldId = `a2ui-${ctx.surface.surfaceId}-${c.id}${scope.base.replace(/\//g, "-")}`;
+  const errorId = `${fieldId}-error`;
 
   switch (c.component) {
     case "Text": {
@@ -124,7 +126,7 @@ function Node({ id, ctx, scope }: { id: string; ctx: Ctx; scope: Scope }): React
     case "Divider":
       return c.axis === "vertical" ? <span className="a2ui-vdivider" role="separator" /> : <hr className="a2ui-divider" />;
     case "Tabs":
-      return <Tabs c={c} ctx={inner} scope={scope} />;
+      return <A2uiTabs c={c} ctx={inner} scope={scope} idPrefix={fieldId} />;
     case "Modal":
       return <Modal c={c} ctx={inner} scope={scope} />;
     case "Button": {
@@ -152,26 +154,34 @@ function Node({ id, ctx, scope }: { id: string; ctx: Ctx; scope: Scope }): React
       const v = String(c.variant ?? "shortText");
       const value = str(r(c.value));
       const common = {
-        id: fieldId, className: "input", value, disabled: ctx.disabled,
+        id: fieldId, value, disabled: ctx.disabled,
         onChange: (e: { target: { value: string } }) => update("value", e.target.value),
         onBlur: () => ctx.touch(c.id),
-        "aria-invalid": errors.length > 0,
       };
       return (
-        <div className="field a2ui-field">
-          <label htmlFor={fieldId}>{label}</label>
-          {v === "longText" ? <textarea {...common} rows={3} /> : <input {...common} type={v === "number" ? "number" : v === "obscured" ? "password" : "text"} />}
-          {errors.map((e) => <span key={e} className="a2ui-error">{e}</span>)}
-        </div>
+        <Field label={label} htmlFor={fieldId} error={errorText} errorId={errorId} className="a2ui-field">
+          {v === "longText" ? <Textarea {...common} rows={3} /> : <Input {...common} type={v === "number" ? "number" : v === "obscured" ? "password" : "text"} />}
+        </Field>
       );
     }
     case "CheckBox":
       return (
-        <label className="a2ui-check">
-          <input type="checkbox" checked={!!r(c.value)} disabled={ctx.disabled} onChange={(e) => update("value", e.target.checked)} />
-          <span>{label}</span>
-          {errors.map((e) => <span key={e} className="a2ui-error">{e}</span>)}
-        </label>
+        <div className="a2ui-check-field">
+          <label className="a2ui-check" htmlFor={fieldId}>
+            <input
+              id={fieldId}
+              type="checkbox"
+              checked={!!r(c.value)}
+              disabled={ctx.disabled}
+              onChange={(e) => update("value", e.target.checked)}
+              onBlur={() => ctx.touch(c.id)}
+              aria-invalid={errorText ? true : undefined}
+              aria-describedby={errorText ? errorId : undefined}
+            />
+            <span>{label}</span>
+          </label>
+          {errorText && <span id={errorId} className="a2ui-error" role="alert">{errorText}</span>}
+        </div>
       );
     case "ChoicePicker": {
       const multi = c.variant === "multipleSelection";
@@ -184,7 +194,15 @@ function Node({ id, ctx, scope }: { id: string; ctx: Ctx; scope: Scope }): React
         update("value", next);
       };
       return (
-        <fieldset className="a2ui-choice" disabled={ctx.disabled}>
+        <fieldset
+          className="a2ui-choice"
+          disabled={ctx.disabled}
+          aria-invalid={errorText ? true : undefined}
+          aria-describedby={errorText ? errorId : undefined}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) ctx.touch(c.id);
+          }}
+        >
           {label && <legend>{label}</legend>}
           <div className={chips ? "a2ui-chips" : "a2ui-options"}>
             {options.map((o) =>
@@ -200,7 +218,7 @@ function Node({ id, ctx, scope }: { id: string; ctx: Ctx; scope: Scope }): React
               ),
             )}
           </div>
-          {errors.map((e) => <span key={e} className="a2ui-error">{e}</span>)}
+          {errorText && <span id={errorId} className="a2ui-error" role="alert">{errorText}</span>}
         </fieldset>
       );
     }
@@ -220,12 +238,18 @@ function Node({ id, ctx, scope }: { id: string; ctx: Ctx; scope: Scope }): React
       const time = c.enableTime === true;
       const type = date && time ? "datetime-local" : time ? "time" : "date";
       return (
-        <div className="field a2ui-field">
-          <label htmlFor={fieldId}>{label}</label>
-          <input id={fieldId} className="input" type={type} value={str(r(c.value))} min={str(r(c.min)) || undefined} max={str(r(c.max)) || undefined}
-            disabled={ctx.disabled} onChange={(e) => update("value", e.target.value)} />
-          {errors.map((e) => <span key={e} className="a2ui-error">{e}</span>)}
-        </div>
+        <Field label={label} htmlFor={fieldId} error={errorText} errorId={errorId} className="a2ui-field">
+          <Input
+            id={fieldId}
+            type={type}
+            value={str(r(c.value))}
+            min={str(r(c.min)) || undefined}
+            max={str(r(c.max)) || undefined}
+            disabled={ctx.disabled}
+            onChange={(e) => update("value", e.target.value)}
+            onBlur={() => ctx.touch(c.id)}
+          />
+        </Field>
       );
     }
     default:
@@ -233,31 +257,68 @@ function Node({ id, ctx, scope }: { id: string; ctx: Ctx; scope: Scope }): React
   }
 }
 
-function Tabs({ c, ctx, scope }: { c: A2uiComponent; ctx: Ctx; scope: Scope }) {
+function A2uiTabs({ c, ctx, scope, idPrefix }: { c: A2uiComponent; ctx: Ctx; scope: Scope; idPrefix: string }) {
   const tabs = (Array.isArray(c.tabs) ? c.tabs : []) as { title: unknown; child: string }[];
   const [i, setI] = useState(0);
-  const cur = tabs[Math.min(i, tabs.length - 1)];
+  if (tabs.length === 0) return null;
+  const activeIndex = Math.min(i, tabs.length - 1);
+  const activeId = String(activeIndex);
+  const cur = tabs[activeIndex];
+  const items = tabs.map((t, k) => ({ id: String(k), label: str(resolve(t.title, scope)) }));
+  const tabLabel = (c.label !== undefined ? str(resolve(c.label, scope)).trim() : "") || tr("chat.schede_dell_interfaccia");
   return (
     <div className="a2ui-tabs">
-      <div className="a2ui-tablist" role="tablist">
-        {tabs.map((t, k) => (
-          <button key={k} type="button" role="tab" aria-selected={k === i} className={`a2ui-tab ${k === i ? "on" : ""}`} onClick={() => setI(k)}>
-            {str(resolve(t.title, scope))}
-          </button>
-        ))}
-      </div>
-      {cur && <div role="tabpanel"><Node id={cur.child} ctx={ctx} scope={scope} /></div>}
+      <SharedTabs
+        tabs={items}
+        value={activeId}
+        onChange={(id) => setI(Number(id))}
+        label={tabLabel}
+        idPrefix={idPrefix}
+        className="a2ui-tablist"
+      />
+      {cur && (
+        <TabPanel idPrefix={idPrefix} id={activeId}>
+          <Node id={cur.child} ctx={ctx} scope={scope} />
+        </TabPanel>
+      )}
     </div>
   );
 }
 
 function Modal({ c, ctx, scope }: { c: A2uiComponent; ctx: Ctx; scope: Scope }) {
   const [open, setOpen] = useState(false);
+  const triggerId = String(c.trigger);
+  const triggerComp = ctx.surface.components[triggerId];
+  const isButtonTrigger = triggerComp?.component === "Button";
+  const triggerAriaLabel = (() => {
+    if (!triggerComp || isButtonTrigger) return undefined;
+    if (triggerComp.component === "Icon") {
+      const iconName = resolve(triggerComp.name, scope);
+      return (typeof iconName === "string" && iconName.trim()) || tr("chat.finestra_dell_interfaccia");
+    }
+    if (triggerComp.component === "Image" && !str(resolve(triggerComp.description, scope)).trim()) {
+      return tr("chat.finestra_dell_interfaccia");
+    }
+    return undefined;
+  })();
   return (
     <>
-      <span className="a2ui-modal-trigger" onClickCapture={(e) => { e.stopPropagation(); e.preventDefault(); setOpen(true); }}>
-        <Node id={String(c.trigger)} ctx={{ ...ctx, onAction: () => setOpen(true) }} scope={scope} />
-      </span>
+      {isButtonTrigger ? (
+        <Node id={triggerId} ctx={{ ...ctx, onAction: () => setOpen(true) }} scope={scope} />
+      ) : (
+        <button
+          type="button"
+          className="a2ui-modal-trigger"
+          disabled={ctx.disabled}
+          aria-label={triggerAriaLabel}
+          onClick={(e) => {
+            e.currentTarget.focus();
+            setOpen(true);
+          }}
+        >
+          <Node id={triggerId} ctx={{ ...ctx, onAction: () => setOpen(true) }} scope={scope} />
+        </button>
+      )}
       {open && (
         <ModalShell variant="dialog" title={tr("chat.finestra_dell_interfaccia")} onClose={() => setOpen(false)}>
           <div className="overlay-head">

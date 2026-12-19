@@ -7,6 +7,12 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.sezioni_dei_modelli": "Model sections",
   "models.galleria": "Gallery",
   "models.disponibili_qui": "Available here",
+  "models.esplora": "Explore",
+  "models.esplora_modelli": "Explore models",
+  "models.sorgente_modelli": "Model source",
+  "models.curati": "Curated",
+  "models.provider_online": "Online providers",
+  "models.scelti_per_dispositivo": "Device picks",
   "models.profili": "Profiles",
   "models.scopri": "Discover",
   "models.download": "Downloads",
@@ -313,4 +319,5 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.updated_when": "updated {when}",
   "models.esempio_indirizzo_modello": "https://example.org/models/qwen3-4b-Q4_K_M.gguf",
   "models.esempio_nome_file": "model.gguf",
+  "models.il_provider": "provider \"{name}\"",
 };

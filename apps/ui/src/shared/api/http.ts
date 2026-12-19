@@ -1,13 +1,13 @@
-import { getLocale } from "../i18n";
+import { getLocale, t } from "../i18n";
 import { safeStorage, serverOrigin, storeToken } from "./tokens";
-import type { Transport, TransportCapabilities } from "./transport";
+import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "./transport";
 import type {
   AgEvent, AgentProfile, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
   AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, ApprovalRequest, AuditEntry, CatalogModel, ChatMessage, ConfigView, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
   BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
   ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  DownloadProgress, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, FoldersInfo,
+  DownloadProgress, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, FoldersInfo,
   ToolInfo, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
@@ -15,6 +15,10 @@ import type {
   CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
   WorkspaceEvent,
 } from "./types";
+
+export const RUN_STREAM_MAX_RETRIES = 5;
+export const RUN_STREAM_MAX_EMPTY_CLOSES = 3;
+export const RUN_STREAM_STABILITY_MS = 3_000;
 
 export class ApiError extends Error {
   constructor(
@@ -24,6 +28,54 @@ export class ApiError extends Error {
     public params?: Record<string, unknown>,
   ) {
     super(message);
+  }
+}
+
+export const DEFAULT_TIMEOUT_MS = 30_000;
+export const LONG_TIMEOUT_MS = 60_000;
+
+export class RequestTimeoutError extends Error {
+  constructor(message = t("common.error_timeout")) {
+    super(message);
+    this.name = "TimeoutError";
+  }
+}
+
+export interface RequestOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+async function fetchTextWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal,
+): Promise<{ res: Response; text: string }> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new RequestTimeoutError());
+  }, timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const text = await res.text();
+    return { res, text };
+  } catch (err) {
+    if (timedOut) throw new RequestTimeoutError();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -96,16 +148,20 @@ export class HttpTransport implements Transport {
   /** `origin` = origin of `base`, used to store the token obtained by pairing for this server only. */
   constructor(protected base: string, protected token: string | null, protected origin: string | null = null) {}
 
-  protected async req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  protected async req<T>(method: string, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale() };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
-    const res = await fetch(`${this.base}/api${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await res.text();
+    const { res, text } = await fetchTextWithTimeout(
+      `${this.base}/api${path}`,
+      {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      opts?.signal,
+    );
     if (!res.ok) throw parseApiError(res.status, text, res.statusText);
     return (text ? JSON.parse(text) : undefined) as T;
   }
@@ -113,7 +169,7 @@ export class HttpTransport implements Transport {
   system = () => this.req<SystemInfo>("GET", "/system");
   containers = () => this.req<ContainerStatus>("GET", "/containers");
   folders = () => this.req<FoldersInfo>("GET", "/folders");
-  kill = () => this.req<void>("POST", "/kill");
+  kill = () => this.req<KillResult>("POST", "/kill");
 
   runtimes = () => this.req<RuntimeInfo[]>("GET", "/runtimes");
   refreshRuntimes = () => this.req<RuntimeInfo[]>("POST", "/runtimes/refresh");
@@ -130,8 +186,8 @@ export class HttpTransport implements Transport {
   updateStatus = () => this.req<UpdateStatus>("GET", "/update");
   checkUpdate = () => this.req<UpdateStatus>("POST", "/update/check", {});
   downloadUpdate = () => this.req<UpdateStatus>("POST", "/update/download", {});
-  createBackup = (includeSecrets: boolean) => this.req<BackupFile>("POST", "/backup", { include_secrets: includeSecrets });
-  inspectBackup = (data: string) => this.req<BackupInspect>("POST", "/backup/inspect", { data });
+  createBackup = (includeSecrets: boolean) => this.req<BackupFile>("POST", "/backup", { include_secrets: includeSecrets }, { timeoutMs: LONG_TIMEOUT_MS });
+  inspectBackup = (data: string) => this.req<BackupInspect>("POST", "/backup/inspect", { data }, { timeoutMs: LONG_TIMEOUT_MS });
   diagnostics = () => this.req<Record<string, unknown>>("GET", "/diagnostics");
   installUpdate = () => this.req<UpdateStatus>("POST", "/update/install", {});
 
@@ -147,7 +203,7 @@ export class HttpTransport implements Transport {
     this.req<SearchPage>("GET", `/models/search${queryString({ provider: p.provider, q: p.q, format: p.format, sort: p.sort, limit: p.limit, cursor: p.cursor })}`);
   remoteModel = (provider: string, model: string, revision?: string) =>
     this.req<RemoteModelDetail>("GET", `/models/remote${queryString({ provider, model, revision })}`);
-  pullModel = (req: string | PullRequest) => this.req<DownloadProgress>("POST", "/models/pull", pullBody(req));
+  pullModel = (req: string | PullRequest) => this.req<DownloadProgress>("POST", "/models/pull", pullBody(req), { timeoutMs: LONG_TIMEOUT_MS });
   downloads = () => this.req<DownloadProgress[]>("GET", "/models/downloads");
   cancelDownload = (id: string) => this.req<DownloadProgress>("POST", `/models/downloads/${enc(id)}/cancel`);
   clearDownload = (id: string) => this.req<void>("DELETE", `/models/downloads/${enc(id)}`);
@@ -205,18 +261,21 @@ export class HttpTransport implements Transport {
   async transcribe(wav: Blob, language?: string): Promise<Transcript> {
     const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale(), "Content-Type": wav.type || "audio/wav" };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
-    const res = await fetch(`${this.base}/api/voice/transcribe${queryString({ language: language !== "auto" ? language : undefined })}`, {
-      method: "POST",
-      headers,
-      body: wav,
-    });
-    const text = await res.text();
+    const { res, text } = await fetchTextWithTimeout(
+      `${this.base}/api/voice/transcribe${queryString({ language: language !== "auto" ? language : undefined })}`,
+      {
+        method: "POST",
+        headers,
+        body: wav,
+      },
+      LONG_TIMEOUT_MS,
+    );
     if (!res.ok) throw parseApiError(res.status, text, res.statusText);
     return JSON.parse(text) as Transcript;
   }
 
   /** JSON in, base64 WAV out: the same on the web and over the app's IPC bridge. */
-  speak = (req: SpeakRequest, _signal?: AbortSignal) => this.req<Speech>("POST", "/voice/speak", req);
+  speak = (req: SpeakRequest, signal?: AbortSignal) => this.req<Speech>("POST", "/voice/speak", req, { signal });
 
   worktreeStatus = (sessionId: string) => this.req<WorktreeStatus>("GET", `/sessions/${enc(sessionId)}/worktree`);
   worktreeApply = (sessionId: string) => this.req<WorktreeStatus>("POST", `/sessions/${enc(sessionId)}/worktree/apply`);
@@ -227,12 +286,20 @@ export class HttpTransport implements Transport {
     this.req<Feedback>("PUT", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`, note ? { rating, note } : { rating });
   deleteFeedback = (sessionId: string, messageId: string) =>
     this.req<void>("DELETE", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`);
-  startRun = (sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[]) =>
+  startRun = (
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments?: AttachmentUpload[],
+    knowledgeCollections?: string[],
+  ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
       ...(kind ? { kind } : {}),
       ...(thinking ? { thinking } : {}),
       ...(attachments?.length ? { attachments } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);
@@ -268,21 +335,66 @@ export class HttpTransport implements Transport {
    * network error the stream is reopened with `?after=<last seq>` (Last-Event-ID semantics, which
    * EventSource cannot express for a manually created reconnect).
    */
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void {
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void {
+    if (typeof EventSource === "undefined") {
+      const err = new Error("EventSource is not available");
+      callbacks?.onError?.(err);
+      callbacks?.onStatus?.("disconnected", { attempt: 0, maxAttempts: RUN_STREAM_MAX_RETRIES, error: err });
+      return () => {};
+    }
     let lastSeq = -1;
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let stabilityTimer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
     let attempt = 0;
+    let emptyCloses = 0;
+    let connected = false;
+
+    const clearStability = () => {
+      if (stabilityTimer) {
+        clearTimeout(stabilityTimer);
+        stabilityTimer = null;
+      }
+    };
+
+    const markConnected = () => {
+      attempt = 0;
+      emptyCloses = 0;
+      if (!connected) {
+        connected = true;
+        callbacks?.onStatus?.("connected");
+      }
+    };
 
     const connect = () => {
+      if (closed) return;
+      let opened = false;
+      let gotEvent = false;
       // EventSource cannot set headers, so the token travels in the query (the server accepts it).
       const q = queryString({ token: this.token, after: lastSeq >= 0 ? lastSeq : undefined });
-      es = new EventSource(`${this.base}/api/runs/${enc(runId)}/events${q}`);
-      es.onopen = () => {
-        attempt = 0;
+      const currentEs = new EventSource(`${this.base}/api/runs/${enc(runId)}/events${q}`);
+      es = currentEs;
+      currentEs.onopen = () => {
+        if (closed || es !== currentEs) return;
+        opened = true;
+        clearStability();
+        if (attempt === 0) {
+          connected = true;
+          callbacks?.onStatus?.("connected");
+        }
+        // Do not reset retry counters until an event arrives or the stream stays open past the stability window.
+        stabilityTimer = setTimeout(() => {
+          stabilityTimer = null;
+          if (closed || es !== currentEs) return;
+          markConnected();
+        }, RUN_STREAM_STABILITY_MS);
       };
-      es.onmessage = (m) => {
+      currentEs.onmessage = (m) => {
+        if (closed || es !== currentEs) return;
+        gotEvent = true;
+        clearStability();
+        markConnected();
         const seq = m.lastEventId === "" ? NaN : Number(m.lastEventId);
         if (!Number.isNaN(seq)) {
           if (seq <= lastSeq) return;
@@ -297,19 +409,42 @@ export class HttpTransport implements Transport {
         onEvent(ev);
         if (ev.type === "RUN_FINISHED" || ev.type === "RUN_ERROR") stop();
       };
-      es.onerror = () => {
+      currentEs.onerror = () => {
+        clearStability();
         // Take over from EventSource's own reconnect so the retry carries `after`.
-        es?.close();
-        es = null;
+        currentEs.close();
+        if (es === currentEs) es = null;
         if (closed) return;
+        connected = false;
+        if (opened && !gotEvent) emptyCloses++;
+        else emptyCloses = 0;
         attempt++;
-        timer = setTimeout(connect, Math.min(5000, 500 * 2 ** Math.min(attempt, 4)));
+        if (attempt > RUN_STREAM_MAX_RETRIES || emptyCloses >= RUN_STREAM_MAX_EMPTY_CLOSES) {
+          closed = true;
+          const err = new Error(
+            emptyCloses >= RUN_STREAM_MAX_EMPTY_CLOSES
+              ? "Run event stream closed repeatedly without events"
+              : "Run event stream disconnected",
+          );
+          callbacks?.onError?.(err);
+          callbacks?.onStatus?.("disconnected", { attempt, maxAttempts: RUN_STREAM_MAX_RETRIES, error: err });
+          return;
+        }
+        callbacks?.onStatus?.("reconnecting", { attempt, maxAttempts: RUN_STREAM_MAX_RETRIES });
+        timer = setTimeout(() => {
+          timer = null;
+          connect();
+        }, Math.min(5000, 500 * 2 ** Math.min(attempt, 4)));
       };
     };
 
     const stop = () => {
       closed = true;
-      if (timer) clearTimeout(timer);
+      clearStability();
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       es?.close();
       es = null;
     };
@@ -400,10 +535,10 @@ export class HttpTransport implements Transport {
   saveWorkflow = (w: WorkflowDef) => this.req<WorkflowDef>("PUT", `/workflows/${enc(w.id)}`, w);
   deleteWorkflow = (id: string) => this.req<void>("DELETE", `/workflows/${enc(id)}`);
   runWorkflow = (id: string, inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }) =>
-    this.req<WorkflowRun>("POST", `/workflows/${enc(id)}/run`, { inputs: inputs ?? {}, ...(opts?.confirm_kill_switch ? { confirm_kill_switch: true } : {}) });
+    this.req<WorkflowRun>("POST", `/workflows/${enc(id)}/run`, { inputs: inputs ?? {}, ...(opts?.confirm_kill_switch ? { confirm_kill_switch: true } : {}) }, { timeoutMs: LONG_TIMEOUT_MS });
   workflowRuns = () => this.req<WorkflowRun[]>("GET", "/workflows/runs");
   resumeWorkflowRun = (id: string, opts?: { force?: boolean }) =>
-    this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/resume`, opts ?? {});
+    this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/resume`, opts ?? {}, { timeoutMs: LONG_TIMEOUT_MS });
   cancelWorkflowRun = (id: string) =>
     this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/cancel`, {});
 
@@ -431,9 +566,9 @@ export class HttpTransport implements Transport {
   updateKbCollection = (id: string, patch: KbCollectionPatch) => this.req<KbCollection>("PATCH", `/kb/collections/${enc(id)}`, patch);
   deleteKbCollection = (id: string) => this.req<void>("DELETE", `/kb/collections/${enc(id)}`);
   kbDocuments = (collectionId: string) => this.req<KbDocument[]>("GET", `/kb/collections/${enc(collectionId)}/documents`);
-  addKbFiles = (collectionId: string, files: AttachmentUpload[]) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/documents`, { files });
-  addKbPath = (collectionId: string, path: string) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/documents`, { path });
-  reindexKbCollection = (collectionId: string) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, {});
+  addKbFiles = (collectionId: string, files: AttachmentUpload[]) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/documents`, { files }, { timeoutMs: LONG_TIMEOUT_MS });
+  addKbPath = (collectionId: string, path: string) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/documents`, { path }, { timeoutMs: LONG_TIMEOUT_MS });
+  reindexKbCollection = (collectionId: string) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, {}, { timeoutMs: LONG_TIMEOUT_MS });
   deleteKbDocument = (id: string) => this.req<void>("DELETE", `/kb/documents/${enc(id)}`);
   kbSearch = (body: KbSearchBody) => this.req<KbSearchResult>("POST", "/kb/search", body);
   kbStatus = () => this.req<KbStatus>("GET", "/kb/status");

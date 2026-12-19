@@ -24,6 +24,7 @@ import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawe
 import { LanguageSelect } from "../LanguageSelect";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
+import { CloudPrivacyControls } from "../../features/settings/components/CloudPrivacyControls";
 import { useConfig, useSetConfig } from "../../features/settings/api";
 import { useRuntimes } from "../../features/runtimes/api";
 import { DeviceChip } from "./DeviceChip";
@@ -44,11 +45,13 @@ export function MoreSheet({
   focusSection,
   onClose,
   onOpenPalette,
+  onKill,
 }: {
   current?: RouteId;
   focusSection?: MenuSection;
   onClose: () => void;
   onOpenPalette: () => void;
+  onKill: () => void;
 }) {
   const [theme, setTheme] = useTheme();
   const [mode, setMode] = useUiMode();
@@ -57,6 +60,7 @@ export function MoreSheet({
   const [containers, setContainers] = useState(false);
   const [watch, setWatch] = useState(false);
   const privacySectionRef = useRef<HTMLDivElement>(null);
+  const privacyPanelRef = useRef<HTMLElement>(null);
   // Talking to another computer (the phone paired with the desktop): it may ask to look at the agent's browser.
   const remote = useSystem().data?.mode === "daemon";
   const simple = mode === "simple";
@@ -75,6 +79,7 @@ export function MoreSheet({
   useEffect(() => {
     if (focusSection === "privacy") {
       privacySectionRef.current?.scrollIntoView?.({ block: "nearest" });
+      privacyPanelRef.current?.focus({ preventScroll: true });
     }
   }, [focusSection]);
 
@@ -95,7 +100,7 @@ export function MoreSheet({
       : routingModeHint(routingMode);
   return (
     <>
-    <Sheet title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" />}>
+    <Sheet title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")} onClose={onClose} footer={<KillSwitch variant="sheet" onTrigger={onKill} />}>
       <div className="stack stack-lg more-sheet">
         <DeviceChip onNavigate={onClose} />
         {simple && (
@@ -150,7 +155,14 @@ export function MoreSheet({
         {simple && <ProactiveControls />}
         <div ref={privacySectionRef} className="stack stack-sm" data-testid="more-privacy-section">
           <span className="eyebrow" id="more-privacy-heading">{t("shell.privacy_and_cloud")}</span>
-          <section className="panel set-privacy more-privacy-card" aria-labelledby="more-privacy-heading" data-testid="privacy-panel">
+          <section
+            ref={privacyPanelRef}
+            className="panel set-privacy more-privacy-card"
+            aria-labelledby="more-privacy-heading"
+            data-testid="privacy-panel"
+            tabIndex={-1}
+            data-autofocus={focusSection === "privacy" ? "" : undefined}
+          >
             <div className="set-privacy-head">
               <div className="set-mode-text">
                 <b>{t("settings.privacy_solo_locale")}</b>
@@ -163,6 +175,7 @@ export function MoreSheet({
                 disabled={setConfig.isPending || !eff}
               />
             </div>
+            {eff && <CloudPrivacyControls effective={eff} disabled={setConfig.isPending || !eff} />}
             {lines.length > 0 && (
               <ul className="set-privacy-list more-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
                 {lines.map((l) => (

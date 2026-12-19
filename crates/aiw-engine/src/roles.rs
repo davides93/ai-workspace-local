@@ -61,7 +61,14 @@ impl Engine {
         }
         let cloud_roles = self.routing_cloud_roles();
         let local_supports_vision = base_profile.runtime_id == "remote-openai"
-            || self.0.models.read().unwrap().iter().any(|m| m.id == base_profile.model && m.capabilities.iter().any(|c| c == "vision"));
+            || (self.runtime_supports_vision(&base_profile.runtime_id).unwrap_or(true)
+                && self
+                    .0
+                    .models
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.id == base_profile.model && m.capabilities.iter().any(|c| c == "vision")));
         let vision_profile = if cloud_roles.iter().any(|r| r == "vision") { self.cloud_model_profile("vision", policy) } else { None };
         let long_context_profile =
             if cloud_roles.iter().any(|r| r == "long_context") { self.cloud_model_profile("long_context", policy) } else { None };

@@ -68,6 +68,8 @@ export const uiIt = {
   "ui.status_approval_required": "Da approvare",
   "ui.status_queued": "In coda",
   "ui.status_paused": "In pausa",
+  "ui.tabella": "Tabella",
+  "ui.formula_matematica": "Formula matematica",
   "ui.preview_mode": "Modalità blocco di codice",
   "ui.preview_code": "Codice",
   "ui.preview_preview": "Anteprima",

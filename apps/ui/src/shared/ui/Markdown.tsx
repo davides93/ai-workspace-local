@@ -1,6 +1,7 @@
 import { createElement, Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { cx } from "../lib/cx";
 import { CodeBlock } from "./CodeBlock";
+import { ScrollRegion } from "./ScrollRegion";
 import { parseMarkdown, type Block, type Inline, type ListItem } from "./markdownParse";
 import "./markdown.css";
 
@@ -59,9 +60,9 @@ const MathView = memo(function MathView({ tex, display }: { tex: string; display
 
   if (display) {
     return markup ? (
-      <div className="md-math-block" dangerouslySetInnerHTML={{ __html: markup }} />
+      <ScrollRegion className="md-math-block" label={tr("ui.formula_matematica")} dangerouslySetInnerHTML={{ __html: markup }} />
     ) : (
-      <div className="md-math-block md-math-fallback">{tex}</div>
+      <ScrollRegion className="md-math-block md-math-fallback" label={tr("ui.formula_matematica")}>{tex}</ScrollRegion>
     );
   }
   return markup ? (
@@ -143,7 +144,7 @@ const BlockView = memo(function BlockView({ block, streaming = false }: { block:
       return <hr />;
     case "table":
       return (
-        <div className="md-table">
+        <ScrollRegion className="md-table" label={tr("ui.tabella")}>
           <table>
             <thead>
               <tr>{block.head.map((h, i) => <th key={i} scope="col" className={block.align[i] ? `md-al-${block.align[i]}` : undefined}>{renderInline(h)}</th>)}</tr>
@@ -154,7 +155,7 @@ const BlockView = memo(function BlockView({ block, streaming = false }: { block:
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       );
   }
 });
