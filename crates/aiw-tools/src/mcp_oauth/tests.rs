@@ -5,6 +5,8 @@ use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -13,6 +15,7 @@ struct As {
     token_endpoint: Mutex<Option<String>>,
     issuer: Mutex<Option<String>>,
     prm_resource: Mutex<Option<String>>,
+    prm_auth_server: Mutex<Option<String>>,
     no_pkce: Mutex<bool>,
     registered: Mutex<Vec<Value>>,
     challenge: Mutex<String>,
@@ -24,7 +27,8 @@ type S = Arc<As>;
 async fn prm(State(s): State<S>) -> Json<Value> {
     let base = s.base.lock().unwrap().clone();
     let resource = s.prm_resource.lock().unwrap().clone().unwrap_or(format!("{base}/mcp"));
-    Json(json!({"resource": resource, "authorization_servers": [base]}))
+    let auth_server = s.prm_auth_server.lock().unwrap().clone().unwrap_or(base);
+    Json(json!({"resource": resource, "authorization_servers": [auth_server]}))
 }
 
 async fn meta(State(s): State<S>) -> Json<Value> {
@@ -118,12 +122,11 @@ fn urls_must_be_https_or_loopback() {
 #[tokio::test]
 async fn happy_path_discovery_registration_pkce_token_and_refresh() {
     let (base, s) = fake().await;
-    let http = http_client().unwrap();
     let url = format!("{base}/mcp");
-    let d = discover(&http, &url, &Challenge::default()).await.unwrap();
+    let d = discover(&url, &Challenge::default(), true).await.unwrap();
     assert_eq!(d.resource, url);
     assert_eq!(d.token_endpoint, format!("{base}/token"));
-    let reg = register_client(&http, &d, REDIRECT).await.unwrap();
+    let reg = register_client(&d, REDIRECT, true).await.unwrap();
     assert_eq!(reg.client_id, "client-1");
     assert_eq!(s.registered.lock().unwrap()[0]["redirect_uris"][0], REDIRECT);
     assert_eq!(s.registered.lock().unwrap()[0]["token_endpoint_auth_method"], "none");
@@ -137,13 +140,13 @@ async fn happy_path_discovery_registration_pkce_token_and_refresh() {
     assert_eq!(q["redirect_uri"], REDIRECT);
     *s.challenge.lock().unwrap() = challenge;
     // A wrong verifier is refused by the server, the right one gives tokens.
-    assert!(exchange_code(&http, &d.token_endpoint, "client-1", None, "code-1", REDIRECT, "wrong", &d.resource).await.is_err());
-    let t = exchange_code(&http, &d.token_endpoint, "client-1", None, "code-1", REDIRECT, &verifier, &d.resource).await.unwrap();
+    assert!(exchange_code(&d.token_endpoint, "client-1", None, "code-1", REDIRECT, "wrong", &d.resource, true).await.is_err());
+    let t = exchange_code(&d.token_endpoint, "client-1", None, "code-1", REDIRECT, &verifier, &d.resource, true).await.unwrap();
     assert_eq!((t.access_token.as_str(), t.refresh_token.as_deref(), t.expires_in), ("acc-1", Some("ref-1"), Some(3600)));
     assert_eq!(s.token_calls.lock().unwrap().last().unwrap()["resource"], url);
-    let t2 = refresh(&http, &d.token_endpoint, "client-1", None, "ref-1", &d.resource).await.unwrap();
+    let t2 = refresh(&d.token_endpoint, "client-1", None, "ref-1", &d.resource, true).await.unwrap();
     assert_eq!(t2.access_token, "acc-2");
-    assert!(refresh(&http, &d.token_endpoint, "client-1", None, "other", &d.resource).await.is_err());
+    assert!(refresh(&d.token_endpoint, "client-1", None, "other", &d.resource, true).await.is_err());
 }
 
 #[tokio::test]
@@ -158,25 +161,24 @@ async fn pkce_is_s256_of_a_long_verifier() {
 async fn a_token_endpoint_on_another_origin_is_refused() {
     let (base, s) = fake().await;
     *s.token_endpoint.lock().unwrap() = Some("http://127.0.0.1:1/token".into());
-    let e = discover(&http_client().unwrap(), &format!("{base}/mcp"), &Challenge::default()).await.unwrap_err().to_string();
+    let e = discover(&format!("{base}/mcp"), &Challenge::default(), true).await.unwrap_err().to_string();
     assert!(e.contains("altra origine"), "{e}");
     *s.token_endpoint.lock().unwrap() = Some("http://evil.example/token".into());
-    assert!(discover(&http_client().unwrap(), &format!("{base}/mcp"), &Challenge::default()).await.is_err());
+    assert!(discover(&format!("{base}/mcp"), &Challenge::default(), true).await.is_err());
 }
 
 #[tokio::test]
 async fn a_wrong_issuer_a_wrong_resource_or_no_pkce_is_refused() {
     let (base, s) = fake().await;
-    let http = http_client().unwrap();
     let url = format!("{base}/mcp");
     *s.issuer.lock().unwrap() = Some("https://attacker.example".into());
-    assert!(discover(&http, &url, &Challenge::default()).await.unwrap_err().to_string().contains("issuer"));
+    assert!(discover(&url, &Challenge::default(), true).await.unwrap_err().to_string().contains("issuer"));
     *s.issuer.lock().unwrap() = None;
     *s.prm_resource.lock().unwrap() = Some("https://other.example/mcp".into());
-    assert!(discover(&http, &url, &Challenge::default()).await.unwrap_err().to_string().contains("un'altra risorsa"));
+    assert!(discover(&url, &Challenge::default(), true).await.unwrap_err().to_string().contains("un'altra risorsa"));
     *s.prm_resource.lock().unwrap() = None;
     *s.no_pkce.lock().unwrap() = true;
-    assert!(discover(&http, &url, &Challenge::default()).await.unwrap_err().to_string().contains("PKCE"));
+    assert!(discover(&url, &Challenge::default(), true).await.unwrap_err().to_string().contains("PKCE"));
 }
 
 #[tokio::test]
@@ -184,5 +186,175 @@ async fn a_challenge_that_points_to_a_plain_http_remote_address_is_refused() {
     let (base, _) = fake().await;
     let c = Challenge { resource_metadata: Some("http://evil.example/.well-known/oauth-protected-resource".into()), scope: None };
     // The bad hint is skipped (not fetched); the well-known location of the server itself still works.
-    assert!(discover(&http_client().unwrap(), &format!("{base}/mcp"), &c).await.is_ok());
+    assert!(discover(&format!("{base}/mcp"), &c, true).await.is_ok());
+}
+
+async fn canary_listener() -> (u16, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let app = Router::new().fallback(move || {
+        let h = h.clone();
+        async move {
+            h.fetch_add(1, Ordering::SeqCst);
+            axum::http::StatusCode::OK
+        }
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (port, hits)
+}
+
+#[tokio::test]
+async fn cross_origin_resource_metadata_is_never_fetched() {
+    let (canary_port, canary_hits) = canary_listener().await;
+    // Even on loopback, a resource_metadata hint pointing to another port is cross-origin and must not be fetched.
+    let c = Challenge { resource_metadata: Some(format!("http://127.0.0.1:{canary_port}/internal-canary")), scope: None };
+
+    // 1. Server with valid same-origin well-known metadata: skips the cross-origin hint and uses its own origin.
+    let (base, _) = fake().await;
+    assert!(discover(&format!("{base}/mcp"), &c, true).await.is_ok());
+    assert_eq!(canary_hits.load(Ordering::SeqCst), 0, "canary must not be contacted");
+
+    // 2. Server with no well-known metadata: fails without contacting the canary.
+    let empty_l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let empty_port = empty_l.local_addr().unwrap().port();
+    tokio::spawn(
+        async move { axum::serve(empty_l, Router::new().fallback(|| async { axum::http::StatusCode::NOT_FOUND })).await.unwrap() },
+    );
+    let err = discover(&format!("http://127.0.0.1:{empty_port}/mcp"), &c, true).await;
+    assert!(err.is_err());
+    assert_eq!(canary_hits.load(Ordering::SeqCst), 0, "canary must not be contacted");
+}
+
+#[test]
+fn remote_policy_rejects_loopback_and_private_https_targets() {
+    // When allow_loopback is false (remote MCP server), loopback (http or https) and private/metadata IPs are refused.
+    for blocked in [
+        "http://127.0.0.1:8080/x",
+        "https://127.0.0.1:8443/x",
+        "https://localhost/x",
+        "https://sub.localhost/x",
+        "https://[::1]:8443/x",
+        "https://[::ffff:127.0.0.1]:8443/x",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.1/token",
+        "https://172.16.0.1/token",
+        "https://192.168.1.1/token",
+        "https://[fe80::1]/token",
+        "https://[fc00::1]/token",
+        "https://[::ffff:169.254.169.254]/token",
+        "https://[::ffff:10.0.0.1]/token",
+    ] {
+        assert!(check_url_policy(blocked, "t", false).is_err(), "{blocked} must be refused when allow_loopback=false");
+    }
+    assert!(check_url_policy("https://auth.example/x", "t", false).is_ok());
+    assert!(check_url_policy("https://93.184.216.34/x", "t", false).is_ok());
+
+    // Even when allow_loopback is true, non-loopback private/link-local/metadata IPs are still refused.
+    for blocked in [
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.1/token",
+        "https://172.16.0.1/token",
+        "https://192.168.1.1/token",
+        "https://[fe80::1]/token",
+        "https://[::ffff:169.254.169.254]/token",
+        "https://[::ffff:10.0.0.1]/token",
+    ] {
+        assert!(
+            matches!(check_url_policy(blocked, "t", true), Err(Error::Denied(_))),
+            "{blocked} must be denied even when allow_loopback=true"
+        );
+    }
+    // Loopback targets remain allowed for local development.
+    assert!(check_url_policy("http://127.0.0.1:8080/mcp", "t", true).is_ok());
+    assert!(check_url_policy("http://localhost:8080/mcp", "t", true).is_ok());
+    assert!(check_url_policy("http://[::1]:8080/mcp", "t", true).is_ok());
+    assert!(check_url_policy("https://127.0.0.1:8443/mcp", "t", true).is_ok());
+}
+
+#[tokio::test]
+async fn private_authorization_servers_and_remote_to_loopback_calls_are_rejected() {
+    let (canary_port, canary_hits) = canary_listener().await;
+    let (base, s) = fake().await;
+    let url = format!("{base}/mcp");
+
+    // Private https:// authorization_servers in PRM are refused before any fetch.
+    for bad_as in ["https://169.254.169.254", "https://10.0.0.1", "https://[::ffff:169.254.169.254]"] {
+        *s.prm_auth_server.lock().unwrap() = Some(bad_as.into());
+        let err = discover(&url, &Challenge::default(), true).await.unwrap_err();
+        assert!(matches!(err, Error::Denied(_)), "{bad_as}: {err}");
+    }
+
+    // Remote policy (allow_loopback = false) blocks probe, registration, code exchange, and refresh to loopback.
+    let canary_http = format!("http://127.0.0.1:{canary_port}/x");
+    let canary_https = format!("https://127.0.0.1:{canary_port}/x");
+    assert!(probe_challenge(&canary_http, false).await.is_err());
+    assert!(probe_challenge(&canary_https, false).await.is_err());
+    assert!(exchange_code(&canary_http, "cid", None, "c", REDIRECT, "v", "https://remote.example/mcp", false).await.is_err());
+    assert!(exchange_code(&canary_https, "cid", None, "c", REDIRECT, "v", "https://remote.example/mcp", false).await.is_err());
+    assert!(refresh(&canary_http, "cid", None, "r", "https://remote.example/mcp", false).await.is_err());
+    assert!(refresh(&canary_https, "cid", None, "r", "https://remote.example/mcp", false).await.is_err());
+    let d = Discovery {
+        resource: "https://remote.example/mcp".into(),
+        issuer: format!("https://127.0.0.1:{canary_port}"),
+        authorization_endpoint: format!("https://127.0.0.1:{canary_port}/authorize"),
+        token_endpoint: canary_https.clone(),
+        registration_endpoint: Some(canary_https),
+        scope: None,
+    };
+    assert!(register_client(&d, REDIRECT, false).await.is_err());
+    assert_eq!(canary_hits.load(Ordering::SeqCst), 0, "canary must receive zero requests");
+}
+
+#[tokio::test]
+async fn vet_url_rejects_blocked_dns_and_pins_against_rebinding() {
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    let fixed = |ips: Vec<&'static str>| {
+        move |_: String, _: u16| {
+            let ips = ips.clone();
+            async move { Ok(ips.into_iter().map(ip).collect::<Vec<_>>()) }
+        }
+    };
+
+    // Hostname resolving to loopback or private/metadata IP is rejected under remote policy.
+    for ips in
+        [vec!["127.0.0.1"], vec!["::1"], vec!["::ffff:127.0.0.1"], vec!["169.254.169.254"], vec!["10.0.0.1"], vec!["::ffff:10.0.0.1"]]
+    {
+        let r = vet_url_with("https://rebind.example/token", "t", false, fixed(ips.clone())).await;
+        assert!(matches!(r, Err(Error::Denied(_))), "{ips:?}: {r:?}");
+    }
+    // Mixed public + private DNS records are rejected.
+    let r = vet_url_with("https://rebind.example/token", "t", false, fixed(vec!["93.184.216.34", "10.0.0.1"])).await;
+    assert!(matches!(r, Err(Error::Denied(_))), "{r:?}");
+
+    // Even with allow_loopback=true, private/metadata DNS records are rejected.
+    let r = vet_url_with("https://rebind.example/token", "t", true, fixed(vec!["169.254.169.254"])).await;
+    assert!(matches!(r, Err(Error::Denied(_))), "{r:?}");
+
+    // DNS rebinding: first resolution returns public IP (pinned in Vetted.addrs), second returns 127.0.0.1 (denied).
+    let calls = Arc::new(AtomicUsize::new(0));
+    let rebind_resolver = {
+        let calls = calls.clone();
+        move |_: String, _: u16| {
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n == 0 {
+                    Ok(vec![ip("93.184.216.34")])
+                } else {
+                    Ok(vec![ip("127.0.0.1")])
+                }
+            }
+        }
+    };
+    let first = vet_url_with("https://rebind.example:8443/token", "t", false, rebind_resolver.clone()).await.unwrap();
+    assert_eq!(first.addrs, vec![SocketAddr::new(ip("93.184.216.34"), 8443)]);
+    let second = vet_url_with("https://rebind.example:8443/token", "t", false, rebind_resolver).await;
+    assert!(matches!(second, Err(Error::Denied(_))), "rebound DNS must be denied: {second:?}");
+
+    // Loopback http://localhost resolution works when allow_loopback=true and rejects non-loopback IPs.
+    let ok = vet_url_with("http://localhost:8080/mcp", "t", true, fixed(vec!["127.0.0.1"])).await.unwrap();
+    assert_eq!(ok.addrs, vec![SocketAddr::new(ip("127.0.0.1"), 8080)]);
+    let bad = vet_url_with("http://localhost:8080/mcp", "t", true, fixed(vec!["93.184.216.34"])).await;
+    assert!(matches!(bad, Err(Error::Denied(_))), "http://localhost resolving to non-loopback must be denied: {bad:?}");
 }

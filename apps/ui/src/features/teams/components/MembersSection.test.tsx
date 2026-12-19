@@ -1,8 +1,15 @@
+import { useState } from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { TeamDef } from "../../../shared/api/types";
 import type { AgentOption, TeamIssue } from "../model/teams";
 import { MembersSection } from "./MembersSection";
+
+function StatefulMembers({ initial }: { initial: TeamDef }) {
+  const [team, setTeam] = useState(initial);
+  return <MembersSection team={team} options={options} issues={[]} onChange={(p) => setTeam((t) => ({ ...t, ...p }))} />;
+}
 
 const options: AgentOption[] = [
   { id: "a1", name: "Planner", remote: false },
@@ -52,5 +59,27 @@ describe("MembersSection ARIA associations", () => {
     const aggErr = screen.getByText("Aggregatore non valido");
     expect(aggregator).toHaveAttribute("aria-invalid", "true");
     expect((aggregator.getAttribute("aria-describedby") ?? "").split(" ")[0]).toBe(aggErr.id);
+  });
+
+  it("restores focus to adjacent member remove button and then to #tm-add select when removing members via keyboard", async () => {
+    const user = userEvent.setup();
+    render(
+      <StatefulMembers
+        initial={baseTeam({
+          members: [
+            { agent: "a1", role: "plan" },
+            { agent: "a2", role: "code" },
+          ],
+        })}
+      />,
+    );
+
+    const removeFirst = screen.getByRole("button", { name: /Rimuovi il membro Planner/i });
+    removeFirst.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Rimuovi il membro Coder/i }));
+
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(document.getElementById("tm-add"));
   });
 });

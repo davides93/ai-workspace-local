@@ -395,7 +395,15 @@ async fn rewind_restores_originals_deletes_created_files_and_refuses_a_running_r
     // A run that is still going cannot be rewound.
     engine.0.runs.lock().unwrap().insert(
         "run_rw".into(),
-        RunHandle { session_id: None, cancel: CancellationToken::new(), events: vec![], done: false, origin: None },
+        RunHandle {
+            session_id: None,
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin: None,
+        },
     );
     assert!(matches!(engine.rewind("run_rw"), Err(Error::Conflict(_))));
     assert_eq!(std::fs::read_to_string(ws.path().join("vecchio.md")).unwrap(), "cambiato");
@@ -433,7 +441,7 @@ async fn webhook_triggers_honor_quiet_hours_battery_budget_and_the_kill_switch()
     let wf = e.save_workflow(webhook_workflow("hook_gate")).unwrap();
     let aiw_core::api::WorkflowTrigger::Webhook { secret } = wf.trigger else { panic!("trigger") };
 
-    let now = aiw_core::datetime::Local::now();
+    let now = jiff::Zoned::now();
     let h = now.time().hour();
     let quiet_spec = if h == 23 { "23:00-00:00".to_string() } else { format!("{h:02}:00-{:02}:00", h + 1) };
     e.set_config("global", "proactive.quiet_hours", json!(quiet_spec)).unwrap();
@@ -475,10 +483,8 @@ fn scheduled_workflow(id: &str) -> WorkflowDef {
     .unwrap()
 }
 
-fn at_time(h: u32, m: u32) -> aiw_core::datetime::DateTime<aiw_core::datetime::Local> {
-    use aiw_core::datetime::{Local, NaiveTime};
-    let d = Local::now().date_naive();
-    Local.from_local_datetime(&d.and_time(NaiveTime::from_hms_opt(h, m, 0).unwrap())).earliest().unwrap()
+fn at_time(h: i8, m: i8) -> jiff::Zoned {
+    aiw_core::datetime::resolve_local_earliest(jiff::Zoned::now().date().at(h, m, 0, 0)).unwrap()
 }
 
 #[tokio::test]
@@ -505,11 +511,11 @@ async fn kill_switch_cancels_active_workflows_and_blocks_scheduled_triggers_unti
 
     // Prime scheduler baseline, then advance past interval (>= 30s) while kill switch is active.
     let t0 = at_time(10, 0);
-    let _ = e.scheduled_workflows_pass(t0).await;
-    let t1 = t0 + aiw_core::datetime::Duration::seconds(60);
-    assert_eq!(e.scheduled_workflows_pass(t1).await, 0);
+    let _ = e.scheduled_workflows_pass(t0.clone()).await;
+    let t1 = &t0 + jiff::SignedDuration::from_secs(60);
+    assert_eq!(e.scheduled_workflows_pass(t1.clone()).await, 0);
     assert!(e.workflow_runs().iter().all(|r| r.workflow_id != "sched_kill"));
-    assert!(e.proactive_status_at(t1).workflow_skipped_reason.as_deref().unwrap_or_default().contains("emergenza"));
+    assert!(e.proactive_status_at(&t1).workflow_skipped_reason.as_deref().unwrap_or_default().contains("emergenza"));
     assert!(e.audit().iter().any(|a| a.action == "workflow.skipped" && a.decision.as_deref() == Some("kill_switch")));
 
     // Manual run is refused without explicit confirmation, allowed with confirmation.
@@ -521,7 +527,7 @@ async fn kill_switch_cancels_active_workflows_and_blocks_scheduled_triggers_unti
 
     // Re-enabling proactive automation lifts the kill switch for scheduled triggers.
     e.set_config("global", "proactive.level", json!("propose")).unwrap();
-    let t2 = t1 + aiw_core::datetime::Duration::seconds(60);
+    let t2 = &t1 + jiff::SignedDuration::from_secs(60);
     assert_eq!(e.scheduled_workflows_pass(t2).await, 1);
 }
 
@@ -535,39 +541,39 @@ async fn scheduled_workflows_respect_quiet_hours_battery_and_shared_daily_budget
     // 1. Quiet hours block scheduled trigger and record reason.
     e.set_config("global", "proactive.quiet_hours", json!("22:00-07:00")).unwrap();
     let night0 = at_time(22, 58);
-    let _ = e.scheduled_workflows_pass(night0).await;
-    let night = night0 + aiw_core::datetime::Duration::seconds(60);
-    assert_eq!(e.scheduled_workflows_pass(night).await, 0);
-    assert!(e.proactive_status_at(night).in_quiet_hours);
-    assert_eq!(e.proactive_status_at(night).quiet_hours.as_deref(), Some("22:00-07:00"));
-    assert!(e.proactive_status_at(night).workflow_skipped_reason.as_deref().unwrap_or_default().contains("silenzio"));
+    let _ = e.scheduled_workflows_pass(night0.clone()).await;
+    let night = &night0 + jiff::SignedDuration::from_secs(60);
+    assert_eq!(e.scheduled_workflows_pass(night.clone()).await, 0);
+    assert!(e.proactive_status_at(&night).in_quiet_hours);
+    assert_eq!(e.proactive_status_at(&night).quiet_hours.as_deref(), Some("22:00-07:00"));
+    assert!(e.proactive_status_at(&night).workflow_skipped_reason.as_deref().unwrap_or_default().contains("silenzio"));
 
     // 2. Battery blocks scheduled trigger when only_on_power is true.
     e.set_config("global", "proactive.quiet_hours", json!("")).unwrap();
     e.set_config("global", "proactive.only_on_power", json!(true)).unwrap();
     e.set_on_power(Some(false));
-    let day = night + aiw_core::datetime::Duration::seconds(60);
-    assert_eq!(e.scheduled_workflows_pass(day).await, 0);
-    assert!(e.proactive_status_at(day).workflow_skipped_reason.as_deref().unwrap_or_default().contains("batteria"));
+    let day = &night + jiff::SignedDuration::from_secs(60);
+    assert_eq!(e.scheduled_workflows_pass(day.clone()).await, 0);
+    assert!(e.proactive_status_at(&day).workflow_skipped_reason.as_deref().unwrap_or_default().contains("batteria"));
 
     // 3. Exhausted shared daily budget blocks scheduled trigger.
     e.set_on_power(Some(true));
     e.set_config("global", "proactive.daily_budget_minutes", json!(1)).unwrap();
-    let day2 = day + aiw_core::datetime::Duration::seconds(60);
-    e.spend_add(day2, 65.0);
-    assert_eq!(e.scheduled_workflows_pass(day2).await, 0);
-    assert!(e.proactive_status_at(day2).workflow_skipped_reason.as_deref().unwrap_or_default().contains("finito"));
+    let day2 = &day + jiff::SignedDuration::from_secs(60);
+    e.spend_add(&day2, 65.0);
+    assert_eq!(e.scheduled_workflows_pass(day2.clone()).await, 0);
+    assert!(e.proactive_status_at(&day2).workflow_skipped_reason.as_deref().unwrap_or_default().contains("finito"));
 
     // 4. With budget available, scheduled trigger runs and charges the shared counter.
     e.set_config("global", "proactive.daily_budget_minutes", json!(15)).unwrap();
-    let day3 = day2 + aiw_core::datetime::Duration::seconds(60);
-    let before = e.tasks_seconds_today(aiw_core::datetime::Local::now());
+    let day3 = &day2 + jiff::SignedDuration::from_secs(60);
+    let before = e.tasks_seconds_today(&jiff::Zoned::now());
     assert_eq!(e.scheduled_workflows_pass(day3).await, 1);
     wait_until("scheduled workflow finished", || {
         e.workflow_runs().iter().any(|r| r.workflow_id == "sched_gate" && r.status == "succeeded")
     })
     .await;
-    wait_until("shared budget charged", || e.tasks_seconds_today(aiw_core::datetime::Local::now()) > before).await;
+    wait_until("shared budget charged", || e.tasks_seconds_today(&jiff::Zoned::now()) > before).await;
 }
 
 #[tokio::test]
