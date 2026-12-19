@@ -2082,6 +2082,85 @@ async fn gateway_backend_and_models_enforce_routing_mode_and_hide_secrets() {
 }
 
 #[tokio::test]
+async fn gateway_embeddings_enforce_routing_mode_and_cloud_egress() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingEmbedBackend {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatBackend for CountingEmbedBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(&self, _req: ChatRequest, _cancel: CancellationToken) -> Result<DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(texts.iter().map(|t| vec![t.len() as f32, 1.0]).collect())
+        }
+    }
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let remote_calls = Arc::new(AtomicUsize::new(0));
+    let peer_calls = Arc::new(AtomicUsize::new(0));
+    e.register_native_runtime("remote-openai", Arc::new(CountingEmbedBackend { calls: remote_calls.clone() }));
+    e.register_native_runtime("aiw-peer", Arc::new(CountingEmbedBackend { calls: peer_calls.clone() }));
+
+    let remote_embed_profile = InferenceProfile {
+        id: "cloud-embed".into(),
+        name: "Cloud Embed".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "text-embedding-3-small".into(),
+        params: InferenceParams::default(),
+    };
+    e.save_profile(remote_embed_profile).unwrap();
+
+    let input = vec!["routing-policy-canary".to_string()];
+
+    for mode in ["local_only", "hybrid_ask"] {
+        e.set_config("global", "routing.mode", json!(mode)).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+
+        for target in ["remote-openai/text-embedding-3-small", "aiw-peer/text-embedding-3-small", "cloud-embed"] {
+            let err = e.embed_texts(target, &input).await.err().unwrap_or_else(|| panic!("{target} must be denied under {mode}"));
+            assert!(is_denied(&err), "{target} under {mode}: {err}");
+            assert_eq!(err.status(), 403, "{target} under {mode}: {err}");
+        }
+
+        // Unrecognized bare OpenAI model name falls back to local Auto (None -> 503), never remote.
+        assert!(e.embed_texts("text-embedding-3-small", &input).await.unwrap().is_none());
+        assert_eq!(remote_calls.load(Ordering::SeqCst), 0, "remote backend must not be called under {mode}");
+        assert_eq!(peer_calls.load(Ordering::SeqCst), 0, "peer backend must not be called under {mode}");
+    }
+
+    // Under hybrid_auto with allow_cloud_models = false: still denied.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    for target in ["remote-openai/text-embedding-3-small", "aiw-peer/text-embedding-3-small", "cloud-embed"] {
+        let err = e.embed_texts(target, &input).await.err().unwrap_or_else(|| panic!("{target} must be denied when cloud is off"));
+        assert!(is_denied(&err), "{target}: {err}");
+        assert_eq!(err.status(), 403, "{target}: {err}");
+    }
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(peer_calls.load(Ordering::SeqCst), 0);
+
+    // Under hybrid_auto with allow_cloud_models = true: allowed.
+    e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    let (m1, v1) = e.embed_texts("remote-openai/text-embedding-3-small", &input).await.unwrap().expect("remote-openai allowed");
+    assert_eq!((m1.as_str(), v1.len()), ("text-embedding-3-small", 1));
+    let (m2, v2) = e.embed_texts("aiw-peer/text-embedding-3-small", &input).await.unwrap().expect("aiw-peer allowed");
+    assert_eq!((m2.as_str(), v2.len()), ("text-embedding-3-small", 1));
+    let (m3, v3) = e.embed_texts("cloud-embed", &input).await.unwrap().expect("cloud-embed profile allowed");
+    assert_eq!((m3.as_str(), v3.len()), ("text-embedding-3-small", 1));
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(peer_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn workspace_tightened_local_only_blocks_remote_profiles_auto_and_host() {
     use aiw_agent::RunHost;
     use aiw_workflow::WorkflowHost;
