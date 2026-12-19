@@ -8,13 +8,23 @@ import { appLinks, conversation, FAKE_KEY, goSimpleWithPalette, linksOutsideChat
 const CHAT_URL = /#\/chat(\/ses_\w+)?$/;
 
 test.describe("addresses", () => {
-  // Every kind of address: sections, ones with parameters, old hashes (`#tools`, `#preferences`) and one that does not exist.
-  const addresses = ["/", "/settings", "/models/discover", "/runtimes/llama-server", "/security/policy", "/teach", "/agents/coder", "/documents", "/inbox", "/devices", "tools", "preferences", "runtimes", "/questa-pagina-non-esiste"];
-  for (const address of addresses) {
-    test(`${address} leads to the chat`, async ({ page }) => {
+  // The 5 allowed Simple routes stay on their own address.
+  for (const address of ["/", "/chat", "/agents/coder", "/models/explore", "/settings"]) {
+    test(`${address} opens in simple mode`, async ({ page }) => {
       await openApp(page, address);
-      await expect(page).toHaveURL(CHAT_URL);
-      await expect(messageBox(page)).toBeVisible();
+      if (address === "/chat") await expect(page).toHaveURL(CHAT_URL);
+      else await expect(page).toHaveURL(new RegExp(`#${address.replace(/\//g, "\\/")}$`));
+      await expect(page.getByRole("navigation", { name: "Sezioni" }).locator("a.nav-item")).toHaveCount(5);
+    });
+  }
+
+  // Developer-only routes, old disallowed hashes, and unknown paths redirect to /.
+  const disallowed = ["/runtimes/llama-server", "/security/policy", "/teach", "/documents", "/inbox", "/devices", "/evals", "tools", "runtimes", "/questa-pagina-non-esiste"];
+  for (const address of disallowed) {
+    test(`${address} redirects to Home`, async ({ page }) => {
+      await openApp(page, address);
+      await expect(page).toHaveURL(/#\/$/);
+      await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
     });
   }
 
@@ -58,17 +68,25 @@ test.describe("the mode is the configuration's, not the one kept on the device",
     await expect(page).toHaveURL(/#\/security\/hooks$/);
   });
 
-  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address leads to the chat", async ({ page }) => {
+  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address redirects to Home", async ({ page }) => {
     await recordHashes(page, "developer");
     await openApp(page, "/runtimes");
-    await expect(page).toHaveURL(CHAT_URL);
-    await expect(messageBox(page)).toBeVisible();
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("aiw.ui.mode"))).toBe("simple");
   });
 
-  test("all 19 routes of the developer interface still open as they did", async ({ page }) => {
+  test("all 19 routes of the developer interface are reachable via the collapsible rail groups", async ({ page }) => {
     await openApp(page, "/", { mode: "developer" });
     const nav = page.getByRole("navigation", { name: "Sezioni" });
+    // Default on Home: Control is expanded; Work, Capabilities, Inference are collapsed with item counts.
+    await expect(nav.getByRole("button", { name: /^Controllo/ })).toHaveAttribute("aria-expanded", "true");
+    for (const group of [/^Lavoro/, /^Capacità/, /^Inferenza/]) {
+      const btn = nav.getByRole("button", { name: group });
+      await expect(btn).toHaveAttribute("aria-expanded", "false");
+      await btn.click();
+      await expect(btn).toHaveAttribute("aria-expanded", "true");
+    }
     // Every section of the rail, by its name in developer mode.
     for (const name of ["Panoramica", "Workspace", "Proposte", "Agenti", "Insegna", "Documenti", "Canali", "Team", "Workflow", "Valutazioni", "Tool, MCP e browser", "Integrazioni", "Modelli", "Runtime", "Dispositivi", "Addestramento", "Sicurezza", "Attività", "Impostazioni"]) {
       // A badge (the count of proposals) can follow the name.
@@ -96,9 +114,11 @@ test.describe("nothing leads to a hidden section", () => {
     expect(linksOutsideChat(await appLinks(page)), "palette").toEqual([]);
   });
 
-  test("the desktop rail is hidden and the sidebar footer hosts the menu with device and kill switch", async ({ page }) => {
+  test("the desktop rail shows the 5 simple sections with pinned kill switch and the sidebar footer hosts the menu", async ({ page }) => {
     await openApp(page, "/chat");
-    await expect(page.getByRole("navigation", { name: "Sezioni" })).toHaveCount(0);
+    const nav = page.getByRole("navigation", { name: "Sezioni" });
+    await expect(nav.locator("a.nav-item")).toHaveCount(5);
+    await expect(nav.getByRole("button", { name: /Kill switch/ })).toBeVisible();
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
     await expect(sidebar.locator(".device-chip")).toHaveCount(0);
     await expect(sidebar.getByRole("button", { name: "Kill switch" })).toHaveCount(0);
@@ -322,14 +342,19 @@ test.describe("a secret typed in the message box", () => {
     });
   }
 
-  test("developer mode stays as it was: no warning and no extra space, for a person who types a key there", async ({ page }) => {
+  test("developer mode also warns without blocking sending, and omits the protected-field button when the agent cannot request one", async ({ page }) => {
     await openApp(page, "/chat/ses_pdf", { mode: "developer" });
-    await messageBox(page).fill(`Usa questa chiave ${FAKE_KEY} per il servizio`);
-    await expect(page.getByRole("status").filter({ hasText: "Sembra una chiave o un token" })).toHaveCount(0);
+    const box = messageBox(page);
+    const warning = page.getByRole("status").filter({ hasText: "Sembra una chiave o un token" });
+    await box.fill(`Usa questa chiave ${FAKE_KEY} per il servizio`);
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("Chiedi all'assistente di usare il campo protetto");
     await expect(page.getByRole("button", { name: "Togli il testo e chiedi il campo protetto" })).toHaveCount(0);
-    await expect(page.locator(".ws-secret")).toHaveCount(0);
     // Nothing blocks sending either.
     await expect(page.getByRole("button", { name: "Invia" })).toBeEnabled();
+    // Gone as soon as the key is removed.
+    await box.fill("Usa la chiave del servizio");
+    await expect(warning).toHaveCount(0);
   });
 
   test("an ordinary message raises nothing", async ({ page }) => {
@@ -432,9 +457,9 @@ test.describe("proactive assistant in simple chat", () => {
   test("mobile header menu trigger shows the unread badge at 390 px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, "/chat/ses_pdf");
-    const menuBtn = page.getByRole("button", { name: "Altro" });
-    await expect(menuBtn).toBeVisible();
-    await expect(page.locator(".ws-menu-wrap").getByLabel("2 proposte in attesa")).toHaveText("2");
+    const menuWrap = page.locator(".ws-menu-wrap");
+    await expect(menuWrap.getByRole("button", { name: "Altro" })).toBeVisible();
+    await expect(menuWrap.getByLabel("2 proposte in attesa")).toHaveText("2");
   });
 
   test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({ page }) => {

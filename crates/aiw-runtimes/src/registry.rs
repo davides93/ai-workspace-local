@@ -25,6 +25,13 @@ const SANDBOX_DETAIL: &str =
 /// Resolves a model id (as shown in the UI) to a file or directory path.
 pub type ModelResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
+/// Policy callback invoked before opening any `kind == "remote"` runtime backend.
+/// Returns `Ok(())` to allow egress or `Err(Error::Denied(...))` to block it.
+pub type EgressGuard = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;
+
+/// Resolves a model id to its paired multimodal projector (`mmproj`) file path, if any.
+pub type MmprojResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
 #[derive(Debug, Clone, Default)]
 struct Status {
     status: String,
@@ -47,8 +54,11 @@ pub struct RuntimeRegistry {
     bin_dirs: Vec<PathBuf>,
     models_dir: PathBuf,
     resolver: RwLock<Option<ModelResolver>>,
+    mmproj_resolver: RwLock<Option<MmprojResolver>>,
     /// Exact known secrets loaded from the host engine for cloud privacy masking.
     secrets_provider: RwLock<Option<SecretsProvider>>,
+    /// Policy callback gating any `kind == "remote"` backend creation (e.g. `privacy.allow_cloud_models`).
+    egress_guard: RwLock<Option<EgressGuard>>,
     /// Workspace/global cloud privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
     privacy_defaults_provider: RwLock<Option<PrivacyDefaultsProvider>>,
     /// Single-flight lock per runtime id: check / stop / start of a sidecar never interleave.
@@ -90,7 +100,9 @@ impl RuntimeRegistry {
             bin_dirs,
             models_dir,
             resolver: RwLock::new(None),
+            mmproj_resolver: RwLock::new(None),
             secrets_provider: RwLock::new(None),
+            egress_guard: RwLock::new(None),
             privacy_defaults_provider: RwLock::new(None),
             start_locks: StdMutex::new(HashMap::new()),
             inflight: StdMutex::new(HashMap::new()),
@@ -183,10 +195,31 @@ impl RuntimeRegistry {
         *self.resolver.write().unwrap() = Some(r);
     }
 
+    pub fn set_mmproj_resolver(&self, r: MmprojResolver) {
+        *self.mmproj_resolver.write().unwrap() = Some(r);
+    }
+
     /// Registers a callback supplying exact stored secrets (e.g. `Engine::known_secrets`) for
     /// irreversible redaction on remote cloud backends.
     pub fn set_secrets_provider(&self, provider: SecretsProvider) {
         *self.secrets_provider.write().unwrap() = Some(provider);
+    }
+
+    /// Registers a policy callback invoked before opening any external runtime backend.
+    pub fn set_egress_guard(&self, guard: EgressGuard) {
+        *self.egress_guard.write().unwrap() = Some(guard);
+    }
+
+    /// Checks the registered egress policy for external runtimes.
+    fn check_egress(&self, m: &RuntimeManifest) -> Result<()> {
+        if !self.is_external_runtime(&m.id) {
+            return Ok(());
+        }
+        let guard = self.egress_guard.read().unwrap().clone();
+        if let Some(guard) = guard {
+            guard(&m.id)?;
+        }
+        Ok(())
     }
 
     /// Registers a callback supplying workspace/global cloud privacy defaults
@@ -202,6 +235,15 @@ impl RuntimeRegistry {
     fn resolve_privacy_config(&self, m: &RuntimeManifest, settings: &Map<String, Value>) -> PrivacyConfig {
         let overrides = self.overrides.read().unwrap().get(&m.id).cloned();
         PrivacyConfig::resolve(&m.id, overrides.as_ref(), settings, self.privacy_defaults())
+    }
+
+    /// Resolves the effective privacy configuration (`privacy_mode`, `image_policy`, `embed_policy`)
+    /// for runtime `id`, combining manifest defaults, per-runtime overrides, and workspace defaults.
+    /// Falls back to workspace defaults when no manifest is registered for `id`.
+    pub fn effective_privacy_config(&self, id: &str) -> PrivacyConfig {
+        let settings = self.settings(id).unwrap_or_default();
+        let overrides = self.overrides.read().unwrap().get(id).cloned();
+        PrivacyConfig::resolve(id, overrides.as_ref(), &settings, self.privacy_defaults())
     }
 
     /// Wraps any non-loopback backend (`remote` or external `sidecar`) in [`PrivacyMaskingBackend`]
@@ -320,9 +362,35 @@ impl RuntimeRegistry {
         settings
             .get("base_url")
             .and_then(|v| v.as_str())
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from)
             .or_else(|| m.external_endpoint.clone())
+    }
+
+    fn is_external_manifest(&self, m: &RuntimeManifest, probed_endpoint: Option<&str>, settings: &Map<String, Value>) -> bool {
+        let probed = probed_endpoint.map(str::trim).filter(|s| !s.is_empty());
+        let configured_owned = self.external_endpoint(m, settings);
+        let configured = configured_owned.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        match m.kind.as_str() {
+            "remote" => match (probed, configured) {
+                (None, None) => true,
+                (p, c) => p.is_some_and(|ep| !is_loopback_endpoint(ep)) || c.is_some_and(|ep| !is_loopback_endpoint(ep)),
+            },
+            "sidecar" => probed.is_some_and(|ep| !is_loopback_endpoint(ep)) || configured.is_some_and(|ep| !is_loopback_endpoint(ep)),
+            _ => false,
+        }
+    }
+
+    /// True when `id` sends prompts off the local device: a `remote` runtime without a loopback
+    /// endpoint, or a `sidecar` with a non-loopback probed or configured endpoint.
+    pub fn is_external_runtime(&self, id: &str) -> bool {
+        let Ok(m) = self.manifest(id) else {
+            return false;
+        };
+        let probed = self.status.read().unwrap().get(id).and_then(|s| s.endpoint.clone());
+        let settings = self.settings(id).unwrap_or_default();
+        self.is_external_manifest(&m, probed.as_deref(), &settings)
     }
 
     async fn probe_models(&self, endpoint: &str, api_key: Option<&str>) -> Option<Vec<String>> {
@@ -503,6 +571,7 @@ impl RuntimeRegistry {
             settings.get("privacy").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from).or_else(|| m.privacy.clone());
         let cost_tier =
             settings.get("cost_tier").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from).or_else(|| m.cost_tier.clone());
+        let is_external = self.is_external_manifest(&m, s.endpoint.as_deref(), &settings);
         Ok(RuntimeInfo {
             id: m.id.clone(),
             name: m.name.clone(),
@@ -529,6 +598,7 @@ impl RuntimeRegistry {
             max_context,
             privacy,
             cost_tier,
+            is_external,
         })
     }
 
@@ -642,6 +712,10 @@ impl RuntimeRegistry {
                     (Some(mid), Some(r)) => r(mid),
                     _ => None,
                 };
+                let mmproj_path = match (&model, self.mmproj_resolver.read().unwrap().as_ref()) {
+                    (Some(mid), Some(r)) => r(mid),
+                    _ => None,
+                };
                 if launch.args.iter().any(|a| a.contains("{model_path}")) && model_path.is_none() {
                     return Err(Error::Invalid(format!(
                         "{} ha bisogno del file del modello: scaricalo da Modelli o indica un percorso",
@@ -656,6 +730,7 @@ impl RuntimeRegistry {
                             binary,
                             model: model.clone(),
                             model_path,
+                            mmproj_path,
                             models_dir: self.models_dir.clone(),
                             ctx,
                             gpu_layers,
@@ -898,20 +973,29 @@ impl RuntimeRegistry {
         // A routed offload never exceeds the runtime's own `gpu_layers` setting: someone who limits
         // the GPU by hand (to save memory) keeps that limit when the router picks the runtime.
         let gpu_layers = gpu_layers.map(|g| self.cap_gpu_layers(id, g));
+        // Enforce cloud egress policy even when a bridge is registered for a remote runtime id.
+        if let Ok(m) = self.manifest(id) {
+            self.check_egress(&m)?;
+        }
         let bridge = self.bridges.read().unwrap().get(id).cloned();
         if let Some(b) = bridge {
             let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
             let b = gpu_layers.and_then(|g| b.with_gpu_layers(g)).unwrap_or(b);
             if let Ok(m) = self.manifest(id) {
-                if m.kind == "remote" {
+                if self.is_external_runtime(id) {
                     let settings = self.settings(id).unwrap_or_default();
-                    let ep = self.external_endpoint(&m, &settings).unwrap_or_else(|| "https://remote.invalid".into());
+                    let probed = self.status.read().unwrap().get(id).and_then(|s| s.endpoint.clone());
+                    let ep = probed
+                        .filter(|ep| !is_loopback_endpoint(ep))
+                        .or_else(|| self.external_endpoint(&m, &settings))
+                        .unwrap_or_else(|| "https://remote.invalid".into());
                     return Ok(self.wrap_remote_backend(&m, &ep, &settings, b, hooks));
                 }
             }
             return Ok(b);
         }
         let m = self.manifest(id)?;
+        self.check_egress(&m)?;
         crate::adapters::validate(&m, adapters)?;
         let settings = self.settings(id)?;
         let timeout = Duration::from_secs(settings.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(900));
@@ -1009,10 +1093,16 @@ impl RuntimeRegistry {
     /// is already up and serves (or can serve, when it holds many models) `model`: an in-app
     /// bridge, a remote or external server, a running sidecar. `None` otherwise.
     pub async fn embedding_backend(&self, id: &str, model: &str) -> Option<Arc<dyn ChatBackend>> {
+        if let Ok(m) = self.manifest(id) {
+            if self.check_egress(&m).is_err() {
+                return None;
+            }
+        }
         if let Some(b) = self.bridges.read().unwrap().get(id).cloned() {
             return Some(b);
         }
         let m = self.manifest(id).ok()?;
+        self.check_egress(&m).ok()?;
         let settings = self.settings(id).ok()?;
         let timeout = Duration::from_secs(settings.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(900));
         let api_key = settings.get("api_key").and_then(|v| v.as_str()).map(String::from);
@@ -1563,6 +1653,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn egress_guard_blocks_remote_runtimes_and_allows_local_bridges() {
+        let (reg, _dir) = registry("linux");
+        reg.register_bridge("llama-embedded", Arc::new(crate::ScriptedBackend::new(vec![])));
+        reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
+        reg.update_settings("aiw-peer", json!({"base_url": "http://192.0.2.10:7777/v1"}).as_object().unwrap().clone()).unwrap();
+
+        let blocked = Arc::new(AtomicBool::new(true));
+        let flag = blocked.clone();
+        reg.set_egress_guard(Arc::new(move |id| {
+            if flag.load(Ordering::Relaxed) {
+                Err(Error::Denied(format!("egress blocked for {id}")))
+            } else {
+                Ok(())
+            }
+        }));
+
+        // Local bridge stays allowed.
+        assert!(reg.backend("llama-embedded", Some("m")).await.is_ok());
+        // Remote runtimes are rejected with Error::Denied.
+        assert!(matches!(reg.backend("remote-openai", Some("gpt-4o")).await, Err(Error::Denied(_))));
+        assert!(matches!(reg.backend_for("aiw-peer", Some("qwen"), None, &[], None).await, Err(Error::Denied(_))));
+        assert!(reg.embedding_backend("remote-openai", "text-embedding-3-small").await.is_none());
+
+        // Even a bridge registered under a remote runtime id is gated by the egress guard.
+        reg.register_bridge("remote-openai", Arc::new(crate::ScriptedBackend::new(vec![])));
+        assert!(matches!(reg.backend("remote-openai", Some("gpt-4o")).await, Err(Error::Denied(_))));
+
+        // Turning the guard off allows remote runtimes again.
+        blocked.store(false, Ordering::Relaxed);
+        assert!(reg.backend("remote-openai", Some("gpt-4o")).await.is_ok());
+        assert!(reg.backend("aiw-peer", Some("qwen")).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn non_loopback_sidecar_endpoints_are_wrapped_for_chat_and_embeddings() {
         use crate::privacy::{ImagePolicy, PrivacyDefaults, PrivacyMode};
         use crate::types::{ContentPart, ImageUrl, Msg, MsgContent};
@@ -1599,5 +1723,73 @@ mod tests {
         let inner_local = make_backend(&sidecar, local_ep.into(), None, Duration::from_secs(5), None);
         let unwrapped = reg.wrap_remote_backend(&sidecar, local_ep, &settings, inner_local, PrivacyHooks::default());
         assert!(matches!(unwrapped.chat(img_req, cancelled).await, Err(Error::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn is_external_runtime_classifies_sidecar_and_remote_endpoints() {
+        use crate::privacy::{ImagePolicy, PrivacyDefaults, PrivacyMode};
+        use crate::types::{ContentPart, ImageUrl, Msg, MsgContent};
+        let (reg, _dir) = registry("linux");
+
+        // Embedded runtime is never external; unconfigured remote runtime fails closed as external.
+        assert!(!reg.is_external_runtime("llama-embedded"));
+        assert!(!reg.info("llama-embedded").unwrap().is_external);
+        assert!(reg.is_external_runtime("remote-openai"));
+        assert!(reg.info("remote-openai").unwrap().is_external);
+        assert!(!reg.is_external_runtime("nonexistent-runtime"));
+
+        // Default loopback sidecar (ollama -> http://127.0.0.1:11434) is local.
+        assert!(!reg.is_external_runtime("ollama"));
+        assert!(!reg.info("ollama").unwrap().is_external);
+
+        // Sidecar with explicit loopback variants stays local.
+        for ep in ["http://127.0.0.1:11434", "http://localhost:11434", "http://[::1]:11434"] {
+            reg.update_settings("ollama", json!({"base_url": ep}).as_object().unwrap().clone()).unwrap();
+            assert!(!reg.is_external_runtime("ollama"), "loopback endpoint {ep} must be local");
+            assert!(!reg.info("ollama").unwrap().is_external, "RuntimeInfo.is_external must be false for {ep}");
+        }
+
+        // Sidecar with non-loopback settings.base_url is external even before probing.
+        reg.update_settings("ollama", json!({"base_url": "http://192.0.2.50:11434"}).as_object().unwrap().clone()).unwrap();
+        assert!(reg.is_external_runtime("ollama"));
+        assert!(reg.info("ollama").unwrap().is_external);
+
+        // Unparseable sidecar URL fails closed as external.
+        reg.update_settings("ollama", json!({"base_url": "not-a-valid-url"}).as_object().unwrap().clone()).unwrap();
+        assert!(reg.is_external_runtime("ollama"));
+        assert!(reg.info("ollama").unwrap().is_external);
+
+        // Remote runtime pointed at loopback is local; non-loopback stays external.
+        reg.update_settings("remote-openai", json!({"base_url": "http://127.0.0.1:8080/v1"}).as_object().unwrap().clone()).unwrap();
+        assert!(!reg.is_external_runtime("remote-openai"));
+        assert!(!reg.info("remote-openai").unwrap().is_external);
+        reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
+        assert!(reg.is_external_runtime("remote-openai"));
+        assert!(reg.info("remote-openai").unwrap().is_external);
+
+        // Native test bridge on an external sidecar gets wrapped by backend_for_with_privacy;
+        // a loopback sidecar bridge stays unwrapped.
+        reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block }));
+        reg.register_bridge("ollama", Arc::new(crate::ScriptedBackend::new(vec![crate::ScriptedBackend::text_turn("ok")])));
+        let img_req = ChatRequest {
+            model: "m".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![ContentPart::ImageUrl {
+                    image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() },
+                }])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cancelled = CancellationToken::new();
+
+        reg.update_settings("ollama", json!({"base_url": "http://192.0.2.50:11434"}).as_object().unwrap().clone()).unwrap();
+        let ext_bridge = reg.backend_for_with_privacy("ollama", Some("m"), None, &[], None, PrivacyHooks::default()).await.unwrap();
+        assert!(matches!(ext_bridge.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
+
+        reg.update_settings("ollama", json!({"base_url": "http://127.0.0.1:11434"}).as_object().unwrap().clone()).unwrap();
+        let local_bridge = reg.backend_for_with_privacy("ollama", Some("m"), None, &[], None, PrivacyHooks::default()).await.unwrap();
+        assert!(local_bridge.chat(img_req, cancelled).await.is_ok());
     }
 }

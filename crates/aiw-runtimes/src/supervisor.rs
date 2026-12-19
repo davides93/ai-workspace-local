@@ -7,7 +7,7 @@ use aiw_core::{Error, Result};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const LOG_LINES: usize = 400;
@@ -94,6 +94,7 @@ pub struct LaunchSpec<'a> {
     pub binary: PathBuf,
     pub model: Option<String>,
     pub model_path: Option<PathBuf>,
+    pub mmproj_path: Option<PathBuf>,
     pub models_dir: PathBuf,
     /// Context window of the inference profile the sidecar is started for. It overrides the
     /// runtime's own context setting (`-c`, `--max-model-len`, `--contextsize`,
@@ -130,6 +131,14 @@ pub struct LaunchPlan {
 /// - `{model_id}`: the model id, always (OVMS `--source_model` wants the hub name).
 pub fn plan_launch(spec: &LaunchSpec<'_>, launch: &Launch, port: u16) -> LaunchPlan {
     let mut settings = spec.settings.clone();
+    if launch.settings_args.contains_key("mmproj") {
+        let manual = settings.get("mmproj").and_then(|v| v.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false);
+        if !manual {
+            if let Some(p) = &spec.mmproj_path {
+                settings.insert("mmproj".into(), Value::String(p.display().to_string()));
+            }
+        }
+    }
     let ctx = match spec.ctx {
         Some(c) => spec.manifest.apply_ctx(&mut settings, c),
         None => spec.manifest.ctx_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_u64())).map(|c| c as u32),
@@ -167,8 +176,8 @@ const PORT_REUSE_WINDOW: Duration = Duration::from_secs(60);
 const PORT_MAX_ATTEMPTS: usize = 50;
 
 fn free_port() -> Result<u16> {
-    static RECENT: OnceLock<Mutex<HashMap<u16, Instant>>> = OnceLock::new();
-    let mut recent = RECENT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    static RECENT: LazyLock<Mutex<HashMap<u16, Instant>>> = LazyLock::new(Default::default);
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
     claim_port(&mut recent, PORT_REUSE_WINDOW, || {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         Ok((listener.local_addr()?.port(), listener))
@@ -543,6 +552,7 @@ mod tests {
             binary: PathBuf::from("/usr/bin/runtime"),
             model: model.map(String::from),
             model_path: model_path.map(PathBuf::from),
+            mmproj_path: None,
             models_dir: PathBuf::from("/data/models"),
             ctx,
             gpu_layers,
@@ -571,6 +581,7 @@ mod tests {
             binary: PathBuf::from("/usr/bin/runtime"),
             model: Some("q".into()),
             model_path: Some(PathBuf::from(model_path)),
+            mmproj_path: None,
             models_dir: PathBuf::from("/data/models"),
             ctx: None,
             gpu_layers: None,
@@ -782,5 +793,56 @@ mod tests {
         assert_eq!(claim_port(&mut recent, Duration::ZERO, || Ok((5000, ()))).unwrap(), 5000);
         assert_eq!(claim_port(&mut recent, Duration::ZERO, || Ok((5000, ()))).unwrap(), 5000);
         assert_eq!(recent.len(), 1);
+    }
+
+    #[test]
+    fn plan_launch_auto_injects_mmproj_and_respects_manual_override() {
+        let m = manifest("llama-server");
+        let launch = m.launch.as_ref().unwrap();
+        let defaults = m.settings.resolve(json!({}).as_object().unwrap()).unwrap();
+        let spec = LaunchSpec {
+            manifest: &m,
+            settings: &defaults,
+            binary: PathBuf::from("/usr/bin/llama-server"),
+            model: Some("qwen-vl".into()),
+            model_path: Some(PathBuf::from("/m/qwen-vl.gguf")),
+            mmproj_path: Some(PathBuf::from("/m/mmproj-F16.gguf")),
+            models_dir: PathBuf::from("/data/models"),
+            ctx: None,
+            gpu_layers: None,
+            adapters: &[],
+        };
+        let args = plan_launch(&spec, launch, 9100).args.join(" ");
+        assert!(args.contains("--mmproj /m/mmproj-F16.gguf"), "{args}");
+
+        // A non-empty manual `mmproj` runtime setting overrides `spec.mmproj_path`.
+        let manual = m.settings.resolve(json!({"mmproj": "/custom/override-mmproj.gguf"}).as_object().unwrap()).unwrap();
+        let spec_manual = LaunchSpec { settings: &manual, ..spec };
+        let args = plan_launch(&spec_manual, launch, 9100).args.join(" ");
+        assert!(args.contains("--mmproj /custom/override-mmproj.gguf"), "{args}");
+        assert!(!args.contains("/m/mmproj-F16.gguf"), "{args}");
+
+        // Without `mmproj_path` and without manual override, `--mmproj` is omitted.
+        let spec_none = LaunchSpec { settings: &defaults, mmproj_path: None, ..spec_manual };
+        let args = plan_launch(&spec_none, launch, 9100).args.join(" ");
+        assert!(!args.contains("--mmproj"), "{args}");
+
+        // Runtimes without `mmproj` in `settings_args` ignore `spec.mmproj_path`.
+        let vllm = manifest("vllm");
+        let vllm_settings = vllm.settings.resolve(json!({}).as_object().unwrap()).unwrap();
+        let spec_vllm = LaunchSpec {
+            manifest: &vllm,
+            settings: &vllm_settings,
+            binary: PathBuf::from("/usr/bin/vllm"),
+            model: Some("qwen-vl".into()),
+            model_path: Some(PathBuf::from("/m/qwen-vl")),
+            mmproj_path: Some(PathBuf::from("/m/mmproj-F16.gguf")),
+            models_dir: PathBuf::from("/data/models"),
+            ctx: None,
+            gpu_layers: None,
+            adapters: &[],
+        };
+        let args = plan_launch(&spec_vllm, vllm.launch.as_ref().unwrap(), 9100).args.join(" ");
+        assert!(!args.contains("--mmproj") && !args.contains("mmproj-F16.gguf"), "{args}");
     }
 }

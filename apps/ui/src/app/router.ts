@@ -1,4 +1,4 @@
-import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type ReactNode } from "react";
 import { navGate } from "../shared/lib/navGate";
 
 // Hash router written in-house (no dependency). Locations look like `#/models/discover?provider=hf&q=qwen`.
@@ -190,10 +190,6 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
   } else {
     location.hash = hash;
   }
-}
-
-export function useNavigate(): typeof navigate {
-  return useCallback((to: string, opts?: { replace?: boolean }) => navigate(to, opts), []);
 }
 
 /** Updates the query string of the current path keeping the rest (filters, search). Empty values are removed. */

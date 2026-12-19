@@ -48,8 +48,24 @@ describe("tokens.css", () => {
     expect(css.match(/data-theme="dark"\]\s*\{/g)?.length).toBe(1);
     expect(css).not.toMatch(/prefers-color-scheme:\s*dark\)\s*\{\s*:root:not/);
   });
-  it("defines the spacing, z-index, duration and target-size scales", () => {
-    for (const v of ["--space-1", "--space-8", "--z-overlay", "--z-toast", "--dur-fast", "--dur-slow", "--target-min", "--target-coarse"]) expect(css).toContain(v);
+  it("defines the spacing, z-index, duration, target-size, and focus scales", () => {
+    for (const v of [
+      "--space-1",
+      "--space-8",
+      "--z-overlay",
+      "--z-toast",
+      "--dur-fast",
+      "--dur-slow",
+      "--target-min",
+      "--target-coarse",
+      "--focus-width",
+      "--focus-offset",
+      "--focus-offset-inset",
+      "--focus-outline",
+      "--focus-outline-offset",
+      "--focus-ring",
+      "--focus-ring-inset",
+    ]) expect(css).toContain(v);
   });
   it("defines scroll-padding clearance tokens in rem units", () => {
     for (const v of [
@@ -113,6 +129,46 @@ describe("tokens.css", () => {
       it("keeps button text readable", () => {
         expect(contrast(t["on-accent"], t.accent)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(t["on-crit"], t.crit)).toBeGreaterThanOrEqual(4.5);
+      });
+      it("keeps focus indicators at >= 3:1 contrast across surfaces and two-color inset rings (WCAG 2.2 SC 1.4.11)", () => {
+        const surfaces = [t.bg, t.surface, t["surface-2"], t["surface-3"], t["code-bg"]];
+        expect(surfaces.every((b) => /^#[0-9a-f]{6}$/i.test(b))).toBe(true);
+        for (const bg of surfaces) {
+          expect(contrast(t.accent, bg), `accent su ${bg}`).toBeGreaterThanOrEqual(3);
+        }
+        // Two-color inset ring (Technique C40): outer --accent outline + inner --surface halo on pressed --fg controls.
+        expect(contrast(t.accent, t.surface), `accent vs inset halo ${t.surface}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(t.surface, t.fg), `inset halo ${t.surface} vs pressed fg`).toBeGreaterThanOrEqual(3);
+      });
+    });
+  }
+  for (const [name, t] of Object.entries(themes)) {
+    describe(`non-text contrast (${name})`, () => {
+      it("defines semantic interactive control tokens", () => {
+        for (const k of ["control-border", "track-bg", "surface-3"]) expect(t[k], k).toBeDefined();
+      });
+      it("keeps --control-border at >= 3.0:1 against surface, bg, and surface-2", () => {
+        for (const bg of ["surface", "bg", "surface-2"]) {
+          expect(contrast(t["control-border"], t[bg]), `control-border on ${bg}`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("keeps --track-bg at >= 3.0:1 against surface and bg", () => {
+        for (const bg of ["surface", "bg"]) {
+          expect(contrast(t["track-bg"], t[bg]), `track-bg on ${bg}`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("keeps --accent focus outline at >= 3.0:1 against surface, bg, and surface-2", () => {
+        for (const bg of ["surface", "bg", "surface-2"]) {
+          expect(contrast(t.accent, t[bg]), `accent on ${bg}`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("keeps .meter status fills at >= 3.0:1 against --surface-3", () => {
+        for (const fill of ["accent", "ok", "warn", "crit"]) {
+          expect(contrast(t[fill], t["surface-3"]), `${fill} on surface-3`).toBeGreaterThanOrEqual(3.0);
+        }
+      });
+      it("preserves >= 4.5:1 badge text contrast (--fg-muted on --surface-3)", () => {
+        expect(contrast(t["fg-muted"], t["surface-3"]), "fg-muted on surface-3").toBeGreaterThanOrEqual(4.5);
       });
     });
   }

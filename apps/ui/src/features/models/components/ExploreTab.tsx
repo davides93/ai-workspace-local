@@ -164,7 +164,7 @@ function CuratedList({ list, jobs, installed }: { list: CatalogModel[]; jobs: Do
       ) : preset === "device" ? (
         <div className="mh-grid mh-gallery">
           {shown.map((c) => (
-            <GalleryCard key={c.id} model={c} job={findCatalogJob(jobs, c)} local={findInstalled(c, installed) ?? findSystem(c, installed)} onUse={setUse} />
+            <GalleryCard key={c.id} model={c} job={findCatalogJob(jobs, c)} local={findInstalled(c, installed) ?? findSystem(c, installed)} onUse={setUse} onSetToken={() => auth.open("hf")} />
           ))}
         </div>
       ) : (
@@ -226,7 +226,7 @@ function ProvidersExplore() {
   );
 }
 
-function GalleryCard({ model: c, job, local, onUse }: { model: CatalogModel; job?: DownloadProgress; local?: LocalModel; onUse: (m: LocalModel) => void }) {
+function GalleryCard({ model: c, job, local, onUse, onSetToken }: { model: CatalogModel; job?: DownloadProgress; local?: LocalModel; onUse: (m: LocalModel) => void; onSetToken: () => void }) {
   const pull = usePullModel({ handled: true });
   const cancel = useCancelDownload();
   const [preview, setPreview] = useState(false);
@@ -276,7 +276,7 @@ function GalleryCard({ model: c, job, local, onUse }: { model: CatalogModel; job
         )}
       </footer>
       {preview && local && <SystemPreview model={local} onClose={() => setPreview(false)} />}
-      {pull.isError && <InlineError error={pull.error} onSetToken={() => undefined} />}
+      {pull.isError && <InlineError error={pull.error} onSetToken={onSetToken} />}
     </article>
   );
 }

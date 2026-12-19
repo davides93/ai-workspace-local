@@ -60,8 +60,8 @@ describe("buildCommands", () => {
   });
   const run = (list: Command[], id: string) => { calls.length = 0; list.find((c) => c.id === id)!.run(); return [...calls]; };
 
-  it("simple: «Vai a» lists the chat only", () => {
-    expect(buildCommands(deps()).filter((c) => c.group === "go").map((c) => c.id)).toEqual(["go-chat"]);
+  it("simple: «Vai a» lists the five simple sections", () => {
+    expect(buildCommands(deps()).filter((c) => c.group === "go").map((c) => c.id)).toEqual(["go-home", "go-chat", "go-agents", "go-models", "go-settings"]);
   });
   it("developer: «Vai a» lists every one of the 19 sections", () => {
     expect(buildCommands(deps({ mode: "developer" })).filter((c) => c.group === "go")).toHaveLength(19);
