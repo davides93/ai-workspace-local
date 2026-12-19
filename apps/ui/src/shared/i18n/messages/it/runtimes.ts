@@ -90,7 +90,6 @@ export const runtimesIt = {
   "runtimes.avviato_con": "{name} avviato con {model}",
   "runtimes.impostazioni_di_salvate": "Impostazioni di {name} salvate",
   "runtimes.installazione_di_avviata": "Installazione di {name} avviata",
-  "runtimes.dettagli_e_impostazioni_di": "Dettagli e impostazioni di {name}",
   "runtimes.kind_sidecar": "Sidecar gestiti",
   "runtimes.kind_sidecar_desc": "Processi avviati, monitorati e fermati dall'app; parlano HTTP compatibile OpenAI.",
   "runtimes.kind_embedded": "Embedded",
@@ -113,4 +112,5 @@ export const runtimesIt = {
   "runtimes.acceleratori": "Acceleratori",
   "runtimes.caricato_label": "Caricato",
   "runtimes.progetto": "Progetto",
+  "runtimes.il_runtime": "il runtime «{name}»",
 } as const;

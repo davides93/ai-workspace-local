@@ -74,7 +74,7 @@ export function buildCommands(d: CommandDeps): Command[] {
       group: "actions",
       icon: "download",
       keywords: splitKeywords(t("shell.cmd_download_model_kw")),
-      run: () => (mode === "simple" ? d.askInChat(t("shell.cmd_download_model_prompt")) : d.go("/models/discover")),
+      run: () => (mode === "simple" ? d.askInChat(t("shell.cmd_download_model_prompt")) : d.go("/models/explore")),
     },
     ...(mode === "developer"
       ? [

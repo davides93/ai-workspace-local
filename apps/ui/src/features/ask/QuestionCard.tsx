@@ -4,6 +4,7 @@ import { useApi } from "../../shared/api/context";
 import type { Question, QuestionReply } from "../../shared/api/types";
 import { cx } from "../../shared/lib/cx";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
+import { isTypingTarget } from "../../shared/lib/keyboard";
 import { qk } from "../../shared/query/keys";
 import { Button, Field, Icon, Input, Select, SkeletonLines } from "../../shared/ui";
 import type { QuestionItem } from "../chat/model/items";
@@ -18,7 +19,6 @@ import {
   emptyChoice,
   formReply,
   initialFormValues,
-  isTypingTarget,
   pickChoice,
   questionTitle,
   typeOther,

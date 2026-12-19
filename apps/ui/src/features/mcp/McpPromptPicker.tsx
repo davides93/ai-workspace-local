@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApi } from "../../shared/api/context";
 import type { McpPromptInfo } from "../../shared/api/types";
 import { t, t as tr } from "../../shared/i18n";
-import { Button, Dialog, Field, Input, Select } from "../../shared/ui";
+import { Button, Dialog, Field, FieldError, Input, Select } from "../../shared/ui";
 /**
  * «Prompt MCP» (developer mode): pick a prompt of a connected server, fill its arguments, and the text it renders
  * goes into the message box. Nothing is sent: the person reads and edits it first.
@@ -20,12 +20,12 @@ export function McpPromptPicker({
   const [index, setIndex] = useState(0);
   const [args, setArgs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; field?: string } | null>(null);
   const p = prompts[index];
 
   const insert = async () => {
     const missing = p.arguments.find((a) => a.required && !(args[a.name] ?? "").trim());
-    if (missing) return setError(tr("mcp.compila", { name: missing.name }));
+    if (missing) return setError({ field: missing.name, message: tr("mcp.compila", { name: missing.name }) });
     setBusy(true);
     setError(null);
     try {
@@ -36,7 +36,7 @@ export function McpPromptPicker({
       onInsert(r.text);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr("mcp.il_server_non_ha_dato"));
+      setError({ message: e instanceof Error ? e.message : tr("mcp.il_server_non_ha_dato") });
       setBusy(false);
     }
   };
@@ -87,23 +87,24 @@ export function McpPromptPicker({
         {p.arguments.map((a) => (
           <Field
             key={a.name}
-            label={a.name + (a.required ? " *" : "")}
+            label={a.name}
+            required={Boolean(a.required)}
             htmlFor={`mcp-arg-${a.name}`}
             hint={a.description || undefined}
+            error={error?.field === a.name ? error.message : undefined}
           >
             <Input
               id={`mcp-arg-${a.name}`}
               value={args[a.name] ?? ""}
               autoComplete="off"
-              onChange={(e) => setArgs({ ...args, [a.name]: e.target.value })}
+              onChange={(e) => {
+                setArgs({ ...args, [a.name]: e.target.value });
+                if (error?.field === a.name) setError(null);
+              }}
             />
           </Field>
         ))}
-        {error && (
-          <span className="field-error" role="alert">
-            {error}
-          </span>
-        )}
+        {error && !error.field && <FieldError message={error.message} />}
       </form>
     </Dialog>
   );

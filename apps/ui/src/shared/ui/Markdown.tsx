@@ -2,6 +2,7 @@ import { createElement, Fragment, memo, type ReactNode, useEffect, useMemo, useS
 import { cx } from "../lib/cx";
 import { CodeBlock } from "./CodeBlock";
 import { type Block, type Inline, type ListItem, parseMarkdown } from "./markdownParse";
+import { ScrollRegion } from "./ScrollRegion";
 import "./markdown.css";
 
 import { t as tr } from "../i18n";
@@ -59,10 +60,16 @@ const MathView = memo(function MathView({ tex, display }: { tex: string; display
 
   if (display) {
     return markup ? (
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renderToString with trust: false produces trusted MathML markup
-      <div className="md-math-block" dangerouslySetInnerHTML={{ __html: markup }} />
+      <ScrollRegion
+        className="md-math-block"
+        label={tr("ui.formula_matematica")}
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renderToString with trust: false produces trusted MathML markup
+        dangerouslySetInnerHTML={{ __html: markup }}
+      />
     ) : (
-      <div className="md-math-block md-math-fallback">{tex}</div>
+      <ScrollRegion className="md-math-block md-math-fallback" label={tr("ui.formula_matematica")}>
+        {tex}
+      </ScrollRegion>
     );
   }
   return markup ? (
@@ -150,7 +157,7 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
       return <hr />;
     case "table":
       return (
-        <div className="md-table">
+        <ScrollRegion className="md-table" label={tr("ui.tabella")}>
           <table>
             <thead>
               <tr>
@@ -173,7 +180,7 @@ const BlockView = memo(function BlockView({ block }: { block: Block }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       );
   }
 });

@@ -3,7 +3,8 @@ import { Link } from "../../../app/router";
 import type { WorkflowDef, WorkflowRun } from "../../../shared/api/types";
 import { t as tr } from "../../../shared/i18n";
 import { formatDateTime } from "../../../shared/lib/format";
-import { Icon, Input, StatusPill, Toggle } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { Icon, Input, LiveStatus, StatusPill, Toggle } from "../../../shared/ui";
 import { summarizeTrigger } from "../model/triggers";
 
 const SEARCH_FROM = 7;
@@ -24,10 +25,17 @@ export function WorkflowList({
   togglingId: string | null;
 }) {
   const [query, setQuery] = useState("");
+  const [filtered, setFiltered] = useState(false);
   const q = query.trim().toLowerCase();
   const shown = q
     ? workflows.filter((w) => `${w.name} ${w.description ?? ""} ${w.id}`.toLowerCase().includes(q))
     : workflows;
+  const statusText = filtered
+    ? shown.length === 0
+      ? tr("workflows.nessun_workflow_corrisponde")
+      : tr("ui.risultati_trovati", { n: shown.length })
+    : null;
+  const live = useLiveAnnouncement(statusText);
   return (
     <div className="panel wf-list">
       {workflows.length >= SEARCH_FROM && (
@@ -37,10 +45,14 @@ export function WorkflowList({
             aria-label={tr("workflows.cerca_un_workflow")}
             placeholder={tr("workflows.cerca_un_workflow_2")}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setFiltered(true);
+              setQuery(e.target.value);
+            }}
           />
         </div>
       )}
+      <LiveStatus message={live.message} />
       <nav className="list" aria-label={tr("workflows.workflow")}>
         {selectedId === NEW && (
           <div className="list-item wf-item" aria-current="true">

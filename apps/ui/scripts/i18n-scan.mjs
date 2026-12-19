@@ -10,7 +10,21 @@
 // built outside components) are not counted; tests and mock fixtures are skipped.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import ts from "typescript";
+import {
+  forEachChild,
+  getJsxExpression,
+  getLine,
+  getText,
+  isJsxAttribute,
+  isJsxElement,
+  isJsxExpression,
+  isJsxFragment,
+  isJsxText,
+  isStaticString,
+  isStringLiteral,
+  parseSource,
+  staticStringValue,
+} from "./lib/ts-ast.mjs";
 
 const ROOT = process.env.I18N_SCAN_ROOT ?? new URL("../src", import.meta.url).pathname;
 const TEXT_ATTRS = new Set([
@@ -68,40 +82,34 @@ const files = [];
 const hits = [];
 for (const file of files) {
   const src = readFileSync(file, "utf8");
-  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const program = parseSource(src, { tsx: true });
   const rel = relative(ROOT, file).split(sep).join("/");
   const add = (node, text, kind) => {
-    const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-    hits.push({ file: rel, line: line + 1, kind, text: text.replace(/\s+/g, " ").trim() });
+    hits.push({ file: rel, line: getLine(node), kind, text: text.replace(/\s+/g, " ").trim() });
   };
   const visit = (node) => {
-    if (ts.isJsxText(node)) {
-      const text = node.getText(sf);
+    if (isJsxText(node)) {
+      const text = getText(node, src);
       if (letters.test(text) && !/^[\s]*[{}]/.test(text)) add(node, text, "text");
-    } else if (
-      ts.isJsxExpression(node) &&
-      node.expression &&
-      node.parent &&
-      (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
-    ) {
-      const e = node.expression;
-      if ((ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) && letters.test(e.text))
-        add(node, e.text, "expr");
-    } else if (ts.isJsxAttribute(node) && node.initializer) {
-      const name = node.name.getText(sf);
-      const init = node.initializer;
-      const lit = ts.isStringLiteral(init)
-        ? init
-        : ts.isJsxExpression(init) &&
-            init.expression &&
-            (ts.isStringLiteral(init.expression) || ts.isNoSubstitutionTemplateLiteral(init.expression))
-          ? init.expression
-          : null;
-      if (lit && TEXT_ATTRS.has(name) && letters.test(lit.text)) add(node, `${name}="${lit.text}"`, "attr");
+    } else if (isJsxExpression(node) && node.parent && (isJsxElement(node.parent) || isJsxFragment(node.parent))) {
+      const e = getJsxExpression(node);
+      if (e && isStaticString(e)) {
+        const value = staticStringValue(e);
+        if (letters.test(value)) add(node, value, "expr");
+      }
+    } else if (isJsxAttribute(node) && node.value) {
+      const name = getText(node.name, src);
+      const init = node.value;
+      const expr = getJsxExpression(init);
+      const lit = isStringLiteral(init) ? init : expr && isStaticString(expr) ? expr : null;
+      if (lit && TEXT_ATTRS.has(name)) {
+        const value = staticStringValue(lit);
+        if (letters.test(value)) add(node, `${name}="${value}"`, "attr");
+      }
     }
-    ts.forEachChild(node, visit);
+    forEachChild(node, visit);
   };
-  visit(sf);
+  visit(program);
 }
 
 const area = (f) => {

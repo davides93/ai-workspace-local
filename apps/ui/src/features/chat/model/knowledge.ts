@@ -1,6 +1,4 @@
-// Pure helpers for attaching Knowledge Base collections from the chat composer (`#` trigger and prompt context).
-
-import { t } from "../../../shared/i18n";
+// Pure helpers for attaching Knowledge Base collections from the chat composer (`#` trigger).
 
 export interface HashMatch {
   /** Start index of `#` in the textarea value. */
@@ -30,15 +28,4 @@ export function stripHashToken(value: string, start: number, end: number): strin
   const tail = value.slice(end);
   if (head.endsWith(" ") && tail.startsWith(" ")) return head + tail.slice(1);
   return head + tail;
-}
-
-/**
- * Prepends selected Knowledge Base collection names as explicit context to the outgoing message payload,
- * without changing the backend `startRun` schema.
- */
-export function withKnowledgeContext(text: string, collectionNames: readonly string[]): string {
-  const unique = [...new Set(collectionNames.map((n) => n.trim()).filter(Boolean))];
-  if (unique.length === 0) return text;
-  const prefix = t("chat.contesto_raccolte_prefisso", { names: unique.join(", ") });
-  return text ? `${prefix}\n\n${text}` : prefix;
 }

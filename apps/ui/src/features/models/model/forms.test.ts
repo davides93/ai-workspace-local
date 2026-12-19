@@ -1,27 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { authBody } from "../../../shared/api/http";
-import {
-  authPayload,
-  buildUrlRequest,
-  hasAuthChanges,
-  hostOf,
-  isHttpUrl,
-  validateEndpoint,
-  validateUrlForm,
-} from "./forms";
+import { authPayload, buildUrlRequest, hasAuthChanges, hostOf, validateEndpoint, validateUrlForm } from "./forms";
 
 const HASH = "a".repeat(64);
 
 describe("direct URL form", () => {
-  it("accepts only http(s) addresses", () => {
-    expect(isHttpUrl("https://huggingface.co/x/resolve/main/m.gguf")).toBe(true);
-    expect(isHttpUrl(" http://192.168.1.5:8080/m.gguf ")).toBe(true);
-    expect(isHttpUrl("ftp://x.org/m.gguf")).toBe(false);
-    expect(isHttpUrl("file:///etc/passwd")).toBe(false);
-    expect(isHttpUrl("javascript:alert(1)")).toBe(false);
-    expect(isHttpUrl("not a url")).toBe(false);
-  });
-
   it("reports what is wrong in Italian and nothing for a valid form", () => {
     expect(validateUrlForm({ url: "", fileName: "", sha256: "" }).url).toMatch(/indirizzo/);
     expect(validateUrlForm({ url: "x.org/a.gguf", fileName: "", sha256: "" }).url).toMatch(/http/);

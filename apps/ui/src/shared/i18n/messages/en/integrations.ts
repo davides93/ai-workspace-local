@@ -133,4 +133,6 @@ export const integrationsEn: Record<keyof typeof integrationsIt, string> = {
   "integrations.snippet_card_public": "The agent card is public",
   "integrations.snippet_send_message": "Send a message",
   "integrations.snippet_a2a_prompt": "Sort the PDFs in Downloads",
+  "integrations.l_agente_remoto": 'remote agent "{name}"',
+  "integrations.il_nuovo_agente_remoto": "the new remote agent",
 };

@@ -7,21 +7,19 @@ import { useSystem } from "../../shared/query/system";
 import { Page, PageHeader, QueryState, TabPanel, Tabs } from "../../shared/ui";
 import { isActiveDownload, useDownloads, useModels } from "./api";
 import { ActiveDownloadsStrip } from "./components/ActiveDownloadsStrip";
-import { CatalogTab } from "./components/CatalogTab";
-import { DiscoverTab } from "./components/DiscoverTab";
 import { DownloadsTab } from "./components/DownloadsTab";
-import { GalleryTab } from "./components/GalleryTab";
+import { ExploreTab } from "./components/ExploreTab";
 import { InstalledTab } from "./components/InstalledTab";
 import "./models.css";
 
 import { t as tr } from "../../shared/i18n";
 
-type Tab = "gallery" | "installed" | "discover" | "downloads" | "catalog" | "profiles";
-const TABS: Tab[] = ["gallery", "installed", "discover", "downloads", "catalog", "profiles"];
-/** Tab of `/models`: the gallery on iPhone and iPad, the installed models elsewhere. */
-const defaultTab = (): Tab => (isApplePhoneOrTablet() ? "gallery" : "installed");
+type Tab = "installed" | "explore" | "downloads" | "profiles";
+const TABS: Tab[] = ["installed", "explore", "downloads", "profiles"];
+/** Tab of `/models`: Explore (with device picks) on iPhone and iPad, installed models elsewhere. */
+const defaultTab = (): Tab => (isApplePhoneOrTablet() ? "explore" : "installed");
 
-/** Modelli: installed, live discovery on several providers, the download queue, and the curated catalog. */
+/** Modelli: installed models, unified Explore (curated + online providers), download queue, and inference profiles. */
 export function ModelsView() {
   const models = useModels();
   const downloads = useDownloads();
@@ -51,22 +49,18 @@ export function ModelsView() {
         value={tab}
         onChange={(t) => navigate(t === defaultTab() ? "/models" : `/models/${t}`)}
         tabs={[
-          { id: "gallery", label: tr("models.galleria") },
           { id: "installed", label: tr("models.disponibili_qui"), count: models.data?.length },
-          { id: "profiles", label: tr("models.profili") },
-          { id: "discover", label: tr("models.scopri") },
+          { id: "explore", label: tr("models.esplora") },
           { id: "downloads", label: tr("models.download"), count: jobs.filter(isActiveDownload).length || undefined },
-          { id: "catalog", label: tr("models.catalogo") },
+          { id: "profiles", label: tr("models.profili") },
         ]}
       />
       {tab !== "downloads" && <ActiveDownloadsStrip jobs={jobs} />}
       <TabPanel idPrefix="models" id={tab}>
-        {tab === "profiles" && <ProfilesPanel />}
-        {tab === "gallery" && <GalleryTab jobs={jobs} />}
         {tab === "installed" && <InstalledTab />}
-        {tab === "discover" && <DiscoverTab />}
+        {tab === "explore" && <ExploreTab jobs={jobs} />}
         {tab === "downloads" && <QueryState query={downloads}>{(list) => <DownloadsTab jobs={list} />}</QueryState>}
-        {tab === "catalog" && <CatalogTab jobs={jobs} />}
+        {tab === "profiles" && <ProfilesPanel />}
       </TabPanel>
     </Page>
   );

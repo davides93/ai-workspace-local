@@ -6,6 +6,12 @@ export const modelsIt = {
   "models.sezioni_dei_modelli": "Sezioni dei modelli",
   "models.galleria": "Galleria",
   "models.disponibili_qui": "Disponibili qui",
+  "models.esplora": "Esplora",
+  "models.esplora_modelli": "Esplora modelli",
+  "models.sorgente_modelli": "Sorgente dei modelli",
+  "models.curati": "Curati",
+  "models.provider_online": "Provider online",
+  "models.scelti_per_dispositivo": "Per questo dispositivo",
   "models.profili": "Profili",
   "models.scopri": "Scopri",
   "models.download": "Download",
@@ -334,4 +340,5 @@ export const modelsIt = {
   "models.updated_when": "aggiornato {when}",
   "models.esempio_indirizzo_modello": "https://esempio.org/modelli/qwen3-4b-Q4_K_M.gguf",
   "models.esempio_nome_file": "modello.gguf",
+  "models.il_provider": "il provider «{name}»",
 } as const;

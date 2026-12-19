@@ -25,7 +25,12 @@ describe("checkHooks", () => {
       [hook({ command: "  " }), hook({ timeout_s: 0 }), hook({ timeout_s: 601 }), hook({ timeout_s: 1.5 }), hook()],
       noProblem,
     );
-    expect(issues.filter((i) => i.level === "error").map((i) => i.index)).toEqual([0, 1, 2, 3]);
+    expect(issues.filter((i) => i.level === "error").map((i) => [i.index, i.field])).toEqual([
+      [0, "command"],
+      [1, "timeout_s"],
+      [2, "timeout_s"],
+      [3, "timeout_s"],
+    ]);
   });
 
   it("accepts every event the backend fires, and blocks saving on a filter the backend cannot parse as a glob", () => {
@@ -37,7 +42,7 @@ describe("checkHooks", () => {
       ),
     ).toEqual([]);
     const issues = checkHooks([hook({ matcher: "[x" })], (g) => (g === "[x" ? "classe [ non chiusa" : null));
-    expect(issues.map((i) => [i.index, i.level])).toEqual([[0, "error"]]);
+    expect(issues.map((i) => [i.index, i.level, i.field])).toEqual([[0, "error", "matcher"]]);
     expect(issues[0].message).toBe("Il filtro «[x» non è un glob valido (classe [ non chiusa).");
   });
 
@@ -46,6 +51,7 @@ describe("checkHooks", () => {
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({
       level: "error",
+      field: "event",
       message: expect.stringContaining("Evento «Nope» non valido: usa UserPromptSubmit, PreToolUse"),
     });
   });

@@ -17,7 +17,7 @@ const CHAT_URL = /#\/chat(\/ses_\w+)?$/;
 
 test.describe("addresses", () => {
   // The 5 allowed Simple routes stay on their own address.
-  for (const address of ["/", "/chat", "/agents/coder", "/models/discover", "/settings"]) {
+  for (const address of ["/", "/chat", "/agents/coder", "/models/explore", "/settings"]) {
     test(`${address} opens in simple mode`, async ({ page }) => {
       await openApp(page, address);
       if (address === "/chat") await expect(page).toHaveURL(CHAT_URL);
@@ -453,7 +453,7 @@ test.describe("downloads", () => {
   test("a download going on shows in a strip above the message box, with its progress, and the strip goes away when it is done", async ({
     page,
   }) => {
-    await openApp(page, "/models/catalog", { mode: "developer" });
+    await openApp(page, "/models/explore", { mode: "developer" });
     await startDownloadThenGoSimple(page);
     const strip = page.getByRole("region", { name: "Download in corso" });
     await expect(strip).toBeVisible();
@@ -511,7 +511,8 @@ test.describe("proactive assistant in simple chat", () => {
   }) => {
     await openApp(page, "/chat/ses_pdf");
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
-    await expect(sidebar.getByLabel("2 proposte in attesa", { exact: true })).toHaveText("2");
+    await expect(sidebar.getByRole("button", { name: "Altro 2 proposte in attesa", exact: true })).toBeVisible();
+    await expect(sidebar.locator(".nav-badge")).toHaveText("2");
 
     const strip = page.getByRole("region", { name: "Aggiornamenti dall'assistente" });
     await expect(strip).toBeVisible();
@@ -554,8 +555,8 @@ test.describe("proactive assistant in simple chat", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, "/chat/ses_pdf");
     const menuWrap = page.locator(".ws-menu-wrap");
-    await expect(menuWrap.getByRole("button", { name: "Altro" })).toBeVisible();
-    await expect(menuWrap.getByLabel("2 proposte in attesa")).toHaveText("2");
+    await expect(menuWrap.getByRole("button", { name: "Altro · 2 proposte in attesa", exact: true })).toBeVisible();
+    await expect(menuWrap.locator(".nav-badge")).toHaveText("2");
   });
 
   test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({

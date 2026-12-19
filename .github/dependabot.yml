@@ -31,3 +31,19 @@ updates:
     groups:
       actions-minor-patch:
         update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /crates/aiw-engine/assets/agent-computer
+    schedule:
+      interval: weekly
+    groups:
+      agent-computer-docker-minor-patch:
+        update-types: [minor, patch]

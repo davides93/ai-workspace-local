@@ -27,10 +27,10 @@ export function InstalledTab() {
           description={t("models.scarica_un_modello_adatto_a")}
           action={
             <>
-              <Button variant="primary" icon="download" onClick={() => navigate("/models/catalog")}>
+              <Button variant="primary" icon="download" onClick={() => navigate("/models/explore")}>
                 {t("models.apri_il_catalogo")}
               </Button>
-              <Button icon="search" onClick={() => navigate("/models/discover")}>
+              <Button icon="search" onClick={() => navigate("/models/explore?source=providers")}>
                 {t("models.scopri_modelli")}
               </Button>
             </>

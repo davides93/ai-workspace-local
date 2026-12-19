@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
-import { Button, Field, Input } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { Button, Field, Input, LiveStatus } from "../../../shared/ui";
 import { useKbSearch } from "../api";
 /** Tries the search the assistant uses: shows the passages found, with the document they come from. */
 export function SearchBox({ collectionName }: { collectionName?: string }) {
   const search = useKbSearch();
   const [q, setQ] = useState("");
+  const live = useLiveAnnouncement();
   const result = search.data;
   return (
     <section className="kb-search" aria-label={t("documents.cerca_nei_documenti")}>
@@ -15,7 +17,20 @@ export function SearchBox({ collectionName }: { collectionName?: string }) {
         className="kb-search-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (q.trim()) search.mutate({ query: q.trim(), collection: collectionName, max_results: 5 });
+          const trimmed = q.trim();
+          if (!trimmed) return;
+          search.mutate(
+            { query: trimmed, collection: collectionName, max_results: 5 },
+            {
+              onSuccess: (data) => {
+                live.announce(
+                  data.hits.length === 0
+                    ? t("documents.non_ho_trovato_nulla_in")
+                    : t("ui.risultati_trovati", { n: data.hits.length }),
+                );
+              },
+            },
+          );
         }}
       >
         <Field label={t("documents.cosa_cerchi")} htmlFor="kb-q" className="grow">
@@ -31,6 +46,7 @@ export function SearchBox({ collectionName }: { collectionName?: string }) {
           {t("documents.cerca")}
         </Button>
       </form>
+      <LiveStatus message={live.message} />
       {search.isError && (
         <p className="kb-error text-sm" role="alert">
           {errorMessage(search.error)}

@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getLocale } from "../i18n";
 import { blobToBase64 } from "../lib/base64";
 import { ApiError, HttpTransport } from "./http";
-import type { TransportCapabilities } from "./transport";
+import type { RunSubscriptionCallbacks, TransportCapabilities } from "./transport";
 import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript, WorkspaceEvent } from "./types";
 
 interface IpcResponse {
@@ -72,33 +72,50 @@ export class TauriTransport extends HttpTransport {
     });
   }
 
-  override subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void {
+  override subscribeRun(
+    runId: string,
+    onEvent: (e: AgEvent) => void,
+    callbacks?: RunSubscriptionCallbacks,
+  ): () => void {
     let unlisten: (() => void) | null = null;
     let closed = false;
     let lastSeq = -1;
     const deliver = (seq: number, ev: AgEvent) => {
-      if (seq <= lastSeq) return; // replay and live stream can overlap
+      if (closed || seq <= lastSeq) return; // replay and live stream can overlap
       lastSeq = seq;
       onEvent(ev);
     };
     const buffered: { seq: number; event: AgEvent }[] = [];
     let replayed = false;
+    const reportError = (err: unknown) => {
+      if (closed) return;
+      callbacks?.onError?.(err);
+      callbacks?.onStatus?.("error", { error: err });
+    };
     listen<{ run_id: string; seq: number; event: AgEvent }>("aiw://run-event", (msg) => {
-      if (msg.payload.run_id !== runId) return;
+      if (closed || msg.payload.run_id !== runId) return;
       if (!replayed) buffered.push(msg.payload);
       else deliver(msg.payload.seq, msg.payload.event);
-    }).then((fn) => {
-      if (closed) fn();
-      else unlisten = fn;
-    });
+    })
+      .then((fn) => {
+        if (closed) fn();
+        else unlisten = fn;
+      })
+      .catch(reportError);
     // Replay what happened before the listener was attached, then flush the live buffer.
     invoke<{ seq: number; event: AgEvent }[]>("aiw_run_events", { runId })
-      .catch(() => [] as { seq: number; event: AgEvent }[])
       .then((evs) => {
-        for (const e of evs) deliver(e.seq, e.event);
+        if (closed) return;
+        callbacks?.onStatus?.("connected");
+        evs.forEach((e) => {
+          deliver(e.seq, e.event);
+        });
         replayed = true;
-        for (const e of buffered.splice(0)) deliver(e.seq, e.event);
-      });
+        buffered.splice(0).forEach((e) => {
+          deliver(e.seq, e.event);
+        });
+      })
+      .catch(reportError);
     return () => {
       closed = true;
       unlisten?.();

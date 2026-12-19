@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { FieldSchema } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
-import { Input, Select, TagInput, Toggle } from "../../../shared/ui";
+import { cx } from "../../../shared/lib/cx";
+import { FieldError, Input, Select, TagInput, Toggle } from "../../../shared/ui";
 import { parseNumber } from "../model/config";
 
 /** Draft text of an input: follows the saved value whenever that changes (another layer, a reset, a save). */
@@ -68,6 +69,8 @@ function NumberSetting({
   const [draft, setDraft] = useDraft(shown);
   const parsed = parseNumber(draft, field);
   const dirty = draft !== shown;
+  const showError = dirty && !parsed.ok;
+  const errorId = `${id}-err`;
   const step = field.step ?? (field.type === "integer" ? 1 : 0.01);
   const ranged = field.minimum !== undefined && field.maximum !== undefined && field.maximum - field.minimum <= 100000;
   const commit = (raw: string) => {
@@ -90,12 +93,14 @@ function NumberSetting({
             onKeyUp={(e) => commit(e.currentTarget.value)}
           />
         )}
-        <input
+        <Input
           id={id}
-          className={`input mono num${ranged ? " input-num" : ""}`}
+          mono
+          className={cx("num", ranged && "input-num")}
           inputMode="decimal"
           value={draft}
-          aria-invalid={dirty && !parsed.ok}
+          aria-invalid={showError ? true : undefined}
+          aria-describedby={showError ? errorId : undefined}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => dirty && commit(draft)}
           onKeyDown={(e) => {
@@ -104,11 +109,7 @@ function NumberSetting({
           }}
         />
       </div>
-      {dirty && !parsed.ok && (
-        <span className="field-error" role="alert">
-          {parsed.error}
-        </span>
-      )}
+      {showError && <FieldError id={errorId} message={parsed.error} />}
     </>
   );
 }

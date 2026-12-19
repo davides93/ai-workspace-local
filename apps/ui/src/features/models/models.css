@@ -1,6 +1,12 @@
 /* Modelli: the model hub. Design tokens only (shared/styles/tokens.css); every class here starts with mh-. */
 
 /* ---------- Toolbars, counters, notes ---------- */
+.mh-explore-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
 .mh-toolbar {
   display: flex;
   flex-wrap: wrap;

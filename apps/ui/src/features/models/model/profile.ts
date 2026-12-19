@@ -1,4 +1,5 @@
 import type { InferenceProfile, LocalModel, RuntimeCompat } from "../../../shared/api/types";
+import { slugify, uniqueSlug } from "../../../shared/lib/slug";
 
 /** Profiles that run `modelId` (they stop working if the model is deleted). */
 export function profilesUsingModel(profiles: InferenceProfile[], modelId: string): InferenceProfile[] {
@@ -19,26 +20,6 @@ export function pickRuntime(model: Pick<LocalModel, "runtime_compat">, preferred
   const usable = runtimeOptions(model).filter((r) => r.available);
   if (preferred && usable.some((r) => r.id === preferred)) return preferred;
   return usable[0]?.id ?? null;
-}
-
-/** Lowercase ASCII slug of a name ("Qwen3.5 · Veloce" -> "qwen3-5-veloce"); never empty. */
-export function slugify(name: string): string {
-  const s = name
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
-  return s || "profilo";
-}
-
-/** `base`, or `base-2`, `base-3`… when the id is taken. */
-export function uniqueId(base: string, taken: Iterable<string>): string {
-  const used = new Set(taken);
-  if (!used.has(base)) return base;
-  for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
 /** The profile with another model and runtime. A context larger than the model's window is brought back to it. */
@@ -63,7 +44,7 @@ export function newProfileFor(
   const clean = name.trim();
   const context = Math.min(model.context_length ?? 8192, 32768);
   return {
-    id: uniqueId(slugify(clean), takenIds),
+    id: uniqueSlug(slugify(clean, "profilo"), takenIds, []),
     name: clean,
     description: `${model.name}`,
     runtime_id: runtimeId,

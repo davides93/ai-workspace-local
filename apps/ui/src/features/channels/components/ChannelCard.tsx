@@ -3,7 +3,20 @@ import type { AgentProfile, ChannelInfo, ChannelMode, ChannelPairing } from "../
 import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
-import { Button, Field, Icon, Input, Led, Pill, Segmented, Select, TagInput, Toggle } from "../../../shared/ui";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
+import {
+  Button,
+  Field,
+  Icon,
+  Input,
+  Led,
+  Pill,
+  Segmented,
+  Select,
+  TagInput,
+  Toggle,
+  UnsavedChangesDialog,
+} from "../../../shared/ui";
 import { useDeleteChannel, usePairChannel, useTestChannel, useUpdateChannel } from "../api";
 import {
   alwaysOnNote,
@@ -51,18 +64,34 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
   const state = channel.status.state;
   const busy = update.isPending || remove.isPending;
 
-  const save = () => {
-    setError(null);
-    update.mutate(
-      { id: channel.id, patch },
-      {
-        onSuccess: () => {
-          setTyped({});
-          toast(t("channels.canale_salvato"));
-        },
-        onError: (e) => setError(errorMessage(e)),
-      },
+  const reset = () => {
+    setName(channel.name);
+    setMode(channel.mode);
+    setAllowed(channel.allowed);
+    setSettings(
+      Object.fromEntries(
+        info.settings.map((f) => [
+          f.key,
+          typeof channel.settings[f.key] === "string" ? (channel.settings[f.key] as string) : "",
+        ]),
+      ),
     );
+    setTyped({});
+    setError(null);
+  };
+  const guard = useUnsavedGuard(dirty, { onDiscard: reset });
+
+  const save = async (): Promise<boolean> => {
+    setError(null);
+    try {
+      await update.mutateAsync({ id: channel.id, patch });
+      setTyped({});
+      toast(t("channels.canale_salvato"));
+      return true;
+    } catch (e) {
+      setError(errorMessage(e));
+      return false;
+    }
   };
   const setEnabled = (on: boolean) => {
     setError(null);
@@ -228,7 +257,7 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
         </p>
       )}
       <div className="row">
-        <Button variant="primary" disabled={!dirty || busy} onClick={save}>
+        <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
           {t("channels.salva")}
         </Button>
         <Button
@@ -277,6 +306,13 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
           })}
         </p>
       )}
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={t("channels.il_canale", { name: channel.name })}
+        onSave={save}
+        saving={update.isPending}
+        canSave={!busy}
+      />
     </article>
   );
 }

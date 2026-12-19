@@ -215,10 +215,13 @@ export function moveItem<T>(list: readonly T[], from: number, delta: number): T[
   return next;
 }
 
+export type RuleIssueField = "tool" | "pattern" | "action";
+
 export interface RuleIssue {
   index: number;
   level: "error" | "warn";
   message: string;
+  field?: RuleIssueField;
 }
 
 const ACTIONS: readonly PolicyAction[] = ["allow", "ask", "deny"];
@@ -231,21 +234,34 @@ export function checkRules(rules: readonly PolicyRule[], problem: (glob: string)
   const issues: RuleIssue[] = [];
   rules.forEach((r, index) => {
     const tool = r.tool.trim();
-    if (!tool) issues.push({ index, level: "error", message: t("security.indica_il_tool_a_cui") });
+    if (!tool) issues.push({ index, level: "error", field: "tool", message: t("security.indica_il_tool_a_cui") });
     else {
       const p = problem(tool);
-      if (p) issues.push({ index, level: "error", message: t("security.il_tool_non_e_un", { tool, error: p }) });
+      if (p)
+        issues.push({
+          index,
+          level: "error",
+          field: "tool",
+          message: t("security.il_tool_non_e_un", { tool, error: p }),
+        });
     }
     if (!ACTIONS.includes(r.action))
       issues.push({
         index,
         level: "error",
+        field: "action",
         message: t("security.azione_non_valida_usa_allow", { action: String(r.action) }),
       });
     const pattern = r.pattern?.trim();
     if (pattern) {
       const p = problem(pattern);
-      if (p) issues.push({ index, level: "error", message: t("security.il_pattern_non_e_un", { pattern, error: p }) });
+      if (p)
+        issues.push({
+          index,
+          level: "error",
+          field: "pattern",
+          message: t("security.il_pattern_non_e_un", { pattern, error: p }),
+        });
     }
   });
   const seen = new Map<string, number>();

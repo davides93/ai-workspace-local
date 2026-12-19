@@ -3,6 +3,7 @@ import { Link } from "../../../app/router";
 import type { LocalModel, RuntimeInfo } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   Button,
   Chip,
@@ -16,6 +17,7 @@ import {
   Select,
   StatusPill,
   Toggle,
+  UnsavedChangesDialog,
 } from "../../../shared/ui";
 import { useRuntimeAction, useUpdateRuntimeSettings } from "../api";
 import { apiLabel, compatibleModels, FIT_META, settingsDirty } from "../model/runtimes";
@@ -45,16 +47,21 @@ export function RuntimeDrawer({
   const active = r.status === "running" || r.status === "starting";
   const canStart = !active && r.status !== "unsupported" && r.status !== "installable";
   const pending = update.isPending || action.isPending;
+  const guard = useUnsavedGuard(dirty, { onDiscard: () => setDraft(r.settings) });
+  const requestClose = () => guard.guardAction(onClose);
 
-  const save = () => update.mutate({ id: r.id, settings: draft });
+  const save = async (): Promise<boolean> => {
+    try {
+      await update.mutateAsync({ id: r.id, settings: draft });
+      return true;
+    } catch {
+      return false; // the failure is already shown as a toast
+    }
+  };
   const start = async () => {
     // Settings first, so the process starts with what the form shows.
     if (dirty) {
-      try {
-        await update.mutateAsync({ id: r.id, settings: draft });
-      } catch {
-        return; // the failure is already shown as a toast
-      }
+      if (!(await save())) return;
     }
     action.mutate({ runtime: r, action: "start", model: chosen?.id });
   };
@@ -63,12 +70,12 @@ export function RuntimeDrawer({
     <Drawer
       title={r.name}
       subtitle={`${r.kind} · ${apiLabel(r.api)} · ${r.platforms.join(" / ")}`}
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
           {dirty && <span className="faint text-sm grow">{t("runtimes.modifiche_non_salvate")}</span>}
-          <Button onClick={onClose}>{dirty ? t("runtimes.annulla") : t("runtimes.chiudi")}</Button>
-          <Button variant="primary" onClick={save} disabled={!dirty || pending}>
+          <Button onClick={requestClose}>{dirty ? t("runtimes.annulla") : t("runtimes.chiudi")}</Button>
+          <Button variant="primary" onClick={() => void save()} disabled={!dirty || pending}>
             {update.isPending ? t("runtimes.salvo") : t("runtimes.salva_impostazioni")}
           </Button>
         </>
@@ -146,7 +153,7 @@ export function RuntimeDrawer({
           <p className="muted text-sm">
             {tNode(
               "runtimes.no_compatible_model",
-              { link: <Link to="/models/discover">{t("runtimes.cerca_un_modello")}</Link> },
+              { link: <Link to="/models/explore?source=providers">{t("runtimes.cerca_un_modello")}</Link> },
               { formats: r.formats.map((f) => `.${f}`).join(", ") || "—" },
             )}
           </p>
@@ -210,6 +217,13 @@ export function RuntimeDrawer({
         </p>
       )}
       <RuntimeLogs runtimeId={r.id} />
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={t("runtimes.il_runtime", { name: r.name })}
+        onSave={save}
+        saving={update.isPending}
+        canSave={!pending}
+      />
     </Drawer>
   );
 }

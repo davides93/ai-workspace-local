@@ -3,11 +3,13 @@ import type { HookConfig, HookEvent } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { type Keyed, keyed, keyedOne, moveRow, unkeyed } from "../../../shared/lib/keyedList";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   Button,
   EmptyState,
   Field,
+  FieldError,
   Icon,
   Input,
   Panel,
@@ -32,6 +34,7 @@ export function HooksEditor() {
     normalize: normalizeHooks,
   });
   const rows = useMemo(() => draft ?? [], [draft]);
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLOListElement, HTMLButtonElement>(rows.length);
   const guard = useUnsavedGuard(dirty, { onDiscard: reset });
   const issues = useMemo(() => checkHooks(unkeyed(rows), globProblem), [rows]);
   const hasError = issues.some((i) => i.level === "error");
@@ -75,18 +78,24 @@ export function HooksEditor() {
               title={t("security.nessun_hook")}
               description={t("security.un_hook_esegue_un_comando")}
               action={
-                <Button variant="primary" icon="plus" onClick={add}>
+                <Button ref={fallbackRef} variant="primary" icon="plus" onClick={add}>
                   {t("security.aggiungi_un_hook")}
                 </Button>
               }
             />
           ) : (
             <div className="stack">
-              <ol className="hook-list" aria-label={t("security.hook")}>
+              <ol ref={listRef} className="hook-list" aria-label={t("security.hook")}>
                 {rows.map(({ uid, value: h }, i) => {
                   const info = hookEvent(h.event);
                   const n = i + 1;
                   const mine = issues.filter((x) => x.index === i);
+                  const eventError = mine.find((x) => x.level === "error" && x.field === "event")?.message;
+                  const matcherError = mine.find((x) => x.level === "error" && x.field === "matcher")?.message;
+                  const timeoutError = mine.find((x) => x.level === "error" && x.field === "timeout_s")?.message;
+                  const commandError = mine.find((x) => x.level === "error" && x.field === "command")?.message;
+                  const rowErrors = mine.filter((x) => x.level === "error" && !x.field).map((x) => x.message);
+                  const rowWarns = mine.filter((x) => x.level === "warn").map((x) => x.message);
                   return (
                     <li key={uid} className="hook-row">
                       <span className="rule-n" aria-hidden="true">
@@ -95,6 +104,7 @@ export function HooksEditor() {
                       <Field
                         label={t("security.evento_dell_hook", { n })}
                         htmlFor={`hook-event-${uid}`}
+                        error={eventError}
                         className="hook-event"
                       >
                         <Select
@@ -113,6 +123,7 @@ export function HooksEditor() {
                       <Field
                         label={t("security.filtro_sul_tool_dell_hook", { n })}
                         htmlFor={`hook-matcher-${uid}`}
+                        error={matcherError}
                         className="hook-matcher"
                       >
                         <Input
@@ -127,6 +138,7 @@ export function HooksEditor() {
                       <Field
                         label={t("security.timeout_in_secondi_dell_hook", { n })}
                         htmlFor={`hook-timeout-${uid}`}
+                        error={timeoutError}
                         className="hook-timeout"
                       >
                         <Input
@@ -147,12 +159,16 @@ export function HooksEditor() {
                           count={rows.length}
                           noun={t("security.l_hook", { n })}
                           onMove={(d) => setDraft((r) => moveRow(r, uid, d))}
-                          onRemove={() => setDraft((r) => r.filter((x) => x.uid !== uid))}
+                          onRemove={() => {
+                            markRemoved(i);
+                            setDraft((r) => r.filter((x) => x.uid !== uid));
+                          }}
                         />
                       </div>
                       <Field
                         label={t("security.comando_dell_hook", { n })}
                         htmlFor={`hook-command-${uid}`}
+                        error={commandError}
                         className="hook-command"
                       >
                         <Input
@@ -171,14 +187,11 @@ export function HooksEditor() {
                           {tNode("security.hook_receives", { stdin: <code>{info.stdin}</code> })} {info.can}
                         </p>
                       )}
-                      {mine.length > 0 && (
-                        <ul className="rule-issues">
-                          {mine.map((x) => (
-                            <li key={x.message} className={x.level === "error" ? "field-error" : "row-warn"}>
-                              {x.message}
-                            </li>
-                          ))}
-                        </ul>
+                      {rowErrors.length > 0 && (
+                        <FieldError id={`hook-${uid}-err`} message={rowErrors} className="rule-issues" />
+                      )}
+                      {rowWarns.length > 0 && (
+                        <FieldError id={`hook-${uid}-warn`} message={rowWarns} tone="warn" className="rule-issues" />
                       )}
                     </li>
                   );

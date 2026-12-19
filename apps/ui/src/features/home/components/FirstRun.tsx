@@ -12,7 +12,7 @@ import { t, t as tr } from "../../../shared/i18n";
 import { defaultAgentId } from "../../../shared/lib/agents";
 import { cx } from "../../../shared/lib/cx";
 import { formatBytes, formatPercent } from "../../../shared/lib/format";
-import { Button, Icon, Meter, Panel } from "../../../shared/ui";
+import { AccessibleText, Button, Icon, Meter, Panel } from "../../../shared/ui";
 import { useAgents } from "../../agents/api";
 import { useCreateSession } from "../../chat/api";
 import { isActiveDownload, useCatalog, useDownloads, usePullModel, useRecommend } from "../../models/api";
@@ -118,11 +118,11 @@ function stepBody(id: ChecklistId, c: StepContext, done: boolean): { detail: Rea
                 {t("home.scarica", { name: rec.name })}
               </Button>
             )}
-            <Link to="/models/discover" className={cx("btn sm", !rec && "primary")}>
+            <Link to="/models/explore?source=providers" className={cx("btn sm", !rec && "primary")}>
               {rec ? t("home.altri_modelli") : t("home.scopri_modelli")}
             </Link>
             {rec && (
-              <Link to="/models/catalog" className="btn sm ghost">
+              <Link to="/models/explore" className="btn sm ghost">
                 {t("home.catalogo")}
               </Link>
             )}
@@ -215,12 +215,12 @@ export function FirstRun({
       className="hm-firstrun"
       actions={
         <>
-          <span
+          <AccessibleText
             className="faint text-sm num"
-            aria-label={tr("home.passi_su_completati", { done, length: steps.length })}
+            label={tr("home.passi_su_completati", { done, length: steps.length })}
           >
             {t("home.di", { done, length: steps.length })}
-          </span>
+          </AccessibleText>
           <Button size="sm" variant="ghost" onClick={onDismiss} title={tr("home.nasconde_questo_elenco")}>
             {t("home.nascondi")}
           </Button>

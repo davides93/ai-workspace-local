@@ -3,8 +3,19 @@ import type { McpSandbox, McpServer } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { SECRET_MASK } from "../../../shared/lib/secrets";
 import { splitShellWords } from "../../../shared/lib/tokens";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import { useSystem } from "../../../shared/query/system";
-import { Button, Drawer, Field, Icon, Input, KeyValueEditor, TagInput, Toggle } from "../../../shared/ui";
+import {
+  Button,
+  Drawer,
+  Field,
+  Icon,
+  Input,
+  KeyValueEditor,
+  TagInput,
+  Toggle,
+  UnsavedChangesDialog,
+} from "../../../shared/ui";
 import {
   draftFromServer,
   draftToPayload,
@@ -73,7 +84,7 @@ export function McpServerDrawer({
   /** Names of the other servers, for the duplicate check. */
   others: string[];
   saving: boolean;
-  onSave: (payload: McpPayload) => void;
+  onSave: (payload: McpPayload) => Promise<boolean> | void;
   onClose: () => void;
 }) {
   const system = useSystem();
@@ -81,31 +92,50 @@ export function McpServerDrawer({
   const [draft, setDraft] = useState<McpDraft>(() =>
     server ? draftFromServer(server) : emptyDraft(isolationAvailable),
   );
+  const [initial] = useState(() => JSON.stringify(draft));
   const [submitted, setSubmitted] = useState(false);
   const errors = validateDraft(draft, others);
   const shown = submitted ? errors : {};
+  const dirty = JSON.stringify(draft) !== initial;
+  const guard = useUnsavedGuard(dirty);
+  const requestClose = () => guard.guardAction(onClose);
   const patch = (p: Partial<McpDraft>) => setDraft((d) => ({ ...d, ...p }));
   const split = draft.transport === "stdio" ? splitCommandLine(draft) : null;
   const renamed = !!server && normalizeName(draft.name) !== server.name && normalizeName(draft.name) !== "";
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  const saveDraft = async (): Promise<boolean> => {
     setSubmitted(true);
     const first = (["name", "command", "url"] as const).find((k) => errors[k]);
-    if (first) return void document.getElementById(`mcp-${first}`)?.focus();
-    if (errors.env) return void document.getElementById("mcp-env-v0")?.focus();
-    if (errors.headers) return void document.getElementById("mcp-hdr-v0")?.focus();
-    if (Object.keys(errors).length === 0) onSave(draftToPayload(draft));
+    if (first) {
+      document.getElementById(`mcp-${first}`)?.focus();
+      return false;
+    }
+    if (errors.env) {
+      document.getElementById("mcp-env-v0")?.focus();
+      return false;
+    }
+    if (errors.headers) {
+      document.getElementById("mcp-hdr-v0")?.focus();
+      return false;
+    }
+    if (Object.keys(errors).length > 0) return false;
+    const res = await onSave(draftToPayload(draft));
+    return res !== false;
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void saveDraft();
   };
 
   return (
     <Drawer
       title={server ? tr("capabilities.modifica", { name: server.name }) : tr("capabilities.nuovo_server_mcp")}
       subtitle={tr("capabilities.i_suoi_tool_diventano_disponibili")}
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
-          <Button onClick={onClose}>{tr("capabilities.annulla")}</Button>
+          <Button onClick={requestClose}>{tr("capabilities.annulla")}</Button>
           <Button variant="primary" type="submit" form="mcp-form" disabled={saving}>
             {saving ? tr("capabilities.salvo") : tr("capabilities.salva_e_collega")}
           </Button>
@@ -349,6 +379,15 @@ export function McpServerDrawer({
           />
         </div>
       </form>
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={
+          server ? tr("capabilities.il_server_mcp", { name: server.name }) : tr("capabilities.il_nuovo_server_mcp")
+        }
+        onSave={saveDraft}
+        saving={saving}
+        canSave={Object.keys(errors).length === 0}
+      />
     </Drawer>
   );
 }

@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { t, tNode } from "../../../shared/i18n";
-import { IconButton, Select } from "../../../shared/ui";
+import { AccessibleText, IconButton, Select } from "../../../shared/ui";
 import type { Page } from "../model/filter";
 export const PAGE_SIZES = [25, 50, 100] as const;
 
@@ -48,9 +48,9 @@ export function Pager({
           disabled={page.page <= 1}
           onClick={() => onPage(page.page - 1)}
         />
-        <span className="text-sm num" aria-label={t("activity.pagina_di", { page: page.page, pages: page.pages })}>
+        <AccessibleText className="text-sm num" label={t("activity.pagina_di", { page: page.page, pages: page.pages })}>
           {page.page} / {page.pages}
-        </span>
+        </AccessibleText>
         <IconButton
           aria-label={t("activity.pagina_successiva")}
           icon="forward"

@@ -11,7 +11,8 @@ import {
   THINKING_LABEL,
   THINKING_MODES,
 } from "../../../shared/lib/thinking";
-import { Button, Dialog, Field, Input, Select, StatusPill } from "../../../shared/ui";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
+import { Button, Dialog, Field, Input, Select, StatusPill, UnsavedChangesDialog } from "../../../shared/ui";
 import { pickRuntime } from "../../models/model/profile";
 import {
   AUTO_RUNTIME,
@@ -58,7 +59,7 @@ export function ProfileDialog({
   runtimes: RuntimeInfo[];
   models: LocalModel[];
   saving: boolean;
-  onSave: (p: InferenceProfile) => void;
+  onSave: (p: InferenceProfile) => Promise<boolean> | void;
   onClose: () => void;
 }) {
   const isNew = profile === null;
@@ -75,8 +76,11 @@ export function ProfileDialog({
   const showCustom = custom || fits.length === 0;
   const all = validateProfile(draft, { runtimes, models });
   const [initial] = useState(() => JSON.stringify(draft));
+  const dirty = JSON.stringify(draft) !== initial;
+  const guard = useUnsavedGuard(dirty);
+  const requestClose = () => guard.guardAction(onClose);
   // Errors show up once the form has been touched; the button stays off until it is valid.
-  const issues = JSON.stringify(draft) === initial ? all.filter((i) => i.level === "warn") : all;
+  const issues = !dirty ? all.filter((i) => i.level === "warn") : all;
   const runtime = runtimes.find((r) => r.id === draft.runtime_id);
   const auto = draft.runtime_id === AUTO_RUNTIME;
   const set = (patch: Partial<InferenceProfile>) => setDraft((d) => ({ ...d, ...patch }));
@@ -110,21 +114,22 @@ export function ProfileDialog({
     set({ runtime_id, model: keepCustom ? draft.model : modelAfterRuntimeChange(draft.model, models, runtime_id) });
     setCustom(keepCustom);
   };
-  const submit = () => {
-    if (hasProfileErrors(all)) return;
+  const submit = async (): Promise<boolean> => {
+    if (hasProfileErrors(all)) return false;
     const out = normalizeProfile(draft);
-    onSave(isNew ? { ...out, id: idForProfile(out.name, profiles) } : out);
+    const res = await onSave(isNew ? { ...out, id: idForProfile(out.name, profiles) } : out);
+    return res !== false;
   };
 
   return (
     <Dialog
       title={isNew ? t("agents.nuovo_profilo_di_inferenza") : t("agents.modifica", { name: profile.name })}
       size="lg"
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
-          <Button onClick={onClose}>{t("agents.annulla")}</Button>
-          <Button variant="primary" onClick={submit} disabled={saving || hasProfileErrors(all)}>
+          <Button onClick={requestClose}>{t("agents.annulla")}</Button>
+          <Button variant="primary" onClick={() => void submit()} disabled={saving || hasProfileErrors(all)}>
             {saving ? t("agents.salvataggio") : isNew ? t("agents.crea_profilo") : t("agents.salva")}
           </Button>
         </>
@@ -134,7 +139,7 @@ export function ProfileDialog({
         className="form-grid"
         onSubmit={(e) => {
           e.preventDefault();
-          submit();
+          void submit();
         }}
         noValidate
       >
@@ -475,6 +480,13 @@ export function ProfileDialog({
           {t("agents.salva")}
         </button>
       </form>
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={isNew ? t("agents.il_nuovo_profilo") : t("agents.il_profilo", { name: profile.name })}
+        onSave={submit}
+        saving={saving}
+        canSave={!hasProfileErrors(all)}
+      />
     </Dialog>
   );
 }

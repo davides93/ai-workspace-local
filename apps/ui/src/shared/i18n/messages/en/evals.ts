@@ -159,4 +159,6 @@ export const evalsEn: Record<keyof typeof evalsIt, string> = {
   "evals.verdict_best": "Variant {number} beats the current prompt: you can apply it to the agent.",
   "evals.blank_suite_name": "New suite",
   "evals.blank_suite_prompt": "Create note.md containing hello",
+  "evals.la_suite": 'suite "{name}"',
+  "evals.la_nuova_suite": "the new suite",
 };

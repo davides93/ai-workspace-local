@@ -66,7 +66,7 @@ function MemoryBudget({ device: d }: { device: SystemInfo["device"] }) {
         />
         <p className="faint text-xs">
           {budgetRule(d)}{" "}
-          <Link to="/models/catalog" className="link-more">
+          <Link to="/models/explore?compat=1" className="link-more">
             {t("devices.modelli_che_ci_stanno")} <Icon name="forward" size={13} />
           </Link>
         </p>

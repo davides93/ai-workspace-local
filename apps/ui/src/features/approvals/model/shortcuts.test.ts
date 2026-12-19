@@ -3,7 +3,6 @@ import {
   APPROVAL_SHORTCUT_ALLOW,
   APPROVAL_SHORTCUT_DENY,
   approvalShortcut,
-  isTypingTarget,
   moveSelection,
   pendingLabel,
 } from "./shortcuts";
@@ -84,13 +83,6 @@ describe("approval shortcuts", () => {
     expect(moveSelection(2, 3, "next")).toBe(0);
     expect(moveSelection(1, 3, "next")).toBe(2);
     expect(moveSelection(0, 0, "next")).toBe(0);
-  });
-  it("recognizes fields where letters are text", () => {
-    expect(isTypingTarget({ tagName: "INPUT" } as unknown as EventTarget)).toBe(true);
-    expect(isTypingTarget({ tagName: "TEXTAREA" } as unknown as EventTarget)).toBe(true);
-    expect(isTypingTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget)).toBe(true);
-    expect(isTypingTarget({ tagName: "BUTTON" } as unknown as EventTarget)).toBe(false);
-    expect(isTypingTarget(null)).toBe(false);
   });
   it("exports Alt+Shift+A and Alt+Shift+N shortcut constants", () => {
     expect(APPROVAL_SHORTCUT_ALLOW).toBe("Alt+Shift+A");

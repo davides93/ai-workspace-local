@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalRequest } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
+import { isTypingTarget } from "../../../shared/lib/keyboard";
 import { Drawer } from "../../../shared/ui";
 import { useRespondApproval } from "../api";
-import { approvalShortcut, isTypingTarget, moveSelection, pendingLabel } from "../model/shortcuts";
+import { approvalShortcut, moveSelection, pendingLabel } from "../model/shortcuts";
 import { ApprovalCard } from "./ApprovalCard";
 /**
  * Side drawer with every pending confirmation. Alt+Shift+A allows and Alt+Shift+N denies the

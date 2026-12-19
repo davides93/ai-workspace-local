@@ -449,5 +449,179 @@ fn route_message(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, kb_search, kb_ingest, chunker, store, route_message, session_images);
+// ------------------------------------------------------------------------------------ models
+
+fn tiny_gguf() -> Vec<u8> {
+    fn kv(b: &mut Vec<u8>, key: &str, ty: u32, val: &[u8]) {
+        b.extend((key.len() as u64).to_le_bytes());
+        b.extend(key.as_bytes());
+        b.extend(ty.to_le_bytes());
+        b.extend(val);
+    }
+    fn string(s: &str) -> Vec<u8> {
+        let mut v = (s.len() as u64).to_le_bytes().to_vec();
+        v.extend(s.as_bytes());
+        v
+    }
+    let mut b = b"GGUF".to_vec();
+    b.extend(3u32.to_le_bytes());
+    b.extend(0u64.to_le_bytes());
+    b.extend(4u64.to_le_bytes());
+    kv(&mut b, "general.architecture", 8, &string("qwen3"));
+    kv(&mut b, "general.name", 8, &string("Qwen3 Bench"));
+    kv(&mut b, "qwen3.context_length", 4, &40960u32.to_le_bytes());
+    kv(&mut b, "general.file_type", 4, &15u32.to_le_bytes());
+    b
+}
+
+fn models_hot_paths(c: &mut Criterion) {
+    let rt = runtime();
+    let mut g = c.benchmark_group("models");
+    g.sample_size(20);
+
+    // Repeated catalog_with_overlay reads with a valid overlay file.
+    let overlay_dir = tempfile::tempdir().unwrap();
+    let overlay_path = overlay_dir.path().join(aiw_models::CATALOG_OVERLAY_FILE);
+    let mut entry = serde_json::to_value(
+        aiw_models::builtin_catalog().into_iter().find(|m| matches!(m.source, aiw_core::api::ModelSource::Hf { .. })).unwrap(),
+    )
+    .unwrap();
+    entry["id"] = "bench-overlay-model".into();
+    entry["name"] = "Bench Overlay Model".into();
+    std::fs::write(&overlay_path, serde_json::to_string(&vec![entry]).unwrap()).unwrap();
+    g.bench_function("catalog_with_overlay", |b| b.iter(|| black_box(aiw_models::catalog_with_overlay(Some(&overlay_path)))));
+
+    // Engine::recommend over 100 synthetic GGUF files.
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let engine = rt.block_on(async {
+        Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+    });
+    let gguf = tiny_gguf();
+    let models_dir = engine.data_dirs().models();
+    for i in 0..100 {
+        let p = models_dir.join(format!("grp-{}/m-{i:03}-Q4_K_M.gguf", i / 20));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, &gguf).unwrap();
+    }
+    g.bench_function("recommend_100_gguf", |b| b.iter(|| black_box(engine.recommend())));
+
+    // Engine::delete_model when the target model is already in memory alongside 100 GGUF files.
+    g.bench_function("delete_model_100_gguf", |b| {
+        b.iter_batched(
+            || {
+                let target = models_dir.join("delete-me-Q4_K_M.gguf");
+                std::fs::write(&target, &gguf).unwrap();
+                let found = engine.models();
+                let id = found.into_iter().find(|m| m.path.as_deref().is_some_and(|p| p.ends_with("delete-me-Q4_K_M.gguf"))).unwrap().id;
+                id
+            },
+            |id| engine.delete_model(black_box(&id)).unwrap(),
+            BatchSize::PerIteration,
+        )
+    });
+
+    g.finish();
+}
+
+// ------------------------------------------------------------------------------- memory_semantic
+
+fn memory_semantic_search(c: &mut Criterion) {
+    const COUNT: usize = 10_000;
+    const DIM: usize = 1_536;
+
+    let rt = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let db_path = DataDirs::at(data.path()).db_file();
+
+    // Ensure schema is migrated, then bulk-seed 10,000 embedded memories in one transaction.
+    {
+        let _st = Store::open(&db_path).unwrap();
+    }
+    {
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        let tx = conn.transaction().unwrap();
+        {
+            let mut st = tx
+                .prepare(
+                    "INSERT INTO memories (id, text, kind, scope, pinned, created_at, updated_at, status, embedding, embedding_model)
+                     VALUES (?1, ?2, 'fact', 'all', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'active', ?3, 'bench-embed')",
+                )
+                .unwrap();
+            let mut blob = vec![0u8; DIM * 4];
+            for i in 0..COUNT {
+                // Sparse deterministic unit-ish vector; every 200th row aligns closely with query_vec.
+                blob.fill(0);
+                let primary = i % DIM;
+                blob[primary * 4..(primary + 1) * 4].copy_from_slice(&1.0f32.to_le_bytes());
+                if i % 200 == 0 {
+                    let score = 0.5 + (i as f32 / COUNT as f32) * 0.5;
+                    blob[0..4].copy_from_slice(&score.to_le_bytes());
+                }
+                let id = format!("mem_{i:06}");
+                let text = format!("Nota di memoria numero {i} per il benchmark semantico");
+                st.execute(rusqlite::params![id, text, blob]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }
+
+    let mut query_vec = vec![0.0f32; DIM];
+    query_vec[0] = 1.0;
+    let backend = Arc::new(BenchEmbedChatBackend { query_vec });
+    let engine = rt.block_on(async {
+        let e = Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        e.use_embedder(Some(backend), "bench-embed");
+        e
+    });
+
+    let mut g = c.benchmark_group("memory/semantic_search");
+    g.sample_size(10);
+    g.bench_function("10000_memories_1536d", |b| {
+        b.iter(|| rt.block_on(engine.memory_search(black_box("progetto documenti"), None, &["active"], 10)).unwrap())
+    });
+    g.bench_function("concurrent_read_10000_memories_1536d", |b| {
+        b.iter(|| {
+            rt.block_on(async {
+                let search_engine = engine.clone();
+                let search = tokio::spawn(async move {
+                    search_engine.memory_search(black_box("progetto documenti"), None, &["active"], 10).await.unwrap()
+                });
+                let read_engine = engine.clone();
+                let reader = tokio::spawn(async move {
+                    let mut max_wait = Duration::ZERO;
+                    for _ in 0..20 {
+                        let t0 = std::time::Instant::now();
+                        let _ = black_box(read_engine.memory("mem_000000").unwrap());
+                        max_wait = max_wait.max(t0.elapsed());
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    max_wait
+                });
+                let (hits, max_wait) = tokio::join!(search, reader);
+                black_box((hits.unwrap(), max_wait.unwrap()))
+            })
+        })
+    });
+    g.finish();
+}
+
+criterion_group!(benches, kb_search, kb_ingest, chunker, store, route_message, session_images, models_hot_paths, memory_semantic_search);
 criterion_main!(benches);

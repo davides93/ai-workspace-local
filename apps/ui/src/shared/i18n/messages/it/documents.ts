@@ -76,4 +76,6 @@ export const documentsIt = {
     "Scarica un modello di embedding per cercare nei miei documenti per significato",
   "documents.la_ricerca_funziona_per_parole_semplice":
     "La ricerca funziona per parole chiave. Per trovare anche per significato, chiedi all'assistente di scaricare un modello di embedding.",
+  "documents.file_lasciati_fuori_n": "{n, plural, one {# file lasciato fuori} other {# file lasciati fuori}}",
+  "documents.indicizzazione_avviata": "Indicizzazione avviata",
 } as const;

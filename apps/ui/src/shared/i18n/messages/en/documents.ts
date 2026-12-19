@@ -76,4 +76,6 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
   "documents.scarica_modello_embedding_prompt": "Download an embedding model to search my documents by meaning",
   "documents.la_ricerca_funziona_per_parole_semplice":
     "Search works by keywords. To search by meaning too, ask the assistant to download an embedding model.",
+  "documents.file_lasciati_fuori_n": "{n, plural, one {# file left out} other {# files left out}}",
+  "documents.indicizzazione_avviata": "Indexing started",
 };

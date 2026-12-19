@@ -85,7 +85,7 @@ export function QuickActions({ simple = false }: { simple?: boolean }) {
           icon="download"
           title={download.title}
           hint={download.hint}
-          onClick={() => navigate("/models/discover")}
+          onClick={() => navigate("/models/explore")}
         />
       </section>
     );
@@ -110,7 +110,7 @@ export function QuickActions({ simple = false }: { simple?: boolean }) {
         icon="download"
         title={t("home.scarica_un_modello")}
         hint={t("home.hugging_face_ollama_catalogo")}
-        onClick={() => navigate("/models/discover")}
+        onClick={() => navigate("/models/explore")}
       />
       <Action
         icon="power"

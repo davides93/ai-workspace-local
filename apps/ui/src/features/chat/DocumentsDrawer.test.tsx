@@ -14,7 +14,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     const kbBtn = screen.getByRole("button", { name: "Allega documenti" });
     await user.click(kbBtn);
     const popover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    expect(within(popover).getByRole("button", { name: /# Casa/ })).toBeInTheDocument();
+    expect(within(popover).getByRole("option", { name: /# Casa/ })).toBeInTheDocument();
     await user.click(within(popover).getByRole("button", { name: "Gestisci documenti" }));
 
     const drawer = await screen.findByRole("dialog", { name: "Documenti" });
@@ -50,7 +50,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
 
     // 6. Open DocumentsDrawer from MoreSheet
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const more = await screen.findByRole("dialog", { name: "Altro" });
     await user.click(within(more).getByRole("button", { name: "Documenti" }));
     expect(await screen.findByRole("dialog", { name: "Documenti" })).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     await user.clear(box());
     await user.type(box(), "#Ca");
     const popover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    await user.click(within(popover).getByRole("button", { name: /# Casa/ }));
+    await user.click(within(popover).getByRole("option", { name: /# Casa/ }));
 
     // `#Ca` token is stripped and chip appears above the composer
     expect(box()).toHaveValue("");
@@ -84,18 +84,58 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
 
     await user.click(screen.getByRole("button", { name: "Allega documenti" }));
     const popover2 = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    await user.click(within(popover2).getByRole("button", { name: /# Casa/ }));
+    await user.click(within(popover2).getByRole("option", { name: /# Casa/ }));
     expect(screen.getByRole("list", { name: "Raccolte selezionate" })).toBeInTheDocument();
 
     await user.type(box(), "Quanto costa l'affitto?{Enter}");
     await waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
-    expect(startRun).toHaveBeenCalledWith(
-      "ses_pdf",
-      "[Documenti: Casa]\n\nQuanto costa l'affitto?",
-      undefined,
-      "auto",
-      undefined,
-    );
+    expect(startRun).toHaveBeenCalledWith("ses_pdf", "Quanto costa l'affitto?", undefined, "auto", undefined, [
+      "kbk_demo_casa",
+    ]);
+  });
+
+  it("enables the # popover, folder picker, multi-collection structured send, and /documents navigation in Developer mode", async () => {
+    const api = new MockTransport();
+    const second = await api.createKbCollection({ name: "Lavoro", description: "Documenti di lavoro" });
+    const startRun = vi.spyOn(api, "startRun").mockResolvedValue({ run_id: "run_kb_dev" });
+    vi.spyOn(api, "subscribeRun").mockImplementation((_id, onEvent) => {
+      setTimeout(() => {
+        onEvent({ type: "RUN_STARTED", threadId: "ses_pdf", runId: "run_kb_dev" });
+        onEvent({ type: "RUN_FINISHED", threadId: "ses_pdf", runId: "run_kb_dev" });
+      }, 0);
+      return () => true;
+    });
+
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer", api });
+    await user.clear(box());
+
+    // Select first collection via `#` popover
+    await user.type(box(), "#Ca");
+    const popover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
+    await user.click(within(popover).getByRole("option", { name: /# Casa/ }));
+
+    // Select second collection via folder picker button
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    const popover2 = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
+    await user.click(within(popover2).getByRole("option", { name: /# Lavoro/ }));
+
+    const chips = screen.getByRole("list", { name: "Raccolte selezionate" });
+    expect(within(chips).getByText("# Casa")).toBeInTheDocument();
+    expect(within(chips).getByText("# Lavoro")).toBeInTheDocument();
+
+    // Send prompt: input stays clean and both collection IDs are sent structurally
+    await user.type(box(), "Confronta i due documenti{Enter}");
+    await waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
+    expect(startRun).toHaveBeenCalledWith("ses_pdf", "Confronta i due documenti", undefined, "auto", undefined, [
+      "kbk_demo_casa",
+      second.id,
+    ]);
+
+    // Manage documents navigates to /documents in Developer mode
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    const popover3 = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
+    await user.click(within(popover3).getByRole("button", { name: "Gestisci documenti" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Documenti" }, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it("ChatEmpty 'Search my documents' opens DocumentsDrawer when archive is empty, and seeds composer + picker when documents exist", async () => {

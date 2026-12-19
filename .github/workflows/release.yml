@@ -39,6 +39,7 @@ jobs:
   select:
     name: Target da costruire
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       desktop: ${{ steps.sel.outputs.desktop }}
       daemon: ${{ steps.sel.outputs.daemon }}
@@ -48,6 +49,10 @@ jobs:
       selected: ${{ steps.sel.outputs.selected }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Release preflight
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
+        run: bash scripts/ci/check-release-preflight.sh
       - id: sel
         env:
           INPUT_TARGETS: ${{ inputs.targets }}
@@ -316,6 +321,7 @@ jobs:
     needs: select
     # Part of the default release: skipped when a manual run selects only other targets.
     if: needs.select.outputs.core == 'true'
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -604,8 +610,11 @@ jobs:
     env:
       RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -633,6 +642,10 @@ jobs:
           ls -l release
           test -n "$(ls -A release)"
           (cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/*
       # The repository has immutable releases: files can only be attached while the release is a
       # draft, and publishing locks it (and its tag) for good. So the release is created as a draft
       # with every file, and published only afterwards.

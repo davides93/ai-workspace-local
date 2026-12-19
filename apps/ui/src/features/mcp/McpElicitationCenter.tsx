@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { McpElicitation } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
-import { Button, Dialog, Field, Icon, Input, Select, Toggle } from "../../shared/ui";
+import { Button, Dialog, Field, FieldError, Icon, Input, Select, Toggle } from "../../shared/ui";
 import { useMcpElicitations, useRespondMcpElicitation } from "./api";
 import { type FormValues, initialValues, toContent } from "./model";
 /**
@@ -17,11 +17,11 @@ export function McpElicitationCenter() {
 function ElicitationDialog({ request }: { request: McpElicitation }) {
   const respond = useRespondMcpElicitation();
   const [values, setValues] = useState<FormValues>(() => initialValues(request.schema));
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; field?: string } | null>(null);
   const answer = (action: "decline" | "cancel") => respond.mutate({ id: request.id, answer: { action } });
   const accept = () => {
     const r = toContent(request.schema, values);
-    if ("error" in r) return setError(r.error);
+    if ("error" in r) return setError({ message: r.error, field: r.field });
     setError(null);
     respond.mutate({ id: request.id, answer: { action: "accept", content: r.content } });
   };
@@ -59,16 +59,20 @@ function ElicitationDialog({ request }: { request: McpElicitation }) {
       >
         {Object.entries(request.schema.properties).map(([name, p]) => {
           const id = `eli-${request.id}-${name}`;
-          const label = (p.title || name) + (request.schema.required?.includes(name) ? " *" : "");
+          const isRequired = request.schema.required?.includes(name) ?? false;
+          const fieldLabel = p.title || name;
+          const fieldError = error?.field === name ? error.message : undefined;
           if (p.type === "boolean") {
             return (
               <div className="row row-between nowrap" key={name}>
                 <span className="field-label" id={`${id}-l`}>
-                  {label}
+                  {fieldLabel}
+                  {isRequired && <span aria-hidden="true"> *</span>}
                 </span>
                 <Toggle
                   id={id}
-                  label={p.title || name}
+                  label={fieldLabel}
+                  aria-labelledby={`${id}-l`}
                   checked={values[name] === true}
                   onChange={(v) => setValues({ ...values, [name]: v })}
                 />
@@ -76,12 +80,22 @@ function ElicitationDialog({ request }: { request: McpElicitation }) {
             );
           }
           return (
-            <Field key={name} label={label} htmlFor={id} hint={p.description}>
+            <Field
+              key={name}
+              label={fieldLabel}
+              required={isRequired}
+              htmlFor={id}
+              hint={p.description}
+              error={fieldError}
+            >
               {p.enum ? (
                 <Select
                   id={id}
                   value={String(values[name] ?? "")}
-                  onChange={(e) => setValues({ ...values, [name]: e.target.value })}
+                  onChange={(e) => {
+                    setValues({ ...values, [name]: e.target.value });
+                    if (error?.field === name) setError(null);
+                  }}
                 >
                   {p.enum.map((o) => (
                     <option key={o} value={o}>
@@ -95,17 +109,16 @@ function ElicitationDialog({ request }: { request: McpElicitation }) {
                   value={String(values[name] ?? "")}
                   inputMode={p.type === "string" ? undefined : "decimal"}
                   autoComplete="off"
-                  onChange={(e) => setValues({ ...values, [name]: e.target.value })}
+                  onChange={(e) => {
+                    setValues({ ...values, [name]: e.target.value });
+                    if (error?.field === name) setError(null);
+                  }}
                 />
               )}
             </Field>
           );
         })}
-        {error && (
-          <span className="field-error" role="alert">
-            {error}
-          </span>
-        )}
+        {error && !error.field && <FieldError message={error.message} />}
       </form>
     </Dialog>
   );

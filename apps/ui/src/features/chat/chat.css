@@ -399,8 +399,8 @@
 }
 .ws-menu-wrap .nav-badge {
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: -4px;
+  right: -4px;
   margin: 0;
   pointer-events: none;
   min-width: 1rem;
@@ -409,6 +409,7 @@
   line-height: 1rem;
   background: var(--warn);
   color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 @media (max-width: 700px) {
   .ws-menu-wrap {
@@ -1344,6 +1345,46 @@ button.ws-note-link {
   flex: none;
 }
 
+/* ---------- Run stream connection status banner (above composer) ---------- */
+.ws-stream-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  width: min(820px, calc(100% - 36px));
+  margin: 0 auto 6px;
+  padding: 7px 10px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  color: var(--fg);
+  font-size: var(--fs-xs);
+}
+.ws-stream-bar.is-disconnected {
+  border-color: color-mix(in srgb, var(--crit) 40%, transparent);
+  background: var(--crit-soft);
+}
+.ws-stream-bar-icon {
+  flex: none;
+  color: var(--warn);
+}
+.ws-stream-bar.is-disconnected .ws-stream-bar-icon {
+  color: var(--crit);
+}
+.ws-stream-bar-text {
+  flex: 1 1 18ch;
+  min-width: 0;
+  font-weight: 500;
+}
+.ws-stream-bar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  flex: none;
+}
+
 /* ---------- Composer ---------- */
 .ws-composer {
   padding: 12px max(18px, env(safe-area-inset-right, 0px)) 12px max(18px, env(safe-area-inset-left, 0px));
@@ -1475,8 +1516,12 @@ button.ws-note-link {
   flex-direction: column;
   gap: 2px;
 }
+.ws-kb-popover-list:focus-visible {
+  outline: none;
+}
 .ws-kb-popover-item {
   width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1493,6 +1538,11 @@ button.ws-note-link {
 .ws-kb-popover-item:hover,
 .ws-kb-popover-item.is-active {
   background: var(--surface-2);
+}
+.ws-kb-popover-list:focus-visible .ws-kb-popover-item.is-active,
+.ws-kb-popover-item:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
 }
 .ws-kb-popover-item.is-selected {
   color: var(--accent-ink);
@@ -2038,6 +2088,15 @@ button.ws-note-link {
 }
 .ws-composer.is-simple .ws-composer-box .ws-mic {
   margin-left: auto;
+}
+.ws-composer.is-simple .ws-composer-box:not(:has(.ws-mic)) > .ws-branch-send {
+  margin-left: auto;
+}
+.ws-composer.is-simple .ws-composer-box:not(:has(.ws-mic, .ws-branch-send)) > .btn:is(.primary, .danger) {
+  margin-left: auto;
+}
+.ws-composer.is-simple .ws-composer-meta {
+  justify-content: flex-end;
 }
 
 /* ---------- Simple interface: the model button of the header and the options sheet ---------- */

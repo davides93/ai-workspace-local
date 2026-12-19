@@ -213,8 +213,12 @@ describe("rule list helpers", () => {
       ],
       bad,
     );
-    expect(issues.filter((i) => i.level === "error").map((i) => i.index)).toEqual([0, 1, 4]);
-    expect(issues.filter((i) => i.level === "warn").map((i) => i.index)).toEqual([3]);
+    expect(issues.filter((i) => i.level === "error").map((i) => [i.index, i.field])).toEqual([
+      [0, "tool"],
+      [1, "pattern"],
+      [4, "tool"],
+    ]);
+    expect(issues.filter((i) => i.level === "warn").map((i) => [i.index, i.field])).toEqual([[3, undefined]]);
     expect(issues.find((i) => i.index === 1)?.message).toBe(
       "Il pattern «[abc» non è un glob valido (classe [ non chiusa).",
     );
@@ -223,7 +227,7 @@ describe("rule list helpers", () => {
     );
     const action = checkRules([{ tool: "shell", pattern: null, action: "maybe" as never }], () => null);
     expect(action).toEqual([
-      { index: 0, level: "error", message: "Azione «maybe» non valida: usa allow, ask o deny." },
+      { index: 0, level: "error", field: "action", message: "Azione «maybe» non valida: usa allow, ask o deny." },
     ]);
   });
 

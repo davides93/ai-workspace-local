@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { navigate, useParams } from "../../app/router";
 import { errorMessage } from "../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../shared/lib/liveStatus";
 import { useSystem } from "../../shared/query/system";
 import {
   Button,
@@ -8,6 +9,7 @@ import {
   Field,
   Icon,
   Input,
+  LiveStatus,
   Page,
   PageHeader,
   QueryState,
@@ -32,9 +34,18 @@ export function RuntimesView() {
   const action = useRuntimeAction(true);
   const [scope, setScope] = useState<Scope>("here");
   const [query, setQuery] = useState("");
+  const [filtered, setFiltered] = useState(false);
   const runtimeId = useParams().runtimeId;
 
   const all = rts.data ?? [];
+  const filteredRuntimes = useMemo(() => filterRuntimes(all, { scope, query }), [all, scope, query]);
+  const filteredGroups = useMemo(() => groupByKind(filteredRuntimes), [filteredRuntimes]);
+  const filterStatus = filtered
+    ? filteredRuntimes.length === 0
+      ? t("runtimes.nessun_runtime_corrisponde")
+      : t("ui.risultati_trovati", { n: filteredRuntimes.length })
+    : null;
+  const live = useLiveAnnouncement(filterStatus, { enabled: rts.data !== undefined });
   const opened = runtimeId ? all.find((r) => r.id === runtimeId) : undefined;
   const deviceAccels = useMemo(
     () => new Set<string>(system.data?.device.accelerators.map((a) => a.kind) ?? []),
@@ -76,7 +87,10 @@ export function RuntimesView() {
             type="search"
             placeholder={t("runtimes.nome_produttore_acceleratore_o_formato")}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setFiltered(true);
+              setQuery(e.target.value);
+            }}
           />
         </Field>
         <div className="field">
@@ -86,7 +100,10 @@ export function RuntimesView() {
           <Segmented
             label={t("runtimes.quali_runtime_mostrare")}
             value={scope}
-            onChange={setScope}
+            onChange={(next) => {
+              setFiltered(true);
+              setScope(next);
+            }}
             options={[
               { id: "here", label: t("runtimes.su_questo_device") },
               { id: "all", label: t("runtimes.tutto_il_catalogo") },
@@ -94,6 +111,7 @@ export function RuntimesView() {
           />
         </div>
       </div>
+      <LiveStatus message={live.message} />
 
       <QueryState
         query={rts}
@@ -111,9 +129,8 @@ export function RuntimesView() {
           />
         }
       >
-        {(list) => {
-          const groups = groupByKind(filterRuntimes(list, { scope, query }));
-          if (groups.length === 0) {
+        {() => {
+          if (filteredGroups.length === 0) {
             return (
               <EmptyState
                 icon="search"
@@ -126,10 +143,23 @@ export function RuntimesView() {
                 action={
                   <>
                     {scope === "here" && (
-                      <Button onClick={() => setScope("all")}>{t("runtimes.mostra_tutto_il_catalogo")}</Button>
+                      <Button
+                        onClick={() => {
+                          setFiltered(true);
+                          setScope("all");
+                        }}
+                      >
+                        {t("runtimes.mostra_tutto_il_catalogo")}
+                      </Button>
                     )}
                     {query && (
-                      <Button variant="ghost" onClick={() => setQuery("")}>
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setFiltered(true);
+                          setQuery("");
+                        }}
+                      >
                         {t("runtimes.cancella_la_ricerca")}
                       </Button>
                     )}
@@ -138,7 +168,7 @@ export function RuntimesView() {
               />
             );
           }
-          return groups.map(({ kind, items }) => (
+          return filteredGroups.map(({ kind, items }) => (
             <Section key={kind} title={KIND_META[kind].title} hint={KIND_META[kind].desc}>
               <div className="grid">
                 {items.map((r) => (

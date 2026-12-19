@@ -55,7 +55,6 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.locale": "local · {p}",
   "shell.disponibile_la_versione": "Version {version} is available",
   "shell.disponibile": "available",
-  "shell.aggiornamento_disponibile_versione": "Update available: version {version}",
   "shell.aggiornamento": "Update {version}",
   "shell.cerca_e_comandi_ctrl_k": "Search and commands (Ctrl+K)",
   "shell.cerca": "Search…",

@@ -3,6 +3,7 @@ import type { PolicyRule } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { type Keyed, keyed, keyedOne, moveRow, unkeyed } from "../../../shared/lib/keyedList";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import { Button, EmptyState, Icon, QueryState, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { useAnalyzeCommand, usePolicy, useSetPolicy, useToolList } from "../api";
@@ -35,6 +36,7 @@ export function PolicyEditor() {
     normalize: normalizeRules,
   });
   const rows = useMemo(() => draft ?? [], [draft]);
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLOListElement, HTMLButtonElement>(rows.length);
 
   const guard = useUnsavedGuard(dirty, { onDiscard: reset });
   const issues = useMemo(() => checkRules(unkeyed(rows), globProblem), [rows]);
@@ -125,7 +127,7 @@ export function PolicyEditor() {
               title={t("security.nessuna_regola")}
               description={t("security.senza_regole_decide_solo_la")}
               action={
-                <Button variant="primary" icon="plus" onClick={add}>
+                <Button ref={fallbackRef} variant="primary" icon="plus" onClick={add}>
                   {t("security.aggiungi_una_regola")}
                 </Button>
               }
@@ -140,13 +142,17 @@ export function PolicyEditor() {
                 <span />
               </div>
               <RuleList
+                listRef={listRef}
                 rows={rows}
                 issues={issues}
                 marks={marks}
                 focusUid={focusUid}
                 onChange={change}
                 onMove={(uid, d) => setDraft((r) => moveRow(r, uid, d))}
-                onRemove={(uid) => setDraft((r) => r.filter((x) => x.uid !== uid))}
+                onRemove={(uid, i) => {
+                  markRemoved(i);
+                  setDraft((r) => r.filter((x) => x.uid !== uid));
+                }}
               />
               <div>
                 <Button icon="plus" onClick={add}>

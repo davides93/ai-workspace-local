@@ -1,6 +1,6 @@
 import { t, tNode, t as tr } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
-import { CopyButton, KeyValue, Panel, Pill } from "../../../shared/ui";
+import { AccessibleText, CopyButton, KeyValue, Panel, Pill } from "../../../shared/ui";
 import { usePairingQr } from "../api";
 import { digitsOf, groupCode } from "../model/mesh";
 /** This device's side of pairing: the QR for a phone, the 6-digit code and where the device is reachable. */
@@ -38,14 +38,14 @@ export function PairingCard({
         <div className="stack min-w-0">
           <span className="eyebrow">{t("devices.codice_di_pairing")}</span>
           <div className="row nowrap">
-            <span
+            <AccessibleText
               className="mono pair-code"
-              aria-label={t("devices.codice_di_pairing_2", {
+              label={t("devices.codice_di_pairing_2", {
                 p: code ? digitsOf(code).split("").join(" ") : t("devices.non_disponibile"),
               })}
             >
               {code ? groupCode(code) : "—"}
-            </span>
+            </AccessibleText>
             {code && <CopyButton text={digitsOf(code)} label={t("devices.copia")} />}
           </div>
           <span className="muted text-sm">{t("devices.inquadra_il_qr_con_la")}</span>

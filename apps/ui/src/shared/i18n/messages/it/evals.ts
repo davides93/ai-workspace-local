@@ -157,4 +157,6 @@ export const evalsIt = {
   "evals.verdict_best": "La variante {number} batte il prompt attuale: puoi applicarla all'agente.",
   "evals.blank_suite_name": "Nuova suite",
   "evals.blank_suite_prompt": "Crea note.md con scritto ciao",
+  "evals.la_suite": "la suite «{name}»",
+  "evals.la_nuova_suite": "la nuova suite",
 } as const;

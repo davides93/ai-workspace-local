@@ -32,11 +32,26 @@ function measure(dir) {
   const relFiles = files.map((f) => path.relative(abs, f));
   const total = files.reduce((n, f) => n + statSync(f).size, 0);
   const code = files.filter((f) => /\.(js|css|html)$/.test(f));
-  const gzip = code.reduce((n, f) => n + gzipSync(readFileSync(f), { level: 9 }).length, 0);
+  const gzipByRel = new Map(code.map((f) => [path.relative(abs, f), gzipSync(readFileSync(f), { level: 9 }).length]));
+  const gzip = [...gzipByRel.values()].reduce((n, size) => n + size, 0);
   const biggest = files
     .map((f) => ({ f: path.relative(abs, f), size: statSync(f).size }))
     .sort((a, b) => b.size - a.size)[0];
-  return { total, gzip, files: files.length, relFiles, biggest };
+
+  const localeCoreChunks = [...gzipByRel.entries()]
+    .filter(([rel]) => /^core-(it|en)-.+\.js$/.test(path.basename(rel)))
+    .map(([f, gz]) => ({ f, gzip: gz }))
+    .sort((a, b) => b.gzip - a.gzip);
+  const entryJsGzip = [...gzipByRel.entries()]
+    .filter(([rel]) => /^index-.+\.js$/.test(path.basename(rel)))
+    .reduce((n, [, gz]) => n + gz, 0);
+  const entryCssGzip = [...gzipByRel.entries()]
+    .filter(([rel]) => /^index-.+\.css$/.test(path.basename(rel)))
+    .reduce((n, [, gz]) => n + gz, 0);
+  const maxLocaleCoreGzip = localeCoreChunks[0]?.gzip ?? 0;
+  const bootGzip = entryJsGzip + entryCssGzip + maxLocaleCoreGzip;
+
+  return { total, gzip, files: files.length, relFiles, biggest, localeCoreChunks, maxLocaleCoreGzip, bootGzip };
 }
 
 const problems = [];
@@ -48,14 +63,35 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
     continue;
   }
   measured++;
+  const bootNote =
+    budget.bootGzip !== undefined
+      ? `, boot ${kb(m.bootGzip)} gzip (budget ${kb(budget.bootGzip)}), locale core ${kb(m.maxLocaleCoreGzip)} gzip (budget ${kb(budget.localeCoreGzip)})`
+      : "";
   console.log(
-    `${dir}: ${m.files} files, ${kb(m.total)} on disk (budget ${kb(budget.total)}), ${kb(m.gzip)} gzip (budget ${kb(budget.gzip)}); biggest ${m.biggest.f} ${kb(m.biggest.size)}`,
+    `${dir}: ${m.files} files, ${kb(m.total)} on disk (budget ${kb(budget.total)}), ${kb(m.gzip)} gzip (budget ${kb(budget.gzip)})${bootNote}; biggest ${m.biggest.f} ${kb(m.biggest.size)}`,
   );
   if (reportOnly) continue;
   if (m.total > budget.total)
     problems.push(`${dir}: ${m.total} bytes on disk, over the budget of ${budget.total} (+${m.total - budget.total})`);
   if (m.gzip > budget.gzip)
     problems.push(`${dir}: ${m.gzip} bytes gzip, over the budget of ${budget.gzip} (+${m.gzip - budget.gzip})`);
+  if (budget.localeCoreGzip !== undefined) {
+    if (m.localeCoreChunks.length < 2) {
+      problems.push(`${dir}: expected both core-it and core-en locale chunks, found ${m.localeCoreChunks.length}`);
+    }
+    for (const chunk of m.localeCoreChunks) {
+      if (chunk.gzip > budget.localeCoreGzip) {
+        problems.push(
+          `${dir}: ${chunk.f} is ${chunk.gzip} bytes gzip, over the localeCoreGzip budget of ${budget.localeCoreGzip} (+${chunk.gzip - budget.localeCoreGzip})`,
+        );
+      }
+    }
+  }
+  if (budget.bootGzip !== undefined && m.bootGzip > budget.bootGzip) {
+    problems.push(
+      `${dir}: boot-critical gzip is ${m.bootGzip} bytes, over the budget of ${budget.bootGzip} (+${m.bootGzip - budget.bootGzip})`,
+    );
+  }
   if (dir === "dist") {
     const leaked = m.relFiles.filter((f) => /^(mock|scenario)([-_.].*)?\.js$/i.test(path.basename(f)));
     if (leaked.length > 0) {

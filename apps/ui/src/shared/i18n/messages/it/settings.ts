@@ -1,5 +1,25 @@
 // Italian messages of "settings" (source of truth). One entry per line.
 export const settingsIt = {
+  "settings.h_versions": "Versioni degli harness",
+  "settings.h_archive_hint":
+    "Importa la configurazione di un agente e gestisci le versioni salvate nell’archivio degli harness.",
+  "settings.h_agent": "Configurazione agente",
+  "settings.h_import": "Importa configurazione",
+  "settings.h_none": "Nessun harness salvato.",
+  "settings.h_active": "Versione attiva: {version}",
+  "settings.h_no_active": "Nessuna versione attiva",
+  "settings.h_activate": "Attiva la versione {version}",
+  "settings.h_archive_error": "Impossibile caricare o aggiornare l’archivio degli harness.",
+  "settings.h_local": "Solo locale",
+  "settings.h_day": "giorno",
+  "settings.h_review":
+    "Le routine preparano proposte da approvare. Il routing vale per tutto il livello selezionato. In modalità ibrida la chat può chiedere di usare il cloud.",
+  "settings.h_hybrid": "Ibrido con conferma",
+  "settings.h_enable": "Attiva proposte",
+  "settings.h_pause": "Pausa routine",
+  "settings.h_check": "Controlla ora",
+  "settings.h_restricted": "Le impostazioni privacy bloccano i modelli remoti.",
+  "settings.h_count": "Proposte generate · {count}",
   "settings.impostazioni": "Impostazioni",
   "settings.configurazione_a_strati_default_globale":
     "Configurazione a strati: default → globale → device → workspace. Per ogni valore vedi quale strato vince.",
@@ -68,6 +88,7 @@ export const settingsIt = {
   "settings.questa_release_non_ha_un": "Questa release non ha un installer per questo sistema: {a}.",
   "settings.release_nel_canale": "Release nel canale {p} ({length})",
   "settings.note_di_rilascio": "{version} · Note di rilascio",
+  "settings.note_di_rilascio_regione": "Note di rilascio",
   "settings.installata": "Installata",
   "settings.installer_per_questo_dispositivo": "Installer per questo dispositivo",
   "settings.installer_assente": "Installer assente",
@@ -266,15 +287,18 @@ export const settingsIt = {
   "settings.layer_workspace": "workspace",
   "settings.privacy_cloud_masking": "Mascheramento cloud",
   "settings.privacy_cloud_masking_hint":
-    "Predefinito per i modelli remoti e i server non locali: nasconde segreti e dati personali prima dell'invio.",
+    "Predefinito per i modelli remoti e i server non locali: Maschera nasconde segreti e dati personali nel testo; Rigoroso redige i segreti in modo irreversibile e blocca gli embedding remoti; Spento disattiva il mascheramento del testo senza disattivare la policy immagini.",
   "settings.privacy_masking_mask": "Maschera",
   "settings.privacy_masking_strict": "Rigoroso",
   "settings.privacy_masking_off": "Spento",
   "settings.privacy_cloud_images": "Immagini verso il cloud",
   "settings.privacy_cloud_images_hint":
-    "Cosa fare con gli allegati immagine quando una richiesta va a un runtime remoto o non locale.",
+    "Policy indipendente per gli allegati immagine inviati a runtime remoti o non locali, applicata anche con mascheramento testo spento.",
   "settings.privacy_images_ask": "Chiedi",
   "settings.privacy_images_strip": "Rimuovi",
   "settings.privacy_images_allow": "Consenti",
   "settings.privacy_images_block": "Blocca",
+  "settings.modifiche_non_salvate_nascoste_posta":
+    "Hai modifiche non salvate negli account di posta (sezione nascosta dalla ricerca).",
+  "settings.mostra_sezione": "Mostra sezione",
 } as const;

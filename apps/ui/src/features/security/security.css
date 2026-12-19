@@ -76,11 +76,12 @@
 .rule-head,
 .rule-row {
   display: grid;
-  align-items: end;
+  align-items: start;
   gap: var(--space-2) var(--space-3);
   grid-template-columns: 1.75rem minmax(0, 1fr) minmax(0, 1.4fr) 8.5rem 12.5rem;
 }
 .rule-head {
+  align-items: end;
   padding: 0 var(--space-3) 0 calc(var(--space-3) + 4px);
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -120,7 +121,8 @@
   height: 1.5rem;
   display: grid;
   place-items: center;
-  align-self: center;
+  align-self: start;
+  margin-top: 0.35rem;
   border-radius: 50%;
   background: var(--surface-3);
   color: var(--fg-muted);
@@ -131,7 +133,7 @@
   align-items: center;
   gap: var(--space-2);
   justify-content: flex-end;
-  align-self: end;
+  align-self: start;
   min-height: 2.25rem;
 }
 .rule-issues {
@@ -160,7 +162,7 @@
 
 .hook-row {
   display: grid;
-  align-items: end;
+  align-items: start;
   gap: var(--space-2) var(--space-3);
   grid-template-columns: 1.75rem minmax(0, 1.2fr) minmax(0, 1fr) 6rem 7rem;
   border-left-color: var(--info);
@@ -315,6 +317,7 @@ table.data tr.current-os th.cell-os {
   }
   .rule-row .rule-buttons {
     grid-column: 3 / 4;
+    align-self: end;
   }
   .rule-row .field > label,
   .hook-row .field > label {

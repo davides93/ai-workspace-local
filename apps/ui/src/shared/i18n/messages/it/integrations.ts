@@ -133,4 +133,6 @@ export const integrationsIt = {
   "integrations.snippet_card_public": "La agent card è pubblica",
   "integrations.snippet_send_message": "Invia un messaggio",
   "integrations.snippet_a2a_prompt": "Riordina i PDF in Downloads",
+  "integrations.l_agente_remoto": "l'agente remoto «{name}»",
+  "integrations.il_nuovo_agente_remoto": "il nuovo agente remoto",
 } as const;

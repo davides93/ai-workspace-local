@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { t } from "../../../shared/i18n";
 import { formatNumber } from "../../../shared/lib/format";
-import { Button, Icon, Textarea } from "../../../shared/ui";
+import { Button, FieldError, Icon, mergeDescribedBy, Textarea } from "../../../shared/ui";
 import { appendDictated, checkInstruction } from "../model/tasks";
 import { useDictation } from "./useDictation";
 /**
@@ -32,6 +32,7 @@ export function TaskInstructionBox({
   const latest = useRef(text);
   latest.current = text;
   const check = checkInstruction(text);
+  const errorId = check.over ? `${id}-e` : undefined;
   const count = t("inbox.task_chars", { n: formatNumber(check.count, 0), max: formatNumber(check.max, 0) });
   const send = () => {
     if (!check.ok || busy || disabled) return;
@@ -65,7 +66,7 @@ export function TaskInstructionBox({
           disabled={disabled}
           placeholder={t("inbox.task_instruction_placeholder")}
           aria-invalid={check.over || undefined}
-          aria-describedby={`${id}-h ${id}-c`}
+          aria-describedby={mergeDescribedBy(errorId, `${id}-h`, `${id}-c`)}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           onChange={(e) => {
             setText(e.target.value);
@@ -104,9 +105,11 @@ export function TaskInstructionBox({
         </Button>
       </div>
       {check.over && (
-        <p className="field-error tk-over" role="alert">
-          {t("inbox.task_instruction_too_long", { max: formatNumber(check.max, 0) })}
-        </p>
+        <FieldError
+          id={errorId}
+          message={t("inbox.task_instruction_too_long", { max: formatNumber(check.max, 0) })}
+          className="tk-over"
+        />
       )}
     </form>
   );

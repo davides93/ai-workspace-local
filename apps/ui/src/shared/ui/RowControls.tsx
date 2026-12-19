@@ -61,7 +61,7 @@ export function RowControls({
         disabled={index === count - 1}
         onClick={() => move(1)}
       />
-      <IconButton aria-label={t("ui.rimuovi", { noun })} icon="trash" size={16} onClick={onRemove} />
+      <IconButton aria-label={t("ui.rimuovi", { noun })} icon="trash" size={16} data-row-remove="" onClick={onRemove} />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import type { Memory } from "../../../shared/api/types";
 import { t as tr } from "../../../shared/i18n";
 import { downloadFile } from "../../../shared/lib/download";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { toast } from "../../../shared/lib/toast";
 import {
   Button,
@@ -13,6 +14,7 @@ import {
   Field,
   Icon,
   Input,
+  LiveStatus,
   Pill,
   SkeletonLines,
 } from "../../../shared/ui";
@@ -39,6 +41,7 @@ export function MemoryPanel() {
   const api = useApi();
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
+  const [filtered, setFiltered] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setQ(search.trim()), 250);
     return () => clearTimeout(t);
@@ -58,6 +61,15 @@ export function MemoryPanel() {
 
   const { proposed, groups, known } = splitMemories(memories.data);
   const searching = q !== "";
+  const totalMatches = known + proposed.length;
+  const filterStatus = filtered
+    ? totalMatches === 0
+      ? tr("teach.nessun_ricordo_corrisponde")
+      : tr("ui.risultati_trovati", { n: totalMatches })
+    : null;
+  const live = useLiveAnnouncement(filterStatus, {
+    enabled: !memories.isPending && !memories.isFetching && memories.data !== undefined && q === search.trim(),
+  });
 
   const onForget = (m: Memory) => {
     forget.mutate(m.id);
@@ -121,9 +133,13 @@ export function MemoryPanel() {
           type="search"
           placeholder={tr("teach.per_esempio_caffe")}
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setFiltered(true);
+            setSearch(e.target.value);
+          }}
         />
       </Field>
+      <LiveStatus message={live.message} />
 
       {memories.isPending && <SkeletonLines lines={4} />}
       {memories.isError && !memories.data && (
@@ -185,7 +201,16 @@ export function MemoryPanel() {
             icon="search"
             title={tr("teach.nessun_ricordo_corrisponde")}
             description={tr("teach.prova_con_un_altra_parola")}
-            action={<Button onClick={() => setSearch("")}>{tr("teach.cancella_la_ricerca")}</Button>}
+            action={
+              <Button
+                onClick={() => {
+                  setFiltered(true);
+                  setSearch("");
+                }}
+              >
+                {tr("teach.cancella_la_ricerca")}
+              </Button>
+            }
           />
         ) : (
           <EmptyState

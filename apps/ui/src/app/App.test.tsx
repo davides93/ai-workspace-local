@@ -1,15 +1,19 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../shared/api/http";
 import { MockTransport } from "../shared/api/mock";
 import { DEMO_PAIRING_CODE, transportForScenario } from "../shared/api/mock/scenario";
+import { createBootTransport } from "../shared/api/transport";
 import { setStoredUiMode } from "../shared/lib/uiMode";
 import { renderApp } from "../test-utils/render";
+import { App } from "./App";
+import { Providers } from "./providers";
+import { navigate, setQuery } from "./router";
 
 // The shell around the views: the route table, the 5-section simple interface, collapsible developer rail, palette and connection states.
 describe("App shell: simple interface", () => {
   it("opens all five simple sections and redirects Developer-only or unknown routes to /", async () => {
-    for (const route of ["/", "/chat", "/agents", "/models/catalog", "/settings"]) {
+    for (const route of ["/", "/chat", "/agents", "/models/explore", "/settings"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
       if (route === "/chat") await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
       else await waitFor(() => expect(location.hash, route).toBe(`#${route}`));
@@ -36,7 +40,7 @@ describe("App shell: simple interface", () => {
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     // Developer mode is inside a collapsed disclosure, not a top-level mode toggle.
     const adv = within(sheet).getByText("Avanzate");
@@ -48,7 +52,7 @@ describe("App shell: simple interface", () => {
   it("the Advanced disclosure in the menu switches to Developer: the collapsible rail groups appear and the address stays", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
-    await user.click(within(sidebar).getByRole("button", { name: "Altro" }));
+    await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
     const sheet = await screen.findByRole("dialog", { name: "Altro" });
     await user.click(within(sheet).getByText("Avanzate"));
     await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));
@@ -108,8 +112,8 @@ describe("App shell: Developer interface", () => {
   });
 
   it("opens the route that was asked, with its title in the tab and in the page", async () => {
-    await renderApp({ route: "/models/catalog", mode: "developer" });
-    expect(location.hash).toBe("#/models/catalog");
+    await renderApp({ route: "/models/explore", mode: "developer" });
+    expect(location.hash).toBe("#/models/explore");
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(document.title).toBe("Modelli · AI Workspace");
     expect(
@@ -258,5 +262,288 @@ describe("App shell: the demo", () => {
   it("says it is a demo, because the transport is one", async () => {
     await renderApp({ route: "/chat", mode: "simple" });
     expect(screen.getByText("Demo interattiva")).toBeInTheDocument();
+  });
+});
+
+describe("App shell: HTTP boot cache seeding", () => {
+  const originalDev = import.meta.env.DEV;
+
+  afterEach(() => {
+    import.meta.env.DEV = originalDev;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("triggers only one GET /api/system and one GET /api/config before HomeView renders when Providers is seeded from createBootTransport", async () => {
+    import.meta.env.DEV = false;
+    const mock = new MockTransport();
+    const [
+      systemData,
+      configData,
+      runtimesData,
+      modelsData,
+      catalogData,
+      recommendData,
+      profilesData,
+      agentsData,
+      sessionsData,
+      approvalsData,
+      lessonsData,
+    ] = await Promise.all([
+      mock.system(),
+      mock.config(),
+      mock.runtimes(),
+      mock.models(),
+      mock.catalog(),
+      mock.recommend(),
+      mock.profiles(),
+      mock.agents(),
+      mock.sessions(),
+      mock.approvals(),
+      mock.lessons(),
+    ]);
+
+    const responses: Record<string, unknown> = {
+      "/api/system": systemData,
+      "/api/config": configData,
+      "/api/runtimes": runtimesData,
+      "/api/models": modelsData,
+      "/api/models/catalog": catalogData,
+      "/api/recommend": recommendData,
+      "/api/downloads": [],
+      "/api/profiles": profilesData,
+      "/api/agents": agentsData,
+      "/api/sessions": sessionsData,
+      "/api/approvals": approvalsData,
+      "/api/lessons": lessonsData,
+      "/api/questions": [],
+      "/api/secret-requests": [],
+      "/api/mcp/elicitations": [],
+      "/api/proposals": [],
+      "/api/tasks": [],
+      "/api/proactive": { level: "off", running: false, pending_proposals: 0 },
+      "/api/update": {
+        current: systemData.version,
+        channel: "beta",
+        configured: "auto",
+        state: "up_to_date",
+        received: 0,
+        total: 0,
+      },
+      "/api/containers": { state: "not_installed", hint: "install_docker", engines: [], os: "linux" },
+      "/api/folders": { supported: false, folders: [] },
+      "/api/browser/view/requests": { requests: [] },
+    };
+
+    const counts: Record<string, number> = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const pathname = new URL(url, location.origin).pathname;
+        counts[pathname] = (counts[pathname] ?? 0) + 1;
+        const payload = pathname in responses ? responses[pathname] : [];
+        return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+
+    location.hash = "#/";
+    const boot = await createBootTransport();
+    expect(boot.api.kind).toBe("http");
+    expect(boot.initialSystem).toBeDefined();
+    expect(boot.initialConfig).toBeDefined();
+
+    render(
+      <Providers api={boot.api} initialSystem={boot.initialSystem} initialConfig={boot.initialConfig}>
+        <App />
+      </Providers>,
+    );
+
+    await screen.findByRole("main");
+    await waitFor(() => expect(screen.queryByLabelText("Caricamento")).toBeNull(), { timeout: 5000 });
+    await screen.findByRole("heading", { level: 1 });
+
+    expect(counts["/api/system"]).toBe(1);
+    expect(counts["/api/config"]).toBe(1);
+  });
+});
+
+describe("App shell: route focus, live announcer, and modal guard", () => {
+  it("skips focus move and route announcement on initial load", async () => {
+    await renderApp({ route: "/", mode: "developer" });
+    const announcer = screen.getByTestId("route-announcer");
+    expect(announcer).toHaveAttribute("role", "status");
+    expect(announcer).toHaveAttribute("aria-live", "polite");
+    expect(announcer).toHaveAttribute("aria-atomic", "true");
+    expect(announcer).toHaveClass("sr-only");
+    expect(announcer).toHaveTextContent("");
+    expect(document.activeElement).not.toBe(screen.getByRole("main"));
+  });
+
+  it("moves focus to main#main and announces destination across Rail, TabBar, in-page Link, 404, and Back/Forward", async () => {
+    const { user } = await renderApp({ route: "/", mode: "developer" });
+    const main = screen.getByRole("main");
+    const announcer = screen.getByTestId("route-announcer");
+
+    // 1. Rail link navigation
+    const rail = screen.getByRole("navigation", { name: "Sezioni" });
+    await user.click(within(rail).getByRole("link", { name: "Impostazioni" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Impostazioni");
+
+    // 2. TabBar link navigation
+    const tabBar = screen.getByRole("navigation", { name: "Sezioni principali" });
+    await user.click(within(tabBar).getByRole("link", { name: "Runtime" }));
+    await waitFor(() => expect(location.hash).toBe("#/runtimes"));
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Runtime");
+
+    // 3. Unknown route (404) announces not-found and focuses main#main, then in-page Link returns to Home
+    act(() => {
+      navigate("/non-esiste");
+    });
+    await waitFor(() => expect(location.hash).toBe("#/non-esiste"));
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Pagina non trovata");
+
+    const homeLink = await screen.findByRole("link", { name: "Vai alla Panoramica" });
+    await user.click(homeLink);
+    await waitFor(() => expect(location.hash).toBe("#/"));
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Panoramica");
+
+    // 4. Browser Back / Forward navigation (hashchange)
+    act(() => {
+      location.hash = "#/activity";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Attività");
+
+    act(() => {
+      location.hash = "#/";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Panoramica");
+  });
+
+  it("moves focus to main#main and announces on CommandPalette (Ctrl+K and rail button) and MoreSheet navigation", async () => {
+    const { user } = await renderApp({ route: "/", mode: "developer" });
+    const main = screen.getByRole("main");
+    const announcer = screen.getByTestId("route-announcer");
+    const rail = screen.getByRole("navigation", { name: "Sezioni" });
+    const railSearch = within(rail).getByRole("button", { name: /Cerca/ });
+
+    // 1. CommandPalette opened via rail search button
+    await user.click(railSearch);
+    const palette1 = await screen.findByRole("dialog", { name: "Cerca e comandi" });
+    await user.type(within(palette1).getByRole("combobox"), "runtime");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(location.hash).toMatch(/^#\/runtimes/));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cerca e comandi" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Runtime");
+
+    // 2. CommandPalette opened via Ctrl+K
+    await user.keyboard("{Control>}k{/Control}");
+    const palette2 = await screen.findByRole("dialog", { name: "Cerca e comandi" });
+    await user.type(within(palette2).getByRole("combobox"), "impostazioni");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(announcer).toHaveTextContent("Impostazioni");
+
+    // 3. MoreSheet opened from TabBar More button
+    const tabBar = screen.getByRole("navigation", { name: "Sezioni principali" });
+    const moreBtn = within(tabBar).getByRole("button", { name: "Altro" });
+    await user.click(moreBtn);
+    const sheet = await screen.findByRole("dialog", { name: "Altre sezioni" });
+    await user.click(within(sheet).getByRole("link", { name: "Sicurezza" }));
+    await waitFor(() => expect(location.hash).toBe("#/security"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altre sezioni" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    expect(document.activeElement).not.toBe(moreBtn);
+    expect(announcer).toHaveTextContent("Sicurezza");
+  });
+
+  it("restores focus to opener and keeps announcer silent when dismissing CommandPalette or MoreSheet without navigation", async () => {
+    const { user } = await renderApp({ route: "/", mode: "developer" });
+    const announcer = screen.getByTestId("route-announcer");
+    const rail = screen.getByRole("navigation", { name: "Sezioni" });
+    const railSearch = within(rail).getByRole("button", { name: /Cerca/ });
+
+    // CommandPalette dismissed with Escape
+    railSearch.focus();
+    await user.click(railSearch);
+    await screen.findByRole("dialog", { name: "Cerca e comandi" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(railSearch);
+    expect(announcer).toHaveTextContent("");
+
+    // CommandPalette dismissed with backdrop click
+    railSearch.focus();
+    await user.click(railSearch);
+    await screen.findByRole("dialog", { name: "Cerca e comandi" });
+    const paletteBackdrop = document.querySelector(".overlay-palette .overlay-backdrop") as HTMLElement;
+    fireEvent.click(paletteBackdrop);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(railSearch);
+    expect(announcer).toHaveTextContent("");
+
+    // CommandPalette non-navigation command (theme toggle)
+    railSearch.focus();
+    await user.click(railSearch);
+    const palette = await screen.findByRole("dialog", { name: "Cerca e comandi" });
+    await user.type(within(palette).getByRole("combobox"), "Tema scuro");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(railSearch);
+    expect(announcer).toHaveTextContent("");
+
+    // MoreSheet dismissed with Escape and backdrop click
+    const tabBar = screen.getByRole("navigation", { name: "Sezioni principali" });
+    const moreBtn = within(tabBar).getByRole("button", { name: "Altro" });
+    moreBtn.focus();
+    await user.click(moreBtn);
+    await screen.findByRole("dialog", { name: "Altre sezioni" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(moreBtn);
+    expect(announcer).toHaveTextContent("");
+
+    moreBtn.focus();
+    await user.click(moreBtn);
+    await screen.findByRole("dialog", { name: "Altre sezioni" });
+    const sheetBackdrop = document.querySelector(".overlay-sheet .overlay-backdrop") as HTMLElement;
+    fireEvent.click(sheetBackdrop);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(moreBtn);
+    expect(announcer).toHaveTextContent("");
+  });
+
+  it("keeps focus on active controls and stays silent on setQuery and intra-route tab switches", async () => {
+    const { user } = await renderApp({ route: "/models/catalog", mode: "developer" });
+    const announcer = screen.getByTestId("route-announcer");
+    const main = screen.getByRole("main");
+
+    // Intra-route tab switch in ModelsView (/models/installed -> /models/explore)
+    const discoverTab = await screen.findByRole("tab", { name: /Esplora/ });
+    await user.click(discoverTab);
+    await waitFor(() => expect(location.hash).toBe("#/models/explore"));
+    expect(document.activeElement).toBe(discoverTab);
+    expect(document.activeElement).not.toBe(main);
+    expect(announcer).toHaveTextContent("");
+
+    // Query-only update via setQuery keeps focus on active control
+    act(() => {
+      setQuery({ q: "qwen" });
+    });
+    await waitFor(() => expect(location.hash).toBe("#/models/explore?q=qwen"));
+    expect(document.activeElement).toBe(discoverTab);
+    expect(document.activeElement).not.toBe(main);
+    expect(announcer).toHaveTextContent("");
   });
 });

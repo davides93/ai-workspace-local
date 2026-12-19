@@ -20,7 +20,7 @@ export function initialValues(schema: McpElicitation["schema"]): FormValues {
 export function toContent(
   schema: McpElicitation["schema"],
   values: FormValues,
-): { content: Record<string, string | number | boolean> } | { error: string } {
+): { content: Record<string, string | number | boolean> } | { error: string; field?: string } {
   const props: Props = schema.properties;
   const content: Record<string, string | number | boolean> = {};
   for (const [name, p] of Object.entries(props)) {
@@ -33,7 +33,7 @@ export function toContent(
     }
     const text = typeof v === "string" ? v.trim() : "";
     if (text === "") {
-      if (required) return { error: t("mcp.compila_2", { label }) };
+      if (required) return { error: t("mcp.compila_2", { label }), field: name };
       continue;
     }
     if (p.type === "number" || p.type === "integer") {
@@ -41,10 +41,12 @@ export function toContent(
       if (!Number.isFinite(n) || (p.type === "integer" && !Number.isInteger(n)))
         return {
           error: t(p.type === "integer" ? "mcp.deve_essere_un_numero_intero" : "mcp.deve_essere_un_numero", { label }),
+          field: name,
         };
       content[name] = n;
     } else {
-      if (p.enum && !p.enum.includes(text)) return { error: t("mcp.scegli_uno_dei_valori_proposti", { label }) };
+      if (p.enum && !p.enum.includes(text))
+        return { error: t("mcp.scegli_uno_dei_valori_proposti", { label }), field: name };
       content[name] = text;
     }
   }

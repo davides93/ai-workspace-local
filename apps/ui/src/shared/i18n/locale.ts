@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { ensureLocale, isLocaleLoaded } from "./t";
+import { areNamespacesLoaded, ensureLocale, ensureNamespaces, getActiveNamespaces, isLocaleLoaded } from "./t";
 
 /** Languages the interface is translated into. */
 export type Locale = "it" | "en";
@@ -73,12 +73,13 @@ export function setLanguageSetting(next: LanguageSetting): Promise<void> {
     for (const l of listeners) l();
   };
 
-  if (isLocaleLoaded(target)) {
+  const active = getActiveNamespaces();
+  if (isLocaleLoaded(target) && areNamespacesLoaded(target, active)) {
     commit();
     return Promise.resolve();
   }
 
-  return ensureLocale(target).then(() => {
+  return Promise.all([ensureLocale(target), ensureNamespaces(target, active)]).then(() => {
     commit();
   });
 }

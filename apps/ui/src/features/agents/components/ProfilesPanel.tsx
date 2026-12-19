@@ -172,7 +172,15 @@ export function ProfilesPanel() {
           models={models.data}
           saving={save.isPending}
           onClose={() => setEditing(undefined)}
-          onSave={(p) => save.mutate(p, { onSuccess: () => setEditing(undefined) })}
+          onSave={async (p) => {
+            try {
+              await save.mutateAsync(p);
+              setEditing(undefined);
+              return true;
+            } catch {
+              return false;
+            }
+          }}
         />
       )}
       {removing && (

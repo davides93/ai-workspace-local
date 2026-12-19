@@ -67,10 +67,10 @@ import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
 import { type NewSessionInput, SessionList } from "./components/SessionList";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
+import { StreamStatusBanner } from "./components/StreamStatusBanner";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
 import { forgetSessionImages } from "./model/imageCache";
-import { withKnowledgeContext } from "./model/knowledge";
 import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
 import { toUploads } from "./model/pending";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
@@ -166,6 +166,8 @@ export function ChatView() {
   if (active) lastActiveRef.current = active;
   else if (!urlId) lastActiveRef.current = null;
   const openId = active?.id ?? null;
+  const draftKey = openId ?? "__new__";
+  const noSessions = !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
@@ -232,7 +234,7 @@ export function ChatView() {
   // A memory lesson is a small card in the conversation; a skill lesson still points to the Panoramica.
   const memoryToConfirm = memoryPendingFor(pendingLessons, openId);
   const lessonToReview = memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
-  const [input, setInput] = useDraft(openId ?? "__new__");
+  const [input, setInput] = useDraft(draftKey);
   // «Prompt MCP»: developer mode, and only when a connected server has prompts.
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
@@ -242,7 +244,7 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
-  const kbCollections = useKbCollections(simple);
+  const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
   const selectedCollections = useMemo(
     () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
@@ -324,23 +326,23 @@ export function ChatView() {
   useEffect(() => (simple ? onOpenProactiveDrawer(() => setShowProactive(true)) : undefined), [simple]);
   useEffect(() => (simple ? onOpenDocumentsDrawer(() => setShowDocuments(true)) : undefined), [simple]);
   useEffect(() => {
-    if (!openId) return;
+    if (!openId && !noSessions) return;
     const seed = takeComposerSeed();
     if (seed === null) return;
-    setInput(withSeed(getDraft(openId), seed));
+    setInput(withSeed(getDraft(draftKey), seed));
     setFocusTick((n) => n + 1);
     // `input` is read from the store, not from this render, which may predate the session's own draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId, seedTick]);
+  }, [openId, noSessions, draftKey, seedTick]);
   // What the notes of the conversation can do in the simple interface (see `NoticeAction`).
   const actions = useMemo<ChatActions>(
     () => ({
       askAssistant: (text) => {
-        setInput(withSeed(getDraft(openId), text));
+        setInput(withSeed(getDraft(draftKey), text));
         setFocusTick((n) => n + 1);
       },
     }),
-    [openId, setInput],
+    [draftKey, setInput],
   );
 
   const latestSendRef = useRef({
@@ -357,7 +359,6 @@ export function ChatView() {
     api,
     qc,
     setInput,
-    selectedCollectionIds,
     selectedCollections,
   });
   latestSendRef.current = {
@@ -374,7 +375,6 @@ export function ChatView() {
     api,
     qc,
     setInput,
-    selectedCollectionIds,
     selectedCollections,
   };
 
@@ -391,17 +391,12 @@ export function ChatView() {
       api: curApi,
       qc: curQc,
       setInput: curSetInput,
-      selectedCollectionIds: curSelectedCollectionIds,
       selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if (!rawText && files.length === 0) return;
-    const pickedIds = curSelectedCollectionIds;
-    const text = withKnowledgeContext(
-      rawText,
-      curSelectedCollections.map((c) => c.name),
-    );
+    const pickedIds = curSelectedCollections.map((c) => c.id);
     if (!curOpenId) {
       if (!curDefaultAgent || curLazySending) return;
       setLazySending(true);
@@ -413,7 +408,14 @@ export function ChatView() {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
           const s = await curApi.createSession({ agent_id: curDefaultAgent, isolation: "none" });
-          await curApi.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined);
+          await curApi.startRun(
+            s.id,
+            rawText,
+            undefined,
+            undefined,
+            uploads.length > 0 ? uploads : undefined,
+            pickedIds.length > 0 ? pickedIds : undefined,
+          );
           curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
             s,
             ...(prev ?? []).filter((x) => x.id !== s.id),
@@ -439,13 +441,14 @@ export function ChatView() {
     log.current?.scrollToBottom();
     // A message that could not start gives its text and its files back.
     void sendConv(
-      text,
+      rawText,
       () => {
         curSetInput(rawText);
         curAttachments.restore(files);
         setSelectedCollectionIds(pickedIds);
       },
       files,
+      pickedIds,
     );
   }, []);
 
@@ -460,17 +463,12 @@ export function ChatView() {
       api: curApi,
       qc: curQc,
       setInput: curSetInput,
-      selectedCollectionIds: curSelectedCollectionIds,
       selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if ((!rawText && files.length === 0) || !curOpenId || curLazySending) return;
-    const pickedIds = curSelectedCollectionIds;
-    const text = withKnowledgeContext(
-      rawText,
-      curSelectedCollections.map((c) => c.name),
-    );
+    const pickedIds = curSelectedCollections.map((c) => c.id);
     setLazySending(true);
     curSetInput("");
     curAttachments.clear();
@@ -482,10 +480,11 @@ export function ChatView() {
         const child = await curApi.branchSession(curOpenId, { title: rawText.slice(0, 60) || undefined });
         await curApi.startRun(
           child.id,
-          text,
+          rawText,
           undefined,
           curReasons ? curThinking : undefined,
           uploads.length > 0 ? uploads : undefined,
+          pickedIds.length > 0 ? pickedIds : undefined,
         );
         curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
           child,
@@ -591,6 +590,7 @@ export function ChatView() {
   const openPromptPicker = useCallback(() => setPromptPicker(true), []);
   const openPrivacyMenu = useCallback(() => openMenu("privacy"), []);
   const openDocumentsDrawer = useCallback(() => setShowDocuments(true), []);
+  const openDocumentsPage = useCallback(() => navigate("/documents"), []);
 
   const sessionsProp = useMemo(
     () => sessions,
@@ -622,7 +622,6 @@ export function ChatView() {
     />
   );
 
-  const noSessions = !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
   const logState = listFailed
@@ -706,18 +705,15 @@ export function ChatView() {
     [attachments.files, attachments.add, attachments.remove],
   );
   const composerKnowledge = useMemo(
-    () =>
-      simple
-        ? {
-            collections,
-            selected: selectedCollections,
-            onToggle: toggleCollection,
-            onRemove: removeCollection,
-            onManage: openDocumentsDrawer,
-            pickerOpen: knowledgePickerOpen,
-            onPickerOpenChange: setKnowledgePickerOpen,
-          }
-        : undefined,
+    () => ({
+      collections,
+      selected: selectedCollections,
+      onToggle: toggleCollection,
+      onRemove: removeCollection,
+      onManage: simple ? openDocumentsDrawer : openDocumentsPage,
+      pickerOpen: knowledgePickerOpen,
+      onPickerOpenChange: setKnowledgePickerOpen,
+    }),
     [
       simple,
       collections,
@@ -725,6 +721,7 @@ export function ChatView() {
       toggleCollection,
       removeCollection,
       openDocumentsDrawer,
+      openDocumentsPage,
       knowledgePickerOpen,
     ],
   );
@@ -867,9 +864,9 @@ export function ChatView() {
                 </div>
               </div>
             )}
-            {simple && !noSessions && <DownloadsStrip />}
-            {simple && !noSessions && <DraftsStrip />}
-            {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
+            {simple && <DownloadsStrip />}
+            {simple && <DraftsStrip />}
+            {simple && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
             {/* Shown in both Simple and Developer modes. The protected field is a tool (`aiw_secret_request`): the button that asks for it
             is shown only when the agent of this session has it (an old session of the Coder or the Operatore has not, and the button
             would ask for something it cannot do); the warning is shown anyway. */}
@@ -913,6 +910,7 @@ export function ChatView() {
                 />
               </div>
             )}
+            <StreamStatusBanner status={conv.streamStatus} onRetry={conv.retryStream} onReload={conv.reload} />
             <Composer
               attachments={composerAttachments}
               knowledge={composerKnowledge}
@@ -929,7 +927,7 @@ export function ChatView() {
                   : !defaultAgent || listFailed || sessions.isPending || lazySending
               }
               onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? openPromptPicker : undefined}
-              focusKey={`${openId ?? "__new__"}:${focusTick}`}
+              focusKey={`${draftKey}:${focusTick}`}
               voice={voice}
               simple={simple}
               thinking={composerThinking}

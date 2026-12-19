@@ -200,7 +200,7 @@ export function SimpleFirstRunPanel({
           )}
           {action === "developer" && <Button onClick={() => showAll("/")}>{t("home.mostra_tutte_le_sezioni")}</Button>}
           {action === "models" && (
-            <Button variant="primary" onClick={() => showAll("/models/discover")}>
+            <Button variant="primary" onClick={() => showAll("/models/explore?source=providers")}>
               {t("home.mostra_tutte_le_sezioni")}
             </Button>
           )}

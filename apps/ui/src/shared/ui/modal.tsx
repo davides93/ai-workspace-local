@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { parseHash } from "../../app/router";
 
 const FOCUSABLE = [
   "a[href]",
@@ -87,6 +88,8 @@ export interface UseModalOptions {
   container?: RefObject<HTMLElement | null>;
   /** Fallback focus target on close when the opener is unavailable or non-focusable. */
   fallbackFocus?: () => HTMLElement | null;
+  /** Restore focus to the opener (or fallbackFocus) on close (default: true). Skipped automatically if the route path changed while open. */
+  restoreFocus?: boolean;
 }
 
 /**
@@ -104,6 +107,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   const enabled = options?.enabled ?? true;
   const container = options?.container;
   const fallbackFocus = options?.fallbackFocus;
+  const restoreFocus = options?.restoreFocus ?? true;
 
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -113,6 +117,8 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   escapeClosesRef.current = escapeCloses;
   const fallbackFocusRef = useRef(fallbackFocus);
   fallbackFocusRef.current = fallbackFocus;
+  const restoreFocusRef = useRef(restoreFocus);
+  restoreFocusRef.current = restoreFocus;
 
   useEffect(() => {
     if (!enabled) return;
@@ -120,6 +126,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
     if (!el) return;
     const containerEl = container?.current ?? el;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const openPath = parseHash(location.hash).path;
     const entry: ModalEntry = {
       token: Symbol("modal"),
       el,
@@ -184,13 +191,16 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
       if (i >= 0) stack.splice(i, 1);
       setIsolated(entry.container, false);
       syncIsolation();
+      const routeChanged = parseHash(location.hash).path !== openPath;
       const active = document.activeElement;
       const shouldRestore =
-        isolateBackground ||
-        !active ||
-        active === document.body ||
-        active === document.documentElement ||
-        el.contains(active);
+        restoreFocusRef.current &&
+        !routeChanged &&
+        (isolateBackground ||
+          !active ||
+          active === document.body ||
+          active === document.documentElement ||
+          el.contains(active));
       if (!shouldRestore) return;
       if (opener && canFocus(opener)) {
         opener.focus({ preventScroll: true });
@@ -209,6 +219,7 @@ export function ModalShell({
   onClose,
   children,
   className,
+  restoreFocus,
 }: {
   variant: "dialog" | "drawer" | "sheet" | "palette";
   /** Accessible name of the dialog. */
@@ -216,10 +227,11 @@ export function ModalShell({
   onClose: () => void;
   children: ReactNode;
   className?: string;
+  restoreFocus?: boolean;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
-  useModal(ref, onClose, { container: overlayRef });
+  useModal(ref, onClose, { container: overlayRef, restoreFocus });
   return createPortal(
     <div ref={overlayRef} className={`overlay overlay-${variant}`}>
       <div className="overlay-backdrop" onClick={onClose} aria-hidden="true" />

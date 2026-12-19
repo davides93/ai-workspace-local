@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type Feedback, MAX_FEEDBACK_NOTE_CHARS } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
@@ -29,12 +29,23 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
   const [noteOpen, setNoteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const noteId = useId();
+  const noteTriggerRef = useRef<HTMLButtonElement>(null);
+  const thumbDownRef = useRef<HTMLButtonElement>(null);
+  const restoreNoteFocusRef = useRef(false);
   const value = rating?.rating;
 
   // The rating was taken back or turned into a thumbs up (also from another client): the note has no place any more.
   useEffect(() => {
-    if (value !== -1) setNoteOpen(false);
+    if (value !== -1) {
+      restoreNoteFocusRef.current = false;
+      setNoteOpen(false);
+    }
   }, [value]);
+
+  const closeNote = (restoreFocus: boolean) => {
+    restoreNoteFocusRef.current = restoreFocus;
+    setNoteOpen(false);
+  };
 
   const click = (clicked: 1 | -1) => {
     const change = ratingChange(rating, clicked);
@@ -50,6 +61,14 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
     setNoteOpen((open) => !open);
   };
   const showNote = rateable && value === -1 && noteOpen;
+
+  useLayoutEffect(() => {
+    if (!showNote && restoreNoteFocusRef.current) {
+      restoreNoteFocusRef.current = false;
+      (noteTriggerRef.current ?? thumbDownRef.current)?.focus();
+    }
+  }, [showNote]);
+
   const tooLong = [...draft].length > MAX_FEEDBACK_NOTE_CHARS;
 
   return (
@@ -79,6 +98,7 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
               onClick={() => click(1)}
             />
             <IconButton
+              ref={thumbDownRef}
               icon="thumbdown"
               size={15}
               disabled={pending}
@@ -90,6 +110,7 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
             />
             {value === -1 && (
               <IconButton
+                ref={noteTriggerRef}
                 icon="edit"
                 size={15}
                 aria-expanded={noteOpen}
@@ -106,11 +127,18 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
         <form
           id={noteId}
           className="ws-rate-note"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              closeNote(true);
+            }
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             if (tooLong) return;
             onRate(messageId, -1, draft.trim() || undefined);
-            setNoteOpen(false);
+            closeNote(true);
           }}
         >
           <Field
@@ -124,7 +152,7 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
             <Button size="sm" variant="primary" type="submit" disabled={tooLong || pending}>
               {t("chat.salva_nota")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setNoteOpen(false)}>
+            <Button size="sm" variant="ghost" onClick={() => closeNote(true)}>
               {t("chat.chiudi")}
             </Button>
           </div>

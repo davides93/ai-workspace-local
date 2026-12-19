@@ -30,10 +30,10 @@ export function DownloadsTab({ jobs }: { jobs: DownloadProgress[] }) {
         description={t("models.i_download_avviati_da_scopri")}
         action={
           <>
-            <Button variant="primary" icon="search" onClick={() => navigate("/models/discover")}>
+            <Button variant="primary" icon="search" onClick={() => navigate("/models/explore?source=providers")}>
               {t("models.scopri_modelli")}
             </Button>
-            <Button onClick={() => navigate("/models/catalog")}>{t("models.apri_il_catalogo")}</Button>
+            <Button onClick={() => navigate("/models/explore")}>{t("models.apri_il_catalogo")}</Button>
           </>
         }
       />

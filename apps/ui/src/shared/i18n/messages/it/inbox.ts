@@ -175,9 +175,6 @@ export const inboxIt = {
   "inbox.proactive_halted_channels_hint":
     "I canali collegati spenti dal Kill switch vanno riattivati manualmente in Canali.",
   "inbox.proactive_resume": "Riprendi",
-  "inbox.proactive_status_bar": "Proattivo: {level} · {used} di {total} min oggi",
-  "inbox.proactive_status_off": "Proattivo: Spento",
-  "inbox.proactive_status_halted": "Proattivo: Fermato",
   "inbox.proactive_budget_today": "{used} di {total} min usati oggi",
   "inbox.proactive_settings": "Impostazioni",
   "inbox.proactive_optin_title": "Vuoi il riepilogo del mattino?",

@@ -146,7 +146,6 @@ export const channelsIt = {
     "Per collegare degli account servono almeno due canali con qualcuno nella lista di chi può scrivere.",
   "channels.ctx_nessuno": "Nessun account collegato: ogni conversazione resta separata.",
   "channels.ctx_scegli_due": "Scegli almeno un account da collegare.",
-  "channels.ctx_card": "Conversazione collegata {name}",
   "channels.ctx_apri": "Apri la conversazione",
   "channels.ctx_scollega": "Scollega",
   "channels.ctx_si_scollega": "Sì, scollega",
@@ -168,7 +167,6 @@ export const channelsIt = {
   "channels.bozze_senza_canale":
     "Per preparare email serve un canale di tipo Email: aggiungilo qui sopra. È lui a conoscere il server di invio.",
   "channels.bozze_mostra_chiuse": "Mostra anche le bozze chiuse (inviate, rifiutate, annullate)",
-  "channels.bozza_card": "Bozza {subject}",
   "channels.bozza_senza_oggetto": "(senza oggetto)",
   "channels.bozza_stato_draft": "In attesa di revisione",
   "channels.bozza_stato_sending": "In invio…",
@@ -232,4 +230,8 @@ export const channelsIt = {
   "channels.bozza_elimina_titolo": "Elimino la bozza dall'elenco?",
   "channels.bozza_elimina_testo": "Sparisce dall'elenco con i suoi allegati. Il registro delle attività resta.",
   "channels.bozza_si_elimina": "Sì, elimina",
+  "channels.il_canale": "il canale «{name}»",
+  "channels.la_bozza_nome": "la bozza «{name}»",
+  "channels.la_nuova_bozza": "la nuova bozza email",
+  "channels.gli_account_di_posta": "gli account di posta (IMAP)",
 } as const;

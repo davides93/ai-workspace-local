@@ -2,9 +2,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { t, t as tr } from "../i18n";
 import { copyText } from "../lib/clipboard";
 import { cx } from "../lib/cx";
+import { useLiveAnnouncement } from "../lib/liveStatus";
 import { grammarFor } from "./highlight/languages";
 import { useHighlight } from "./highlight/useHighlight";
 import { Icon } from "./Icon";
+import { LiveStatus } from "./LiveStatus";
 /** Copy button with a short "Copiato" confirmation. */
 export function CopyButton({
   text,
@@ -16,6 +18,7 @@ export function CopyButton({
   className?: string;
 }) {
   const [done, setDone] = useState(false);
+  const live = useLiveAnnouncement();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -26,15 +29,19 @@ export function CopyButton({
   const copy = async () => {
     if (await copyText(text)) {
       setDone(true);
+      live.announce(t("ui.copiato"));
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setDone(false), 1600);
     }
   };
   return (
-    <button type="button" className={cx("btn sm", className)} onClick={() => void copy()} aria-live="polite">
-      <Icon name={done ? "check" : "copy"} size={14} />
-      {done ? t("ui.copiato") : label}
-    </button>
+    <>
+      <button type="button" className={cx("btn sm", className)} onClick={() => void copy()}>
+        <Icon name={done ? "check" : "copy"} size={14} />
+        {done ? t("ui.copiato") : label}
+      </button>
+      <LiveStatus message={live.message} />
+    </>
   );
 }
 

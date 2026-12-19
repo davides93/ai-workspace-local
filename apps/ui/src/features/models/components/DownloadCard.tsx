@@ -127,7 +127,9 @@ export function DownloadCard({
             variant="primary"
             icon="refresh"
             title={tr("models.riapre_il_modulo_con_l")}
-            onClick={() => navigate(`/models/discover?provider=url&url=${encodeURIComponent(plan.url)}`)}
+            onClick={() =>
+              navigate(`/models/explore?source=providers&provider=url&url=${encodeURIComponent(plan.url)}`)
+            }
           >
             {t("models.riprova_dal_modulo")}
           </Button>

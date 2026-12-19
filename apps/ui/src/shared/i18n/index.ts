@@ -1,12 +1,17 @@
 export * from "./locale";
 export {
+  areNamespacesLoaded,
   type Catalog,
   ensureLocale,
+  ensureNamespaces,
   formatMessage,
+  getActiveNamespaces,
+  type I18nNamespace,
   isLocaleLoaded,
   labelMap,
   type MessageKey,
   type Params,
+  type PartialCatalog,
   registerCatalog,
   type TFunction,
   t,

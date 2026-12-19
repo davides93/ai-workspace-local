@@ -146,7 +146,6 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
     "To link accounts you need at least two channels with someone on their list of who may write.",
   "channels.ctx_nessuno": "No account is linked: every conversation stays separate.",
   "channels.ctx_scegli_due": "Pick at least one account to link.",
-  "channels.ctx_card": "Linked conversation {name}",
   "channels.ctx_apri": "Open the conversation",
   "channels.ctx_scollega": "Unlink",
   "channels.ctx_si_scollega": "Yes, unlink",
@@ -169,7 +168,6 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.bozze_senza_canale":
     "To prepare emails you need a channel of type Email: add it above. It is the one that knows the sending server.",
   "channels.bozze_mostra_chiuse": "Also show closed drafts (sent, refused, cancelled)",
-  "channels.bozza_card": "Draft {subject}",
   "channels.bozza_senza_oggetto": "(no subject)",
   "channels.bozza_stato_draft": "Waiting for review",
   "channels.bozza_stato_sending": "Sending…",
@@ -232,4 +230,8 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.bozza_elimina_titolo": "Remove the draft from the list?",
   "channels.bozza_elimina_testo": "It disappears from the list with its attachments. The activity log stays.",
   "channels.bozza_si_elimina": "Yes, remove",
+  "channels.il_canale": 'channel "{name}"',
+  "channels.la_bozza_nome": 'draft "{name}"',
+  "channels.la_nuova_bozza": "the new email draft",
+  "channels.gli_account_di_posta": "mail accounts (IMAP)",
 };

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import smokeScript from "../../../scripts/smoke.mjs?raw";
+import { ROUTES } from "../../app/routes";
 import { formatBytes, formatDuration, formatNumber, relTime } from "../lib/format";
+import { coreEn } from "./core-en";
+import { coreIt } from "./core-it";
 import { en } from "./en";
-import { it as itCatalog } from "./it";
+import { it as itCatalog, type MessageKey } from "./it";
 import {
   forceLocale,
   getLanguageSetting,
@@ -13,10 +16,15 @@ import {
 } from "./locale";
 import {
   __resetCatalogsForTest,
+  areNamespacesLoaded,
   ensureLocale,
+  ensureNamespaces,
   formatMessage,
+  getActiveNamespaces,
+  type I18nNamespace,
   isLocaleLoaded,
   labelMap,
+  type PartialCatalog,
   registerCatalog,
   t,
   tFields,
@@ -169,12 +177,25 @@ describe("formatting follows the active language", () => {
 });
 
 describe("lazy catalog loading", () => {
-  it("t.ts does not statically import ./it or ./en catalogs", () => {
+  it("t.ts does not statically or monolithically import ./it or ./en catalogs", () => {
     expect(tSource).not.toMatch(/^\s*import\s+(?!type\b)[^;]*?from\s+["']\.\/(?:it|en)["']/m);
     expect(tSource).not.toMatch(/^\s*import\s+["']\.\/(?:it|en)["']/m);
+    expect(tSource).not.toMatch(/import\(["']\.\/(?:it|en)["']\)/);
     expect(tSource).toMatch(/import\s+type\s+\{[^}]*\bMessageKey\b[^}]*\}\s+from\s+["']\.\/it["']/);
-    expect(tSource).toMatch(/import\(["']\.\/it["']\)/);
-    expect(tSource).toMatch(/import\(["']\.\/en["']\)/);
+    expect(tSource).toMatch(/import\(["']\.\/core-it["']\)/);
+    expect(tSource).toMatch(/import\(["']\.\/core-en["']\)/);
+  });
+
+  it("core catalogs stay in exact sync with full it and en catalogs", () => {
+    const itKeys = Object.keys(coreIt).sort() as MessageKey[];
+    const enKeys = Object.keys(coreEn).sort() as MessageKey[];
+    expect(enKeys).toEqual(itKeys);
+    for (const k of itKeys) {
+      expect(coreIt[k], `coreIt[${k}]`).toBe(itCatalog[k]);
+      expect(coreEn[k], `coreEn[${k}]`).toBe(en[k]);
+    }
+    expect(coreIt["workflows.workflow_salvato"]).toBeUndefined();
+    expect(coreEn["workflows.workflow_salvato"]).toBeUndefined();
   });
 
   it("resolves boot messages in both languages before catalogs are loaded", () => {
@@ -193,26 +214,69 @@ describe("lazy catalog loading", () => {
     expect(t("shell.riprova")).toBe(en["shell.riprova"]);
   });
 
-  it("ensureLocale dynamically loads only the requested catalog and caches it", async () => {
+  it("ensureLocale dynamically loads only the core catalog and caches it", async () => {
     __resetCatalogsForTest();
     await ensureLocale("en");
     expect(isLocaleLoaded("en")).toBe(true);
     expect(isLocaleLoaded("it")).toBe(false);
+    expect(areNamespacesLoaded("en", ["workflows"])).toBe(false);
     forceLocale("en");
     expect(t("common.language")).toBe("Language");
+    // Lazy feature keys are not loaded during boot-only ensureLocale.
+    expect(t("workflows.workflow_salvato")).toBe("workflows.workflow_salvato");
 
-    const enLoader = vi.fn(async () => en);
+    await ensureNamespaces("en", ["workflows"]);
+    expect(areNamespacesLoaded("en", ["workflows"])).toBe(true);
+    expect(t("workflows.workflow_salvato")).toBe(en["workflows.workflow_salvato"]);
+
+    const enLoader = vi.fn(async () => coreEn);
     __resetCatalogsForTest({ en: enLoader });
     await ensureLocale("en");
     await ensureLocale("en");
     expect(enLoader).toHaveBeenCalledTimes(1);
   });
 
+  it("ensureNamespaces deduplicates concurrent calls and retries after a failure", async () => {
+    let resolveWf!: (c: PartialCatalog) => void;
+    const wfLoader = vi.fn(
+      () =>
+        new Promise<PartialCatalog>((resolve) => {
+          resolveWf = resolve;
+        }),
+    );
+    __resetCatalogsForTest({ en: async () => coreEn }, { en: { workflows: wfLoader } });
+
+    const first = ensureNamespaces("en", ["workflows"]);
+    const second = ensureNamespaces("en", ["workflows"]);
+    expect(wfLoader).toHaveBeenCalledTimes(1);
+
+    resolveWf({ "workflows.workflow_salvato": en["workflows.workflow_salvato"] });
+    await Promise.all([first, second]);
+    expect(areNamespacesLoaded("en", ["workflows"])).toBe(true);
+    expect(getActiveNamespaces()).toContain("workflows");
+
+    let shouldFail = true;
+    const flakyNsLoader = vi.fn(async () => {
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error("ns network error");
+      }
+      return { "workflows.workflow_salvato": en["workflows.workflow_salvato"] };
+    });
+    __resetCatalogsForTest({ en: async () => coreEn }, { en: { workflows: flakyNsLoader } });
+
+    await expect(ensureNamespaces("en", ["workflows"])).rejects.toThrow("ns network error");
+    expect(areNamespacesLoaded("en", ["workflows"])).toBe(false);
+    await ensureNamespaces("en", ["workflows"]);
+    expect(areNamespacesLoaded("en", ["workflows"])).toBe(true);
+    expect(flakyNsLoader).toHaveBeenCalledTimes(2);
+  });
+
   it("ensureLocale deduplicates concurrent calls and retries after a failure", async () => {
-    let resolveLoad!: (c: typeof en) => void;
+    let resolveLoad!: (c: PartialCatalog) => void;
     const enLoader = vi.fn(
       () =>
-        new Promise<typeof en>((resolve) => {
+        new Promise<PartialCatalog>((resolve) => {
           resolveLoad = resolve;
         }),
     );
@@ -223,7 +287,7 @@ describe("lazy catalog loading", () => {
     expect(first).toBe(second);
     expect(enLoader).toHaveBeenCalledTimes(1);
 
-    resolveLoad(en);
+    resolveLoad(coreEn);
     await Promise.all([first, second]);
     expect(isLocaleLoaded("en")).toBe(true);
 
@@ -233,7 +297,7 @@ describe("lazy catalog loading", () => {
         shouldFail = false;
         throw new Error("network error");
       }
-      return en;
+      return coreEn;
     });
     __resetCatalogsForTest({ en: flakyLoader });
 
@@ -244,66 +308,170 @@ describe("lazy catalog loading", () => {
     expect(flakyLoader).toHaveBeenCalledTimes(2);
   });
 
-  it("setLanguageSetting waits for catalog load and prevents out-of-order switches", async () => {
-    let resolveEn!: (c: typeof en) => void;
-    let resolveIt!: (c: typeof itCatalog) => void;
-    const enLoader = vi.fn(
+  it("setLanguageSetting loads core plus all active namespaces and prevents out-of-order switches", async () => {
+    let resolveEnCore!: (c: PartialCatalog) => void;
+    let resolveEnWf!: (c: PartialCatalog) => void;
+    const enCoreLoader = vi.fn(
       () =>
-        new Promise<typeof en>((resolve) => {
-          resolveEn = resolve;
+        new Promise<PartialCatalog>((resolve) => {
+          resolveEnCore = resolve;
         }),
     );
-    const itLoader = vi.fn(
+    const enWfLoader = vi.fn(
       () =>
-        new Promise<typeof itCatalog>((resolve) => {
-          resolveIt = resolve;
+        new Promise<PartialCatalog>((resolve) => {
+          resolveEnWf = resolve;
         }),
     );
-    __resetCatalogsForTest({ en: enLoader, it: itLoader });
+    const itCoreLoader = vi.fn(async () => coreIt);
+    const itWfLoader = vi.fn(async () => ({ "workflows.workflow_salvato": itCatalog["workflows.workflow_salvato"] }));
+    __resetCatalogsForTest(
+      { en: enCoreLoader, it: itCoreLoader },
+      { en: { workflows: enWfLoader }, it: { workflows: itWfLoader } },
+    );
 
-    // Start on Italian with only `it` loaded.
-    const init = ensureLocale("it");
-    resolveIt(itCatalog);
-    await init;
+    // Start on Italian with core + workflows namespace loaded.
+    await ensureLocale("it");
+    await ensureNamespaces("it", ["workflows"]);
     forceLocale("it");
     expect(getLocale()).toBe("it");
+    expect(t("workflows.workflow_salvato")).toBe(itCatalog["workflows.workflow_salvato"]);
 
-    // Trigger a slow switch to English, then immediately switch back to Italian.
+    // Trigger a slow switch to English; it must wait for BOTH en core and en workflows before committing.
     const slowEn = setLanguageSetting("en");
     expect(getLocale()).toBe("it");
+    resolveEnCore(coreEn);
+    await Promise.resolve();
+    expect(getLocale()).toBe("it");
+
+    // Immediately switch back to Italian before en workflows finishes.
     await setLanguageSetting("it");
     expect(getLocale()).toBe("it");
 
-    // When the stale English load finishes, it must not overwrite the newer Italian selection.
-    resolveEn(en);
+    // Stale English completion must not overwrite the newer Italian selection.
+    resolveEnWf({ "workflows.workflow_salvato": en["workflows.workflow_salvato"] });
     await slowEn;
     expect(getLocale()).toBe("it");
     expect(getLanguageSetting()).toBe("it");
 
+    // Switching to English now succeeds with both core and active workflows already loaded.
+    await setLanguageSetting("en");
+    expect(getLocale()).toBe("en");
+    expect(t("common.language")).toBe("Language");
+    expect(t("workflows.workflow_salvato")).toBe(en["workflows.workflow_salvato"]);
+
     // Also verify two concurrent async switches when neither catalog is loaded yet.
-    let resolveEn2!: (c: typeof en) => void;
-    let resolveIt2!: (c: typeof itCatalog) => void;
+    let resolveEn2!: (c: PartialCatalog) => void;
+    let resolveIt2!: (c: PartialCatalog) => void;
     __resetCatalogsForTest({
       en: () =>
-        new Promise<typeof en>((resolve) => {
+        new Promise<PartialCatalog>((resolve) => {
           resolveEn2 = resolve;
         }),
       it: () =>
-        new Promise<typeof itCatalog>((resolve) => {
+        new Promise<PartialCatalog>((resolve) => {
           resolveIt2 = resolve;
         }),
     });
 
     const firstSwitch = setLanguageSetting("en");
     const secondSwitch = setLanguageSetting("it");
-    resolveIt2(itCatalog);
+    resolveIt2(coreIt);
     await secondSwitch;
     expect(getLocale()).toBe("it");
 
-    resolveEn2(en);
+    resolveEn2(coreEn);
     await firstSwitch;
     expect(getLocale()).toBe("it");
     expect(getLanguageSetting()).toBe("it");
     expect(t("common.language")).toBe("Lingua");
+  });
+});
+
+describe("static route-namespace coverage", () => {
+  const allKeys = new Set<string>(Object.keys(itCatalog));
+  const coreKeys = new Set<string>(Object.keys(coreIt));
+
+  const featureSources = import.meta.glob<string>(
+    ["../../features/**/*.{ts,tsx}", "!../../features/**/*.test.{ts,tsx}"],
+    { query: "?raw", import: "default", eager: true },
+  );
+  const eagerShellSources = import.meta.glob<string>(
+    [
+      "../../app/shell/MoreSheet.tsx",
+      "../../app/shell/Rail.tsx",
+      "../../features/browser/ViewRequestPrompt.tsx",
+      "../../features/pairing/PairingScreen.tsx",
+      "../lib/routing.ts",
+      "../../features/models/api.ts",
+      "../../features/approvals/components/ApprovalCard.tsx",
+      "../../features/ask/model.ts",
+    ],
+    { query: "?raw", import: "default", eager: true },
+  );
+  const itMessageSources = import.meta.glob<string>("./messages/it/*.ts", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+
+  const extractReferencedKeys = (src: string): string[] => {
+    const found = new Set<string>();
+    for (const m of src.matchAll(/["']([a-z0-9_]+\.[a-z0-9_]+)["']/g)) {
+      if (allKeys.has(m[1])) found.add(m[1]);
+    }
+    return [...found];
+  };
+
+  const keysForNamespace = (ns: I18nNamespace): Set<string> => {
+    const src = itMessageSources[`./messages/it/${ns}.ts`] ?? "";
+    const keys = new Set<string>();
+    for (const m of src.matchAll(/"([a-z0-9_]+\.[a-z0-9_]+)"\s*:/g)) {
+      if (allKeys.has(m[1])) keys.add(m[1]);
+    }
+    return keys;
+  };
+
+  it("every key referenced by each route feature directory is covered by core plus that route's declared namespaces", () => {
+    const nsCache = new Map<I18nNamespace, Set<string>>();
+    const getNsKeys = (ns: I18nNamespace) => {
+      let cached = nsCache.get(ns);
+      if (!cached) {
+        cached = keysForNamespace(ns);
+        nsCache.set(ns, cached);
+      }
+      return cached;
+    };
+
+    const uncovered: string[] = [];
+    for (const route of ROUTES) {
+      const prefix = `../../features/${route.id}/`;
+      const covered = new Set<string>(coreKeys);
+      for (const ns of route.namespaces) {
+        for (const k of getNsKeys(ns)) covered.add(k);
+      }
+      const routeFiles = Object.entries(featureSources).filter(([p]) => p.startsWith(prefix));
+      expect(routeFiles.length, `expected files under ${prefix}`).toBeGreaterThan(0);
+      for (const [file, src] of routeFiles) {
+        for (const key of extractReferencedKeys(src)) {
+          if (!covered.has(key)) {
+            uncovered.push(`${route.id} (${file}): ${key}`);
+          }
+        }
+      }
+    }
+    expect(uncovered).toEqual([]);
+  });
+
+  it("every key referenced by eager shell files is covered by core", () => {
+    const entries = Object.entries(eagerShellSources);
+    expect(entries.length).toBe(8);
+    const uncovered: string[] = [];
+    for (const [file, src] of entries) {
+      for (const key of extractReferencedKeys(src)) {
+        if (!coreKeys.has(key)) uncovered.push(`${file}: ${key}`);
+      }
+    }
+    expect(uncovered).toEqual([]);
   });
 });

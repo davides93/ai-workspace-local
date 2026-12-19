@@ -2,6 +2,7 @@ import { useState } from "react";
 import { type RemoteAgent, SECRET_MASK } from "../../../shared/api/types";
 import { t, tNode, t as tr } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   Button,
   DecisionDialog,
@@ -13,6 +14,7 @@ import {
   Panel,
   Pill,
   QueryState,
+  UnsavedChangesDialog,
 } from "../../../shared/ui";
 import { useDeleteRemoteAgent, useRemoteAgents, useSaveRemoteAgent } from "../api";
 import { blankRemote, hasToken, normalizeRemote, remoteIdFor, validateRemote } from "../model/remote";
@@ -121,24 +123,34 @@ function RemoteAgentDialog({
   const isNew = initial.id === "";
   const save = useSaveRemoteAgent();
   const [draft, setDraft] = useState<RemoteAgent>(initial);
+  const [initialJson] = useState(() => JSON.stringify(initial));
   const [tried, setTried] = useState(false);
   const set = (patch: Partial<RemoteAgent>) => setDraft((d) => ({ ...d, ...patch }));
+  const dirty = JSON.stringify(draft) !== initialJson;
+  const guard = useUnsavedGuard(dirty);
+  const requestClose = () => guard.guardAction(onClose);
   const issues = validateRemote(draft);
   const issue = (field: "name" | "url") => (tried ? issues.find((i) => i.field === field)?.message : undefined);
-  const submit = () => {
+  const submit = async (opts?: { closeAfter?: boolean }): Promise<boolean> => {
     setTried(true);
-    if (issues.length > 0) return;
+    if (issues.length > 0) return false;
     const r = normalizeRemote(isNew ? { ...draft, id: remoteIdFor(draft.name, existing) } : draft);
-    save.mutate(r, { onSuccess: onClose });
+    try {
+      await save.mutateAsync(r);
+      if (opts?.closeAfter !== false) onClose();
+      return true;
+    } catch {
+      return false;
+    }
   };
   return (
     <Dialog
       title={isNew ? t("integrations.nuovo_agente_remoto") : t("integrations.modifica_2", { name: initial.name })}
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
-          <Button onClick={onClose}>{t("integrations.annulla")}</Button>
-          <Button variant="primary" onClick={submit} disabled={save.isPending}>
+          <Button onClick={requestClose}>{t("integrations.annulla")}</Button>
+          <Button variant="primary" onClick={() => void submit()} disabled={save.isPending}>
             {t("integrations.salva")}
           </Button>
         </>
@@ -148,7 +160,7 @@ function RemoteAgentDialog({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          submit();
+          void submit();
         }}
       >
         <Field label={t("integrations.nome")} htmlFor="ra-name" error={issue("name")}>
@@ -214,6 +226,15 @@ function RemoteAgentDialog({
           </p>
         )}
       </form>
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={
+          isNew ? t("integrations.il_nuovo_agente_remoto") : t("integrations.l_agente_remoto", { name: initial.name })
+        }
+        onSave={() => submit({ closeAfter: false })}
+        saving={save.isPending}
+        canSave={issues.length === 0}
+      />
     </Dialog>
   );
 }

@@ -2,6 +2,25 @@
 import type { settingsIt } from "../it/settings";
 
 export const settingsEn: Record<keyof typeof settingsIt, string> = {
+  "settings.h_versions": "Harness versions",
+  "settings.h_archive_hint": "Import an agent configuration and manage the saved versions in the harness store.",
+  "settings.h_agent": "Agent configuration",
+  "settings.h_import": "Import configuration",
+  "settings.h_none": "No harnesses saved.",
+  "settings.h_active": "Active version: {version}",
+  "settings.h_no_active": "No active version",
+  "settings.h_activate": "Activate version {version}",
+  "settings.h_archive_error": "Could not load or update the harness store.",
+  "settings.h_local": "Local only",
+  "settings.h_day": "day",
+  "settings.h_review":
+    "Routines prepare proposals for review. Routing applies across the selected layer. In hybrid mode chat can ask to use the cloud.",
+  "settings.h_hybrid": "Hybrid with confirmation",
+  "settings.h_enable": "Enable proposals",
+  "settings.h_pause": "Pause routines",
+  "settings.h_check": "Check now",
+  "settings.h_restricted": "Privacy settings block remote models.",
+  "settings.h_count": "Proposals created · {count}",
   "settings.impostazioni": "Settings",
   "settings.configurazione_a_strati_default_globale":
     "Layered configuration: default → global → device → workspace. For each value you can see which layer wins.",
@@ -68,6 +87,7 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.questa_release_non_ha_un": "This release has no installer for this system: {a}.",
   "settings.release_nel_canale": "Releases in the {p} channel ({length})",
   "settings.note_di_rilascio": "{version} · Release notes",
+  "settings.note_di_rilascio_regione": "Release notes",
   "settings.installata": "Installed",
   "settings.installer_per_questo_dispositivo": "Installer for this device",
   "settings.installer_assente": "No installer",
@@ -261,15 +281,18 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.layer_workspace": "workspace",
   "settings.privacy_cloud_masking": "Cloud masking",
   "settings.privacy_cloud_masking_hint":
-    "Default for remote models and non-loopback servers: masks secrets and personal data before sending.",
+    "Default for remote models and non-loopback servers: Mask hides secrets and personal data in text; Strict redacts secrets irreversibly and blocks remote embeddings; Off skips text masking without disabling image policy.",
   "settings.privacy_masking_mask": "Mask",
   "settings.privacy_masking_strict": "Strict",
   "settings.privacy_masking_off": "Off",
   "settings.privacy_cloud_images": "Cloud images",
   "settings.privacy_cloud_images_hint":
-    "What to do with image attachments when a request goes to a remote or non-loopback runtime.",
+    "Independent policy for image attachments sent to remote or non-loopback runtimes, enforced regardless of cloud text masking.",
   "settings.privacy_images_ask": "Ask",
   "settings.privacy_images_strip": "Strip",
   "settings.privacy_images_allow": "Allow",
   "settings.privacy_images_block": "Block",
+  "settings.modifiche_non_salvate_nascoste_posta":
+    "You have unsaved changes in mail accounts (section hidden by search).",
+  "settings.mostra_sezione": "Show section",
 };

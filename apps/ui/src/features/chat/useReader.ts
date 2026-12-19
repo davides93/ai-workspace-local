@@ -94,5 +94,3 @@ export function useReader() {
 
   return { read, stop, speaking };
 }
-
-export type Reader = ReturnType<typeof useReader>;

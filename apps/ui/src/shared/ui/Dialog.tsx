@@ -66,14 +66,16 @@ export function Sheet({
   onClose,
   children,
   footer,
+  restoreFocus,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  restoreFocus?: boolean;
 }) {
   return (
-    <ModalShell variant="sheet" title={title} onClose={onClose}>
+    <ModalShell variant="sheet" title={title} onClose={onClose} restoreFocus={restoreFocus}>
       <div className="sheet-grip" aria-hidden="true" />
       <div className="overlay-head">
         <h2 className="grow">{title}</h2>

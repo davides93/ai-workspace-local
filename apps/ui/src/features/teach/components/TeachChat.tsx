@@ -4,6 +4,7 @@ import { t as tr } from "../../../shared/i18n";
 import { qk } from "../../../shared/query/keys";
 import { Composer } from "../../chat/components/Composer";
 import { ConversationLog, type ConversationLogHandle } from "../../chat/components/ConversationLog";
+import { StreamStatusBanner } from "../../chat/components/StreamStatusBanner";
 import { useConversation } from "../../chat/useConversation";
 import { useDraft } from "../../chat/useLayout";
 import { useRefreshMemories } from "../api";
@@ -64,6 +65,7 @@ export function TeachChat({ sessionId }: { sessionId: string }) {
           </div>
         }
       />
+      <StreamStatusBanner status={conv.streamStatus} onRetry={conv.retryStream} onReload={conv.reload} />
       <Composer
         value={input}
         onChange={setInput}

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for coding agents and contributors working in **AI Workspace Local**.
+Instructions for coding agents and contributors working in **AI Workspace Local** (`ai-workspace-local`).
 
 ## Prerequisites
 
@@ -24,7 +24,7 @@ git config core.hooksPath .githooks
 - When any file under `apps/ui/` is staged: runs `npm --prefix apps/ui run lint` (Biome, configured by `apps/ui/biome.json`) and `npm --prefix apps/ui run typecheck`.
 - When neither Rust nor `apps/ui/` files are staged (for example, documentation-only commits): skips both checks.
 
-Heavier checks (`cargo clippy --all-targets`, `cargo test`, Playwright E2E, and accessibility suites) are intentionally kept out of `.githooks/pre-commit` and must be run before opening a pull request.
+Heavier checks (`cargo clippy --all-targets -- -D warnings`, `cargo test`, Playwright E2E, and accessibility suites) are intentionally kept out of `.githooks/pre-commit` and must be run before opening a pull request.
 
 ## Local CI commands
 
@@ -34,10 +34,17 @@ Run the commands below to match `.github/workflows/ci.yml` locally before openin
 
 ```sh
 cargo fmt --all --check
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 cargo test
 cargo test -p aiw-agent -p aiw-engine -p aiw-server --bench shellparse --bench hot_paths --bench server
 ```
+
+#### Workspace Notes
+
+- `apps/desktop/src-tauri` is intentionally excluded from `default-members` in `Cargo.toml` so default `cargo` commands work on headless Linux runners without WebKitGTK. Avoid `--workspace` when checking or testing the default Rust crates on headless machines.
+- Formatting rules live in `rustfmt.toml` (`max_width = 140`, `use_small_heuristics = "Max"`).
+- Do not add `#[allow(...)]` attributes or disable Clippy rules to silence warnings; fix the underlying code instead.
+- On Linux, shell sandbox tests require `bubblewrap`.
 
 ### UI (`ui` job — in `apps/ui`, or via `npm --prefix apps/ui ...`)
 
@@ -102,3 +109,4 @@ npm --prefix apps/desktop audit --omit=dev --audit-level=high
 - **User-visible UI strings**: Italian **and** English in `apps/ui/src/shared/i18n/` (avoid hardcoded UI copy).
 - **Formatting**: `rustfmt.toml` (`max_width = 140`, `use_small_heuristics = "Max"`) for Rust; `apps/ui/biome.json` (2-space indent, double quotes, semicolons) for `apps/ui`.
 - **Honesty**: Keep `docs/STATUS.md` accurate ("written" is not "tested") and update `CHANGELOG.md` ("Non rilasciato") for user-visible changes.
+- See `CONTRIBUTING.md` for full contribution, commit, changelog, and testing guidelines.

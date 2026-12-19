@@ -1,8 +1,12 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
-import { CodeBlock } from "./CodeBlock";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CodeBlock, CopyButton } from "./CodeBlock";
 import { Markdown } from "./Markdown";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const code = (container: HTMLElement) => container.querySelector("pre code") as HTMLElement;
 
@@ -83,5 +87,48 @@ describe("Markdown code fences", () => {
     const { container } = render(<Markdown text={"```\nconst a = 1\n```"} />);
     await new Promise((r) => setTimeout(r, 30));
     expect(container.querySelector("[class^='tok-']")).toBeNull();
+  });
+});
+
+describe("CopyButton", () => {
+  it("does not put aria-live on button, announces via LiveStatus once, supports repeat clicks, and stays silent on 1600ms reset", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    render(<CopyButton text="npm test" />);
+    const button = screen.getByRole("button", { name: "Copia" });
+    const status = screen.getByRole("status");
+
+    expect(button).not.toHaveAttribute("aria-live");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveAttribute("aria-atomic", "true");
+    expect(status).toHaveTextContent("");
+
+    button.focus();
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+
+    expect(writeText).toHaveBeenCalledWith("npm test");
+    expect(document.activeElement).toBe(button);
+    expect(button).toHaveTextContent("Copiato");
+    expect(status).toHaveTextContent("Copiato");
+
+    // Reset after 1600ms restores the button label without speaking the idle label in LiveStatus.
+    act(() => vi.advanceTimersByTime(1600));
+    expect(button).toHaveTextContent("Copia");
+    expect(status).toHaveTextContent("Copiato");
+
+    // Second consecutive click clears and re-announces "Copiato".
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+    expect(status).toHaveTextContent("");
+    act(() => vi.advanceTimersByTime(0));
+    expect(status).toHaveTextContent("Copiato");
+    expect(document.activeElement).toBe(button);
   });
 });

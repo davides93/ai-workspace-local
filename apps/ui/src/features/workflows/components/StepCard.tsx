@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { t } from "../../../shared/i18n";
-import { Icon, IconButton, Input, RowControls, Select, StatusPill } from "../../../shared/ui";
+import { Field, FieldError, Icon, IconButton, Input, RowControls, Select, StatusPill } from "../../../shared/ui";
 import type { Issue } from "../model/draft";
 import {
   hasOptions,
@@ -32,12 +32,16 @@ function IdField({
   index,
   value,
   taken,
+  externalErrorId,
+  externalInvalid,
   onCommit,
 }: {
   uid: number;
   index: number;
   value: string;
   taken: string[];
+  externalErrorId?: string;
+  externalInvalid?: boolean;
   onCommit: (id: string) => void;
 }) {
   const [text, setText] = useState(value);
@@ -54,27 +58,26 @@ function IdField({
             ? t("workflows.id_taken")
             : null;
   return (
-    <div className="step-id">
-      <label htmlFor={`st-${uid}-id`} className="sr-only">
-        {t("workflows.identificativo_del_passo", { number: index + 1 })}
-      </label>
+    <Field
+      label={t("workflows.identificativo_del_passo", { number: index + 1 })}
+      htmlFor={`st-${uid}-id`}
+      labelHidden
+      error={problem ?? undefined}
+      errorId={`st-${uid}-id-err`}
+      externalErrorId={externalErrorId}
+      invalid={Boolean(problem || externalInvalid)}
+      className="step-id"
+    >
       <Input
         id={`st-${uid}-id`}
         mono
         value={text}
         spellCheck={false}
-        aria-invalid={!!problem}
-        aria-describedby={problem ? `st-${uid}-id-err` : undefined}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => (problem || id === value ? setText(value) : onCommit(id))}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       />
-      {problem && (
-        <span id={`st-${uid}-id-err`} className="field-error" role="alert">
-          {problem}
-        </span>
-      )}
-    </div>
+    </Field>
   );
 }
 
@@ -125,6 +128,7 @@ export function StepCard({
     onChange,
   };
   const idIssue = issues.find((i) => i.field === "id");
+  const idIssueId = idIssue ? `st-${uid}-id-issue` : undefined;
   return (
     <li className="step-card" id={`step-${uid}`} data-kind={step.kind} data-invalid={errors > 0 || undefined}>
       <div className="step-rail" aria-hidden="true">
@@ -158,6 +162,8 @@ export function StepCard({
             index={index}
             value={step.id}
             taken={steps.filter((_, i) => i !== index).map((s) => s.id)}
+            externalErrorId={idIssueId}
+            externalInvalid={idIssue?.level === "error"}
             onCommit={onRename}
           />
           {runStatus && (
@@ -173,7 +179,7 @@ export function StepCard({
             onRemove={onRemove}
           />
         </div>
-        {idIssue && <p className={idIssue.level === "error" ? "field-error" : "row-warn"}>{idIssue.message}</p>}
+        {idIssue && <FieldError id={idIssueId} message={idIssue.message} tone={idIssue.level} />}
         {collapsed ? (
           <p className="step-summary mono muted text-xs">
             <Icon name={meta.icon} size={13} /> {stepSummary(step)}

@@ -2,6 +2,7 @@ import { type Dispatch, type SetStateAction, useState } from "react";
 import type { WorkflowRun } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { type Keyed, keyedOne, mapKeyed, moveRow } from "../../../shared/lib/keyedList";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { Button, EmptyState } from "../../../shared/ui";
 import type { Issue } from "../model/draft";
 import {
@@ -33,6 +34,7 @@ export function StepEditor({
   lastRun?: WorkflowRun;
 }) {
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLOListElement, HTMLButtonElement>(rows.length);
   const steps = rows.map((r) => r.value);
   const defaults = {
     agent: catalog.agents[0]?.id,
@@ -81,11 +83,13 @@ export function StepEditor({
           : x,
       ),
     );
-  const remove = (uid: number) =>
+  const remove = (uid: number, index: number) => {
+    markRemoved(index);
     setRows((r) => {
       const id = r.find((x) => x.uid === uid)?.value.id;
       return id === undefined ? r : mapKeyed(r, (all) => dropReferences(all, id)).filter((x) => x.uid !== uid);
     });
+  };
 
   return (
     <div className="stack stack-lg">
@@ -96,7 +100,7 @@ export function StepEditor({
           description={t("workflows.un_workflow_e_una_sequenza")}
         />
       ) : (
-        <ol className="step-list" aria-label={t("workflows.passi_del_workflow")}>
+        <ol ref={listRef} className="step-list" aria-label={t("workflows.passi_del_workflow")}>
           {rows.map((r, i) => (
             <StepCard
               key={r.uid}
@@ -113,15 +117,22 @@ export function StepEditor({
               onKind={(k) => kind(r.uid, k)}
               onRename={(id) => rename(r.uid, id)}
               onMove={(d) => setRows((all) => moveRow(all, r.uid, d))}
-              onRemove={() => remove(r.uid)}
+              onRemove={() => remove(r.uid, i)}
             />
           ))}
         </ol>
       )}
       <div className="step-add" role="group" aria-label={t("workflows.aggiungi_un_passo")}>
         <span className="muted text-sm">{t("workflows.aggiungi_un_passo_2")}</span>
-        {STEP_KINDS.map((k) => (
-          <Button key={k.kind} size="sm" icon={stepMeta(k.kind).icon} title={k.hint} onClick={() => add(k.kind)}>
+        {STEP_KINDS.map((k, idx) => (
+          <Button
+            key={k.kind}
+            ref={idx === 0 ? fallbackRef : undefined}
+            size="sm"
+            icon={stepMeta(k.kind).icon}
+            title={k.hint}
+            onClick={() => add(k.kind)}
+          >
             {k.label}
           </Button>
         ))}

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { type Ref, useState } from "react";
 import type { TeamDef } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { Field, Icon, Input, RowControls, Segmented, Select } from "../../../shared/ui";
 import { type AgentOption, agentLabel, isRemoteAgent, MAX_MEMBERS, STRATEGIES, type TeamIssue } from "../model/teams";
 
@@ -10,6 +11,7 @@ const issueOf = (issues: TeamIssue[], field: TeamIssue["field"]) =>
 /** One option list: the agents that are not taken yet, remote ones apart. */
 function AgentSelect({
   id,
+  ref,
   value,
   options,
   taken,
@@ -20,6 +22,7 @@ function AgentSelect({
   "aria-invalid": ariaInvalid,
 }: {
   id: string;
+  ref?: Ref<HTMLSelectElement>;
   value: string;
   options: AgentOption[];
   taken: readonly string[];
@@ -34,6 +37,7 @@ function AgentSelect({
   const remote = free.filter((o) => o.remote);
   return (
     <Select
+      ref={ref}
       id={id}
       aria-label={label}
       aria-describedby={ariaDescribedBy}
@@ -76,6 +80,9 @@ export function MembersSection({
   onChange: (patch: Partial<TeamDef>) => void;
 }) {
   const [adding, setAdding] = useState("");
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLOListElement, HTMLSelectElement>(
+    team.members.length,
+  );
   const strategy = STRATEGIES.find((s) => s.id === team.strategy);
   const memberIds = team.members.map((m) => m.agent);
   const supervisorError = issueOf(issues, "supervisor");
@@ -132,7 +139,7 @@ export function MembersSection({
           </span>
         </span>
         {team.members.length > 0 && (
-          <ol className="team-members" aria-labelledby="tm-members-label">
+          <ol ref={listRef} className="team-members" aria-labelledby="tm-members-label">
             {team.members.map((m, i) => (
               <li key={m.agent} className="team-member">
                 <span className="team-member-agent">
@@ -158,7 +165,10 @@ export function MembersSection({
                   count={team.members.length}
                   noun={t("teams.il_membro", { agent: agentLabel(m.agent, options) })}
                   onMove={(d) => move(i, d)}
-                  onRemove={() => onChange({ members: team.members.filter((_, j) => j !== i) })}
+                  onRemove={() => {
+                    markRemoved(i);
+                    onChange({ members: team.members.filter((_, j) => j !== i) });
+                  }}
                 />
               </li>
             ))}
@@ -167,6 +177,7 @@ export function MembersSection({
         {team.members.length < MAX_MEMBERS && (
           <div className="team-add">
             <AgentSelect
+              ref={fallbackRef}
               id="tm-add"
               label={t("teams.aggiungi_un_membro")}
               value={adding}

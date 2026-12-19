@@ -1,7 +1,18 @@
 import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { currentLocaleTag, formatBytes } from "../../../shared/lib/format";
-import { Button, Field, Led, Markdown, Meter, Pill, QueryState, Section, Select } from "../../../shared/ui";
+import {
+  Button,
+  Field,
+  Led,
+  Markdown,
+  Meter,
+  Pill,
+  QueryState,
+  ScrollRegion,
+  Section,
+  Select,
+} from "../../../shared/ui";
 import { useSetConfig } from "../api";
 import { CHANNEL_LABEL, downloadPercent, updateStep } from "../model/update";
 import { useCheckUpdate, useDownloadUpdate, useInstallUpdate, useUpdateStatus } from "../updateApi";
@@ -81,7 +92,11 @@ export function UpdatePanel() {
                       {CHANNEL_LABEL[s.available.channel]}
                     </Pill>
                   </div>
-                  {s.available.notes && <Markdown text={s.available.notes} className="upd-notes" />}
+                  {s.available.notes && (
+                    <ScrollRegion className="upd-notes" label={t("settings.note_di_rilascio_regione")}>
+                      <Markdown text={s.available.notes} />
+                    </ScrollRegion>
+                  )}
                   {step === "download" && (
                     <div className="row">
                       <Button variant="primary" icon="download" onClick={() => download.mutate()} disabled={busy}>

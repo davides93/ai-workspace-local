@@ -3,7 +3,18 @@ import type { ModelProviderInfo } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
-import { Button, Dialog, ErrorState, Field, Icon, Input, Pill, SkeletonLines } from "../../../shared/ui";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
+import {
+  Button,
+  Dialog,
+  ErrorState,
+  Field,
+  Icon,
+  Input,
+  Pill,
+  SkeletonLines,
+  UnsavedChangesDialog,
+} from "../../../shared/ui";
 import { useModelProviders, useSetProviderAuth } from "../api";
 import { authPayload, hasAuthChanges, hostOf, validateEndpoint } from "../model/forms";
 import { authBadge } from "../model/providers";
@@ -48,24 +59,29 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
   const endpointError = reset ? null : validateEndpoint(endpoint);
   const payload = authPayload({ token, endpoint, resetEndpoint: reset }, info);
   const dirty = hasAuthChanges(payload);
+  const guard = useUnsavedGuard(dirty);
+  const requestClose = () => guard.guardAction(onClose);
   const host = hostOf(reset || !endpoint.trim() ? info.endpoint : endpoint);
+
+  const save = async (opts?: { closeAfter?: boolean }): Promise<boolean> => {
+    if (!dirty || endpointError) return false;
+    try {
+      await set.mutateAsync({ id: info.id, token: payload.token, endpoint: payload.endpoint });
+      toast(
+        payload.token
+          ? t("models.token_di_salvato", { name: info.name })
+          : t("models.impostazioni_del_provider_aggiornate"),
+      );
+      if (opts?.closeAfter !== false) onClose();
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!dirty || endpointError) return;
-    set.mutate(
-      { id: info.id, token: payload.token, endpoint: payload.endpoint },
-      {
-        onSuccess: () => {
-          toast(
-            payload.token
-              ? t("models.token_di_salvato", { name: info.name })
-              : t("models.impostazioni_del_provider_aggiornate"),
-          );
-          onClose();
-        },
-      },
-    );
+    void save();
   };
 
   const removeToken = () =>
@@ -83,10 +99,10 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
     <Dialog
       title={t("models.accesso_a", { name: info.name })}
       size="md"
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
-          <Button onClick={onClose}>{t("models.annulla")}</Button>
+          <Button onClick={requestClose}>{t("models.annulla")}</Button>
           <Button
             type="submit"
             form={FORM_ID}
@@ -185,6 +201,13 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
           </p>
         )}
       </form>
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={t("models.il_provider", { name: info.name })}
+        onSave={() => save({ closeAfter: false })}
+        saving={set.isPending}
+        canSave={dirty && !endpointError}
+      />
     </Dialog>
   );
 }

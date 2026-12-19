@@ -15,7 +15,6 @@ import {
   formReply,
   initialFormValues,
   isManagementTool,
-  isTypingTarget,
   openChatSession,
   parseQuestion,
   parseQuestionArgs,
@@ -222,19 +221,6 @@ describe("choosing", () => {
     expect(digitChoice("0", base)).toBeNull();
     expect(digitChoice("a", base)).toBeNull();
     expect(digitChoice("10", base)).toBeNull();
-  });
-  it("digits and Enter belong to the text while typing, not on radios, checkboxes and buttons", () => {
-    expect(isTypingTarget({ tagName: "INPUT", type: "text" })).toBe(true);
-    expect(isTypingTarget({ tagName: "INPUT" })).toBe(true);
-    expect(isTypingTarget({ tagName: "INPUT", type: "password" })).toBe(true);
-    expect(isTypingTarget({ tagName: "INPUT", type: "number" })).toBe(true);
-    expect(isTypingTarget({ tagName: "TEXTAREA" })).toBe(true);
-    expect(isTypingTarget({ tagName: "SELECT" })).toBe(true);
-    expect(isTypingTarget({ tagName: "DIV", isContentEditable: true })).toBe(true);
-    expect(isTypingTarget({ tagName: "INPUT", type: "radio" })).toBe(false);
-    expect(isTypingTarget({ tagName: "INPUT", type: "checkbox" })).toBe(false);
-    expect(isTypingTarget({ tagName: "BUTTON" })).toBe(false);
-    expect(isTypingTarget(null)).toBe(false);
   });
 });
 

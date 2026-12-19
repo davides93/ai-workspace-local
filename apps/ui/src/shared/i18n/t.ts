@@ -5,9 +5,39 @@ import { getLocale, intlTag, type Locale, useLocale } from "./locale";
 export type { MessageKey } from "./it";
 export type Params = Record<string, string | number>;
 export type Catalog = Record<MessageKey, string>;
+export type PartialCatalog = Partial<Catalog>;
+
+/** Lazy-loaded feature i18n namespaces (excluded from the boot-critical core chunk). */
+export type I18nNamespace =
+  | "activity"
+  | "agents"
+  | "browser"
+  | "capabilities"
+  | "channels"
+  | "chat"
+  | "collab"
+  | "containers"
+  | "devices"
+  | "documents"
+  | "evals"
+  | "home"
+  | "inbox"
+  | "integrations"
+  | "learning"
+  | "models"
+  | "runtimes"
+  | "security"
+  | "settings"
+  | "teach"
+  | "teams"
+  | "training"
+  | "workflows";
+
+type CatalogLoader = () => Promise<PartialCatalog>;
+type NamespaceLoaderMap = Record<I18nNamespace, CatalogLoader>;
 
 /** Inline translations for the three keys rendered by Boot/BootError before the locale catalog finishes loading. */
-const BOOT_MESSAGES: Record<Locale, Partial<Catalog>> = {
+const BOOT_MESSAGES: Record<Locale, PartialCatalog> = {
   it: {
     "shell.avvio_del_workspace": "Avvio del workspace…",
     "shell.non_riesco_ad_avviare_il": "Non riesco ad avviare il workspace",
@@ -20,47 +50,169 @@ const BOOT_MESSAGES: Record<Locale, Partial<Catalog>> = {
   },
 };
 
-const defaultLoaders: Record<Locale, () => Promise<Catalog>> = {
-  it: () => import("./it").then((m) => m.it),
-  en: () => import("./en").then((m) => m.en),
+const defaultCoreLoaders: Record<Locale, CatalogLoader> = {
+  it: () => import("./core-it").then((m) => m.coreIt),
+  en: () => import("./core-en").then((m) => m.coreEn),
 };
 
-let catalogLoaders: Record<Locale, () => Promise<Catalog>> = defaultLoaders;
-const catalogs: Partial<Record<Locale, Catalog>> = {};
-const pending = new Map<Locale, Promise<void>>();
+const defaultNamespaceLoaders: Record<Locale, NamespaceLoaderMap> = {
+  it: {
+    activity: () => import("./messages/it/activity").then((m) => m.activityIt),
+    agents: () => import("./messages/it/agents").then((m) => m.agentsIt),
+    browser: () => import("./messages/it/browser").then((m) => m.browserIt),
+    capabilities: () => import("./messages/it/capabilities").then((m) => m.capabilitiesIt),
+    channels: () => import("./messages/it/channels").then((m) => m.channelsIt),
+    chat: () => import("./messages/it/chat").then((m) => m.chatIt),
+    collab: () => import("./messages/it/collab").then((m) => m.collabIt),
+    containers: () => import("./messages/it/containers").then((m) => m.containersIt),
+    devices: () => import("./messages/it/devices").then((m) => m.devicesIt),
+    documents: () => import("./messages/it/documents").then((m) => m.documentsIt),
+    evals: () => import("./messages/it/evals").then((m) => m.evalsIt),
+    home: () => import("./messages/it/home").then((m) => m.homeIt),
+    inbox: () => import("./messages/it/inbox").then((m) => m.inboxIt),
+    integrations: () => import("./messages/it/integrations").then((m) => m.integrationsIt),
+    learning: () => import("./messages/it/learning").then((m) => m.learningIt),
+    models: () => import("./messages/it/models").then((m) => m.modelsIt),
+    runtimes: () => import("./messages/it/runtimes").then((m) => m.runtimesIt),
+    security: () => import("./messages/it/security").then((m) => m.securityIt),
+    settings: () => import("./messages/it/settings").then((m) => m.settingsIt),
+    teach: () => import("./messages/it/teach").then((m) => m.teachIt),
+    teams: () => import("./messages/it/teams").then((m) => m.teamsIt),
+    training: () => import("./messages/it/training").then((m) => m.trainingIt),
+    workflows: () => import("./messages/it/workflows").then((m) => m.workflowsIt),
+  },
+  en: {
+    activity: () => import("./messages/en/activity").then((m) => m.activityEn),
+    agents: () => import("./messages/en/agents").then((m) => m.agentsEn),
+    browser: () => import("./messages/en/browser").then((m) => m.browserEn),
+    capabilities: () => import("./messages/en/capabilities").then((m) => m.capabilitiesEn),
+    channels: () => import("./messages/en/channels").then((m) => m.channelsEn),
+    chat: () => import("./messages/en/chat").then((m) => m.chatEn),
+    collab: () => import("./messages/en/collab").then((m) => m.collabEn),
+    containers: () => import("./messages/en/containers").then((m) => m.containersEn),
+    devices: () => import("./messages/en/devices").then((m) => m.devicesEn),
+    documents: () => import("./messages/en/documents").then((m) => m.documentsEn),
+    evals: () => import("./messages/en/evals").then((m) => m.evalsEn),
+    home: () => import("./messages/en/home").then((m) => m.homeEn),
+    inbox: () => import("./messages/en/inbox").then((m) => m.inboxEn),
+    integrations: () => import("./messages/en/integrations").then((m) => m.integrationsEn),
+    learning: () => import("./messages/en/learning").then((m) => m.learningEn),
+    models: () => import("./messages/en/models").then((m) => m.modelsEn),
+    runtimes: () => import("./messages/en/runtimes").then((m) => m.runtimesEn),
+    security: () => import("./messages/en/security").then((m) => m.securityEn),
+    settings: () => import("./messages/en/settings").then((m) => m.settingsEn),
+    teach: () => import("./messages/en/teach").then((m) => m.teachEn),
+    teams: () => import("./messages/en/teams").then((m) => m.teamsEn),
+    training: () => import("./messages/en/training").then((m) => m.trainingEn),
+    workflows: () => import("./messages/en/workflows").then((m) => m.workflowsEn),
+  },
+};
 
-/** Whether the catalog for `locale` is already loaded in memory. */
+let coreLoaders: Record<Locale, CatalogLoader> = defaultCoreLoaders;
+let namespaceLoaders: Record<Locale, NamespaceLoaderMap> = defaultNamespaceLoaders;
+const catalogs: Partial<Record<Locale, PartialCatalog>> = {};
+const coreLoaded = new Set<Locale>();
+const fullCatalogRegistered = new Set<Locale>();
+const loadedNamespaces: Record<Locale, Set<I18nNamespace>> = { it: new Set(), en: new Set() };
+const activeNamespaces = new Set<I18nNamespace>();
+const pendingCore = new Map<Locale, Promise<void>>();
+const pendingNamespaces = new Map<string, Promise<void>>();
+
+/** Whether the core catalog for `locale` is already loaded in memory. */
 export function isLocaleLoaded(locale: Locale): boolean {
-  return catalogs[locale] !== undefined;
+  return coreLoaded.has(locale);
 }
 
-/** Registers a preloaded catalog in memory (used by synchronous test setups). */
+/** Whether every requested namespace is already loaded in memory for `locale`. */
+export function areNamespacesLoaded(locale: Locale, namespaces: readonly I18nNamespace[]): boolean {
+  if (fullCatalogRegistered.has(locale)) return true;
+  const loaded = loadedNamespaces[locale];
+  for (const ns of namespaces) {
+    if (!loaded.has(ns)) return false;
+  }
+  return true;
+}
+
+/** Returns all non-core namespaces requested in the current session. */
+export function getActiveNamespaces(): I18nNamespace[] {
+  return [...activeNamespaces];
+}
+
+/** Registers a preloaded full catalog in memory (used by synchronous test setups). */
 export function registerCatalog(locale: Locale, catalog: Catalog): void {
-  catalogs[locale] = catalog;
+  catalogs[locale] = { ...catalog };
+  coreLoaded.add(locale);
+  fullCatalogRegistered.add(locale);
 }
 
-/** Dynamically imports and caches the catalog for `locale`, deduplicating concurrent loads. */
+/** Dynamically imports and caches the boot core catalog for `locale`, deduplicating concurrent loads. */
 export function ensureLocale(locale: Locale): Promise<void> {
-  if (catalogs[locale]) return Promise.resolve();
-  const existing = pending.get(locale);
+  if (coreLoaded.has(locale)) return Promise.resolve();
+  const existing = pendingCore.get(locale);
   if (existing) return existing;
-  const promise = catalogLoaders[locale]()
-    .then((catalog) => {
-      catalogs[locale] = catalog;
+  const promise = coreLoaders[locale]()
+    .then((messages) => {
+      if (!catalogs[locale]) catalogs[locale] = {};
+      Object.assign(catalogs[locale], messages);
+      coreLoaded.add(locale);
     })
     .finally(() => {
-      pending.delete(locale);
+      pendingCore.delete(locale);
     });
-  pending.set(locale, promise);
+  pendingCore.set(locale, promise);
   return promise;
 }
 
-/** Test-only helper to clear cached catalogs and optionally override dynamic loaders. */
-export function __resetCatalogsForTest(loaders?: Partial<Record<Locale, () => Promise<Catalog>>>): void {
+/** Dynamically imports and merges one or more feature namespaces for `locale`, deduplicating concurrent loads. */
+export function ensureNamespaces(locale: Locale, namespaces: readonly I18nNamespace[]): Promise<void> {
+  for (const ns of namespaces) activeNamespaces.add(ns);
+  if (namespaces.length === 0 || fullCatalogRegistered.has(locale)) return Promise.resolve();
+
+  const promises: Promise<void>[] = [];
+  const loaded = loadedNamespaces[locale];
+  for (const ns of namespaces) {
+    if (loaded.has(ns)) continue;
+    const key = `${locale}:${ns}`;
+    let p = pendingNamespaces.get(key);
+    if (!p) {
+      p = namespaceLoaders[locale]
+        [ns]()
+        .then((messages) => {
+          if (!catalogs[locale]) catalogs[locale] = {};
+          Object.assign(catalogs[locale], messages);
+          loaded.add(ns);
+        })
+        .finally(() => {
+          pendingNamespaces.delete(key);
+        });
+      pendingNamespaces.set(key, p);
+    }
+    promises.push(p);
+  }
+  return promises.length === 0 ? Promise.resolve() : Promise.all(promises).then(() => undefined);
+}
+
+/** Test-only helper to clear cached catalogs and optionally override dynamic core or namespace loaders. */
+export function __resetCatalogsForTest(
+  loaders?: Partial<Record<Locale, CatalogLoader>>,
+  nsLoaders?: Partial<Record<Locale, Partial<NamespaceLoaderMap>>>,
+): void {
   delete catalogs.it;
   delete catalogs.en;
-  pending.clear();
-  catalogLoaders = loaders ? { ...defaultLoaders, ...loaders } : defaultLoaders;
+  coreLoaded.clear();
+  fullCatalogRegistered.clear();
+  loadedNamespaces.it.clear();
+  loadedNamespaces.en.clear();
+  activeNamespaces.clear();
+  pendingCore.clear();
+  pendingNamespaces.clear();
+  coreLoaders = loaders ? { ...defaultCoreLoaders, ...loaders } : defaultCoreLoaders;
+  namespaceLoaders = nsLoaders
+    ? {
+        it: { ...defaultNamespaceLoaders.it, ...nsLoaders.it },
+        en: { ...defaultNamespaceLoaders.en, ...nsLoaders.en },
+      }
+    : defaultNamespaceLoaders;
 }
 
 function resolveRawMessage(key: MessageKey, locale: Locale): string {

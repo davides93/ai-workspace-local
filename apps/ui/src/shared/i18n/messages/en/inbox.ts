@@ -175,9 +175,6 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.proactive_halted_channels_hint":
     "Connected channels turned off by the kill switch must be re-enabled manually in Channels.",
   "inbox.proactive_resume": "Resume",
-  "inbox.proactive_status_bar": "Proactive: {level} · {used} of {total} min today",
-  "inbox.proactive_status_off": "Proactive: Off",
-  "inbox.proactive_status_halted": "Proactive: Halted",
   "inbox.proactive_budget_today": "{used} of {total} min used today",
   "inbox.proactive_settings": "Settings",
   "inbox.proactive_optin_title": "Want morning briefings and suggestions?",

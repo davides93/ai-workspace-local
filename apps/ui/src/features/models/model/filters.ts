@@ -1,19 +1,7 @@
 import type { CatalogModel, LocalModel } from "../../../shared/api/types";
+import { matchesQuery } from "../../../shared/lib/text";
 import { fitRank } from "./fit";
 import { isExternalOrigin } from "./origin";
-
-/** Lowercase, accent-free text for forgiving searches ("città" matches "citta"). */
-export function normalize(text: string): string {
-  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-}
-
-/** True when every word of `query` appears somewhere in `haystack`. An empty query matches everything. */
-export function matchesQuery(haystack: string, query: string): boolean {
-  const words = normalize(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const hay = normalize(haystack);
-  return words.every((w) => hay.includes(w));
-}
 
 export interface InstalledFilter {
   q: string;

@@ -8,14 +8,16 @@ import "./shared/styles/components.css";
 import "./shared/styles/utilities.css";
 import { App } from "./app/App";
 import { Providers } from "./app/providers";
-import { createTransport, type Transport } from "./shared/api/transport";
+import { legacyRedirect, resolveRoute } from "./app/router";
+import { ROUTES } from "./app/routes";
+import { type BootTransport, createBootTransport } from "./shared/api/transport";
 import { ensureLocale, getLocale, t, useLocale } from "./shared/i18n";
 import { errorMessage } from "./shared/lib/errors";
 import { initTheme } from "./shared/lib/theme";
 
 initTheme();
 
-type BootState = { status: "loading" } | { status: "ready"; api: Transport } | { status: "error"; error: unknown };
+type BootState = { status: "loading" } | { status: "ready"; boot: BootTransport } | { status: "error"; error: unknown };
 
 /** Boot screen: shows a failed start (blocked import, unreachable backend that throws) with a retry. */
 function BootError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
@@ -43,8 +45,13 @@ function Boot() {
   useEffect(() => {
     let alive = true;
     setState({ status: "loading" });
-    Promise.all([createTransport(), ensureLocale(getLocale())]).then(
-      ([api]) => alive && setState({ status: "ready", api }),
+    const bootPromise = Promise.all([createBootTransport(), ensureLocale(getLocale())]);
+    const initialHash = legacyRedirect(location.hash) ?? location.hash;
+    void resolveRoute(ROUTES, initialHash)
+      ?.route.preload()
+      .catch(() => {});
+    bootPromise.then(
+      ([boot]) => alive && setState({ status: "ready", boot }),
       (error: unknown) => alive && setState({ status: "error", error }),
     );
     return () => {
@@ -60,7 +67,7 @@ function Boot() {
       </div>
     );
   return (
-    <Providers api={state.api}>
+    <Providers api={state.boot.api} initialSystem={state.boot.initialSystem} initialConfig={state.boot.initialConfig}>
       <LocaleBoundary>
         <App />
       </LocaleBoundary>
