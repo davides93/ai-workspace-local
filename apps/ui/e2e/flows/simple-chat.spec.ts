@@ -9,7 +9,7 @@ const CHAT_URL = /#\/chat(\/ses_\w+)?$/;
 
 test.describe("addresses", () => {
   // The 5 allowed Simple routes stay on their own address.
-  for (const address of ["/", "/chat", "/agents/coder", "/models/discover", "/settings"]) {
+  for (const address of ["/", "/chat", "/agents/coder", "/models/explore", "/settings"]) {
     test(`${address} opens in simple mode`, async ({ page }) => {
       await openApp(page, address);
       if (address === "/chat") await expect(page).toHaveURL(CHAT_URL);
@@ -366,7 +366,7 @@ test.describe("a secret typed in the message box", () => {
 
 test.describe("downloads", () => {
   test("a download going on shows in a strip above the message box, with its progress, and the strip goes away when it is done", async ({ page }) => {
-    await openApp(page, "/models/catalog", { mode: "developer" });
+    await openApp(page, "/models/explore", { mode: "developer" });
     await startDownloadThenGoSimple(page);
     const strip = page.getByRole("region", { name: "Download in corso" });
     await expect(strip).toBeVisible();
@@ -417,7 +417,8 @@ test.describe("proactive assistant in simple chat", () => {
   test("shows the ambient strip and rail badge, opens the slide-over drawer, and keeps every link inside /chat", async ({ page }) => {
     await openApp(page, "/chat/ses_pdf");
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
-    await expect(sidebar.getByLabel("2 proposte in attesa", { exact: true })).toHaveText("2");
+    await expect(sidebar.getByRole("button", { name: "Altro 2 proposte in attesa", exact: true })).toBeVisible();
+    await expect(sidebar.locator(".nav-badge")).toHaveText("2");
 
     const strip = page.getByRole("region", { name: "Aggiornamenti dall'assistente" });
     await expect(strip).toBeVisible();
@@ -458,8 +459,8 @@ test.describe("proactive assistant in simple chat", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, "/chat/ses_pdf");
     const menuWrap = page.locator(".ws-menu-wrap");
-    await expect(menuWrap.getByRole("button", { name: "Altro" })).toBeVisible();
-    await expect(menuWrap.getByLabel("2 proposte in attesa")).toHaveText("2");
+    await expect(menuWrap.getByRole("button", { name: "Altro · 2 proposte in attesa", exact: true })).toBeVisible();
+    await expect(menuWrap.locator(".nav-badge")).toHaveText("2");
   });
 
   test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({ page }) => {
@@ -471,8 +472,12 @@ test.describe("proactive assistant in simple chat", () => {
     await expect(group.getByRole("button", { name: "Propone", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(menu.getByText(/di 15 min usati oggi/)).toBeVisible();
 
-    // Trigger Kill Switch and verify halted banner in both MoreSheet and ProactiveStrip, then Resume.
+    // Trigger Kill Switch via confirmation modal and verify halted banner in both MoreSheet and ProactiveStrip, then Resume.
     await menu.getByRole("button", { name: /Kill switch/ }).click();
+    const killDialog = page.getByRole("dialog", { name: "Attivare il kill switch?" });
+    await expect(killDialog).toBeVisible();
+    await killDialog.getByRole("button", { name: "Ferma tutto" }).click();
+    await expect(killDialog).toHaveCount(0);
     await expect(menu.getByText("Assistente proattivo fermato dal Kill switch")).toBeVisible();
     await page.keyboard.press("Escape");
 

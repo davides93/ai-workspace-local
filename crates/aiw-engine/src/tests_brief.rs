@@ -8,38 +8,31 @@ use super::proactive::Wake;
 use super::tests::engine;
 use super::*;
 use aiw_core::api::MailAccount;
-use aiw_core::datetime::{DateTime, Duration as D, Local, Utc, Weekday};
+use aiw_core::datetime::{format_rfc2822, resolve_local_earliest};
 use aiw_runtimes::ScriptedBackend;
 use aiw_tools::connectors::testing::{FakeImap, ImapMessage, ImapOptions, Security};
+use jiff::{civil, SignedDuration as D, Span, Zoned};
 use std::path::Path;
 
-fn at(h: u32, m: u32) -> DateTime<Local> {
-    Local.from_local_datetime(&Local::now().date_naive().and_hms_opt(h, m, 0).unwrap()).earliest().unwrap()
+fn at(h: i8, m: i8) -> Zoned {
+    resolve_local_earliest(Zoned::now().date().at(h, m, 0, 0)).unwrap()
 }
 
-fn day(offset: i64) -> aiw_core::datetime::NaiveDate {
-    Local::now().date_naive() + D::days(offset)
+fn day(offset: i64) -> civil::Date {
+    Zoned::now().date().checked_add(Span::new().days(offset)).unwrap()
 }
 
-fn weekday_code(d: Weekday) -> &'static str {
-    ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][d.num_days_from_monday() as usize]
+fn weekday_code(d: civil::Weekday) -> &'static str {
+    ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][d.to_monday_zero_offset() as usize]
 }
 
 /// A day of a real-looking calendar: a few things that must show and a few that must not.
 fn calendar_text() -> String {
-    let today = day(0).format("%Y%m%d").to_string();
-    let tomorrow = day(1).format("%Y%m%d").to_string();
-    let two_weeks_ago = day(-14).format("%Y%m%d").to_string();
-    let last_week = day(-7).format("%Y%m%d").to_string();
-    let utc = |h: u32, m: u32| {
-        Local
-            .from_local_datetime(&day(0).and_hms_opt(h, m, 0).unwrap())
-            .earliest()
-            .unwrap()
-            .with_timezone(&Utc)
-            .format("%Y%m%dT%H%M%SZ")
-            .to_string()
-    };
+    let today = day(0).strftime("%Y%m%d").to_string();
+    let tomorrow = day(1).strftime("%Y%m%d").to_string();
+    let two_weeks_ago = day(-14).strftime("%Y%m%d").to_string();
+    let last_week = day(-7).strftime("%Y%m%d").to_string();
+    let utc = |h: i8, m: i8| resolve_local_earliest(day(0).at(h, m, 0, 0)).unwrap().timestamp().strftime("%Y%m%dT%H%M%SZ").to_string();
     let ev = |lines: &str| format!("BEGIN:VEVENT\r\n{lines}END:VEVENT\r\n");
     let mut s = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//IT\r\n");
     // Over before the briefing: not shown.
@@ -53,7 +46,7 @@ fn calendar_text() -> String {
     // All day.
     s += &ev(&format!(
         "UID:compleanno\r\nDTSTART;VALUE=DATE:{today}\r\nDTEND;VALUE=DATE:{}\r\nSUMMARY:Compleanno di Anna\r\n",
-        day(1).format("%Y%m%d")
+        day(1).strftime("%Y%m%d")
     ));
     // Weekly, started two weeks ago, with last week skipped: today it happens.
     s += &ev(&format!(
@@ -67,8 +60,8 @@ fn calendar_text() -> String {
     s + "END:VCALENDAR\r\n"
 }
 
-fn message(from: &str, subject: &str, date: DateTime<Local>, headers: &str, body: &str) -> String {
-    format!("From: {from}\r\nTo: io@example.org\r\nSubject: {subject}\r\nDate: {}\r\n{headers}\r\n{body}\r\n", date.to_rfc2822())
+fn message(from: &str, subject: &str, date: Zoned, headers: &str, body: &str) -> String {
+    format!("From: {from}\r\nTo: io@example.org\r\nSubject: {subject}\r\nDate: {}\r\n{headers}\r\n{body}\r\n", format_rfc2822(&date))
 }
 
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
@@ -102,8 +95,11 @@ async fn connect_sources(e: &Engine, calendar: &str) -> Sources {
     for s in ["cur", "new", "tmp"] {
         std::fs::create_dir_all(md.join(s)).unwrap();
     }
-    std::fs::write(md.join("new/1"), message("Newsletter <news@example.org>", "Vecchia newsletter", at(8, 0) - D::days(3), "", "Ciao"))
-        .unwrap();
+    std::fs::write(
+        md.join("new/1"),
+        message("Newsletter <news@example.org>", "Vecchia newsletter", at(8, 0) - D::from_hours(72), "", "Ciao"),
+    )
+    .unwrap();
     std::fs::write(
         md.join("new/2"),
         message(
@@ -143,7 +139,7 @@ async fn connect_sources(e: &Engine, calendar: &str) -> Sources {
             "INBOX",
             vec![ImapMessage {
                 uid: 1,
-                date: Local::now().format("%Y-%m-%d").to_string(),
+                date: Zoned::now().strftime("%Y-%m-%d").to_string(),
                 raw: message("Banca <info@banca.example>", "Bonifico ricevuto", at(7, 50), "", "Hai ricevuto un bonifico.").into_bytes(),
             }],
         )],
@@ -251,7 +247,7 @@ async fn the_briefing_is_written_once_a_day_even_across_a_restart_and_the_next_d
     let briefings: Vec<_> = e.proposals(None, Some("briefing")).unwrap();
     assert_eq!(briefings.len(), 1, "one briefing for the day: {briefings:?}");
     // The next morning (the clock moves a day) it is written again.
-    let next = e.proactive_tick_at(Wake::Briefing, at(8, 5) + D::days(1)).await.unwrap();
+    let next = e.proactive_tick_at(Wake::Briefing, at(8, 5) + D::from_hours(24)).await.unwrap();
     assert_eq!(e.proposals(None, Some("briefing")).unwrap().len(), 2, "{next:?}");
     assert_eq!(next.proposals.len(), 1);
 }
@@ -281,9 +277,9 @@ async fn a_day_has_one_briefing_whatever_the_hour_and_the_next_day_its_own() {
     e.set_config("global", "proactive.level", json!("propose")).unwrap();
     e.set_config("global", "proactive.briefing_time", json!("08:00")).unwrap();
     e.set_config("global", "proactive.only_on_power", json!(false)).unwrap();
-    let base = Local::now().date_naive();
-    for (i, h) in [(0i64, 8u32), (0, 12), (0, 23), (1, 0), (1, 8)] {
-        let when = Local.from_local_datetime(&(base + D::days(i)).and_hms_opt(h, 5, 0).unwrap()).earliest().unwrap();
+    let base = Zoned::now().date();
+    for (i, h) in [(0i64, 8i8), (0, 12), (0, 23), (1, 0), (1, 8)] {
+        let when = resolve_local_earliest(base.checked_add(Span::new().days(i)).unwrap().at(h, 5, 0, 0)).unwrap();
         e.proactive_tick_at(Wake::Interval, when).await.unwrap();
     }
     let n = e.proposals(None, Some("briefing")).unwrap().len();

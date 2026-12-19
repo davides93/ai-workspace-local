@@ -42,14 +42,19 @@ describe("InboxView automation hub", () => {
     await waitFor(() => expect(within(routines).queryByRole("button", { name: "Riprendi" })).toBeNull());
   });
 
-  it("reflects the emergency kill switch in the safety bar and scheduled routines", async () => {
+  it("reflects the emergency kill switch in the safety bar with an inline Resume control that clears the halt", async () => {
     const { api, unmount } = await renderApp({ route: "/inbox", mode: "developer" });
     await screen.findByRole("status", { name: "Sicurezza in background" });
     await api.kill();
     unmount();
-    await renderApp({ route: "/inbox", mode: "developer", api });
+    const { user } = await renderApp({ route: "/inbox", mode: "developer", api });
     const bar = await screen.findByRole("status", { name: "Sicurezza in background" });
     expect(within(bar).getByText(/Fermata dal pulsante di emergenza/)).toBeInTheDocument();
+    expect(within(bar).queryByText(/impostazioni/i)).toBeNull();
+    const resumeBtn = within(bar).getByRole("button", { name: "Riprendi" });
+    await user.click(resumeBtn);
+    await waitFor(() => expect(within(bar).queryByRole("button", { name: "Riprendi" })).toBeNull());
+    expect(within(bar).getByText("Attiva")).toBeInTheDocument();
   });
 
   it("approves an open proposal and moves it to the done list", async () => {

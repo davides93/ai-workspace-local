@@ -53,7 +53,7 @@ export function QuickActions({ simple = false }: { simple?: boolean }) {
           disabled={!agentId || createSession.isPending}
           onClick={() => createSession.mutate({ agent_id: agentId }, { onSuccess: (s) => navigate(`/chat/${encodeURIComponent(s.id)}`) })}
         />
-        <Action icon="download" title={download.title} hint={download.hint} onClick={() => navigate("/models/discover")} />
+        <Action icon="download" title={download.title} hint={download.hint} onClick={() => navigate("/models/explore")} />
       </section>
     );
   }
@@ -65,7 +65,7 @@ export function QuickActions({ simple = false }: { simple?: boolean }) {
         disabled={!agentId || createSession.isPending}
         onClick={() => createSession.mutate({ agent_id: agentId }, { onSuccess: (s) => navigate(`/chat/${encodeURIComponent(s.id)}`) })}
       />
-      <Action icon="download" title={t("home.scarica_un_modello")} hint={t("home.hugging_face_ollama_catalogo")} onClick={() => navigate("/models/discover")} />
+      <Action icon="download" title={t("home.scarica_un_modello")} hint={t("home.hugging_face_ollama_catalogo")} onClick={() => navigate("/models/explore")} />
       <Action
         icon="power"
         title={shortcut.kind === "start" ? t("home.avvia", { name: shortcut.runtime.name }) : shortcut.kind === "running" ? t("home.runtime_in_esecuzione") : t("home.avvia_un_runtime")}

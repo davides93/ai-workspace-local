@@ -35,6 +35,8 @@ export interface AppRoute extends RoutePattern {
   /** Non-core i18n namespaces fetched in parallel with this route's code chunk. */
   namespaces: readonly I18nNamespace[];
   View: LazyExoticComponent<ComponentType>;
+  /** Starts loading the route chunk early, sharing the in-flight promise with `View`. */
+  preload: () => Promise<unknown>;
 }
 
 export const GROUPS: { id: GroupId; label?: MessageKey; simpleLabel?: MessageKey }[] = [
@@ -45,22 +47,33 @@ export const GROUPS: { id: GroupId; label?: MessageKey; simpleLabel?: MessageKey
   { id: "control", label: "nav.group_control" },
 ];
 
-const view = <K extends string>(
+export function createLazyView<K extends string>(
   load: () => Promise<Record<K, ComponentType>>,
   name: K,
-  namespaces: readonly I18nNamespace[],
-) =>
-  lazy(() =>
-    Promise.all([load(), ensureNamespaces(getLocale(), namespaces)]).then(([m]) => ({ default: m[name] })),
-  );
+  namespaces: readonly I18nNamespace[] = [],
+): { View: LazyExoticComponent<ComponentType>; preload: () => Promise<{ default: ComponentType }> } {
+  let pending: Promise<{ default: ComponentType }> | undefined;
+  const preload = () => {
+    if (!pending) {
+      pending = Promise.all([load(), ensureNamespaces(getLocale(), namespaces)])
+        .then(([m]) => ({ default: m[name] }))
+        .catch((error) => {
+          pending = undefined;
+          throw error;
+        });
+    }
+    return pending;
+  };
+  return { View: lazy(preload), preload };
+}
 
 const route = <K extends string>(
-  def: Omit<AppRoute, "View">,
+  def: Omit<AppRoute, "View" | "preload">,
   load: () => Promise<Record<K, ComponentType>>,
   name: K,
 ): AppRoute => ({
   ...def,
-  View: view(load, name, def.namespaces),
+  ...createLazyView(load, name, def.namespaces),
 });
 
 export const ROUTES: AppRoute[] = [

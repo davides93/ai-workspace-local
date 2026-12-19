@@ -1,3 +1,4 @@
+import { HarnessControls } from "./components/HarnessControls";
 import { useState } from "react";
 import { LanguageSelect } from "../../app/LanguageSelect";
 import { t, t as tr } from "../../shared/i18n";
@@ -28,6 +29,7 @@ export function SettingsView() {
   const [uiMode, setUiMode] = useUiMode();
   const [layer, setLayer] = useState<WritableLayer>("global");
   const [query, setQuery] = useState("");
+  const [mailDirty, setMailDirty] = useState(false);
   const system = useSystem();
   const bg = useBackgroundActions();
   const os = system.data?.device.os;
@@ -97,30 +99,54 @@ export function SettingsView() {
 
       <QueryState query={cfg}>
         {(view) => {
-          const groups = groupSettings(view.schema, query)
-            .map((group) => ({ ...group, entries: group.entries.filter((entry) => entry.key !== "update.channel" && entry.key !== "voice.tts.voice" && entry.key !== "connectors.mail.imap" && !(sandboxed && entry.key === "workspace.root") && (uiMode === "developer" || !DEVELOPER_ONLY.includes(entry.key))) }))
-            .filter((group) => group.entries.length > 0);
+          const filterEntries = (q: string) =>
+            groupSettings(view.schema, q)
+              .map((group) => ({ ...group, entries: group.entries.filter((entry) => entry.key !== "update.channel" && entry.key !== "voice.tts.voice" && entry.key !== "connectors.mail.imap" && !(sandboxed && entry.key === "workspace.root") && (uiMode === "developer" || !DEVELOPER_ONLY.includes(entry.key))) }))
+              .filter((group) => group.entries.length > 0);
+          const allGroups = filterEntries("");
+          const groups = query.trim() ? filterEntries(query) : allGroups;
+          const byId = new Map(groups.map((g) => [g.section.id, g]));
+          const connectorsVisible = byId.has("connectors");
           return (
             <>
               <LayerBar view={view} layer={layer} onLayer={setLayer} />
               <Field label={tr("settings.cerca_un_impostazione")} htmlFor="set-search" className="set-search">
                 <Input id="set-search" type="search" placeholder={tr("settings.nome_chiave_o_descrizione")} value={query} onChange={(e) => setQuery(e.target.value)} />
               </Field>
+              {!connectorsVisible && mailDirty && (
+                <p className="set-note text-sm" role="status">
+                  <Icon name="info" size={15} />
+                  <span>{tr("settings.modifiche_non_salvate_nascoste_posta")}</span>
+                  <Button size="sm" onClick={() => setQuery("")}>{tr("settings.mostra_sezione")}</Button>
+                </p>
+              )}
               {groups.length === 0 && (
                 <EmptyState icon="search" title={tr("settings.nessuna_impostazione_corrisponde")} description={tr("settings.prova_con_un_altro_termine")} action={<Button onClick={() => setQuery("")}>{tr("settings.cancella_la_ricerca")}</Button>} />
               )}
-              {groups.map(({ section, entries }) => (
-                <Section key={section.id} title={section.title} hint={section.description}>
-                  <div className="panel">
-                    <ul className="set-list">
-                      {entries.map((e) => <SettingRow key={e.key} view={view} entry={e} layer={layer} onCommit={commit} />)}
-                    </ul>
-                  </div>
-                  {section.id === "connectors" && <MailAccountsEditor />}
-                  {section.id === "voice" && <VoiceBlock picks={view.effective["voice.tts.voice"]} onPick={(v) => commit("voice.tts.voice", t("settings.voce_neurale"), v)} />}
-                  {section.id === "proactive" && <BackgroundBlock os={os} level={view.effective["proactive.level"] as never} />}
-                </Section>
-              ))}
+              {allGroups.map(({ section }) => {
+                const matched = byId.get(section.id);
+                if (!matched && section.id !== "connectors") return null;
+                const content = (
+                  <Section title={section.title} hint={section.description}>
+                    {section.id === "proactive" && <HarnessControls view={view} layer={layer} pending={setConfig.isPending} commit={commit} />}
+                    {matched && (
+                      <div className="panel">
+                        <ul className="set-list">
+                          {matched.entries.map((e) => <SettingRow key={e.key} view={view} entry={e} layer={layer} onCommit={commit} />)}
+                        </ul>
+                      </div>
+                    )}
+                    {section.id === "connectors" && <MailAccountsEditor onDirtyChange={setMailDirty} />}
+                    {section.id === "voice" && <VoiceBlock picks={view.effective["voice.tts.voice"]} onPick={(v) => commit("voice.tts.voice", t("settings.voce_neurale"), v)} />}
+                    {section.id === "proactive" && <BackgroundBlock os={os} level={view.effective["proactive.level"] as never} />}
+                  </Section>
+                );
+                return section.id === "connectors" ? (
+                  <div key={section.id} hidden={!matched}>{content}</div>
+                ) : (
+                  <div key={section.id}>{content}</div>
+                );
+              })}
             </>
           );
         }}

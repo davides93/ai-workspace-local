@@ -1,20 +1,17 @@
 //! Direct URL provider: one model file at an arbitrary `http(s)` address. Never sends credentials
 //! (the tokens of the other providers stay with their hosts).
 
-use super::http::{net_error, status_error, vet_model_url, VettedModelUrl, USER_AGENT};
+use super::http::{net_error, status_error, vet_model_url, USER_AGENT};
 use super::{FileJob, ModelProvider, SearchQuery};
 use crate::relpath::native_rel;
 use aiw_core::api::{ModelProviderInfo, ModelVariant, RemoteFile, RemoteModel, RemoteModelDetail, SearchPage};
+use aiw_core::net::{follow_redirects_with, RedirectError, RedirectOptions, MAX_REDIRECTS};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 use reqwest::Url;
-use sha2::{Digest, Sha256};
-use std::future::Future;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Maximum redirect hops followed during `HEAD` inspection; every hop is vetted again.
-const MAX_REDIRECTS: usize = 5;
 /// Total time budget for `HEAD` inspection, redirects included.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -70,6 +67,20 @@ fn disposition_name(h: &str) -> Option<String> {
     part("filename=").map(|v| v.trim_matches('"').to_string())
 }
 
+fn map_redirect_error(err: RedirectError) -> Error {
+    match err {
+        RedirectError::Caller(e) => e,
+        RedirectError::Timeout { host } => Error::Upstream(format!("impossibile contattare {host}: tempo scaduto")),
+        RedirectError::InvalidHeaderName => Error::Invalid("intestazione non valida".into()),
+        RedirectError::InvalidHeaderValue => Error::Invalid("valore dell'intestazione non valido".into()),
+        RedirectError::ClientBuild(e) => Error::other(e),
+        RedirectError::Request { host, source } => net_error(&host, &source),
+        RedirectError::InvalidRedirect(e) => Error::Invalid(format!("reindirizzamento non valido: {e}")),
+        RedirectError::TooManyRedirects { max, start_host } => {
+            Error::Upstream(format!("troppi reindirizzamenti (più di {max}) da {start_host}"))
+        }
+    }
+}
 impl UrlProvider {
     pub fn new() -> Self {
         Self::with_allow_loopback(false)
@@ -92,46 +103,15 @@ impl UrlProvider {
         Self::with_allow_loopback(true)
     }
 
-    /// Send a `HEAD` request following up to [`MAX_REDIRECTS`] redirects by hand, vetting every hop
-    /// and pinning DNS-resolved hosts to their vetted addresses.
-    async fn head_following_with<V, F>(&self, start: &Url, vet: V) -> Result<(reqwest::Response, Url)>
-    where
-        V: Fn(Url) -> F,
-        F: Future<Output = Result<VettedModelUrl>>,
-    {
-        let deadline = Instant::now() + HEAD_TIMEOUT;
-        let mut current = start.clone();
-        for _ in 0..=MAX_REDIRECTS {
-            let VettedModelUrl { url, addrs } = vet(current).await?;
-            let hop_host = url.host_str().unwrap_or_default().to_string();
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Upstream(format!("impossibile contattare {hop_host}: tempo scaduto")));
-            }
-            let req = if let (Some(host), false) = (url.host_str(), addrs.is_empty()) {
-                let client = reqwest::Client::builder()
-                    .user_agent(USER_AGENT)
-                    .connect_timeout(Duration::from_secs(15).min(left))
-                    .timeout(left)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .resolve_to_addrs(host, &addrs)
-                    .build()
-                    .map_err(Error::other)?;
-                client.head(url.clone())
-            } else {
-                self.client.head(url.clone()).timeout(left)
-            };
-            let r = req.send().await.map_err(|e| net_error(&hop_host, &e))?;
-            if !r.status().is_redirection() {
-                return Ok((r, url));
-            }
-            let Some(location) = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) else {
-                return Ok((r, url));
-            };
-            current = url.join(location).map_err(|e| Error::Invalid(format!("reindirizzamento non valido: {e}")))?;
+    fn head_options(&self) -> RedirectOptions<'_> {
+        RedirectOptions {
+            method: reqwest::Method::HEAD,
+            user_agent: USER_AGENT,
+            timeout: HEAD_TIMEOUT,
+            connect_timeout: Some(Duration::from_secs(15)),
+            max_redirects: MAX_REDIRECTS,
+            client: Some(&self.client),
         }
-        let host = start.host_str().unwrap_or_default();
-        Err(Error::Upstream(format!("troppi reindirizzamenti (più di {MAX_REDIRECTS}) da {host}")))
     }
 
     /// `HEAD` for size and file name; `file_name` and `sha256` come from the user when known.
@@ -149,7 +129,9 @@ impl UrlProvider {
         let allow_loopback = self.allow_loopback;
         let mut size = 0u64;
         let mut disp = None;
-        let (r, final_url) = self.head_following_with(&parsed, |u| vet_model_url(u, allow_loopback)).await?;
+        let (r, final_url) = follow_redirects_with(&parsed, &self.head_options(), |u| vet_model_url(u, allow_loopback), |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)?;
         let final_host = final_url.host_str().unwrap_or(host);
         if r.status().is_success() {
             let ctype = r.headers().get("content-type").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
@@ -238,7 +220,7 @@ fn url_folder(url: &str, file: &str) -> PathBuf {
     // Windows drops trailing dots and spaces from a folder name: keep the name as written.
     let stem = stem.trim_end_matches(['.', ' ']);
     let stem = if stem.is_empty() { "file" } else { stem };
-    let hash: String = Sha256::digest(url.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let hash = &aiw_core::sha256_hex(url.as_bytes())[..8];
     PathBuf::from("url").join(host_dir(url)).join(format!("{stem}-{hash}"))
 }
 
@@ -489,7 +471,8 @@ mod tests {
 
         // Stand-in for a public origin: only `public_port` is treated as public; every other hop
         // goes through the real `vet_model_url(..., false)`.
-        let stand_in = move |u: Url| -> Pin<Box<dyn Future<Output = Result<VettedModelUrl>>>> {
+        use super::super::http::VettedModelUrl;
+        let stand_in = move |u: Url| -> Pin<Box<dyn std::future::Future<Output = Result<VettedModelUrl>>>> {
             Box::pin(async move {
                 if u.host_str() == Some("127.0.0.1") && u.port() == Some(public_port) {
                     return Ok(VettedModelUrl { url: u, addrs: vec![] });
@@ -499,23 +482,33 @@ mod tests {
         };
 
         let p = UrlProvider::new();
+        let opts = p.head_options();
         let base = format!("http://127.0.0.1:{public_port}");
         for path in ["/to-loopback", "/to-metadata", "/to-v6-loopback", "/to-mapped"] {
             let start = Url::parse(&format!("{base}{path}")).unwrap();
-            let err = p.head_following_with(&start, stand_in).await.unwrap_err();
+            let err = follow_redirects_with(&start, &opts, stand_in, |_| Ok(None)).await.map_err(map_redirect_error).unwrap_err();
             assert!(matches!(err, Error::Denied(_)), "{path}: {err:?}");
         }
-        let file_err = p.head_following_with(&Url::parse(&format!("{base}/to-file")).unwrap(), stand_in).await.unwrap_err();
+        let file_err = follow_redirects_with(&Url::parse(&format!("{base}/to-file")).unwrap(), &opts, stand_in, |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)
+            .unwrap_err();
         assert!(matches!(file_err, Error::Invalid(_)), "{file_err:?}");
         assert_eq!(secret_hits.load(Ordering::SeqCst), 0, "redirect target on loopback must never be contacted");
 
         // Relative redirects resolve against the current hop URL and succeed when vetted.
-        let (res, final_url) = p.head_following_with(&Url::parse(&format!("{base}/relative")).unwrap(), stand_in).await.unwrap();
+        let (res, final_url) = follow_redirects_with(&Url::parse(&format!("{base}/relative")).unwrap(), &opts, stand_in, |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)
+            .unwrap();
         assert!(res.status().is_success());
         assert_eq!(final_url.path(), "/final.gguf");
 
         // Redirect loops stop after MAX_REDIRECTS hops.
-        let loop_err = p.head_following_with(&Url::parse(&format!("{base}/loop")).unwrap(), stand_in).await.unwrap_err();
+        let loop_err = follow_redirects_with(&Url::parse(&format!("{base}/loop")).unwrap(), &opts, stand_in, |_| Ok(None))
+            .await
+            .map_err(map_redirect_error)
+            .unwrap_err();
         assert!(matches!(loop_err, Error::Upstream(_)), "{loop_err:?}");
         assert!(loop_err.to_string().contains("troppi reindirizzamenti"), "{loop_err}");
     }

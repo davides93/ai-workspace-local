@@ -50,7 +50,7 @@ export function ProposalSections({
         }
 
         const openStack = (
-          <div className="stack" aria-label={t("inbox.da_guardare")}>
+          <section className="stack" aria-label={t("inbox.da_guardare")}>
             {open.map((p) => (
               <ProposalCard
                 key={p.id}
@@ -60,7 +60,7 @@ export function ProposalSections({
                 onDismiss={() => onDismiss(p.id)}
               />
             ))}
-          </div>
+          </section>
         );
 
         const doneItems = done.slice(0, doneLimit).map((p) => (
