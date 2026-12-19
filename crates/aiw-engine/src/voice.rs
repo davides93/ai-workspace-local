@@ -300,10 +300,10 @@ mod tests {
         .await
         .unwrap();
         let mut peer = Map::new();
-        peer.insert("base_url".into(), json!("http://127.0.0.1:9/v1"));
+        peer.insert("base_url".into(), json!("http://192.0.2.9:9/v1"));
         e.update_runtime_settings("aiw-peer", peer).unwrap();
         let mut openai = Map::new();
-        openai.insert("base_url".into(), json!("http://127.0.0.1:9/v1"));
+        openai.insert("base_url".into(), json!("https://api.example.invalid/v1"));
         e.update_runtime_settings("remote-openai", openai).unwrap();
         (e, data, ws)
     }
