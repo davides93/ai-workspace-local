@@ -17,6 +17,13 @@ import type {
   WorkspaceEvent,
 } from "./types";
 
+export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
+
+export interface RunSubscriptionCallbacks {
+  onStatus?: (status: RunStreamStatus, detail?: { attempt?: number; maxAttempts?: number; error?: unknown }) => void;
+  onError?: (error: unknown) => void;
+}
+
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
 export interface TransportCapabilities {
   /** Sample data, no real backend: the shell shows the demo banner. */
@@ -270,7 +277,7 @@ export interface Transport {
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
   cancelRun(runId: string): Promise<void>;
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void;
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void;
   /**
    * Subscribes to workspace-level topic invalidation events (`GET /api/events` over SSE or
    * `aiw://workspace-event` in Tauri). `onStatus` reports whether the push channel is currently connected.

@@ -404,4 +404,9 @@ export const chatIt = {
   "chat.privacy_keep_stripped": "Mantieni rimossa",
   "chat.privacy_image_allowed": "Immagine consentita una volta",
   "chat.privacy_image_kept_stripped": "Immagine rimossa",
+  "chat.stream_reconnecting": "Connessione interrotta. Riconnessione in corso…",
+  "chat.stream_disconnected": "Connessione persa. Impossibile ricevere aggiornamenti.",
+  "chat.stream_retry": "Riprova",
+  "chat.stream_reload": "Ricarica conversazione",
+  "chat.impossibile_fermare_il_run": "Impossibile fermare la risposta: {error}",
 } as const;
