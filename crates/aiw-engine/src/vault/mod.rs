@@ -129,10 +129,6 @@ pub struct Migration {
     pub unsealed_settings: usize,
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn wipe(v: &mut [u8]) {
     v.iter_mut().for_each(|b| *b = 0);
 }
@@ -208,7 +204,7 @@ impl Vault {
 
     /// First start with a keychain: make the key, store it, read it back, and only then claim the vault.
     fn create(&self, store: &Store) {
-        let account = format!("v{}", hex(&envelope::random_bytes(8).unwrap_or_default()));
+        let account = format!("v{}", aiw_core::hex_encode(&envelope::random_bytes(8).unwrap_or_default()));
         let mut bytes = match envelope::random_bytes(envelope::KEY_LEN) {
             Ok(b) => b,
             Err(e) => return self.set(Phase::Unavailable(e), None, None),

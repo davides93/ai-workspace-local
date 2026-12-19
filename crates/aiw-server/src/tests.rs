@@ -291,7 +291,7 @@ async fn webhook_runs_the_workflow_with_the_payload() {
 
     // GitHub-style HMAC signature of the body.
     let mac = aiw_engine::webhook::hmac_sha256(secret.as_bytes(), br#"{"order": "42"}"#);
-    let sig = format!("sha256={}", mac.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let sig = format!("sha256={}", aiw_core::hex_encode(&mac));
     let r = tower::ServiceExt::oneshot(app.clone(), call(Some(("x-hub-signature-256", sig)))).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();

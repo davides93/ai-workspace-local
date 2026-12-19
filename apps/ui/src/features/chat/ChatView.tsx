@@ -48,6 +48,7 @@ import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
 import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
+import { StreamStatusBanner } from "./components/StreamStatusBanner";
 import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
 import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
 import { useKbCollections } from "../documents/api";
@@ -680,6 +681,7 @@ export function ChatView() {
             />
           </div>
         )}
+        <StreamStatusBanner status={conv.streamStatus} onRetry={conv.retryStream} onReload={conv.reload} />
         <Composer
           attachments={composerAttachments}
           knowledge={composerKnowledge}

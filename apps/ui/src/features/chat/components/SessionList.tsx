@@ -156,7 +156,7 @@ export const SessionList = memo(function SessionList({
           type="search"
           className="ws-search-input"
           aria-label={tr("chat.cerca_nelle_sessioni")}
-          placeholder={tr("chat.cerca_chat_e_messaggi")}
+          placeholder={simple ? tr("chat.cerca_chat") : tr("chat.cerca_chat_e_messaggi")}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={(e) => {

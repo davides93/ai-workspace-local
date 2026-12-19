@@ -108,7 +108,7 @@ fn no_leftovers(dirs: &DataDirs) {
 }
 
 fn sha(b: &[u8]) -> String {
-    hex(&Sha256::digest(b))
+    aiw_core::sha256_hex(b)
 }
 
 fn manifest_for(files: &[(&str, &[u8])], schema: i64, sensitive: bool) -> BackupManifest {
