@@ -28,14 +28,10 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     outer.finalize().into()
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Accepts `sha256=<hex>` (GitHub, Gitea…) or a bare hex digest.
 pub fn verify_signature(secret: &[u8], body: &[u8], signature: &str) -> bool {
     let given = signature.trim().trim_start_matches("sha256=").to_ascii_lowercase();
-    constant_time_eq(given.as_bytes(), hex(&hmac_sha256(secret, body)).as_bytes())
+    constant_time_eq(given.as_bytes(), aiw_core::hex_encode(&hmac_sha256(secret, body)).as_bytes())
 }
 
 #[cfg(test)]
@@ -46,8 +42,8 @@ mod tests {
     fn hmac_matches_rfc_4231_and_github_format() {
         // RFC 4231 test case 2.
         let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
-        assert_eq!(hex(&mac), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-        let sig = format!("sha256={}", hex(&hmac_sha256(b"s3cret", b"{\"a\":1}")));
+        assert_eq!(aiw_core::hex_encode(&mac), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        let sig = format!("sha256={}", aiw_core::hex_encode(&hmac_sha256(b"s3cret", b"{\"a\":1}")));
         assert!(verify_signature(b"s3cret", b"{\"a\":1}", &sig));
         assert!(!verify_signature(b"altro", b"{\"a\":1}", &sig));
         assert!(!constant_time_eq(b"abc", b"abcd"));

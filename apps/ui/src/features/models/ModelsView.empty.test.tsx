@@ -8,7 +8,7 @@ describe("Models view on a new installation", () => {
     const { user } = await renderApp({ route: "/models", mode: "developer", scenario: "first-run" });
     expect(await screen.findByRole("heading", { name: "Nessun modello installato", level: 3 })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Apri il catalogo" }));
-    await waitFor(() => expect(location.hash).toBe("#/models/catalog"));
+    await waitFor(() => expect(location.hash).toBe("#/models/explore"));
     expect(await screen.findByRole("heading", { name: "Catalogo consigliato" })).toBeInTheDocument();
     // Nothing is installed: every card offers the download.
     expect(screen.getAllByRole("button", { name: /^Scarica / }).length).toBeGreaterThan(3);

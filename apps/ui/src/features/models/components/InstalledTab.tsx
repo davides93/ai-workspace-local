@@ -25,7 +25,7 @@ export function InstalledTab() {
         <EmptyState
           icon="cube" title={t("models.nessun_modello_installato")}
           description={t("models.scarica_un_modello_adatto_a")}
-          action={<><Button variant="primary" icon="download" onClick={() => navigate("/models/catalog")}>{t("models.apri_il_catalogo")}</Button><Button icon="search" onClick={() => navigate("/models/discover")}>{t("models.scopri_modelli")}</Button></>}
+          action={<><Button variant="primary" icon="download" onClick={() => navigate("/models/explore")}>{t("models.apri_il_catalogo")}</Button><Button icon="search" onClick={() => navigate("/models/explore?source=providers")}>{t("models.scopri_modelli")}</Button></>}
         />
       }
     >
