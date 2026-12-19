@@ -22,6 +22,8 @@ pub enum AgEvent {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<Value>,
     },
     StepStarted {
         step_name: String,

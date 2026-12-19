@@ -72,6 +72,8 @@ async fn internal_notes_are_counted_not_exported() {
         tool_call_id: None,
         name: name.map(String::from),
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: now_rfc3339(),
     };
     e.0.store

@@ -432,6 +432,8 @@ async fn the_app_knows_the_value_as_a_secret_so_the_redaction_nets_hide_it_where
                 tool_call_id: None,
                 name: None,
                 attachments: None,
+                error_code: None,
+                error_params: None,
                 created_at: aiw_core::now_rfc3339(),
             }],
         )

@@ -275,6 +275,8 @@ fn message(id: &str, role: &str, content: &str) -> String {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-02T10:00:20Z".into(),
     })
     .unwrap()

@@ -62,6 +62,8 @@ fn user(content: &str, atts: Vec<Attachment>) -> ChatMessage {
         tool_call_id: None,
         name: None,
         attachments: (!atts.is_empty()).then_some(atts),
+        error_code: None,
+        error_params: None,
         created_at: now_rfc3339(),
     }
 }

@@ -677,6 +677,8 @@ async fn an_instruction_the_session_already_has_is_not_delivered_again_after_a_r
                 tool_call_id: None,
                 name: Some(aiw_agent::INSTRUCTION_NAME.into()),
                 attachments: None,
+                error_code: None,
+                error_params: None,
                 created_at: now_rfc3339(),
             }],
         )
@@ -939,6 +941,8 @@ async fn a_short_instruction_is_not_taken_for_delivered_because_a_tool_said_the_
         tool_call_id: (role == "tool").then(|| "c1".to_string()),
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: now_rfc3339(),
     };
     first.0.store.append_messages(&t.session_id, &[msg("tool", "ok"), msg("assistant", "va bene, ok")]).unwrap();

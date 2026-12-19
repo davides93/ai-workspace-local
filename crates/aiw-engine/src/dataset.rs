@@ -671,6 +671,8 @@ mod tests {
                 tool_call_id: tool_call_id.map(String::from),
                 name: name.map(String::from),
                 attachments: None,
+                error_code: None,
+                error_params: None,
                 created_at: now_rfc3339(),
             };
         let tool_args = json!({

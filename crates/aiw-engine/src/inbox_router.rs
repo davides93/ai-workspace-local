@@ -542,6 +542,8 @@ mod tests {
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: "2026-01-01T10:00:00Z".into(),
         }
     }

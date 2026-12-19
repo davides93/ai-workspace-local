@@ -197,6 +197,8 @@ async fn diagnostics_have_what_support_needs_and_none_of_the_secrets_or_the_cont
                 tool_call_id: None,
                 name: None,
                 attachments: None,
+                error_code: None,
+                error_params: None,
                 created_at: "x".into(),
             }],
         )

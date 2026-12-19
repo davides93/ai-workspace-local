@@ -57,6 +57,7 @@ use aiw_core::config::RoutingMode;
 use aiw_core::ids::new_id;
 use aiw_core::{Error, Result};
 use aiw_runtimes::ChatBackend;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -493,7 +494,7 @@ fn place(
     want: u32,
     cap: Option<u32>,
     gpu_layers_cap: Option<i32>,
-) -> std::result::Result<Placement, String> {
+) -> std::result::Result<Placement, ExclusionReason> {
     let ram_free = if device.available_memory_mb > 0 { device.available_memory_mb } else { device.memory_mb };
     let want = want.min(cap.unwrap_or(u32::MAX)).max(MIN_CONTEXT);
     let vram = device.vram_mb();
@@ -551,13 +552,35 @@ fn place(
     } else {
         vram + ram_free * 6 / 10
     };
-    Err(format!("memoria insufficiente: servono ~{} anche con contesto {MIN_CONTEXT}, ne restano ~{}", gb(need), gb(have)))
+    Err(ExclusionReason::with_params(
+        format!("memoria insufficiente: servono ~{} anche con contesto {MIN_CONTEXT}, ne restano ~{}", gb(need), gb(have)),
+        "router.insufficient_memory",
+        json!({ "need_mb": need, "have_mb": have, "min_context": MIN_CONTEXT }),
+    ))
+}
+
+struct ExclusionReason {
+    reason: String,
+    code: Option<&'static str>,
+    params: Option<serde_json::Value>,
+}
+
+impl ExclusionReason {
+    fn plain(reason: impl Into<String>) -> Self {
+        Self { reason: reason.into(), code: None, params: None }
+    }
+    fn coded(reason: impl Into<String>, code: &'static str) -> Self {
+        Self { reason: reason.into(), code: Some(code), params: None }
+    }
+    fn with_params(reason: impl Into<String>, code: &'static str, params: serde_json::Value) -> Self {
+        Self { reason: reason.into(), code: Some(code), params: Some(params) }
+    }
 }
 
 enum Eval {
     /// Not relevant to this model (another format, no chat): not listed.
     Irrelevant,
-    Out(String),
+    Out(ExclusionReason),
     /// The candidate, its placement score and its priority (lower is better).
     In(Box<RouteCandidate>, u32, u32),
 }
@@ -600,7 +623,10 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         }
     } else if remote {
         if !input.allow_remote {
-            return Eval::Out("è un altro dispositivo o un server remoto: il profilo non lo consente".into());
+            return Eval::Out(ExclusionReason::coded(
+                "è un altro dispositivo o un server remoto: il profilo non lo consente",
+                "router.remote_disallowed",
+            ));
         }
     } else if spec.format.is_empty() || spec.format == "system" {
         if !serves_by_name {
@@ -610,27 +636,38 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         return Eval::Irrelevant;
     }
     if crate::models::MANIFEST_ONLY.contains(&r.id.as_str()) {
-        return Eval::Out("non ancora implementato in questa versione".into());
+        return Eval::Out(ExclusionReason::coded("non ancora implementato in questa versione", "router.not_implemented"));
     }
     match r.status.as_str() {
         "running" | "available" | "starting" => {}
         "unsupported" => {
-            return Eval::Out(
-                r.status_detail.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "non supportato su questo sistema".into()),
-            )
+            return Eval::Out(match r.status_detail.as_deref().filter(|d| !d.is_empty()) {
+                Some(d) => ExclusionReason::with_params(d, "router.unsupported_detail", json!({ "detail": d })),
+                None => ExclusionReason::coded("non supportato su questo sistema", "router.unsupported"),
+            });
         }
-        "installable" if matches!(r.kind.as_str(), "embedded" | "system") => return Eval::Out("serve il plugin nativo dell'app".into()),
+        "installable" if matches!(r.kind.as_str(), "embedded" | "system") => {
+            return Eval::Out(ExclusionReason::coded("serve il plugin nativo dell'app", "router.native_plugin_required"));
+        }
         "installable" => {
             return Eval::Out(match r.install_hint.as_deref().filter(|h| !h.is_empty()) {
-                Some(h) => format!("non installato ({h})"),
-                None => "non installato".into(),
-            })
+                Some(h) => ExclusionReason::with_params(format!("non installato ({h})"), "router.not_installed_hint", json!({ "hint": h })),
+                None => ExclusionReason::coded("non installato", "router.not_installed"),
+            });
         }
         "stopped" => {
-            return Eval::Out(r.status_detail.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "non raggiungibile".into()));
+            return Eval::Out(match r.status_detail.as_deref().filter(|d| !d.is_empty()) {
+                Some(d) => ExclusionReason::with_params(d, "router.stopped_detail", json!({ "detail": d })),
+                None => ExclusionReason::coded("non raggiungibile", "router.unreachable"),
+            });
         }
-        "error" => return Eval::Out(r.status_detail.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "in errore".into())),
-        other => return Eval::Out(other.to_string()),
+        "error" => {
+            return Eval::Out(match r.status_detail.as_deref().filter(|d| !d.is_empty()) {
+                Some(d) => ExclusionReason::with_params(d, "router.error_detail", json!({ "detail": d })),
+                None => ExclusionReason::coded("in errore", "router.error"),
+            });
+        }
+        other => return Eval::Out(ExclusionReason::plain(other)),
     }
     let mut cap = None;
     let mut gpu_layers_cap = None;
@@ -645,10 +682,18 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
                     gpu_layers_cap = Some(0);
                 }
             } else {
-                return Eval::Out(format!("ha già fallito da poco con questo modello: {}", skip.detail));
+                return Eval::Out(ExclusionReason::with_params(
+                    format!("ha già fallito da poco con questo modello: {}", skip.detail),
+                    "router.recent_failure",
+                    json!({ "detail": skip.detail }),
+                ));
             }
         } else {
-            return Eval::Out(format!("ha già fallito da poco con questo modello: {}", skip.detail));
+            return Eval::Out(ExclusionReason::with_params(
+                format!("ha già fallito da poco con questo modello: {}", skip.detail),
+                "router.recent_failure",
+                json!({ "detail": skip.detail }),
+            ));
         }
     }
     let ready = r.status == "running";
@@ -691,10 +736,20 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
     if usable.is_empty() && !cpu_ok {
         let want_kinds = r.accelerators.iter().map(|a| accel_label(a)).collect::<Vec<_>>().join(", ");
         let have = device_kinds.iter().filter(|k| **k != "cpu").map(|k| accel_label(k)).collect::<Vec<_>>();
-        return Eval::Out(format!(
-            "serve {want_kinds}, che qui {}",
-            if have.is_empty() { "non c'è".to_string() } else { format!("non è tra quelli presenti ({})", have.join(", ")) }
-        ));
+        return Eval::Out(if have.is_empty() {
+            ExclusionReason::with_params(
+                format!("serve {want_kinds}, che qui non c'è"),
+                "router.missing_accelerator",
+                json!({ "required": want_kinds }),
+            )
+        } else {
+            let available = have.join(", ");
+            ExclusionReason::with_params(
+                format!("serve {want_kinds}, che qui non è tra quelli presenti ({available})"),
+                "router.incompatible_accelerator",
+                json!({ "required": want_kinds, "available": available }),
+            )
+        });
     }
     if serves_by_name {
         // Already loaded: the memory is spent, there is nothing more to ask of the device.
@@ -834,10 +889,13 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         let peers: Vec<&RemotePeer> =
             input.peers.iter().filter(|p| p.models.is_empty() || p.models.iter().any(|m| m == &spec.id)).collect();
         if input.peers.is_empty() {
-            return Eval::Out("nessun dispositivo accoppiato".into());
+            return Eval::Out(ExclusionReason::coded("nessun dispositivo accoppiato", "router.no_paired_devices"));
         }
         if peers.is_empty() {
-            return Eval::Out("nessun dispositivo accoppiato offre questo modello".into());
+            return Eval::Out(ExclusionReason::coded(
+                "nessun dispositivo accoppiato offre questo modello",
+                "router.no_paired_device_for_model",
+            ));
         }
         let known: Vec<&&RemotePeer> = peers.iter().filter(|p| p.known).collect();
         if known.is_empty() {
@@ -847,15 +905,18 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
             reason = format!("dispositivo accoppiato «{}»; servono ~{} (KV cache ~{} MB), ne ha ~{} (non è memoria libera: è il totale riferito all'accoppiamento)", p.name, gb(need), kv, gb(p.budget_mb()));
         } else {
             let best = known.iter().map(|p| p.budget_mb()).max().unwrap_or(0);
-            return Eval::Out(format!(
-                "nessun dispositivo accoppiato ha memoria per il modello: servono ~{}, il maggiore ne ha ~{}",
-                gb(need),
-                gb(best)
+            return Eval::Out(ExclusionReason::with_params(
+                format!("nessun dispositivo accoppiato ha memoria per il modello: servono ~{}, il maggiore ne ha ~{}", gb(need), gb(best)),
+                "router.peer_insufficient_memory",
+                json!({ "need_mb": need, "best_mb": best }),
             ));
         }
     } else if r.id == "remote-openai" {
         let Some(cloud_model) = resolve_remote_openai_model(r, input.task, spec) else {
-            return Eval::Out("nessun modello remoto configurato o rilevato sull'endpoint".into());
+            return Eval::Out(ExclusionReason::coded(
+                "nessun modello remoto configurato o rilevato sull'endpoint",
+                "router.no_remote_model",
+            ));
         };
         if let Some(max_ctx) = remote_max_context(r) {
             ctx = want.min(max_ctx);
@@ -902,7 +963,13 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
     for (i, r) in input.runtimes.iter().enumerate() {
         match evaluate(r, input) {
             Eval::Irrelevant => {}
-            Eval::Out(reason) => excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason }),
+            Eval::Out(ex) => excluded.push(RouteExclusion {
+                runtime_id: r.id.clone(),
+                runtime_name: r.name.clone(),
+                reason: ex.reason,
+                reason_code: ex.code.map(str::to_string),
+                reason_params: ex.params,
+            }),
             Eval::In(c, score, priority) => found.push((*c, score, priority, i)),
         }
     }
@@ -1385,7 +1452,16 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
         "reason": reason,
         "alternatives": plan.decision.candidates.iter().filter(|c| c.runtime_id != step.runtime_id)
             .map(|c| json!({"runtime": c.runtime_id, "name": c.runtime_name, "reason": c.reason})).collect::<Vec<_>>(),
-        "excluded": plan.decision.excluded.iter().map(|e| json!({"runtime": e.runtime_id, "name": e.runtime_name, "reason": e.reason})).collect::<Vec<_>>(),
+        "excluded": plan.decision.excluded.iter().map(|e| {
+            let mut obj = json!({"runtime": e.runtime_id, "name": e.runtime_name, "reason": e.reason});
+            if let Some(code) = &e.reason_code {
+                obj["reason_code"] = json!(code);
+            }
+            if let Some(params) = &e.reason_params {
+                obj["reason_params"] = params.clone();
+            }
+            obj
+        }).collect::<Vec<_>>(),
         "fallback": note.map(|n| json!({"from": from, "note": n})),
     })
 }
