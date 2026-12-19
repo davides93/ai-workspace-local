@@ -62,12 +62,14 @@ import { SessionList, type NewSessionInput } from "./components/SessionList";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
 import { forgetThinkingChoice } from "./model/thinkingChoice";
+import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { useThinking } from "./useThinking";
+import { useWebSearch } from "./useWebSearch";
 import { useVoice } from "./useVoice";
 import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
 import "./chat.css";
@@ -172,6 +174,7 @@ export function ChatView() {
       forgetSessionRuns(id);
       setDraft(id, "");
       forgetThinkingChoice(id);
+      forgetWebSearchChoice(id);
       if (lastChatSession() === id) rememberChatSession(null);
       // Out of the list at once, so the redirect below never picks it again.
       qc.setQueryData<Session[]>(qk.sessions.list(), (l) => l?.filter((x) => x.id !== id));
@@ -186,7 +189,10 @@ export function ChatView() {
   const profileModel = findLocalModel(models.data, profile?.model);
   const reasons = canReason(profileModel);
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
-  const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined });
+  const [webSearch, setWebSearch] = useWebSearch(openId);
+  const searchProviderOff = config.data?.effective["search.provider"] === "off";
+  const activeWebSearch = searchProviderOff || webSearch === "auto" ? undefined : webSearch;
+  const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined, webSearch: activeWebSearch });
   const feedback = useFeedback(openId, conv.items, conv.running);
   // After a thumbs down the agent may have proposed a lesson: point to it.
   const pendingLessons = useLessons("pending").data;
@@ -316,7 +322,8 @@ export function ChatView() {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
           const s = await api.createSession({ agent_id: defaultAgent, isolation: "none" });
-          await api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined);
+          if (webSearch !== "auto") setWebSearchChoice(s.id, webSearch);
+          await api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined, activeWebSearch);
           qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
           void qc.invalidateQueries({ queryKey: qk.sessions.all() });
           navigate(chatPath(s.id));
@@ -360,7 +367,8 @@ export function ChatView() {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await api.branchSession(openId, { title: rawText.slice(0, 60) || undefined });
-        await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined);
+        if (webSearch !== "auto") setWebSearchChoice(child.id, webSearch);
+        await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined, activeWebSearch);
         qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
         setSearchQuery("");
@@ -406,6 +414,7 @@ export function ChatView() {
     forgetSessionRuns(id);
     setDraft(id, "");
     forgetThinkingChoice(id);
+    forgetWebSearchChoice(id);
     if (id === openId) {
       rememberChatSession(null);
       navigate("/chat", { replace: true });
@@ -589,6 +598,7 @@ export function ChatView() {
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? () => setPromptPicker(true) : undefined}
           focusKey={`${openId ?? "__new__"}:${focusTick}`} voice={voice} simple={simple} thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          webSearch={{ value: webSearch, onChange: setWebSearch, disabled: searchProviderOff, disabledReason: tr("chat.ricerca_web_disabilitata") }}
           routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? () => openMenu("privacy") : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
           placeholder={!openId ? tr("chat.scrivi_per_iniziare") : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
@@ -619,7 +629,9 @@ export function ChatView() {
         <ConversationOptions
           session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
           memoryFit={memoryFitNotice(profileModel)}
-          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
+          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}
+          voice={voice} models={profiles.data}
           chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
           chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
           routing={{

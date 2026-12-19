@@ -12,7 +12,7 @@ import type {
   AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
   ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
-  BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
+  BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, WebSearchMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
   DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
 } from "../types";
@@ -1322,6 +1322,7 @@ export class MockTransport implements Transport {
 
   /** Reasoning asked for each run, newest last (tests read it). */
   readonly runThinking: Array<{ runId: string; thinking?: ThinkingMode }> = [];
+  readonly runWebSearch: Array<{ runId: string; webSearch?: WebSearchMode }> = [];
 
   /** The bytes of the attachments, kept in memory like the backend keeps them on disk (`session/id`). */
   private attachmentFiles = new Map<string, AttachmentData>();
@@ -1352,12 +1353,13 @@ export class MockTransport implements Transport {
     return structuredClone(f);
   }
 
-  async startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments: AttachmentUpload[] = []) {
+  async startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments: AttachmentUpload[] = [], webSearch?: WebSearchMode) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const stored = this.storeAttachments(sessionId, attachments);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     const msgs = sessionMessages[sessionId] ?? (sessionMessages[sessionId] = []);
     msgs.push({ id: nid("m"), role: "user", content: input, name: kind, ...(stored.length > 0 ? { attachments: stored } : {}), created_at: now() });
     const s = sessions.find((x) => x.id === sessionId);

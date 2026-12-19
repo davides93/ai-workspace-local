@@ -3,7 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode, WebSearchMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
@@ -175,8 +175,10 @@ export function useDeleteFeedback(sessionId: string | null) {
 export function useStartRun() {
   const api = useApi();
   return useMutation({
-    mutationFn: (v: { sessionId: string; input: string; kind?: "a2ui.action"; thinking?: ThinkingMode; attachments?: AttachmentUpload[] }) =>
-      api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
+    mutationFn: (v: { sessionId: string; input: string; kind?: "a2ui.action"; thinking?: ThinkingMode; attachments?: AttachmentUpload[]; webSearch?: WebSearchMode }) =>
+      v.webSearch !== undefined
+        ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.webSearch)
+        : api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
     // The chat reports the failure itself (with the right wording): skip the generic toast.
     meta: { handled: true },
   });

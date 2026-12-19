@@ -782,16 +782,19 @@ pub(crate) async fn run_agent(
     let needs_snapshot = !history.is_empty() && !client_prefix.iter().any(|id| known.contains(id));
     let origin = aiw_engine::RunOrigin { owner, questions: declared.questions || declared.interrupts, secrets: declared.secrets && owner };
     let app_context = agui_wire::app_context_section(&input.context, &input.state);
-    let run_id =
-        match s.engine.start_run_ctx(&thread.session_id, user.text.clone(), None, None, user.uploads, Some(origin), app_context).await {
-            Ok(id) => id,
-            Err(e) => {
-                if created {
-                    abandon_new_session(&s, &thread.session_id, &input.thread_id);
-                }
-                return Err(e.into());
+    let run_id = match s
+        .engine
+        .start_run_ctx(&thread.session_id, user.text.clone(), None, None, None, user.uploads, Some(origin), app_context)
+        .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            if created {
+                abandon_new_session(&s, &thread.session_id, &input.thread_id);
             }
-        };
+            return Err(e.into());
+        }
+    };
     // The user message the engine stored for this run is the last one of the session: what the client called it is recorded.
     let stored = s.engine.messages(&thread.session_id).unwrap_or_default();
     let server_user = stored.iter().rev().find(|m| m.role == "user").map(|m| m.id.clone()).unwrap_or_default();

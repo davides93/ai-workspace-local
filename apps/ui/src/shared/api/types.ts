@@ -666,6 +666,9 @@ export interface InferenceProfile {
 /** How much a model reasons before answering ("Ragionamento"): `off`, `auto` (where it pays) or `deep` (always, longer). Absent: the model's own default. */
 export type ThinkingMode = "off" | "auto" | "deep";
 
+/** Per-run web search preference: `auto` (agent default), `on` (expose and use web_search), or `off` (block web_search for parent and subagents). */
+export type WebSearchMode = "auto" | "on" | "off";
+
 export interface InferenceParams {
   temperature?: number;
   top_p?: number;

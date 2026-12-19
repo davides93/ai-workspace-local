@@ -2498,6 +2498,7 @@ impl Engine {
             shared: Default::default(),
             root_run: run_id.into(),
             thinking,
+            web_search: None,
             roles,
             hybrid,
         }
@@ -2574,22 +2575,24 @@ impl Engine {
         thinking: Option<ThinkingMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
     ) -> Result<String> {
-        self.start_run_from(session_id, input, kind, thinking, uploads, None).await
+        self.start_run_from(session_id, input, kind, thinking, None, uploads, None).await
     }
 
     /// [`Engine::start_run_attach`] for a run a person asked for through the server: `origin` says
     /// who they are and what their client can show. `None` is a run without an origin (what
     /// [`Engine::start_run_attach`] does): the management tools do nothing in it.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_run_from(
         &self,
         session_id: &str,
         input: String,
         kind: Option<&str>,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
-        self.start_run_ctx(session_id, input, kind, thinking, uploads, origin, None).await
+        self.start_run_ctx(session_id, input, kind, thinking, web_search, uploads, origin, None).await
     }
 
     /// [`Engine::start_run_from`] with what the client application says about itself for this run
@@ -2602,6 +2605,7 @@ impl Engine {
         input: String,
         kind: Option<&str>,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
@@ -2620,7 +2624,7 @@ impl Engine {
             }
             Some(other) => return Err(Error::Invalid(format!("tipo di messaggio non valido: {other}"))),
         };
-        self.start_run_inner(session_id, input, name, 0, thinking, files, origin, app_context, None).await
+        self.start_run_inner(session_id, input, name, 0, thinking, web_search, files, origin, app_context, None).await
     }
 
     /// Most handoffs one user message can chain before the conversation stops with a note.
@@ -2636,12 +2640,13 @@ impl Engine {
         name: Option<String>,
         hops: u32,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         files: Vec<attachments::Prepared>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
-        Box::pin(self.start_run_body(session_id, input, name, hops, thinking, files, origin, app_context, task))
+        Box::pin(self.start_run_body(session_id, input, name, hops, thinking, web_search, files, origin, app_context, task))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2652,6 +2657,7 @@ impl Engine {
         name: Option<String>,
         hops: u32,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         files: Vec<attachments::Prepared>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
@@ -2806,6 +2812,7 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
+        run_input.web_search = web_search;
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
         if !attached.is_empty() {
             let (extra, vision_blocked) = attachments::user_extra(&self.load_attachment_files(session_id, &attached, vision), vision);
@@ -2944,7 +2951,7 @@ impl Engine {
                 };
                 engine.task_segment_ended(ctx, ended, &out.final_text).await;
             } else if let (Ok(()), Some((to, summary))) = (&res, out.handoff) {
-                engine.continue_handoff(&session.id, &from_name, &from_mode, &to, &summary, hops, thinking).await;
+                engine.continue_handoff(&session.id, &from_name, &from_mode, &to, &summary, hops, thinking, web_search).await;
             }
         });
         Ok(run_id)
@@ -2988,6 +2995,7 @@ impl Engine {
         summary: &str,
         hops: u32,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
     ) {
         let note = |text: String| {
             let msg = ChatMessage {
@@ -3033,8 +3041,9 @@ impl Engine {
         self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         let input = format!("[Passaggio da {from_name}] {summary}");
         // The next agent starts without an origin: a handoff does not carry the person's rights over.
-        if let Err(e) =
-            self.start_run_inner(session_id, input, Some(HANDOFF_MESSAGE.into()), hops + 1, thinking, vec![], None, None, None).await
+        if let Err(e) = self
+            .start_run_inner(session_id, input, Some(HANDOFF_MESSAGE.into()), hops + 1, thinking, web_search, vec![], None, None, None)
+            .await
         {
             note(format!("Il passaggio a «{}» non è partito: {e}", target.name));
         }
@@ -4332,6 +4341,8 @@ mod tests_train;
 mod tests_tts;
 #[cfg(test)]
 mod tests_validation;
+#[cfg(test)]
+mod tests_web_search;
 #[cfg(test)]
 mod tests_workflow;
 #[cfg(test)]

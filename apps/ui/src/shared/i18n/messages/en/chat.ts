@@ -410,4 +410,13 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.privacy_keep_stripped": "Keep stripped",
   "chat.privacy_image_allowed": "Image allowed once",
   "chat.privacy_image_kept_stripped": "Kept stripped",
+  "chat.ricerca_web": "Web search",
+  "chat.ricerca_web_2": "Web search",
+  "chat.ricerca_web_attiva": "Web search is on for this chat (click to return to Auto)",
+  "chat.ricerca_web_auto": "Turn web search on for this chat",
+  "chat.ricerca_web_spenta": "Web search is off for this chat (click to turn it on)",
+  "chat.ricerca_web_disabilitata": "Web search is disabled in global settings or Local only mode.",
+  "chat.opz_ricerca_web": "Web search",
+  "chat.opz_ricerca_web_bloccata": "Web search is turned off in global settings. To re-enable it, open {link}.",
+  "chat.opz_ricerca_web_privacy_link": "Privacy settings",
 } as const;

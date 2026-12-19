@@ -1334,6 +1334,9 @@ struct RunBody {
     /// Reasoning for this run only (`off` | `auto` | `deep`): wins over the profile's. Absent: the profile's.
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    /// Per-run web search override (`auto` | `on` | `off`). Absent: `auto`.
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
     /// Files attached to the message (`data` is base64). `input` may be empty when there are some.
     #[serde(default)]
     attachments: Vec<aiw_core::api::AttachmentUpload>,
@@ -1344,7 +1347,9 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     // The chat of the app shows questions, and takes secrets only from the owner (the secrets
     // endpoint needs full access). This is where a run gets the origin the management tools look for.
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    ok(json!({"run_id": s.engine.start_run_from(&id, b.input, b.kind.as_deref(), b.thinking, b.attachments, Some(origin)).await?}))
+    ok(
+        json!({"run_id": s.engine.start_run_from(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin)).await?}),
+    )
 }
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
     ok(s.engine.attachment_data(&id, &att)?)

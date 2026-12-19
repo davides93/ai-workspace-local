@@ -1247,7 +1247,7 @@ mod tests {
         let backend = ScriptedBackend::new(turns);
         e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, text.into(), None, None, vec![], Some(origin)).await.unwrap();
+        let run = e.start_run_from(&s.id, text.into(), None, None, None, vec![], Some(origin)).await.unwrap();
         (s.id, run, backend)
     }
 
