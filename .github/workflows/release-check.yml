@@ -20,8 +20,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: release-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

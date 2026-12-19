@@ -738,15 +738,21 @@ async fn preview_system_model(State(s): State<AppState>, Json(input): Json<Previ
 }
 
 async fn models(State(s): State<AppState>) -> ApiResult<Vec<LocalModel>> {
-    ok(s.engine.models())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.models()).await.map_err(Error::other)?;
+    ok(out)
 }
 async fn catalog(State(s): State<AppState>) -> ApiResult<Vec<CatalogModel>> {
-    ok(s.engine.catalog())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.catalog()).await.map_err(Error::other)?;
+    ok(out)
 }
 /// The model adviser: per task (chat, agent, reasoning, vision, embeddings) the best installed
 /// model for this device and the best one to download.
 async fn recommend(State(s): State<AppState>) -> ApiResult<Recommendations> {
-    ok(s.engine.recommend())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.recommend()).await.map_err(Error::other)?;
+    ok(out)
 }
 
 #[derive(Deserialize)]
@@ -827,7 +833,9 @@ async fn pull(State(s): State<AppState>, Json(v): Json<Value>) -> ApiResult<Down
     ok(s.engine.pull_model(req).await?)
 }
 async fn downloads(State(s): State<AppState>) -> ApiResult<Vec<DownloadProgress>> {
-    ok(s.engine.downloads())
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.downloads()).await.map_err(Error::other)?;
+    ok(out)
 }
 async fn cancel_download(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<DownloadProgress> {
     ok(s.engine.cancel_download(&id)?)
@@ -837,7 +845,8 @@ async fn clear_download(State(s): State<AppState>, Path(id): Path<String>) -> Re
     Ok(StatusCode::NO_CONTENT)
 }
 async fn delete_model(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    s.engine.delete_model(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.delete_model(&id)).await.map_err(Error::other)??;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn profiles(State(s): State<AppState>) -> ApiResult<Vec<InferenceProfile>> {
@@ -1332,7 +1341,9 @@ async fn active_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiRes
 }
 /// Screenshots tools took in the session's runs, so the chat can show them again after a reload.
 async fn session_images(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<SessionImage>> {
-    ok(s.engine.session_images(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_images(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 #[derive(Deserialize)]
 struct RunBody {
@@ -2298,15 +2309,11 @@ pub async fn dispatch_with_locale(
         Ok(r) => r,
         Err(e) => return (400, json!({"error": e.to_string()})),
     };
-    match app.oneshot(req).await {
-        Ok(res) => {
-            let status = res.status().as_u16();
-            let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await.unwrap_or_default();
-            let v = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-            (status, v)
-        }
-        Err(e) => match e {},
-    }
+    let Ok(res) = app.oneshot(req).await;
+    let status = res.status().as_u16();
+    let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await.unwrap_or_default();
+    let v = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, v)
 }
 
 /// Binds and serves until the process stops. LAN exposure follows `server.lan`; when the listener is

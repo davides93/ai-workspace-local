@@ -387,7 +387,16 @@ pub(crate) fn test_ctx(engine: &Engine, origin: Option<RunOrigin>) -> ToolContex
     let run_id = aiw_core::ids::new_id("run");
     engine.0.runs.lock().unwrap().insert(
         run_id.clone(),
-        crate::RunHandle { session_id: None, cancel: CancellationToken::new(), events: vec![], done: false, origin, ephemeral: false },
+        crate::RunHandle {
+            session_id: None,
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin,
+            ephemeral: false,
+        },
     );
     ToolContext::new(&run_id, engine.workspace_root())
 }

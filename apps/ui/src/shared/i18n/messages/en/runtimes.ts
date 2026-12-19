@@ -87,7 +87,6 @@ export const runtimesEn: Record<keyof typeof runtimesIt, string> = {
   "runtimes.avviato_con": "{name} started with {model}",
   "runtimes.impostazioni_di_salvate": "{name} settings saved",
   "runtimes.installazione_di_avviata": "{name} installation started",
-  "runtimes.dettagli_e_impostazioni_di": "{name} details and settings",
   "runtimes.kind_sidecar": "Managed sidecars",
   "runtimes.kind_sidecar_desc": "Processes the app starts, monitors and stops; they speak OpenAI-compatible HTTP.",
   "runtimes.kind_embedded": "Embedded",

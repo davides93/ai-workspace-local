@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// `models.dir/<provider>/<owner>/<repo>/<sub-folder>/<file>` is the deepest layout we write.
 const MAX_DEPTH: usize = 6;
@@ -56,16 +56,15 @@ type GgufKey = (PathBuf, u64, u64);
 
 /// Header of a GGUF file, cached by `(path, mtime, size)`: `/api/models` rescans on every call.
 pub fn gguf_info_cached(path: &Path) -> Option<Arc<GgufInfo>> {
-    static CACHE: OnceLock<Mutex<HashMap<GgufKey, Option<Arc<GgufInfo>>>>> = OnceLock::new();
+    static CACHE: LazyLock<Mutex<HashMap<GgufKey, Option<Arc<GgufInfo>>>>> = LazyLock::new(Default::default);
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
     let key = (path.to_path_buf(), mtime, meta.len());
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(&key) {
+    if let Some(hit) = CACHE.lock().unwrap().get(&key) {
         return hit.clone();
     }
     let info = gguf::read_gguf(path).ok().map(Arc::new);
-    let mut c = cache.lock().unwrap();
+    let mut c = CACHE.lock().unwrap();
     if c.len() > 4096 {
         c.clear();
     }
@@ -87,7 +86,7 @@ struct Scanned {
 /// Models of `dir` (origin `aiw` for recorded installs, `manual` for anything else).
 pub fn scan_models(dir: &Path) -> Vec<LocalModel> {
     let mut found = Vec::new();
-    walk(dir, dir, 0, &mut found);
+    walk(dir, dir, 0, &mut found, None);
     finish(found)
 }
 
@@ -117,6 +116,18 @@ pub fn scan_all(dir: &Path, roots: &ExternalRoots) -> Vec<LocalModel> {
     all.extend(scan_external(roots, dir));
     all.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
     all
+}
+
+/// Models directory plus external stores, together with the sidecar install index collected
+/// during the same walk of `dir`.
+pub fn scan_all_with_index(dir: &Path, roots: &ExternalRoots) -> (Vec<LocalModel>, Vec<InstalledEntry>) {
+    let mut found = Vec::new();
+    let mut index = Vec::new();
+    walk(dir, dir, 0, &mut found, Some(&mut index));
+    let mut all = finish(found);
+    all.extend(scan_external(roots, dir));
+    all.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+    (all, index)
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {
@@ -203,12 +214,12 @@ fn attach_mmproj(m: &mut LocalModel, mmproj: Option<&Path>) {
     }
 }
 
-fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Scanned>) {
+fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Scanned>, mut installed: Option<&mut Vec<InstalledEntry>>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let entries: Vec<_> = rd.flatten().collect();
     let names = names_of(&entries);
     if names.iter().any(|n| n == SIDECAR) {
-        sidecar_models(root, dir, out);
+        sidecar_models(root, dir, out, installed);
         return;
     }
     // A folder with `.part` files is an install still going (or one that failed): not a model yet.
@@ -230,7 +241,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Scanned>) {
         let Ok(meta) = std::fs::metadata(&p) else { continue };
         if meta.is_dir() {
             if depth < MAX_DEPTH {
-                walk(root, &p, depth + 1, out);
+                walk(root, &p, depth + 1, out, installed.as_deref_mut());
             }
             continue;
         }
@@ -540,17 +551,31 @@ fn source_of(i: &Install) -> String {
 }
 
 /// Models recorded by `.aiw-model.json` in `dir` (one per installed variant).
-fn sidecar_models(root: &Path, dir: &Path, out: &mut Vec<Scanned>) {
+fn sidecar_models(root: &Path, dir: &Path, out: &mut Vec<Scanned>, mut installed: Option<&mut Vec<InstalledEntry>>) {
     for inst in sidecar::read(dir) {
         let mut files: Vec<(PathBuf, u64)> = Vec::new();
+        let mut all_present = true;
         for f in &inst.files {
             // A path that is not a plain relative one counts as a missing file: stale record.
             match f.native(dir).and_then(|p| std::fs::metadata(&p).ok().filter(|m| m.is_file()).map(|m| (p, m.len()))) {
                 Some(found) => files.push(found),
                 None => {
+                    all_present = false;
                     files.clear();
                     break;
                 }
+            }
+        }
+        if all_present {
+            if let Some(index) = installed.as_deref_mut() {
+                index.push(InstalledEntry {
+                    provider: inst.provider.clone(),
+                    model: inst.model.clone(),
+                    variant: inst.variant.clone(),
+                    revision: inst.revision.clone(),
+                    folder: dir.to_path_buf(),
+                    files: inst.files.iter().map(|f| f.path.clone()).collect(),
+                });
             }
         }
         if files.is_empty() {

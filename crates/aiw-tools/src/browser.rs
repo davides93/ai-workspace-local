@@ -18,8 +18,9 @@ mod tests;
 #[cfg(test)]
 mod tests_live;
 
-use crate::web::{html_to_text, proxy_applies, system_resolve, vet_url_with};
+use crate::web::{html_to_text, vet_url_with};
 use crate::{arg_str, Risk, Tool, ToolContext, ToolOutput};
+use aiw_core::net::{proxy_applies, system_resolve};
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
 pub(crate) use cdp::RefArg;

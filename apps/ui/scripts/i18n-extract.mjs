@@ -17,9 +17,43 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
-import ts from "typescript";
+import {
+  forEachChild,
+  getJsxExpression,
+  getLine,
+  getText,
+  isArrowOrFunctionExpression,
+  isCallExpression,
+  isConditionalExpression,
+  isElementAccess,
+  isEnumMember,
+  isEqualityBinaryExpression,
+  isFunctionLike,
+  isIdentifier,
+  isImportOrExportFrom,
+  isJsxAttribute,
+  isJsxElement,
+  isJsxExpression,
+  isJsxFragment,
+  isJsxSelfClosingElement,
+  isJsxText,
+  isLogicalExpression,
+  isNewExpression,
+  isParenthesizedExpression,
+  isPropertyAccess,
+  isPropertyAssignment,
+  isStaticString,
+  isStringLiteral,
+  isSwitchCaseTest,
+  isTaggedTemplateExpression,
+  isTemplateExpression,
+  isTemplateExpressionChild,
+  isTypeNode,
+  parseSource,
+  staticStringValue,
+} from "./lib/ts-ast.mjs";
 
-const SRC = resolve(new URL("../src", import.meta.url).pathname);
+const SRC = resolve(process.env.I18N_EXTRACT_ROOT ?? new URL("../src", import.meta.url).pathname);
 const MSG = join(SRC, "shared/i18n/messages");
 const args = process.argv.slice(2);
 const dry = args.includes("--dry");
@@ -116,13 +150,13 @@ const containsJsx = (n) => {
   let found = false;
   (function v(x) {
     if (found) return;
-    if (ts.isJsxElement(x) || ts.isJsxSelfClosingElement(x) || ts.isJsxFragment(x) || ts.isArrowFunction(x) || ts.isFunctionExpression(x)) found = true;
-    else ts.forEachChild(x, v);
+    if (isJsxElement(x) || isJsxSelfClosingElement(x) || isJsxFragment(x) || isArrowOrFunctionExpression(x)) found = true;
+    else forEachChild(x, v);
   })(n);
   return found;
 };
 const insideFunction = (n) => {
-  for (let p = n.parent; p; p = p.parent) if (ts.isFunctionLike(p)) return true;
+  for (let p = n.parent; p; p = p.parent) if (isFunctionLike(p)) return true;
   return false;
 };
 
@@ -131,9 +165,9 @@ let totalEdits = 0;
 const report = [];
 for (const file of files) {
   const src = readFileSync(file, "utf8");
-  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const program = parseSource(src, { tsx: file.endsWith("x") });
   const area = areaOf(file);
-  const usesT = (() => { let u = false; (function v(n) { if (ts.isIdentifier(n) && n.text === "t") u = true; ts.forEachChild(n, v); })(sf); return u; })();
+  const usesT = (() => { let u = false; (function v(n) { if (isIdentifier(n) && n.name === "t") u = true; forEachChild(n, v); })(program); return u; })();
   const fn = usesT && !/import\s*\{[^}]*\bt as tr\b/.test(src) ? "tr" : "t";
   const edits = [];
   let usesNode = false;
@@ -141,7 +175,7 @@ for (const file of files) {
   let skippedModule = 0;
 
   const paramName = (e, used) => {
-    let n = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : "";
+    let n = typeof e === "string" ? e : isIdentifier(e) ? e.name : isPropertyAccess(e) ? e.property.name : "";
     if (!/^[A-Za-z_]\w*$/.test(n)) n = "p";
     let name = n;
     for (let i = 2; used.has(name); i++) name = `${n}${i}`;
@@ -155,37 +189,42 @@ for (const file of files) {
   };
   // expression -> replacement text, or null when it is not a convertible string
   function convertExpr(e) {
-    if (ts.isParenthesizedExpression(e)) {
+    if (isParenthesizedExpression(e)) {
       const r = convertExpr(e.expression);
       return r === null ? null : `(${r})`;
     }
-    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return worthy(e.text) ? call(e.text, []) : null;
-    if (ts.isTemplateExpression(e)) {
-      let text = e.head.text;
+    if (isStaticString(e)) {
+      const val = staticStringValue(e);
+      return worthy(val) ? call(val, []) : null;
+    }
+    if (isTemplateExpression(e)) {
+      let text = e.quasis[0].value.cooked ?? e.quasis[0].value.raw;
       const params = [];
       const used = new Set();
-      for (const span of e.templateSpans) {
-        const ex = span.expression;
-        if (ex.getText(sf).includes("\n") || containsJsx(ex)) return null;
+      for (let i = 0; i < e.expressions.length; i++) {
+        const ex = e.expressions[i];
+        const exText = getText(ex, src);
+        if (exText.includes("\n") || containsJsx(ex)) return null;
         const name = paramName(ex, used);
-        params.push({ name, expr: ex.getText(sf) });
-        text += `{${name}}` + span.literal.text;
+        params.push({ name, expr: exText });
+        const quasi = e.quasis[i + 1];
+        text += `{${name}}` + (quasi.value.cooked ?? quasi.value.raw);
       }
       return worthy(text.replace(/\{\w+\}/g, "")) && worthy(text.replace(/\{\w+\}/g, "x")) ? call(text, params) : null;
     }
-    if (ts.isConditionalExpression(e)) {
-      const a = convertExpr(e.whenTrue);
-      const b = convertExpr(e.whenFalse);
+    if (isConditionalExpression(e)) {
+      const a = convertExpr(e.consequent);
+      const b = convertExpr(e.alternate);
       if (a === null && b === null) return null;
-      return `${e.condition.getText(sf)} ? ${a ?? e.whenTrue.getText(sf)} : ${b ?? e.whenFalse.getText(sf)}`;
+      return `${getText(e.test, src)} ? ${a ?? getText(e.consequent, src)} : ${b ?? getText(e.alternate, src)}`;
     }
-    if (ts.isBinaryExpression(e) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(e.operatorToken.kind)) {
+    if (isLogicalExpression(e)) {
       const r = convertExpr(e.right);
-      return r === null ? null : `${e.left.getText(sf)} ${e.operatorToken.getText(sf)} ${r}`;
+      return r === null ? null : `${getText(e.left, src)} ${e.operator} ${r}`;
     }
     return null;
   }
-  const replace = (node, text) => edits.push({ start: node.getStart(sf), end: node.getEnd(), text });
+  const replace = (node, text) => edits.push({ start: node.start, end: node.end, text });
 
   // ---- sweep: strings the rules above do not reach --------------------------------------------
   const moduleLeft = [];
@@ -193,8 +232,8 @@ for (const file of files) {
     let found = false;
     (function v(x) {
       if (found) return;
-      if ((ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x)) && sweepText(x.text)) found = true;
-      else ts.forEachChild(x, v);
+      if (isStaticString(x) && sweepText(staticStringValue(x))) found = true;
+      else forEachChild(x, v);
     })(n);
     return found;
   };
@@ -208,56 +247,58 @@ for (const file of files) {
   function sweepOk(node, text, force) {
     if (!(force ? worthy(text) && !(skipText && skipText.test(text.trim())) : sweepText(text))) return false;
     for (let p = node.parent; p; p = p.parent) {
-      if (ts.isCallExpression(p) || ts.isNewExpression(p)) {
-        const callee = p.expression.getText(sf);
+      if (isCallExpression(p) || isNewExpression(p)) {
+        const callee = getText(p.callee, src);
         if (SKIP_CALLEES.test(callee)) return false;
-        if (ts.isPropertyAccessExpression(p.expression) && SKIP_METHODS.has(p.expression.name.text)) return false;
+        if (isPropertyAccess(p.callee) && SKIP_METHODS.has(p.callee.property.name)) return false;
       }
-      if (ts.isImportDeclaration(p) || ts.isExportDeclaration(p) || ts.isTypeNode(p) || ts.isLiteralTypeNode(p)) return false;
-      if (ts.isJsxAttribute(p) && SKIP_ATTRS.has(p.name.getText(sf))) return false;
-      if (ts.isTaggedTemplateExpression(p)) return false;
+      if (isImportOrExportFrom(p) || isTypeNode(p)) return false;
+      if (isJsxAttribute(p) && SKIP_ATTRS.has(getText(p.name, src))) return false;
+      if (isTaggedTemplateExpression(p)) return false;
     }
     const par = node.parent;
-    if (ts.isBinaryExpression(par) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(par.operatorToken.kind)) return false;
-    if (ts.isElementAccessExpression(par) || ts.isCaseClause(par) || ts.isEnumMember(par)) return false;
-    if (ts.isPropertyAssignment(par) && (par.name === node || SKIP_PROPS.has(par.name.getText(sf)))) return false;
-    if (ts.isTemplateSpan(par)) return false;
+    if (isEqualityBinaryExpression(par)) return false;
+    if (isElementAccess(par) || isSwitchCaseTest(par, node) || isEnumMember(par)) return false;
+    if (isPropertyAssignment(par) && (par.key === node || SKIP_PROPS.has(getText(par.key, src)))) return false;
+    if (isTemplateExpressionChild(par, node)) return false;
     return true;
   }
   function trySweep(node) {
     let text;
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text = node.text;
-    else if (ts.isTemplateExpression(node)) text = node.head.text + node.templateSpans.map((x) => "x" + x.literal.text).join("");
-    else return false;
-    const parProp = ts.isPropertyAssignment(node.parent) && node.parent.initializer === node && TEXT_PROPS.has(node.parent.name.getText(sf));
+    if (isStaticString(node)) text = staticStringValue(node);
+    else if (isTemplateExpression(node)) {
+      text = (node.quasis[0].value.cooked ?? node.quasis[0].value.raw) +
+        node.quasis.slice(1).map((q) => "x" + (q.value.cooked ?? q.value.raw)).join("");
+    } else return false;
+    const parProp = isPropertyAssignment(node.parent) && node.parent.value === node && TEXT_PROPS.has(getText(node.parent.key, src));
     if (!sweepOk(node, text, parProp)) return false;
-    if (ts.isTemplateExpression(node) && node.templateSpans.some((x) => hasWorthyString(x.expression))) {
-      moduleLeft.push(`${relative(SRC, file)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} template with nested text`);
+    if (isTemplateExpression(node) && node.expressions.some((ex) => hasWorthyString(ex))) {
+      moduleLeft.push(`${relative(SRC, file)}:${getLine(node)} template with nested text`);
       return false;
     }
     const r = convertExpr(node);
     if (r === null) return false;
     const mod = !insideFunction(node);
-    if (!mod) { replace(node, ts.isJsxAttribute(node.parent) ? `{${r}}` : r); return true; }
+    if (!mod) { replace(node, isJsxAttribute(node.parent) ? `{${r}}` : r); return true; }
     const par = node.parent;
-    if (ts.isPropertyAssignment(par) && par.initializer === node && (ts.isIdentifier(par.name) || ts.isStringLiteral(par.name))) {
-      edits.push({ start: par.getStart(sf), end: par.getEnd(), text: `get ${par.name.getText(sf)}() { return ${r}; }` });
+    if (isPropertyAssignment(par) && par.value === node && (isIdentifier(par.key) || isStringLiteral(par.key))) {
+      edits.push({ start: par.start, end: par.end, text: `get ${getText(par.key, src)}() { return ${r}; }` });
       return true;
     }
-    moduleLeft.push(`${relative(SRC, file)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} ${JSON.stringify(text.slice(0, 60))}`);
+    moduleLeft.push(`${relative(SRC, file)}:${getLine(node)} ${JSON.stringify(text.slice(0, 60))}`);
     return false;
   }
 
   function visit(node) {
-    if (sweep && trySweep(node)) { if (!insideFunction(node) && ts.isPropertyAssignment(node.parent)) usesGetter = true; return; }
+    if (sweep && trySweep(node)) { if (!insideFunction(node) && isPropertyAssignment(node.parent)) usesGetter = true; return; }
     const fnScope = insideFunction(node);
-    if ((ts.isJsxElement(node) || ts.isJsxFragment(node)) && fnScope) {
-      const tag = ts.isJsxElement(node) ? node.openingElement.tagName.getText(sf) : "";
+    if ((isJsxElement(node) || isJsxFragment(node)) && fnScope) {
+      const tag = isJsxElement(node) ? getText(node.openingElement.name, src) : "";
       const all = [...node.children];
-      const hasLetters = (k) => ts.isJsxText(k) && letters.test(k.text);
+      const hasLetters = (k) => isJsxText(k) && letters.test(getText(k, src));
       if (!SKIP_TAGS.has(tag) && all.some(hasLetters)) {
         // Elements at the edges (an icon before the label) stay where they are; only the middle is translated.
-        const isEdge = (k) => (ts.isJsxText(k) && k.text.trim() === "") || ts.isJsxSelfClosingElement(k);
+        const isEdge = (k) => (isJsxText(k) && getText(k, src).trim() === "") || isJsxSelfClosingElement(k);
         let a = 0;
         let b = all.length;
         while (a < b && isEdge(all[a])) a++;
@@ -265,36 +306,37 @@ for (const file of files) {
         const mid = all.slice(a, b);
         // A "simple" element inside the text (<b>word</b>, <kbd>Esc</kbd>, <Icon/>) becomes a {slot}.
         const simpleEl = (k) =>
-          ts.isJsxSelfClosingElement(k) ||
-          (ts.isJsxElement(k) && k.children.length <= 1 && k.children.every((c) => ts.isJsxText(c) && !/[{}]/.test(c.text)) &&
-            k.openingElement.attributes.properties.every((pr) => ts.isJsxAttribute(pr) && (!pr.initializer || ts.isStringLiteral(pr.initializer) || (ts.isJsxExpression(pr.initializer) && pr.initializer.expression && !containsJsx(pr.initializer.expression)))));
-        const ok = mid.length > 0 && mid.some(hasLetters) && mid.every((k) => ts.isJsxText(k) || simpleEl(k) || (ts.isJsxExpression(k) && k.expression && !containsJsx(k.expression)));
+          isJsxSelfClosingElement(k) ||
+          (isJsxElement(k) && k.children.length <= 1 && k.children.every((c) => isJsxText(c) && !/[{}]/.test(getText(c, src))) &&
+            k.openingElement.attributes.every((pr) => isJsxAttribute(pr) && (!pr.value || isStringLiteral(pr.value) || (isJsxExpression(pr.value) && getJsxExpression(pr.value) && !containsJsx(getJsxExpression(pr.value))))));
+        const ok = mid.length > 0 && mid.some(hasLetters) && mid.every((k) => isJsxText(k) || simpleEl(k) || (isJsxExpression(k) && getJsxExpression(k) && !containsJsx(getJsxExpression(k))));
         if (ok) {
           let text = "";
           const params = [];
           const slots = [];
           const used = new Set();
           for (const k of mid) {
-            if (ts.isJsxText(k)) text += jsxText(k.text);
-            else if (ts.isJsxExpression(k)) {
-              const ex = k.expression;
-              if (ts.isStringLiteral(ex) || ts.isNoSubstitutionTemplateLiteral(ex)) { text += ex.text; continue; }
-              if (ts.isCallExpression(ex) && ["t", "tr"].includes(ex.expression.getText(sf)) && ex.arguments.length === 1 && ts.isStringLiteral(ex.arguments[0]) && catalog(area).entries.has(ex.arguments[0].text)) {
-                text += catalog(area).entries.get(ex.arguments[0].text);
+            if (isJsxText(k)) text += jsxText(getText(k, src));
+            else if (isJsxExpression(k)) {
+              const ex = getJsxExpression(k);
+              if (isStaticString(ex)) { text += staticStringValue(ex); continue; }
+              if (isCallExpression(ex) && ["t", "tr"].includes(getText(ex.callee, src)) && ex.arguments.length === 1 && isStringLiteral(ex.arguments[0]) && catalog(area).entries.has(ex.arguments[0].value)) {
+                text += catalog(area).entries.get(ex.arguments[0].value);
                 continue;
               }
-              if (ex.getText(sf).includes("\n")) { text = null; break; }
+              const exText = getText(ex, src);
+              if (exText.includes("\n")) { text = null; break; }
               const name = paramName(ex, used);
-              params.push({ name, expr: ex.getText(sf) });
+              params.push({ name, expr: exText });
               text += `{${name}}`;
             } else {
-              const name = paramName(ts.factory.createIdentifier(ts.isJsxElement(k) ? k.openingElement.tagName.getText(sf).toLowerCase().replace(/[^a-z0-9]/g, "") || "el" : "el"), used);
-              let src = k.getText(sf);
-              if (ts.isJsxElement(k) && k.children.length === 1 && ts.isJsxText(k.children[0])) {
-                const inner = jsxText(k.children[0].text);
-                if (worthy(inner)) src = `${k.openingElement.getText(sf)}{${call(inner, [])}}${k.closingElement.getText(sf)}`;
+              const name = paramName(isJsxElement(k) ? getText(k.openingElement.name, src).toLowerCase().replace(/[^a-z0-9]/g, "") || "el" : "el", used);
+              let slotSrc = getText(k, src);
+              if (isJsxElement(k) && k.children.length === 1 && isJsxText(k.children[0])) {
+                const inner = jsxText(getText(k.children[0], src));
+                if (worthy(inner)) slotSrc = `${getText(k.openingElement, src)}{${call(inner, [])}}${getText(k.closingElement, src)}`;
               }
-              slots.push({ name, src });
+              slots.push({ name, src: slotSrc });
               text += `{${name}}`;
             }
           }
@@ -306,49 +348,51 @@ for (const file of files) {
             const mk = (c) => c;
             let expr = call(core, params);
             if (slots.length) expr = `${fn === "tr" ? "trNode" : "tNode"}("${keyFor(area, core)}", { ${slots.map((sl) => `${sl.name}: ${sl.src}`).join(", ")} }${params.length ? `, { ${params.map((p) => (p.name === p.expr ? p.name : `${p.name}: ${p.expr}`)).join(", ")} }` : ""})`;
-            edits.push({ start: mid[0].getStart(sf, true), end: mid[mid.length - 1].getEnd(), text: `${lead}{${mk(expr)}}${trail}` });
+            edits.push({ start: mid[0].start, end: mid[mid.length - 1].end, text: `${lead}{${mk(expr)}}${trail}` });
             usesNode ||= slots.length > 0;
             return;
           }
         }
       }
     }
-    if (ts.isJsxExpression(node) && node.expression && fnScope && node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
-      const r = convertExpr(node.expression);
-      if (r !== null && !ts.isStringLiteral(node.expression)) { replace(node.expression, r); return; }
-      if (r !== null) { replace(node.expression, r); return; }
+    if (isJsxExpression(node) && getJsxExpression(node) && fnScope && node.parent && (isJsxElement(node.parent) || isJsxFragment(node.parent))) {
+      const ex = getJsxExpression(node);
+      const r = convertExpr(ex);
+      if (r !== null && !isStringLiteral(ex)) { replace(ex, r); return; }
+      if (r !== null) { replace(ex, r); return; }
     }
-    if (ts.isJsxAttribute(node) && node.initializer && fnScope) {
-      const name = node.name.getText(sf);
+    if (isJsxAttribute(node) && node.value && fnScope) {
+      const name = getText(node.name, src);
       if (TEXT_ATTRS.has(name)) {
-        const init = node.initializer;
-        if (ts.isStringLiteral(init)) {
-          if (worthy(init.text) && !/&[#\w]+;/.test(init.getText(sf))) replace(init, `{${call(init.text, [])}}`);
+        const init = node.value;
+        if (isStringLiteral(init)) {
+          if (worthy(init.value) && !/&[#\w]+;/.test(getText(init, src))) replace(init, `{${call(init.value, [])}}`);
           return;
         }
-        if (ts.isJsxExpression(init) && init.expression) {
-          const r = convertExpr(init.expression);
-          if (r !== null) { replace(init.expression, r); return; }
+        const ex = getJsxExpression(init);
+        if (ex) {
+          const r = convertExpr(ex);
+          if (r !== null) { replace(ex, r); return; }
         }
       }
     }
-    if (ts.isCallExpression(node) && fnScope && ts.isIdentifier(node.expression) && node.expression.text === "toast" && node.arguments[0]) {
+    if (isCallExpression(node) && fnScope && isIdentifier(node.callee) && node.callee.name === "toast" && node.arguments[0]) {
       const r = convertExpr(node.arguments[0]);
       if (r !== null) replace(node.arguments[0], r);
     }
-    if (ts.isNewExpression(node) && fnScope && node.expression.getText(sf) === "Error" && node.arguments?.[0]) {
+    if (isNewExpression(node) && fnScope && getText(node.callee, src) === "Error" && node.arguments?.[0]) {
       const r = convertExpr(node.arguments[0]);
       if (r !== null) replace(node.arguments[0], r);
     }
-    if (ts.isPropertyAssignment(node) && TEXT_PROPS.has(node.name.getText(sf))) {
+    if (isPropertyAssignment(node) && TEXT_PROPS.has(getText(node.key, src))) {
       if (fnScope) {
-        const r = convertExpr(node.initializer);
-        if (r !== null) { replace(node.initializer, r); return; }
-      } else if (ts.isStringLiteral(node.initializer) && worthy(node.initializer.text)) skippedModule++;
+        const r = convertExpr(node.value);
+        if (r !== null) { replace(node.value, r); return; }
+      } else if (isStringLiteral(node.value) && worthy(node.value.value)) skippedModule++;
     }
-    ts.forEachChild(node, visit);
+    forEachChild(node, visit);
   }
-  visit(sf);
+  visit(program);
 
   for (const m of moduleLeft) report.push(`MANUAL ${m}`);
   if (skippedModule) report.push(`${relative(SRC, file)}: ${skippedModule} module-level literal(s) left (convert to a function by hand)`);

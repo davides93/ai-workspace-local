@@ -261,7 +261,16 @@ impl EvalHost for Engine {
         let cancel = req.cancel;
         self.0.runs.lock().unwrap().insert(
             run_id.clone(),
-            RunHandle { session_id: None, cancel: cancel.clone(), events: vec![], done: false, origin: None, ephemeral: false },
+            RunHandle {
+                session_id: None,
+                cancel: cancel.clone(),
+                events: vec![],
+                images: vec![],
+                done: false,
+                persisted: false,
+                origin: None,
+                ephemeral: false,
+            },
         );
         self.0.store.start_run(&run_id, None)?;
 
