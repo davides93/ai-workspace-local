@@ -3,7 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionPatchInput, SessionsQuery, ThinkingMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
@@ -121,6 +121,21 @@ export function useSetSessionRoutingMode() {
     mutationFn: (v: { id: string; routingMode: RoutingMode | null }) => api.setSessionRoutingMode(v.id, v.routingMode),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, routing_mode: s.routing_mode } : x)));
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+/** Updates one or more per-session overrides (profile, mode, inference_overrides, system_prompt) via PATCH /api/sessions/:id. */
+export function usePatchSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; patch: SessionPatchInput }) => api.patchSession(v.id, v.patch),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? s : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });

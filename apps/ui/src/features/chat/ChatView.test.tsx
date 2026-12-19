@@ -235,4 +235,83 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(location.hash).not.toBe(prevHash));
     expect(await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW })).toBeInTheDocument();
   }, 60_000);
+
+  it("opens Inspector from the Developer model pill, edits session overrides with validation, and resets to defaults", async () => {
+    const api = new MockTransport();
+    const ses = await api.createSession({ agent_id: "operator", title: "Inspector overrides test" });
+    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "developer", api });
+    const modelPill = await screen.findByTestId("chat-model-pill");
+    await user.click(modelPill);
+    // Does not navigate away to /models/profiles.
+    expect(location.hash).toBe(`#/chat/${ses.id}`);
+
+    const modelSelect = await screen.findByRole("combobox", { name: "Profilo modello" });
+    await waitFor(() => expect(document.activeElement).toBe(modelSelect));
+    expect(screen.getByRole("link", { name: "Gestisci profili" })).toHaveAttribute("href", "#/models/profiles");
+
+    // Invalid temperature shows inline field error and does not persist.
+    const tempInput = screen.getByRole("spinbutton", { name: "Temperatura" });
+    await user.clear(tempInput);
+    await user.type(tempInput, "3.5");
+    const tempErr = await screen.findByText(/0\.0.*2\.0/);
+    expect(tempErr).toHaveAttribute("role", "alert");
+
+    // Valid overrides persist and show the Customized badge.
+    await user.clear(tempInput);
+    await user.type(tempInput, "0.3");
+    await user.tab();
+
+    const promptBox = screen.getByRole("textbox", { name: "Prompt di sistema" });
+    await user.type(promptBox, "Rispondi in tabelle Markdown.");
+    await user.tab();
+
+    await waitFor(async () => {
+      const s = await api.getSession(ses.id);
+      expect(s.inference_overrides?.temperature).toBe(0.3);
+      expect(s.system_prompt).toBe("Rispondi in tabelle Markdown.");
+    });
+    expect(screen.getByTestId("session-customized-badge")).toHaveTextContent("Personalizzato");
+
+    // Reset to defaults clears overrides and hides the badge.
+    await user.click(screen.getByRole("button", { name: "Ripristina predefiniti" }));
+    await waitFor(async () => {
+      const s = await api.getSession(ses.id);
+      expect(s.inference_overrides).toBeUndefined();
+      expect(s.system_prompt).toBeUndefined();
+    });
+    await waitFor(() => expect(screen.queryByTestId("session-customized-badge")).toBeNull());
+  });
+
+  it("disables model switching with an inline explanation on team sessions", async () => {
+    const api = new MockTransport();
+    const teams = await api.teams();
+    const teamSes = await api.createSession({ agent_id: `team:${teams[0].id}`, title: "Team chat" });
+    const { user } = await renderApp({ route: `/chat/${teamSes.id}`, mode: "developer", api });
+    const modelPill = await screen.findByTestId("chat-model-pill");
+    await user.click(modelPill);
+    const modelSelect = await screen.findByRole("combobox", { name: "Profilo modello" });
+    expect(modelSelect).toBeDisabled();
+    expect(screen.getByTestId("team-model-locked-note")).toBeInTheDocument();
+  });
+
+  it("allows Simple mode users to expand Advanced parameters in ConversationOptions and persist overrides", async () => {
+    const api = new MockTransport();
+    const ses = await api.createSession({ agent_id: "operator", title: "Simple overrides test" });
+    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "simple", api });
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+    const disclosure = within(dialog).getByTestId("conv-advanced-params");
+    expect(disclosure).not.toHaveAttribute("open");
+    await user.click(within(disclosure).getByText("Parametri avanzati"));
+    expect(disclosure).toHaveAttribute("open");
+
+    const topP = within(disclosure).getByRole("spinbutton", { name: "Top P" });
+    await user.type(topP, "0.85");
+    await user.tab();
+    await waitFor(async () => {
+      const s = await api.getSession(ses.id);
+      expect(s.inference_overrides?.top_p).toBe(0.85);
+    });
+  });
 });

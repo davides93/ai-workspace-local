@@ -13,7 +13,7 @@ import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
-import type { AgentProfile, KbCollection, Session, TeamDef } from "../../shared/api/types";
+import type { AgentProfile, KbCollection, Session, SessionPatchInput, TeamDef } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
@@ -37,7 +37,7 @@ import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
 import {
   useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
-  usePinSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
+  usePatchSession, usePinSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
 } from "./api";
 import { toUploads } from "./model/pending";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
@@ -118,6 +118,7 @@ export function ChatView() {
   const setSessionProfile = useSetSessionProfile();
   const setSessionMode = useSetSessionMode();
   const setSessionRoutingMode = useSetSessionRoutingMode();
+  const patchSession = usePatchSession();
   const pinSession = usePinSession();
   const archiveSession = useArchiveSession();
   const branchSession = useBranchSession();
@@ -223,6 +224,7 @@ export function ChatView() {
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [focusModelTick, setFocusModelTick] = useState(0);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -258,6 +260,19 @@ export function ChatView() {
       panel.show();
     } else panel.toggle();
   }, [browserShown, panel]);
+  const openModelControls = useCallback(() => {
+    if (browserShown) setBrowserOpen(false);
+    panel.show();
+    setFocusModelTick((n) => n + 1);
+  }, [browserShown, panel]);
+  const { mutateAsync: mutateSessionPatch } = patchSession;
+  const handlePatchSession = useCallback(
+    (patch: SessionPatchInput) => {
+      if (!openId) return;
+      return mutateSessionPatch({ id: openId, patch });
+    },
+    [openId, mutateSessionPatch],
+  );
 
   // Say in a polite live region when a reply starts and ends; the log itself stays silent while it streams.
   const [announce, setAnnounce] = useState("");
@@ -579,8 +594,10 @@ export function ChatView() {
   );
   const inspector = !simple ? (
     <InspectorBody
-      runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
-      respondingId={conv.respondingId} compactAt={compactAt} onRespond={conv.respond}
+      runState={conv.runState} agent={agent} profile={profile} profiles={profiles.data} session={active} pending={conv.pending} running={conv.running}
+      respondingId={conv.respondingId} compactAt={compactAt} focusModelTick={focusModelTick}
+      onPatchSession={openId ? handlePatchSession : undefined}
+      onRespond={conv.respond}
     />
   ) : null;
 
@@ -597,7 +614,9 @@ export function ChatView() {
           routing={routing} cloudMasked={cloudMasked}
           routingMode={headerRoutingMode}
           running={conv.running} simple={simple}
-          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? openOptionsDialog : undefined} sessionsButton={headerSessionsButton}
+          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? openOptionsDialog : undefined}
+          onOpenModelControls={!simple ? openModelControls : undefined}
+          sessionsButton={headerSessionsButton}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={headerBrowserLive}
         />
@@ -718,6 +737,8 @@ export function ChatView() {
             privacyLocked: cloudBlocked,
             onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
           }}
+          running={conv.running}
+          onPatchSession={openId ? handlePatchSession : undefined}
           onDeleted={onDeleted} onClose={() => setShowOptions(false)}
         />
       )}
