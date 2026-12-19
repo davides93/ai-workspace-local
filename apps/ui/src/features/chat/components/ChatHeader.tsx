@@ -91,10 +91,10 @@ export const ChatHeader = memo(function ChatHeader({ session, agent, profile, ro
         {!simple && <IconButton aria-label={t("chat.pannello_del_run")} aria-pressed={inspectorOpen} icon="panel" onClick={onToggleInspector} className={inspectorOpen ? "is-on" : undefined} />}
         {onOpenMenu && (
           <span className="ws-menu-wrap">
-            <button type="button" className="icon-btn ws-menu-btn" aria-label={t("shell.menu")} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
+            <button type="button" className="icon-btn ws-menu-btn" aria-label={menuLabel} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
               <Icon name="more" size={18} />
             </button>
-            <InboxBadge />
+            <InboxBadge decorative />
           </span>
         )}
       </div>
@@ -110,7 +110,6 @@ export const ChatHeader = memo(function ChatHeader({ session, agent, profile, ro
                 <Icon name="cube" size={13} />
                 <span className="sr-only">{t("chat.opzioni_conversazione")}: </span>
                 <span className="ws-meta-text">{role ?? profile.name}</span>
-                {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
                 <Icon name="settings" size={13} />
               </button>
             </li>
@@ -120,7 +119,7 @@ export const ChatHeader = memo(function ChatHeader({ session, agent, profile, ro
               {simple
                 ? <span className="ws-meta-text">{role ?? profile.name}</span>
                 : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}
-              {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
+              {!simple && profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
             </Meta>
           )}
           {profile && routing && (

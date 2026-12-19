@@ -183,15 +183,6 @@ export function digitChoice(key: string, q: Question): number | null {
   return i < choiceCount(q) ? i : null;
 }
 
-/** A keyboard target where digits and Enter belong to the text being typed. */
-export function isTypingTarget(el: { tagName?: string; type?: string; isContentEditable?: boolean } | null | undefined): boolean {
-  if (!el) return false;
-  if (el.isContentEditable) return true;
-  const tag = (el.tagName ?? "").toUpperCase();
-  if (tag === "TEXTAREA" || tag === "SELECT") return true;
-  return tag === "INPUT" && !["radio", "checkbox", "button", "submit", "reset"].includes((el.type ?? "text").toLowerCase());
-}
-
 export type Built = { ok: true; reply: QuestionReply } | { ok: false; error: string };
 
 const answer = (a: Partial<QuestionAnswer>): QuestionReply => ({ action: "answer", selected: null, other: null, confirmed: null, values: null, ...a });

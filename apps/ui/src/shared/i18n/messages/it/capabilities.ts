@@ -210,4 +210,6 @@ export const capabilitiesIt = {
   "capabilities.confirm_remove": "Vuoi rimuovere {name}? Il server viene scollegato e i suoi {count} tool non saranno più disponibili agli agenti. Potrai aggiungerlo di nuovo.",
   "capabilities.need_name": "Serve un nome",
   "capabilities.need_command": "Serve il comando da avviare",
+  "capabilities.il_server_mcp": "il server MCP «{name}»",
+  "capabilities.il_nuovo_server_mcp": "il nuovo server MCP",
 } as const;

@@ -3,14 +3,14 @@
 #   docker build -f docker/aiw.Dockerfile -t aiw .
 # Per includere llama.cpp incorporato: --build-arg FEATURES=llama-embedded (build molto più lunga).
 
-FROM node:22-bookworm-slim AS ui
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS ui
 WORKDIR /src/apps/ui
 COPY apps/ui/package.json apps/ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY apps/ui ./
 RUN npm run build
 
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1-bookworm AS chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1-bookworm@sha256:1308c6c67cdc495e5ac02c7d6f650e6a406d152d7b1a15062b5a1d4d708c416c AS chef
 WORKDIR /src
 
 FROM chef AS planner
@@ -43,7 +43,7 @@ COPY scripts/train/trl_train.py ./scripts/train/trl_train.py
 RUN cargo build --release --locked -p aiw-cli ${FEATURES:+--features "$FEATURES"} \
  && install -D target/release/aiw /out/aiw
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tini \
  && rm -rf /var/lib/apt/lists/* \

@@ -17,11 +17,13 @@ on:
       - apps/desktop/src-tauri/Cargo.toml
       - "apps/desktop/src-tauri/tauri*.conf.json"
       - "apps/desktop/plugins/*/Cargo.toml"
+      - apps/desktop/package.json
+      - apps/ui/package.json
   workflow_dispatch:
 
 concurrency:
-  group: release-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -32,11 +34,14 @@ env:
 
 jobs:
   select:
-    name: Selezione dei target (self-test)
+    name: Preflight e selezione dei target (self-test)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: bash scripts/ci/select-targets.sh --self-test
+      - run: bash scripts/ci/check-release-preflight.sh --self-test
+      - run: bash scripts/ci/check-release-preflight.sh
 
   check:
     name: cargo check ${{ matrix.name }}

@@ -85,6 +85,7 @@ fn route(model: &ModelSpec, device: &DeviceProfile, runtimes: &[RuntimeInfo], ct
         peers: &[],
         allow_remote: false,
         task: None,
+        require_vision: false,
         skips: &[],
         embedded_accelerators: &["cpu", "metal"],
     })
@@ -292,6 +293,7 @@ fn remote_candidates_come_last_and_only_when_allowed() {
         peers: &peers,
         allow_remote: allow,
         task: None,
+        require_vision: false,
         skips: &[],
         embedded_accelerators: &["cpu"],
     };
@@ -370,6 +372,7 @@ fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
             peers: &[],
             allow_remote: false,
             task: None,
+            require_vision: false,
             skips,
             embedded_accelerators: &["cpu"],
         })
@@ -393,6 +396,7 @@ fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
         peers: &[],
         allow_remote: false,
         task: None,
+        require_vision: false,
         skips: &[skip(FailureKind::Memory, Some(8192), Some(-1))],
         embedded_accelerators: &["cpu"],
     });
@@ -408,6 +412,7 @@ fn failed_candidates_are_skipped_and_memory_failures_cap_the_context() {
         peers: &[],
         allow_remote: false,
         task: None,
+        require_vision: false,
         skips: &[skip(FailureKind::Memory, Some(8192), Some(1))],
         embedded_accelerators: &["cpu"],
     });
@@ -980,6 +985,7 @@ fn remote_openai_requires_mapped_or_loaded_model_and_never_uses_local_stem() {
             peers: &[],
             allow_remote: true,
             task,
+            require_vision: false,
             skips: &[],
             embedded_accelerators: &["cpu"],
         })
@@ -1047,6 +1053,7 @@ fn route_plan_reserves_one_remote_escalation_step_even_with_three_local_runtimes
         peers: &[],
         allow_remote: true,
         task: Some(AdviserTask::Agent),
+        require_vision: false,
         skips: &[],
         embedded_accelerators: &["cpu"],
     });
@@ -2082,6 +2089,85 @@ async fn gateway_backend_and_models_enforce_routing_mode_and_hide_secrets() {
 }
 
 #[tokio::test]
+async fn gateway_embeddings_enforce_routing_mode_and_cloud_egress() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingEmbedBackend {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatBackend for CountingEmbedBackend {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(&self, _req: ChatRequest, _cancel: CancellationToken) -> Result<DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(texts.iter().map(|t| vec![t.len() as f32, 1.0]).collect())
+        }
+    }
+
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let remote_calls = Arc::new(AtomicUsize::new(0));
+    let peer_calls = Arc::new(AtomicUsize::new(0));
+    e.register_native_runtime("remote-openai", Arc::new(CountingEmbedBackend { calls: remote_calls.clone() }));
+    e.register_native_runtime("aiw-peer", Arc::new(CountingEmbedBackend { calls: peer_calls.clone() }));
+
+    let remote_embed_profile = InferenceProfile {
+        id: "cloud-embed".into(),
+        name: "Cloud Embed".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "text-embedding-3-small".into(),
+        params: InferenceParams::default(),
+    };
+    e.save_profile(remote_embed_profile).unwrap();
+
+    let input = vec!["routing-policy-canary".to_string()];
+
+    for mode in ["local_only", "hybrid_ask"] {
+        e.set_config("global", "routing.mode", json!(mode)).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+
+        for target in ["remote-openai/text-embedding-3-small", "aiw-peer/text-embedding-3-small", "cloud-embed"] {
+            let err = e.embed_texts(target, &input).await.err().unwrap_or_else(|| panic!("{target} must be denied under {mode}"));
+            assert!(is_denied(&err), "{target} under {mode}: {err}");
+            assert_eq!(err.status(), 403, "{target} under {mode}: {err}");
+        }
+
+        // Unrecognized bare OpenAI model name falls back to local Auto (None -> 503), never remote.
+        assert!(e.embed_texts("text-embedding-3-small", &input).await.unwrap().is_none());
+        assert_eq!(remote_calls.load(Ordering::SeqCst), 0, "remote backend must not be called under {mode}");
+        assert_eq!(peer_calls.load(Ordering::SeqCst), 0, "peer backend must not be called under {mode}");
+    }
+
+    // Under hybrid_auto with allow_cloud_models = false: still denied.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    for target in ["remote-openai/text-embedding-3-small", "aiw-peer/text-embedding-3-small", "cloud-embed"] {
+        let err = e.embed_texts(target, &input).await.err().unwrap_or_else(|| panic!("{target} must be denied when cloud is off"));
+        assert!(is_denied(&err), "{target}: {err}");
+        assert_eq!(err.status(), 403, "{target}: {err}");
+    }
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(peer_calls.load(Ordering::SeqCst), 0);
+
+    // Under hybrid_auto with allow_cloud_models = true: allowed.
+    e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    let (m1, v1) = e.embed_texts("remote-openai/text-embedding-3-small", &input).await.unwrap().expect("remote-openai allowed");
+    assert_eq!((m1.as_str(), v1.len()), ("text-embedding-3-small", 1));
+    let (m2, v2) = e.embed_texts("aiw-peer/text-embedding-3-small", &input).await.unwrap().expect("aiw-peer allowed");
+    assert_eq!((m2.as_str(), v2.len()), ("text-embedding-3-small", 1));
+    let (m3, v3) = e.embed_texts("cloud-embed", &input).await.unwrap().expect("cloud-embed profile allowed");
+    assert_eq!((m3.as_str(), v3.len()), ("text-embedding-3-small", 1));
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(peer_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn workspace_tightened_local_only_blocks_remote_profiles_auto_and_host() {
     use aiw_agent::RunHost;
     use aiw_workflow::WorkflowHost;
@@ -2313,6 +2399,7 @@ async fn non_loopback_sidecar_enforces_solo_locale_local_only_and_hybrid_ask() {
         peers: &[],
         allow_remote: false,
         task: None,
+        require_vision: false,
         skips: &[],
         embedded_accelerators: &["cpu"],
     });
@@ -2328,6 +2415,7 @@ async fn non_loopback_sidecar_enforces_solo_locale_local_only_and_hybrid_ask() {
         peers: &[],
         allow_remote: true,
         task: None,
+        require_vision: false,
         skips: &[],
         embedded_accelerators: &["cpu"],
     });
@@ -2400,6 +2488,201 @@ async fn non_loopback_sidecar_enforces_solo_locale_local_only_and_hybrid_ask() {
     assert!(host.backend(&sidecar_profile).await.is_ok());
     let auto_local = e.resolve_auto_profile_with_mode(AdviserTask::Chat, aiw_core::config::RoutingMode::LocalOnly).unwrap();
     assert_eq!(auto_local.runtime_id, "ollama");
+}
+
+#[tokio::test]
+async fn single_candidate_lazy_embedded_steps_down_gpu_and_context_on_request_oom() {
+    struct LazyEmbedded {
+        ctx: u32,
+        gpu_layers: Option<i32>,
+        fail_above_gpu: i32,
+        fail_above_ctx: u32,
+    }
+    #[async_trait::async_trait]
+    impl ChatBackend for LazyEmbedded {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        fn served_context(&self) -> Option<u32> {
+            Some(self.ctx)
+        }
+        async fn chat(&self, _: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+            use futures::StreamExt;
+            let gpu_oom = matches!(self.gpu_layers, Some(g) if g < 0 || g > self.fail_above_gpu);
+            if gpu_oom || self.ctx > self.fail_above_ctx {
+                return Ok(futures::stream::iter(vec![Err(Error::Runtime(
+                    "allocazione contesto fallita: memoria insufficiente: null return from llama cpp".into(),
+                ))])
+                .boxed());
+            }
+            let reply = format!("ok gpu={:?} ctx={}", self.gpu_layers, self.ctx);
+            Ok(futures::stream::iter(vec![Ok(ChatDelta::Text(reply)), Ok(ChatDelta::Done { finish_reason: Some("stop".into()) })]).boxed())
+        }
+    }
+
+    type AttemptLog = Arc<Mutex<Vec<(String, u32, Option<i32>)>>>;
+    type NoteLog = Arc<Mutex<Vec<(Option<i32>, u32, String)>>>;
+
+    let mut p = plan(&["llama-embedded"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    let attempts: AttemptLog = Default::default();
+    let notified: NoteLog = Default::default();
+    let (a2, n2) = (attempts.clone(), notified.clone());
+    let mem = Arc::new(FailureMemory::default());
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            Box::pin(async move {
+                Ok(Arc::new(LazyEmbedded { ctx, gpu_layers, fail_above_gpu: 0, fail_above_ctx: 4096 }) as Arc<dyn ChatBackend>)
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.gpu_layers, to.context, note.to_string()))),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(b.served_context(), Some(8192));
+    assert_eq!(said(&b).await.unwrap(), "ok gpu=Some(0) ctx=4096");
+    // After request-time step-down, served_context() reflects the reduced context window.
+    assert_eq!(b.served_context(), Some(4096));
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        [
+            ("llama-embedded".into(), 8192, Some(-1)),
+            ("llama-embedded".into(), 8192, Some(4)),
+            ("llama-embedded".into(), 8192, Some(2)),
+            ("llama-embedded".into(), 8192, Some(1)),
+            ("llama-embedded".into(), 8192, Some(0)),
+            ("llama-embedded".into(), 4096, Some(0)),
+        ]
+    );
+    // Exactly one aiw.runtime notification emitted when the stepped-down attempt succeeds.
+    let notes = notified.lock().unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].0, Some(0));
+    assert_eq!(notes[0].1, 4096);
+    assert!(notes[0].2.contains("uso solo CPU e contesto 4096"), "{:?}", notes[0].2);
+    // FailureMemory recorded the last failing ceiling (8192, CPU-only) even for a single-candidate plan.
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1);
+    assert_eq!(
+        (skips[0].runtime_id.as_str(), skips[0].kind, skips[0].context, skips[0].gpu_layers),
+        ("llama-embedded", FailureKind::Memory, Some(8192), Some(0))
+    );
+}
+
+#[tokio::test]
+async fn multi_candidate_lazy_embedded_exhausts_gpu_and_context_before_switching_runtime() {
+    struct AlwaysOomStream;
+    #[async_trait::async_trait]
+    impl ChatBackend for AlwaysOomStream {
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(&self, _: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+            use futures::StreamExt;
+            Ok(futures::stream::iter(vec![Err(Error::Runtime(
+                "caricamento di /models/qwen.gguf fallito: memoria insufficiente: null result from llama cpp".into(),
+            ))])
+            .boxed())
+        }
+    }
+
+    type AttemptLog = Arc<Mutex<Vec<(String, u32, Option<i32>)>>>;
+    let mut p = plan(&["llama-embedded", "ollama"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    p.steps[1].gpu_layers = None;
+    let attempts: AttemptLog = Default::default();
+    let notified: Arc<Mutex<Vec<(String, String)>>> = Default::default();
+    let (a2, n2) = (attempts.clone(), notified.clone());
+    let mem = Arc::new(FailureMemory::default());
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
+            let rt = step.runtime_id.clone();
+            Box::pin(async move {
+                if rt == "llama-embedded" {
+                    Ok(Arc::new(AlwaysOomStream) as Arc<dyn ChatBackend>)
+                } else {
+                    Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("da ollama")])) as Arc<dyn ChatBackend>)
+                }
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.runtime_id.clone(), note.to_string()))),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "da ollama");
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        [
+            ("llama-embedded".into(), 8192, Some(-1)),
+            ("llama-embedded".into(), 8192, Some(4)),
+            ("llama-embedded".into(), 8192, Some(2)),
+            ("llama-embedded".into(), 8192, Some(1)),
+            ("llama-embedded".into(), 8192, Some(0)),
+            ("llama-embedded".into(), 4096, Some(0)),
+            ("llama-embedded".into(), 2048, Some(0)),
+            ("ollama".into(), 8192, None),
+        ]
+    );
+    // Only the cross-runtime switch notification is emitted (no spurious in-place notifications).
+    let notes = notified.lock().unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].0, "ollama");
+    assert!(notes[0].1.contains("non ha abbastanza memoria: uso ollama"), "{:?}", notes[0].1);
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1);
+    assert_eq!((skips[0].context, skips[0].gpu_layers), (Some(MIN_CONTEXT), Some(0)));
+}
+
+#[tokio::test]
+async fn single_candidate_mid_stream_oom_never_retries() {
+    let mut p = plan(&["llama-embedded"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    let (env, starts, notes) = scripted(vec![("llama-embedded", Behaviour::FailsAfterAToken)]);
+    let b = build_routed(&p, env).await.unwrap();
+    let err = said(&b).await.unwrap_err();
+    assert!(err.to_string().contains("out of memory"), "{err}");
+    assert_eq!(starts.lock().unwrap().len(), 1, "mid-stream OOM must not retry");
+    assert!(notes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn request_time_oom_backoff_stops_immediately_when_cancelled() {
+    type AttemptLog = Arc<Mutex<Vec<(u32, Option<i32>)>>>;
+    let cancel = CancellationToken::new();
+    let cancel_in_starter = cancel.clone();
+    let mut p = plan(&["llama-embedded"]).with_block_count(Some(8));
+    p.steps[0].gpu_layers = Some(-1);
+    let attempts: AttemptLog = Default::default();
+    let a2 = attempts.clone();
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |_step, ctx, gpu_layers| {
+            let count = {
+                let mut g = a2.lock().unwrap();
+                g.push((ctx, gpu_layers));
+                g.len()
+            };
+            if count == 2 {
+                // Cancel as soon as the first step-down attempt is created.
+                cancel_in_starter.cancel();
+            }
+            Box::pin(async move { Ok(Arc::new(Failing("out of memory".into())) as Arc<dyn ChatBackend>) })
+        }),
+        memory: Arc::new(FailureMemory::default()),
+        notify: Box::new(|_, _, _| {}),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    let err = b.chat(ChatRequest { model: "m".into(), ..Default::default() }, cancel).await.err().expect("cancelled run must fail");
+    assert!(err.to_string().contains("out of memory"), "{err}");
+    // Initial start (-1) + first step-down (4), then stopped immediately on cancellation before trying 2/1/0/context halving.
+    assert_eq!(attempts.lock().unwrap().as_slice(), [(8192, Some(-1)), (8192, Some(4))]);
 }
 
 #[tokio::test]
@@ -2694,4 +2977,108 @@ fn is_denied(e: &Error) -> bool {
         Error::Coded { inner, .. } => is_denied(inner),
         _ => false,
     }
+}
+
+#[test]
+fn apple_silicon_routes_vision_turns_to_llama_server_and_keeps_embedded_for_text() {
+    let d = mac(16);
+    let rts = fleet("macos", "aarch64", ALL_GGUF, &["llama-embedded"]);
+    let spec = gguf(4.9);
+
+    // Text-only turn keeps llama-embedded first to avoid sidecar cold starts.
+    let text_turn = rank(&RouteInput {
+        model: &spec,
+        want_context: 8192,
+        device: &d,
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        task: None,
+        require_vision: false,
+        skips: &[],
+        embedded_accelerators: &["cpu", "metal"],
+    });
+    assert_eq!(&ids(&text_turn)[..2], ["llama-embedded", "llama-server"]);
+
+    // Vision-required turn ranks llama-server (declares "vision") ahead of llama-embedded.
+    let vision_turn = rank(&RouteInput {
+        model: &spec,
+        want_context: 8192,
+        device: &d,
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        task: None,
+        require_vision: true,
+        skips: &[],
+        embedded_accelerators: &["cpu", "metal"],
+    });
+    assert_eq!(ids(&vision_turn)[0], "llama-server", "vision turn must pick llama-server first: {:?}", ids(&vision_turn));
+    assert!(ids(&vision_turn).contains(&"llama-embedded"), "llama-embedded stays available as fallback");
+
+    // AdviserTask::Vision also triggers vision-aware ranking even if require_vision is false.
+    let vision_task = rank(&RouteInput {
+        model: &spec,
+        want_context: 8192,
+        device: &d,
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        task: Some(AdviserTask::Vision),
+        require_vision: false,
+        skips: &[],
+        embedded_accelerators: &["cpu", "metal"],
+    });
+    assert_eq!(ids(&vision_task)[0], "llama-server");
+
+    // Embedded-only device (no local vision runtime installed): llama-embedded stays available as fallback.
+    let embedded_only = fleet("macos", "aarch64", &[], &["llama-embedded"]);
+    let fallback = rank(&RouteInput {
+        model: &spec,
+        want_context: 8192,
+        device: &d,
+        runtimes: &embedded_only,
+        peers: &[],
+        allow_remote: false,
+        task: None,
+        require_vision: true,
+        skips: &[],
+        embedded_accelerators: &["cpu", "metal"],
+    });
+    assert_eq!(ids(&fallback), ["llama-embedded"]);
+}
+
+#[test]
+fn embedded_vision_unsupported_error_classifies_as_unsupported_capability() {
+    let msg = aiw_runtimes::textproto::EMBEDDED_VISION_UNSUPPORTED;
+    assert_eq!(FailureKind::classify(msg), FailureKind::UnsupportedCapability);
+    assert!(is_capability_or_context_error(msg));
+}
+
+#[tokio::test]
+async fn hybrid_config_and_vision_support_intersect_model_and_runtime_capabilities() {
+    let (e, _d, _w) = engine_on(mac(16)).await;
+    e.0.models.write().unwrap().push(aiw_core::api::LocalModel {
+        id: "gemma3-vl-4b".into(),
+        name: "Gemma3 VL 4B".into(),
+        format: "gguf".into(),
+        size_bytes: 3 << 30,
+        quant: Some("Q4_K_M".into()),
+        path: Some("/tmp/gemma3-vl-4b.gguf".into()),
+        mmproj_path: Some("/tmp/mmproj-F16.gguf".into()),
+        capabilities: vec!["chat".into(), "vision".into()],
+        runtimes: vec!["llama-embedded".into(), "llama-server".into()],
+        ..Default::default()
+    });
+    let policy = SessionRoutingPolicy { mode: aiw_core::config::RoutingMode::HybridAuto, allow_cloud_models: true };
+
+    let embedded_profile = defaults::profile("Embedded".into(), "llama-embedded", "gemma3-vl-4b", 8192, false);
+    assert_eq!(e.vision_support(&embedded_profile), Some(false));
+    let hc_embedded = e.hybrid_config(&embedded_profile, policy).expect("hybrid config enabled");
+    assert!(!hc_embedded.local_supports_vision, "llama-embedded lacks vision capability");
+
+    let server_profile = defaults::profile("Server".into(), "llama-server", "gemma3-vl-4b", 8192, false);
+    assert_eq!(e.vision_support(&server_profile), Some(true));
+    let hc_server = e.hybrid_config(&server_profile, policy).expect("hybrid config enabled");
+    assert!(hc_server.local_supports_vision, "llama-server + vision GGUF supports vision");
 }
