@@ -57,6 +57,7 @@ export function MoreSheet({
   const [containers, setContainers] = useState(false);
   const [watch, setWatch] = useState(false);
   const privacySectionRef = useRef<HTMLDivElement>(null);
+  const privacyPanelRef = useRef<HTMLElement>(null);
   // Talking to another computer (the phone paired with the desktop): it may ask to look at the agent's browser.
   const remote = useSystem().data?.mode === "daemon";
   const simple = mode === "simple";
@@ -75,6 +76,7 @@ export function MoreSheet({
   useEffect(() => {
     if (focusSection === "privacy") {
       privacySectionRef.current?.scrollIntoView?.({ block: "nearest" });
+      privacyPanelRef.current?.focus({ preventScroll: true });
     }
   }, [focusSection]);
 
@@ -150,7 +152,14 @@ export function MoreSheet({
         {simple && <ProactiveControls />}
         <div ref={privacySectionRef} className="stack stack-sm" data-testid="more-privacy-section">
           <span className="eyebrow" id="more-privacy-heading">{t("shell.privacy_and_cloud")}</span>
-          <section className="panel set-privacy more-privacy-card" aria-labelledby="more-privacy-heading" data-testid="privacy-panel">
+          <section
+            ref={privacyPanelRef}
+            className="panel set-privacy more-privacy-card"
+            aria-labelledby="more-privacy-heading"
+            data-testid="privacy-panel"
+            tabIndex={-1}
+            data-autofocus={focusSection === "privacy" ? "" : undefined}
+          >
             <div className="set-privacy-head">
               <div className="set-mode-text">
                 <b>{t("settings.privacy_solo_locale")}</b>
