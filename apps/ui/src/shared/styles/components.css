@@ -176,7 +176,7 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 /* ---------- Buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 12px; border-radius: var(--r-sm);
-  border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); cursor: pointer; font-size: var(--fs-sm); font-weight: 500;
+  border: 1px solid var(--control-border); background: var(--surface); color: var(--fg); cursor: pointer; font-size: var(--fs-sm); font-weight: 500;
   white-space: nowrap; text-decoration: none; transition: background var(--dur-fast) var(--ease), filter var(--dur-fast) var(--ease);
 }
 .btn:hover:not(:disabled) { background: var(--surface-2); }
@@ -227,7 +227,7 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .tier-chip { width: 34px; justify-content: center; }
 
-.meter { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.meter { height: 6px; border-radius: 3px; border: 1px solid var(--control-border); background: var(--surface-3); overflow: hidden; }
 .meter > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width var(--dur-slow); }
 .meter.ok > i { background: var(--ok); }
 .meter.warn > i { background: var(--warn); }
@@ -292,9 +292,9 @@ table.data td.table-empty { color: var(--fg-faint); }
 .field .hint { font-size: var(--fs-xs); color: var(--fg-faint); }
 .field-error { font-size: var(--fs-xs); color: var(--crit); }
 .input, select.input, textarea.input {
-  width: 100%; padding: 7px 10px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); font-size: var(--fs-sm);
+  width: 100%; padding: 7px 10px; border-radius: var(--r-sm); border: 1px solid var(--control-border); background: var(--surface); font-size: var(--fs-sm);
 }
-.input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+.input:focus-visible { border-color: var(--accent); outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mono); }
 .input-num { width: 110px; }
 .input-search { max-width: 360px; }
@@ -313,8 +313,8 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .filters .field { min-width: 140px; }
 
 .switch {
-  position: relative; width: 42px; height: var(--target-min); min-height: var(--target-min); flex: none; padding: 0; border-radius: var(--r-pill); border: 1px solid var(--line-strong);
-  background: var(--surface-3); cursor: pointer; transition: background var(--dur-fast) var(--ease);
+  position: relative; width: 42px; height: var(--target-min); min-height: var(--target-min); flex: none; padding: 0; border-radius: var(--r-pill); border: 1px solid var(--control-border);
+  background: var(--track-bg); cursor: pointer; transition: background var(--dur-fast) var(--ease);
 }
 .switch::after { content: ""; position: absolute; inset: -8px -4px; }
 .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
@@ -325,7 +325,7 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
   .range-row input[type="range"] { min-height: var(--target-coarse); }
 }
 
-.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); max-width: 100%; }
+.seg { display: inline-flex; border: 1px solid var(--control-border); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); max-width: 100%; }
 .seg button { border: 0; background: transparent; padding: 5px 11px; font-size: var(--fs-sm); color: var(--fg-muted); cursor: pointer; border-right: 1px solid var(--line); }
 .seg button:last-child { border-right: 0; }
 .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); font-weight: 600; }
@@ -559,3 +559,8 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 /* Responsive helpers */
 .only-phone { display: none !important; }
 @media (max-width: 700px) { .only-phone { display: inline-flex !important; } }
+
+@media (forced-colors: active) {
+  .switch-thumb { border: 1px solid CanvasText; }
+  .meter > i, .meter.ok > i, .meter.warn > i, .meter.crit > i { background: Highlight; forced-color-adjust: none; }
+}
