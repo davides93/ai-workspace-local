@@ -228,6 +228,9 @@ pub struct RunInput {
     pub roles: Option<RolePlan>,
     /// Hybrid cloud escalation policy and mapped cloud profiles for this run (`None` = local only).
     pub hybrid: Option<HybridConfig>,
+    /// Per-turn knowledge base collection ID allowlist (`None` = no per-turn narrowing;
+    /// `Some(vec![])` = empty effective scope, never falling back to all collections).
+    pub knowledge_collections: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default)]

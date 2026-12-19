@@ -1352,7 +1352,14 @@ export class MockTransport implements Transport {
     return structuredClone(f);
   }
 
-  async startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments: AttachmentUpload[] = []) {
+  async startRun(
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments: AttachmentUpload[] = [],
+    _knowledgeCollections: string[] = [],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const stored = this.storeAttachments(sessionId, attachments);

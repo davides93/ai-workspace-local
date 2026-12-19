@@ -518,6 +518,10 @@ impl RunHost for EngineHost {
         }
         // Narrow child HybridConfig so a subagent never gains broader cloud access than its parent.
         input.hybrid = self.narrow_child_hybrid(parent.hybrid.as_ref(), &input.profile, policy);
+        // Propagate the parent's effective knowledge collection allowlist so a sub-agent never
+        // widens beyond the parent's agent or per-turn scope.
+        input.knowledge_collections = Engine::effective_kb_scope(&parent.agent.knowledge, parent.knowledge_collections.as_deref());
+        input.system_extra.extend(self.engine.kb_prompt_scoped(&input.agent, input.knowledge_collections.as_deref()));
         let mut host = EngineHost::new(self.engine.clone(), self.session_id.clone(), Some(parent.run_id.clone()))
             .with_route(run_id.to_string(), child_route)
             .with_primary_profile(&input.profile);
@@ -538,11 +542,11 @@ impl RunHost for EngineHost {
     }
 
     fn kb_available(&self, input: &RunInput) -> bool {
-        self.engine.kb_available(&input.agent.knowledge)
+        self.engine.kb_available_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref())
     }
 
     async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {
-        self.engine.kb_tool(&input.agent.knowledge, name, args).await
+        self.engine.kb_tool_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref(), name, args).await
     }
 
     fn refuse_tool(&self, run_id: &str, tool: &str) -> Option<String> {

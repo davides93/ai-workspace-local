@@ -52,7 +52,6 @@ import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
 import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
 import { useKbCollections } from "../documents/api";
 import { onOpenDocumentsDrawer } from "../documents/openDocumentsDrawer";
-import { withKnowledgeContext } from "./model/knowledge";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import { useAttachments } from "./useAttachments";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
@@ -203,7 +202,7 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
-  const kbCollections = useKbCollections(simple);
+  const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
   const selectedCollections = useMemo(
     () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
@@ -303,8 +302,7 @@ export function ChatView() {
     const rawText = input.trim();
     const files = attachments.files;
     if (!rawText && files.length === 0) return;
-    const pickedIds = selectedCollectionIds;
-    const text = withKnowledgeContext(rawText, selectedCollections.map((c) => c.name));
+    const pickedIds = selectedCollections.map((c) => c.id);
     if (!openId) {
       if (!defaultAgent || lazySending) return;
       setLazySending(true);
@@ -316,7 +314,14 @@ export function ChatView() {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
           const s = await api.createSession({ agent_id: defaultAgent, isolation: "none" });
-          await api.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined);
+          await api.startRun(
+            s.id,
+            rawText,
+            undefined,
+            undefined,
+            uploads.length > 0 ? uploads : undefined,
+            pickedIds.length > 0 ? pickedIds : undefined,
+          );
           qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
           void qc.invalidateQueries({ queryKey: qk.sessions.all() });
           navigate(chatPath(s.id));
@@ -338,19 +343,18 @@ export function ChatView() {
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
     // A message that could not start gives its text and its files back.
-    void conv.send(text, () => {
+    void conv.send(rawText, () => {
       setInput(rawText);
       attachments.restore(files);
       setSelectedCollectionIds(pickedIds);
-    }, files);
+    }, files, pickedIds);
   };
 
   const sendInNewBranch = () => {
     const rawText = input.trim();
     const files = attachments.files;
     if ((!rawText && files.length === 0) || !openId || lazySending) return;
-    const pickedIds = selectedCollectionIds;
-    const text = withKnowledgeContext(rawText, selectedCollections.map((c) => c.name));
+    const pickedIds = selectedCollections.map((c) => c.id);
     setLazySending(true);
     setInput("");
     attachments.clear();
@@ -360,7 +364,14 @@ export function ChatView() {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await api.branchSession(openId, { title: rawText.slice(0, 60) || undefined });
-        await api.startRun(child.id, text, undefined, reasons ? thinking : undefined, uploads.length > 0 ? uploads : undefined);
+        await api.startRun(
+          child.id,
+          rawText,
+          undefined,
+          reasons ? thinking : undefined,
+          uploads.length > 0 ? uploads : undefined,
+          pickedIds.length > 0 ? pickedIds : undefined,
+        );
         qc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
         setSearchQuery("");
@@ -575,15 +586,15 @@ export function ChatView() {
         )}
         <Composer
           attachments={{ items: attachments.files, onAdd: attachments.add, onRemove: attachments.remove }}
-          knowledge={simple ? {
+          knowledge={{
             collections,
             selected: selectedCollections,
             onToggle: toggleCollection,
             onRemove: removeCollection,
-            onManage: () => setShowDocuments(true),
+            onManage: simple ? () => setShowDocuments(true) : () => navigate("/documents"),
             pickerOpen: knowledgePickerOpen,
             onPickerOpenChange: setKnowledgePickerOpen,
-          } : undefined}
+          }}
           value={input} onChange={setInput} onSend={send} onBranchSend={openId ? sendInNewBranch : undefined} onStop={conv.stop}
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
