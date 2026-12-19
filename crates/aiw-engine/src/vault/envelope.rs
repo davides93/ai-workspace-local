@@ -21,7 +21,7 @@ pub fn key_id(key: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(b"aiw-key-id-v1");
     h.update(key);
-    h.finalize()[..4].iter().map(|b| format!("{b:02x}")).collect()
+    aiw_core::hex_encode(&h.finalize()[..4])
 }
 
 /// `n` random bytes from the system generator.

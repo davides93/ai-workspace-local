@@ -24,11 +24,6 @@ pub fn normalize_address(address: &str) -> Result<String> {
     Ok(if host_port.contains(':') && !host_port.ends_with(']') { a } else { format!("{a}:7777") })
 }
 
-fn slug(s: &str) -> String {
-    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    out.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-").chars().take(32).collect()
-}
-
 fn http_error(what: &str, e: reqwest::Error) -> Error {
     Error::Runtime(format!("{what}: {e}"))
 }
@@ -114,8 +109,8 @@ impl Engine {
             Err(_) => None,
         }
         .unwrap_or_default();
-        let id = if sys.device.id.is_empty() { slug(&base) } else { slug(&sys.device.id) };
-        if id == slug(&self.device().id) {
+        let id = if sys.device.id.is_empty() { crate::slug(&base, 32) } else { crate::slug(&sys.device.id, 32) };
+        if id == crate::slug(&self.device().id, 32) {
             return Err(Error::Invalid("questo è il dispositivo stesso".into()));
         }
         let peer = PeerDevice {
@@ -152,7 +147,7 @@ impl Engine {
         headers.insert("Authorization".into(), json!(format!("Bearer {token}")));
         let mcp = McpServerConfig {
             id: format!("peer-{id}"),
-            name: format!("peer_{}", slug(&peer.name).replace('-', "_")),
+            name: format!("peer_{}", crate::slug(&peer.name, 32).replace('-', "_")),
             transport: "http".into(),
             command: None,
             args: None,
@@ -220,6 +215,7 @@ mod tests {
         assert_eq!(normalize_address("http://pc.local:8080/").unwrap(), "http://pc.local:8080");
         assert!(normalize_address("http://pc/x").is_err());
         assert!(normalize_address(" ").is_err());
-        assert_eq!(slug("Studio PC #2"), "studio-pc-2");
+        assert_eq!(crate::slug("Studio PC #2", 32), "studio-pc-2");
+        assert_eq!(crate::slug(&format!("{}-extra", "a".repeat(31)), 32), "a".repeat(31));
     }
 }

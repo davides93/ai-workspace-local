@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Button, Field, IconButton, Input } from "../../../shared/ui";
 import { keyedOne, type Keyed } from "../../../shared/lib/keyedList";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import type { InputRow, Issue } from "../model/draft";
 
 import { t } from "../../../shared/i18n";
@@ -10,12 +11,13 @@ export function InputsEditor({ rows, setRows, issues }: {
   setRows: Dispatch<SetStateAction<Keyed<InputRow>[]>>;
   issues: Issue[];
 }) {
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLUListElement, HTMLButtonElement>(rows.length);
   const patch = (uid: number, p: Partial<InputRow>) => setRows((r) => r.map((x) => (x.uid === uid ? { uid, value: { ...x.value, ...p } } : x)));
   return (
     <div className="stack">
       {rows.length === 0 && <p className="faint text-sm">{t("workflows.nessun_input_aggiungine_uno_per")}</p>}
       {rows.length > 0 && (
-        <ul className="input-list" aria-label={t("workflows.input_del_workflow")}>
+        <ul ref={listRef} className="input-list" aria-label={t("workflows.input_del_workflow")}>
           {rows.map(({ uid, value: r }, i) => {
             const mine = issues.filter((x) => x.scope === "inputs" && x.step === i).map((x, idx) => ({ issue: x, id: `in-${uid}-err-${idx}` }));
             const keyErrIds = mine.filter((m) => m.issue.field !== "value").map((m) => m.id).join(" ") || undefined;
@@ -30,14 +32,21 @@ export function InputsEditor({ rows, setRows, issues }: {
                 </Field>
                 <label className="check-inline text-xs input-json" title={t("workflows.input_json_title")}>
                   <input type="checkbox" checked={r.json} onChange={(e) => patch(uid, { json: e.target.checked })} /> {t("workflows.json")}</label>
-                <IconButton aria-label={t("workflows.rimuovi_l_input", { name: r.key || i + 1 })} icon="trash" size={16} onClick={() => setRows((all) => all.filter((x) => x.uid !== uid))} />
+                <IconButton
+                  aria-label={t("workflows.rimuovi_l_input", { name: r.key || i + 1 })}
+                  icon="trash" size={16} data-row-remove=""
+                  onClick={() => {
+                    markRemoved(i);
+                    setRows((all) => all.filter((x) => x.uid !== uid));
+                  }}
+                />
                 {mine.map(({ issue: x, id }) => <p key={id} id={id} className="field-error input-error" role="alert">{x.message}</p>)}
               </li>
             );
           })}
         </ul>
       )}
-      <div><Button size="sm" icon="plus" onClick={() => setRows((r) => [...r, keyedOne({ key: "", value: "", json: false })])}>{t("workflows.aggiungi_input")}</Button></div>
+      <div><Button ref={fallbackRef} size="sm" icon="plus" onClick={() => setRows((r) => [...r, keyedOne({ key: "", value: "", json: false })])}>{t("workflows.aggiungi_input")}</Button></div>
     </div>
   );
 }

@@ -83,13 +83,14 @@ struct Meta {
     leaf_not_after: String,
 }
 
-use aiw_core::datetime::{DateTime, Utc};
+use aiw_core::datetime::{format_rfc3339_utc, parse_rfc3339, SecondsFormat};
+use jiff::{tz::TimeZone, SignedDuration, Timestamp};
 
 /// A date for a certificate (day precision).
 macro_rules! cert_date {
     ($d:expr) => {{
-        let d: DateTime<Utc> = $d;
-        rcgen::date_time_ymd(d.year(), d.month() as u8, d.day() as u8)
+        let d = ($d).to_zoned(TimeZone::UTC);
+        rcgen::date_time_ymd(d.year().into(), d.month() as u8, d.day() as u8)
     }};
 }
 
@@ -147,7 +148,7 @@ fn sans(names: &[String]) -> Result<Vec<SanType>> {
 }
 
 fn ca_params(meta: &Meta) -> Result<CertificateParams> {
-    let parse = |s: &str| DateTime::parse_from_rfc3339(s).map(|d| d.with_timezone(&Utc)).map_err(|e| tls_err("date del certificato", e));
+    let parse = |s: &str| parse_rfc3339(s).map(|(ts, _)| ts).map_err(|e| tls_err("date del certificato", e));
     let mut p = CertificateParams::default();
     p.distinguished_name.push(DnType::CommonName, meta.ca_cn.clone());
     p.distinguished_name.push(DnType::OrganizationName, "AI Workspace Local");
@@ -160,7 +161,7 @@ fn ca_params(meta: &Meta) -> Result<CertificateParams> {
 
 /// Creates (once) the local authority and creates or renews the server certificate when it is
 /// missing, does not cover `names` or expires within 30 days. `now` is a parameter for the tests.
-pub fn ensure_self_signed(dir: &Path, names: &[String], now: DateTime<Utc>) -> Result<TlsMaterial> {
+pub fn ensure_self_signed(dir: &Path, names: &[String], now: Timestamp) -> Result<TlsMaterial> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -184,8 +185,8 @@ pub fn ensure_self_signed(dir: &Path, names: &[String], now: DateTime<Utc>) -> R
             let key = KeyPair::generate().map_err(|e| tls_err("chiave dell'autorità", e))?;
             let mut meta = Meta {
                 ca_cn: format!("AIW Local CA {}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
-                ca_not_before: (now - aiw_core::datetime::Duration::days(1)).to_rfc3339(),
-                ca_not_after: (now + aiw_core::datetime::Duration::days(CA_DAYS)).to_rfc3339(),
+                ca_not_before: format_rfc3339_utc(now - SignedDuration::from_hours(24), SecondsFormat::Auto, false),
+                ca_not_after: format_rfc3339_utc(now + SignedDuration::from_hours(CA_DAYS * 24), SecondsFormat::Auto, false),
                 ca_fingerprint: String::new(),
                 leaf_sans: vec![],
                 leaf_not_after: String::new(),
@@ -208,28 +209,28 @@ pub fn ensure_self_signed(dir: &Path, names: &[String], now: DateTime<Utc>) -> R
     let mut wanted: Vec<String> = names.to_vec();
     wanted.sort();
     wanted.dedup();
-    let leaf_expiry = DateTime::parse_from_rfc3339(&meta.leaf_not_after).ok().map(|d| d.with_timezone(&Utc));
+    let leaf_expiry = parse_rfc3339(&meta.leaf_not_after).ok().map(|(ts, _)| ts);
     let renew = !leaf_pem_f.exists()
         || !leaf_key_f.exists()
         || meta.leaf_sans != wanted
-        || leaf_expiry.is_none_or(|e| e - now < aiw_core::datetime::Duration::days(RENEW_BEFORE_DAYS));
+        || leaf_expiry.is_none_or(|e| e.duration_since(now) < SignedDuration::from_hours(RENEW_BEFORE_DAYS * 24));
     if renew {
         let key = KeyPair::generate().map_err(|e| tls_err("chiave del server", e))?;
-        let ca_end = DateTime::parse_from_rfc3339(&meta.ca_not_after).map(|d| d.with_timezone(&Utc)).unwrap_or(now);
-        let not_after = (now + aiw_core::datetime::Duration::days(LEAF_DAYS)).min(ca_end);
+        let ca_end = parse_rfc3339(&meta.ca_not_after).map(|(ts, _)| ts).unwrap_or(now);
+        let not_after = (now + SignedDuration::from_hours(LEAF_DAYS * 24)).min(ca_end);
         let mut p = CertificateParams::default();
         p.distinguished_name.push(DnType::CommonName, wanted.first().cloned().unwrap_or_else(|| "localhost".into()));
         p.distinguished_name.push(DnType::OrganizationName, "AI Workspace Local");
         p.subject_alt_names = sans(&wanted)?;
         p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        p.not_before = cert_date!(now - aiw_core::datetime::Duration::days(1));
+        p.not_before = cert_date!(now - SignedDuration::from_hours(24));
         p.not_after = cert_date!(not_after);
         let leaf = p.signed_by(&key, &issuer, &ca_key).map_err(|e| tls_err("certificato del server", e))?;
         write_private(&leaf_key_f, &key.serialize_pem())?;
         std::fs::write(&leaf_pem_f, format!("{}{}", leaf.pem(), ca_pem))?;
         meta.leaf_sans = wanted;
-        meta.leaf_not_after = not_after.to_rfc3339();
+        meta.leaf_not_after = format_rfc3339_utc(not_after, SecondsFormat::Auto, false);
     }
     std::fs::write(&meta_f, serde_json::to_vec_pretty(&meta)?)?;
     Ok(TlsMaterial {
@@ -323,7 +324,7 @@ impl Engine {
             TlsMode::SelfSigned => {
                 let device = self.device();
                 let names = certificate_names(&device.name, &aiw_hw::local_ips());
-                Ok(Some(ensure_self_signed(&self.tls_dir(), &names, Utc::now())?))
+                Ok(Some(ensure_self_signed(&self.tls_dir(), &names, Timestamp::now())?))
             }
             TlsMode::Files => Ok(Some(load_files(&self.config_str("server.tls.cert_file"), &self.config_str("server.tls.key_file"))?)),
         }

@@ -319,4 +319,5 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.updated_when": "updated {when}",
   "models.esempio_indirizzo_modello": "https://example.org/models/qwen3-4b-Q4_K_M.gguf",
   "models.esempio_nome_file": "model.gguf",
+  "models.il_provider": "provider \"{name}\"",
 };

@@ -39,20 +39,6 @@ fn truncate(s: &str, max: usize) -> String {
     out
 }
 
-/// Lowercase ASCII words joined by `-`; empty when the text has none.
-fn slug(s: &str) -> String {
-    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    out.split('-')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .chars()
-        .take(48)
-        .collect::<String>()
-        .trim_end_matches('-')
-        .to_string()
-}
-
 /// The prompt that asks for a lesson, with the conversation excerpt in it.
 fn reflection_prompt(trace: &str) -> String {
     format!(
@@ -305,12 +291,8 @@ impl Engine {
     fn write_memory_lesson(&self, l: &Lesson) -> Result<String> {
         let path = self.0.dirs.root.join("AGENTS.md");
         let current = std::fs::read_to_string(&path).unwrap_or_default();
-        let entry = format!(
-            "### {} ({})\n{}\n",
-            one_line(&l.title, MAX_TITLE_CHARS),
-            aiw_core::datetime::Local::now().format("%Y-%m-%d"),
-            l.content.trim()
-        );
+        let entry =
+            format!("### {} ({})\n{}\n", one_line(&l.title, MAX_TITLE_CHARS), jiff::Zoned::now().strftime("%Y-%m-%d"), l.content.trim());
         let updated = match current.lines().position(|line| line.trim_end() == MEMORY_HEADING) {
             None => {
                 let sep = if current.trim().is_empty() { "" } else { "\n" };
@@ -341,7 +323,7 @@ impl Engine {
     /// Creates `~/.aiw/skills/<slug>/SKILL.md`; a name already taken gets `-2`, `-3`…
     fn write_skill_lesson(&self, l: &Lesson) -> Result<String> {
         let root = self.0.dirs.skills();
-        let base = Some(slug(&l.title)).filter(|s| !s.is_empty()).unwrap_or_else(|| "lezione".into());
+        let base = Some(crate::slug(&l.title, 48)).filter(|s| !s.is_empty()).unwrap_or_else(|| "lezione".into());
         let mut name = base.clone();
         let mut n = 1;
         while root.join(&name).exists() {

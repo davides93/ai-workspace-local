@@ -57,7 +57,7 @@ describe("Markdown rendering", () => {
   });
   it("renders a table with alignment classes inside a scroll wrapper", () => {
     const out = html("| a | b |\n|:-:|--:|\n| 1 | 2 |");
-    expect(out).toContain('class="md-table"');
+    expect(out).toContain('class="scroll-region md-table"');
     expect(out).toContain("md-al-center");
     expect(out).toContain("md-al-right");
   });
@@ -69,7 +69,7 @@ describe("Markdown rendering", () => {
   it("shows plain TeX fallback before KaTeX loads and renders native MathML after", async () => {
     const pre = html("Formula $E = mc^2$\n\n$$\\frac{1}{2}$$");
     expect(pre).toContain('class="md-math-inline md-math-fallback">E = mc^2</span>');
-    expect(pre).toContain('class="md-math-block md-math-fallback">\\frac{1}{2}</div>');
+    expect(pre).toContain('class="scroll-region md-math-block md-math-fallback">\\frac{1}{2}</div>');
 
     await loadKatex();
 
@@ -81,7 +81,7 @@ describe("Markdown rendering", () => {
     expect(inlineOut).toContain("costs $5 and $10.");
 
     const blockOut = html("$$\n\\int_0^1 x^2 \\, dx\n$$");
-    expect(blockOut).toContain('class="md-math-block"');
+    expect(blockOut).toContain('class="scroll-region md-math-block"');
     expect(blockOut).toContain('display="block"');
     expect(blockOut).toContain("<math");
 

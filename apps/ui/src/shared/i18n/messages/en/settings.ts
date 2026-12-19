@@ -2,6 +2,15 @@
 import type { settingsIt } from "../it/settings";
 
 export const settingsEn: Record<keyof typeof settingsIt, string> = {
+  "settings.h_local": "Local only",
+  "settings.h_day": "day",
+  "settings.h_review": "Routines prepare proposals for review. Routing applies across the selected layer. In hybrid mode chat can ask to use the cloud.",
+  "settings.h_hybrid": "Hybrid with confirmation",
+  "settings.h_enable": "Enable proposals",
+  "settings.h_pause": "Pause routines",
+  "settings.h_check": "Check now",
+  "settings.h_restricted": "Privacy settings block remote models.",
+  "settings.h_count": "Proposals created · {count}",
   "settings.impostazioni": "Settings",
   "settings.configurazione_a_strati_default_globale": "Layered configuration: default → global → device → workspace. For each value you can see which layer wins.",
   "settings.tema": "Theme",
@@ -63,6 +72,7 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.questa_release_non_ha_un": "This release has no installer for this system: {a}.",
   "settings.release_nel_canale": "Releases in the {p} channel ({length})",
   "settings.note_di_rilascio": "{version} · Release notes",
+  "settings.note_di_rilascio_regione": "Release notes",
   "settings.installata": "Installed",
   "settings.installer_per_questo_dispositivo": "Installer for this device",
   "settings.installer_assente": "No installer",
@@ -235,4 +245,6 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.privacy_images_strip": "Strip",
   "settings.privacy_images_allow": "Allow",
   "settings.privacy_images_block": "Block",
+  "settings.modifiche_non_salvate_nascoste_posta": "You have unsaved changes in mail accounts (section hidden by search).",
+  "settings.mostra_sezione": "Show section",
 };

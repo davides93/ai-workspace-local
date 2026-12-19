@@ -366,6 +366,7 @@ export const chatIt = {
   "chat.crea_un_branch": "Crea un branch",
   "chat.chiedi_in_nuovo_branch": "Chiedi in un nuovo branch",
   "chat.branch_da_qui": "Crea un branch da questo messaggio",
+  "chat.cerca_chat": "Cerca chat",
   "chat.cerca_chat_e_messaggi": "Cerca chat e messaggi",
   "chat.scrivi_per_iniziare": "Scrivi un messaggio per iniziare una nuova chat…",
   "chat.cambio_argomento_rilevato": "Cambio di argomento rilevato · Vuoi separarlo in un nuovo thread?",
@@ -424,4 +425,9 @@ export const chatIt = {
   "chat.chat_temporanea_salva_esci": "Salva ed esci",
   "chat.chat_temporanea_placeholder": "Scrivi un messaggio temporaneo…",
   "chat.chat_temporanea_worktree_non_disponibile": "L'isolamento git worktree non è disponibile per le chat temporanee.",
+  "chat.stream_reconnecting": "Connessione interrotta. Riconnessione in corso…",
+  "chat.stream_disconnected": "Connessione persa. Impossibile ricevere aggiornamenti.",
+  "chat.stream_retry": "Riprova",
+  "chat.stream_reload": "Ricarica conversazione",
+  "chat.impossibile_fermare_il_run": "Impossibile fermare la risposta: {error}",
 } as const;

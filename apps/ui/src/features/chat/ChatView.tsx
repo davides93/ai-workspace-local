@@ -52,11 +52,11 @@ import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
 import { ProactiveStrip } from "./components/ProactiveStrip";
 import { SecretWarning } from "./components/SecretWarning";
+import { StreamStatusBanner } from "./components/StreamStatusBanner";
 import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
 import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
 import { useKbCollections } from "../documents/api";
 import { onOpenDocumentsDrawer } from "../documents/openDocumentsDrawer";
-import { withKnowledgeContext } from "./model/knowledge";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import { useAttachments } from "./useAttachments";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
@@ -159,6 +159,8 @@ export function ChatView() {
   }
   const openId = active?.id ?? null;
   const isTemporary = temporaryDraft || !!active?.ephemeral;
+  const draftKey = openId ?? (temporaryDraft ? "__temp__" : "__new__");
+  const noSessions = !temporaryDraft && !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
@@ -224,7 +226,7 @@ export function ChatView() {
   // A memory lesson is a small card in the conversation; a skill lesson still points to the Panoramica.
   const memoryToConfirm = isTemporary ? undefined : memoryPendingFor(pendingLessons, openId);
   const lessonToReview = isTemporary || memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
-  const [input, setInput] = useDraft(openId ?? (temporaryDraft ? "__temp__" : "__new__"));
+  const [input, setInput] = useDraft(draftKey);
   // «Prompt MCP»: developer mode, and only when a connected server has prompts.
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
@@ -234,7 +236,7 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
-  const kbCollections = useKbCollections(simple);
+  const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
   const selectedCollections = useMemo(
     () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
@@ -313,23 +315,23 @@ export function ChatView() {
   useEffect(() => (simple ? onOpenProactiveDrawer(() => setShowProactive(true)) : undefined), [simple]);
   useEffect(() => (simple ? onOpenDocumentsDrawer(() => setShowDocuments(true)) : undefined), [simple]);
   useEffect(() => {
-    if (!openId) return;
+    if (!openId && !noSessions) return;
     const seed = takeComposerSeed();
     if (seed === null) return;
-    setInput(withSeed(getDraft(openId), seed));
+    setInput(withSeed(getDraft(draftKey), seed));
     setFocusTick((n) => n + 1);
     // `input` is read from the store, not from this render, which may predate the session's own draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId, seedTick]);
+  }, [openId, noSessions, draftKey, seedTick]);
   // What the notes of the conversation can do in the simple interface (see `NoticeAction`).
   const actions = useMemo<ChatActions>(
     () => ({
       askAssistant: (text) => {
-        setInput(withSeed(getDraft(openId), text));
+        setInput(withSeed(getDraft(draftKey), text));
         setFocusTick((n) => n + 1);
       },
     }),
-    [openId, setInput],
+    [draftKey, setInput],
   );
 
   const evictTemporarySession = useCallback((id: string) => {
@@ -390,12 +392,12 @@ export function ChatView() {
 
   const latestSendRef = useRef({
     input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, api, qc, setInput, selectedCollectionIds, selectedCollections,
+    sendConv: conv.send, reasons, thinking, api, qc, setInput, selectedCollections,
     temporaryDraft, enterTemporaryDraft, navGuard,
   });
   latestSendRef.current = {
     input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, api, qc, setInput, selectedCollectionIds, selectedCollections,
+    sendConv: conv.send, reasons, thinking, api, qc, setInput, selectedCollections,
     temporaryDraft, enterTemporaryDraft, navGuard,
   };
 
@@ -404,7 +406,7 @@ export function ChatView() {
       input: curInput, attachments: curAttachments, openId: curOpenId, defaultAgent: curDefaultAgent,
       lazySending: curLazySending, running: curRunning, hasOpenPrompt: curHasOpenPrompt,
       sendConv, api: curApi, qc: curQc, setInput: curSetInput,
-      selectedCollectionIds: curSelectedCollectionIds, selectedCollections: curSelectedCollections,
+      selectedCollections: curSelectedCollections,
       temporaryDraft: curTemporaryDraft, enterTemporaryDraft: curEnterTemporaryDraft, navGuard: curNavGuard,
     } = latestSendRef.current;
     const rawText = curInput.trim();
@@ -416,8 +418,7 @@ export function ChatView() {
       curEnterTemporaryDraft();
       return;
     }
-    const pickedIds = curSelectedCollectionIds;
-    const text = withKnowledgeContext(rawText, curSelectedCollections.map((c) => c.name));
+    const pickedIds = curSelectedCollections.map((c) => c.id);
     if (!curOpenId) {
       if (!curDefaultAgent || curLazySending) return;
       const createAsTemp = curTemporaryDraft;
@@ -441,7 +442,14 @@ export function ChatView() {
             curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
             void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
           }
-          await curApi.startRun(s.id, text, undefined, undefined, uploads.length > 0 ? uploads : undefined);
+          await curApi.startRun(
+            s.id,
+            rawText,
+            undefined,
+            undefined,
+            uploads.length > 0 ? uploads : undefined,
+            pickedIds.length > 0 ? pickedIds : undefined,
+          );
           if (createAsTemp) {
             void curQc.invalidateQueries({ queryKey: qk.sessions.detail(s.id) });
             setTemporaryDraft(false);
@@ -467,24 +475,23 @@ export function ChatView() {
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
     // A message that could not start gives its text and its files back.
-    void sendConv(text, () => {
+    void sendConv(rawText, () => {
       curSetInput(rawText);
       curAttachments.restore(files);
       setSelectedCollectionIds(pickedIds);
-    }, files);
+    }, files, pickedIds);
   }, []);
 
   const sendInNewBranch = useCallback(() => {
     const {
       input: curInput, attachments: curAttachments, openId: curOpenId, lazySending: curLazySending,
       reasons: curReasons, thinking: curThinking, api: curApi, qc: curQc, setInput: curSetInput,
-      selectedCollectionIds: curSelectedCollectionIds, selectedCollections: curSelectedCollections,
+      selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if ((!rawText && files.length === 0) || !curOpenId || curLazySending) return;
-    const pickedIds = curSelectedCollectionIds;
-    const text = withKnowledgeContext(rawText, curSelectedCollections.map((c) => c.name));
+    const pickedIds = curSelectedCollections.map((c) => c.id);
     setLazySending(true);
     curSetInput("");
     curAttachments.clear();
@@ -494,7 +501,14 @@ export function ChatView() {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await curApi.branchSession(curOpenId, { title: rawText.slice(0, 60) || undefined });
-        await curApi.startRun(child.id, text, undefined, curReasons ? curThinking : undefined, uploads.length > 0 ? uploads : undefined);
+        await curApi.startRun(
+          child.id,
+          rawText,
+          undefined,
+          curReasons ? curThinking : undefined,
+          uploads.length > 0 ? uploads : undefined,
+          pickedIds.length > 0 ? pickedIds : undefined,
+        );
         curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
         setSearchQuery("");
@@ -584,6 +598,7 @@ export function ChatView() {
   const openPromptPicker = useCallback(() => setPromptPicker(true), []);
   const openPrivacyMenu = useCallback(() => openMenu("privacy"), []);
   const openDocumentsDrawer = useCallback(() => setShowDocuments(true), []);
+  const openDocumentsPage = useCallback(() => navigate("/documents"), []);
 
   const sessionsProp = useMemo(
     () => sessions,
@@ -606,7 +621,6 @@ export function ChatView() {
     />
   );
 
-  const noSessions = !temporaryDraft && !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
   const logState = temporaryDraft && !openId
@@ -679,16 +693,16 @@ export function ChatView() {
     [attachments.files, attachments.add, attachments.remove],
   );
   const composerKnowledge = useMemo(
-    () => (simple ? {
+    () => ({
       collections,
       selected: selectedCollections,
       onToggle: toggleCollection,
       onRemove: removeCollection,
-      onManage: openDocumentsDrawer,
+      onManage: simple ? openDocumentsDrawer : openDocumentsPage,
       pickerOpen: knowledgePickerOpen,
       onPickerOpenChange: setKnowledgePickerOpen,
-    } : undefined),
-    [simple, collections, selectedCollections, toggleCollection, removeCollection, openDocumentsDrawer, knowledgePickerOpen],
+    }),
+    [simple, collections, selectedCollections, toggleCollection, removeCollection, openDocumentsDrawer, openDocumentsPage, knowledgePickerOpen],
   );
   const composerThinking = useMemo(
     () => (reasons ? { value: thinking, onChange: setThinking } : undefined),
@@ -765,9 +779,9 @@ export function ChatView() {
             </div>
           </div>
         )}
-        {simple && !noSessions && <DownloadsStrip />}
-        {simple && !noSessions && <DraftsStrip />}
-        {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
+        {simple && <DownloadsStrip />}
+        {simple && <DraftsStrip />}
+        {simple && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
         {/* Shown in both Simple and Developer modes. The protected field is a tool (`aiw_secret_request`): the button that asks for it
             is shown only when the agent of this session has it (an old session of the Coder or the Operatore has not, and the button
             would ask for something it cannot do); the warning is shown anyway. */}
@@ -798,6 +812,7 @@ export function ChatView() {
             />
           </div>
         )}
+        <StreamStatusBanner status={conv.streamStatus} onRetry={conv.retryStream} onReload={conv.reload} />
         <Composer
           attachments={composerAttachments}
           knowledge={composerKnowledge}
@@ -805,7 +820,7 @@ export function ChatView() {
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending)}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? openPromptPicker : undefined}
-          focusKey={`${openId ?? (temporaryDraft ? "__temp__" : "__new__")}:${focusTick}`} voice={voice} simple={simple} thinking={composerThinking}
+          focusKey={`${draftKey}:${focusTick}`} voice={voice} simple={simple} thinking={composerThinking}
           routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? openPrivacyMenu : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
           placeholder={!openId ? (temporaryDraft ? tr("chat.chat_temporanea_placeholder") : tr("chat.scrivi_per_iniziare")) : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}

@@ -84,6 +84,13 @@ cargo test -p aiw-engine                    # o un crate solo (aiw-core, aiw-too
 cargo test -p aiw-engine nome_del_test      # o un solo test per nome
 ```
 
+Se modifichi i workflow in `.github/workflows/`, verifica anche i controlli CI dei workflow:
+
+```bash
+bash scripts/ci/check-workflow-timeouts.sh  # ogni job non riutilizzabile dichiara timeout-minutes
+bash scripts/ci/check-workflow-pins.sh      # ogni action esterna è fissata a un SHA di 40 caratteri
+```
+
 Nella cartella `apps/ui`:
 
 ```bash
