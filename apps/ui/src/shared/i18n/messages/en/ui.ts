@@ -70,5 +70,8 @@ export const uiEn: Record<keyof typeof uiIt, string> = {
   "ui.status_approval_required": "Needs approval",
   "ui.status_queued": "Queued",
   "ui.status_paused": "Paused",
+  "ui.tabella": "Table",
+  "ui.formula_matematica": "Math formula",
+  "ui.risultati_trovati": "{n, plural, one {# result found} other {# results found}}",
   "ui.in_attesa_del_workspace": "Waiting for workspace",
 };

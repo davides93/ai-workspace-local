@@ -24,6 +24,7 @@ import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawe
 import { LanguageSelect } from "../LanguageSelect";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
+import { CloudPrivacyControls } from "../../features/settings/components/CloudPrivacyControls";
 import { useConfig, useSetConfig } from "../../features/settings/api";
 import { useRuntimes } from "../../features/runtimes/api";
 import { DeviceChip } from "./DeviceChip";
@@ -33,7 +34,16 @@ import { useSystem } from "../../shared/query/system";
 import { ContainerSetup } from "../../features/containers/ContainerSetup";
 import type { MenuSection } from "./openMenu";
 
-import { t, tNode } from "../../shared/i18n";
+import { areNamespacesLoaded, ensureNamespaces, t, tNode, useLocale, type I18nNamespace } from "../../shared/i18n";
+
+export const MORE_SHEET_NAMESPACES: readonly I18nNamespace[] = [
+  "browser",
+  "collab",
+  "containers",
+  "documents",
+  "inbox",
+  "settings",
+];
 /**
  * "Altro" sheet of the phone tab bar: every section, the current device, theme and the kill switch.
  * In the simple interface it is the menu of the chat (title «Menu», no grid of sections: there is one place to be):
@@ -52,6 +62,8 @@ export function MoreSheet({
   onOpenPalette: () => void;
   onKill: () => void;
 }) {
+  const locale = useLocale();
+  const [namespacesReady, setNamespacesReady] = useState(() => areNamespacesLoaded(locale, MORE_SHEET_NAMESPACES));
   const [theme, setTheme] = useTheme();
   const [mode, setMode] = useUiMode();
   const sections = hasNavigation(ROUTES, mode);
@@ -59,6 +71,7 @@ export function MoreSheet({
   const [containers, setContainers] = useState(false);
   const [watch, setWatch] = useState(false);
   const privacySectionRef = useRef<HTMLDivElement>(null);
+  const privacyPanelRef = useRef<HTMLElement>(null);
   // Talking to another computer (the phone paired with the desktop): it may ask to look at the agent's browser.
   const remote = useSystem().data?.mode === "daemon";
   const simple = mode === "simple";
@@ -68,7 +81,23 @@ export function MoreSheet({
   const eff = cfg.data?.effective;
   const strictOffline = isLocalOnly(eff);
   const cloudBlocked = isCloudModelsBlocked(cfg.data);
-  const lines = eff ? privacyLines(eff, runtimes.data) : [];
+  const lines = eff && namespacesReady ? privacyLines(eff, runtimes.data) : [];
+
+  useEffect(() => {
+    if (areNamespacesLoaded(locale, MORE_SHEET_NAMESPACES)) {
+      setNamespacesReady(true);
+      return;
+    }
+    let alive = true;
+    setNamespacesReady(false);
+    void ensureNamespaces(locale, MORE_SHEET_NAMESPACES).then(
+      () => { if (alive) setNamespacesReady(true); },
+      () => { if (alive) setNamespacesReady(true); },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
   const routingMode = effectiveRoutingMode(cfg.data);
   const effectiveCeiling = effectiveRoutingCeiling(cfg.data);
   const workspaceRestricted = !cloudBlocked && effectiveCeiling !== null && effectiveCeiling !== "hybrid_auto";
@@ -77,6 +106,7 @@ export function MoreSheet({
   useEffect(() => {
     if (focusSection === "privacy") {
       privacySectionRef.current?.scrollIntoView?.({ block: "nearest" });
+      privacyPanelRef.current?.focus({ preventScroll: true });
     }
   }, [focusSection]);
 
@@ -149,10 +179,17 @@ export function MoreSheet({
             </div>
           </div>
         ))}
-        {simple && <ProactiveControls />}
+        {simple && namespacesReady && <ProactiveControls />}
         <div ref={privacySectionRef} className="stack stack-sm" data-testid="more-privacy-section">
           <span className="eyebrow" id="more-privacy-heading">{t("shell.privacy_and_cloud")}</span>
-          <section className="panel set-privacy more-privacy-card" aria-labelledby="more-privacy-heading" data-testid="privacy-panel">
+          <section
+            ref={privacyPanelRef}
+            className="panel set-privacy more-privacy-card"
+            aria-labelledby="more-privacy-heading"
+            data-testid="privacy-panel"
+            tabIndex={-1}
+            data-autofocus={focusSection === "privacy" ? "" : undefined}
+          >
             <div className="set-privacy-head">
               <div className="set-mode-text">
                 <b>{t("settings.privacy_solo_locale")}</b>
@@ -165,6 +202,7 @@ export function MoreSheet({
                 disabled={setConfig.isPending || !eff}
               />
             </div>
+            {eff && namespacesReady && <CloudPrivacyControls effective={eff} disabled={setConfig.isPending || !eff} />}
             {lines.length > 0 && (
               <ul className="set-privacy-list more-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
                 {lines.map((l) => (
@@ -254,9 +292,9 @@ export function MoreSheet({
         )}
       </div>
     </Sheet>
-    {watch && <PhoneBrowserView onClose={() => setWatch(false)} />}
-    {collab && <CollaboratorsSheet onClose={() => setCollab(false)} />}
-    {containers && <ContainerSetup onClose={() => setContainers(false)} />}
+    {watch && namespacesReady && <PhoneBrowserView onClose={() => setWatch(false)} />}
+    {collab && namespacesReady && <CollaboratorsSheet onClose={() => setCollab(false)} />}
+    {containers && namespacesReady && <ContainerSetup onClose={() => setContainers(false)} />}
     </>
   );
 }

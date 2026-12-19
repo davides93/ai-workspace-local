@@ -8,7 +8,7 @@ cambia anche questa pagina. Stato onesto: i lavori arm64 e CUDA descritti sotto 
 | --- | --- | --- |
 | `release.yml` | tag `v*`, oppure a mano (*Run workflow*) | costruisce DMG macOS universale ed EXE Windows x64 (più, se richiesti, arm64 e CUDA), crea la GitHub Release |
 | `store.yml` | tag `v*`, oppure a mano | iOS e macOS (Mac App Store) su TestFlight, Android (AAB) su Google Play: [docs/store/README.md](../store/README.md) |
-| `release-check.yml` | pull request che toccano il flusso di release, `scripts/ci/` o i manifest Cargo/Tauri | `cargo check` su Linux arm64 e Windows arm64 (daemon e shell Tauri), così un target nuovo non si prova per la prima volta su un tag |
+| `release-check.yml` | pull request che toccano il flusso di release, `scripts/ci/` o i manifest Cargo/Tauri/npm | self-test degli script di CI, parità dei cinque manifest di versione e `cargo check` su Linux arm64 e Windows arm64 (daemon e shell Tauri), così un target nuovo non si prova per la prima volta su un tag |
 | `ci.yml`, `audit.yml` | pull request e `main`; audit anche ogni lunedì | prove normali e controllo delle dipendenze |
 
 ## 1. Preparare la versione (una pull request «Prepare vX.Y.Z»)
@@ -25,14 +25,14 @@ cambiano questi file, tutti insieme:
 | `apps/desktop/package.json`, `apps/desktop/package-lock.json` | `version` |
 | `apps/ui/package.json`, `apps/ui/package-lock.json` | `version` |
 | `CHANGELOG.md` | il contenuto di «Non rilasciato» passa sotto un titolo `## X.Y.Z - pre-release` (o senza «pre-release» per una stabile); «Non rilasciato» resta, vuoto, in cima |
-| `docs/release-notes/vX.Y.Z.md` | le note della release: **obbligatorie**, `release.yml` le legge con `body_path` (senza il file la pubblicazione fallisce alla fine, dopo tutte le build). Si parte da [TEMPLATE.md](../release-notes/TEMPLATE.md) |
+| `docs/release-notes/vX.Y.Z.md` | le note della release: **obbligatorie**, verificate subito nel preflight di `release.yml` prima delle build e lette da `publish` con `body_path`. Si parte da [TEMPLATE.md](../release-notes/TEMPLATE.md) |
 
 Numeri di build degli store: `store.yml` ricava la versione breve dal tag (`0.5.0-beta.8` → `0.5.0`, Apple accetta solo
 `X.Y.Z`), ma il numero di build (`bundleVersion`, `versionCode`) **deve crescere a ogni upload** e va scelto a mano. Per
 ripetere un upload senza cambiare versione si alza solo quello. `bundle.windows.wix.version` (`0.5.0.2`) è la versione
 dell'MSI: oggi la CI non costruisce l'MSI (solo NSIS), quindi non entra nella procedura.
 
-Prima del tag: `cargo fmt --all --check`, `cargo clippy --all-targets`, `cargo test`, e in `apps/ui` `npm run typecheck`,
+Prima del tag: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, e in `apps/ui` `npm run typecheck`,
 `npm test`, `npm run build` (la stessa cosa fa `ci.yml`). Aggiorna anche `docs/STATUS.md` se qualcosa è cambiato (vedi
 [CONTRIBUTING.md](../../CONTRIBUTING.md): «scritto ≠ provato»).
 
@@ -46,9 +46,17 @@ git push origin v0.5.0-beta.9
 
 Il tag fa partire insieme `release.yml` e `store.yml`.
 
-- `store.yml` controlla che il tag sia `v` + la versione di `tauri.conf.json` e si ferma prima di caricare se non coincidono.
-- `release.yml` **non** fa questo controllo: se tag e file non coincidono, la GitHub Release esce con un nome sbagliato
-  (e l'aggiornamento dall'app, che legge i tag, si confonde). Controlla a mano prima di spingere il tag.
+- Sia `release.yml` sia `store.yml` eseguono `scripts/ci/check-release-preflight.sh` prima di avviare le build:
+  - verificano che tutti e cinque i manifest di versione (`Cargo.toml`, `apps/desktop/plugins/tauri-plugin-aiw-native/Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/package.json`, `apps/ui/package.json`) dichiarino la stessa versione e coincidano con il tag (`v` + versione);
+  - `release.yml` verifica inoltre che `docs/release-notes/<tag>.md` esista e non sia vuoto prima di avviare i lavori di build (nelle esecuzioni manuali *Run workflow* con `tag` vuoto il preflight controlla solo la parità tra i cinque manifest);
+  - `store.yml` valida tutti e cinque i manifest rispetto al tag senza richiedere `docs/release-notes/<tag>.md` ed esporta `full` e `short` per i lavori degli store.
+- Per eseguire il preflight in locale prima di aprire la PR o spingere il tag:
+
+```bash
+bash scripts/ci/check-release-preflight.sh --self-test
+bash scripts/ci/check-release-preflight.sh
+RELEASE_TAG=v0.5.0-beta.16 bash scripts/ci/check-release-preflight.sh
+```
 - Un tag con un `-` (`-beta.N`, `-rc.N`) crea una **pre-release**; senza, una release normale (`prerelease: contains(tag, '-')`).
 - Gli Environment `app-store` e `google-play`, se hanno l'approvazione manuale, la chiedono a ogni tag.
 
@@ -58,14 +66,16 @@ artefatti restano scaricabili dalla pagina dell'esecuzione).
 
 ## 3. Cosa fa `release.yml`
 
-1. **`select`** decide che cosa costruire (`scripts/ci/select-targets.sh`, con `--self-test` per provarlo in locale).
+1. **`select`** esegue il preflight (`scripts/ci/check-release-preflight.sh`) e decide che cosa costruire (`scripts/ci/select-targets.sh`, entrambi con `--self-test` per provarli in locale).
 2. **`desktop`** costruisce le app Tauri: per ogni target un `npx tauri build`, con la firma se i segreti ci sono.
 3. **`core-tests`** esegue `cargo test --no-fail-fast` su macOS e Windows (solo se è selezionato un target di default).
 4. **`daemon-arm64`**, **`cuda`** e **`vulkan`**: i lavori facoltativi, vedi sotto. Non fermano mai la release.
 5. **`publish`** (solo con un tag, o con *Run workflow* e un `tag`): aspetta `desktop`, `core-tests` e i lavori
-   facoltativi, scarica gli artefatti `aiw-*`, rinomina, calcola `SHA256SUMS.txt`, crea la release **come bozza** con
-   tutti i file e solo dopo la pubblica. Non parte se `desktop` o `core-tests` sono falliti o annullati (può partire se
-   sono stati saltati, per esempio in un'esecuzione manuale con soli target non predefiniti).
+   facoltativi, scarica gli artefatti `aiw-*`, rinomina, calcola `SHA256SUMS.txt`, genera le attestazioni di provenienza
+   della build su GitHub (`actions/attest-build-provenance`) per tutti i file in `release/`, crea la release **come bozza**
+   con tutti i file e solo dopo la pubblica. Non parte se `desktop` o `core-tests` sono falliti o annullati (può partire se
+   sono stati saltati, per esempio in un'esecuzione manuale con soli target non predefiniti). Se la generazione delle
+   attestazioni fallisce, il lavoro si ferma prima di creare o rendere immutabile la release.
 
 Il repository ha le **release immutabili**: i file si possono allegare solo mentre la release è una bozza, e pubblicarla
 blocca per sempre release e tag. Per questo la release nasce come bozza con tutti i file.
@@ -188,12 +198,21 @@ nell'esecuzione 42513812773 che aveva dimostrato la correzione).
 - **Linux x64** e il daemon x64/macOS: l'app Linux x64 e il daemon `aiw` non sono più pubblicati dalla release (tolti con
   il commit `3cb23ae`); `ci.yml` compila solo la shell Linux. Si recuperano dal flusso di allora se servono.
 
-## 4. Firma
+## 4. Firma e attestazioni di provenienza
 
 Con i segreti configurati (`docs/release/FIRMA.md`): macOS Developer ID + notarizzazione; Windows con PFX o Azure Trusted
 Signing, scelto dai segreti presenti. Senza segreti la release esce non firmata e il lavoro lo scrive in un avviso. I
 lavori arm64 usano gli stessi passi di Windows. Nessun segreto si stampa nei log: passano solo da variabili `env` dei passi.
 I daemon (`aiw-*`) non sono firmati in nessun caso.
+
+Indipendentemente dai segreti di firma, il lavoro `publish` genera sempre attestazioni crittografiche di provenienza della
+build (SLSA) tramite `actions/attest-build-provenance` per ogni file in `release/*` (installer desktop, daemon `aiw-*` e
+`SHA256SUMS.txt`), senza aggiungere file alla release né richiedere segreti. Chi scarica un file può verificarne l'origine
+(repository, flusso di lavoro e commit) con GitHub CLI:
+
+```bash
+gh attestation verify <file> --repo davides93/ai-workspace-local
+```
 
 ## 5. Dopo la pubblicazione
 

@@ -14,10 +14,11 @@ export function UnsavedChangesDialog({ guard, subject, onSave, saving, canSave =
   /** False while the form has errors: the changes cannot be saved as they are. */
   canSave?: boolean;
 }) {
-  if (guard.pending === null) return null;
+  if (!guard.isPending) return null;
   const saveAndGo = async () => {
     if (!onSave) return;
-    if (await onSave()) guard.go(guard.pending ?? "/");
+    if (await onSave()) guard.proceed();
+    else guard.stay();
   };
   return (
     <Dialog

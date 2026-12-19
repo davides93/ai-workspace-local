@@ -1,9 +1,8 @@
 //! Trigger scheduler: cron (5-field, standard day-of-week), fixed intervals and file changes.
 
 use aiw_core::api::{WorkflowDef, WorkflowTrigger};
-use aiw_core::datetime::{DateTime, Local};
 use aiw_core::{Error, Result};
-use jiff_cron::jiff::{tz::AmbiguousOffset, Zoned};
+use jiff::{tz::AmbiguousOffset, Zoned};
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::SystemTime;
@@ -54,20 +53,20 @@ fn next_cron(s: &jiff_cron::Schedule, after: Zoned) -> Option<Zoned> {
 /// Decides which workflows are due. Call [`Scheduler::due`] periodically (e.g. every 20 s).
 #[derive(Default)]
 pub struct Scheduler {
-    last_fired: HashMap<String, DateTime<Local>>,
+    last_fired: HashMap<String, Zoned>,
     file_mtimes: HashMap<String, Option<SystemTime>>,
 }
 
 impl Scheduler {
-    pub fn due(&mut self, workflows: &[WorkflowDef], now: DateTime<Local>) -> Vec<String> {
+    pub fn due(&mut self, workflows: &[WorkflowDef], now: &Zoned) -> Vec<String> {
         let mut out = Vec::new();
         for wf in workflows.iter().filter(|w| w.enabled) {
-            let last = *self.last_fired.entry(wf.id.clone()).or_insert(now);
+            let last = self.last_fired.entry(wf.id.clone()).or_insert_with(|| now.clone()).clone();
             let fire = match &wf.trigger {
                 WorkflowTrigger::Manual | WorkflowTrigger::Webhook { .. } => false,
-                WorkflowTrigger::Interval { seconds } => (now - last).num_seconds() >= (*seconds).max(30) as i64,
+                WorkflowTrigger::Interval { seconds } => now.duration_since(&last).as_secs() >= (*seconds).max(30) as i64,
                 WorkflowTrigger::Cron { expr } => match parse_cron(expr) {
-                    Ok(s) => next_cron(&s, last.zoned()).is_some_and(|next| next.timestamp() <= now.instant()),
+                    Ok(s) => next_cron(&s, last).is_some_and(|next| next.timestamp() <= now.timestamp()),
                     Err(e) => {
                         tracing::warn!(workflow = %wf.id, "{e}");
                         false
@@ -81,7 +80,7 @@ impl Scheduler {
                 }
             };
             if fire {
-                self.last_fired.insert(wf.id.clone(), now);
+                self.last_fired.insert(wf.id.clone(), now.clone());
                 out.push(wf.id.clone());
             }
         }
@@ -92,6 +91,7 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::SignedDuration;
     use serde_json::json;
 
     #[test]
@@ -99,8 +99,8 @@ mod tests {
         assert_eq!(cron_to_six_fields("0 8 * * 1-5").unwrap(), "0 0 8 * * Mon-Fri");
         let s = parse_cron("0 8 * * 1-5").unwrap();
         // 2026-10-31 is a Saturday: next run is Monday 2 November at 08:00.
-        let sat = Local.with_ymd_and_hms(2026, 10, 31, 9, 0, 0).unwrap();
-        let next = s.after(sat.zoned()).next().unwrap();
+        let sat = jiff::civil::date(2026, 10, 31).at(9, 0, 0, 0).to_zoned(jiff::tz::TimeZone::system()).unwrap();
+        let next = s.after(sat).next().unwrap();
         assert_eq!((next.strftime("%a").to_string().as_str(), next.day()), ("Mon", 2));
         assert!(cron_to_six_fields("bad").is_err());
     }
@@ -142,15 +142,15 @@ mod tests {
             serde_json::from_value(json!({"id":"m","name":"M","enabled":true,"trigger":{"kind":"manual"},"steps":[]})).unwrap(),
         ];
         let mut s = Scheduler::default();
-        let t0 = Local::now();
-        assert!(s.due(&wfs, t0).is_empty());
-        assert_eq!(s.due(&wfs, t0 + aiw_core::datetime::Duration::seconds(61)), vec!["i".to_string()]);
+        let t0 = Zoned::now();
+        assert!(s.due(&wfs, &t0).is_empty());
+        assert_eq!(s.due(&wfs, &(&t0 + SignedDuration::from_secs(61))), vec!["i".to_string()]);
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&f, "changed").unwrap();
         let filetime = std::fs::metadata(&f).unwrap().modified().unwrap();
         // ensure the mtime differs on coarse filesystems
         let _ = filetime;
-        let due = s.due(&wfs, t0 + aiw_core::datetime::Duration::seconds(62));
+        let due = s.due(&wfs, &(&t0 + SignedDuration::from_secs(62)));
         assert!(due.contains(&"f".to_string()) || due.is_empty());
     }
 }

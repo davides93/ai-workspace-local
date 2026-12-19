@@ -1,6 +1,6 @@
 import { getLocale, t } from "../i18n";
 import { safeStorage, serverOrigin, storeToken } from "./tokens";
-import type { Transport, TransportCapabilities } from "./transport";
+import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "./transport";
 import type {
   AgEvent, AgentProfile, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
   AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, ApprovalRequest, AuditEntry, CatalogModel, ChatMessage, ConfigView, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
@@ -13,8 +13,12 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
   CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
-  WorkspaceEvent,
+  WorkspaceEvent, HarnessSummary,
 } from "./types";
+
+export const RUN_STREAM_MAX_RETRIES = 5;
+export const RUN_STREAM_MAX_EMPTY_CLOSES = 3;
+export const RUN_STREAM_STABILITY_MS = 3_000;
 
 export class ApiError extends Error {
   constructor(
@@ -282,12 +286,20 @@ export class HttpTransport implements Transport {
     this.req<Feedback>("PUT", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`, note ? { rating, note } : { rating });
   deleteFeedback = (sessionId: string, messageId: string) =>
     this.req<void>("DELETE", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`);
-  startRun = (sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[]) =>
+  startRun = (
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments?: AttachmentUpload[],
+    knowledgeCollections?: string[],
+  ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
       ...(kind ? { kind } : {}),
       ...(thinking ? { thinking } : {}),
       ...(attachments?.length ? { attachments } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);
@@ -323,21 +335,66 @@ export class HttpTransport implements Transport {
    * network error the stream is reopened with `?after=<last seq>` (Last-Event-ID semantics, which
    * EventSource cannot express for a manually created reconnect).
    */
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void {
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void {
+    if (typeof EventSource === "undefined") {
+      const err = new Error("EventSource is not available");
+      callbacks?.onError?.(err);
+      callbacks?.onStatus?.("disconnected", { attempt: 0, maxAttempts: RUN_STREAM_MAX_RETRIES, error: err });
+      return () => {};
+    }
     let lastSeq = -1;
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let stabilityTimer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
     let attempt = 0;
+    let emptyCloses = 0;
+    let connected = false;
+
+    const clearStability = () => {
+      if (stabilityTimer) {
+        clearTimeout(stabilityTimer);
+        stabilityTimer = null;
+      }
+    };
+
+    const markConnected = () => {
+      attempt = 0;
+      emptyCloses = 0;
+      if (!connected) {
+        connected = true;
+        callbacks?.onStatus?.("connected");
+      }
+    };
 
     const connect = () => {
+      if (closed) return;
+      let opened = false;
+      let gotEvent = false;
       // EventSource cannot set headers, so the token travels in the query (the server accepts it).
       const q = queryString({ token: this.token, after: lastSeq >= 0 ? lastSeq : undefined });
-      es = new EventSource(`${this.base}/api/runs/${enc(runId)}/events${q}`);
-      es.onopen = () => {
-        attempt = 0;
+      const currentEs = new EventSource(`${this.base}/api/runs/${enc(runId)}/events${q}`);
+      es = currentEs;
+      currentEs.onopen = () => {
+        if (closed || es !== currentEs) return;
+        opened = true;
+        clearStability();
+        if (attempt === 0) {
+          connected = true;
+          callbacks?.onStatus?.("connected");
+        }
+        // Do not reset retry counters until an event arrives or the stream stays open past the stability window.
+        stabilityTimer = setTimeout(() => {
+          stabilityTimer = null;
+          if (closed || es !== currentEs) return;
+          markConnected();
+        }, RUN_STREAM_STABILITY_MS);
       };
-      es.onmessage = (m) => {
+      currentEs.onmessage = (m) => {
+        if (closed || es !== currentEs) return;
+        gotEvent = true;
+        clearStability();
+        markConnected();
         const seq = m.lastEventId === "" ? NaN : Number(m.lastEventId);
         if (!Number.isNaN(seq)) {
           if (seq <= lastSeq) return;
@@ -352,19 +409,42 @@ export class HttpTransport implements Transport {
         onEvent(ev);
         if (ev.type === "RUN_FINISHED" || ev.type === "RUN_ERROR") stop();
       };
-      es.onerror = () => {
+      currentEs.onerror = () => {
+        clearStability();
         // Take over from EventSource's own reconnect so the retry carries `after`.
-        es?.close();
-        es = null;
+        currentEs.close();
+        if (es === currentEs) es = null;
         if (closed) return;
+        connected = false;
+        if (opened && !gotEvent) emptyCloses++;
+        else emptyCloses = 0;
         attempt++;
-        timer = setTimeout(connect, Math.min(5000, 500 * 2 ** Math.min(attempt, 4)));
+        if (attempt > RUN_STREAM_MAX_RETRIES || emptyCloses >= RUN_STREAM_MAX_EMPTY_CLOSES) {
+          closed = true;
+          const err = new Error(
+            emptyCloses >= RUN_STREAM_MAX_EMPTY_CLOSES
+              ? "Run event stream closed repeatedly without events"
+              : "Run event stream disconnected",
+          );
+          callbacks?.onError?.(err);
+          callbacks?.onStatus?.("disconnected", { attempt, maxAttempts: RUN_STREAM_MAX_RETRIES, error: err });
+          return;
+        }
+        callbacks?.onStatus?.("reconnecting", { attempt, maxAttempts: RUN_STREAM_MAX_RETRIES });
+        timer = setTimeout(() => {
+          timer = null;
+          connect();
+        }, Math.min(5000, 500 * 2 ** Math.min(attempt, 4)));
       };
     };
 
     const stop = () => {
       closed = true;
-      if (timer) clearTimeout(timer);
+      clearStability();
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       es?.close();
       es = null;
     };
@@ -579,6 +659,11 @@ export class HttpTransport implements Transport {
   setPolicy = (rules: PolicyRule[]) => this.req<{ rules: PolicyRule[] }>("PUT", "/policy", { rules });
   hooks = () => this.req<{ hooks: HookConfig[] }>("GET", "/hooks");
   setHooks = (hooks: HookConfig[]) => this.req<{ hooks: HookConfig[] }>("PUT", "/hooks", { hooks });
+
+  harnesses = () => this.req<HarnessSummary[]>("GET", "/harness");
+  importHarness = (agentId: string) => this.req<HarnessSummary>("POST", "/harness/import", { agent_id: agentId });
+  activateHarness = (id: string, version: number, expectedActive: number | null) =>
+    this.req<HarnessSummary>("POST", `/harness/${enc(id)}/activate`, { version, expected_active: expectedActive });
 
   config = () => this.req<ConfigView>("GET", "/config");
   setConfig = (layer: "global" | "device" | "workspace", key: string, value: unknown) =>

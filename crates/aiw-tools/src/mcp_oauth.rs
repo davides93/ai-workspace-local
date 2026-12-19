@@ -8,8 +8,8 @@
 //! token and registration endpoints must be on the origin of the issuer: a token endpoint somewhere
 //! else is refused, because that is where codes, verifiers and refresh tokens would go.
 
-use crate::web::{system_resolve, Vetted};
-use aiw_core::net::{is_blocked_ip, is_loopback_ip};
+use crate::web::Vetted;
+use aiw_core::net::{is_blocked_ip, is_loopback_ip, system_resolve};
 use aiw_core::{Error, Result};
 use base64::Engine as _;
 use reqwest::Url;
