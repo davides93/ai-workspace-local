@@ -818,9 +818,13 @@ export interface SessionPatchInput {
   dismiss_topic_suggestion?: boolean;
 }
 
+export type BranchMode = "prefix" | "suffix_extract";
+
 export interface BranchSessionInput {
   fork_message_id?: string;
   title?: string;
+  mode?: BranchMode;
+  topic?: string;
 }
 
 export interface Session {
