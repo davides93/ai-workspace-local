@@ -234,4 +234,6 @@ export const settingsIt = {
   "settings.privacy_images_strip": "Rimuovi",
   "settings.privacy_images_allow": "Consenti",
   "settings.privacy_images_block": "Blocca",
+  "settings.modifiche_non_salvate_nascoste_posta": "Hai modifiche non salvate negli account di posta (sezione nascosta dalla ricerca).",
+  "settings.mostra_sezione": "Mostra sezione",
 } as const;

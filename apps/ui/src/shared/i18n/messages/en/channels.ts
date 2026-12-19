@@ -197,4 +197,8 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.bozza_elimina_titolo": "Remove the draft from the list?",
   "channels.bozza_elimina_testo": "It disappears from the list with its attachments. The activity log stays.",
   "channels.bozza_si_elimina": "Yes, remove",
+  "channels.il_canale": "channel \"{name}\"",
+  "channels.la_bozza_nome": "draft \"{name}\"",
+  "channels.la_nuova_bozza": "the new email draft",
+  "channels.gli_account_di_posta": "mail accounts (IMAP)",
 };
