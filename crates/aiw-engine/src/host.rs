@@ -424,7 +424,7 @@ impl RunHost for EngineHost {
             }
             return self.engine.delegate_remote(agent_id, task, &parent.tool_ctx.cancel, Some(&parent.run_id)).await;
         }
-        let agent = self.engine.agent(agent_id)?;
+        let agent = self.engine.with_harness(self.engine.agent(agent_id)?);
         let (profile, child_route) = self.engine.profile_routed_for_session(&agent.inference_profile, session_id)?;
         let cancel = parent.tool_ctx.cancel.child_token();
         // An agent with a folder of its own is a boundary around the whole run, sub-agents and team members included: when

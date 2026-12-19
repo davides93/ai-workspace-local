@@ -1492,6 +1492,10 @@ impl Engine {
         let mut a = a;
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
+        if a.harness.is_none() {
+            // Like the isolation: an editor that does not know the field must not lose the binding by saving.
+            a.harness = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().and_then(|old| old.harness);
+        }
         if is_new {
             // An agent that did not exist starts from nothing: no credential and no folder left by an agent that had this id.
             self.remove_agent_credentials(&a.id)?;
@@ -1566,7 +1570,7 @@ impl Engine {
         if let Some((kind, base)) = channels::agent_kind(agent_id) {
             return Ok((self.channel_agent(kind, base)?, None));
         }
-        let Some(team_id) = agent_id.strip_prefix(TEAM_PREFIX) else { return Ok((self.agent(agent_id)?, None)) };
+        let Some(team_id) = agent_id.strip_prefix(TEAM_PREFIX) else { return Ok((self.with_harness(self.agent(agent_id)?), None)) };
         let team = self.team(team_id)?;
         let locals: Vec<AgentProfile> = team
             .members
@@ -1607,6 +1611,7 @@ impl Engine {
                     knowledge: vec![],
                     delegate_tools: vec![],
                     isolation: None,
+                    harness: None,
                 }
             }
         };
