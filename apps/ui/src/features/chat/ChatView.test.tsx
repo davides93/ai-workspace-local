@@ -1,8 +1,34 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
-import type { Session } from "../../shared/api/types";
+import type { DownloadProgress, EmailDraft, Session } from "../../shared/api/types";
 import { renderApp } from "../../test-utils/render";
+import { seedComposer, takeComposerSeed } from "./model/composerSeed";
+import { setDraft } from "./model/drafts";
+
+class EmptySessionsMock extends MockTransport {
+  private created: Session[] = [];
+  private activeDownloads: DownloadProgress[];
+  private pendingDrafts: EmailDraft[];
+
+  constructor(opts?: { downloads?: DownloadProgress[]; emailDrafts?: EmailDraft[] }) {
+    super();
+    this.activeDownloads = opts?.downloads ?? [];
+    this.pendingDrafts = opts?.emailDrafts ?? [];
+  }
+
+  override async sessions() { return structuredClone(this.created); }
+
+  override async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
+    const s = await super.createSession(input);
+    this.created.unshift(s);
+    return s;
+  }
+
+  override async downloads() { return structuredClone(this.activeDownloads); }
+
+  override async emailDrafts() { return structuredClone(this.pendingDrafts); }
+}
 
 // The chat view inside the whole shell, against the demo transport, in both interface modes. What the browser does with the layout
 // (scrolling, the phone sheet) is in the Playwright tests; here the structure, the rules of each mode and the run of a message.
@@ -189,15 +215,7 @@ describe("chat, Developer interface", () => {
   }, 60_000);
 
   it("allows typing and sending immediately when zero sessions exist", async () => {
-    class EmptySessionsMock extends MockTransport {
-      private created: Session[] = [];
-      override async sessions() { return structuredClone(this.created); }
-      override async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
-        const s = await super.createSession(input);
-        this.created.unshift(s);
-        return s;
-      }
-    }
+    setDraft("__new__", "");
     const { user } = await renderApp({ route: "/chat", mode: "simple", api: new EmptySessionsMock() });
     await screen.findByRole("button", { name: "Inizia una chat" });
     expect(box()).toBeEnabled();
@@ -205,6 +223,84 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
     expect(await within(log()).findByText("Ciao dal workspace vuoto", {}, { timeout: SLOW })).toBeInTheDocument();
   }, 60_000);
+
+  it("consumes queued composer seeds in zero-session chat without leaking into newly created sessions", async () => {
+    takeComposerSeed();
+    setDraft("__new__", "");
+    seedComposer("Scarica il modello di embedding");
+
+    const { user } = await renderApp({ route: "/chat", mode: "simple", api: new EmptySessionsMock() });
+    await screen.findByRole("button", { name: "Inizia una chat" });
+    await waitFor(() => expect(box()).toHaveValue("Scarica il modello di embedding"));
+
+    // Queuing another seed while zero-session draft text exists appends instead of overwriting.
+    act(() => seedComposer("Controlla i documenti locali"));
+    await waitFor(() => expect(box()).toHaveValue("Scarica il modello di embedding\nControlla i documenti locali"));
+
+    // Creating a new session afterward must not receive a stale leaked seed.
+    await user.click(screen.getByRole("button", { name: "Nuova" }));
+    await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
+    expect(box()).toHaveValue("");
+    expect(takeComposerSeed()).toBeNull();
+    setDraft("__new__", "");
+  });
+
+  it("renders DownloadsStrip, DraftsStrip, and ProactiveStrip in zero-session Simple mode and hides them in Developer mode", async () => {
+    const activeDownload: DownloadProgress = {
+      id: "dl_zero",
+      model_id: "qwen3-embed",
+      file: "qwen3-embedding.gguf",
+      received: 50,
+      total: 100,
+      status: "running",
+      provider: "hf",
+      model_ref: "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      variant: "Q8_0",
+      files_total: 1,
+      files_done: 0,
+      speed_bps: 1_000_000,
+      dest: "/tmp/models",
+    };
+    const pendingDraft: EmailDraft = {
+      id: "draft_zero",
+      status: "draft",
+      channel_id: "ch_mail",
+      from: "assistant@example.com",
+      to: ["owner@example.com"],
+      cc: [],
+      bcc: [],
+      subject: "Riepilogo",
+      body: "Bozza pronta per la revisione.",
+      attachments: [],
+      created_by: "assistant",
+      source: "chat",
+      content_hash: "a".repeat(64),
+      revision: 1,
+      created_at: "2026-12-19T08:00:00Z",
+      updated_at: "2026-12-19T08:00:00Z",
+    };
+
+    const simpleView = await renderApp({
+      route: "/chat",
+      mode: "simple",
+      api: new EmptySessionsMock({ downloads: [activeDownload], emailDrafts: [pendingDraft] }),
+    });
+    await screen.findByRole("button", { name: "Inizia una chat" });
+    expect(await screen.findByRole("region", { name: "Download in corso" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Bozze di posta da rivedere" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Aggiornamenti dall'assistente" })).toBeInTheDocument();
+    simpleView.unmount();
+
+    await renderApp({
+      route: "/chat",
+      mode: "developer",
+      api: new EmptySessionsMock({ downloads: [activeDownload], emailDrafts: [pendingDraft] }),
+    });
+    await screen.findByRole("button", { name: "Nuova sessione" });
+    expect(screen.queryByRole("region", { name: "Download in corso" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bozze di posta da rivedere" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Aggiornamenti dall'assistente" })).toBeNull();
+  });
 
   it("pins a chat into the top Pinned group and hides archived chats behind the Archived toggle", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
