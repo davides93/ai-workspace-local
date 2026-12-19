@@ -86,6 +86,7 @@ export function SessionList({
     <div className="ws-sessions-in">
       {simple ? (
         <div className="ws-sessions-brand">
+          <h2 className="sr-only">{tr("chat.sessioni")}</h2>
           <div className="brand">
             <div className="brand-mark"><Icon name="bolt" size={18} /></div>
             <div className="brand-text">
