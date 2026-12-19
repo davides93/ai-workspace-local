@@ -139,7 +139,9 @@ pub(crate) struct RunHandle {
     session_id: Option<String>,
     cancel: CancellationToken,
     events: Vec<SeqEvent>,
+    images: Vec<SessionImage>,
     done: bool,
+    persisted: bool,
     /// Who started the run, for the runs the server starts for a person (see [`RunOrigin`]).
     origin: Option<RunOrigin>,
 }
@@ -166,6 +168,21 @@ const NOT_OWNER_MESSAGE: &str =
 /// with `browser_`. Shared by tool filtering, runtime refusal, and approval checks.
 pub fn is_browser_tool(name: &str) -> bool {
     name.starts_with("browser_")
+}
+
+fn extract_session_image(run_id: &str, ev: &AgEvent) -> Option<SessionImage> {
+    let AgEvent::Custom { name, value } = ev else { return None };
+    if name != aiw_agent::runner::IMAGE_EVENT {
+        return None;
+    }
+    let field = |k: &str| value.get(k).and_then(Value::as_str);
+    let (Some(tool_call_id), Some(mime), Some(data)) = (field("toolCallId"), field("mime"), field("data")) else {
+        return None;
+    };
+    if !mime.starts_with("image/") || data.is_empty() {
+        return None;
+    }
+    Some(SessionImage { run_id: run_id.into(), tool_call_id: tool_call_id.into(), mime: mime.into(), data: data.into() })
 }
 
 pub(crate) struct PendingApproval {
@@ -2190,6 +2207,7 @@ impl Engine {
 
     pub(crate) fn emit(&self, run_id: &str, ev: AgEvent) {
         let terminal = ev.is_terminal();
+        let image = extract_session_image(run_id, &ev);
         let timed = TimedEvent::now(ev);
         let mut to_persist = None;
         let seq = {
@@ -2198,11 +2216,16 @@ impl Engine {
                 session_id: None,
                 cancel: CancellationToken::new(),
                 events: vec![],
+                images: vec![],
                 done: false,
+                persisted: false,
                 origin: None,
             });
             let seq = h.events.len() as u64;
             h.events.push(SeqEvent { seq, event: timed.clone() });
+            if let Some(img) = image {
+                h.images.push(img);
+            }
             if terminal {
                 h.done = true;
                 to_persist = Some(h.events.clone());
@@ -2211,7 +2234,11 @@ impl Engine {
         };
         let _ = self.0.bus.send(RunEventMsg { run_id: run_id.to_string(), seq, event: timed });
         if let Some(evs) = to_persist {
-            let _ = self.0.store.save_events(run_id, &evs);
+            if self.0.store.save_events(run_id, &evs).is_ok() {
+                if let Some(h) = self.0.runs.lock().unwrap().get_mut(run_id) {
+                    h.persisted = true;
+                }
+            }
         }
     }
 
@@ -2232,25 +2259,46 @@ impl Engine {
         self.0.store.session(session_id)?; // an unknown session is a 404, not "no images"
         let mut out: Vec<SessionImage> = Vec::new();
         let mut total = 0usize;
-        // Newest first, so that going over the cap drops the oldest images.
-        'runs: for run in self.0.store.session_runs(session_id)?.into_iter().rev() {
-            for ev in self.run_events(&run.id).into_iter().rev() {
-                let AgEvent::Custom { name, value } = &ev.event.event else { continue };
-                if name != aiw_agent::runner::IMAGE_EVENT {
-                    continue;
+        let mut seen_runs: HashSet<String> = HashSet::new();
+
+        // Unpersisted in-memory runs first (newest first), then persisted image events from SQLite.
+        let mut in_memory: Vec<(bool, String, Vec<SessionImage>)> = {
+            let runs = self.0.runs.lock().unwrap();
+            runs.iter()
+                .filter(|(_, h)| !h.persisted && h.session_id.as_deref() == Some(session_id))
+                .map(|(run_id, h)| (h.done, run_id.clone(), h.images.clone()))
+                .collect()
+        };
+        in_memory.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+
+        let mut capped = false;
+        'mem: for (_, run_id, images) in in_memory {
+            seen_runs.insert(run_id);
+            for img in images.into_iter().rev() {
+                if total + img.data.len() > max_chars {
+                    capped = true;
+                    break 'mem;
                 }
-                let field = |k: &str| value.get(k).and_then(Value::as_str);
-                let (Some(tool_call_id), Some(mime), Some(data)) = (field("toolCallId"), field("mime"), field("data")) else { continue };
-                if !mime.starts_with("image/") || data.is_empty() {
-                    continue;
-                }
-                if total + data.len() > max_chars {
-                    break 'runs;
-                }
-                total += data.len();
-                out.push(SessionImage { run_id: run.id.clone(), tool_call_id: tool_call_id.into(), mime: mime.into(), data: data.into() });
+                total += img.data.len();
+                out.push(img);
             }
         }
+
+        if !capped {
+            for (run_id, json) in self.0.store.session_image_events(session_id)? {
+                if seen_runs.contains(&run_id) {
+                    continue;
+                }
+                let Ok(ev) = serde_json::from_str::<TimedEvent>(&json) else { continue };
+                let Some(img) = extract_session_image(&run_id, &ev.event) else { continue };
+                if total + img.data.len() > max_chars {
+                    break;
+                }
+                total += img.data.len();
+                out.push(img);
+            }
+        }
+
         out.reverse();
         Ok(out)
     }
@@ -2770,7 +2818,15 @@ impl Engine {
             }
             runs.insert(
                 run_id.clone(),
-                RunHandle { session_id: Some(session_id.into()), cancel: cancel.clone(), events: vec![], done: false, origin },
+                RunHandle {
+                    session_id: Some(session_id.into()),
+                    cancel: cancel.clone(),
+                    events: vec![],
+                    images: vec![],
+                    done: false,
+                    persisted: false,
+                    origin,
+                },
             );
         }
         // The files are written now that the run is registered (a second run on the session is

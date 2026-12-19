@@ -36,6 +36,19 @@ describe("HttpTransport", () => {
     expect(t.capabilities).toEqual({ demo: false, native: false, pairing: true });
   });
 
+  it("calls POST /kill and returns typed shutdown counts", async () => {
+    const payload = { runs: 2, workflows: 1, approvals: 1, questions: 0, secret_requests: 0, training: 1, channels: 2, sidecars: 1, browser: true };
+    const calls: { method: string; url: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url });
+      return new Response(JSON.stringify(payload), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    const res = await t.kill();
+    expect(calls).toEqual([{ method: "POST", url: "http://h/api/kill" }]);
+    expect(res).toEqual(payload);
+  });
+
   it("calls the MCP paths (reconnect, sign-in, prompts, questions)", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
