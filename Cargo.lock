@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-agent"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-runtimes",
@@ -73,7 +73,6 @@ dependencies = [
  "criterion",
  "futures",
  "globset",
- "regex",
  "rhai",
  "serde",
  "serde_json",
@@ -85,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-cli"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-engine",
@@ -95,41 +94,41 @@ dependencies = [
  "aiw-server",
  "anyhow",
  "clap",
+ "jiff",
  "serde_json",
  "tokio",
- "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "aiw-core"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "dirs 6.0.0",
  "jiff",
  "libc",
  "regex",
+ "reqwest 0.12.28",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "aiw-desktop"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-engine",
- "aiw-runtimes",
  "aiw-server",
  "aiw-tools",
  "jni",
- "serde",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -145,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-engine"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-agent",
  "aiw-core",
@@ -165,6 +164,7 @@ dependencies = [
  "futures",
  "globset",
  "ignore",
+ "jiff",
  "keyring-core",
  "pdf-extract",
  "rcgen",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-eval"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-agent",
  "aiw-core",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-hw"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "libc",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-models"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-hw",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-runtimes"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "async-trait",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-server"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-engine",
@@ -278,6 +278,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jiff",
  "mdns-sd",
  "qrcode",
  "reqwest 0.12.28",
@@ -298,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-tools"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-tools",
@@ -311,6 +312,7 @@ dependencies = [
  "globset",
  "ignore",
  "image",
+ "jiff",
  "rcgen",
  "regex",
  "reqwest 0.12.28",
@@ -333,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-winsandbox"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
@@ -341,11 +343,12 @@ dependencies = [
 
 [[package]]
 name = "aiw-workflow"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "async-trait",
  "futures",
+ "jiff",
  "jiff-cron",
  "regex",
  "serde",
@@ -6130,7 +6133,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-aiw-native"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-runtimes",

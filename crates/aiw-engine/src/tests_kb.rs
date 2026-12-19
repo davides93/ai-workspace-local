@@ -625,7 +625,7 @@ async fn the_tool_is_offered_only_with_a_collection_and_scoped_by_the_agents_lis
     let none = e.kb_tool(&[], "kb_search", &json!({"query": "zebra"})).await.unwrap();
     assert!(none.starts_with("Nessun passaggio trovato"), "{none}");
     // With the meaning of the question too.
-    let sem = e.kb_tool_with(&[], &[], &json!({"query": "il canone"}), themes()).await.unwrap();
+    let sem = e.kb_tool_with(&[], &json!({"query": "il canone"}), themes()).await.unwrap();
     assert!(!sem.text.contains("Ricerca solo per parole chiave") || sem.text.contains("uno.txt"));
     assert!(sem.hits.iter().any(|h| h.document_name == "uno.txt" && h.part == 1), "structured hits returned alongside model text");
 }
@@ -717,17 +717,14 @@ async fn per_turn_collection_scoping_intersects_with_agent_allow_list_and_emits_
     add_files(&e, &a.id, vec![up("contratto.txt", b"Il canone mensile di affitto e di 500 euro.")]).await;
     add_files(&e, &b.id, vec![up("fattura.txt", b"Il canone mensile di energia e di 120 euro.")]).await;
 
-    // 1. Intersection rules on kb_scope_for_turn:
+    // 1. Intersection rules on effective_kb_scope:
     // Unrestricted agent + turn scope [a] -> only [a].
-    let only_a = e.kb_scope_for_turn(&[], std::slice::from_ref(&a.id)).unwrap();
-    assert_eq!(only_a.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec![a.id.as_str()]);
+    assert_eq!(Engine::effective_kb_scope(&[], Some(std::slice::from_ref(&a.id))), Some(vec![a.id.clone()]));
     // Restricted agent [a] + turn scope [a, b] -> only [a] (never widens).
-    let intersected = e.kb_scope_for_turn(std::slice::from_ref(&a.id), &[a.id.clone(), b.id.clone()]).unwrap();
-    assert_eq!(intersected.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec![a.id.as_str()]);
+    assert_eq!(Engine::effective_kb_scope(std::slice::from_ref(&a.id), Some(&[a.id.clone(), b.id.clone()])), Some(vec![a.id.clone()]));
     // Restricted agent [a] + disjoint turn scope [b] -> empty (never falls back to all).
-    let disjoint = e.kb_scope_for_turn(std::slice::from_ref(&a.id), std::slice::from_ref(&b.id)).unwrap();
-    assert!(disjoint.is_empty(), "disjoint turn scope must never widen agent allow-list");
-    assert!(!e.kb_available_for_turn(std::slice::from_ref(&a.id), std::slice::from_ref(&b.id)));
+    assert_eq!(Engine::effective_kb_scope(std::slice::from_ref(&a.id), Some(std::slice::from_ref(&b.id))), Some(vec![]));
+    assert!(!e.kb_available_scoped(std::slice::from_ref(&a.id), Some(std::slice::from_ref(&b.id))));
 
     // 2. Live run with per-turn scope [a]: kb_search sees only contratto.txt and emits aiw.citations.
     let turns = vec![
@@ -737,7 +734,7 @@ async fn per_turn_collection_scoping_intersects_with_agent_allow_list_and_emits_
     let backend = ScriptedBackend::new(turns);
     e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
     let s = e.create_session("operator", None).unwrap();
-    let run = e.start_run_from_scoped(&s.id, "Quanto è il canone?".into(), None, None, vec![], None, vec![a.id.clone()]).await.unwrap();
+    let run = e.start_run_scoped(&s.id, "Quanto è il canone?".into(), None, None, vec![], None, vec![a.id.clone()]).await.unwrap();
     wait_finished(&e, &run).await;
 
     {
@@ -775,7 +772,7 @@ async fn per_turn_collection_scoping_intersects_with_agent_allow_list_and_emits_
     let probe = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Non ho accesso a quella raccolta.")]);
     e.register_native_runtime("llama-embedded", Arc::new(probe.clone()));
     let s2 = e.create_session(&solo_a.id, None).unwrap();
-    let run2 = e.start_run_from_scoped(&s2.id, "Cerca nelle fatture".into(), None, None, vec![], None, vec![b.id.clone()]).await.unwrap();
+    let run2 = e.start_run_scoped(&s2.id, "Cerca nelle fatture".into(), None, None, vec![], None, vec![b.id.clone()]).await.unwrap();
     wait_finished(&e, &run2).await;
     let reqs2 = probe.requests.lock().unwrap();
     assert!(!reqs2[0].tools.iter().any(|t| t.function.name == "kb_search"), "disjoint scope disables kb_search");
@@ -867,7 +864,7 @@ async fn kb_search_and_tool_use_prefix_index_and_zero_count_subqueries() {
 
     // kb_tool_with: zero correlated count subqueries and resolves scope only once per call.
     e.0.store.reset_kb_query_counts();
-    let out = e.kb_tool_with(std::slice::from_ref(&a.id), &[], &json!({"query": "canone mensile"}), Embedder::Off).await.unwrap();
+    let out = e.kb_tool_with(std::slice::from_ref(&a.id), &json!({"query": "canone mensile"}), Embedder::Off).await.unwrap();
     assert!(out.text.contains("uno.txt"), "{}", out.text);
     assert_eq!(e.0.store.kb_query_counts(), (0, 1), "kb_tool_with must run 0 count queries and resolve scope once");
 }
@@ -965,4 +962,146 @@ async fn kb_semantic_offloads_10k_vector_scan_and_preserves_ranking_with_concurr
     let ids: Vec<&str> = found.hits.iter().map(|h| h.chunk_id.as_str()).collect();
     assert_eq!(ids, vec!["chk_09999", "chk_05000", "chk_00010"], "top-k ranking must remain exact across 10k batched scan");
     assert_eq!(latencies_us.len(), 40);
+}
+
+#[tokio::test]
+async fn per_turn_allowlist_intersection_empty_scope_and_multi_collection_search() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let (a, b, c) = (col(&e, "Alfa"), col(&e, "Beta"), col(&e, "Gamma"));
+    add_files(&e, &a.id, vec![up("alfa.txt", b"il canone della casa alfa")]).await;
+    add_files(&e, &b.id, vec![up("beta.txt", b"il canone del garage beta")]).await;
+    add_files(&e, &c.id, vec![up("gamma.txt", b"il canone dell ufficio gamma")]).await;
+
+    // 1. Agent unrestricted + turn selects [Alfa, Beta]: omitting collection/collections searches both, excludes Gamma.
+    let turn_ab = vec![a.id.clone(), b.id.clone()];
+    let both = e.kb_tool_scoped(&[], Some(&turn_ab), "kb_search", &json!({"query": "canone"})).await.unwrap();
+    assert!(both.contains("alfa.txt") && both.contains("beta.txt") && !both.contains("gamma.txt"), "{both}");
+
+    // 2. Multi-collection `collections` array (by name and by ID) merges hits from requested collections.
+    let multi =
+        e.kb_tool_scoped(&[], Some(&turn_ab), "kb_search", &json!({"query": "canone", "collections": ["Alfa", b.id]})).await.unwrap();
+    assert!(multi.contains("alfa.txt") && multi.contains("beta.txt") && !multi.contains("gamma.txt"), "{multi}");
+
+    // 3. Requesting an unselected collection via `collection` or `collections` returns Error::Denied.
+    let denied_single =
+        e.kb_tool_scoped(&[], Some(&turn_ab), "kb_search", &json!({"query": "canone", "collection": "Gamma"})).await.unwrap_err();
+    assert!(matches!(denied_single, Error::Denied(_)), "{denied_single:?}");
+    let denied_multi = e
+        .kb_tool_scoped(&[], Some(&turn_ab), "kb_search", &json!({"query": "canone", "collections": ["Alfa", "Gamma"]}))
+        .await
+        .unwrap_err();
+    assert!(matches!(denied_multi, Error::Denied(_)), "{denied_multi:?}");
+
+    // 4. Intersection: agent allows [Alfa, Beta], turn selects [Beta, Gamma] -> effective scope is [Beta] only.
+    let agent_ab = vec![a.id.clone(), b.id.clone()];
+    let turn_bc = vec![b.id.clone(), c.id.clone()];
+    assert_eq!(Engine::effective_kb_scope(&agent_ab, Some(&turn_bc)), Some(vec![b.id.clone()]));
+    assert!(e.kb_available_scoped(&agent_ab, Some(&turn_bc)));
+    let narrowed = e.kb_tool_scoped(&agent_ab, Some(&turn_bc), "kb_search", &json!({"query": "canone"})).await.unwrap();
+    assert!(narrowed.contains("beta.txt") && !narrowed.contains("alfa.txt") && !narrowed.contains("gamma.txt"), "{narrowed}");
+    let denied_a =
+        e.kb_tool_scoped(&agent_ab, Some(&turn_bc), "kb_search", &json!({"query": "canone", "collection": "Alfa"})).await.unwrap_err();
+    assert!(matches!(denied_a, Error::Denied(_)), "{denied_a:?}");
+    let denied_c =
+        e.kb_tool_scoped(&agent_ab, Some(&turn_bc), "kb_search", &json!({"query": "canone", "collection": "Gamma"})).await.unwrap_err();
+    assert!(matches!(denied_c, Error::Denied(_)), "{denied_c:?}");
+
+    // 5. Empty intersection: agent allows [Alfa], turn selects [Beta] -> effective scope is strictly empty (never all).
+    let agent_a = vec![a.id.clone()];
+    let turn_b = vec![b.id.clone()];
+    assert_eq!(Engine::effective_kb_scope(&agent_a, Some(&turn_b)), Some(vec![]));
+    assert!(!e.kb_available_scoped(&agent_a, Some(&turn_b)));
+    let base = e.agent("operator").unwrap();
+    let agent_only_a = AgentProfile { knowledge: agent_a.clone(), ..base.clone() };
+    assert!(e.kb_prompt_scoped(&agent_only_a, Some(&turn_b)).is_none());
+    let denied_empty_a =
+        e.kb_tool_scoped(&agent_a, Some(&turn_b), "kb_search", &json!({"query": "canone", "collection": "Alfa"})).await.unwrap_err();
+    assert!(matches!(denied_empty_a, Error::Denied(_)), "{denied_empty_a:?}");
+    let empty_unfiltered = e.kb_tool_scoped(&agent_a, Some(&turn_b), "kb_search", &json!({"query": "canone"})).await.unwrap();
+    assert!(empty_unfiltered.contains("vuota"), "empty intersection must not fall back to all: {empty_unfiltered}");
+
+    // 6. Missing collection IDs in turn allowlist -> effective scope is empty, never falls back to all.
+    let missing = vec!["kbk_non_esiste".to_string()];
+    assert!(!e.kb_available_scoped(&[], Some(&missing)));
+    assert!(e.kb_prompt_scoped(&base, Some(&missing)).is_none());
+    let denied_missing =
+        e.kb_tool_scoped(&[], Some(&missing), "kb_search", &json!({"query": "canone", "collection": "Alfa"})).await.unwrap_err();
+    assert!(matches!(denied_missing, Error::Denied(_)), "{denied_missing:?}");
+}
+
+#[tokio::test]
+async fn scoped_run_keeps_clean_title_and_topic_and_propagates_allowlist_to_subagents() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let (a, b, c) = (col(&e, "Alfa"), col(&e, "Beta"), col(&e, "Gamma"));
+    add_files(&e, &a.id, vec![up("alfa.txt", b"scadenza alfa 10 marzo")]).await;
+    add_files(&e, &b.id, vec![up("beta.txt", b"scadenza beta 20 aprile")]).await;
+    add_files(&e, &c.id, vec![up("gamma.txt", b"scadenza gamma 30 maggio")]).await;
+
+    // Parent calls kb_search (no collection arg -> searches only Alfa + Beta), then delegates to planner.
+    // Sub-agent (planner) tries to access Gamma (must be Denied) and then searches with no collection arg (sees only Alfa + Beta).
+    let turns = vec![
+        ScriptedBackend::tool_turn("c1", "kb_search", json!({"query": "scadenza"})),
+        ScriptedBackend::tool_turn("c2", "agent", json!({"agent": "planner", "task": "controlla le scadenze"})),
+        // Sub-agent turn 1: attempt excluded collection Gamma
+        ScriptedBackend::tool_turn("s1", "kb_search", json!({"query": "scadenza", "collection": "Gamma"})),
+        // Sub-agent turn 2: unscoped kb_search within inherited allowlist
+        ScriptedBackend::tool_turn("s2", "kb_search", json!({"query": "scadenza"})),
+        // Sub-agent final answer
+        ScriptedBackend::text_turn("Scadenze verificate."),
+        // Parent final answer
+        ScriptedBackend::text_turn("Ecco le scadenze di Alfa e Beta."),
+    ];
+    let backend = ScriptedBackend::new(turns);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+
+    let s = e.create_session("operator", None).unwrap();
+    let run = e
+        .start_run_scoped(
+            &s.id,
+            "Confronta le spese del mutuo e le tasse".into(),
+            None,
+            None,
+            vec![],
+            None,
+            vec![a.id.clone(), b.id.clone()],
+        )
+        .await
+        .unwrap();
+    wait_finished(&e, &run).await;
+
+    // Clean session title (no `[Documenti: ...]` prefix) and clean topic classification.
+    let updated = e.session(&s.id).unwrap();
+    assert_eq!(updated.title, "Confronta le spese del mutuo e le tasse");
+    let msgs = e.messages(&s.id).unwrap();
+    assert_eq!(msgs[0].content, "Confronta le spese del mutuo e le tasse");
+    e.update_session_topic_bg(&s.id);
+    let titled = e.session(&s.id).unwrap();
+    assert_ne!(titled.topic.as_deref(), Some("Files & PDFs"), "clean prompt must not be biased to Files & PDFs: {:?}", titled.topic);
+
+    let reqs = backend.requests.lock().unwrap();
+    // Parent system prompt lists Alfa and Beta, not Gamma.
+    let parent_sys = reqs[0].messages[0].text();
+    assert!(parent_sys.contains("«Alfa»") && parent_sys.contains("«Beta»") && !parent_sys.contains("«Gamma»"), "{parent_sys}");
+
+    // Parent tool result from c1 contains alfa.txt and beta.txt, never gamma.txt.
+    let parent_after_kb = reqs[1].messages.iter().map(|m| m.text()).collect::<Vec<_>>().join("\n");
+    assert!(
+        parent_after_kb.contains("alfa.txt") && parent_after_kb.contains("beta.txt") && !parent_after_kb.contains("gamma.txt"),
+        "{parent_after_kb}"
+    );
+
+    // Sub-agent system prompt (reqs[2]) also lists only Alfa and Beta, not Gamma.
+    let sub_sys = reqs[2].messages[0].text();
+    assert!(sub_sys.contains("«Alfa»") && sub_sys.contains("«Beta»") && !sub_sys.contains("«Gamma»"), "{sub_sys}");
+
+    // Sub-agent attempt on Gamma (reqs[3]) was denied.
+    let sub_after_denied = reqs[3].messages.iter().map(|m| m.text()).collect::<Vec<_>>().join("\n");
+    assert!(sub_after_denied.contains("non è a disposizione"), "sub-agent request for Gamma must be denied: {sub_after_denied}");
+
+    // Sub-agent unscoped kb_search (reqs[4]) saw only alfa.txt and beta.txt, never gamma.txt.
+    let sub_after_scoped = reqs[4].messages.iter().map(|m| m.text()).collect::<Vec<_>>().join("\n");
+    assert!(
+        sub_after_scoped.contains("alfa.txt") && sub_after_scoped.contains("beta.txt") && !sub_after_scoped.contains("gamma.txt"),
+        "{sub_after_scoped}"
+    );
 }

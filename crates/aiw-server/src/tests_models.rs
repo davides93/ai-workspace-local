@@ -733,3 +733,61 @@ async fn remote_model_url_requires_owner_scope_and_blocks_loopback() {
     .await;
     assert_eq!(st, StatusCode::OK, "{v}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn model_and_diagnostics_routes_do_not_block_single_tokio_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(dir.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let models_dir = e.data_dirs().models();
+    let bytes = gguf(256);
+    for i in 0..160 {
+        let p = models_dir.join(format!("group-{}/model-{i:03}-Q4_K_M.gguf", i / 20));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, &bytes).unwrap();
+    }
+    let lmstudio = dir.path().join("lmstudio");
+    for i in 0..80 {
+        let p = lmstudio.join(format!("org-{}/ext-{i:03}-Q4_K_M.gguf", i / 20));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, &bytes).unwrap();
+    }
+    e.set_external_roots(aiw_models::ExternalRoots { lmstudio: vec![lmstudio], ..Default::default() });
+    let app = router(e, None);
+
+    // Warm up the router once with the lightweight probe.
+    let (st, _) = dispatch(app.clone(), "GET", "/api/models/providers", None).await;
+    assert_eq!(st, 200);
+
+    for route in ["/api/models", "/api/recommend", "/api/diagnostics"] {
+        let app_heavy = app.clone();
+        let route_owned = route.to_string();
+        let started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let started_heavy = started.clone();
+        let heavy = tokio::spawn(async move {
+            started_heavy.notify_one();
+            dispatch(app_heavy, "GET", &route_owned, None).await
+        });
+        started.notified().await;
+        let start = std::time::Instant::now();
+        let app_probe = app.clone();
+        let (probe_st, _) = tokio::spawn(async move { dispatch(app_probe, "GET", "/api/models/providers", None).await }).await.unwrap();
+        let probe_elapsed = start.elapsed();
+        assert_eq!(probe_st, 200);
+        let (heavy_st, heavy_body) = heavy.await.unwrap();
+        assert_eq!(heavy_st, 200, "{route}: {heavy_body}");
+        eprintln!("[concurrency] route={route} probe_elapsed={probe_elapsed:?}");
+        assert!(
+            probe_elapsed < std::time::Duration::from_millis(5),
+            "route {route} stalled the single Tokio worker thread: concurrent probe took {probe_elapsed:?}"
+        );
+    }
+}

@@ -224,8 +224,8 @@ impl Engine {
 
     /// Tasks served to other agents over A2A (kept in SQLite for a day).
     pub fn a2a_put_task(&self, task: &Value, session: Option<&str>) -> Result<()> {
-        let cutoff = aiw_core::datetime::Utc::now() - aiw_core::datetime::Duration::hours(24);
-        let _ = self.0.store.a2a_cleanup(&cutoff.to_rfc3339_opts(aiw_core::datetime::SecondsFormat::Millis, true));
+        let cutoff = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24);
+        let _ = self.0.store.a2a_cleanup(&aiw_core::datetime::format_rfc3339_utc(cutoff, aiw_core::datetime::SecondsFormat::Millis, true));
         self.0.store.a2a_put(task, session)
     }
     pub fn a2a_task(&self, id: &str) -> Result<Option<(Value, Option<String>)>> {

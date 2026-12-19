@@ -287,3 +287,85 @@ async fn the_embeddings_endpoint_needs_the_same_token_as_the_chat_completions() 
     let (st, _, _) = send(&app, "POST", "/v1/embeddings", Some([127, 0, 0, 1]), None, Some(body)).await;
     assert_eq!(st, StatusCode::OK, "loopback needs no token, like the chat");
 }
+
+#[tokio::test]
+async fn the_embeddings_endpoint_enforces_routing_mode_for_remote_runtimes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingEmbed {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for CountingEmbed {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(texts.iter().map(|t| vec![t.chars().count() as f32, 0.25]).collect())
+        }
+    }
+
+    let (app, e, _d, _w) = super::tests::app().await;
+    let remote_calls = Arc::new(AtomicUsize::new(0));
+    let peer_calls = Arc::new(AtomicUsize::new(0));
+    e.register_native_runtime("remote-openai", Arc::new(CountingEmbed { calls: remote_calls.clone() }));
+    e.register_native_runtime("aiw-peer", Arc::new(CountingEmbed { calls: peer_calls.clone() }));
+    e.save_profile(aiw_core::api::InferenceProfile {
+        id: "cloud-embed".into(),
+        name: "Cloud Embed".into(),
+        description: None,
+        runtime_id: "remote-openai".into(),
+        model: "text-embedding-3-small".into(),
+        params: aiw_core::api::InferenceParams::default(),
+    })
+    .unwrap();
+
+    for mode in ["local_only", "hybrid_ask"] {
+        e.set_config("global", "routing.mode", json!(mode)).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+
+        for model in ["remote-openai/text-embedding-3-small", "aiw-peer/text-embedding-3-small", "cloud-embed"] {
+            let (st, v) =
+                dispatch(app.clone(), "POST", "/v1/embeddings", Some(json!({"model": model, "input": "routing-policy-canary"}))).await;
+            assert_eq!(st, 403, "{model} under {mode} -> {v}");
+        }
+
+        // Bare OpenAI model name falls back to local Auto and returns 503 when no local embedder is running.
+        let (st, v) =
+            dispatch(app.clone(), "POST", "/v1/embeddings", Some(json!({"model": "text-embedding-3-small", "input": "ciao"}))).await;
+        assert_eq!(st, 503, "bare model under {mode} -> {v}");
+        assert_eq!(remote_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(peer_calls.load(Ordering::SeqCst), 0);
+    }
+
+    // Under hybrid_auto with privacy.allow_cloud_models = false: still 403.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    for model in ["remote-openai/text-embedding-3-small", "aiw-peer/text-embedding-3-small", "cloud-embed"] {
+        let (st, v) =
+            dispatch(app.clone(), "POST", "/v1/embeddings", Some(json!({"model": model, "input": "routing-policy-canary"}))).await;
+        assert_eq!(st, 403, "{model} with cloud disabled -> {v}");
+    }
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(peer_calls.load(Ordering::SeqCst), 0);
+
+    // Under hybrid_auto with privacy.allow_cloud_models = true: succeeds with 200.
+    e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    for model in ["remote-openai/text-embedding-3-small", "aiw-peer/text-embedding-3-small", "cloud-embed"] {
+        let (st, v) =
+            dispatch(app.clone(), "POST", "/v1/embeddings", Some(json!({"model": model, "input": "routing-policy-canary"}))).await;
+        assert_eq!(st, 200, "{model} under hybrid_auto -> {v}");
+        assert_eq!(v["data"][0]["embedding"], json!([21.0, 0.25]));
+    }
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(peer_calls.load(Ordering::SeqCst), 1);
+}

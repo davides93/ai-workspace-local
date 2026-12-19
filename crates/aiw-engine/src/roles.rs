@@ -5,6 +5,7 @@
 //! ([`aiw_agent::roles::collapse_single_model_conflicts`]) and the reason goes in the run events.
 
 use crate::adviser::{self, CloudPlanner, MainModel, PeerPlanner, RolePick};
+use crate::router::SessionRoutingPolicy;
 use crate::{defaults, router, Engine};
 use aiw_agent::roles::{collapse_single_model_conflicts, RoleModel, RolePlan};
 use aiw_agent::HybridConfig;
@@ -18,9 +19,9 @@ fn name_reasons(model: &str) -> bool {
 }
 
 impl Engine {
-    /// True when hybrid policy and global cloud egress gate allow remote/cloud routing.
-    pub(crate) fn routing_allows_remote(&self) -> bool {
-        self.routing_mode().allows_remote() && self.allow_cloud_models()
+    /// True when the session routing policy and global cloud egress gate allow remote/cloud routing.
+    pub(crate) fn routing_allows_remote(&self, policy: SessionRoutingPolicy) -> bool {
+        policy.allows_remote()
     }
 
     /// Cloud roles/triggers allowed by the effective configuration.
@@ -33,10 +34,11 @@ impl Engine {
     }
 
     /// Builds an [`InferenceProfile`] targeting `remote-openai` with the mapped cloud model for
-    /// `task_hint` (`plan`, `vision`, `long_context`, `chat`, `agent`, `reasoning`), when hybrid
-    /// mode allows remote calls and `remote-openai` is reachable with a configured cloud model.
-    pub(crate) fn cloud_model_profile(&self, task_hint: &str) -> Option<InferenceProfile> {
-        if !self.routing_allows_remote() {
+    /// `task_hint` (`plan`, `vision`, `long_context`, `chat`, `agent`, `reasoning`), when the
+    /// session routing policy allows remote calls and `remote-openai` is reachable with a
+    /// configured cloud model.
+    pub(crate) fn cloud_model_profile(&self, task_hint: &str, policy: SessionRoutingPolicy) -> Option<InferenceProfile> {
+        if !self.routing_allows_remote(policy) {
             return None;
         }
         let info = self.0.runtimes.info("remote-openai").ok()?;
@@ -53,23 +55,35 @@ impl Engine {
 
     /// Hybrid escalation configuration passed into `RunInput` for pre-turn vision and long-context
     /// checks and cloud budget enforcement.
-    pub(crate) fn hybrid_config(&self, base_profile: &InferenceProfile) -> Option<HybridConfig> {
-        let mode = self.routing_mode();
-        if !mode.allows_remote() || !self.allow_cloud_models() {
+    pub(crate) fn hybrid_config(&self, base_profile: &InferenceProfile, policy: SessionRoutingPolicy) -> Option<HybridConfig> {
+        if !policy.allows_remote() {
             return None;
         }
         let cloud_roles = self.routing_cloud_roles();
         let local_supports_vision = base_profile.runtime_id == "remote-openai"
-            || self.0.models.read().unwrap().iter().any(|m| m.id == base_profile.model && m.capabilities.iter().any(|c| c == "vision"));
-        let vision_profile = if cloud_roles.iter().any(|r| r == "vision") { self.cloud_model_profile("vision") } else { None };
+            || (self.runtime_supports_vision(&base_profile.runtime_id).unwrap_or(true)
+                && self
+                    .0
+                    .models
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.id == base_profile.model && m.capabilities.iter().any(|c| c == "vision")));
+        let vision_profile = if cloud_roles.iter().any(|r| r == "vision") { self.cloud_model_profile("vision", policy) } else { None };
         let long_context_profile =
-            if cloud_roles.iter().any(|r| r == "long_context") { self.cloud_model_profile("long_context") } else { None };
-        Some(HybridConfig { mode: mode.as_str().to_string(), cloud_roles, local_supports_vision, vision_profile, long_context_profile })
+            if cloud_roles.iter().any(|r| r == "long_context") { self.cloud_model_profile("long_context", policy) } else { None };
+        Some(HybridConfig { mode: policy.mode_str().to_string(), cloud_roles, local_supports_vision, vision_profile, long_context_profile })
     }
 
     /// The model plan of a run of `agent` whose own model is `base`; `None` when the agent has no
     /// `roles` (one model for everything, as before).
-    pub(crate) fn resolve_roles(&self, agent: &AgentProfile, base: &InferenceProfile) -> Option<RolePlan> {
+    pub(crate) fn resolve_roles(
+        &self,
+        agent: &AgentProfile,
+        base: &InferenceProfile,
+        policy: SessionRoutingPolicy,
+        session_id: Option<&str>,
+    ) -> Option<RolePlan> {
         let roles = agent.roles.as_ref()?;
         let mut plan = RolePlan {
             base_can_reason: self.can_reason(base),
@@ -84,7 +98,7 @@ impl Engine {
             AgentRoles::Auto(_) => {
                 plan.check_enabled = true;
                 let main = MainModel { runtime_id: base.runtime_id.clone(), model: base.model.clone() };
-                let peer = if self.routing_allows_remote() { self.peer_planner() } else { None };
+                let peer = if self.routing_allows_remote(policy) { self.peer_planner() } else { None };
                 let auto = adviser::plan_auto_roles(
                     &self.device(),
                     &self.live_local_models(),
@@ -92,7 +106,7 @@ impl Engine {
                     &defaults::Availability::from_runtimes(&self.0.runtimes.list()),
                     &main,
                     peer.as_ref(),
-                    self.cloud_planner().as_ref(),
+                    self.cloud_planner(policy).as_ref(),
                 );
                 plan.notes.extend(auto.notes);
                 for (role, pick) in [(ModelRole::Plan, auto.plan), (ModelRole::Act, auto.act), (ModelRole::Summarize, auto.summarize)] {
@@ -105,8 +119,15 @@ impl Engine {
                 plan.check_enabled = rp.check.is_some();
                 for role in ModelRole::ALL {
                     let Some(id) = rp.get(role).filter(|s| !s.is_empty()) else { continue };
-                    match self.profile(id) {
-                        Ok(p) => {
+                    match self.profile_routed_for_session(id, session_id) {
+                        Ok((p, _)) => {
+                            if !policy.allows_remote() && self.is_remote_runtime(&p.runtime_id) {
+                                plan.notes.push(format!(
+                                    "Il profilo remoto «{id}» del ruolo {} è bloccato dalla modalità Solo locale della sessione: uso il modello dell'agente.",
+                                    role.as_str()
+                                ));
+                                continue;
+                            }
                             let can_reason = self.can_reason(&p);
                             picks.insert(role, RoleModel { profile: p, can_reason });
                         }
@@ -139,9 +160,9 @@ impl Engine {
         RoleModel { profile, can_reason }
     }
 
-    /// Configured cloud provider that can take the `plan` role when hybrid routing allows it.
-    pub(crate) fn cloud_planner(&self) -> Option<CloudPlanner> {
-        if !self.routing_allows_remote() {
+    /// Configured cloud provider that can take the `plan` role when session routing allows it.
+    pub(crate) fn cloud_planner(&self, policy: SessionRoutingPolicy) -> Option<CloudPlanner> {
+        if !self.routing_allows_remote(policy) {
             return None;
         }
         if !self.routing_cloud_roles().iter().any(|r| r == "plan") {

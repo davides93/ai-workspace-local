@@ -126,6 +126,7 @@ pub fn kb_search_spec() -> aiw_runtimes::ToolSpec {
         json!({"type":"object","properties":{
             "query":{"type":"string","description":"Cosa cercare, in una frase o con le parole chiave"},
             "collection":{"type":"string","description":"Nome o id di una raccolta (assente = tutte)"},
+            "collections":{"type":"array","items":{"type":"string"},"description":"Nomi o id di una o più raccolte in cui cercare (assente = tutte quelle a disposizione)"},
             "max_results":{"type":"integer","minimum":1,"maximum":10,"description":"Quanti passaggi (predefinito 5)"}
         },"required":["query"]}),
     )

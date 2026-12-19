@@ -2,14 +2,14 @@
 
 use super::super::testing::*;
 use super::super::*;
-use aiw_core::datetime::Local;
+use jiff::{SignedDuration, Zoned};
 
 fn today() -> String {
-    Local::now().format("%Y-%m-%d").to_string()
+    Zoned::now().strftime("%Y-%m-%d").to_string()
 }
 
 fn days_ago(n: i64) -> String {
-    (Local::now() - Duration::days(n)).format("%Y-%m-%d").to_string()
+    (&Zoned::now() - SignedDuration::from_hours(n * 24)).strftime("%Y-%m-%d").to_string()
 }
 
 fn account(srv: &FakeImap, security: Security) -> imap::Account {
@@ -314,7 +314,7 @@ async fn imap_per_account_error_does_not_poison_other_accounts_cache_and_uses_st
     // we can simply seed a stale cache entry for `errore`'s key and verify stale fallback returns it.
     let err_key = format!("{}|{}|{}|{}|{}", bad_acct.id, bad_acct.host, bad_acct.port, bad_acct.username, bad_acct.folders.join(","));
     let fallback_mail = Mail {
-        date: Local::now(),
+        date: Zoned::now(),
         from: "stale@example.org".into(),
         subject: "Copia precedente".into(),
         snippet: "fallback".into(),

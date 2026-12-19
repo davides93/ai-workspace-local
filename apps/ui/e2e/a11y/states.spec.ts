@@ -65,18 +65,19 @@ for (const size of SIZES) {
       });
 
       test("simple chat: the strip of the downloads that go on", async ({ page }, info) => {
-        await openApp(page, "/models/catalog", { theme, mode: "developer" });
+        await openApp(page, "/models/explore", { theme, mode: "developer" });
         await startDownloadThenGoSimple(page);
         await expect(page.getByRole("region", { name: "Download in corso" })).toBeVisible();
         // The page's own heading renders a moment after the strip: scan only once it is there.
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Riordino PDF in Downloads", level: 2 })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });
 
       test("simple chat: the menu", async ({ page }, info) => {
         await openApp(page, "/chat", { theme });
-        await page.getByRole("button", { name: "Altro", exact: true }).first().click();
+        await page.getByRole("button", { name: /^Altro\b/ }).first().click();
         await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
       });
@@ -194,7 +195,7 @@ for (const size of SIZES) {
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
-        await page.getByRole("button", { name: "More", exact: true }).first().click();
+        await page.getByRole("button", { name: /^More\b/ }).first().click();
         await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgEvent } from "./types";
-import { ApiError, HttpTransport, pullBody, queryString } from "./http";
+import { ApiError, DEFAULT_TIMEOUT_MS, HttpTransport, LONG_TIMEOUT_MS, pullBody, queryString, RequestTimeoutError } from "./http";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -34,6 +34,19 @@ describe("HttpTransport", () => {
   it("is not a demo and supports pairing", () => {
     const t = new HttpTransport("", null);
     expect(t.capabilities).toEqual({ demo: false, native: false, pairing: true });
+  });
+
+  it("calls POST /kill and returns typed shutdown counts", async () => {
+    const payload = { runs: 2, workflows: 1, approvals: 1, questions: 0, secret_requests: 0, training: 1, channels: 2, sidecars: 1, browser: true };
+    const calls: { method: string; url: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url });
+      return new Response(JSON.stringify(payload), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    const res = await t.kill();
+    expect(calls).toEqual([{ method: "POST", url: "http://h/api/kill" }]);
+    expect(res).toEqual(payload);
   });
 
   it("calls the MCP paths (reconnect, sign-in, prompts, questions)", async () => {
@@ -261,11 +274,22 @@ describe("HttpTransport attachments", () => {
     await t.startRun("s 1", "ciao");
     await t.startRun("s 1", "", undefined, "deep", [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }]);
     await t.startRun("s 1", "x", undefined, undefined, []);
+    await t.startRun("s 1", "confronta", undefined, undefined, undefined, ["kbk_1", "kbk_2"]);
+    await t.startRun("s 1", "vuoto", undefined, undefined, undefined, []);
     expect(await t.getAttachment("s 1", "att/1")).toMatchObject({ name: "a.txt", data: "Y2lhbw==" });
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "GET /sessions/s%201/attachments/att%2F1"]);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "GET /sessions/s%201/attachments/att%2F1",
+    ]);
     expect(JSON.parse(calls[0].body!)).toEqual({ input: "ciao" });
     expect(JSON.parse(calls[1].body!)).toEqual({ input: "", thinking: "deep", attachments: [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }] });
     expect(JSON.parse(calls[2].body!)).toEqual({ input: "x" });
+    expect(JSON.parse(calls[3].body!)).toEqual({ input: "confronta", knowledge_collections: ["kbk_1", "kbk_2"] });
+    expect(JSON.parse(calls[4].body!)).toEqual({ input: "vuoto" });
   });
 });
 
@@ -499,7 +523,7 @@ describe("HttpTransport channels and mail accounts", () => {
     expect(JSON.parse(calls[0].body!)).toEqual({ pinned: true, archived: false });
   });
 
-  it("includes kb_collections in POST /sessions/{id}/runs only when non-empty", async () => {
+  it("includes knowledge_collections in POST /sessions/{id}/runs only when non-empty", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
@@ -508,7 +532,7 @@ describe("HttpTransport channels and mail accounts", () => {
     const t = new HttpTransport("http://h", "tok");
     await t.startRun("s1", "Domanda", undefined, undefined, undefined, ["col-1", "col-2"]);
     await t.startRun("s1", "Domanda libera", undefined, undefined, undefined, []);
-    expect(JSON.parse(calls[0].body!)).toEqual({ input: "Domanda", kb_collections: ["col-1", "col-2"] });
+    expect(JSON.parse(calls[0].body!)).toEqual({ input: "Domanda", knowledge_collections: ["col-1", "col-2"] });
     expect(JSON.parse(calls[1].body!)).toEqual({ input: "Domanda libera" });
   });
 
@@ -539,5 +563,78 @@ describe("HttpTransport channels and mail accounts", () => {
     }
     expect(seenHeaders[0]["Accept-Language"]).toBe("en");
     forceLocale("it");
+  });
+});
+
+describe("HttpTransport timeouts and cancellation", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function hangFetch() {
+    let capturedSignal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        capturedSignal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      });
+    });
+    return () => capturedSignal;
+  }
+
+  it("aborts standard req() calls after the default 30s timeout and throws a localized timeout error", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").system();
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - 1);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("uses the 60s timeout for long-running endpoints like runWorkflow", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").runWorkflow("wf_1");
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("aborts transcribe() after the 60s timeout and throws a localized timeout error", async () => {
+    const getSignal = hangFetch();
+    const p = new HttpTransport("http://h", "tok").transcribe(new Blob(["wav"], { type: "audio/wav" }), "it");
+    const handled = p.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect((err as Error).message).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+  });
+
+  it("forwards the caller AbortSignal in speak() and aborts fetch immediately when the caller cancels", async () => {
+    const getSignal = hangFetch();
+    const caller = new AbortController();
+    const p = new HttpTransport("http://h", "tok").speak({ text: "Ciao.", language: "it" }, caller.signal);
+    const handled = p.catch((e) => e);
+    expect(getSignal()?.aborted).toBe(false);
+    caller.abort();
+    expect(getSignal()?.aborted).toBe(true);
+    const err = await handled;
+    expect(err).not.toBeInstanceOf(RequestTimeoutError);
+    expect((err as DOMException).name).toBe("AbortError");
   });
 });

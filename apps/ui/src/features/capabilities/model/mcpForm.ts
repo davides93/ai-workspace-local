@@ -2,6 +2,7 @@ import type { McpSandbox, McpServer } from "../../../shared/api/types";
 import { duplicateKeys, recordToRows, rowsToRecord, strayMasks, type KvRow } from "../../../shared/lib/kvRows";
 import { isSecretName, SECRET_MASK } from "../../../shared/lib/secrets";
 import { joinShellWords, splitShellWords } from "../../../shared/lib/tokens";
+import { isHttpUrl } from "../../../shared/lib/url";
 
 import { t } from "../../../shared/i18n";
 export type McpTransportKind = "stdio" | "http";
@@ -86,16 +87,6 @@ export function draftToPayload(d: McpDraft): McpPayload {
 
 export type McpErrors = Partial<Record<"name" | "command" | "url" | "env" | "headers", string>>;
 
-/** An `http(s)` URL with a host, as the backend's `validate_mcp` requires. */
-export function isHttpUrl(s: string): boolean {
-  try {
-    const u = new URL(s);
-    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname !== "";
-  } catch {
-    return false;
-  }
-}
-
 const strayMessage = (names: string[]) =>
   t("capabilities.il_valore_di_e_nascosto", { names: names.join(", "), mask: SECRET_MASK });
 
@@ -117,7 +108,7 @@ export function validateDraft(d: McpDraft, others: string[]): McpErrors {
     else if (stray.length) e.env = strayMessage(stray);
   } else {
     if (!d.url.trim()) e.url = t("capabilities.serve_l_indirizzo_del_server");
-    else if (!isHttpUrl(d.url.trim())) e.url = t("capabilities.l_indirizzo_deve_iniziare_con");
+    else if (!isHttpUrl(d.url)) e.url = t("capabilities.l_indirizzo_deve_iniziare_con");
     const dup = duplicateKeys(d.headers, true);
     const stray = strayMasks(d.headers, SECRET_MASK);
     if (dup.length) e.headers = t("capabilities.header_ripetuto", { names: dup.join(", ") });

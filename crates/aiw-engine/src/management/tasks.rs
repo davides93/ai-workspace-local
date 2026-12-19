@@ -163,14 +163,15 @@ mod tests {
     use crate::tests::{engine, wait_finished};
     use crate::RunOrigin;
     use aiw_core::api::Proposal;
-    use aiw_core::datetime::Local;
+    use aiw_core::datetime::{format_rfc3339_zoned, SecondsFormat};
     use aiw_runtimes::ScriptedBackend;
+    use jiff::{SignedDuration, Zoned};
     use std::time::Duration;
 
     const OWNER: RunOrigin = RunOrigin { owner: true, questions: true, secrets: true };
 
     fn proposal(e: &Engine, instruction: &str) -> Proposal {
-        let now = Local::now();
+        let now = Zoned::now();
         let p = Proposal {
             id: aiw_core::ids::new_id("prp"),
             kind: "proposal".into(),
@@ -180,8 +181,8 @@ mod tests {
             source: format!("test:{}", aiw_core::ids::new_id("x")),
             agent_id: "operator".into(),
             status: "open".into(),
-            created_at: now.to_rfc3339(),
-            expires_at: (now + aiw_core::datetime::Duration::days(7)).to_rfc3339(),
+            created_at: format_rfc3339_zoned(&now, SecondsFormat::Auto, false),
+            expires_at: format_rfc3339_zoned(&(&now + SignedDuration::from_hours(7 * 24)), SecondsFormat::Auto, false),
             decided_at: None,
             run_id: None,
             session_id: None,
@@ -199,12 +200,8 @@ mod tests {
     async fn the_tool_guides_tasks_and_proposals_for_the_owner_only_and_says_what_it_did() {
         let (e, _d, _w) = engine(vec![]).await;
         let quiet = {
-            let n = Local::now();
-            format!(
-                "{}-{}",
-                (n - aiw_core::datetime::Duration::hours(1)).format("%H:%M"),
-                (n + aiw_core::datetime::Duration::hours(1)).format("%H:%M")
-            )
+            let n = Zoned::now();
+            format!("{}-{}", (&n - SignedDuration::from_hours(1)).strftime("%H:%M"), (&n + SignedDuration::from_hours(1)).strftime("%H:%M"))
         };
         e.set_config("global", "proactive.quiet_hours", json!(quiet)).unwrap();
         // Nobody asked in a chat, or not the owner: refused before anything happens.

@@ -30,7 +30,7 @@ pub use privacy::{
     PrivacyDefaults, PrivacyDefaultsProvider, PrivacyEvent, PrivacyEventSink, PrivacyHooks, PrivacyMaskingBackend, PrivacyMode,
     SecretsProvider,
 };
-pub use registry::{MmprojResolver, ModelResolver, RuntimeRegistry};
+pub use registry::{EgressGuard, MmprojResolver, ModelResolver, RuntimeRegistry};
 pub use scripted::ScriptedBackend;
 pub use types::*;
 
