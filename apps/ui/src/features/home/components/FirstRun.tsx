@@ -58,8 +58,8 @@ function stepBody(id: ChecklistId, c: StepContext, done: boolean): { detail: Rea
         actions: job ? <Link to="/models/downloads" className="btn sm">{t("home.vedi_i_download")}</Link> : (
           <>
             {rec && <Button size="sm" variant="primary" icon="download" disabled={c.busy.pull} onClick={() => c.pull(rec.id)}>{t("home.scarica", { name: rec.name })}</Button>}
-            <Link to="/models/discover" className={cx("btn sm", !rec && "primary")}>{rec ? t("home.altri_modelli") : t("home.scopri_modelli")}</Link>
-            {rec && <Link to="/models/catalog" className="btn sm ghost">{t("home.catalogo")}</Link>}
+            <Link to="/models/explore?source=providers" className={cx("btn sm", !rec && "primary")}>{rec ? t("home.altri_modelli") : t("home.scopri_modelli")}</Link>
+            {rec && <Link to="/models/explore" className="btn sm ghost">{t("home.catalogo")}</Link>}
           </>
         ),
       };

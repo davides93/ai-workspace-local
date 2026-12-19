@@ -1,6 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { Providers } from "./providers";
 import { ApiError } from "../shared/api/http";
+import { createBootTransport } from "../shared/api/transport";
 import { setStoredUiMode } from "../shared/lib/uiMode";
 import { MockTransport } from "../shared/api/mock";
 import { DEMO_PAIRING_CODE, transportForScenario } from "../shared/api/mock/scenario";
@@ -9,7 +12,7 @@ import { renderApp } from "../test-utils/render";
 // The shell around the views: the route table, the 5-section simple interface, collapsible developer rail, palette and connection states.
 describe("App shell: simple interface", () => {
   it("opens all five simple sections and redirects Developer-only or unknown routes to /", async () => {
-    for (const route of ["/", "/chat", "/agents", "/models/catalog", "/settings"]) {
+    for (const route of ["/", "/chat", "/agents", "/models/explore", "/settings"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
       if (route === "/chat") await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
       else await waitFor(() => expect(location.hash, route).toBe(`#${route}`));
@@ -102,8 +105,8 @@ describe("App shell: Developer interface", () => {
   });
 
   it("opens the route that was asked, with its title in the tab and in the page", async () => {
-    await renderApp({ route: "/models/catalog", mode: "developer" });
-    expect(location.hash).toBe("#/models/catalog");
+    await renderApp({ route: "/models/explore", mode: "developer" });
+    expect(location.hash).toBe("#/models/explore");
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(document.title).toBe("Modelli · AI Workspace");
     expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" })).toHaveAttribute("aria-current", "page");
@@ -143,6 +146,39 @@ describe("App shell: Developer interface", () => {
     const { user } = await renderApp({ route: "/", mode: "developer" });
     await user.click(screen.getByRole("button", { name: "Vai al contenuto" }));
     expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("opens the kill switch confirmation dialog from Rail and CommandPalette with cancel focused, never firing kill until confirmed", async () => {
+    const api = new MockTransport();
+    const killSpy = vi.spyOn(api, "kill");
+    const { user } = await renderApp({ route: "/", mode: "developer", api });
+
+    // 1. Clicking Kill switch in Rail opens confirmation dialog with Cancel focused.
+    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }));
+    let dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    expect(killSpy).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Annulla" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
+    expect(killSpy).not.toHaveBeenCalled();
+
+    // 2. Pressing Enter on Kill switch in CommandPalette opens the dialog with Cancel focused so a second Enter cancels safely.
+    await user.keyboard("{Control>}k{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Cerca e comandi" });
+    await user.type(within(palette).getByRole("combobox"), "kill switch");
+    await user.keyboard("{Enter}");
+    dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    expect(killSpy).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Annulla" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
+    expect(killSpy).not.toHaveBeenCalled();
+
+    // 3. Confirming fires api.kill() once.
+    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }));
+    dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    await user.click(within(dialog).getByRole("button", { name: "Ferma tutto" }));
+    await waitFor(() => expect(killSpy).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -202,5 +238,86 @@ describe("App shell: the demo", () => {
   it("says it is a demo, because the transport is one", async () => {
     await renderApp({ route: "/chat", mode: "simple" });
     expect(screen.getByText("Demo interattiva")).toBeInTheDocument();
+  });
+});
+
+describe("App shell: HTTP boot cache seeding", () => {
+  const originalDev = import.meta.env.DEV;
+
+  afterEach(() => {
+    import.meta.env.DEV = originalDev;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("triggers only one GET /api/system and one GET /api/config before HomeView renders when Providers is seeded from createBootTransport", async () => {
+    import.meta.env.DEV = false;
+    const mock = new MockTransport();
+    const [systemData, configData, runtimesData, modelsData, catalogData, recommendData, profilesData, agentsData, sessionsData, approvalsData, lessonsData] = await Promise.all([
+      mock.system(),
+      mock.config(),
+      mock.runtimes(),
+      mock.models(),
+      mock.catalog(),
+      mock.recommend(),
+      mock.profiles(),
+      mock.agents(),
+      mock.sessions(),
+      mock.approvals(),
+      mock.lessons(),
+    ]);
+
+    const responses: Record<string, unknown> = {
+      "/api/system": systemData,
+      "/api/config": configData,
+      "/api/runtimes": runtimesData,
+      "/api/models": modelsData,
+      "/api/models/catalog": catalogData,
+      "/api/recommend": recommendData,
+      "/api/downloads": [],
+      "/api/profiles": profilesData,
+      "/api/agents": agentsData,
+      "/api/sessions": sessionsData,
+      "/api/approvals": approvalsData,
+      "/api/lessons": lessonsData,
+      "/api/questions": [],
+      "/api/secret-requests": [],
+      "/api/mcp/elicitations": [],
+      "/api/proposals": [],
+      "/api/tasks": [],
+      "/api/proactive": { level: "off", running: false, pending_proposals: 0 },
+      "/api/update": { current: systemData.version, channel: "beta", configured: "auto", state: "up_to_date", received: 0, total: 0 },
+      "/api/containers": { state: "not_installed", hint: "install_docker", engines: [], os: "linux" },
+      "/api/folders": { supported: false, folders: [] },
+      "/api/browser/view/requests": { requests: [] },
+    };
+
+    const counts: Record<string, number> = {};
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pathname = new URL(url, location.origin).pathname;
+      counts[pathname] = (counts[pathname] ?? 0) + 1;
+      const payload = pathname in responses ? responses[pathname] : [];
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+
+    location.hash = "#/";
+    const boot = await createBootTransport();
+    expect(boot.api.kind).toBe("http");
+    expect(boot.initialSystem).toBeDefined();
+    expect(boot.initialConfig).toBeDefined();
+
+    render(
+      <Providers api={boot.api} initialSystem={boot.initialSystem} initialConfig={boot.initialConfig}>
+        <App />
+      </Providers>,
+    );
+
+    await screen.findByRole("main");
+    await waitFor(() => expect(screen.queryByLabelText("Caricamento")).toBeNull(), { timeout: 5000 });
+    await screen.findByRole("heading", { level: 1 });
+
+    expect(counts["/api/system"]).toBe(1);
+    expect(counts["/api/config"]).toBe(1);
   });
 });

@@ -1,9 +1,9 @@
 /* TagInput: removable tags and a free text field inside one bordered box. Tokens only. */
 .taginput {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-height: 36px; width: 100%; padding: 4px 6px;
-  border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); font-size: var(--fs-sm); cursor: text;
+  border-radius: var(--r-sm); border: 1px solid var(--control-border); background: var(--surface); font-size: var(--fs-sm); cursor: text;
 }
-.taginput:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.taginput:focus-within { border-color: var(--accent); outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .taginput.is-disabled { opacity: 0.6; cursor: not-allowed; }
 .ti-tag {
   display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 1px 2px 1px 8px; border-radius: var(--r-xs);

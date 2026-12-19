@@ -9,7 +9,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 /// What replaces a secret in an export.
 pub const REDACTED: &str = "[SEGRETO]";
@@ -106,8 +106,7 @@ pub fn to_jsonl(records: &[TraceRecord]) -> Result<String> {
 }
 
 fn redactor_patterns() -> &'static [(&'static Regex, &'static str)] {
-    static PATTERNS: OnceLock<Vec<(&'static Regex, &'static str)>> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
+    static PATTERNS: LazyLock<Vec<(&'static Regex, &'static str)>> = LazyLock::new(|| {
         let p = aiw_core::redaction::patterns();
         let mut out: Vec<(&'static Regex, &'static str)> = Vec::with_capacity(p.credentials.len() + 5);
         out.push((&p.pem_key, REDACTED));
@@ -119,7 +118,8 @@ fn redactor_patterns() -> &'static [(&'static Regex, &'static str)] {
         out.push((&p.url_userinfo, "${1}[SEGRETO]@"));
         out.push((&p.url_query, "${1}[SEGRETO]"));
         out
-    })
+    });
+    &PATTERNS
 }
 
 /// Masks the secrets that agents and tools tend to leave in a conversation.

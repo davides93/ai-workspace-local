@@ -191,7 +191,7 @@ impl ToolContext {
         if !inside && !granted.is_empty() {
             // `~` of a sandboxed app is the home of its container, whose `Downloads` is a link to the real
             // one: a path written that way is judged by where it really lands.
-            if let Some(canon) = canonical_lenient(&norm) {
+            if let Some(canon) = aiw_core::paths::canonical_lenient(&norm) {
                 if granted.iter().any(|r| canon.starts_with(r)) {
                     norm = canon;
                     inside = true;
@@ -211,7 +211,7 @@ impl ToolContext {
         // The check above is lexical. A symlink inside the workspace can still point outside of it
         // (a cloned repository may ship one, a sandboxed command can create one), so also require
         // that the path, with every symlink resolved, stays inside the workspace.
-        let canon = canonical_lenient(&norm)
+        let canon = aiw_core::paths::canonical_lenient(&norm)
             .ok_or_else(|| Error::Denied(format!("{} passa da un collegamento simbolico che non si può risolvere", norm.display())))?;
         let canon_root = std::fs::canonicalize(&self.workspace_root).unwrap_or_else(|_| root.clone());
         let readable = !write && self.read_roots.iter().filter_map(|r| trusted_read_root(r)).any(|r| canon.starts_with(r));
@@ -355,26 +355,6 @@ fn trusted_read_root(r: &Path) -> Option<PathBuf> {
     let parent = norm.parent()?;
     let base = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
     Some(base.join(norm.file_name()?))
-}
-
-/// `p` with symlinks resolved, also when its tail does not exist yet: the deepest existing
-/// ancestor is canonicalised and the missing components are appended (so a file about to be
-/// created is judged by the folder it will be created in). `None` when a component exists but
-/// cannot be resolved (a dangling or looping symlink): writing through it would land anywhere.
-fn canonical_lenient(p: &Path) -> Option<PathBuf> {
-    let mut missing = Vec::new();
-    let mut cur = p.to_path_buf();
-    loop {
-        if std::fs::symlink_metadata(&cur).is_ok() {
-            let mut base = std::fs::canonicalize(&cur).ok()?;
-            base.extend(missing.iter().rev());
-            return Some(base);
-        }
-        missing.push(cur.file_name()?.to_os_string());
-        if !cur.pop() {
-            return None;
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]
