@@ -110,12 +110,12 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     // Select first collection via `#` popover
     await user.type(box(), "#Ca");
     const popover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    await user.click(within(popover).getByRole("button", { name: /# Casa/ }));
+    await user.click(within(popover).getByRole("option", { name: /# Casa/ }));
 
     // Select second collection via folder picker button
     await user.click(screen.getByRole("button", { name: "Allega documenti" }));
     const popover2 = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    await user.click(within(popover2).getByRole("button", { name: /# Lavoro/ }));
+    await user.click(within(popover2).getByRole("option", { name: /# Lavoro/ }));
 
     const chips = screen.getByRole("list", { name: "Raccolte selezionate" });
     expect(within(chips).getByText("# Casa")).toBeInTheDocument();
