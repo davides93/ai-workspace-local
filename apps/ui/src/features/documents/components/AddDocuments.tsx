@@ -1,6 +1,7 @@
-import { useRef, useState, type DragEvent } from "react";
-import { Button, Field, Icon, Input, Meter } from "../../../shared/ui";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { Button, Field, Icon, Input, LiveStatus, Meter } from "../../../shared/ui";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import type { KbJob } from "../../../shared/api/types";
 import { useAddFiles, useAddPath, useCancelJob, useReindex } from "../api";
 import { isRunning, jobPercent, jobProgressText, jobSummary } from "../model/kb";
@@ -22,10 +23,44 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
   const [dragging, setDragging] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
   const [path, setPath] = useState("");
+  const live = useLiveAnnouncement();
+  const { announce } = live;
+
+  const prevJobsRef = useRef<{ collectionId: string; states: Map<string, KbJob["state"]> } | null>(null);
+  useEffect(() => {
+    const collectionJobs = jobs.filter((j) => j.collection_id === collectionId);
+    const nextStates = new Map(collectionJobs.map((j) => [j.id, j.state]));
+    const prev = prevJobsRef.current;
+    prevJobsRef.current = { collectionId, states: nextStates };
+    if (!prev || prev.collectionId !== collectionId) return;
+
+    const finished: string[] = [];
+    let started = false;
+    for (const j of collectionJobs) {
+      const was = prev.states.get(j.id);
+      if (!isRunning(j) && (was === undefined || was === "running")) {
+        finished.push(jobSummary(j));
+      } else if (isRunning(j) && was === undefined) {
+        started = true;
+      }
+    }
+    if (finished.length > 0) announce(finished.join(" "));
+    else if (started) announce(t("documents.indicizzazione_avviata"));
+  }, [collectionId, jobs, announce]);
 
   const send = (files: File[]) => {
     if (files.length === 0) return;
-    add.mutate({ collectionId, files }, { onSuccess: (r) => setNotes(r.errors) });
+    add.mutate(
+      { collectionId, files },
+      {
+        onSuccess: (r) => {
+          setNotes(r.errors);
+          if (r.errors.length > 0) {
+            announce(`${t("documents.file_lasciati_fuori_n", { n: r.errors.length })}: ${r.errors.join(" ")}`);
+          }
+        },
+      },
+    );
   };
   const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const onDrop = (e: DragEvent) => {
@@ -39,6 +74,7 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
 
   return (
     <section className="kb-add" aria-label={t("documents.aggiungi_documenti")}>
+      <LiveStatus message={live.message} />
       <div
         className={`kb-drop${dragging ? " is-dragging" : ""}`}
         onDragOver={(e) => { if (carriesFiles(e)) { e.preventDefault(); setDragging(true); } }}
