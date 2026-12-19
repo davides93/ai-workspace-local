@@ -33,7 +33,6 @@ export const shellIt = {
   "shell.locale": "locale · {p}",
   "shell.disponibile_la_versione": "Disponibile la versione {version}",
   "shell.disponibile": "disponibile",
-  "shell.aggiornamento_disponibile_versione": "Aggiornamento disponibile: versione {version}",
   "shell.aggiornamento": "Aggiornamento {version}",
   "shell.cerca_e_comandi_ctrl_k": "Cerca e comandi (Ctrl+K)",
   "shell.cerca": "Cerca…",

@@ -856,34 +856,6 @@ export interface Session {
   routing_mode?: RoutingMode;
 }
 
-export interface RouteMessageRequest {
-  input: string;
-  current_session_id?: string;
-  agent_id?: string;
-  thinking?: ThinkingMode;
-  attachments?: AttachmentUpload[];
-}
-
-export interface RouteMessageResult {
-  session: Session;
-  run_id: string;
-  user_message_id?: string;
-  created: boolean;
-  switched: boolean;
-  score: number;
-  reason: string;
-}
-
-export interface SplitSessionRequest {
-  message_id?: string;
-  input?: string;
-}
-
-export interface SplitSessionResult {
-  session: Session;
-  run_id?: string;
-}
-
 export interface WorktreeInfo {
   path: string;
   root: string;
@@ -1057,12 +1029,6 @@ export interface KbDocument {
   chunks: number;
   embedded_chunks: number;
   created_at: string;
-}
-
-/** Body of `POST /api/kb/collections/{id}/documents`: files sent from the app, or a path on this computer. Exactly one. */
-export interface KbAddBody {
-  files?: AttachmentUpload[];
-  path?: string;
 }
 
 export interface KbSkipped {
