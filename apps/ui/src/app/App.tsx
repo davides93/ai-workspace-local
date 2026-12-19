@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { PairingScreen } from "../features/pairing/PairingScreen";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
@@ -23,6 +23,7 @@ import { RouteProvider, Link, navigate, useRoute } from "./router";
 import { ROUTES } from "./routes";
 import { ConnectionBanner, DemoBanner } from "./shell/Banners";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
+import { KillSwitchDialog } from "./shell/KillSwitchDialog";
 import { MoreSheet } from "./shell/MoreSheet";
 import { Rail } from "./shell/Rail";
 import { TabBar } from "./shell/TabBar";
@@ -36,11 +37,16 @@ export function App() {
   const [mode, , configMode] = useUiMode();
   const locale = useLocale();
   useLanguage();
-  const commands = useCommands();
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreSection, setMoreSection] = useState<MenuSection | undefined>(undefined);
   const [collabOpen, setCollabOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [killDialogOpen, setKillDialogOpen] = useState(false);
+  const openKillDialog = useCallback(() => {
+    setPaletteOpen(false);
+    setKillDialogOpen(true);
+  }, []);
+  const commands = useCommands(openKillDialog);
   const mainRef = useRef<HTMLElement>(null);
   const current = resolved?.route.id;
   // Simple mode has one route: any other address goes to the chat, but only once the configuration confirms the mode.
@@ -105,7 +111,7 @@ export function App() {
   return (
     <div className={showNav ? "shell" : "shell is-simple"} data-ui-mode={mode}>
       <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>{t("shell.vai_al_contenuto")}</button>
-      {showNav && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => { setMoreSection(undefined); setMoreOpen(true); }} />}
+      {showNav && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => { setMoreSection(undefined); setMoreOpen(true); }} onKill={openKillDialog} />}
 
       <main className="main" ref={mainRef} tabIndex={-1} id="main">
         <DemoBanner />
@@ -133,9 +139,10 @@ export function App() {
       </main>
 
       <TabBar current={current} moreOpen={moreOpen} onMore={() => { setMoreSection(undefined); setMoreOpen(true); }} />
-      {moreOpen && <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} />}
+      {moreOpen && <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} onKill={openKillDialog} />}
       {collabOpen && <CollaboratorsSheet onClose={() => setCollabOpen(false)} />}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
+      {killDialogOpen && <KillSwitchDialog onClose={() => setKillDialogOpen(false)} />}
       <ViewRequestPrompt />
       <ToastHost />
     </div>

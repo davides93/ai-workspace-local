@@ -59,7 +59,7 @@ export function InboxView() {
       <PageHeader
         eyebrow={t("nav.group_work")} title={t("inbox.proposte")}
         subtitle={t("inbox.cose_che_l_assistente_ha")}
-        actions={!off && <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>{t("inbox.controlla_adesso")}</Button>}
+        actions={!off && <Button size="sm" icon="refresh" pending={isTicking} onClick={tick}>{t("inbox.controlla_adesso")}</Button>}
       />
       <Tabs
         tabs={tabs}

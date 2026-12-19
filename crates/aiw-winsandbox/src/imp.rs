@@ -9,7 +9,7 @@ use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
@@ -299,8 +299,7 @@ fn object_name(handle: HANDLE) -> std::result::Result<String, String> {
 /// app runs in a service session, and isolated from the user's clipboard, atoms and windows.
 /// Created once; the handles stay open for the life of the process.
 fn sandbox_desktop() -> io::Result<&'static [u16]> {
-    static DESKTOP: OnceLock<std::result::Result<Vec<u16>, String>> = OnceLock::new();
-    let created = DESKTOP.get_or_init(|| unsafe {
+    static DESKTOP: LazyLock<std::result::Result<Vec<u16>, String>> = LazyLock::new(|| unsafe {
         let winsta = CreateWindowStationW(null(), 0, GENERIC_ALL, null());
         if winsta.is_null() {
             return Err(format!("CreateWindowStation: {}", io::Error::last_os_error()));
@@ -322,20 +321,19 @@ fn sandbox_desktop() -> io::Result<&'static [u16]> {
         secure_window_object(desktop, &user, "desktop")?;
         Ok(wide(format!("{name}\\aiw-sandbox")))
     });
-    created.as_deref().map_err(|e| io::Error::other(e.clone()))
+    DESKTOP.as_deref().map_err(|e| io::Error::other(e.clone()))
 }
 
 /// Labels the workspace once per process (labelling walks the whole tree).
 fn ensure_low_label(dir: &Path) -> io::Result<()> {
-    static DONE: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-    let done = DONE.get_or_init(Default::default);
-    if done.lock().unwrap().contains(dir) {
+    static DONE: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+    if DONE.lock().unwrap().contains(dir) {
         return Ok(());
     }
     if !has_low_label(dir) {
         label_low(dir)?;
     }
-    done.lock().unwrap().insert(dir.to_path_buf());
+    DONE.lock().unwrap().insert(dir.to_path_buf());
     Ok(())
 }
 
