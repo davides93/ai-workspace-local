@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
-import type { Session } from "../../shared/api/types";
+import type { AgEvent, Session } from "../../shared/api/types";
 import { renderApp } from "../../test-utils/render";
 
 // The chat view inside the whole shell, against the demo transport, in both interface modes. What the browser does with the layout
@@ -235,4 +235,79 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(location.hash).not.toBe(prevHash));
     expect(await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW })).toBeInTheDocument();
   }, 60_000);
+
+  it("renders per-message inference stats under live replies and surfaces the context meter in simple mode", async () => {
+    class TelemetryMock extends MockTransport {
+      private pendingSession = new Map<string, string>();
+      override async startRun(sessionId: string, _input: string) {
+        const runId = "run_telemetry";
+        this.pendingSession.set(runId, sessionId);
+        return { run_id: runId };
+      }
+      override subscribeRun(runId: string, onEvent: (e: AgEvent) => void) {
+        const sessionId = this.pendingSession.get(runId);
+        if (sessionId) {
+          this.pendingSession.delete(runId);
+          queueMicrotask(() => {
+            onEvent({ type: "RUN_STARTED", threadId: sessionId, runId });
+            onEvent({
+              type: "STATE_SNAPSHOT",
+              snapshot: {
+                runtime: "llama-server",
+                model: "qwen3.5-35b-a3b-q4_k_m",
+                usage: { prompt_tokens: 1200, completion_tokens: 42, tokens_per_s: 52.4, context_used: 24576, context_max: 32768 },
+              },
+            });
+            onEvent({ type: "TEXT_MESSAGE_START", messageId: "msg_live_1", role: "assistant" });
+            onEvent({ type: "TEXT_MESSAGE_CONTENT", messageId: "msg_live_1", delta: "Ecco il riepilogo richiesto." });
+            onEvent({ type: "TEXT_MESSAGE_END", messageId: "msg_live_1" });
+            onEvent({
+              type: "CUSTOM",
+              name: "aiw.message_stats",
+              value: {
+                message_id: "msg_live_1",
+                prompt_tokens: 1200,
+                completion_tokens: 42,
+                tokens_per_s: 52.4,
+                ttft_ms: 280,
+                finish_reason: "stop",
+              },
+            });
+            onEvent({ type: "RUN_FINISHED", threadId: sessionId, runId });
+          });
+          return () => true;
+        }
+        return super.subscribeRun(runId, onEvent);
+      }
+    }
+
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api: new TelemetryMock() });
+    // Stored history messages have no live stats strip, and before a run there is no header context pill.
+    expect(within(log()).queryByTestId("message-stats")).toBeNull();
+    expect(screen.queryByTestId("chat-context-pill")).toBeNull();
+
+    await user.type(box(), "Fammi un riepilogo{Enter}");
+    expect(await within(log()).findByText("Ecco il riepilogo richiesto.")).toBeInTheDocument();
+
+    // Per-message stats strip appears under the live assistant reply.
+    const stats = await within(log()).findByTestId("message-stats");
+    expect(stats).toHaveTextContent("52,4 tok/s");
+    expect(stats).toHaveTextContent("TTFT 280 ms");
+    expect(stats).toHaveTextContent("42 tok");
+    expect(stats).toHaveTextContent("stop");
+
+    // Simple-mode header shows the context fullness pill (75% -> warn tone > 70%).
+    const ctxPill = await screen.findByTestId("chat-context-pill");
+    expect(ctxPill).toHaveTextContent("75%");
+    expect(ctxPill.className).toContain("warn");
+
+    // Clicking the context pill opens ConversationOptions with the speed and context meter section.
+    await user.click(ctxPill);
+    const options = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+    const ctxSection = within(options).getByTestId("conv-context-section");
+    expect(ctxSection).toHaveTextContent("52,4 tok/s");
+    expect(ctxSection).toHaveTextContent("24576 / 32768");
+    expect(ctxSection).toHaveTextContent("Compattazione automatica al 85%");
+    expect(within(ctxSection).getByRole("meter", { name: "Contesto usato" })).toBeInTheDocument();
+  });
 });

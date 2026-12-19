@@ -24,7 +24,18 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub const MAX_DEPTH: u32 = 2;
+pub const MESSAGE_STATS_EVENT: &str = "aiw.message_stats";
 const MAX_TOOL_OUTPUT: usize = 24_000;
+
+struct ConsumeOutcome {
+    text: String,
+    reasoning: String,
+    calls: Vec<PendingCall>,
+    usage: Option<aiw_runtimes::TokenUsage>,
+    first_token_ms: Option<u64>,
+    finish_reason: Option<String>,
+    stream_error: Option<Error>,
+}
 
 /// Latest compaction checkpoint produced during a run (summary text and the highest stored
 /// message sequence number folded into that summary).
@@ -933,6 +944,7 @@ impl AgentRunner {
                 },
             };
             let turn_is_cloud = is_cloud(&picked);
+            let turn_started = std::time::Instant::now();
             let stream = match picked.backend.chat(req, input.tool_ctx.cancel.clone()).await {
                 Ok(s) => s,
                 Err(e) if !strip_images && has_images(&messages) && looks_like_vision_error(&e.to_string()) => {
@@ -956,7 +968,8 @@ impl AgentRunner {
             if routing.active() || escalation_reason.is_some() {
                 Self::announce(&ev, &picked, Some(&msg_id), escalation_reason);
             }
-            let (text, reasoning, mut calls, usage, stream_error) = Self::consume(stream, &ev, turn, &msg_id).await;
+            let ConsumeOutcome { text, reasoning, mut calls, usage, first_token_ms, finish_reason, stream_error } =
+                Self::consume(stream, &ev, turn, &msg_id, turn_started).await;
             if let Some(e) = stream_error {
                 // Keep what the model had said before the stream broke (cancellation included);
                 // tool calls that were still being written are dropped.
@@ -980,7 +993,7 @@ impl AgentRunner {
                 ev.emit(AgEvent::RunError { message, code: Some(code.into()) });
                 return Err(e);
             }
-            if let Some(u) = usage {
+            if let Some(u) = &usage {
                 let total_turn = u.prompt_tokens + u.completion_tokens;
                 input.budget.record_tokens(total_turn);
                 if turn_is_cloud {
@@ -999,6 +1012,25 @@ impl AgentRunner {
                 // Fallback accounting when a remote provider omits usage in its stream.
                 let est = est_prompt_tokens + (text.len() as u64 / 3);
                 input.budget.record_cloud_tokens(est);
+            }
+            let ttft_ms = usage.as_ref().and_then(|u| u.ttft_ms).or(first_token_ms);
+            if usage.is_some() || ttft_ms.is_some() || finish_reason.is_some() {
+                let mut stats = serde_json::Map::new();
+                stats.insert("message_id".into(), json!(msg_id));
+                if let Some(u) = &usage {
+                    stats.insert("prompt_tokens".into(), json!(u.prompt_tokens));
+                    stats.insert("completion_tokens".into(), json!(u.completion_tokens));
+                    if let Some(tps) = u.tokens_per_s {
+                        stats.insert("tokens_per_s".into(), json!(tps));
+                    }
+                }
+                if let Some(ms) = ttft_ms {
+                    stats.insert("ttft_ms".into(), json!(ms));
+                }
+                if let Some(fr) = &finish_reason {
+                    stats.insert("finish_reason".into(), json!(fr));
+                }
+                ev.emit(AgEvent::Custom { name: MESSAGE_STATS_EVENT.into(), value: Value::Object(stats) });
             }
             // Fallback: tool calls written as text.
             let mut text = text;
@@ -1509,13 +1541,16 @@ impl AgentRunner {
         ev: &Emitter<'_>,
         turn: u32,
         msg_id: &str,
-    ) -> (String, String, Vec<PendingCall>, Option<aiw_runtimes::TokenUsage>, Option<Error>) {
+        turn_started: std::time::Instant,
+    ) -> ConsumeOutcome {
         let msg_id = msg_id.to_string();
         let reason_id = format!("{msg_id}_r");
         let (mut text, mut reasoning) = (String::new(), String::new());
         let (mut text_open, mut reason_open) = (false, false);
         let mut calls: BTreeMap<usize, PendingCall> = BTreeMap::new();
         let mut usage = None;
+        let mut first_token_ms: Option<u64> = None;
+        let mut finish_reason: Option<String> = None;
         let mut splitter = ThinkSplitter::default();
         // Text tool calls are parsed from `raw` at the end but never streamed as visible text.
         let mut tool_filter = crate::think::TagSplitter::new("<tool_call>", "</tool_call>");
@@ -1564,6 +1599,9 @@ impl AgentRunner {
             };
             match d {
                 ChatDelta::Text(t) => {
+                    if !t.is_empty() && first_token_ms.is_none() {
+                        first_token_ms = Some(turn_started.elapsed().as_millis() as u64);
+                    }
                     let t = markers.push(&t);
                     for p in splitter.push(&t) {
                         match p {
@@ -1579,8 +1617,16 @@ impl AgentRunner {
                         }
                     }
                 }
-                ChatDelta::Reasoning(r) => pieces(Piece::Reasoning(r), &mut text, &mut reasoning, &mut text_open, &mut reason_open),
+                ChatDelta::Reasoning(r) => {
+                    if !r.is_empty() && first_token_ms.is_none() {
+                        first_token_ms = Some(turn_started.elapsed().as_millis() as u64);
+                    }
+                    pieces(Piece::Reasoning(r), &mut text, &mut reasoning, &mut text_open, &mut reason_open);
+                }
                 ChatDelta::ToolCall { index, id, name, arguments } => {
+                    if first_token_ms.is_none() && (id.is_some() || name.is_some() || !arguments.is_empty()) {
+                        first_token_ms = Some(turn_started.elapsed().as_millis() as u64);
+                    }
                     let c = calls.entry(index).or_default();
                     if let Some(id) = id {
                         if c.id.is_empty() {
@@ -1612,7 +1658,11 @@ impl AgentRunner {
                     }
                 }
                 ChatDelta::Usage(u) => usage = Some(u),
-                ChatDelta::Done { .. } => {}
+                ChatDelta::Done { finish_reason: fr } => {
+                    if let Some(fr) = fr.filter(|s| !s.is_empty()) {
+                        finish_reason = Some(fr);
+                    }
+                }
             }
         }
         let tail = markers.finish();
@@ -1657,7 +1707,7 @@ impl AgentRunner {
         } else {
             text
         };
-        (text_out.trim_end().to_string(), reasoning, calls, usage, stream_error)
+        ConsumeOutcome { text: text_out.trim_end().to_string(), reasoning, calls, usage, first_token_ms, finish_reason, stream_error }
     }
 
     /// Policy → hooks → approval → execution for one call. Returns the output and, for the
@@ -2697,5 +2747,75 @@ mod compaction_tests {
             host.events.lock().unwrap().iter().any(|e| matches!(e, AgEvent::Custom { name, .. } if name == "aiw.compacted")),
             "aiw.compacted event must be emitted"
         );
+    }
+
+    #[tokio::test]
+    async fn emits_message_stats_with_backend_ttft_and_finish_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let turn = vec![
+            ChatDelta::Text("Risposta pronta.".into()),
+            ChatDelta::Usage(aiw_runtimes::TokenUsage {
+                prompt_tokens: 120,
+                completion_tokens: 42,
+                tokens_per_s: Some(64.5),
+                ttft_ms: Some(312),
+            }),
+            ChatDelta::Done { finish_reason: Some("stop".into()) },
+        ];
+        let (host, _) = crate::tests_support::setup(vec![turn], true);
+        let inp = crate::tests_support::input(dir.path(), "auto");
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "Risposta pronta.");
+
+        let events = host.events.lock().unwrap();
+        let started_id = events
+            .iter()
+            .find_map(|e| match e {
+                AgEvent::TextMessageStart { message_id, .. } => Some(message_id.clone()),
+                _ => None,
+            })
+            .expect("TextMessageStart emitted");
+        let stats = events
+            .iter()
+            .find_map(|e| match e {
+                AgEvent::Custom { name, value } if name == MESSAGE_STATS_EVENT => Some(value.clone()),
+                _ => None,
+            })
+            .expect("aiw.message_stats emitted");
+
+        assert_eq!(stats["message_id"], started_id);
+        assert_eq!(stats["prompt_tokens"], 120);
+        assert_eq!(stats["completion_tokens"], 42);
+        assert_eq!(stats["tokens_per_s"], 64.5);
+        assert_eq!(stats["ttft_ms"], 312);
+        assert_eq!(stats["finish_reason"], "stop");
+    }
+
+    #[tokio::test]
+    async fn emits_message_stats_with_wall_clock_ttft_fallback_when_usage_omitted() {
+        let dir = tempfile::tempdir().unwrap();
+        let turn = vec![ChatDelta::Text("Senza usage.".into()), ChatDelta::Done { finish_reason: Some("length".into()) }];
+        let (host, _) = crate::tests_support::setup(vec![turn], true);
+        let inp = crate::tests_support::input(dir.path(), "auto");
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "Senza usage.");
+
+        let events = host.events.lock().unwrap();
+        let stats = events
+            .iter()
+            .find_map(|e| match e {
+                AgEvent::Custom { name, value } if name == MESSAGE_STATS_EVENT => Some(value.clone()),
+                _ => None,
+            })
+            .expect("aiw.message_stats emitted");
+
+        assert!(stats["message_id"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(stats["ttft_ms"].as_u64().is_some(), "wall-clock ttft_ms fallback should be present");
+        assert_eq!(stats["finish_reason"], "length");
+        assert!(stats.get("prompt_tokens").is_none());
+        assert!(stats.get("completion_tokens").is_none());
+        assert!(stats.get("tokens_per_s").is_none());
     }
 }

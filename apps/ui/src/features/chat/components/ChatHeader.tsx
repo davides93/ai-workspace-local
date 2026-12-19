@@ -1,8 +1,10 @@
 import { Link } from "../../../app/router";
 import type { ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
+import { cx } from "../../../shared/lib/cx";
+import { formatPercent } from "../../../shared/lib/format";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, RoutingMode, RunState, Session } from "../../../shared/api/types";
 import { routingModeHint, routingPillLabel } from "../../../shared/lib/routing";
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
@@ -31,7 +33,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, usage, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -43,6 +45,8 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
   cloudMasked?: boolean;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
   routingMode?: { effective: RoutingMode; overridden: boolean; locked?: boolean };
+  /** Live run usage telemetry; used to show a compact context fullness pill in simple mode. */
+  usage?: RunState["usage"];
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
@@ -66,6 +70,13 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
   const mode = modeInfo(session?.mode ?? agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
   const openProposals = useOpenProposalCount();
+  const ctxMax = usage?.context_max ?? profile?.params.context;
+  const ctxUsed = usage?.context_used;
+  const hasCtx = simple && ctxUsed !== undefined && !!ctxMax && ctxMax > 0;
+  const ctxPct = hasCtx ? ctxUsed / ctxMax : 0;
+  const ctxTone: PillTone = ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : "neutral";
+  const ctxPctLabel = formatPercent(Math.min(1, ctxPct));
+  const ctxTitle = hasCtx ? tr("chat.contesto_pill_hint", { used: ctxUsed, max: ctxMax, pct: ctxPctLabel }) : undefined;
   const menuLabel = openProposals > 0
     ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
     : t("shell.menu");
@@ -160,6 +171,28 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
             )
           )}
           {!(simple && onOpenOptions) && <Meta icon="shield" label={t("chat.approvazione")} tone={mode.tone} title={`${mode.label}: ${mode.hint}`}>{mode.label}</Meta>}
+          {hasCtx && (
+            onOpenOptions ? (
+              <li>
+                <button
+                  type="button"
+                  className={cx("pill pill-btn ws-ctx-btn", ctxTone)}
+                  aria-haspopup="dialog"
+                  onClick={onOpenOptions}
+                  title={ctxTitle}
+                  data-testid="chat-context-pill"
+                >
+                  <Icon name="activity" size={13} />
+                  <span className="sr-only">{t("chat.contesto")}: </span>
+                  <span className="num">{ctxPctLabel}</span>
+                </button>
+              </li>
+            ) : (
+              <Meta icon="activity" label={t("chat.contesto")} tone={ctxTone} title={ctxTitle}>
+                <span className="num" data-testid="chat-context-pill">{ctxPctLabel}</span>
+              </Meta>
+            )
+          )}
           {!simple && <Meta icon="lock" label={t("chat.sandbox")} tone={sandbox.tone} title={`${sandbox.label}: ${sandbox.hint}`}>{sandbox.label}</Meta>}
           {session.topic && (
             <li>

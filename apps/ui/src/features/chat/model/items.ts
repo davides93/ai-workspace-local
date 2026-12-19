@@ -29,10 +29,19 @@ export interface PrivacyNotice {
   model?: string;
 }
 
+/** Per-message inference telemetry emitted by `aiw.message_stats`. */
+export interface MessageStats {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  tokens_per_s?: number;
+  ttft_ms?: number;
+  finish_reason?: string;
+}
+
 /** One row of the conversation, built from stored messages (`history.ts`) or live AG-UI events (`reduce.ts`). */
 export type Item =
   | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
-  | { kind: "text"; id: string; text: string; streaming: boolean }
+  | { kind: "text"; id: string; text: string; streaming: boolean; stats?: MessageStats }
   | { kind: "reasoning"; id: string; text: string; streaming: boolean; startedAt?: number; endedAt?: number }
   | { kind: "tool"; id: string; name: string; args: string; result?: string; status: ToolStatus; images?: ToolImage[]; startedAt?: number; endedAt?: number }
   /** `afterExternal`: the turn had read content from outside (web, browser, mail, MCP, a sub-agent) before this request. */
@@ -103,6 +112,9 @@ export const ATTACHMENTS_EVENT = "aiw.attachments";
 
 /** `name` of the custom event reporting count-only cloud privacy telemetry. */
 export const PRIVACY_EVENT = "aiw.privacy";
+
+/** `name` of the custom event carrying per-message inference telemetry. */
+export const MESSAGE_STATS_EVENT = "aiw.message_stats";
 
 /** Tool identifier used for inline cloud image consent approvals (`image_policy: "ask"`). */
 export const CLOUD_IMAGE_CONSENT_TOOL = "cloud_image_consent";
