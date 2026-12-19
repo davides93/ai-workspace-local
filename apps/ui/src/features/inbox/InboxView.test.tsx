@@ -129,4 +129,26 @@ describe("InboxView automation hub", () => {
     await waitFor(() => expect(dismissSpy).toHaveBeenCalledWith("brf_inbox_1"));
     await waitFor(() => expect(screen.queryByText("Buongiorno dal tuo assistente")).toBeNull());
   });
+
+  it("shows pending spinner and aria-busy on Check now while a proactive tick is in flight", async () => {
+    const api = new MockTransport();
+    const origTick = api.proactiveTick.bind(api);
+    let release!: () => void;
+    api.proactiveTick = () =>
+      new Promise((resolve) => {
+        release = () => void origTick().then(resolve);
+      });
+
+    const { user } = await renderApp({ route: "/inbox", mode: "developer", api });
+    const btn = await screen.findByRole("button", { name: "Controlla adesso" });
+    await user.click(btn);
+
+    await waitFor(() => expect(btn).toHaveAttribute("aria-busy", "true"));
+    expect(btn).toBeDisabled();
+    expect(btn.querySelector(".btn-spinner")).not.toBeNull();
+
+    release();
+    await waitFor(() => expect(btn).not.toHaveAttribute("aria-busy"));
+    expect(btn).not.toBeDisabled();
+  });
 });
