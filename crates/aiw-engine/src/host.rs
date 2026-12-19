@@ -341,6 +341,10 @@ impl RunHost for EngineHost {
         }
     }
 
+    fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+        self.engine.is_remote_runtime(runtime_id)
+    }
+
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
         let is_remote = self.engine.is_remote_runtime(&profile.runtime_id);
         let policy = self.engine.session_routing_policy(self.session_id.as_deref());

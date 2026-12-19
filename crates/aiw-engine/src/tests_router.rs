@@ -1273,6 +1273,8 @@ async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalatio
     .await
     .expect("approval request for cloud escalation");
     assert_eq!(req1.tool, "cloud_escalation");
+    assert_eq!(req1.args["privacy_mode"], "mask");
+    assert_eq!(req1.args["image_policy"], "ask");
     assert!(seen.lock().unwrap().is_empty(), "remote backend must not be called before confirmation");
     e.respond_approval(&req1.id, false, false).unwrap();
     wait_finished(&e, &run1).await;
@@ -1293,11 +1295,55 @@ async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalatio
     .expect("approval request for cloud escalation");
     assert_eq!(req2.tool, "cloud_escalation");
     assert_eq!(req2.args["model"], "gpt-4o-vision");
+    assert_eq!(req2.args["privacy_mode"], "mask");
+    assert_eq!(req2.args["image_policy"], "ask");
     e.respond_approval(&req2.id, true, false).unwrap();
     wait_finished(&e, &run2).await;
     assert_eq!(seen.lock().unwrap().as_slice(), ["gpt-4o-vision"]);
     let answer = e.messages(&s2.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
     assert!(answer.contains("confermato cloud"), "{answer}");
+
+    // Case 3: workspace defaults and per-runtime overrides are reflected in cloud_escalation args.
+    e.set_config("global", "privacy.cloud_masking_mode", json!("strict")).unwrap();
+    e.set_config("global", "privacy.cloud_image_policy", json!("strip")).unwrap();
+    let s3 = e.create_session("vision-ask", None).unwrap();
+    let run3 = e.start_run(&s3.id, "guarda questa foto".into()).await.unwrap();
+    let req3 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run3) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("approval request for cloud escalation with workspace defaults");
+    assert_eq!(req3.tool, "cloud_escalation");
+    assert_eq!(req3.args["privacy_mode"], "strict");
+    assert_eq!(req3.args["image_policy"], "block");
+    e.respond_approval(&req3.id, false, false).unwrap();
+    wait_finished(&e, &run3).await;
+
+    // Per-runtime override takes precedence over workspace defaults.
+    e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"privacy_mode": "mask", "image_policy": "strip"})).unwrap())
+        .unwrap();
+    let s4 = e.create_session("vision-ask", None).unwrap();
+    let run4 = e.start_run(&s4.id, "guarda questa foto".into()).await.unwrap();
+    let req4 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run4) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("approval request for cloud escalation with per-runtime override");
+    assert_eq!(req4.tool, "cloud_escalation");
+    assert_eq!(req4.args["privacy_mode"], "mask");
+    assert_eq!(req4.args["image_policy"], "strip");
+    e.respond_approval(&req4.id, false, false).unwrap();
+    wait_finished(&e, &run4).await;
 }
 
 // ----------------------------------------------------------------------------- explicit cloud fallback profile
@@ -2243,6 +2289,117 @@ async fn auto_vision_image_triggers_consent_under_ask_and_privacy_notice_under_s
     assert_eq!(priv3[0]["image_policy"], "strip");
     assert_eq!(priv3[0]["stripped_images"], 1);
     assert_eq!(priv3[0]["sent_images"], 0);
+}
+
+#[tokio::test]
+async fn non_loopback_sidecar_enforces_solo_locale_local_only_and_hybrid_ask() {
+    use aiw_agent::RunHost as _;
+
+    // 1. Router `rank` / `evaluate` excludes a non-loopback sidecar when allow_remote is false,
+    //    and includes it as a remote candidate when allow_remote is true.
+    let mut rts = fleet("linux", "x86_64", &[], &["ollama"]);
+    let ollama = rts.iter_mut().find(|r| r.id == "ollama").unwrap();
+    ollama.is_external = true;
+    ollama.endpoint = Some("http://192.0.2.50:11434".into());
+    ollama.loaded_models = vec!["qwen2.5:7b".into()];
+
+    let d = cpu_only();
+    let spec = gguf(4.0);
+    let blocked = rank(&RouteInput {
+        model: &spec,
+        want_context: 8192,
+        device: &d,
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: false,
+        task: None,
+        skips: &[],
+        embedded_accelerators: &["cpu"],
+    });
+    assert!(!ids(&blocked).contains(&"ollama"), "external sidecar must not be ranked when allow_remote=false");
+    assert!(why(&blocked, "ollama").contains("server remoto"), "external sidecar must be excluded as remote: {}", why(&blocked, "ollama"));
+    assert!(blocked.excluded.iter().find(|e| e.runtime_id == "ollama").unwrap().remote);
+
+    let allowed = rank(&RouteInput {
+        model: &spec,
+        want_context: 8192,
+        device: &d,
+        runtimes: &rts,
+        peers: &[],
+        allow_remote: true,
+        task: None,
+        skips: &[],
+        embedded_accelerators: &["cpu"],
+    });
+    let cand = allowed.candidates.iter().find(|c| c.runtime_id == "ollama").expect("external sidecar ranked when allow_remote=true");
+    assert!(cand.remote, "external sidecar candidate must be marked remote");
+    assert!(
+        allowed.notes.iter().any(|n| n.contains("server remoto")),
+        "external sidecar should emit remote memory note: {:?}",
+        allowed.notes
+    );
+
+    // 2. Engine-level checks: Solo locale (`privacy.allow_cloud_models = false`) blocks
+    //    resolve_runtime_with_mode, EngineHost::backend, and resolve_auto_profile_with_mode default fallback.
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.register_native_runtime("ollama", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("ok")])));
+    e.update_runtime_settings("ollama", serde_json::from_value(json!({"base_url": "http://192.0.2.50:11434"})).unwrap()).unwrap();
+    assert!(e.is_remote_runtime("ollama"));
+
+    let sidecar_profile = defaults::profile("Remote Ollama".to_string(), "ollama", "qwen2.5:7b", 8192, false);
+    e.save_profile(InferenceProfile { id: "default".into(), ..sidecar_profile.clone() }).unwrap();
+
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = e.resolve_runtime_with_mode(sidecar_profile.clone(), aiw_core::config::RoutingMode::HybridAuto).unwrap_err();
+    assert!(is_denied(&err), "Solo locale must block explicit external sidecar: {err:?}");
+
+    let host = crate::host::EngineHost::new(e.clone(), None, None);
+    assert!(host.is_remote_runtime("ollama"));
+    let host_err = host.backend(&sidecar_profile).await.err().expect("EngineHost::backend must block external sidecar");
+    assert!(is_denied(&host_err), "expected Denied, got {host_err:?}");
+
+    // Default fallback in resolve_auto_profile_with_mode must also skip the non-loopback sidecar.
+    let auto_err = e.resolve_auto_profile_with_mode(AdviserTask::Chat, aiw_core::config::RoutingMode::HybridAuto).unwrap_err();
+    assert!(matches!(auto_err, Error::Conflict(_)), "external sidecar default must not be used under Solo locale: {auto_err:?}");
+
+    // 3. Re-enable cloud models and set hybrid_ask: explicit external sidecar requires cloud_escalation confirmation.
+    e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let (resolved, plan) = e.resolve_runtime_with_mode(sidecar_profile.clone(), aiw_core::config::RoutingMode::HybridAsk).unwrap();
+    assert_eq!(resolved.runtime_id, "ollama");
+    let plan = plan.expect("hybrid_ask on explicit external sidecar must produce a RoutePlan");
+    assert!(plan.steps[0].remote, "primary step for external sidecar must have remote=true");
+
+    let base = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "ext-ollama".into(), inference_profile: "default".into(), ..base }).unwrap();
+    let ses = e.create_session("ext-ollama", None).unwrap();
+    let run_id = e.start_run(&ses.id, "ciao".into()).await.unwrap();
+    let req = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(a) = e.approvals().into_iter().find(|a| a.run_id == run_id) {
+                break a;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cloud_escalation approval must be requested for external sidecar under hybrid_ask");
+    assert_eq!(req.tool, "cloud_escalation");
+    assert_eq!(req.args["runtime"], "ollama");
+    e.respond_approval(&req.id, true, false).unwrap();
+    wait_finished(&e, &run_id).await;
+
+    // 4. Loopback sidecar (`127.0.0.1`) runs locally without blocks or prompts even under Solo locale.
+    e.update_runtime_settings("ollama", serde_json::from_value(json!({"base_url": "http://127.0.0.1:11434"})).unwrap()).unwrap();
+    assert!(!e.is_remote_runtime("ollama"));
+    assert!(!host.is_remote_runtime("ollama"));
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let (local_prof, local_plan) = e.resolve_runtime_with_mode(sidecar_profile.clone(), aiw_core::config::RoutingMode::LocalOnly).unwrap();
+    assert_eq!(local_prof.runtime_id, "ollama");
+    assert!(local_plan.is_none());
+    assert!(host.backend(&sidecar_profile).await.is_ok());
+    let auto_local = e.resolve_auto_profile_with_mode(AdviserTask::Chat, aiw_core::config::RoutingMode::LocalOnly).unwrap();
+    assert_eq!(auto_local.runtime_id, "ollama");
 }
 
 #[tokio::test]

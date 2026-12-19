@@ -9,7 +9,7 @@ import { mockSpeak, mockTtsStatus } from "./voice";
 import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
 import type { BrowserViewRequests, BrowserViewStatus } from "../types";
 import type {
-  AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
+  AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, KillResult, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
   ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, WebSearchMode, ToolInfo,
@@ -187,25 +187,58 @@ export class MockTransport implements Transport {
     folderGrants.splice(i, 1);
     return { supported: system.folder_access === true, folders: structuredClone(folderGrants) };
   }
-  async kill() {
+  async kill(): Promise<KillResult> {
+    let runsCount = 0;
+    for (const s of sessions) {
+      if (s.last_status === "running" || s.last_status === "waiting_approval") {
+        s.last_status = "cancelled";
+        runsCount += 1;
+      }
+    }
+    const approvalsCount = this.pendingApprovals.size;
     for (const [, p] of this.pendingApprovals) p.resolve(false);
     this.taskStore.killSwitch();
     proactiveState.killed = true;
+    let workflowsCount = 0;
     for (const r of workflowRuns) {
       if (r.status === "running" || r.status === "waiting_approval") {
         r.status = "cancelled";
         r.pause_reason = "kill_switch";
-        r.pause_text = "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        r.pause_text = "Fermato dal pulsante di emergenza: riprendi l'automazione in background per continuare.";
         r.finished_at = now();
+        workflowsCount += 1;
       }
     }
+    const questionsCount = this.ask.openQuestions().length;
+    const secretRequestsCount = this.ask.openSecrets().length;
     this.ask.cancelRun();
+    let trainingCount = 0;
+    for (const j of training.jobs) {
+      if (j.status === "queued" || j.status === "running") {
+        training.cancelJob(j.id);
+        trainingCount += 1;
+      }
+    }
+    const channelsCount = chan.killChannels();
+    const browserClosed = this.browser.state().running;
     this.browser.endHandover();
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
     this.emitWorkspaceEvent("approvals");
     this.emitWorkspaceEvent("tasks");
     this.emitWorkspaceEvent("proposals");
+    this.emitWorkspaceEvent("channels");
     this.emitWorkspaceEvent("system");
+    return {
+      runs: runsCount,
+      workflows: workflowsCount,
+      approvals: approvalsCount,
+      questions: questionsCount,
+      secret_requests: secretRequestsCount,
+      training: trainingCount,
+      channels: channelsCount,
+      sidecars: 0,
+      browser: browserClosed,
+    };
   }
 
   async runtimes() { return runtimes.map(localizeMockRuntime); }
