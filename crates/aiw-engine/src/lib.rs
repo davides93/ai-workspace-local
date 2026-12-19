@@ -1492,7 +1492,15 @@ impl Engine {
         let mut a = a;
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
-        if a.harness.is_none() {
+        let explicit_harness = a.harness.is_some();
+        if let Some(b) = a.harness.clone() {
+            // An explicit binding is checked like `set_agent_harness`; `none` is stored as absent.
+            self.check_harness_binding(&a.id, &b)?;
+            if b.mode == HarnessMode::Off {
+                a.harness = None;
+            }
+        }
+        if !explicit_harness {
             // Like the isolation: an editor that does not know the field must not lose the binding by saving.
             a.harness = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().and_then(|old| old.harness);
         }
@@ -1502,6 +1510,9 @@ impl Engine {
             self.archive_agent_workspace(&a.id)?;
         }
         self.0.store.put_doc("agent", &a.id, &a)?;
+        if explicit_harness {
+            self.audit_user("agent.harness", &format!("{} {:?}", a.id, a.harness.as_ref().map_or(HarnessMode::Off, |b| b.mode)));
+        }
         Ok(a)
     }
     /// A name an agent profile may list: `*` (every enabled tool), a registry tool, an internal
@@ -1908,7 +1919,7 @@ impl Engine {
                 }
                 if !owner {
                     let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
-                    let agent_mode = self.session_agent(&s.agent_id).ok().map(|(a, _)| a.mode);
+                    let agent_mode = self.agent(&s.agent_id).ok().map(|a| a.mode);
                     let ceiling = match agent_mode.as_deref() {
                         Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
                         _ => policy_mode.as_str(),

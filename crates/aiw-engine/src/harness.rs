@@ -132,8 +132,11 @@ pub(crate) fn effective_prompt<'a>(a: &'a AgentProfile, load: impl FnOnce(&str) 
     match (b.mode, manifest.scope, prompt) {
         (HarnessMode::Own, Scope::Agent, Some(p)) if manifest.agent_id.as_deref() == Some(a.id.as_str()) => Cow::Owned(p.clone()),
         (HarnessMode::Inherit, Scope::Domain, Some(p)) => {
-            let domain = manifest.domain.as_deref().unwrap_or("");
-            Cow::Owned(format!("{}\n\n# Metodo di lavoro ({domain})\n{}", a.system_prompt.trim_end(), p.trim()))
+            let head = match manifest.domain.as_deref().filter(|d| !d.trim().is_empty()) {
+                Some(d) => format!("# Metodo di lavoro ({d})"),
+                None => "# Metodo di lavoro".to_string(),
+            };
+            Cow::Owned(format!("{}\n\n{head}\n{}", a.system_prompt.trim_end(), p.trim()))
         }
         _ => {
             tracing::warn!(agent = %a.id, harness = id, "harness: scope o prompt.md non validi, uso il prompt dell'agente");
@@ -151,7 +154,17 @@ impl Engine {
             .map_err(|_| Error::NotFound(format!("harness {id} non trovato")))?;
         let manifest = HarnessManifest::parse(&text).map_err(Error::Invalid)?;
         let n = read_active(&dir).ok_or_else(|| Error::NotFound(format!("harness {id}: nessuna versione attiva")))?;
-        Ok((manifest, self.harness_version(id, n)?))
+        // Only `prompt.md` matters here: do not read the whole tree on every session start.
+        let vdir = dir.join(format!("v{n}"));
+        check_real_dir(&vdir, || format!("harness {id} v{n} non trovato"))?;
+        let mut tree = HarnessTree::default();
+        let file = vdir.join("prompt.md");
+        if std::fs::symlink_metadata(&file).map(|m| m.is_file()).unwrap_or(false) {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                tree.insert("prompt.md", text).map_err(Error::Invalid)?;
+            }
+        }
+        Ok((manifest, tree))
     }
 
     /// `a` with the prompt of its harness; an agent without a binding is returned untouched (no I/O).
@@ -170,26 +183,31 @@ impl Engine {
         Ok(self.agent(id)?.harness.unwrap_or_default())
     }
 
+    /// Checks a binding for agent `id`: harness exists, fits the mode and has an active version. `none` is always valid.
+    pub(crate) fn check_harness_binding(&self, id: &str, b: &AgentHarnessBinding) -> Result<()> {
+        if b.mode == HarnessMode::Off {
+            return Ok(());
+        }
+        let hid = b.harness_id.as_deref().ok_or_else(|| Error::Invalid("harness_id mancante".into()))?;
+        let s = self.harness_summary(hid)?;
+        let fits = match b.mode {
+            HarnessMode::Own => s.scope == "agent" && s.agent_id.as_deref() == Some(id),
+            _ => s.scope == "domain",
+        };
+        if !fits {
+            return Err(Error::Unsupported(format!("l'harness {hid} non è adatto alla modalità scelta per l'agente {id}")));
+        }
+        if s.active.is_none() {
+            return Err(Error::Unsupported(format!("l'harness {hid} non ha una versione attiva")));
+        }
+        Ok(())
+    }
+
     /// Sets the binding of agent `id`; `none` removes it. Checks the harness exists, fits the mode and has an active version.
     pub fn set_agent_harness(&self, id: &str, b: AgentHarnessBinding) -> Result<AgentHarnessBinding> {
         let mut agent = self.agent(id)?;
-        if b.mode == HarnessMode::Off {
-            agent.harness = None;
-        } else {
-            let hid = b.harness_id.as_deref().ok_or_else(|| Error::Invalid("harness_id mancante".into()))?;
-            let s = self.harness_summary(hid)?;
-            let fits = match b.mode {
-                HarnessMode::Own => s.scope == "agent" && s.agent_id.as_deref() == Some(id),
-                _ => s.scope == "domain",
-            };
-            if !fits {
-                return Err(Error::Unsupported(format!("l'harness {hid} non è adatto alla modalità scelta per l'agente {id}")));
-            }
-            if s.active.is_none() {
-                return Err(Error::Unsupported(format!("l'harness {hid} non ha una versione attiva")));
-            }
-            agent.harness = Some(b);
-        }
+        self.check_harness_binding(id, &b)?;
+        agent.harness = (b.mode != HarnessMode::Off).then_some(b);
         let stored = agent.harness.clone().unwrap_or_default();
         self.0.store.put_doc("agent", id, &agent)?;
         self.audit_user("agent.harness", &format!("{id} {:?}", stored.mode));

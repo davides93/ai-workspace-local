@@ -307,3 +307,69 @@ async fn set_agent_harness_checks_and_none_removes_the_field() {
     assert!(e.agent(&a).unwrap().harness.is_none());
     assert!(serde_json::to_value(e.agent(&a).unwrap()).unwrap().get("harness").is_none());
 }
+
+#[test]
+fn a_domain_manifest_without_a_domain_has_no_empty_parentheses() {
+    let m =
+        HarnessManifest { id: "hrn_x".into(), scope: Scope::Domain, agent_id: None, domain: None, parent: None, origin: "import".into() };
+    let mut t = HarnessTree::default();
+    t.insert("prompt.md", "Metodo.").unwrap();
+    let p = AgentProfile { harness: Some(bind(HarnessMode::Inherit, "hrn_x")), system_prompt: "Base.".into(), ..shared("a", &[]) };
+    let eff = effective_prompt(&p, |_| Ok((m, t))).into_owned();
+    assert_eq!(eff, "Base.\n\n# Metodo di lavoro\nMetodo.");
+}
+
+#[tokio::test]
+async fn save_agent_checks_an_explicit_binding_and_none_stays_out_of_the_json() {
+    let (e, _d, _w, a) = with_agent("Sei utile.").await;
+    let id = e.harness_import_agent(&a).unwrap();
+    let mut p = e.agent(&a).unwrap();
+    p.harness = Some(bind(HarnessMode::Own, "hrn_0123456789abcdef0123"));
+    assert!(matches!(e.save_agent(p.clone()), Err(Error::NotFound(_))));
+    p.harness = Some(bind(HarnessMode::Inherit, &id));
+    assert!(matches!(e.save_agent(p.clone()), Err(Error::Unsupported(_))));
+    p.harness = Some(bind(HarnessMode::Own, &id));
+    e.save_agent(p.clone()).unwrap();
+    assert!(e.audit().iter().any(|x| x.action == "agent.harness"));
+    p.harness = Some(AgentHarnessBinding::default());
+    assert!(e.save_agent(p).unwrap().harness.is_none());
+    assert!(serde_json::to_value(e.agent(&a).unwrap()).unwrap().get("harness").is_none());
+}
+
+#[tokio::test]
+async fn a_subagent_runs_with_the_prompt_of_its_harness() {
+    use aiw_runtimes::ScriptedBackend;
+    let (e, _d, _w, a) = with_agent("Prompt originale.").await;
+    let backend = ScriptedBackend::new(vec![ScriptedBackend::text_turn("fatto")]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+    let id = e.harness_import_agent(&a).unwrap();
+    let n = e
+        .harness_save_files(
+            &id,
+            [("prompt.md".to_string(), "Prompt dell'harness.".to_string())].into(),
+            "manuale",
+            Some(aiw_core::api::HarnessRefInfo { harness_id: id.clone(), version: 0 }),
+        )
+        .unwrap();
+    e.harness_activate(&id, n, Some(0)).unwrap();
+    e.set_agent_harness(&a, bind(HarnessMode::Own, &id)).unwrap();
+    let parent = e.agent("operator").unwrap();
+    let s = e.create_session("operator", None).unwrap();
+    let prof = e.profile("default").unwrap();
+    let input = e.build_input_at(
+        "run-p",
+        &s.id,
+        parent,
+        prof,
+        vec![],
+        "ciao".into(),
+        tokio_util::sync::CancellationToken::new(),
+        0,
+        Default::default(),
+        None,
+    );
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None);
+    aiw_agent::RunHost::subagent(&host, &input, &a, "lavoro", "sub-1").await.unwrap();
+    let reqs = backend.requests.lock().unwrap();
+    assert!(reqs[0].messages[0].text().contains("Prompt dell'harness."), "{}", reqs[0].messages[0].text());
+}

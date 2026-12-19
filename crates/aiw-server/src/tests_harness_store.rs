@@ -91,6 +91,7 @@ async fn agent_binding_endpoints() {
     assert_eq!(dispatch(app.clone(), "GET", "/api/agents/fantasma/harness", None).await.0, 404);
     let put = |body: Value| dispatch(app.clone(), "PUT", "/api/agents/operator/harness", Some(body));
     assert_eq!(put(json!({"mode": "own"})).await.0, 400);
+    assert_eq!(put(json!({"mode": "own", "harness_id": "../x"})).await.0, 404);
     assert_eq!(put(json!({"mode": "own", "harness_id": "hrn_0123456789abcdef0123"})).await.0, 404);
     assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/fantasma/harness", Some(json!({"mode": "none"}))).await.0, 404);
     let (_, s) = dispatch(app.clone(), "POST", "/api/harness/import", Some(json!({"agent_id": "operator"}))).await;
@@ -105,6 +106,15 @@ async fn agent_binding_endpoints() {
     a.as_object_mut().unwrap().remove("harness");
     assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/operator", Some(a)).await.0, 200);
     assert_eq!(dispatch(app.clone(), "GET", "/api/agents/operator/harness", None).await.1["mode"], "own");
+    // A full save with an explicit `none` clears the field; an invalid explicit binding is refused.
+    let mut a = serde_json::to_value(e.agent("operator").unwrap()).unwrap();
+    a["harness"] = json!({"mode": "own", "harness_id": "hrn_0123456789abcdef0123"});
+    assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/operator", Some(a.clone())).await.0, 404);
+    a["harness"] = json!({"mode": "none"});
+    assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/operator", Some(a)).await.0, 200);
+    assert!(serde_json::to_value(e.agent("operator").unwrap()).unwrap().get("harness").is_none());
+    let (st, v) = put(json!({"mode": "own", "harness_id": id})).await;
+    assert_eq!(st, 200, "{v}");
     let (st, v) = put(json!({"mode": "none"})).await;
     assert_eq!((st, v), (200, json!({"mode": "none"})));
     assert!(dispatch(app.clone(), "GET", "/api/agents", None).await.1.as_array().unwrap().iter().all(|a| a.get("harness").is_none()));
