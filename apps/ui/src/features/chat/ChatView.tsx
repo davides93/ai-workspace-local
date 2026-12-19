@@ -143,6 +143,8 @@ export function ChatView() {
   if (active) lastActiveRef.current = active;
   else if (!urlId) lastActiveRef.current = null;
   const openId = active?.id ?? null;
+  const draftKey = openId ?? "__new__";
+  const noSessions = !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
@@ -209,7 +211,7 @@ export function ChatView() {
   // A memory lesson is a small card in the conversation; a skill lesson still points to the Panoramica.
   const memoryToConfirm = memoryPendingFor(pendingLessons, openId);
   const lessonToReview = memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
-  const [input, setInput] = useDraft(openId ?? "__new__");
+  const [input, setInput] = useDraft(draftKey);
   // «Prompt MCP»: developer mode, and only when a connected server has prompts.
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
@@ -298,23 +300,23 @@ export function ChatView() {
   useEffect(() => (simple ? onOpenProactiveDrawer(() => setShowProactive(true)) : undefined), [simple]);
   useEffect(() => (simple ? onOpenDocumentsDrawer(() => setShowDocuments(true)) : undefined), [simple]);
   useEffect(() => {
-    if (!openId) return;
+    if (!openId && !noSessions) return;
     const seed = takeComposerSeed();
     if (seed === null) return;
-    setInput(withSeed(getDraft(openId), seed));
+    setInput(withSeed(getDraft(draftKey), seed));
     setFocusTick((n) => n + 1);
     // `input` is read from the store, not from this render, which may predate the session's own draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId, seedTick]);
+  }, [openId, noSessions, draftKey, seedTick]);
   // What the notes of the conversation can do in the simple interface (see `NoticeAction`).
   const actions = useMemo<ChatActions>(
     () => ({
       askAssistant: (text) => {
-        setInput(withSeed(getDraft(openId), text));
+        setInput(withSeed(getDraft(draftKey), text));
         setFocusTick((n) => n + 1);
       },
     }),
-    [openId, setInput],
+    [draftKey, setInput],
   );
 
   const latestSendRef = useRef({
@@ -527,7 +529,6 @@ export function ChatView() {
     />
   );
 
-  const noSessions = !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
   const logState = listFailed
@@ -665,9 +666,9 @@ export function ChatView() {
             </div>
           </div>
         )}
-        {simple && !noSessions && <DownloadsStrip />}
-        {simple && !noSessions && <DraftsStrip />}
-        {simple && !noSessions && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
+        {simple && <DownloadsStrip />}
+        {simple && <DraftsStrip />}
+        {simple && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
         {/* Shown in both Simple and Developer modes. The protected field is a tool (`aiw_secret_request`): the button that asks for it
             is shown only when the agent of this session has it (an old session of the Coder or the Operatore has not, and the button
             would ask for something it cannot do); the warning is shown anyway. */}
@@ -706,7 +707,7 @@ export function ChatView() {
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || sessions.isPending || lazySending)}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? openPromptPicker : undefined}
-          focusKey={`${openId ?? "__new__"}:${focusTick}`} voice={voice} simple={simple} thinking={composerThinking}
+          focusKey={`${draftKey}:${focusTick}`} voice={voice} simple={simple} thinking={composerThinking}
           webSearch={composerWebSearch}
           routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? openPrivacyMenu : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
