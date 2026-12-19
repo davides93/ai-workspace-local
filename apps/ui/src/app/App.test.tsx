@@ -9,7 +9,7 @@ import { renderApp } from "../test-utils/render";
 // The shell around the views: the route table, the 5-section simple interface, collapsible developer rail, palette and connection states.
 describe("App shell: simple interface", () => {
   it("opens all five simple sections and redirects Developer-only or unknown routes to /", async () => {
-    for (const route of ["/", "/chat", "/agents", "/models/catalog", "/settings"]) {
+    for (const route of ["/", "/chat", "/agents", "/models/explore", "/settings"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
       if (route === "/chat") await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
       else await waitFor(() => expect(location.hash, route).toBe(`#${route}`));
@@ -102,8 +102,8 @@ describe("App shell: Developer interface", () => {
   });
 
   it("opens the route that was asked, with its title in the tab and in the page", async () => {
-    await renderApp({ route: "/models/catalog", mode: "developer" });
-    expect(location.hash).toBe("#/models/catalog");
+    await renderApp({ route: "/models/explore", mode: "developer" });
+    expect(location.hash).toBe("#/models/explore");
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(document.title).toBe("Modelli · AI Workspace");
     expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" })).toHaveAttribute("aria-current", "page");

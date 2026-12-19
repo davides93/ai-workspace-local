@@ -9,7 +9,7 @@ const CHAT_URL = /#\/chat(\/ses_\w+)?$/;
 
 test.describe("addresses", () => {
   // The 5 allowed Simple routes stay on their own address.
-  for (const address of ["/", "/chat", "/agents/coder", "/models/discover", "/settings"]) {
+  for (const address of ["/", "/chat", "/agents/coder", "/models/explore", "/settings"]) {
     test(`${address} opens in simple mode`, async ({ page }) => {
       await openApp(page, address);
       if (address === "/chat") await expect(page).toHaveURL(CHAT_URL);
@@ -366,7 +366,7 @@ test.describe("a secret typed in the message box", () => {
 
 test.describe("downloads", () => {
   test("a download going on shows in a strip above the message box, with its progress, and the strip goes away when it is done", async ({ page }) => {
-    await openApp(page, "/models/catalog", { mode: "developer" });
+    await openApp(page, "/models/explore", { mode: "developer" });
     await startDownloadThenGoSimple(page);
     const strip = page.getByRole("region", { name: "Download in corso" });
     await expect(strip).toBeVisible();

@@ -78,7 +78,7 @@ test.describe("reflow (WCAG 2.2 SC 1.4.10)", () => {
       await openApp(page, "/models", { mode: "developer" });
       const tabs = page.locator('.tabs [role="tab"]');
       const count = await tabs.count();
-      expect(count).toBe(6);
+      expect(count).toBe(4);
 
       // Verify tabs wrapped onto more than one row without overflow.
       const layout = await page.locator(".tabs").evaluate((el) => {
