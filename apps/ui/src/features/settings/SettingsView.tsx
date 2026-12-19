@@ -1,3 +1,4 @@
+import { HarnessControls } from "./components/HarnessControls";
 import { useState } from "react";
 import { LanguageSelect } from "../../app/LanguageSelect";
 import { t, t as tr } from "../../shared/i18n";
@@ -127,6 +128,7 @@ export function SettingsView() {
                 if (!matched && section.id !== "connectors") return null;
                 const content = (
                   <Section title={section.title} hint={section.description}>
+                    {section.id === "proactive" && <HarnessControls view={view} layer={layer} pending={setConfig.isPending} commit={commit} />}
                     {matched && (
                       <div className="panel">
                         <ul className="set-list">

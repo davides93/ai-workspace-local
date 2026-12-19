@@ -1,5 +1,14 @@
 // Italian messages of "settings" (source of truth). One entry per line.
 export const settingsIt = {
+  "settings.h_local": "Solo locale",
+  "settings.h_day": "giorno",
+  "settings.h_review": "Le routine preparano proposte da approvare. Il routing vale per tutto il livello selezionato. In modalità ibrida la chat può chiedere di usare il cloud.",
+  "settings.h_hybrid": "Ibrido con conferma",
+  "settings.h_enable": "Attiva proposte",
+  "settings.h_pause": "Pausa routine",
+  "settings.h_check": "Controlla ora",
+  "settings.h_restricted": "Le impostazioni privacy bloccano i modelli remoti.",
+  "settings.h_count": "Proposte generate · {count}",
   "settings.impostazioni": "Impostazioni",
   "settings.configurazione_a_strati_default_globale": "Configurazione a strati: default → globale → device → workspace. Per ogni valore vedi quale strato vince.",
   "settings.tema": "Tema",
