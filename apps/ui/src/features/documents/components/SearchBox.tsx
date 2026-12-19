@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Button, Field, Input } from "../../../shared/ui";
+import { Button, Field, Input, LiveStatus } from "../../../shared/ui";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { useKbSearch } from "../api";
 
 import { t } from "../../../shared/i18n";
@@ -8,16 +9,37 @@ import { t } from "../../../shared/i18n";
 export function SearchBox({ collectionName }: { collectionName?: string }) {
   const search = useKbSearch();
   const [q, setQ] = useState("");
+  const live = useLiveAnnouncement();
   const result = search.data;
   return (
     <section className="kb-search" aria-label={t("documents.cerca_nei_documenti")}>
       <h3>{t("documents.prova_a_cercare")}</h3>
-      <form className="kb-search-form" onSubmit={(e) => { e.preventDefault(); if (q.trim()) search.mutate({ query: q.trim(), collection: collectionName, max_results: 5 }); }}>
+      <form
+        className="kb-search-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trimmed = q.trim();
+          if (!trimmed) return;
+          search.mutate(
+            { query: trimmed, collection: collectionName, max_results: 5 },
+            {
+              onSuccess: (data) => {
+                live.announce(
+                  data.hits.length === 0
+                    ? t("documents.non_ho_trovato_nulla_in")
+                    : t("ui.risultati_trovati", { n: data.hits.length }),
+                );
+              },
+            },
+          );
+        }}
+      >
         <Field label={t("documents.cosa_cerchi")} htmlFor="kb-q" className="grow">
           <Input id="kb-q" type="search" value={q} placeholder={t("documents.ad_esempio_quanto_costa_l")} onChange={(e) => setQ(e.target.value)} />
         </Field>
         <Button type="submit" icon="search" disabled={!q.trim() || search.isPending}>{t("documents.cerca")}</Button>
       </form>
+      <LiveStatus message={live.message} />
       {search.isError && <p className="kb-error text-sm" role="alert">{errorMessage(search.error)}</p>}
       {result && result.hits.length === 0 && <p className="muted text-sm">{t("documents.non_ho_trovato_nulla_in")}</p>}
       {result && result.hits.length > 0 && (
