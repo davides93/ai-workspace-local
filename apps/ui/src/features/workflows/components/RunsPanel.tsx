@@ -14,19 +14,20 @@ export function runProgress(run: WorkflowRun): { done: number; total: number; fa
 }
 
 /** Runs of this workflow, newest first; each row opens its detail. */
-export function RunsPanel({ runs, selectedId, onOpen, onRun, runDisabled }: {
+export function RunsPanel({ runs, selectedId, onOpen, onRun, runDisabled, runPending }: {
   runs: WorkflowRun[];
   selectedId?: string;
   onOpen: (id: string) => void;
   onRun: () => void;
   runDisabled?: boolean;
+  runPending?: boolean;
 }) {
   if (runs.length === 0) {
     return (
       <EmptyState
         icon="play" title={t("workflows.nessuna_esecuzione")}
         description={t("workflows.quando_il_workflow_parte_manualmente")}
-        action={<Button variant="primary" icon="play" onClick={onRun} disabled={runDisabled}>{t("workflows.esegui_ora")}</Button>}
+        action={<Button variant="primary" icon="play" pending={runPending} pendingLabel={t("workflows.running")} onClick={onRun} disabled={runDisabled}>{t("workflows.esegui_ora")}</Button>}
       />
     );
   }
