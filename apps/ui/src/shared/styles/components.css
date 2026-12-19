@@ -389,6 +389,7 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .codeblock-head .btn:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
 .codeblock pre { margin: 0; padding: 10px 12px; overflow-x: auto; font-size: 0.78rem; line-height: 1.5; }
 .codeblock pre:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
+.scroll-region:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); box-shadow: var(--focus-ring-inset); }
 /* Syntax colors (shared/ui/highlight): colour only, never the sole carrier of meaning (a diff line also starts with its + or -). */
 .codeblock .tok-com { color: var(--tok-com); }
 .codeblock .tok-str { color: var(--tok-str); }

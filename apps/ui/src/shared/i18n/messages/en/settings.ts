@@ -63,6 +63,7 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.questa_release_non_ha_un": "This release has no installer for this system: {a}.",
   "settings.release_nel_canale": "Releases in the {p} channel ({length})",
   "settings.note_di_rilascio": "{version} · Release notes",
+  "settings.note_di_rilascio_regione": "Release notes",
   "settings.installata": "Installed",
   "settings.installer_per_questo_dispositivo": "Installer for this device",
   "settings.installer_assente": "No installer",

@@ -61,6 +61,7 @@ export const settingsIt = {
   "settings.questa_release_non_ha_un": "Questa release non ha un installer per questo sistema: {a}.",
   "settings.release_nel_canale": "Release nel canale {p} ({length})",
   "settings.note_di_rilascio": "{version} · Note di rilascio",
+  "settings.note_di_rilascio_regione": "Note di rilascio",
   "settings.installata": "Installata",
   "settings.installer_per_questo_dispositivo": "Installer per questo dispositivo",
   "settings.installer_assente": "Installer assente",
