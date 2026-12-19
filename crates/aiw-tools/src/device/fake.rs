@@ -70,7 +70,15 @@ impl DeviceAdapter for FakeAdapter {
     async fn observe(&self) -> Result<Observation> {
         let mut s = self.st();
         s.frame_id += 1;
-        Ok(Observation { frame_id: s.frame_id, w: self.w, h: self.h, image: Vec::new(), tree: None, app: s.app.clone(), taken_at_ms: s.now_ms })
+        Ok(Observation {
+            frame_id: s.frame_id,
+            w: self.w,
+            h: self.h,
+            image: Vec::new(),
+            tree: None,
+            app: s.app.clone(),
+            taken_at_ms: s.now_ms,
+        })
     }
 
     async fn act(&self, action: &Action, lease: &Lease) -> Result<Outcome> {
@@ -78,7 +86,15 @@ impl DeviceAdapter for FakeAdapter {
         if !s.seen.insert(action.id.clone()) {
             return Ok(Outcome::Rejected { reason: format!("action id already seen: {}", action.id) });
         }
-        let last = Observation { frame_id: s.frame_id, w: self.w, h: self.h, image: Vec::new(), tree: None, app: s.app.clone(), taken_at_ms: s.now_ms };
+        let last = Observation {
+            frame_id: s.frame_id,
+            w: self.w,
+            h: self.h,
+            image: Vec::new(),
+            tree: None,
+            app: s.app.clone(),
+            taken_at_ms: s.now_ms,
+        };
         if let Err(reason) = check_action(action, &last, lease, &self.id, &self.caps, s.now_ms) {
             return Ok(Outcome::Rejected { reason });
         }

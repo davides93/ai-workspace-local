@@ -150,3 +150,17 @@ async fn frame_id_increases() {
     assert_eq!(f.platform(), Platform::Android);
     assert!(f.caps().await.unwrap().is_empty());
 }
+
+#[test]
+fn deserialize_rejects_invalid_device_id_and_lease() {
+    assert!(serde_json::from_str::<DeviceId>("\"adb:ok-1\"").is_ok());
+    for bad in ["\"\"", "\"adb:\"", "\"adb:a b\"", "\"foo:x\"", "\"local \""] {
+        assert!(serde_json::from_str::<DeviceId>(bad).is_err(), "{bad}");
+    }
+    let l = |dev: &str, ttl: u64| format!(r#"{{"device":"{dev}","granted_at_ms":0,"ttl_ms":{ttl},"deny_apps":[],"approve":"session"}}"#);
+    assert!(serde_json::from_str::<Lease>(&l("local", 1000)).is_ok());
+    assert!(serde_json::from_str::<Lease>(&l("bad id", 1000)).is_err());
+    assert!(serde_json::from_str::<Lease>(&l("local", 0)).is_err());
+    assert!(serde_json::from_str::<Lease>(&l("local", MAX_LEASE_MS + 1)).is_err());
+    assert!(serde_json::from_str::<Lease>(&l("local", u64::MAX)).is_err());
+}

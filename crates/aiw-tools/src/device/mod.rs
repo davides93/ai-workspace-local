@@ -2,6 +2,8 @@
 //! Choices made where the spec was ambiguous: a `DeviceId` accepts only the exact kinds listed
 //! (`local`, `adb:`, `peer:`, `computer:`); deny-list matching is exact string equality; a lease is
 //! valid on `[granted_at_ms, granted_at_ms + ttl_ms)`; `Drag` checks both endpoints.
+//! Deserialization goes through `DeviceId::parse` and `Lease::new`, so invalid JSON is refused.
+//! NOTE: `deny_apps` naming an app that is unknown to the adapter is fail-open (the app is simply not matched): to be decided in D2.
 
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
@@ -17,7 +19,15 @@ pub use fake::FakeAdapter;
 pub const MAX_LEASE_MS: u64 = 600_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct DeviceId(String);
+
+impl TryFrom<String> for DeviceId {
+    type Error = Error;
+    fn try_from(s: String) -> Result<DeviceId> {
+        DeviceId::parse(&s)
+    }
+}
 
 impl DeviceId {
     /// Accepts `local`, or `adb:<s>`, `peer:<s>`, `computer:<s>` with `<s>` non-empty in `[A-Za-z0-9._-]`.
@@ -98,7 +108,9 @@ pub enum ActionKind {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
     Done,
-    Rejected { reason: String },
+    Rejected {
+        reason: String,
+    },
     /// The action may or may not have happened; it must never be retried with the same id.
     Unknown,
 }
@@ -111,12 +123,29 @@ pub enum Approve {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "LeaseRaw")]
 pub struct Lease {
     pub device: DeviceId,
     pub granted_at_ms: u64,
     pub ttl_ms: u64,
     pub deny_apps: Vec<String>,
     pub approve: Approve,
+}
+
+#[derive(Deserialize)]
+struct LeaseRaw {
+    device: DeviceId,
+    granted_at_ms: u64,
+    ttl_ms: u64,
+    deny_apps: Vec<String>,
+    approve: Approve,
+}
+
+impl TryFrom<LeaseRaw> for Lease {
+    type Error = Error;
+    fn try_from(r: LeaseRaw) -> Result<Lease> {
+        Lease::new(r.device, r.granted_at_ms, r.ttl_ms, r.deny_apps, r.approve)
+    }
 }
 
 impl Lease {
