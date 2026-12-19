@@ -778,7 +778,7 @@ impl AgentRunner {
             let site = CallSite { first_call: !made_call, after_failure };
             let role = roles::role_for_call(site);
             let mut picked = match Self::gate_cloud_pick(role, &mut routing, &host, input, &ev, false).await {
-                CloudGate::Use(p) => p,
+                CloudGate::Use(p) => *p,
                 CloudGate::Blocked => routing.base().clone(),
             };
             let mut escalation_reason: Option<&'static str> = None;
@@ -1374,7 +1374,7 @@ impl AgentRunner {
             if host.is_remote_runtime(&local.profile.runtime_id) {
                 CloudGate::Blocked
             } else {
-                CloudGate::Use(local)
+                CloudGate::Use(Box::new(local))
             }
         };
         let emit_budget = || {
@@ -1408,7 +1408,7 @@ impl AgentRunner {
 
         let picked = routing.pick(role, host).await;
         if !host.is_remote_runtime(&picked.profile.runtime_id) {
-            return CloudGate::Use(picked);
+            return CloudGate::Use(Box::new(picked));
         }
         if !allowed {
             return fallback_local(routing);
@@ -1430,7 +1430,7 @@ impl AgentRunner {
                 return fallback_local(routing);
             }
         }
-        CloudGate::Use(picked)
+        CloudGate::Use(Box::new(picked))
     }
 
     /// The `check` pass: a short review of what the run did before it declares itself finished.
@@ -1445,7 +1445,7 @@ impl AgentRunner {
         answer: &str,
     ) -> Option<String> {
         let picked = match Self::gate_cloud_pick(ModelRole::Check, routing, host, input, ev, true).await {
-            CloudGate::Use(p) => p,
+            CloudGate::Use(p) => *p,
             CloudGate::Blocked => {
                 tracing::info!("check pass skipped: cloud review is not allowed");
                 return None;
@@ -2299,7 +2299,7 @@ fn deterministic_trim(messages: &mut Vec<Msg>, msg_seqs: &mut Vec<i64>, target_t
 }
 
 enum CloudGate {
-    Use(roles::Picked),
+    Use(Box<roles::Picked>),
     Blocked,
 }
 
