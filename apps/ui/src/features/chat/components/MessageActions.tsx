@@ -102,7 +102,7 @@ export function MessageActions({ messageId, text, stats, rateable, rating, pendi
   return (
     <>
       {statItems.length > 0 && (
-        <div className="ws-msg-stats" aria-label={t("chat.stat_label")} data-testid="message-stats">
+        <div className="ws-msg-stats" role="group" aria-label={t("chat.stat_label")} data-testid="message-stats">
           {statItems.map((s) => (
             <span key={s.key} className={cx("ws-msg-stat", s.reason && "ws-msg-stat-reason")} title={s.title}>
               {s.text}
