@@ -1198,11 +1198,23 @@ impl Engine {
         id: &str,
         session_id: Option<&str>,
     ) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
+        self.profile_routed_for_session_with_vision(id, session_id, false)
+    }
+
+    /// Like [`Engine::profile_routed_for_session`], additionally taking whether the turn requires
+    /// vision support so vision-capable runtimes rank ahead of text-only ones.
+    pub(crate) fn profile_routed_for_session_with_vision(
+        &self,
+        id: &str,
+        session_id: Option<&str>,
+        require_vision: bool,
+    ) -> Result<(InferenceProfile, Option<router::RoutePlan>)> {
         let mode = self.routing_mode_for_session(session_id);
         let Some(task) = adviser::parse_auto_profile(id) else {
             let p = self.0.store.get_doc("profile", id)?.ok_or_else(|| Error::NotFound(format!("profilo {id} non trovato")))?;
-            return self.resolve_runtime_with_mode(p, mode);
+            return self.resolve_runtime_with_options(p, mode, require_vision);
         };
+        let want_vision = require_vision || task == aiw_core::api::AdviserTask::Vision;
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let device = self.device();
         let local = self.live_local_models();
@@ -1210,7 +1222,7 @@ impl Engine {
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
         for p in candidates {
-            match self.resolve_runtime_with_mode(p, mode) {
+            match self.resolve_runtime_with_options(p, mode, want_vision) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
                     tracing::debug!(profile = id, error = %e, "auto profile candidate could not be routed; trying next");
@@ -1220,7 +1232,7 @@ impl Engine {
         }
         if task != aiw_core::api::AdviserTask::Vision {
             if let Some(p) = self.0.store.get_doc::<InferenceProfile>("profile", "default")?.filter(|p| !p.model.is_empty()) {
-                match self.resolve_runtime_with_mode(p, mode) {
+                match self.resolve_runtime_with_options(p, mode, want_vision) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -1229,14 +1241,14 @@ impl Engine {
         }
         if allow_remote {
             if let Some(fallback) = self.cloud_fallback_profile()? {
-                match self.resolve_runtime_with_mode(fallback, mode) {
+                match self.resolve_runtime_with_options(fallback, mode, want_vision) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
                 }
             }
             if let Some(p) = self.cloud_escalation_profile(task) {
-                match self.resolve_runtime_with_mode(p, mode) {
+                match self.resolve_runtime_with_options(p, mode, want_vision) {
                     Ok(routed) => return Ok(routed),
                     Err(e) if last_err.is_none() => last_err = Some(e),
                     Err(_) => {}
@@ -2738,12 +2750,17 @@ impl Engine {
         // alternatives for the fallback.
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
+        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image);
         let (profile, route_plan) = match (&chosen, &routed) {
-            (Some(id), _) => self.profile_routed_for_session(id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
-            (None, Some((p, _))) => self.profile_routed_for_session(&p.id, Some(session_id)).map_err(|e| gone("il profilo", e))?,
-            (None, None) => {
-                self.profile_routed_for_session(&agent.inference_profile, Some(session_id)).map_err(|e| gone("il profilo", e))?
+            (Some(id), _) => {
+                self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
             }
+            (None, Some((p, _))) => {
+                self.profile_routed_for_session_with_vision(&p.id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
+            }
+            (None, None) => self
+                .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
+                .map_err(|e| gone("il profilo", e))?,
         };
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -2815,9 +2832,13 @@ impl Engine {
         if let Some(plan) = &route_plan {
             self.emit(&run_id, AgEvent::Custom { name: router::RUNTIME_EVENT.into(), value: router::runtime_event(plan, None) });
         }
-        // Only a model known not to see images loses them; an unknown one gets them and the runner
-        // retries without them if the backend refuses.
-        let vision = self.vision_support(&profile).unwrap_or(true);
+        // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
+        // escalation is enabled for this session, in which case `runner.rs` needs the image parts
+        // to escalate the turn to `vision_profile`.
+        let routing_policy = self.session_routing_policy(Some(session_id));
+        let hybrid_vision =
+            self.hybrid_config(&profile, routing_policy).is_some_and(|h| h.allows_role("vision") && h.vision_profile.is_some());
+        let vision = self.vision_support(&profile).unwrap_or(true) || hybrid_vision;
         let checkpoint = self.0.store.compaction_checkpoint(session_id)?;
         let after_seq = checkpoint.as_ref().map_or(0, |c| c.up_to_seq);
         let stored_after = self.0.store.messages_with_seq(session_id, after_seq)?;

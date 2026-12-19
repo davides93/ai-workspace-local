@@ -368,6 +368,8 @@ pub struct RouteInput<'a> {
     pub allow_remote: bool,
     /// Optional adviser task (`auto:<task>`) used to select task-mapped remote cloud models.
     pub task: Option<AdviserTask>,
+    /// True when the turn or task requires image/vision support.
+    pub require_vision: bool,
     pub skips: &'a [Skip],
     /// Accelerators the in-process engine was compiled with.
     pub embedded_accelerators: &'a [&'a str],
@@ -558,8 +560,8 @@ enum Eval {
     /// Not relevant to this model (another format, no chat): not listed.
     Irrelevant,
     Out(String),
-    /// The candidate, its placement score and its priority (lower is better).
-    In(Box<RouteCandidate>, u32, u32),
+    /// The candidate, whether it satisfies vision requirements, its placement score, and its priority (lower is better).
+    In(Box<RouteCandidate>, bool, u32, u32),
 }
 
 fn reason_for(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: u32) -> String {
@@ -652,11 +654,13 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         }
     }
     let ready = r.status == "running";
+    let want_vision = input.require_vision || input.task == Some(AdviserTask::Vision);
+    let vision_ok = !want_vision || r.capabilities.iter().any(|c| c == "vision");
     // A runtime whose manifest lists the format after others is not at home with it (vLLM and GGUF).
     let priority =
         r.route_priority + if r.formats.iter().position(|f| f == &spec.format).is_some_and(|i| i > 0) { NON_NATIVE_PENALTY } else { 0 };
     if remote {
-        return evaluate_remote(r, input, ready);
+        return evaluate_remote(r, input, ready, vision_ok);
     }
     if spec.system_runtime.is_some() {
         let c = RouteCandidate {
@@ -676,7 +680,7 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
             reason: "modello del sistema: nessuna memoria da caricare; ".to_string()
                 + if ready { "integrato nell'app" } else { "disponibile" },
         };
-        return Eval::In(Box::new(c), Place::NativeGpu.score() + 5, r.route_priority);
+        return Eval::In(Box::new(c), vision_ok, Place::NativeGpu.score() + 5, r.route_priority);
     }
     // Accelerators this runtime can use here.
     let mut manifest_accels: Vec<String> = r.accelerators.clone();
@@ -711,13 +715,13 @@ fn evaluate(r: &RuntimeInfo, input: &RouteInput) -> Eval {
         };
         let p = Placement { place, accelerator: accel.clone(), context: want, need, kv, kv_estimated: est, gpu_layers: None };
         let c = candidate(r, &p, ready, true, want);
-        return Eval::In(Box::new(c), place.score(), priority);
+        return Eval::In(Box::new(c), vision_ok, place.score(), priority);
     }
     match place(spec, input.device, &usable, cpu_ok, want, cap, gpu_layers_cap) {
         Ok(p) => {
             let place = p.place;
             let c = candidate(r, &p, ready, false, want);
-            Eval::In(Box::new(c), place.score(), priority)
+            Eval::In(Box::new(c), vision_ok, place.score(), priority)
         }
         Err(e) => Eval::Out(e),
     }
@@ -822,7 +826,7 @@ pub(crate) fn resolve_remote_openai_model(r: &RuntimeInfo, task: Option<AdviserT
     r.loaded_models.iter().map(|m| m.trim()).find(|m| !m.is_empty() && !crate::defaults::looks_like_embedding_model(m)).map(str::to_string)
 }
 
-fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
+fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool, vision_ok: bool) -> Eval {
     let spec = input.model;
     let want = input.want_context;
     let (need, kv, est) = need_mb(spec, want);
@@ -892,12 +896,12 @@ fn evaluate_remote(r: &RuntimeInfo, input: &RouteInput, ready: bool) -> Eval {
         reason,
     };
     // A device whose memory was checked comes before a server about which nothing is known.
-    Eval::In(Box::new(c), u32::from(checked), r.route_priority)
+    Eval::In(Box::new(c), vision_ok, u32::from(checked), r.route_priority)
 }
 
 /// Ranks the runtimes for a model. See the module documentation for the order.
 pub fn rank(input: &RouteInput) -> RouteDecision {
-    let mut found: Vec<(RouteCandidate, u32, u32, usize)> = Vec::new();
+    let mut found: Vec<(RouteCandidate, bool, u32, u32, usize)> = Vec::new();
     let mut excluded = Vec::new();
     for (i, r) in input.runtimes.iter().enumerate() {
         match evaluate(r, input) {
@@ -905,10 +909,18 @@ pub fn rank(input: &RouteInput) -> RouteDecision {
             Eval::Out(reason) => {
                 excluded.push(RouteExclusion { runtime_id: r.id.clone(), runtime_name: r.name.clone(), reason, remote: r.is_external })
             }
-            Eval::In(c, score, priority) => found.push((*c, score, priority, i)),
+            Eval::In(c, vision_ok, score, priority) => found.push((*c, vision_ok, score, priority, i)),
         }
     }
-    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.ready.cmp(&a.0.ready)).then_with(|| a.2.cmp(&b.2)).then_with(|| a.3.cmp(&b.3)));
+    found.sort_by(|a, b| {
+        (!b.0.remote)
+            .cmp(&!a.0.remote)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| b.0.ready.cmp(&a.0.ready))
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.4.cmp(&b.4))
+    });
     let candidates: Vec<RouteCandidate> = found
         .into_iter()
         .enumerate()
@@ -1100,7 +1112,7 @@ impl crate::Engine {
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
-        self.route_spec(&spec, context, allow_remote, None)
+        self.route_spec(&spec, context, allow_remote, None, false)
     }
 
     /// Whether remote cloud runtimes (`kind == "remote"`) are allowed by `privacy.allow_cloud_models`.
@@ -1178,6 +1190,7 @@ impl crate::Engine {
         context: Option<u32>,
         allow_remote: bool,
         task: Option<AdviserTask>,
+        require_vision: bool,
     ) -> RouteDecision {
         let want =
             context.filter(|c| *c > 0).unwrap_or(8192).min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
@@ -1193,6 +1206,7 @@ impl crate::Engine {
             peers: &peers,
             allow_remote,
             task,
+            require_vision: require_vision || task == Some(AdviserTask::Vision),
             skips: &skips,
             embedded_accelerators: &compiled,
         })
@@ -1238,8 +1252,19 @@ impl crate::Engine {
     /// (a per-session override already clamped so it cannot loosen `local_only`).
     pub(crate) fn resolve_runtime_with_mode(
         &self,
+        p: InferenceProfile,
+        mode: RoutingMode,
+    ) -> Result<(InferenceProfile, Option<RoutePlan>)> {
+        self.resolve_runtime_with_options(p, mode, false)
+    }
+
+    /// Like [`Engine::resolve_runtime_with_mode`], additionally taking whether the turn requires
+    /// vision support so vision-capable runtimes rank ahead of text-only ones.
+    pub(crate) fn resolve_runtime_with_options(
+        &self,
         mut p: InferenceProfile,
         mode: RoutingMode,
+        require_vision: bool,
     ) -> Result<(InferenceProfile, Option<RoutePlan>)> {
         let allow_cloud = mode.allows_remote() && self.allow_cloud_models();
         let fallback_step = self.resolve_fallback_step(&p)?;
@@ -1294,7 +1319,7 @@ impl crate::Engine {
         let allow_remote = mode.allows_remote() && (task.is_some() || p.params.allow_remote);
         p.params.allow_remote = allow_remote;
         let spec = self.model_spec(&p.model);
-        let decision = self.route_spec(&spec, p.params.context, allow_remote, task);
+        let decision = self.route_spec(&spec, p.params.context, allow_remote, task, require_vision || task == Some(AdviserTask::Vision));
         let mut extra = Vec::new();
         // A system model that fails continues on the smallest local model.
         if spec.system_runtime.is_some() {
