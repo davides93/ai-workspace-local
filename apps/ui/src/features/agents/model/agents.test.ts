@@ -158,6 +158,12 @@ describe("response schema text", () => {
     expect(parseSchemaText("{type:").error).toMatch(/^JSON non valido/);
     for (const text of ["[]", '"x"', "3", "null"]) expect(parseSchemaText(text).error, text).toMatch(/oggetto JSON/);
   });
+  it("refuses invalid JSON Schema type and properties structure", () => {
+    expect(parseSchemaText('{"type":"ghost"}').error).toMatch(/ghost/);
+    expect(parseSchemaText('{"type":"object","properties":"bad"}').error).toMatch(/properties/);
+    expect(parseSchemaText('{"type":"object","properties":{"x":{"type":"nope"}}}').error).toMatch(/\$\.x/);
+    expect(parseSchemaText('{"type":"object","required":[1]}').error).toMatch(/required/);
+  });
 });
 
 describe("run budget", () => {

@@ -27,3 +27,4 @@ export { DecisionDialog } from "./DecisionDialog";
 export { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 export { TagInput } from "./TagInput";
 export { KeyValueEditor } from "./KeyValueEditor";
+export { ToolCombobox, type ToolComboboxOption, type ToolComboboxProps } from "./ToolCombobox";

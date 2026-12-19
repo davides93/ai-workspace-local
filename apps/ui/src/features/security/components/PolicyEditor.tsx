@@ -82,7 +82,7 @@ export function PolicyEditor() {
           ) : (
             <div className="stack">
               <div className="rule-head" aria-hidden="true"><span /><span>{t("security.tool_glob")}</span><span>{t("security.pattern_glob_facoltativo")}</span><span>{t("security.azione")}</span><span /></div>
-              <RuleList rows={rows} issues={issues} marks={marks} focusUid={focusUid}
+              <RuleList rows={rows} issues={issues} marks={marks} focusUid={focusUid} tools={tools.data ?? []}
                 onChange={change}
                 onMove={(uid, d) => setDraft((r) => moveRow(r, uid, d))}
                 onRemove={(uid) => setDraft((r) => r.filter((x) => x.uid !== uid))} />
