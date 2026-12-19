@@ -14,7 +14,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     const kbBtn = screen.getByRole("button", { name: "Allega documenti" });
     await user.click(kbBtn);
     const popover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    expect(within(popover).getByRole("button", { name: /# Casa/ })).toBeInTheDocument();
+    expect(within(popover).getByRole("option", { name: /# Casa/ })).toBeInTheDocument();
     await user.click(within(popover).getByRole("button", { name: "Gestisci documenti" }));
 
     const drawer = await screen.findByRole("dialog", { name: "Documenti" });
@@ -71,7 +71,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     await user.clear(box());
     await user.type(box(), "#Ca");
     const popover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    await user.click(within(popover).getByRole("button", { name: /# Casa/ }));
+    await user.click(within(popover).getByRole("option", { name: /# Casa/ }));
 
     // `#Ca` token is stripped and chip appears above the composer
     expect(box()).toHaveValue("");
@@ -84,7 +84,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
 
     await user.click(screen.getByRole("button", { name: "Allega documenti" }));
     const popover2 = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
-    await user.click(within(popover2).getByRole("button", { name: /# Casa/ }));
+    await user.click(within(popover2).getByRole("option", { name: /# Casa/ }));
     expect(screen.getByRole("list", { name: "Raccolte selezionate" })).toBeInTheDocument();
 
     await user.type(box(), "Quanto costa l'affitto?{Enter}");

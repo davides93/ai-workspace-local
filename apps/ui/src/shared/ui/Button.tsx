@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode, Ref } from "react";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
@@ -52,6 +52,7 @@ export interface IconButtonProps extends Omit<ComponentPropsWithRef<"button">, "
   icon: string;
   size?: number;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function IconButton({ icon, size = 18, className, type = "button", title, ref, ...rest }: IconButtonProps) {

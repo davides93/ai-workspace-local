@@ -331,12 +331,15 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 }
 .ws-kb-popover-empty { margin: 0; padding: var(--space-3); }
 .ws-kb-popover-list { list-style: none; margin: 0; padding: 4px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.ws-kb-popover-list:focus-visible { outline: none; }
 .ws-kb-popover-item {
-  width: 100%; display: flex; align-items: center; gap: var(--space-2); padding: 7px 10px;
+  width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); padding: 7px 10px;
   border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg);
   font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
 }
 .ws-kb-popover-item:hover, .ws-kb-popover-item.is-active { background: var(--surface-2); }
+.ws-kb-popover-list:focus-visible .ws-kb-popover-item.is-active,
+.ws-kb-popover-item:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); }
 .ws-kb-popover-item.is-selected { color: var(--accent-ink); }
 .ws-kb-popover-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .ws-kb-popover-check { flex: none; color: var(--accent-ink); }
