@@ -179,6 +179,8 @@ const RULES: &[(&str, &str, Required)] = &[
     ("*", "/api/mcp/servers/**", FULL),
     ("GET", "/api/mcp/prompts", DEVICE),
     ("POST", "/api/mcp/prompts/get", DEVICE),
+    ("*", "/api/prompts", DEVICE),
+    ("*", "/api/prompts/**", DEVICE),
     ("GET", "/api/mcp/elicitations", DEVICE),
     ("POST", "/api/mcp/elicitations/*", DEVICE),
     ("*", "/api/mcp/**", FULL),

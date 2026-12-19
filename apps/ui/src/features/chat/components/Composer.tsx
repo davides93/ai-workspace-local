@@ -4,8 +4,10 @@ import type { KbCollection, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import type { VoiceController } from "../useVoice";
 import type { PendingFile } from "../model/pending";
+import { detectSlashCommand, type SlashTrigger } from "../model/prompts";
 import { activeHashQuery, stripHashToken, type HashMatch } from "../model/knowledge";
 import { PendingAttachments } from "./Attachments";
+import { SlashCommandPopover, type SlashPromptItem } from "./SlashCommandPopover";
 import { VoiceBar } from "./VoiceBar";
 
 import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
@@ -18,7 +20,7 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export const Composer = memo(function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, simple }: {
+export const Composer = memo(function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, onOpenPrompts, promptsOpen = false, slashPrompts, onSelectSlashPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -63,6 +65,14 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
   };
   /** Opens the «Prompt MCP» picker (developer mode, when a connected server has prompts). */
   onMcpPrompt?: () => void;
+  /** Opens the saved Prompt Library drawer/panel. */
+  onOpenPrompts?: () => void;
+  /** Whether the Prompt Library drawer/panel is currently open. */
+  promptsOpen?: boolean;
+  /** Saved + MCP prompt items available for `/` slash-command autocomplete. */
+  slashPrompts?: SlashPromptItem[];
+  /** Called when the user picks a slash-command suggestion. */
+  onSelectSlashPrompt?: (item: SlashPromptItem, range: SlashTrigger) => void;
   /** Simple interface: dictation is a labelled button, not a bare icon. */
   simple?: boolean;
 }) {
@@ -73,9 +83,46 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
   const wasRunning = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [cursor, setCursor] = useState(value.length);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const [activeSlashIndex, setActiveSlashIndex] = useState(0);
   const [localKbOpen, setLocalKbOpen] = useState(false);
   const [hashMatch, setHashMatch] = useState<HashMatch | null>(null);
   const [kbActiveIndex, setKbActiveIndex] = useState(0);
+
+  const slashTrigger = useMemo(() => {
+    if (disabled || !slashPrompts || slashPrompts.length === 0 || !onSelectSlashPrompt) return null;
+    return detectSlashCommand(value, cursor);
+  }, [disabled, slashPrompts, onSelectSlashPrompt, value, cursor]);
+
+  const filteredSlash = useMemo(() => {
+    if (!slashTrigger || !slashPrompts) return [];
+    const q = slashTrigger.query.toLowerCase();
+    if (!q) return slashPrompts.slice(0, 8);
+    return slashPrompts
+      .filter((item) => {
+        if (item.slug.toLowerCase().includes(q) || item.title.toLowerCase().includes(q) || item.description.toLowerCase().includes(q)) {
+          return true;
+        }
+        return item.kind === "saved" && item.prompt.tags.some((tag) => tag.toLowerCase().includes(q));
+      })
+      .slice(0, 8);
+  }, [slashTrigger, slashPrompts]);
+
+  const slashOpen = !!slashTrigger && dismissedAt !== slashTrigger.start && filteredSlash.length > 0;
+
+  useEffect(() => {
+    setActiveSlashIndex(0);
+  }, [slashTrigger?.query, filteredSlash.length]);
+
+  useEffect(() => {
+    if (!slashTrigger) setDismissedAt(null);
+  }, [slashTrigger]);
+
+  const syncCursor = () => {
+    const el = ref.current;
+    if (el) setCursor(el.selectionStart ?? el.value.length);
+  };
 
   const kbOpen = !!knowledge && (knowledge.pickerOpen ?? localKbOpen);
   const setKbOpen = (open: boolean) => {
@@ -191,6 +238,17 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
         <VoiceBar convo={voice.convo} level={voice.level} waiting={voice.waitingApproval} backend={voice.status?.backend} onStop={voice.stopConvo} />
       )}
       <div className="ws-composer-anchor">
+        {slashOpen && slashTrigger && onSelectSlashPrompt && (
+          <SlashCommandPopover
+            items={filteredSlash}
+            activeIndex={activeSlashIndex}
+            onHover={setActiveSlashIndex}
+            onSelect={(item) => {
+              onSelectSlashPrompt(item, slashTrigger);
+              setDismissedAt(null);
+            }}
+          />
+        )}
         {kbOpen && knowledge && (
           <div id={kbPopoverId} className="ws-kb-popover" role="dialog" aria-label={t("chat.scegli_raccolta")}>
             {filteredCollections.length === 0 ? (
@@ -231,7 +289,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             </div>
           </div>
         )}
-      <div className="ws-composer-box">
+        <div className="ws-composer-box">
         {attachments && (
           <>
             <input
@@ -263,6 +321,20 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             }}
           />
         )}
+        {onOpenPrompts && (
+          <Button
+            variant="default"
+            size="sm"
+            icon="book"
+            className={`ws-prompts-btn${promptsOpen ? " is-on" : ""}`}
+            aria-expanded={promptsOpen}
+            title={t("chat.prompts_button_hint")}
+            disabled={disabled}
+            onClick={onOpenPrompts}
+          >
+            <span className="ws-prompts-btn-label">{t("chat.prompts_button")}</span>
+          </Button>
+        )}
         {onMcpPrompt && (
           <IconButton icon="plug" aria-label={t("chat.prompt_mcp")} title={t("chat.inserisci_un_prompt_di_un")} disabled={disabled} onClick={onMcpPrompt} />
         )}
@@ -277,10 +349,12 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
           disabled={disabled}
           onChange={(e) => {
             const next = e.target.value;
+            const nextCursor = e.target.selectionStart ?? next.length;
             onChange(next);
+            setCursor(nextCursor);
+            setDismissedAt(null);
             if (knowledge) {
-              const cursor = e.target.selectionStart ?? next.length;
-              const match = activeHashQuery(next, cursor);
+              const match = activeHashQuery(next, nextCursor);
               if (match) {
                 setHashMatch(match);
                 setKbOpen(true);
@@ -289,9 +363,38 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
               }
             }
           }}
+          onClick={syncCursor}
+          onKeyUp={syncCursor}
+          onSelect={syncCursor}
           onPaste={onPaste}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            if (slashOpen && slashTrigger && onSelectSlashPrompt) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveSlashIndex((i) => (i + 1) % filteredSlash.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveSlashIndex((i) => (i - 1 + filteredSlash.length) % filteredSlash.length);
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                const chosen = filteredSlash[activeSlashIndex] ?? filteredSlash[0];
+                if (chosen) {
+                  onSelectSlashPrompt(chosen, slashTrigger);
+                  setDismissedAt(null);
+                }
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setDismissedAt(slashTrigger.start);
+                return;
+              }
+            }
             if (kbOpen) {
               if (e.key === "Escape") {
                 e.preventDefault();
@@ -377,7 +480,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
         {(!running || waitingPrompt) && (
           <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
         )}
-      </div>
+        </div>
       </div>
       <div className="ws-composer-meta">
         {thinking && !simple && (

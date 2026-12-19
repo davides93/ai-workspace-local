@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import type { SavedPrompt } from "../../../shared/api/types";
 import { Button, EmptyState, Icon, SkeletonLines } from "../../../shared/ui";
 import { SimpleFirstRunPanel } from "../../home/components/SimpleFirstRun";
 import { useSimpleFirstRun } from "../../home/useSimpleFirstRun";
@@ -64,9 +65,20 @@ function ProactiveOptIn() {
  * With no session at all the panel is shown whatever the state is: its button («Inizia una chat») creates the first one.
  * `fallback` is the plain empty state to use if the data it needs could not be read.
  */
-export function SimpleEmpty({ noSession, onPick, hasDocuments, onOpenDocuments, onPickDocuments, fallback }: {
+export function SimpleEmpty({
+  noSession,
+  onPick,
+  pinnedPrompts,
+  onPickPrompt,
+  hasDocuments,
+  onOpenDocuments,
+  onPickDocuments,
+  fallback,
+}: {
   noSession: boolean;
   onPick: (text: string) => void;
+  pinnedPrompts?: SavedPrompt[];
+  onPickPrompt?: (prompt: SavedPrompt) => void;
   hasDocuments?: boolean;
   onOpenDocuments?: () => void;
   onPickDocuments?: (text: string) => void;
@@ -74,7 +86,23 @@ export function SimpleEmpty({ noSession, onPick, hasDocuments, onOpenDocuments, 
 }) {
   const first = useSimpleFirstRun();
   if (!first.state) {
-    if (first.failed) return <>{fallback ?? <ChatEmpty simple onPick={onPick} hasDocuments={hasDocuments} onOpenDocuments={onOpenDocuments} onPickDocuments={onPickDocuments} />}</>;
+    if (first.failed) {
+      return (
+        <>
+          {fallback ?? (
+            <ChatEmpty
+              simple
+              onPick={onPick}
+              pinnedPrompts={pinnedPrompts}
+              onPickPrompt={onPickPrompt}
+              hasDocuments={hasDocuments}
+              onOpenDocuments={onOpenDocuments}
+              onPickDocuments={onPickDocuments}
+            />
+          )}
+        </>
+      );
+    }
     return (
       <div className="ws-firstrun" role="status" aria-label={t("chat.carico_la_conversazione")}>
         <SkeletonLines lines={3} />
@@ -93,7 +121,15 @@ export function SimpleEmpty({ noSession, onPick, hasDocuments, onOpenDocuments, 
   }
   return (
     <>
-      <ChatEmpty simple onPick={onPick} hasDocuments={hasDocuments} onOpenDocuments={onOpenDocuments} onPickDocuments={onPickDocuments} />
+      <ChatEmpty
+        simple
+        onPick={onPick}
+        pinnedPrompts={pinnedPrompts}
+        onPickPrompt={onPickPrompt}
+        hasDocuments={hasDocuments}
+        onOpenDocuments={onOpenDocuments}
+        onPickDocuments={onPickDocuments}
+      />
       <ProactiveOptIn />
     </>
   );
