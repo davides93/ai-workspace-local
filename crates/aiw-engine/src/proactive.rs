@@ -703,6 +703,12 @@ impl Engine {
         None
     }
 
+    /// Benchmarks only: evaluate [`Self::tick_gate`] against the current state and clock.
+    #[doc(hidden)]
+    pub fn bench_tick_gate(&self) -> Option<String> {
+        self.tick_gate(&self.state(), Local::now())
+    }
+
     async fn tick_work(&self, wake: Wake, now: DateTime<Local>, state: &State, cancel: &CancellationToken) -> Result<(TickResult, bool)> {
         self.refresh_proposals(now);
         let mut created: Vec<String> = vec![];

@@ -22,7 +22,8 @@ struct ForgetSubrun(Engine, String);
 
 impl Drop for ForgetSubrun {
     fn drop(&mut self) {
-        self.0 .0.run_parents.lock().unwrap().remove(&self.1);
+        self.0 .0.run_parents.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+        self.0 .0.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
     }
 }
 
