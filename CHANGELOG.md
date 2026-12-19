@@ -2,6 +2,11 @@
 
 ## Non rilasciato
 
+## 0.5.0-beta.17 - pre-release
+
+- Politica di routing per sessione e guardia cloud unica («Solo locale» vale su ogni percorso di inferenza remota tranne la voce); kill switch anche sui workflow.
+- Aggiornamenti Dependabot (azioni Docker con SHA, Tauri CLI, dipendenze UI) e test più stabili. Build store 5019.
+
 ## 0.5.0-beta.16 - pre-release
 
 - **Schema del database v12 (non reversibile): fai un backup prima di aggiornare.**
