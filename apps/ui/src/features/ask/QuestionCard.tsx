@@ -3,12 +3,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
 import { cx } from "../../shared/lib/cx";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
+import { isTypingTarget } from "../../shared/lib/keyboard";
 import { qk } from "../../shared/query/keys";
 import type { Question, QuestionReply } from "../../shared/api/types";
 import { Button, Field, Icon, Input, Select, SkeletonLines } from "../../shared/ui";
 import type { FormValues } from "../mcp/model";
 import type { QuestionItem } from "../chat/model/items";
-import { choiceCount, choiceReply, closedText, confirmReply, digitChoice, emptyChoice, formReply, initialFormValues, isTypingTarget, pickChoice, questionTitle, typeOther, type ChoiceState } from "./model";
+import { choiceCount, choiceReply, closedText, confirmReply, digitChoice, emptyChoice, formReply, initialFormValues, pickChoice, questionTitle, typeOther, type ChoiceState } from "./model";
 import { useAnnounce, useFocusOnOpen } from "./useAskFocus";
 import "./ask.css";
 

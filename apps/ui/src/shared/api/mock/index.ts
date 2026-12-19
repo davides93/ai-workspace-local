@@ -1,4 +1,4 @@
-import type { Transport, TransportCapabilities } from "../transport";
+import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
 import { ApiError } from "../http";
 import { isSecretName } from "../../lib/secrets";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES, guessKind, humanSize } from "../../lib/attachments";
@@ -14,7 +14,7 @@ import type {
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
-  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
+  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic, HarnessSummary,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -1309,12 +1309,13 @@ export class MockTransport implements Transport {
   private workspaceListeners = new Set<(e: WorkspaceEvent) => void>();
   private unsubDrafts?: () => void;
 
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void) {
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void {
+    callbacks?.onStatus?.("connected");
     (this.runLog.get(runId) ?? []).forEach(onEvent);
     const set = this.runListeners.get(runId) ?? new Set();
     set.add(onEvent);
     this.runListeners.set(runId, set);
-    return () => set.delete(onEvent);
+    return () => { set.delete(onEvent); };
   }
 
   subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void) {
@@ -1385,7 +1386,14 @@ export class MockTransport implements Transport {
     return structuredClone(f);
   }
 
-  async startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments: AttachmentUpload[] = []) {
+  async startRun(
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments: AttachmentUpload[] = [],
+    _knowledgeCollections: string[] = [],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const stored = this.storeAttachments(sessionId, attachments);
@@ -2112,6 +2120,32 @@ export class MockTransport implements Transport {
     const text = VOICE_DEMO_SENTENCES[this.voiceTurn++ % VOICE_DEMO_SENTENCES.length];
     // 16 kHz mono 16-bit: 32 bytes per millisecond after the 44-byte header.
     return { text, language: "it", backend: "whisper.cpp server · ggml-large-v3-turbo-q5_0", duration_ms: Math.round(Math.max(0, wav.size - 44) / 32), elapsed_ms: 640 };
+  }
+
+  private savedHarnesses: HarnessSummary[] = [
+    { id: "hrn_demo", scope: "agent", agent_id: "operator", domain: null, active: 1, versions: [0, 1] },
+  ];
+
+  async harnesses() {
+    return structuredClone(this.savedHarnesses);
+  }
+
+  async importHarness(agentId: string): Promise<HarnessSummary> {
+    if (!agents.some((agent) => agent.id === agentId)) throw new ApiError(404, "Agent not found");
+    if (this.savedHarnesses.some((item) => item.agent_id === agentId)) throw new ApiError(409, "Agent already imported");
+    const harness: HarnessSummary = {
+      id: `hrn_${agentId}`, scope: "agent", agent_id: agentId, domain: null, active: 0, versions: [0],
+    };
+    this.savedHarnesses.push(harness);
+    return structuredClone(harness);
+  }
+
+  async activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary> {
+    const harness = this.savedHarnesses.find((item) => item.id === id);
+    if (!harness || !harness.versions.includes(version)) throw new ApiError(404, "Version not found");
+    if (harness.active !== expectedActive) throw new ApiError(409, "The active version changed");
+    harness.active = version;
+    return structuredClone(harness);
   }
 
   async config() {

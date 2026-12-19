@@ -39,7 +39,7 @@ export function RowControls({ index, count, noun, onMove, onRemove, children }: 
       {children}
       <IconButton id={upId} aria-label={t("ui.sposta_su", { noun })} icon="down" className="flip" size={16} disabled={index === 0} onClick={() => move(-1)} />
       <IconButton id={downId} aria-label={t("ui.sposta_giu", { noun })} icon="down" size={16} disabled={index === count - 1} onClick={() => move(1)} />
-      <IconButton aria-label={t("ui.rimuovi", { noun })} icon="trash" size={16} onClick={onRemove} />
+      <IconButton aria-label={t("ui.rimuovi", { noun })} icon="trash" size={16} data-row-remove="" onClick={onRemove} />
     </div>
   );
 }

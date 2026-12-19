@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { PeerDevice } from "../../../shared/api/types";
-import { Button, Chip, Dialog, Icon, IconButton, Panel, StatusPill } from "../../../shared/ui";
+import { Button, Chip, Chips, Dialog, Icon, IconButton, Panel, StatusPill } from "../../../shared/ui";
 import { useRemovePeer } from "../api";
 import { OS_LABEL } from "../model/mesh";
 
@@ -21,10 +21,10 @@ export function PeersPanel({ peers }: { peers: PeerDevice[] }) {
               <b>{p.name}</b>
               <div className="faint mono ellipsis text-xs">{OS_LABEL[p.os] ?? p.os} · {p.address}</div>
             </div>
-            <div className="chips peer-models" aria-label={t("devices.runtime_condivisi_da", { name: p.name })}>
+            <Chips className="peer-models" label={t("devices.runtime_condivisi_da", { name: p.name })}>
               {p.shared_runtimes.slice(0, MAX_SHARED).map((r) => <Chip key={r}>{r}</Chip>)}
               {p.shared_runtimes.length > MAX_SHARED && <Chip>+{p.shared_runtimes.length - MAX_SHARED}</Chip>}
-            </div>
+            </Chips>
             <StatusPill status={p.status} />
             <IconButton aria-label={t("devices.rimuovi", { name: p.name })} icon="trash" size={16} onClick={() => setRemoving(p)} />
           </li>

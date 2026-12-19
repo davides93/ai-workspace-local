@@ -55,7 +55,7 @@ export function buildCommands(d: CommandDeps): Command[] {
     },
     {
       id: "download-model", label: t("shell.cmd_download_model"), group: "actions", icon: "download", keywords: splitKeywords(t("shell.cmd_download_model_kw")),
-      run: () => (mode === "simple" ? d.askInChat(t("shell.cmd_download_model_prompt")) : d.go("/models/discover")),
+      run: () => (mode === "simple" ? d.askInChat(t("shell.cmd_download_model_prompt")) : d.go("/models/explore")),
     },
     ...(mode === "developer" ? [{ id: "detect-runtimes", label: t("shell.cmd_detect_runtimes"), group: "actions" as const, icon: "refresh", keywords: splitKeywords(t("shell.cmd_detect_runtimes_kw")), run: d.refreshRuntimes }] : []),
     mode === "simple"

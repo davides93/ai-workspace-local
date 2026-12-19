@@ -12,7 +12,7 @@
 //!   fetched at most `max_bytes` long.
 
 use super::tls::{self, BoxIo, NetError};
-use aiw_core::datetime::{DateTime, Local, NaiveDate};
+use jiff::{civil, fmt::strtime, tz::TimeZone, Zoned};
 use std::fmt;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -101,7 +101,7 @@ impl From<NetError> for ImapError {
 #[derive(Debug, Clone)]
 pub struct Fetched {
     pub uid: u32,
-    pub internal_date: Option<DateTime<Local>>,
+    pub internal_date: Option<Zoned>,
     pub raw: Vec<u8>,
 }
 
@@ -335,8 +335,8 @@ impl Session {
     }
 
     /// UIDs of the messages received on or after `date`, ascending.
-    pub async fn search_since(&mut self, date: NaiveDate) -> Result<Vec<u32>, ImapError> {
-        self.search(&format!("SINCE {}", date.format("%d-%b-%Y"))).await
+    pub async fn search_since(&mut self, date: civil::Date) -> Result<Vec<u32>, ImapError> {
+        self.search(&format!("SINCE {}", date.strftime("%d-%b-%Y"))).await
     }
 
     /// UIDs greater than `last`, ascending (`n:*` always returns the newest message: it is filtered here).
@@ -363,7 +363,7 @@ impl Session {
                 let internal_date = item.head.find("INTERNALDATE \"").and_then(|i| {
                     let rest = &item.head[i + 14..];
                     let s = rest.split('"').next()?.trim();
-                    DateTime::parse_from_str(s, "%d-%b-%Y %H:%M:%S %z").ok().map(|d| d.with_timezone(&Local))
+                    strtime::parse("%d-%b-%Y %H:%M:%S %z", s).ok()?.to_zoned().ok().map(|z| z.with_time_zone(TimeZone::system()))
                 });
                 out.push(Fetched { uid, internal_date, raw });
             }

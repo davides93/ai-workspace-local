@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link } from "../../../app/router";
-import { Icon, Input, StatusPill, Toggle } from "../../../shared/ui";
+import { Icon, Input, LiveStatus, StatusPill, Toggle } from "../../../shared/ui";
 import { formatDateTime } from "../../../shared/lib/format";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import type { WorkflowDef, WorkflowRun } from "../../../shared/api/types";
 import { summarizeTrigger } from "../model/triggers";
 
@@ -18,13 +19,30 @@ export function WorkflowList({ workflows, runs, selectedId, onToggle, togglingId
   togglingId: string | null;
 }) {
   const [query, setQuery] = useState("");
+  const [filtered, setFiltered] = useState(false);
   const q = query.trim().toLowerCase();
   const shown = q ? workflows.filter((w) => `${w.name} ${w.description ?? ""} ${w.id}`.toLowerCase().includes(q)) : workflows;
+  const statusText = filtered
+    ? (shown.length === 0 ? tr("workflows.nessun_workflow_corrisponde") : tr("ui.risultati_trovati", { n: shown.length }))
+    : null;
+  const live = useLiveAnnouncement(statusText);
   return (
     <div className="panel wf-list">
       {workflows.length >= SEARCH_FROM && (
-        <div className="wf-search"><Input type="search" aria-label={tr("workflows.cerca_un_workflow")} placeholder={tr("workflows.cerca_un_workflow_2")} value={query} onChange={(e) => setQuery(e.target.value)} /></div>
+        <div className="wf-search">
+          <Input
+            type="search"
+            aria-label={tr("workflows.cerca_un_workflow")}
+            placeholder={tr("workflows.cerca_un_workflow_2")}
+            value={query}
+            onChange={(e) => {
+              setFiltered(true);
+              setQuery(e.target.value);
+            }}
+          />
+        </div>
       )}
+      <LiveStatus message={live.message} />
       <nav className="list" aria-label={tr("workflows.workflow")}>
         {selectedId === NEW && (
           <div className="list-item wf-item" aria-current="true">

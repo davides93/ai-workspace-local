@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyModelToProfile, newProfileFor, pickRuntime, profilesUsingModel, runtimeOptions, slugify, uniqueId } from "./profile";
+import { applyModelToProfile, newProfileFor, pickRuntime, profilesUsingModel, runtimeOptions } from "./profile";
 import { local, profile, rt } from "./testdata";
 
 describe("runtimes for a model", () => {
@@ -43,15 +43,6 @@ describe("profiles", () => {
     const p = profile({ params: { context: 65536, temperature: 0.2 } });
     expect(applyModelToProfile(p, { id: "m2", context_length: 32768 }, "r").params).toEqual({ context: 32768, temperature: 0.2 });
     expect(applyModelToProfile(p, { id: "m2" }, "r").params.context).toBe(65536);
-  });
-
-  it("slugifies names and keeps ids unique", () => {
-    expect(slugify("Qwen3.5 · Veloce!")).toBe("qwen3-5-veloce");
-    expect(slugify("Città d'arte")).toBe("citta-d-arte");
-    expect(slugify("···")).toBe("profilo");
-    expect(slugify("x".repeat(80)).length).toBeLessThanOrEqual(40);
-    expect(uniqueId("a", ["b"])).toBe("a");
-    expect(uniqueId("a", ["a", "a-2"])).toBe("a-3");
   });
 
   it("builds a new profile with moderate defaults inside the model's window", () => {

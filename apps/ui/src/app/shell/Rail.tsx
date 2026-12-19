@@ -67,9 +67,10 @@ export function Rail({ current, onOpenPalette, onOpenMenu, onKill }: { current?:
   const simple = mode === "simple";
   const showNav = hasNavigation(ROUTES, mode);
   const openProposals = useOpenProposalCount();
-  const menuLabel = openProposals > 0
-    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
-    : t("shell.menu");
+  const proposalCountLabel = openProposals > 0
+    ? (openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals }))
+    : null;
+  const menuLabel = proposalCountLabel ? `${t("shell.menu")} · ${proposalCountLabel}` : t("shell.menu");
   const [expanded, setExpanded] = useState<ExpandedGroups>(() => {
     const initial: ExpandedGroups = { ...DEFAULT_EXPANDED, ...readStoredGroups() };
     const activeGroup = groupOfRoute(current);
@@ -119,8 +120,9 @@ export function Rail({ current, onOpenPalette, onOpenMenu, onKill }: { current?:
             <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={onOpenMenu} title={menuLabel}>
               <Icon name="more" size={16} />
               <span className="nav-text">{t("shell.menu")}</span>
+              {proposalCountLabel && <>{" "}<span className="sr-only">{proposalCountLabel}</span></>}
             </button>
-            <InboxBadge />
+            <InboxBadge decorative />
           </div>
         )}
       </div>

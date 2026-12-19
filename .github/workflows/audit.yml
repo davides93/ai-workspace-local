@@ -21,13 +21,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: audit-${{ github.ref }}
-  cancel-in-progress: true
+  group: audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust:
     name: Rust (cargo audit, cargo deny)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # All external actions are pinned to 40-character commit SHAs: Dependabot keeps them current.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -42,6 +43,7 @@ jobs:
   npm:
     name: npm audit (${{ matrix.app }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
