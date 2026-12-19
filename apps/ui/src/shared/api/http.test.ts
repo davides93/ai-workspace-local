@@ -274,11 +274,22 @@ describe("HttpTransport attachments", () => {
     await t.startRun("s 1", "ciao");
     await t.startRun("s 1", "", undefined, "deep", [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }]);
     await t.startRun("s 1", "x", undefined, undefined, []);
+    await t.startRun("s 1", "confronta", undefined, undefined, undefined, ["kbk_1", "kbk_2"]);
+    await t.startRun("s 1", "vuoto", undefined, undefined, undefined, []);
     expect(await t.getAttachment("s 1", "att/1")).toMatchObject({ name: "a.txt", data: "Y2lhbw==" });
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "POST /sessions/s%201/runs", "GET /sessions/s%201/attachments/att%2F1"]);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "POST /sessions/s%201/runs",
+      "GET /sessions/s%201/attachments/att%2F1",
+    ]);
     expect(JSON.parse(calls[0].body!)).toEqual({ input: "ciao" });
     expect(JSON.parse(calls[1].body!)).toEqual({ input: "", thinking: "deep", attachments: [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }] });
     expect(JSON.parse(calls[2].body!)).toEqual({ input: "x" });
+    expect(JSON.parse(calls[3].body!)).toEqual({ input: "confronta", knowledge_collections: ["kbk_1", "kbk_2"] });
+    expect(JSON.parse(calls[4].body!)).toEqual({ input: "vuoto" });
   });
 });
 

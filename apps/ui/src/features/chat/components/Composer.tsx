@@ -412,7 +412,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
         )}
         {simple && (localOnly !== undefined || privacySummary) && (
           onOpenPrivacy ? (
-            <button type="button" className="ws-composer-privacy" onClick={onOpenPrivacy}>
+            <button type="button" className="ws-composer-privacy" aria-haspopup="dialog" onClick={onOpenPrivacy}>
               {localOnly ? t("settings.privacy_solo_locale_attivo") : (privacySummary ?? t("settings.privacy_solo_locale_spento"))}
             </button>
           ) : (

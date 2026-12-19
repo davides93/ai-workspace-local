@@ -17,8 +17,8 @@ on:
       - ".github/workflows/mobile-check.yml"
 
 concurrency:
-  group: mobile-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: mobile-check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

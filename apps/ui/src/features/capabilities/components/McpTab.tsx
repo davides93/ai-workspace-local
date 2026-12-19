@@ -78,7 +78,15 @@ export function McpTab() {
           server={editing === "new" ? null : editing}
           others={(servers.data ?? []).filter((s) => editing === "new" || s.id !== editing.id).map((s) => s.name)}
           saving={save.isPending}
-          onSave={(payload) => save.mutate(payload, { onSuccess: () => setEditing(null) })}
+          onSave={async (payload) => {
+            try {
+              await save.mutateAsync(payload);
+              setEditing(null);
+              return true;
+            } catch {
+              return false;
+            }
+          }}
           onClose={() => setEditing(null)}
         />
       )}

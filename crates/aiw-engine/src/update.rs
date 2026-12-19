@@ -404,7 +404,7 @@ impl Updater {
         }
         let found = self.fetch_releases().await;
         let mut i = self.inner.lock().unwrap();
-        i.checked_at = Some(aiw_core::datetime::Utc::now().to_rfc3339());
+        i.checked_at = Some(aiw_core::datetime::format_rfc3339_utc(jiff::Timestamp::now(), aiw_core::datetime::SecondsFormat::Auto, false));
         match found {
             Ok(releases) => {
                 let rel = pick_release(&releases, current, channel, &self.os, &self.arch);

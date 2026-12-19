@@ -212,4 +212,6 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.confirm_remove": "Remove {name}? The server is disconnected and its {count, plural, one {# tool} other {# tools}} will no longer be available to agents. You can add it again.",
   "capabilities.need_name": "Enter a name",
   "capabilities.need_command": "Enter the command to start",
+  "capabilities.il_server_mcp": "MCP server \"{name}\"",
+  "capabilities.il_nuovo_server_mcp": "the new MCP server",
 };

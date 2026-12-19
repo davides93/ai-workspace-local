@@ -5,8 +5,8 @@
 //! `assets/agent-computer/` (nothing pulled from an AIW registry); the compose file is written next to the agent's folder
 //! and started with `docker compose -p aiw-computer-<id>`. No secret goes into the container's environment.
 //!
-//! Not here yet: a shell inside the container (`sandbox.backend = container`), the screen view for a paired phone, and
-//! digest-pinned base images. Never run against a live Docker/Podman daemon by the author: the command lines are tested
+//! Not here yet: a shell inside the container (`sandbox.backend = container`) and the screen view for a paired phone.
+//! Never run against a live Docker/Podman daemon by the author: the command lines are tested
 //! against a fake runner; see `docs/STATUS.md`.
 //!
 //! Every action is an explicit one: `up` can take minutes and download an image, so it only runs when asked.
