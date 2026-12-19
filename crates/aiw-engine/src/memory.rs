@@ -417,18 +417,26 @@ impl Engine {
             false
         };
         let Some((backend, model)) = self.embed_target(embedder, has_work).await else { return vec![] };
-        let stored = self.0.store.memory_embeddings(filter, &model).unwrap_or_default();
-        if stored.is_empty() {
-            return vec![];
-        }
-        match backend.embed(&model, &[query.to_string()]).await {
-            Ok(mut v) if v.len() == 1 => semantic_rank(&v.remove(0), &stored),
-            Ok(_) => vec![],
+        let mut q = match backend.embed(&model, &[query.to_string()]).await {
+            Ok(v) if v.len() == 1 => v,
+            Ok(_) => return vec![],
             Err(e) => {
                 tracing::debug!("embedding della ricerca non disponibile: {e}");
-                vec![]
+                return vec![];
             }
-        }
+        };
+        let q = q.remove(0);
+        let engine = self.clone();
+        let filter = filter.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut top = crate::kb::TopK::new(CANDIDATES);
+            engine.0.store.memory_scan_embeddings(&filter, &model, |id, v| top.push(id, cosine(&q, v))).ok()?;
+            Some(top.finish())
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
     }
 
     // -------------------------------------------------------------- write
