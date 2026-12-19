@@ -2,6 +2,15 @@
 import type { settingsIt } from "../it/settings";
 
 export const settingsEn: Record<keyof typeof settingsIt, string> = {
+  "settings.h_versions": "Harness versions",
+  "settings.h_archive_hint": "Import an agent configuration and manage the saved versions in the harness store.",
+  "settings.h_agent": "Agent configuration",
+  "settings.h_import": "Import configuration",
+  "settings.h_none": "No harnesses saved.",
+  "settings.h_active": "Active version: {version}",
+  "settings.h_no_active": "No active version",
+  "settings.h_activate": "Activate version {version}",
+  "settings.h_archive_error": "Could not load or update the harness store.",
   "settings.h_local": "Local only",
   "settings.h_day": "day",
   "settings.h_review": "Routines prepare proposals for review. Routing applies across the selected layer. In hybrid mode chat can ask to use the cloud.",
