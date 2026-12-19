@@ -491,7 +491,12 @@ async fn external_sidecar_enforces_hybrid_gate_confirmation_budget_and_check_pas
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback budget locale.")], true);
     host.remote_runtimes.lock().unwrap().insert("ollama".into());
     let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
-    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+        prompt_tokens: 40,
+        completion_tokens: 20,
+        tokens_per_s: None,
+        ttft_ms: None,
+    }));
     let ext_plan = give(&host, "ext-ollama", vec![turn1]);
     let sp = Some(RoleModel { profile: sidecar_prof("ext-ollama"), can_reason: true });
     let rp = RolePlan { plan: sp.clone(), act: sp, ..Default::default() };
@@ -558,7 +563,12 @@ async fn external_sidecar_enforces_hybrid_gate_confirmation_budget_and_check_pas
     give(&host, "fast", vec![ScriptedBackend::text_turn("Fatto.")]);
     let check_turn = vec![
         aiw_runtimes::ChatDelta::Text("PASS".into()),
-        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 15, completion_tokens: 5, tokens_per_s: None }),
+        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+            prompt_tokens: 15,
+            completion_tokens: 5,
+            tokens_per_s: None,
+            ttft_ms: None,
+        }),
         aiw_runtimes::ChatDelta::Done { finish_reason: Some("stop".into()) },
     ];
     let ext_check = give(&host, "ext-check", vec![check_turn]);
