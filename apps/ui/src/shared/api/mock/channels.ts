@@ -165,6 +165,19 @@ export function deleteChannel(id: string): void {
   pairs.delete(id);
 }
 
+/** Disables every enabled channel persistently and returns how many were turned off. */
+export function killChannels(): number {
+  let count = 0;
+  for (const s of store) {
+    if (s.channel.enabled) {
+      s.channel = { ...s.channel, enabled: false };
+      s.status = off();
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function channelStatus(id: string): ChannelStatus {
   return { ...find(id).status };
 }

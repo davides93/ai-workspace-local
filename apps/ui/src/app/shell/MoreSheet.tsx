@@ -43,11 +43,13 @@ export function MoreSheet({
   focusSection,
   onClose,
   onOpenPalette,
+  onKill,
 }: {
   current?: RouteId;
   focusSection?: MenuSection;
   onClose: () => void;
   onOpenPalette: () => void;
+  onKill: () => void;
 }) {
   const [theme, setTheme] = useTheme();
   const [mode, setMode] = useUiMode();
@@ -97,7 +99,7 @@ export function MoreSheet({
       <Sheet
         title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")}
         onClose={onClose}
-        footer={<KillSwitch variant="sheet" />}
+        footer={<KillSwitch variant="sheet" onTrigger={onKill} />}
       >
         <div className="stack stack-lg more-sheet">
           <DeviceChip onNavigate={onClose} />

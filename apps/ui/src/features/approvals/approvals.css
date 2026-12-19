@@ -43,11 +43,12 @@
 }
 /* In a list the highlight tells which request the keys act on; the others stay quiet. */
 .apv.is-selectable.is-open {
-  border-color: var(--line-strong);
+  border-color: var(--control-border);
 }
 .apv.is-selected {
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
 }
 .apv-compact {
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
@@ -293,7 +294,7 @@
 }
 .apv-cloud-row {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: 112px minmax(0, 1fr);
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
 }

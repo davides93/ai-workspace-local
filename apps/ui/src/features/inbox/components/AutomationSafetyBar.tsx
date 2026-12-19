@@ -1,15 +1,25 @@
 import type { ReactNode } from "react";
 import { t } from "../../../shared/i18n";
-import { Pill } from "../../../shared/ui";
+import { Button, Pill } from "../../../shared/ui";
 import { useProactiveStatus } from "../api";
 import { statusLine } from "../model/proposals";
+import { useSetProactiveLevel } from "../useSetProactiveLevel";
 
 /**
  * Compact shared safety policy strip displayed in `InboxView`, `CollaboratorsSheet`, and `ProactiveDrawer`.
  * Surfaces kill switch state, quiet hours, power state, and shared daily time budget at a glance.
  */
-export function AutomationSafetyBar({ showNextWake = false, action }: { showNextWake?: boolean; action?: ReactNode }) {
+export function AutomationSafetyBar({
+  showNextWake = false,
+  showResume = true,
+  action,
+}: {
+  showNextWake?: boolean;
+  showResume?: boolean;
+  action?: ReactNode;
+}) {
   const { data: status } = useProactiveStatus();
+  const { resume, isPending } = useSetProactiveLevel();
   if (!status) return null;
 
   const stopped = status.stopped_by_kill_switch;
@@ -68,7 +78,17 @@ export function AutomationSafetyBar({ showNextWake = false, action }: { showNext
         {action ?? details}
       </div>
       {action && details}
-      {notice && <p className={`asb-notice text-xs${stopped ? " asb-notice-crit" : " muted"}`}>{notice}</p>}
+      {notice &&
+        (stopped && showResume ? (
+          <div className="asb-notice-row">
+            <p className="asb-notice text-xs asb-notice-crit">{notice}</p>
+            <Button size="sm" variant="primary" disabled={isPending} onClick={() => resume(status.level)}>
+              {t("inbox.proactive_resume")}
+            </Button>
+          </div>
+        ) : (
+          <p className={`asb-notice text-xs${stopped ? " asb-notice-crit" : " muted"}`}>{notice}</p>
+        ))}
     </section>
   );
 }

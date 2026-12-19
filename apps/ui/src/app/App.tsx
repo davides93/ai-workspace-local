@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
 import { ViewRequestPrompt } from "../features/browser/ViewRequestPrompt";
@@ -20,6 +20,7 @@ import { Link, navigate, RouteProvider, useRoute } from "./router";
 import { ROUTES } from "./routes";
 import { ConnectionBanner, DemoBanner } from "./shell/Banners";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
+import { KillSwitchDialog } from "./shell/KillSwitchDialog";
 import { MoreSheet } from "./shell/MoreSheet";
 import { type MenuSection, onOpenMenu } from "./shell/openMenu";
 import { Rail } from "./shell/Rail";
@@ -33,10 +34,15 @@ export function App() {
   const [mode, , configMode] = useUiMode();
   const locale = useLocale();
   useLanguage();
-  const commands = useCommands();
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreSection, setMoreSection] = useState<MenuSection | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [killDialogOpen, setKillDialogOpen] = useState(false);
+  const openKillDialog = useCallback(() => {
+    setPaletteOpen(false);
+    setKillDialogOpen(true);
+  }, []);
+  const commands = useCommands(openKillDialog);
   const mainRef = useRef<HTMLElement>(null);
   const current = resolved?.route.id;
   // Simple mode has one route: any other address goes to the chat, but only once the configuration confirms the mode.
@@ -103,6 +109,7 @@ export function App() {
             setMoreSection(undefined);
             setMoreOpen(true);
           }}
+          onKill={openKillDialog}
         />
       )}
 
@@ -158,9 +165,11 @@ export function App() {
             setMoreSection(undefined);
           }}
           onOpenPalette={() => setPaletteOpen(true)}
+          onKill={openKillDialog}
         />
       )}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
+      {killDialogOpen && <KillSwitchDialog onClose={() => setKillDialogOpen(false)} />}
       <ViewRequestPrompt />
       <ToastHost />
     </div>

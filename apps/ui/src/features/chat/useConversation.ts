@@ -14,7 +14,7 @@ import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
 import { type ApprovalItem, HANDOFF, type Item, type QuestionItem, type SecretItem } from "./model/items";
 import { localAttachments, type PendingFile, toUploads } from "./model/pending";
-import { parseImageEvent, reduce, settle } from "./model/reduce";
+import { parseImageEvent, reduceBatch, settle } from "./model/reduce";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
 
 /**
@@ -49,6 +49,8 @@ export function useConversation(
   const [readySessionId, setReadySessionId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const unsub = useRef<(() => void) | null>(null);
+  const queueRef = useRef<AgEvent[]>([]);
+  const rafRef = useRef<number | null>(null);
   // The run asked to hand the conversation over: the engine starts the next agent's run once this one is stored.
   const handoffSeen = useRef(false);
   const follow = useRef<((forSession: string) => Promise<void>) | null>(null);
@@ -61,11 +63,70 @@ export function useConversation(
   const onEvent = useRef(opts.onEvent);
   onEvent.current = opts.onEvent;
 
+  const cancelPendingFlush = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    queueRef.current = [];
+  }, []);
+
+  const flush = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const batch = queueRef.current;
+    if (batch.length === 0) return;
+    queueRef.current = [];
+    setItems((prev) => reduceBatch(prev, batch));
+  }, []);
+
   const handle = useCallback(
     (forSession: string, e: AgEvent) => {
       // An event of a subscription that was dropped while it was being delivered.
       if (current.current !== forSession) return;
       onEvent.current?.(e);
+      if (e.type === "TEXT_MESSAGE_CONTENT" || e.type === "REASONING_MESSAGE_CONTENT" || e.type === "TOOL_CALL_ARGS") {
+        const q = queueRef.current;
+        const last = q[q.length - 1];
+        if (last && last.type === e.type) {
+          if (
+            e.type === "TEXT_MESSAGE_CONTENT" &&
+            last.type === "TEXT_MESSAGE_CONTENT" &&
+            last.messageId === e.messageId
+          ) {
+            q[q.length - 1] = { ...last, delta: last.delta + e.delta };
+          } else if (
+            e.type === "REASONING_MESSAGE_CONTENT" &&
+            last.type === "REASONING_MESSAGE_CONTENT" &&
+            last.messageId === e.messageId
+          ) {
+            q[q.length - 1] = { ...last, delta: last.delta + e.delta };
+          } else if (
+            e.type === "TOOL_CALL_ARGS" &&
+            last.type === "TOOL_CALL_ARGS" &&
+            last.toolCallId === e.toolCallId
+          ) {
+            q[q.length - 1] = { ...last, delta: last.delta + e.delta };
+          } else {
+            q.push(e);
+          }
+        } else {
+          q.push(e);
+        }
+        if (rafRef.current === null) {
+          if (typeof requestAnimationFrame === "function") {
+            rafRef.current = requestAnimationFrame(() => {
+              rafRef.current = null;
+              flush();
+            });
+          } else {
+            flush();
+          }
+        }
+        return;
+      }
       if (e.type === "RUN_STARTED") rememberRun(e.runId, forSession);
       // A member of a team sends a snapshot with only the shared state: merge, so the plan and usage stay.
       if (e.type === "STATE_SNAPSHOT") setRunState((prev) => ({ ...prev, ...e.snapshot }));
@@ -83,19 +144,36 @@ export function useConversation(
         void qc.invalidateQueries({ queryKey: qk.approvals() });
         if (e.type === "RUN_FINISHED" && handoffSeen.current) void follow.current?.(forSession);
       }
-      setItems((prev) => reduce(prev, e));
+      if (
+        e.type === "RUN_STARTED" ||
+        e.type === "STATE_SNAPSHOT" ||
+        e.type === "STEP_STARTED" ||
+        e.type === "STEP_FINISHED"
+      ) {
+        return;
+      }
+      // Structural or terminal event: flush any buffered deltas synchronously before applying this event.
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      const batch = queueRef.current;
+      queueRef.current = [];
+      batch.push(e);
+      setItems((prev) => reduceBatch(prev, batch));
     },
-    [qc],
+    [qc, flush],
   );
 
   const attach = useCallback(
     (id: string, forSession: string) => {
+      cancelPendingFlush();
       unsub.current?.();
       rememberRun(id, forSession);
       setRunId(id);
       unsub.current = api.subscribeRun(id, (e) => handle(forSession, e));
     },
-    [api, handle],
+    [api, handle, cancelPendingFlush],
   );
 
   /** After a handoff: waits for the run of the agent the conversation moved to, and follows it. */
@@ -120,6 +198,7 @@ export function useConversation(
 
   useEffect(() => {
     handoffSeen.current = false;
+    cancelPendingFlush();
     unsub.current?.();
     unsub.current = null;
     setRunId(null);
@@ -165,9 +244,15 @@ export function useConversation(
     return () => {
       alive = false;
     };
-  }, [sessionId, api, qc, attach, reloadTick]);
+  }, [sessionId, api, qc, attach, reloadTick, cancelPendingFlush]);
 
-  useEffect(() => () => unsub.current?.(), []);
+  useEffect(
+    () => () => {
+      unsub.current?.();
+      cancelPendingFlush();
+    },
+    [cancelPendingFlush],
+  );
 
   const openQuestion = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -323,11 +408,16 @@ export function useConversation(
     );
   }, []);
 
-  const pending = useMemo(
-    () => items.filter((i): i is ApprovalItem => i.kind === "approval" && i.resolved === undefined),
-    [items],
-  );
+  const pendingRef = useRef<ApprovalItem[]>([]);
+  const pending = useMemo(() => {
+    const next = items.filter((i): i is ApprovalItem => i.kind === "approval" && i.resolved === undefined);
+    const prev = pendingRef.current;
+    if (next.length === prev.length && next.every((item, idx) => item === prev[idx])) return prev;
+    pendingRef.current = next;
+    return next;
+  }, [items]);
   const respondingId = respondApproval.isPending ? (respondApproval.variables?.request.id ?? null) : null;
+  const reload = useCallback(() => setReloadTick((n) => n + 1), []);
 
   /** Attaches to a run already started by `/api/sessions/route` on the currently open session. */
   const attachRouted = useCallback(
@@ -363,7 +453,7 @@ export function useConversation(
     openSecret,
     openPrompt,
     hasOpenPrompt: openPrompt !== null,
-    reload: () => setReloadTick((n) => n + 1),
+    reload,
     send,
     attachRouted,
     sendAction,

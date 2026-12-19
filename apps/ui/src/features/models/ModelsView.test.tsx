@@ -1,5 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../shared/api/http";
+import { MockTransport } from "../../shared/api/mock";
 import { renderApp } from "../../test-utils/render";
 
 // The Models section in Developer mode (the simple interface has no such page: any address leads to the chat).
@@ -86,5 +88,28 @@ describe("Models view", () => {
     const meter = await screen.findByRole("meter", { name: /^Avanzamento di / }, { timeout: 10_000 });
     expect(meter).toHaveAttribute("aria-valuemin", "0");
     expect(meter).toHaveAttribute("aria-valuemax");
+  });
+
+  it("clicking Set token on a failed GalleryCard opens ProviderAuthDialog for hf and saves credentials", async () => {
+    const api = new MockTransport();
+    api.pullModel = async () => {
+      throw new ApiError(403, "Repository gated: serve un token Hugging Face");
+    };
+    const authSpy = vi.spyOn(api, "setProviderAuth");
+
+    const { user } = await renderApp({ route: "/models/gallery", mode: "developer", api });
+    const downloadBtns = await screen.findAllByRole("button", { name: /^Scarica/ });
+    await user.click(downloadBtns[0]);
+
+    const setTokenBtn = await screen.findByRole("button", { name: "Imposta token" });
+    await user.click(setTokenBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "Accesso a Hugging Face" });
+    const tokenInput = within(dialog).getByLabelText("Token di accesso");
+    await user.type(tokenInput, "hf_test_gallery_token");
+    await user.click(within(dialog).getByRole("button", { name: "Salva" }));
+
+    await waitFor(() => expect(authSpy).toHaveBeenCalledWith("hf", "hf_test_gallery_token", undefined));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

@@ -71,6 +71,19 @@ export interface SystemInfo {
   peers: PeerDevice[];
 }
 
+/** Shutdown counts returned by POST /api/kill (`Engine::kill`). */
+export interface KillResult {
+  runs: number;
+  workflows: number;
+  approvals: number;
+  questions: number;
+  secret_requests: number;
+  training: number;
+  channels: number;
+  sidecars: number;
+  browser: boolean;
+}
+
 /** A folder of the computer the person lets the agents use besides the workspace (Mac App Store build). */
 export interface FolderGrant {
   id: string;

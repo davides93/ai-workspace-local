@@ -136,13 +136,14 @@
   margin: 0 12px 6px;
   padding: 0 10px;
   color: var(--fg-faint);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--r-sm);
   background: var(--bg);
 }
 .ws-search:focus-within {
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
 }
 .ws-search-input {
   flex: 1;
@@ -155,8 +156,8 @@
   color: var(--fg);
 }
 .ws-search-input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
   border-radius: 2px;
 }
 .ws-sessions-scroll {
@@ -1363,16 +1364,15 @@ button.ws-note-link {
   align-items: flex-end;
   gap: var(--space-2);
   padding: 8px 8px 8px 12px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--r-lg);
   background: var(--bg);
-  transition:
-    border-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
+  transition: border-color var(--dur-fast) var(--ease);
 }
 .ws-composer-box:focus-within {
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
 }
 .ws-composer-box:has(textarea:disabled) {
   background: var(--surface-2);

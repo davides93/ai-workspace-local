@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Link } from "../../../app/router";
 import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
@@ -42,7 +42,7 @@ function Meta({
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({
+export const ChatHeader = memo(function ChatHeader({
   session,
   agent,
   profile,
@@ -299,4 +299,4 @@ export function ChatHeader({
       )}
     </header>
   );
-}
+});

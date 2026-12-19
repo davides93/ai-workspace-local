@@ -108,14 +108,15 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
             />
           </Field>
           <div className="kb-path-actions">
-            <Button type="submit" icon="file" disabled={!path.trim() || addPath.isPending}>
+            <Button type="submit" icon="file" pending={addPath.isPending} disabled={!path.trim()}>
               {t("documents.aggiungi_cartella")}
             </Button>
             <Button
               type="button"
               variant="ghost"
               icon="refresh"
-              disabled={running || reindex.isPending}
+              pending={reindex.isPending}
+              disabled={running}
               onClick={() => reindex.mutate(collectionId)}
             >
               {t("documents.reindicizza")}

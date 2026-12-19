@@ -9,7 +9,6 @@ import { t, t as tr } from "../../shared/i18n";
 import { simpleAgentId } from "../../shared/lib/agents";
 import { setTheme } from "../../shared/lib/theme";
 import type { UiMode } from "../../shared/lib/uiMode";
-import { useKill } from "../../shared/query/system";
 import { groupLabel, routeLabel, visibleRoutes } from "../navigation";
 import { navigate } from "../router";
 import { GROUPS, ROUTES, routeHref } from "../routes";
@@ -147,12 +146,11 @@ export function buildCommands(d: CommandDeps): Command[] {
  * The commands of the palette. Called by the shell (which never unmounts), so a mutation started from the palette still
  * reports back after the palette has closed.
  */
-export function useCommands(): Command[] {
+export function useCommands(onKill: () => void): Command[] {
   const agents = useAgents();
   const config = useConfig();
   const createSession = useCreateSession();
   const refresh = useRefreshRuntimes();
-  const kill = useKill();
   const [mode, setMode] = useUiMode();
   const configuredAgent = config.data?.effective["agent.default"];
   return useMemo(
@@ -166,13 +164,13 @@ export function useCommands(): Command[] {
         newSession: (agent_id) =>
           createSession.mutate({ agent_id }, { onSuccess: (s) => navigate(`/chat/${encodeURIComponent(s.id)}`) }),
         refreshRuntimes: () => refresh.mutate(),
-        kill: () => kill.mutate(),
+        kill: onKill,
         askInChat: (text) => {
           seedComposer(text);
           // Already in the chat: the open conversation takes the text; otherwise open it (it reopens the last session).
           if (!/^#\/chat(\/|\?|$)/.test(location.hash)) navigate("/chat");
         },
       }),
-    [agents.data, configuredAgent, createSession, refresh, kill, mode, setMode],
+    [agents.data, configuredAgent, createSession, refresh, onKill, mode, setMode],
   );
 }

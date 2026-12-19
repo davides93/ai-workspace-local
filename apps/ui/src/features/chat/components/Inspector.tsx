@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import type { AgentProfile, ApprovalRequest, InferenceProfile, RunState, Session } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
@@ -28,7 +28,7 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
  * the agent's plan and the worktree. Rendered inline on desktop, in a drawer on tablets and in a
  * sheet on phones (the wrappers live in `ChatView`).
  */
-export function InspectorBody({
+export const InspectorBody = memo(function InspectorBody({
   runState,
   agent,
   profile,
@@ -189,4 +189,4 @@ export function InspectorBody({
       {session && <CheckpointPanel key={`ck-${session.id}`} sessionId={session.id} running={running} />}
     </div>
   );
-}
+});

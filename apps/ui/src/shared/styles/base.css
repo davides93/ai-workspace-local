@@ -31,8 +31,8 @@ details > summary {
   padding-block: 2px;
 }
 :focus-visible {
-  outline: var(--focus-width) solid var(--accent);
-  outline-offset: var(--focus-offset);
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
 }
 h1,
 h2,

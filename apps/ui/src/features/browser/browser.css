@@ -102,9 +102,10 @@
   touch-action: none;
 }
 .bl-viewer.is-live:focus-visible {
-  outline: none;
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  box-shadow: 0 0 0 var(--focus-outline-offset) var(--surface);
 }
 .bl-loading,
 .bl-empty {
@@ -243,8 +244,8 @@
   outline: none;
 }
 .ask-handover .ask-message:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
   border-radius: var(--r-sm);
 }
 

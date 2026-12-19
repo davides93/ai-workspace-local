@@ -247,8 +247,10 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
               <Button
                 variant="primary"
                 icon="play"
+                pending={run.isPending}
+                pendingLabel={tr("workflows.running")}
                 onClick={runNow}
-                disabled={dirty || run.isPending}
+                disabled={dirty}
                 title={dirty ? tr("workflows.save_before_run") : undefined}
               >
                 {tr("workflows.esegui_ora")}
@@ -290,7 +292,8 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
               selectedId={openRun?.id}
               onOpen={(id) => setQuery({ run: id }, { replace: false })}
               onRun={runNow}
-              runDisabled={dirty || run.isPending}
+              runDisabled={dirty}
+              runPending={run.isPending}
             />
           )}
           {tab === "advanced" && (

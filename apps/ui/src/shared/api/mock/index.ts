@@ -58,6 +58,7 @@ import type {
   KbCollectionCreate,
   KbCollectionPatch,
   KbSearchBody,
+  KillResult,
   Lesson,
   LessonStatus,
   MailAccount,
@@ -357,26 +358,58 @@ export class MockTransport implements Transport {
     folderGrants.splice(i, 1);
     return { supported: system.folder_access === true, folders: structuredClone(folderGrants) };
   }
-  async kill() {
+  async kill(): Promise<KillResult> {
+    let runsCount = 0;
+    for (const s of sessions) {
+      if (s.last_status === "running" || s.last_status === "waiting_approval") {
+        s.last_status = "cancelled";
+        runsCount += 1;
+      }
+    }
+    const approvalsCount = this.pendingApprovals.size;
     for (const [, p] of this.pendingApprovals) p.resolve(false);
     this.taskStore.killSwitch();
     proactiveState.killed = true;
+    let workflowsCount = 0;
     for (const r of workflowRuns) {
       if (r.status === "running" || r.status === "waiting_approval") {
         r.status = "cancelled";
         r.pause_reason = "kill_switch";
-        r.pause_text =
-          "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        r.pause_text = "Fermato dal pulsante di emergenza: riprendi l'automazione in background per continuare.";
         r.finished_at = now();
+        workflowsCount += 1;
       }
     }
+    const questionsCount = this.ask.openQuestions().length;
+    const secretRequestsCount = this.ask.openSecrets().length;
     this.ask.cancelRun();
+    let trainingCount = 0;
+    for (const j of training.jobs) {
+      if (j.status === "queued" || j.status === "running") {
+        training.cancelJob(j.id);
+        trainingCount += 1;
+      }
+    }
+    const channelsCount = chan.killChannels();
+    const browserClosed = this.browser.state().running;
     this.browser.endHandover();
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
     this.emitWorkspaceEvent("approvals");
     this.emitWorkspaceEvent("tasks");
     this.emitWorkspaceEvent("proposals");
+    this.emitWorkspaceEvent("channels");
     this.emitWorkspaceEvent("system");
+    return {
+      runs: runsCount,
+      workflows: workflowsCount,
+      approvals: approvalsCount,
+      questions: questionsCount,
+      secret_requests: secretRequestsCount,
+      training: trainingCount,
+      channels: channelsCount,
+      sidecars: 0,
+      browser: browserClosed,
+    };
   }
 
   async runtimes() {
@@ -2010,7 +2043,9 @@ export class MockTransport implements Transport {
     if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels"))
       return;
     const ev: WorkspaceEvent = { topic, ts: Date.now() };
-    for (const fn of this.workspaceListeners) fn(ev);
+    this.workspaceListeners.forEach((fn) => {
+      fn(ev);
+    });
   }
   async cancelRun(runId: string) {
     this.ask.cancelRun(runId);
@@ -2023,10 +2058,9 @@ export class MockTransport implements Transport {
     const list = this.runLog.get(runId) ?? [];
     list.push(ev);
     this.runLog.set(runId, list);
-    const listeners = this.runListeners.get(runId);
-    if (listeners) {
-      for (const fn of listeners) fn(ev);
-    }
+    this.runListeners.get(runId)?.forEach((fn) => {
+      fn(ev);
+    });
   }
 
   /** Reasoning asked for each run, newest last (tests read it). */
@@ -2082,8 +2116,11 @@ export class MockTransport implements Transport {
     const stored = this.storeAttachments(sessionId, attachments);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
-    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
-    const msgs = sessionMessages[sessionId];
+    let msgs = sessionMessages[sessionId];
+    if (!msgs) {
+      msgs = [];
+      sessionMessages[sessionId] = msgs;
+    }
     msgs.push({
       id: nid("m"),
       role: "user",
@@ -2345,8 +2382,9 @@ export class MockTransport implements Transport {
         browser: this.browser,
         browserAct: (fn) => this.agentBrowser(fn),
         finish: (stored, final) => {
-          if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
-          sessionMessages[sessionId].push(...stored);
+          const msgs = sessionMessages[sessionId] ?? [];
+          sessionMessages[sessionId] = msgs;
+          msgs.push(...stored);
           this.finish(sessionId, final);
         },
       },
@@ -2528,8 +2566,9 @@ export class MockTransport implements Transport {
   }
 
   private finish(sessionId: string, final: string) {
-    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
-    sessionMessages[sessionId].push({ id: nid("m"), role: "assistant", content: final, created_at: now() });
+    const msgs = sessionMessages[sessionId] ?? [];
+    sessionMessages[sessionId] = msgs;
+    msgs.push({ id: nid("m"), role: "assistant", content: final, created_at: now() });
     const s = sessions.find((x) => x.id === sessionId);
     if (s) {
       s.updated_at = now();

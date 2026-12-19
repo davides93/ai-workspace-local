@@ -62,10 +62,12 @@ export function Rail({
   current,
   onOpenPalette,
   onOpenMenu,
+  onKill,
 }: {
   current?: RouteId;
   onOpenPalette: () => void;
   onOpenMenu: () => void;
+  onKill: () => void;
 }) {
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
@@ -204,7 +206,7 @@ export function Rail({
       </div>
 
       <div className="rail-foot">
-        <KillSwitch />
+        <KillSwitch onTrigger={onKill} />
       </div>
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </nav>

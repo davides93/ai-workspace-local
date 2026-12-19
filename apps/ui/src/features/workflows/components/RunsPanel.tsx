@@ -19,12 +19,14 @@ export function RunsPanel({
   onOpen,
   onRun,
   runDisabled,
+  runPending,
 }: {
   runs: WorkflowRun[];
   selectedId?: string;
   onOpen: (id: string) => void;
   onRun: () => void;
   runDisabled?: boolean;
+  runPending?: boolean;
 }) {
   if (runs.length === 0) {
     return (
@@ -33,7 +35,14 @@ export function RunsPanel({
         title={t("workflows.nessuna_esecuzione")}
         description={t("workflows.quando_il_workflow_parte_manualmente")}
         action={
-          <Button variant="primary" icon="play" onClick={onRun} disabled={runDisabled}>
+          <Button
+            variant="primary"
+            icon="play"
+            pending={runPending}
+            pendingLabel={t("workflows.running")}
+            onClick={onRun}
+            disabled={runDisabled}
+          >
             {t("workflows.esegui_ora")}
           </Button>
         }

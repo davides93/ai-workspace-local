@@ -68,6 +68,7 @@ import type {
   KbSearchBody,
   KbSearchResult,
   KbStatus,
+  KillResult,
   Lesson,
   LessonStatus,
   LocalModel,
@@ -176,7 +177,7 @@ export interface Transport {
   containers(): Promise<ContainerStatus>;
   /** The folders of the computer handed to the agents besides the workspace (read-only: GET /api/folders). */
   folders(): Promise<FoldersInfo>;
-  kill(): Promise<void>;
+  kill(): Promise<KillResult>;
 
   runtimes(): Promise<RuntimeInfo[]>;
   /** Re-runs detection of every runtime (POST /api/runtimes/refresh). */

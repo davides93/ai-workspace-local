@@ -2,7 +2,19 @@
 import type { libIt } from "../it/lib";
 
 export const libEn: Record<keyof typeof libIt, string> = {
-  "lib.kill_switch_attivato_per_run": "Kill switch engaged for runs, training, managed runtimes and the browser",
+  "lib.kill_switch_attivato_per_run":
+    "Kill switch engaged: all workspace activity stopped, connected channels disabled and proactive automation halted",
+  "lib.kill_summary": "Kill switch engaged: {items}; proactive automation halted.",
+  "lib.kill_summary_idle": "Kill switch engaged: no active work was running; proactive automation halted.",
+  "lib.kill_count_runs": "{n, plural, one {# run} other {# runs}}",
+  "lib.kill_count_workflows": "{n, plural, one {# workflow} other {# workflows}}",
+  "lib.kill_count_approvals": "{n, plural, one {# approval} other {# approvals}}",
+  "lib.kill_count_questions": "{n, plural, one {# question} other {# questions}}",
+  "lib.kill_count_secret_requests": "{n, plural, one {# secret request} other {# secret requests}}",
+  "lib.kill_count_training": "{n, plural, one {# training job} other {# training jobs}}",
+  "lib.kill_count_channels": "{n, plural, one {# channel disabled} other {# channels disabled}}",
+  "lib.kill_count_sidecars": "{n, plural, one {# managed runtime} other {# managed runtimes}}",
+  "lib.kill_count_browser": "browser closed",
   "lib.kill_switch_non_riuscito": "Kill switch failed: {error}",
   "lib.puoi_allegare_al_massimo_file": "You can attach at most {max} files to a message: “{name}” was left out.",
   "lib.e_vuoto_non_c_e": "“{name}” is empty: there's nothing to attach.",

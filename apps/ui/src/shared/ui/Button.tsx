@@ -7,6 +7,10 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   size?: "sm" | "md";
   /** Leading icon name. */
   icon?: string;
+  /** Disables clicks, marks the control busy for assistive tech, and shows an inline spinner. */
+  pending?: boolean;
+  /** Optional label displayed instead of `children` while `pending` is true. */
+  pendingLabel?: string;
   /** Extra context announced after `children` by assistive technology (keeps visible label at the start of the accessible name). */
   srSuffix?: string;
   className?: string;
@@ -17,20 +21,30 @@ export function Button({
   variant = "default",
   size = "md",
   icon,
+  pending = false,
+  pendingLabel,
   srSuffix,
   className,
   children,
   type = "button",
+  disabled,
+  "aria-busy": ariaBusy,
   ...rest
 }: ButtonProps) {
   return (
     <button
       type={type}
-      className={cx("btn", variant !== "default" && variant, size === "sm" && "sm", className)}
+      className={cx("btn", variant !== "default" && variant, size === "sm" && "sm", pending && "is-pending", className)}
+      disabled={disabled || pending}
+      aria-busy={pending ? true : ariaBusy}
       {...rest}
     >
-      {icon && <Icon name={icon} size={size === "sm" ? 14 : 15} />}
-      {children}
+      {pending ? (
+        <span className="btn-spinner" aria-hidden="true" />
+      ) : (
+        icon && <Icon name={icon} size={size === "sm" ? 14 : 15} />
+      )}
+      {pending && pendingLabel ? pendingLabel : children}
       {srSuffix && (
         <>
           {" "}

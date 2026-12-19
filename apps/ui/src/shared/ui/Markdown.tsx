@@ -59,14 +59,14 @@ const MathView = memo(function MathView({ tex, display }: { tex: string; display
 
   if (display) {
     return markup ? (
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renders MathML with trust: false
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renderToString with trust: false produces trusted MathML markup
       <div className="md-math-block" dangerouslySetInnerHTML={{ __html: markup }} />
     ) : (
       <div className="md-math-block md-math-fallback">{tex}</div>
     );
   }
   return markup ? (
-    // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renders MathML with trust: false
+    // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX renderToString with trust: false produces trusted MathML markup
     <span className="md-math-inline" dangerouslySetInnerHTML={{ __html: markup }} />
   ) : (
     <span className="md-math-inline md-math-fallback">{tex}</span>
@@ -192,7 +192,7 @@ export const Markdown = memo(function Markdown({
   streaming?: boolean;
   className?: string;
 }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const blocks = useMemo(() => parseMarkdown(text, { streaming }), [text, streaming]);
   return (
     <div className={cx("md", streaming && "is-streaming", className)}>
       {blocks.map((b, i) => (

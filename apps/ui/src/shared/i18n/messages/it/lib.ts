@@ -1,6 +1,18 @@
 // Italian messages of "lib" (source of truth). One entry per line.
 export const libIt = {
-  "lib.kill_switch_attivato_per_run": "Kill switch attivato per run, addestramenti, runtime gestiti e browser",
+  "lib.kill_switch_attivato_per_run":
+    "Kill switch attivato: attività del workspace fermata, canali collegati disattivati e automazione proattiva interrotta",
+  "lib.kill_summary": "Kill switch attivato: {items}; automazione proattiva fermata.",
+  "lib.kill_summary_idle": "Kill switch attivato: nessuna attività in corso; automazione proattiva fermata.",
+  "lib.kill_count_runs": "{n, plural, one {# run} other {# run}}",
+  "lib.kill_count_workflows": "{n, plural, one {# workflow} other {# workflow}}",
+  "lib.kill_count_approvals": "{n, plural, one {# conferma} other {# conferme}}",
+  "lib.kill_count_questions": "{n, plural, one {# domanda} other {# domande}}",
+  "lib.kill_count_secret_requests": "{n, plural, one {# richiesta di segreto} other {# richieste di segreti}}",
+  "lib.kill_count_training": "{n, plural, one {# addestramento} other {# addestramenti}}",
+  "lib.kill_count_channels": "{n, plural, one {# canale spento} other {# canali spenti}}",
+  "lib.kill_count_sidecars": "{n, plural, one {# runtime gestito} other {# runtime gestiti}}",
+  "lib.kill_count_browser": "browser chiuso",
   "lib.kill_switch_non_riuscito": "Kill switch non riuscito: {error}",
   "lib.puoi_allegare_al_massimo_file": "Puoi allegare al massimo {max} file a un messaggio: «{name}» è rimasto fuori.",
   "lib.e_vuoto_non_c_e": "«{name}» è vuoto: non c'è nulla da allegare.",

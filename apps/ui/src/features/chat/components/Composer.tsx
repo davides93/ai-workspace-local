@@ -2,6 +2,7 @@ import {
   type ClipboardEvent,
   type CSSProperties,
   type DragEvent,
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -28,7 +29,7 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({
+export const Composer = memo(function Composer({
   value,
   onChange,
   onSend,
@@ -547,4 +548,4 @@ export function Composer({
       </div>
     </div>
   );
-}
+});

@@ -443,6 +443,17 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.asb-notice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.asb-notice-row .asb-notice {
+  flex: 1 1 20ch;
+}
 .asb-notice-crit {
   color: var(--crit);
   font-weight: 500;
@@ -528,7 +539,8 @@
   .tk-actions .btn,
   .tk-say-row .btn,
   .tk-card .apv-actions .btn,
-  .sr-actions .btn {
+  .sr-actions .btn,
+  .asb-notice-row .btn {
     min-height: 44px;
   }
   .tk-notes summary,

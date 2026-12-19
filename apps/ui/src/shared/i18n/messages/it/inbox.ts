@@ -35,7 +35,7 @@ export const inboxIt = {
   "inbox.scaduta": "Scaduta",
   "inbox.l_assistente_proattivo_e_spento": "L'assistente proattivo è spento: lo accendi dalle impostazioni.",
   "inbox.fermato_dal_pulsante_di_emergenza":
-    "Fermato dal pulsante di emergenza: riparte quando lo riaccendi dalle impostazioni.",
+    "Fermato dal pulsante di emergenza: riprendi l'automazione in background per riavviarlo.",
   "inbox.riguarda_tra_circa_minuti": "Riguarda tra circa {min} minuti.",
   "inbox.riguarda_piu_tardi": "Riguarda più tardi.",
   // ---- Lavori in background
@@ -66,7 +66,7 @@ export const inboxIt = {
     "Per oggi ha finito il tempo concesso ai lavori in background: riparte da solo domani.",
   "inbox.task_pause_task_budget": "Ha usato tutto il budget che gli avevi dato: aggiungi tempo per farlo continuare.",
   "inbox.task_pause_kill_switch":
-    "Fermato dal pulsante di emergenza: riaccendi l'assistente dalle impostazioni e poi riprendilo.",
+    "Fermato dal pulsante di emergenza: riprendi l'automazione in background e poi riprendi questo lavoro.",
   "inbox.task_pause_restart":
     "Si è interrotto perché l'app è stata riavviata: non riparte da solo, riprendilo quando vuoi.",
   "inbox.task_pause_error": "Non è riuscito a partire: prova a riprenderlo.",
@@ -140,7 +140,7 @@ export const inboxIt = {
   "inbox.safety_power_battery": "A batteria",
   "inbox.safety_budget": "Budget giornaliero {used} / {total} min",
   "inbox.safety_kill_notice":
-    "Fermata dal pulsante di emergenza: riattiva l'automazione nelle impostazioni per riprendere.",
+    "Fermata dal pulsante di emergenza: riprendi l'automazione in background da qui. I canali disattivati restano spenti finché non li riattivi in Canali.",
   "inbox.routines_title": "Routine programmate",
   "inbox.routines_paused_restart": "In pausa dopo il riavvio: riprendi quando vuoi",
   "inbox.routines_paused_generic": "In pausa: riprendi quando vuoi",
@@ -172,6 +172,8 @@ export const inboxIt = {
   "inbox.proactive_open_menu": "Apri il menu",
   "inbox.proactive_halted_title": "Assistente proattivo fermato dal Kill switch",
   "inbox.proactive_halted_hint": "Il lavoro in background resta fermo finché non lo riprendi.",
+  "inbox.proactive_halted_channels_hint":
+    "I canali collegati spenti dal Kill switch vanno riattivati manualmente in Canali.",
   "inbox.proactive_resume": "Riprendi",
   "inbox.proactive_status_bar": "Proattivo: {level} · {used} di {total} min oggi",
   "inbox.proactive_status_off": "Proattivo: Spento",

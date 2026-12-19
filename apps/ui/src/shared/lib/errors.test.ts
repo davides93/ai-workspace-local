@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "../api/http";
+import { ApiError, RequestTimeoutError } from "../api/http";
 import { errorMessage, errorStatus, ignoreNotFound, isForbidden, isNotFound, isUnauthorized } from "./errors";
 
 describe("errors", () => {
@@ -10,6 +10,15 @@ describe("errors", () => {
     expect(errorMessage(null)).toBe("Errore sconosciuto");
     expect(errorStatus(new ApiError(409, "x"))).toBe(409);
     expect(errorStatus(new Error("x"))).toBeUndefined();
+  });
+  it("maps timeout and abort errors to the localized timeout message", () => {
+    expect(errorMessage(new RequestTimeoutError())).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+    expect(errorMessage(new DOMException("The operation was aborted.", "AbortError"))).toBe(
+      "La richiesta ha impiegato troppo tempo. Riprova.",
+    );
+    expect(errorMessage(new DOMException("The operation timed out.", "TimeoutError"))).toBe(
+      "La richiesta ha impiegato troppo tempo. Riprova.",
+    );
   });
   it("tells a 404 (gone) and a 401 (pairing) apart", () => {
     expect(isNotFound(new ApiError(404, "x"))).toBe(true);

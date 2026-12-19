@@ -19,7 +19,7 @@ export function InboxView() {
         subtitle={t("inbox.cose_che_l_assistente_ha")}
         actions={
           !off && (
-            <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>
+            <Button size="sm" icon="refresh" pending={isTicking} onClick={tick}>
               {t("inbox.controlla_adesso")}
             </Button>
           )

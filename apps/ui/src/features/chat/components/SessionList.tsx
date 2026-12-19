@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
@@ -26,7 +26,7 @@ export interface NewSessionInput {
  * In the simple interface this is the unified left sidebar: brand header, «Nuova», search with Ctrl K,
  * grouped chats, and a compact footer with Menu and the update trigger.
  */
-export function SessionList({
+export const SessionList = memo(function SessionList({
   sessions,
   agents,
   teams = [],
@@ -184,7 +184,8 @@ export function SessionList({
           <Button
             variant="primary"
             icon="plus"
-            disabled={!(simple ? defaultAgent : agent) || creating}
+            pending={creating}
+            disabled={!(simple ? defaultAgent : agent)}
             onClick={() =>
               onCreate(
                 simple
@@ -335,4 +336,4 @@ export function SessionList({
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </div>
   );
-}
+});

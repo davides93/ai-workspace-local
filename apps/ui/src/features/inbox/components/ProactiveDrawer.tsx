@@ -2,6 +2,7 @@ import { openMenu } from "../../../app/shell/openMenu";
 import { t } from "../../../shared/i18n";
 import { isNotFound } from "../../../shared/lib/errors";
 import { Button, Drawer, EmptyState } from "../../../shared/ui";
+import { useChannels } from "../../channels/api";
 import { useWorkflowRuns, useWorkflows } from "../../workflows/api";
 import { useTasks } from "../api";
 import { finishedTasks, openTasks } from "../model/tasks";
@@ -22,6 +23,8 @@ import "../inbox.css";
 export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const { proposals, busyId, level, killed, approve, dismiss, tick, isTicking } = useProactiveProposals();
   const tasks = useTasks();
+  const channels = useChannels(killed);
+  const hasDisabledChannels = (channels.data ?? []).some((c) => !c.enabled);
   const workflows = useWorkflows();
   const workflowRuns = useWorkflowRuns();
   const { resume, isPending: resuming } = useSetProactiveLevel();
@@ -59,6 +62,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
     >
       <div className="ib-drawer">
         <AutomationSafetyBar
+          showResume={false}
           action={
             <button type="button" className="ib-drawer-settings" onClick={openSettings}>
               {t("inbox.proactive_settings")}
@@ -66,7 +70,13 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           }
         />
 
-        {killed && <ProactiveHaltedBanner disabled={resuming} onResume={() => resume(level)} />}
+        {killed && (
+          <ProactiveHaltedBanner
+            disabled={resuming}
+            hasDisabledChannels={hasDisabledChannels}
+            onResume={() => resume(level)}
+          />
+        )}
 
         <ProposalSections
           proposals={proposals}

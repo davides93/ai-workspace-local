@@ -645,8 +645,9 @@ function parseBlockLines(lines: string[], depth: number): Block[] {
         const [, indent, ticks, info] = fence;
         const buf: string[] = [];
         i++;
-        const closer = new RegExp(`^ {0,3}${ticks[0] === "`" ? "`" : "~"}{${ticks.length},}[ \\t]*$`);
-        while (i < lines.length && !closer.test(lines[i])) {
+        const fenceChar = ticks[0];
+        const fenceLen = ticks.length;
+        while (i < lines.length && !isFenceCloser(lines[i], fenceChar, fenceLen)) {
           buf.push(lines[i].replace(new RegExp(`^ {0,${indent.length}}`), ""));
           i++;
         }
@@ -734,45 +735,151 @@ export function parseBlocks(text: string): Block[] {
 
 // ------------------------------------------------------------------ caching for streaming
 
+/** Direct character check for a closing code fence (`^ {0,3}(`|~){fenceLen,}[ \t]*$`). */
+function isFenceCloser(line: string, fenceChar: string, fenceLen: number): boolean {
+  let i = 0;
+  const len = line.length;
+  while (i < len && i < 3 && line.charCodeAt(i) === 32) i++;
+  const code = fenceChar.charCodeAt(0);
+  let count = 0;
+  while (i < len && line.charCodeAt(i) === code) {
+    count++;
+    i++;
+  }
+  if (count < fenceLen) return false;
+  while (i < len) {
+    const c = line.charCodeAt(i);
+    if (c !== 32 && c !== 9) return false;
+    i++;
+  }
+  return true;
+}
+
+/** Returns true if any line starting at or after `fromPos` matches `MATH_BRACKET_CLOSE`. */
+function hasBracketMathCloseAfter(text: string, fromPos: number): boolean {
+  let p = fromPos;
+  while (p <= text.length) {
+    const nl = text.indexOf("\n", p);
+    const end = nl !== -1 ? nl : text.length;
+    if (MATH_BRACKET_CLOSE.test(text.slice(p, end))) return true;
+    if (nl === -1) break;
+    p = nl + 1;
+  }
+  return false;
+}
+
+interface CutState {
+  text: string;
+  scannedEnd: number;
+  cut: number;
+  fenceChar: string | null;
+  fenceLen: number;
+  mathBlock: "$$" | "\\[" | null;
+  prevBlank: boolean;
+  finalCut: number;
+}
+
+let lastCut: CutState | null = null;
+
 /**
- * Start of the last top-level block when it begins after a blank line (outside code fences, not
- * indented, not a list item): everything before it cannot change when more text is appended, so it
- * is parsed once and reused while the tail streams.
+ * Start of the last top-level block when it begins after a blank line (outside code fences and
+ * display math blocks, not indented, not a list item): everything before it cannot change when
+ * more text is appended, so it is parsed once and reused while the tail streams.
  */
 export function stableCut(text: string): number {
-  const lines = text.split("\n");
   let pos = 0;
   let cut = 0;
-  let fence: string | null = null;
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
   let mathBlock: "$$" | "\\[" | null = null;
   let prevBlank = false;
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx];
-    const f = FENCE_OPEN.exec(line);
-    if (fence) {
-      if (new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`).test(line)) fence = null;
-    } else if (mathBlock) {
-      if (mathBlock === "$$" ? MATH_DOLLAR_CLOSE.test(line) : MATH_BRACKET_CLOSE.test(line)) mathBlock = null;
-    } else if (f) {
-      if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
-      fence = f[2];
-    } else if (
-      MATH_DOLLAR_SINGLE.test(line) ||
-      (MATH_BRACKET_SINGLE.test(line) && MATH_BRACKET_SINGLE.exec(line)![1].trim() !== "")
-    ) {
-      if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
-    } else if (MATH_DOLLAR_OPEN.test(line)) {
-      if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
-      mathBlock = "$$";
-    } else if (MATH_BRACKET_OPEN.test(line) && isDisplayMathStart(lines, idx)) {
-      if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
-      mathBlock = "\\[";
-    } else if (prevBlank && pos > 0 && !isBlank(line) && indentOf(line) === 0 && marker(line) === null) {
-      cut = pos;
+
+  if (lastCut && text.length >= lastCut.text.length && text.startsWith(lastCut.text)) {
+    if (text.length === lastCut.text.length) return lastCut.finalCut;
+    pos = lastCut.scannedEnd;
+    cut = lastCut.cut;
+    fenceChar = lastCut.fenceChar;
+    fenceLen = lastCut.fenceLen;
+    mathBlock = lastCut.mathBlock;
+    prevBlank = lastCut.prevBlank;
+  }
+
+  let scannedEnd = pos;
+  let scannedCut = cut;
+  let scannedFenceChar = fenceChar;
+  let scannedFenceLen = fenceLen;
+  let scannedMathBlock = mathBlock;
+  let scannedPrevBlank = prevBlank;
+  let canAdvanceScanned = true;
+
+  while (pos <= text.length) {
+    const nl = text.indexOf("\n", pos);
+    const isComplete = nl !== -1;
+    const lineEnd = isComplete ? nl : text.length;
+    const line = text.slice(pos, lineEnd);
+
+    if (fenceChar !== null) {
+      if (isFenceCloser(line, fenceChar, fenceLen)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+    } else if (mathBlock !== null) {
+      if (mathBlock === "$$" ? MATH_DOLLAR_CLOSE.test(line) : MATH_BRACKET_CLOSE.test(line)) {
+        mathBlock = null;
+      }
+    } else {
+      const f = FENCE_OPEN.exec(line);
+      if (f) {
+        if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
+        fenceChar = f[2][0];
+        fenceLen = f[2].length;
+      } else if (
+        MATH_DOLLAR_SINGLE.test(line) ||
+        (MATH_BRACKET_SINGLE.test(line) && MATH_BRACKET_SINGLE.exec(line)![1].trim() !== "")
+      ) {
+        if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
+      } else if (MATH_DOLLAR_OPEN.test(line)) {
+        if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
+        mathBlock = "$$";
+      } else {
+        const bo = MATH_BRACKET_OPEN.exec(line);
+        if (bo && (bo[1].trim() === "" || (isComplete && hasBracketMathCloseAfter(text, lineEnd + 1)))) {
+          if (prevBlank && pos > 0 && indentOf(line) === 0) cut = pos;
+          mathBlock = "\\[";
+        } else {
+          if (bo && bo[1].trim() !== "") {
+            // Unresolved `\[...` could turn into a display math block if a future line closes it with `\]`.
+            canAdvanceScanned = false;
+          }
+          if (prevBlank && pos > 0 && !isBlank(line) && indentOf(line) === 0 && marker(line) === null) {
+            cut = pos;
+          }
+        }
+      }
     }
     prevBlank = isBlank(line);
-    pos += line.length + 1;
+    pos = lineEnd + 1;
+
+    if (isComplete && canAdvanceScanned) {
+      scannedEnd = pos;
+      scannedCut = cut;
+      scannedFenceChar = fenceChar;
+      scannedFenceLen = fenceLen;
+      scannedMathBlock = mathBlock;
+      scannedPrevBlank = prevBlank;
+    }
   }
+
+  lastCut = {
+    text,
+    scannedEnd,
+    cut: scannedCut,
+    fenceChar: scannedFenceChar,
+    fenceLen: scannedFenceLen,
+    mathBlock: scannedMathBlock,
+    prevBlank: scannedPrevBlank,
+    finalCut: cut,
+  };
   return cut;
 }
 
@@ -781,7 +888,8 @@ const CACHE_MAX = 300;
 const CACHE_MAX_CHARS = 100_000;
 
 /** Cached, incremental parse: unchanged text is a lookup, a growing message re-parses only its tail. */
-export function parseMarkdown(text: string): Block[] {
+export function parseMarkdown(text: string, opts?: { streaming?: boolean }): Block[] {
+  const streaming = opts?.streaming ?? false;
   const hit = cache.get(text);
   if (hit) {
     cache.delete(text);
@@ -790,9 +898,12 @@ export function parseMarkdown(text: string): Block[] {
   }
   const cut = text.length > 200 ? stableCut(text) : 0;
   const blocks = cut > 0 ? [...parseMarkdown(text.slice(0, cut)), ...parseBlocks(text.slice(cut))] : parseBlocks(text);
-  if (text.length <= CACHE_MAX_CHARS) {
+  if (!streaming && text.length <= CACHE_MAX_CHARS) {
     cache.set(text, blocks);
     if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
   }
   return blocks;
 }
+
+/** Test hook. */
+export const markdownCacheSize = () => cache.size;

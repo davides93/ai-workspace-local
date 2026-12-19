@@ -8,14 +8,15 @@
   width: 100%;
   padding: 4px 6px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   background: var(--surface);
   font-size: var(--fs-sm);
   cursor: text;
 }
 .taginput:focus-within {
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
 }
 .taginput.is-disabled {
   opacity: 0.6;
