@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
@@ -27,7 +27,7 @@ export interface NewSessionInput {
  * In the simple interface this is the unified left sidebar: brand header, «Nuova», search with Ctrl K,
  * grouped chats, and a compact footer with Menu and the update trigger.
  */
-export function SessionList({
+export const SessionList = memo(function SessionList({
   sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating,
   query, onQueryChange, showArchived, onToggleArchived,
   onCreate, onSelect, onPin, onArchive, onBranch, onDeleted, onClose,
@@ -133,7 +133,7 @@ export function SessionList({
             ) : agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select>}
           <Button
-            variant="primary" icon="plus" disabled={!(simple ? defaultAgent : agent) || creating}
+            variant="primary" icon="plus" pending={creating} disabled={!(simple ? defaultAgent : agent)}
             onClick={() => onCreate(simple ? { agent_id: defaultAgent, isolation: "none" } : { agent_id: agent, isolation: isolated ? "worktree" : "none" })}
           >
             {tr("chat.nuova")}</Button>
@@ -257,4 +257,4 @@ export function SessionList({
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </div>
   );
-}
+});

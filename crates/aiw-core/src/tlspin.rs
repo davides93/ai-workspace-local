@@ -23,7 +23,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DistinguishedName, Error as TlsError, RootCertStore, SignatureScheme};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 /// Lowercase hex SHA-256 of a DER certificate (64 characters).
 pub fn fingerprint_hex(der: &[u8]) -> String {
@@ -42,8 +42,8 @@ pub fn display_fingerprint(hex: &str) -> String {
 }
 
 fn registry() -> &'static RwLock<HashMap<String, String>> {
-    static R: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
-    R.get_or_init(Default::default)
+    static R: LazyLock<RwLock<HashMap<String, String>>> = LazyLock::new(Default::default);
+    &R
 }
 
 /// `host:port` of an `https://` URL (port 443 when absent), lowercase.

@@ -25,11 +25,11 @@
 .ask-options { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .ask-opt, .ask-opt-pick {
   display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; min-height: 40px; padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); cursor: pointer;
+  border: 1px solid var(--control-border); border-radius: var(--r-sm); background: var(--surface); cursor: pointer;
 }
 .ask-opt:hover { background: var(--surface-2); }
 .ask-opt.is-on { border-color: var(--accent); background: var(--accent-soft); }
-.ask-opt:focus-within { box-shadow: var(--focus-ring); }
+.ask-opt:focus-within { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .ask-opt input[type="radio"], .ask-opt input[type="checkbox"], .ask-check input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
 .ask-opt-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .ask-opt-desc { font-size: var(--fs-xs); color: var(--fg-muted); }
