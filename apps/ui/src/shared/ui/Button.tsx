@@ -1,8 +1,8 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
-export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> {
+export interface ButtonProps extends Omit<ComponentPropsWithRef<"button">, "className"> {
   variant?: "default" | "primary" | "ghost" | "danger";
   size?: "sm" | "md";
   /** Leading icon name. */
@@ -23,7 +23,7 @@ export function Button({ variant = "default", size = "md", icon, srSuffix, class
   );
 }
 
-export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "aria-label" | "children"> {
+export interface IconButtonProps extends Omit<ComponentPropsWithRef<"button">, "className" | "aria-label" | "children"> {
   /** An icon-only control needs an accessible name. */
   "aria-label": string;
   icon: string;
