@@ -1612,12 +1612,12 @@ mod tests {
         cancelled.cancel();
 
         // 1. Non-loopback remote-openai with strict mode + workspace image_policy = strip blocks embeddings
-        //    but honors strip (does not force ImagePolicy::Block).
+        //    and images (strict wins over the looser workspace image policy).
         reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip }));
         reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
         let strict_strip = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
         assert!(matches!(strict_strip.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
-        assert!(matches!(strict_strip.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+        assert!(matches!(strict_strip.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
         // 2. Non-loopback remote-openai with strict mode + image_policy = block rejects both images and embeddings.
         reg.update_settings(

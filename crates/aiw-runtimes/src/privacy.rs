@@ -246,8 +246,9 @@ impl PrivacyConfig {
     /// per-runtime `overrides` > workspace/global `defaults` > built-in manifest fallbacks.
     ///
     /// `mode`, `image_policy`, and `embed_policy` are resolved independently so `PrivacyMode::Off`
-    /// never bypasses `image_policy` or explicit `embed_policy`, and `PrivacyMode::Strict` never
-    /// overrides workspace `defaults.image_policy`. Trusted `aiw-peer` runtimes default to
+    /// never bypasses `image_policy` or explicit `embed_policy`. The most restrictive privacy wins:
+    /// `PrivacyMode::Strict` forces `ImagePolicy::Block` over a looser workspace `defaults.image_policy`
+    /// (only an explicit per-runtime `image_policy` override can relax it). Trusted `aiw-peer` runtimes default to
     /// passthrough (`Off`, `Allow`, `Allow`) unless explicitly overridden per runtime.
     pub fn resolve(
         manifest_id: &str,
@@ -261,11 +262,14 @@ impl PrivacyConfig {
             .and_then(Value::as_str)
             .and_then(PrivacyMode::parse)
             .unwrap_or(if is_peer { PrivacyMode::Off } else { defaults.mode });
-        let image_policy = overrides
-            .and_then(|o| o.get("image_policy"))
-            .and_then(Value::as_str)
-            .and_then(ImagePolicy::parse)
-            .unwrap_or(if is_peer { ImagePolicy::Allow } else { defaults.image_policy });
+        let image_policy =
+            overrides.and_then(|o| o.get("image_policy")).and_then(Value::as_str).and_then(ImagePolicy::parse).unwrap_or(if is_peer {
+                ImagePolicy::Allow
+            } else if mode == PrivacyMode::Strict {
+                ImagePolicy::Block
+            } else {
+                defaults.image_policy
+            });
         let embed_policy =
             overrides.and_then(|o| o.get("embed_policy")).and_then(Value::as_str).and_then(EmbedPolicy::parse).unwrap_or_else(
                 || match mode {
@@ -2033,7 +2037,7 @@ mod tests {
         );
         assert!(!off_embed_block.is_passthrough());
 
-        // resolve: strict mode honors workspace image_policy (e.g. strip or ask) instead of forcing block.
+        // resolve: strict mode wins over a looser workspace image_policy (strip or ask): images are blocked.
         let strict_strip = PrivacyConfig::resolve(
             "remote-openai",
             None,
@@ -2042,8 +2046,17 @@ mod tests {
         );
         assert_eq!(
             strict_strip,
-            PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip, embed_policy: EmbedPolicy::Block }
+            PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block }
         );
+
+        // resolve: an explicit per-runtime image_policy still overrides strict.
+        let strict_override = PrivacyConfig::resolve(
+            "remote-openai",
+            Some(json!({"image_policy": "strip"}).as_object().unwrap()),
+            &remote_settings,
+            PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block },
+        );
+        assert_eq!(strict_override.image_policy, ImagePolicy::Strip);
 
         // resolve: unconfigured aiw-peer stays passthrough even under strict/block workspace defaults.
         let peer_default = PrivacyConfig::resolve(
