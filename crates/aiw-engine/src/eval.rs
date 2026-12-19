@@ -259,11 +259,18 @@ impl EvalHost for Engine {
         }
         let run_id = new_id("run");
         let cancel = req.cancel;
-        self.0
-            .runs
-            .lock()
-            .unwrap()
-            .insert(run_id.clone(), RunHandle { session_id: None, cancel: cancel.clone(), events: vec![], done: false, origin: None });
+        self.0.runs.lock().unwrap().insert(
+            run_id.clone(),
+            RunHandle {
+                session_id: None,
+                cancel: cancel.clone(),
+                events: vec![],
+                images: vec![],
+                done: false,
+                persisted: false,
+                origin: None,
+            },
+        );
         self.0.store.start_run(&run_id, None)?;
 
         let own_budget = agent.budget.clone().unwrap_or_default();

@@ -2,6 +2,7 @@ import type { ProactiveLevel } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { formatNumber } from "../../../shared/lib/format";
 import { Segmented } from "../../../shared/ui";
+import { useChannels } from "../../channels/api";
 import { useConfig } from "../../settings/api";
 import { useProactiveStatus } from "../api";
 import { useSetProactiveLevel } from "../useSetProactiveLevel";
@@ -29,6 +30,8 @@ export function ProactiveControls() {
   const raw = status.data?.level ?? cfg.data?.effective["proactive.level"];
   const level: ProactiveLevel = raw === "propose" || raw === "act_readonly" ? raw : "off";
   const killed = status.data?.stopped_by_kill_switch === true;
+  const channels = useChannels(killed);
+  const hasDisabledChannels = (channels.data ?? []).some((c) => !c.enabled);
 
   return (
     <div className="stack stack-sm ib-controls">
@@ -40,7 +43,7 @@ export function ProactiveControls() {
         options={LEVELS.map((id) => ({ id, label: proactiveLevelLabel(id) }))}
       />
       {killed ? (
-        <ProactiveHaltedBanner disabled={isPending} onResume={() => resume(level)} />
+        <ProactiveHaltedBanner disabled={isPending} hasDisabledChannels={hasDisabledChannels} onResume={() => resume(level)} />
       ) : (
         status.data && level !== "off" && (
           <p className="muted text-xs ib-budget">

@@ -269,6 +269,10 @@ pub struct RuntimeInfo {
     /// Relative cost tier of a remote provider (`free` | `low` | `medium` | `high`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_tier: Option<String>,
+    /// True when this runtime sends prompts off the local device (a `remote` runtime without a
+    /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
+    #[serde(default)]
+    pub is_external: bool,
 }
 
 fn default_route_priority() -> u32 {
@@ -656,6 +660,8 @@ pub struct RouteExclusion {
     pub runtime_id: String,
     pub runtime_name: String,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
 }
 
 /// The answer of the runtime router for one model.
