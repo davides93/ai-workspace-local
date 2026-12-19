@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "../../../app/router";
-import { Icon, Input, Pill } from "../../../shared/ui";
+import { Icon, Input, LiveStatus, Pill } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { approvalMode } from "../../../shared/lib/policyModes";
 import type { AgentProfile } from "../../../shared/api/types";
 import { isBuiltinAgent, NEW_AGENT } from "../model/agents";
@@ -11,15 +12,30 @@ const SEARCH_FROM = 7;
 /** Agents as a list of links: the selected one lives in the URL (`#/agents/:agentId`). */
 export function AgentList({ agents, selectedId }: { agents: AgentProfile[]; selectedId: string | undefined }) {
   const [query, setQuery] = useState("");
+  const [filtered, setFiltered] = useState(false);
   const q = query.trim().toLowerCase();
   const shown = q ? agents.filter((a) => `${a.name} ${a.description} ${a.id}`.toLowerCase().includes(q)) : agents;
+  const statusText = filtered
+    ? (shown.length === 0 ? t("agents.nessun_agente_corrisponde") : t("ui.risultati_trovati", { n: shown.length }))
+    : null;
+  const live = useLiveAnnouncement(statusText);
   return (
     <div className="panel agent-list">
       {agents.length >= SEARCH_FROM && (
         <div className="agent-search">
-          <Input type="search" aria-label={t("agents.cerca_un_agente")} placeholder={t("agents.cerca_un_agente_2")} value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Input
+            type="search"
+            aria-label={t("agents.cerca_un_agente")}
+            placeholder={t("agents.cerca_un_agente_2")}
+            value={query}
+            onChange={(e) => {
+              setFiltered(true);
+              setQuery(e.target.value);
+            }}
+          />
         </div>
       )}
+      <LiveStatus message={live.message} />
       <nav className="list" aria-label={t("agents.agenti")}>
         {selectedId === NEW_AGENT && (
           <div className="list-item agent-item" aria-current="true">

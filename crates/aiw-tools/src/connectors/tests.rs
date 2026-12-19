@@ -154,6 +154,9 @@ fn stand_in_vet(public_host: &'static str, public_addr: std::net::SocketAddr) ->
 async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     use axum::{routing::get, Router};
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (inflight, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let d = day(0);
     let body1 = ics_for(d, 10, "Remoto Beta");
     let body2 = ics_for(d, 9, "Remoto Alfa");
@@ -163,31 +166,49 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     let app = Router::new()
         .route(
             "/cal1.ics",
-            get(move || {
-                let b = body1.clone();
-                async move {
-                    tokio::time::sleep(delay).await;
-                    b
+            get({
+                let (inflight, peak) = (inflight.clone(), peak.clone());
+                move || {
+                    let b = body1.clone();
+                    let (inflight, peak) = (inflight.clone(), peak.clone());
+                    async move {
+                        peak.fetch_max(inflight.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        inflight.fetch_sub(1, Ordering::SeqCst);
+                        b
+                    }
                 }
             }),
         )
         .route(
             "/cal2.ics",
-            get(move || {
-                let b = body2.clone();
-                async move {
-                    tokio::time::sleep(delay).await;
-                    b
+            get({
+                let (inflight, peak) = (inflight.clone(), peak.clone());
+                move || {
+                    let b = body2.clone();
+                    let (inflight, peak) = (inflight.clone(), peak.clone());
+                    async move {
+                        peak.fetch_max(inflight.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        inflight.fetch_sub(1, Ordering::SeqCst);
+                        b
+                    }
                 }
             }),
         )
         .route(
             "/cal3.ics",
-            get(move || {
-                let b = body3.clone();
-                async move {
-                    tokio::time::sleep(delay).await;
-                    b
+            get({
+                let (inflight, peak) = (inflight.clone(), peak.clone());
+                move || {
+                    let b = body3.clone();
+                    let (inflight, peak) = (inflight.clone(), peak.clone());
+                    async move {
+                        peak.fetch_max(inflight.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        inflight.fetch_sub(1, Ordering::SeqCst);
+                        b
+                    }
                 }
             }),
         );
@@ -223,8 +244,8 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     assert!(notes.is_empty(), "{notes:?}");
     let summaries: Vec<&str> = events.iter().map(|e| e.summary.as_str()).collect();
     assert_eq!(summaries, vec!["Locale Zero", "Remoto Alfa", "Remoto Beta", "Remoto Gamma"]);
-    // Three remote fetches of 400 ms: one after the other they would take over 1.2 s; concurrent, about 400 ms (slow runners allow more).
-    assert!(elapsed < std::time::Duration::from_millis(1000), "expected concurrent ICS fetch (~400ms), got {elapsed:?}");
+    // Counted by overlap, not by the clock (a slow runner stretches any time bound): one after the other, no more than one request is ever in flight.
+    assert!(peak.load(Ordering::SeqCst) >= 2, "the remote ICS fetches did not overlap (elapsed {elapsed:?})");
 }
 
 #[tokio::test]

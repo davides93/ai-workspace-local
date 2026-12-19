@@ -81,4 +81,5 @@ export const uiIt = {
   "ui.schema_bad_count": "{path}: «{key}» deve essere un intero non negativo.",
   "ui.tabella": "Tabella",
   "ui.formula_matematica": "Formula matematica",
+  "ui.risultati_trovati": "{n, plural, one {# risultato trovato} other {# risultati trovati}}",
 } as const;

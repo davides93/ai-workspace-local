@@ -83,4 +83,5 @@ export const uiEn: Record<keyof typeof uiIt, string> = {
   "ui.schema_bad_count": "{path}: “{key}” must be a non-negative integer.",
   "ui.tabella": "Table",
   "ui.formula_matematica": "Math formula",
+  "ui.risultati_trovati": "{n, plural, one {# result found} other {# results found}}",
 };

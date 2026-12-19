@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Button, Chip, Field, IconButton, Input, RowControls, Segmented, Select, Textarea } from "../../../shared/ui";
+import { Button, Chip, Field, FieldError, FieldGroup, IconButton, Input, RowControls, Segmented, Select, Textarea, mergeDescribedBy } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, StepOptions, TeamDef, ToolInfo, WorkflowStep } from "../../../shared/api/types";
 import { parseArgs, stepFromDraft, stepToDraft, type Issue } from "../model/draft";
 import {
@@ -820,10 +820,16 @@ export function ApprovalFields({ step, uid, issues, before, inputKeys, onChange 
   );
 }
 
-function Targets({ legend, value, others, onToggle }: { legend: string; value: string[]; others: StepDraft[]; onToggle: (id: string, on: boolean) => void }) {
+function Targets({ legend, value, others, onToggle, invalid, describedBy }: {
+  legend: string;
+  value: string[];
+  others: StepDraft[];
+  onToggle: (id: string, on: boolean) => void;
+  invalid?: boolean;
+  describedBy?: string;
+}) {
   return (
-    <fieldset className="targets">
-      <legend className="field-label">{legend}</legend>
+    <FieldGroup legend={legend} className="targets" invalid={invalid} aria-describedby={describedBy}>
       {others.length === 0 ? <span className="faint text-sm">{tr("workflows.aggiungi_altri_passi_per_sceglierli")}</span> : (
         <div className="chips">
           {others.map((o) => (
@@ -833,13 +839,18 @@ function Targets({ legend, value, others, onToggle }: { legend: string; value: s
           ))}
         </div>
       )}
-    </fieldset>
+    </FieldGroup>
   );
 }
 
 export function ConditionFields({ step, uid, issues, before, inputKeys, others, onChange }: Props<"condition">) {
   const n = note(issues, "if");
-  const t = issues.filter((i) => i.field === "then");
+  const branchIssues = issues.filter((i) => i.field === "then");
+  const branchErrors = branchIssues.filter((i) => i.level === "error").map((i) => i.message);
+  const branchWarns = branchIssues.filter((i) => i.level === "warn").map((i) => i.message);
+  const branchErrId = branchErrors.length > 0 ? `st-${uid}-branch-err` : undefined;
+  const branchWarnId = branchWarns.length > 0 ? `st-${uid}-branch-warn` : undefined;
+  const branchDescribedBy = mergeDescribedBy(branchErrId, branchWarnId);
   const toggle = (which: "then" | "else", id: string, on: boolean) => {
     const other = which === "then" ? "else" : "then";
     onChange({ ...step, [which]: on ? [...step[which], id] : step[which].filter((x) => x !== id), [other]: step[other].filter((x) => x !== id) });
@@ -854,11 +865,12 @@ export function ConditionFields({ step, uid, issues, before, inputKeys, others, 
         <PlaceholderInsert targetId={`st-${uid}-if`} value={step.if} onChange={(v) => onChange({ ...step, if: v })} before={before} inputKeys={inputKeys} />
       </Field>
       <div className="targets-grid">
-        <Targets legend={tr("workflows.se_vero_esegui")} value={step.then} others={others} onToggle={(id, on) => toggle("then", id, on)} />
-        <Targets legend={tr("workflows.altrimenti_esegui")} value={step.else} others={others} onToggle={(id, on) => toggle("else", id, on)} />
+        <Targets legend={tr("workflows.se_vero_esegui")} value={step.then} others={others} invalid={branchErrors.length > 0} describedBy={branchDescribedBy} onToggle={(id, on) => toggle("then", id, on)} />
+        <Targets legend={tr("workflows.altrimenti_esegui")} value={step.else} others={others} invalid={branchErrors.length > 0} describedBy={branchDescribedBy} onToggle={(id, on) => toggle("else", id, on)} />
       </div>
       <p className="faint text-xs">{tr("workflows.i_passi_non_scelti_vengono")}</p>
-      {t.map((i) => <p key={i.message} className={i.level === "error" ? "field-error" : "row-warn"}>{i.message}</p>)}
+      {branchErrors.length > 0 && <FieldError id={branchErrId} message={branchErrors} />}
+      {branchWarns.length > 0 && <FieldError id={branchWarnId} message={branchWarns} tone="warn" />}
     </>
   );
 }
