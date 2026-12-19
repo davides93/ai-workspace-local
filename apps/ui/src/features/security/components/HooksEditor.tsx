@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, EmptyState, Field, Icon, Input, Panel, QueryState, Select, RowControls, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
+import { Button, EmptyState, Field, FieldError, Icon, Input, Panel, QueryState, Select, RowControls, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { keyed, keyedOne, moveRow, unkeyed, type Keyed } from "../../../shared/lib/keyedList";
 import { useDraft } from "../../../shared/lib/useDraft";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
@@ -68,24 +68,30 @@ export function HooksEditor() {
                   const info = hookEvent(h.event);
                   const n = i + 1;
                   const mine = issues.filter((x) => x.index === i);
+                  const eventError = mine.find((x) => x.level === "error" && x.field === "event")?.message;
+                  const matcherError = mine.find((x) => x.level === "error" && x.field === "matcher")?.message;
+                  const timeoutError = mine.find((x) => x.level === "error" && x.field === "timeout_s")?.message;
+                  const commandError = mine.find((x) => x.level === "error" && x.field === "command")?.message;
+                  const rowErrors = mine.filter((x) => x.level === "error" && !x.field).map((x) => x.message);
+                  const rowWarns = mine.filter((x) => x.level === "warn").map((x) => x.message);
                   return (
                     <li key={uid} className="hook-row">
                       <span className="rule-n" aria-hidden="true">{n}</span>
-                      <Field label={t("security.evento_dell_hook", { n })} htmlFor={`hook-event-${uid}`} className="hook-event">
+                      <Field label={t("security.evento_dell_hook", { n })} htmlFor={`hook-event-${uid}`} error={eventError} className="hook-event">
                         <Select id={`hook-event-${uid}`} value={h.event} onChange={(e) => change(uid, { event: e.target.value as HookEvent })}>
                           {HOOK_EVENTS.map((e) => <option key={e.id} value={e.id}>{e.label}{e.active ? "" : t("security.non_ancora_attivo")}</option>)}
                         </Select>
                       </Field>
-                      <Field label={t("security.filtro_sul_tool_dell_hook", { n })} htmlFor={`hook-matcher-${uid}`} className="hook-matcher">
+                      <Field label={t("security.filtro_sul_tool_dell_hook", { n })} htmlFor={`hook-matcher-${uid}`} error={matcherError} className="hook-matcher">
                         <Input id={`hook-matcher-${uid}`} mono disabled={!info?.tools} placeholder={info?.tools ? t("security.tutti_shell_write") : t("security.non_si_applica")} value={info?.tools ? h.matcher ?? "" : ""} onChange={(e) => change(uid, { matcher: e.target.value })} />
                       </Field>
-                      <Field label={t("security.timeout_in_secondi_dell_hook", { n })} htmlFor={`hook-timeout-${uid}`} className="hook-timeout">
+                      <Field label={t("security.timeout_in_secondi_dell_hook", { n })} htmlFor={`hook-timeout-${uid}`} error={timeoutError} className="hook-timeout">
                         <Input id={`hook-timeout-${uid}`} className="num" type="number" min={1} max={600} value={Number.isNaN(h.timeout_s) ? "" : h.timeout_s} onChange={(e) => change(uid, { timeout_s: e.target.value === "" ? Number.NaN : Number(e.target.value) })} />
                       </Field>
                       <div className="rule-buttons">
                         <RowControls index={i} count={rows.length} noun={t("security.l_hook", { n })} onMove={(d) => setDraft((r) => moveRow(r, uid, d))} onRemove={() => setDraft((r) => r.filter((x) => x.uid !== uid))} />
                       </div>
-                      <Field label={t("security.comando_dell_hook", { n })} htmlFor={`hook-command-${uid}`} className="hook-command">
+                      <Field label={t("security.comando_dell_hook", { n })} htmlFor={`hook-command-${uid}`} error={commandError} className="hook-command">
                         <Input id={`hook-command-${uid}`} mono placeholder="./.aiw/hooks/check.sh" value={h.command} onChange={(e) => change(uid, { command: e.target.value })} autoComplete="off" spellCheck={false} />
                       </Field>
                       {info && (
@@ -93,11 +99,8 @@ export function HooksEditor() {
                           <Icon name="info" size={12} /> {tNode("security.hook_receives", { stdin: <code>{info.stdin}</code> })} {info.can}
                         </p>
                       )}
-                      {mine.length > 0 && (
-                        <ul className="rule-issues">
-                          {mine.map((x) => <li key={x.message} className={x.level === "error" ? "field-error" : "row-warn"}>{x.message}</li>)}
-                        </ul>
-                      )}
+                      {rowErrors.length > 0 && <FieldError id={`hook-${uid}-err`} message={rowErrors} className="rule-issues" />}
+                      {rowWarns.length > 0 && <FieldError id={`hook-${uid}-warn`} message={rowWarns} tone="warn" className="rule-issues" />}
                     </li>
                   );
                 })}
