@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from "react";
 import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
 import type { KbCollection, ThinkingMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
@@ -20,7 +20,7 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, onOpenPrompts, promptsOpen = false, slashPrompts, onSelectSlashPrompt, simple }: {
+export const Composer = memo(function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, onOpenPrompts, promptsOpen = false, slashPrompts, onSelectSlashPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -534,4 +534,4 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
       </div>
     </div>
   );
-}
+});
