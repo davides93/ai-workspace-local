@@ -4,7 +4,7 @@
 
 use rustls::pki_types::{CertificateDer, ServerName};
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -37,15 +37,15 @@ impl fmt::Display for NetError {
 }
 
 fn system_roots() -> &'static rustls::RootCertStore {
-    static ROOTS: OnceLock<rustls::RootCertStore> = OnceLock::new();
-    ROOTS.get_or_init(|| {
+    static ROOTS: LazyLock<rustls::RootCertStore> = LazyLock::new(|| {
         let mut store = rustls::RootCertStore::empty();
         store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         for c in rustls_native_certs::load_native_certs().certs {
             let _ = store.add(c);
         }
         store
-    })
+    });
+    &ROOTS
 }
 
 /// The client configuration. `extra_roots` (DER) are trusted in addition to the system ones: the tests
