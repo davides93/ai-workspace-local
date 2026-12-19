@@ -256,6 +256,7 @@ impl Engine {
     /// The summary of one harness (scope, agent or domain from the manifest of `v0`).
     pub fn harness_summary(&self, id: &str) -> Result<HarnessSummary> {
         let dir = self.harness_dir(id)?;
+        check_real_dir(&dir.join("v0"), || format!("harness {id} non trovato"))?;
         let text = std::fs::read_to_string(dir.join("v0").join(MANIFEST_FILE))
             .map_err(|_| Error::NotFound(format!("harness {id} non trovato")))?;
         let m = HarnessManifest::parse(&text).map_err(Error::Invalid)?;
