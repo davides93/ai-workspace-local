@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
@@ -7,7 +7,7 @@ import { QuestionCard } from "../../ask/QuestionCard";
 import { SecretPrompt } from "../../ask/SecretPrompt";
 import { A2uiSurface, type A2uiAction } from "../a2ui";
 import type { ApprovalRequest, Feedback } from "../../../shared/api/types";
-import { privacyNoticeText, reasoningLabel, type Item } from "../model/items";
+import { privacyNoticeText, reasoningLabel, type Item, type KbCitation } from "../model/items";
 import { attachmentsNotice, describeRunError, errorDetail } from "../model/runNotice";
 import { MessageAttachments } from "./Attachments";
 import { MessageActions } from "./MessageActions";
@@ -33,6 +33,8 @@ interface Props {
   onRate?: (messageId: string, rating: 1 | -1, note?: string) => void;
   onClear?: (messageId: string) => void;
   onBranch?: (messageId: string) => void;
+  /** Opens the passage preview drawer for a clicked KB citation pill or source row. */
+  onSelectCitation?: (citation: KbCitation) => void;
   /** Far from the end when the conversation opened: its text is not laid out until it comes near the screen (chat.css). */
   cold?: boolean;
 }
@@ -45,7 +47,7 @@ const contextText = (ctx: Record<string, unknown>) => Object.entries(ctx).map(([
  * One row of the conversation. Memoized: the reducer keeps the identity of rows that did not
  * change, so while one message streams every other row is skipped.
  */
-export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, onBranch, cold }: Props) {
+export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, onBranch, onSelectCitation, cold }: Props) {
   switch (it.kind) {
     case "surface":
       return <div className="ws-msg ws-assistant"><A2uiSurface surface={it.surface} onAction={onAction} disabled={busy} /></div>;
@@ -74,16 +76,17 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
     }
     case "text":
       return (
-        <div className="ws-msg ws-assistant">
-          <div className="ws-bubble" data-cold={cold || undefined}><Markdown text={it.text} streaming={it.streaming} /></div>
-          {!it.streaming && it.text && (
-            <MessageActions
-              messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
-              onRate={onRate ?? noop} onClear={onClear ?? noop}
-              onBranch={onBranch && it.id && !it.id.startsWith("m-") ? onBranch : undefined}
-            />
-          )}
-        </div>
+        <AssistantTextRow
+          it={it}
+          cold={cold}
+          rateable={rateable}
+          rating={rating}
+          ratePending={ratePending}
+          onRate={onRate}
+          onClear={onClear}
+          onBranch={onBranch}
+          onSelectCitation={onSelectCitation}
+        />
       );
     case "reasoning":
       return (
@@ -161,6 +164,92 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
 });
 
 const NoticeRow = ({ children }: { children: ReactNode }) => <div className="ws-msg ws-assistant">{children}</div>;
+
+/** Assistant text reply with optional inline `[N]` citation pills and compact Sources strip. */
+function AssistantTextRow({
+  it, cold, rateable, rating, ratePending, onRate, onClear, onBranch, onSelectCitation,
+}: {
+  it: Extract<Item, { kind: "text" }>;
+  cold?: boolean;
+  rateable?: boolean;
+  rating?: Feedback;
+  ratePending?: boolean;
+  onRate?: (messageId: string, rating: 1 | -1, note?: string) => void;
+  onClear?: (messageId: string) => void;
+  onBranch?: (messageId: string) => void;
+  onSelectCitation?: (citation: KbCitation) => void;
+}) {
+  const citations = it.citations;
+  const byIndex = useMemo(() => {
+    if (!citations || citations.length === 0) return null;
+    const map = new Map<number, KbCitation>();
+    for (const c of citations) {
+      if (!map.has(c.index)) map.set(c.index, c);
+    }
+    return map;
+  }, [citations]);
+
+  const renderCitation = useCallback(
+    (index: number) => {
+      const c = byIndex?.get(index);
+      if (!c) return null;
+      const hint = [c.document_name, c.collection_name, t("chat.citation_part", { part: c.part })].filter(Boolean).join(" · ");
+      return (
+        <button
+          type="button"
+          className="ws-cite-pill"
+          aria-label={t("chat.citation_open", { index: c.index, doc: c.document_name })}
+          title={hint}
+          onClick={() => onSelectCitation?.(c)}
+        >
+          {c.index}
+        </button>
+      );
+    },
+    [byIndex, onSelectCitation],
+  );
+
+  const hasCitations = !!citations && citations.length > 0;
+
+  return (
+    <div className="ws-msg ws-assistant">
+      <div className="ws-bubble" data-cold={cold || undefined}>
+        <Markdown text={it.text} streaming={it.streaming} renderCitation={hasCitations ? renderCitation : undefined} />
+      </div>
+      {hasCitations && (
+        <div className="ws-sources" aria-label={t("chat.sources_label")}>
+          <span className="ws-sources-label">
+            <Icon name="book" size={12} />
+            {t("chat.sources_label")}
+          </span>
+          <ul className="ws-sources-list">
+            {citations.map((c) => (
+              <li key={`${c.chunk_id}-${c.index}`}>
+                <button
+                  type="button"
+                  className="ws-source-btn"
+                  aria-label={t("chat.citation_open", { index: c.index, doc: c.document_name })}
+                  onClick={() => onSelectCitation?.(c)}
+                >
+                  <span className="ws-source-idx">{c.index}</span>
+                  <span className="ws-source-doc">{c.document_name}</span>
+                  {c.collection_name && <span className="ws-source-col">{c.collection_name}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {!it.streaming && it.text && (
+        <MessageActions
+          messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
+          onRate={onRate ?? noop} onClear={onClear ?? noop}
+          onBranch={onBranch && it.id && !it.id.startsWith("m-") ? onBranch : undefined}
+        />
+      )}
+    </div>
+  );
+}
 
 /** The note under a message whose images the model cannot see (its action depends on the interface mode). */
 function WarningNote() {

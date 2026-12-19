@@ -1,7 +1,8 @@
 import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
 import { applyA2ui, type A2uiMessage } from "../a2ui";
 import { asQuestionOutcome, asSecretOutcome, parseQuestion, parseQuestionResult, parseSecret, parseSecretResult, QUESTION_EVENT, QUESTION_RESOLVED_EVENT, SECRET_EVENT, SECRET_RESOLVED_EVENT, SECRET_TOOL, toAnswer, toolOfQuestion } from "../../ask/model";
-import { ATTACHMENTS_EVENT, CHECK, checkText, FORMAT_CHECK, formatCheckText, HANDOFF, modelLabel, PRIVACY_EVENT, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type PrivacyNotice, type ToolImage } from "./items";
+import { ATTACHMENTS_EVENT, CHECK, checkText, CITATIONS_EVENT, FORMAT_CHECK, formatCheckText, HANDOFF, modelLabel, PRIVACY_EVENT, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type PrivacyNotice, type ToolImage } from "./items";
+import { latestTurnCitations, parseCitationsEvent } from "./citations";
 import { resultStatus } from "./tools";
 
 import { t, t as tr } from "../../../shared/i18n";
@@ -94,10 +95,15 @@ export function settle(items: Item[]): Item[] {
 /** Folds one AG-UI event into the conversation rows (pure: returns a new array). */
 export function reduce(items: Item[], e: AgEvent): Item[] {
   switch (e.type) {
-    case "TEXT_MESSAGE_START":
-      return [...items, { kind: "text", id: e.messageId, text: "", streaming: true }];
+    case "TEXT_MESSAGE_START": {
+      const citations = latestTurnCitations(items);
+      return [...items, { kind: "text", id: e.messageId, text: "", streaming: true, ...(citations ? { citations } : {}) }];
+    }
     case "TEXT_MESSAGE_CONTENT":
-      if (indexOf(items, "text", e.messageId) < 0) return [...items, { kind: "text", id: e.messageId, text: e.delta, streaming: true }];
+      if (indexOf(items, "text", e.messageId) < 0) {
+        const citations = latestTurnCitations(items);
+        return [...items, { kind: "text", id: e.messageId, text: e.delta, streaming: true, ...(citations ? { citations } : {}) }];
+      }
       return update(items, "text", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
     case "TEXT_MESSAGE_END":
       return update(items, "text", e.messageId, (it) => ({ ...it, streaming: false }));
@@ -312,6 +318,23 @@ function reduceCustom(items: Item[], name: string, value: unknown): Item[] {
     case "aiw.approval_resolved": {
       const v = value as { id: string; allowed: boolean };
       return items.map((x) => (x.kind === "approval" && x.req.id === v.id ? { ...x, resolved: v.allowed } : x));
+    }
+    case CITATIONS_EVENT: {
+      const ev = parseCitationsEvent(value);
+      if (!ev) return items;
+      if (ev.toolCallId && indexOf(items, "tool", ev.toolCallId) >= 0) {
+        return update(items, "tool", ev.toolCallId, (it) => ({ ...it, citations: ev.citations }));
+      }
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (it.kind === "user" || it.kind === "action") break;
+        if (it.kind === "tool" && it.name === "kb_search") {
+          const next = items.slice();
+          next[i] = { ...it, citations: ev.citations };
+          return next;
+        }
+      }
+      return items;
     }
     case "aiw.image": {
       // Screenshot of a browser or computer-use tool: shown inside the card of that tool call.

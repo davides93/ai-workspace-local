@@ -57,7 +57,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
     selected: KbCollection[];
     onToggle: (collection: KbCollection) => void;
     onRemove: (collectionId: string) => void;
-    onManage: () => void;
+    onManage?: () => void;
     pickerOpen?: boolean;
     onPickerOpenChange?: (open: boolean) => void;
   };
@@ -77,7 +77,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
   const [hashMatch, setHashMatch] = useState<HashMatch | null>(null);
   const [kbActiveIndex, setKbActiveIndex] = useState(0);
 
-  const kbOpen = !!knowledge && (knowledge.pickerOpen ?? localKbOpen);
+  const kbOpen = !!knowledge && !disabled && (knowledge.pickerOpen ?? localKbOpen);
   const setKbOpen = (open: boolean) => {
     if (!open) setHashMatch(null);
     setLocalKbOpen(open);
@@ -88,7 +88,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
     const all = knowledge?.collections ?? [];
     const q = hashMatch?.query.trim().toLowerCase() ?? "";
     if (!q) return all;
-    return all.filter((c) => c.name.toLowerCase().includes(q));
+    return all.filter((c) => c.name.toLowerCase().includes(q) || (c.description ?? "").toLowerCase().includes(q));
   }, [knowledge?.collections, hashMatch]);
 
   useEffect(() => {
@@ -204,6 +204,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
                       <button
                         type="button"
                         className={`ws-kb-popover-item${idx === kbActiveIndex ? " is-active" : ""}${isSelected ? " is-selected" : ""}`}
+                        onMouseDown={(e) => e.preventDefault()}
                         onMouseEnter={() => setKbActiveIndex(idx)}
                         onClick={() => chooseCollection(col)}
                       >
@@ -216,19 +217,21 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
                 })}
               </ul>
             )}
-            <div className="ws-kb-popover-foot">
-              <button
-                type="button"
-                className="ws-kb-popover-manage"
-                onClick={() => {
-                  setKbOpen(false);
-                  knowledge.onManage();
-                }}
-              >
-                <Icon name="folder" size={14} />
-                <span>{t("chat.gestisci_documenti")}</span>
-              </button>
-            </div>
+            {knowledge.onManage && (
+              <div className="ws-kb-popover-foot">
+                <button
+                  type="button"
+                  className="ws-kb-popover-manage"
+                  onClick={() => {
+                    setKbOpen(false);
+                    knowledge.onManage?.();
+                  }}
+                >
+                  <Icon name="folder" size={14} />
+                  <span>{t("chat.gestisci_documenti")}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       <div className="ws-composer-box">
@@ -271,6 +274,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
           id="composer"
           aria-label={t("chat.messaggio")}
           aria-describedby={hintId}
+          aria-controls={kbOpen ? kbPopoverId : undefined}
           rows={1}
           placeholder={placeholder}
           value={value}
@@ -308,7 +312,7 @@ export function Composer({ value, onChange, onSend, onBranchSend, onStop, runnin
                 setKbActiveIndex((i) => (i - 1 + filteredCollections.length) % filteredCollections.length);
                 return;
               }
-              if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && filteredCollections.length > 0) {
+              if (((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === "Tab") && filteredCollections.length > 0) {
                 e.preventDefault();
                 chooseCollection(filteredCollections[Math.min(kbActiveIndex, filteredCollections.length - 1)]);
                 return;

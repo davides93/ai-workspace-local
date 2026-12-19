@@ -513,6 +513,7 @@ impl RunHost for EngineHost {
         // Same reasoning rule as the parent (`auto` is resolved per call inside the sub-agent's own run);
         // a sub-agent whose model cannot reason still gets nothing.
         input.thinking = parent.thinking.and_then(|m| self.engine.thinking_for(&input.profile, Some(m)));
+        input.kb_collections = parent.kb_collections.clone();
         if input.in_team && !input.agent.tools.iter().any(|t| t == "*" || t == aiw_agent::internal::TEAM_STATE) {
             input.agent.tools.push(aiw_agent::internal::TEAM_STATE.into());
         }
@@ -538,11 +539,11 @@ impl RunHost for EngineHost {
     }
 
     fn kb_available(&self, input: &RunInput) -> bool {
-        self.engine.kb_available(&input.agent.knowledge)
+        self.engine.kb_available_for_turn(&input.agent.knowledge, &input.kb_collections)
     }
 
-    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {
-        self.engine.kb_tool(&input.agent.knowledge, name, args).await
+    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<aiw_agent::KbToolResult> {
+        self.engine.kb_tool_scoped(&input.agent.knowledge, &input.kb_collections, name, args).await
     }
 
     fn refuse_tool(&self, run_id: &str, tool: &str) -> Option<String> {

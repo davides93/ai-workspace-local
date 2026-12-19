@@ -2500,6 +2500,7 @@ impl Engine {
             thinking,
             roles,
             hybrid,
+            kb_collections: vec![],
         }
     }
 
@@ -2589,7 +2590,23 @@ impl Engine {
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
-        self.start_run_ctx(session_id, input, kind, thinking, uploads, origin, None).await
+        self.start_run_from_scoped(session_id, input, kind, thinking, uploads, origin, vec![]).await
+    }
+
+    /// Like [`Engine::start_run_from`], additionally narrowing `kb_search` for this single turn to
+    /// `kb_collections` (intersected with the active agent's `knowledge` allow-list).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_run_from_scoped(
+        &self,
+        session_id: &str,
+        input: String,
+        kind: Option<&str>,
+        thinking: Option<ThinkingMode>,
+        uploads: Vec<aiw_core::api::AttachmentUpload>,
+        origin: Option<RunOrigin>,
+        kb_collections: Vec<String>,
+    ) -> Result<String> {
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, uploads, origin, None, kb_collections).await
     }
 
     /// [`Engine::start_run_from`] with what the client application says about itself for this run
@@ -2606,6 +2623,21 @@ impl Engine {
         origin: Option<RunOrigin>,
         app_context: Option<String>,
     ) -> Result<String> {
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, uploads, origin, app_context, vec![]).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_run_ctx_scoped(
+        &self,
+        session_id: &str,
+        input: String,
+        kind: Option<&str>,
+        thinking: Option<ThinkingMode>,
+        uploads: Vec<aiw_core::api::AttachmentUpload>,
+        origin: Option<RunOrigin>,
+        app_context: Option<String>,
+        kb_collections: Vec<String>,
+    ) -> Result<String> {
         if input.trim().is_empty() && uploads.is_empty() {
             return Err(Error::Invalid("messaggio vuoto".into()));
         }
@@ -2620,7 +2652,14 @@ impl Engine {
             }
             Some(other) => return Err(Error::Invalid(format!("tipo di messaggio non valido: {other}"))),
         };
-        self.start_run_inner(session_id, input, name, 0, thinking, files, origin, app_context, None).await
+        let mut scoped: Vec<String> = Vec::new();
+        for id in kb_collections {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() && !scoped.iter().any(|existing| existing == trimmed) {
+                scoped.push(trimmed.to_string());
+            }
+        }
+        self.start_run_inner(session_id, input, name, 0, thinking, files, origin, app_context, None, scoped).await
     }
 
     /// Most handoffs one user message can chain before the conversation stops with a note.
@@ -2640,8 +2679,9 @@ impl Engine {
         origin: Option<RunOrigin>,
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
+        kb_collections: Vec<String>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
-        Box::pin(self.start_run_body(session_id, input, name, hops, thinking, files, origin, app_context, task))
+        Box::pin(self.start_run_body(session_id, input, name, hops, thinking, files, origin, app_context, task, kb_collections))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2656,6 +2696,7 @@ impl Engine {
         origin: Option<RunOrigin>,
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
+        kb_collections: Vec<String>,
     ) -> Result<String> {
         let mut session = self.0.store.session(session_id)?;
         // 404 is reserved for the session itself: a session whose agent, profile or runtime was
@@ -2806,6 +2847,7 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
+        run_input.kb_collections = kb_collections;
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
         if !attached.is_empty() {
             let (extra, vision_blocked) = attachments::user_extra(&self.load_attachment_files(session_id, &attached, vision), vision);
@@ -2839,7 +2881,7 @@ impl Engine {
         let memory = self.memory_prompt(&run_input.agent.id, &run_input.user_input).await;
         run_input.system_extra.extend(memory);
         // Which document collections exist (the passages themselves are found with `kb_search`, never injected).
-        run_input.system_extra.extend(self.kb_prompt(&run_input.agent));
+        run_input.system_extra.extend(self.kb_prompt_for_turn(&run_input.agent, &run_input.kb_collections));
         // What the client application said about itself (AG-UI `context` and `state`): data for this run only.
         run_input.system_extra.extend(app_context.filter(|c| !c.trim().is_empty()));
         if let Some(team) = &team {
@@ -3033,8 +3075,9 @@ impl Engine {
         self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         let input = format!("[Passaggio da {from_name}] {summary}");
         // The next agent starts without an origin: a handoff does not carry the person's rights over.
-        if let Err(e) =
-            self.start_run_inner(session_id, input, Some(HANDOFF_MESSAGE.into()), hops + 1, thinking, vec![], None, None, None).await
+        if let Err(e) = self
+            .start_run_inner(session_id, input, Some(HANDOFF_MESSAGE.into()), hops + 1, thinking, vec![], None, None, None, vec![])
+            .await
         {
             note(format!("Il passaggio a «{}» non è partito: {e}", target.name));
         }

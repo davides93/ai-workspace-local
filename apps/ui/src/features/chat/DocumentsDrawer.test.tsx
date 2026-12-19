@@ -89,7 +89,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
 
     await user.type(box(), "Quanto costa l'affitto?{Enter}");
     await waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
-    expect(startRun).toHaveBeenCalledWith("ses_pdf", "[Documenti: Casa]\n\nQuanto costa l'affitto?", undefined, "auto", undefined);
+    expect(startRun).toHaveBeenCalledWith("ses_pdf", "[Documenti: Casa]\n\nQuanto costa l'affitto?", undefined, "auto", undefined, ["kbk_demo_casa"]);
   });
 
   it("ChatEmpty 'Search my documents' opens DocumentsDrawer when archive is empty, and seeds composer + picker when documents exist", async () => {

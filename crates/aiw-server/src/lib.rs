@@ -1337,6 +1337,9 @@ struct RunBody {
     /// Files attached to the message (`data` is base64). `input` may be empty when there are some.
     #[serde(default)]
     attachments: Vec<aiw_core::api::AttachmentUpload>,
+    /// Optional Knowledge Base collection IDs to scope `kb_search` for this turn only (intersected with agent allow-list).
+    #[serde(default)]
+    kb_collections: Option<Vec<String>>,
 }
 /// Room for the largest allowed attachments (25 MB) as base64 inside JSON, plus the text.
 const RUN_BODY_LIMIT: usize = aiw_core::api::MAX_ATTACHMENTS_TOTAL_BYTES / 3 * 4 + (2 << 20);
@@ -1344,7 +1347,10 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     // The chat of the app shows questions, and takes secrets only from the owner (the secrets
     // endpoint needs full access). This is where a run gets the origin the management tools look for.
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    ok(json!({"run_id": s.engine.start_run_from(&id, b.input, b.kind.as_deref(), b.thinking, b.attachments, Some(origin)).await?}))
+    let kb_collections = b.kb_collections.unwrap_or_default();
+    ok(
+        json!({"run_id": s.engine.start_run_from_scoped(&id, b.input, b.kind.as_deref(), b.thinking, b.attachments, Some(origin), kb_collections).await?}),
+    )
 }
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
     ok(s.engine.attachment_data(&id, &att)?)
