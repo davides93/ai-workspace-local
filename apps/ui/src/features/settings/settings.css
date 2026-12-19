@@ -41,7 +41,6 @@
 .upd-notes { max-height: 14rem; overflow: auto; }
 
 .set-mode { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
-.set-mode-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 16rem; min-width: 0; }
 
 .set-bg { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); margin-top: var(--space-3); }
 .set-bg-title { margin: 0; font-size: var(--fs-md); }
@@ -76,9 +75,4 @@
 .bkp-report { display: flex; flex-direction: column; gap: var(--space-2); }
 .bkp-failures { margin: 0; padding-left: var(--space-5); font-size: var(--fs-sm); color: var(--warn); }
 
-.set-privacy { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); }
-.set-privacy-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .set-privacy-state { margin: 0; }
-.set-privacy-controls { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.set-privacy-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
-.set-privacy-list { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }

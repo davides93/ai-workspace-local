@@ -17,7 +17,7 @@ async fn single_and_bulk_export_round_trip_and_exclude_internal_sessions() {
     let internal = e.create_session("proactive:operator", Some("Proactive Tick".into())).unwrap();
 
     // Add messages including an `aiw.run_error` system message.
-    let now = aiw_core::datetime::Utc::now().to_rfc3339();
+    let now = aiw_core::datetime::format_rfc3339_utc(jiff::Timestamp::now(), aiw_core::datetime::SecondsFormat::Auto, true);
     let msg_user = ChatMessage {
         id: aiw_core::ids::new_id("msg"),
         role: "user".into(),

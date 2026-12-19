@@ -4,6 +4,7 @@ pub mod a2ui;
 pub mod budget;
 pub mod code;
 pub mod fallback;
+pub mod harness_tree;
 pub mod hooks;
 pub mod internal;
 pub mod narrow;
@@ -72,6 +73,10 @@ mod tests {
         pub(crate) checkpoints: Mutex<std::collections::VecDeque<crate::Checkpoint>>,
         /// How many messages the run had produced at each boundary it was asked at.
         pub(crate) boundaries: Mutex<Vec<usize>>,
+        /// Additional runtime IDs (e.g. non-loopback sidecars) that this test host treats as remote.
+        pub(crate) remote_runtimes: Mutex<HashSet<String>>,
+        /// Approval requests received by `approve`.
+        pub(crate) approval_requests: Mutex<Vec<ApprovalRequest>>,
     }
 
     #[async_trait]
@@ -79,11 +84,15 @@ mod tests {
         fn emit(&self, _run_id: &str, ev: AgEvent) {
             self.events.lock().unwrap().push(ev);
         }
-        async fn approve(&self, _req: ApprovalRequest) -> bool {
+        async fn approve(&self, req: ApprovalRequest) -> bool {
+            self.approval_requests.lock().unwrap().push(req);
             self.approve
         }
         fn audit(&self, e: AuditEntry) {
             self.audits.lock().unwrap().push(e);
+        }
+        fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+            matches!(runtime_id, "remote-openai" | "aiw-peer") || self.remote_runtimes.lock().unwrap().contains(runtime_id)
         }
         async fn backend(&self, p: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
             if self.unavailable.lock().unwrap().contains(&p.model) {
@@ -140,6 +149,8 @@ mod tests {
             refused: Default::default(),
             checkpoints: Default::default(),
             boundaries: Default::default(),
+            remote_runtimes: Default::default(),
+            approval_requests: Default::default(),
         });
         (host, tempfile::tempdir().unwrap())
     }
@@ -195,6 +206,7 @@ mod tests {
             thinking: None,
             roles: None,
             hybrid: None,
+            knowledge_collections: None,
         }
     }
 
@@ -1012,7 +1024,7 @@ mod hook_event_tests {
         let backup_clone = backup.clone();
         let resolver: FallbackResolver = Arc::new(move |_| {
             let b = backup_clone.clone();
-            Box::pin(async move { Some(Fallback { backend: b, model: "backup".into(), prefix: None }) })
+            Box::pin(async move { Some(Fallback { backend: b, model: "backup".into(), prefix: None, in_place: false, on_success: None }) })
         });
         let fb: Arc<dyn ChatBackend> = Arc::new(FallbackBackend::new(primary, resolver));
 

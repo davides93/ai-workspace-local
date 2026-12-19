@@ -8,10 +8,11 @@
 
 use aiw_core::{
     api::{Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, RUN_ERROR_MESSAGE},
-    datetime::{DateTime, Duration, Local, Utc},
+    datetime::{format_rfc3339_utc, parse_rfc3339, SecondsFormat},
     error::{Error, Result},
     ids::new_id,
 };
+use jiff::{Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -260,7 +261,7 @@ pub fn export_single(session: &Session, messages: &[ChatMessage], format: ChatEx
             let doc = PortableChatExport {
                 schema: PORTABLE_EXPORT_SCHEMA.into(),
                 version: 1,
-                exported_at: Utc::now().to_rfc3339(),
+                exported_at: now_rfc3339(),
                 sessions: vec![portable_session(session, messages)],
             };
             serde_json::to_string_pretty(&doc)?
@@ -282,8 +283,8 @@ pub fn export_single(session: &Session, messages: &[ChatMessage], format: ChatEx
 pub fn export_bulk(items: Vec<(Session, Vec<ChatMessage>)>) -> Result<ChatExportFile> {
     let count = items.len();
     let sessions = items.iter().map(|(s, msgs)| portable_session(s, msgs)).collect();
-    let doc = PortableChatExport { schema: PORTABLE_EXPORT_SCHEMA.into(), version: 1, exported_at: Utc::now().to_rfc3339(), sessions };
-    let stamp = Local::now().format("%Y%m%d-%H%M%S");
+    let doc = PortableChatExport { schema: PORTABLE_EXPORT_SCHEMA.into(), version: 1, exported_at: now_rfc3339(), sessions };
+    let stamp = Zoned::now().strftime("%Y%m%d-%H%M%S");
     Ok(ChatExportFile {
         file_name: format!("aiw-chats-{stamp}.json"),
         mime_type: "application/json".into(),
@@ -331,14 +332,18 @@ pub struct ParsedImportBatch {
     pub failures: Vec<ChatImportFailure>,
 }
 
+fn now_rfc3339() -> String {
+    format_rfc3339_utc(Timestamp::now(), SecondsFormat::Auto, true)
+}
+
 fn unix_to_rfc3339(ts: f64) -> Option<String> {
     if !ts.is_finite() || ts <= 0.0 {
         return None;
     }
     // Heuristic: values above 1e12 are Unix milliseconds (Open WebUI sometimes stores ms).
     let ms = if ts > 1_000_000_000_000.0 { ts.round() as i64 } else { (ts * 1000.0).round() as i64 };
-    let epoch = DateTime::parse_from_rfc3339("1970-01-01T00:00:00Z").ok()?.to_utc();
-    Some((epoch + Duration::milliseconds(ms)).to_rfc3339())
+    let instant = Timestamp::from_millisecond(ms).ok()?;
+    Some(format_rfc3339_utc(instant, SecondsFormat::Auto, true))
 }
 
 fn parse_timestamp(val: Option<&Value>) -> Option<String> {
@@ -348,7 +353,7 @@ fn parse_timestamp(val: Option<&Value>) -> Option<String> {
         if trimmed.is_empty() {
             return None;
         }
-        if DateTime::parse_from_rfc3339(trimmed).is_ok() {
+        if parse_rfc3339(trimmed).is_ok() {
             return Some(trimmed.to_string());
         }
         if let Ok(n) = trimmed.parse::<f64>() {
@@ -525,7 +530,7 @@ fn parse_aiw_batch(root: &Value) -> Result<ParsedImportBatch> {
 
     let mut sessions = Vec::new();
     let mut failures = Vec::new();
-    let now = Utc::now().to_rfc3339();
+    let now = now_rfc3339();
 
     for (index, item) in arr.iter().enumerate() {
         let title_hint = item.get("title").and_then(Value::as_str).map(String::from);
@@ -533,7 +538,7 @@ fn parse_aiw_batch(root: &Value) -> Result<ParsedImportBatch> {
             Ok(ps) => {
                 let mut msgs = Vec::with_capacity(ps.messages.len());
                 for m in ps.messages {
-                    let created_at = if DateTime::parse_from_rfc3339(&m.created_at).is_ok() { m.created_at } else { now.clone() };
+                    let created_at = if parse_rfc3339(&m.created_at).is_ok() { m.created_at } else { now.clone() };
                     msgs.push(ParsedImportMessage {
                         original_id: Some(m.id),
                         role: normalize_role(&m.role),
@@ -546,12 +551,12 @@ fn parse_aiw_batch(root: &Value) -> Result<ParsedImportBatch> {
                         created_at,
                     });
                 }
-                let created_at = if DateTime::parse_from_rfc3339(&ps.created_at).is_ok() {
+                let created_at = if parse_rfc3339(&ps.created_at).is_ok() {
                     ps.created_at
                 } else {
                     msgs.first().map(|m| m.created_at.clone()).unwrap_or_else(|| now.clone())
                 };
-                let updated_at = if DateTime::parse_from_rfc3339(&ps.updated_at).is_ok() {
+                let updated_at = if parse_rfc3339(&ps.updated_at).is_ok() {
                     ps.updated_at
                 } else {
                     msgs.last().map(|m| m.created_at.clone()).unwrap_or_else(|| created_at.clone())
@@ -566,8 +571,8 @@ fn parse_aiw_batch(root: &Value) -> Result<ParsedImportBatch> {
                     parent_id: ps.parent_id,
                     fork_message_id: ps.fork_message_id,
                     topic: ps.topic,
-                    pinned_at: ps.pinned_at.filter(|s| DateTime::parse_from_rfc3339(s).is_ok()),
-                    archived_at: ps.archived_at.filter(|s| DateTime::parse_from_rfc3339(s).is_ok()),
+                    pinned_at: ps.pinned_at.filter(|s| parse_rfc3339(s).is_ok()),
+                    archived_at: ps.archived_at.filter(|s| parse_rfc3339(s).is_ok()),
                     messages: msgs,
                 });
             }
@@ -581,7 +586,7 @@ fn parse_aiw_batch(root: &Value) -> Result<ParsedImportBatch> {
 fn parse_chatgpt_list(items: &[Value]) -> ParsedImportBatch {
     let mut sessions = Vec::new();
     let mut failures = Vec::new();
-    let now = Utc::now().to_rfc3339();
+    let now = now_rfc3339();
 
     for (index, item) in items.iter().enumerate() {
         let title_hint = item.get("title").and_then(Value::as_str).map(String::from);
@@ -720,7 +725,7 @@ fn parse_chatgpt_one(item: &Value, now: &str) -> std::result::Result<ParsedImpor
 fn parse_openwebui_list(items: &[Value]) -> ParsedImportBatch {
     let mut sessions = Vec::new();
     let mut failures = Vec::new();
-    let now = Utc::now().to_rfc3339();
+    let now = now_rfc3339();
 
     for (index, item) in items.iter().enumerate() {
         let title_hint =

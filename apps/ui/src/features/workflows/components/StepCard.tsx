@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react";
-import { Icon, IconButton, Input, Select, StatusPill, RowControls } from "../../../shared/ui";
+import { Field, FieldError, Icon, IconButton, Input, Select, StatusPill, RowControls } from "../../../shared/ui";
 import type { Issue } from "../model/draft";
 import { hasOptions, optionsSummary, STEP_ID, STEP_KINDS, stepMeta, stepSummary, type StepDraft, type StepKind } from "../model/steps";
 import { AgentFields, ApprovalFields, ConditionFields, ForeachFields, LlmFields, OptionsFields, ParallelFields, TeamFields, ToolFields, WorkflowFields, type StepCatalog } from "./StepForms";
 
 import { t } from "../../../shared/i18n";
 /** Id of a step: edited as text, applied on blur so that references only follow a valid, free id. */
-function IdField({ uid, index, value, taken, onCommit }: { uid: number; index: number; value: string; taken: string[]; onCommit: (id: string) => void }) {
+function IdField({ uid, index, value, taken, externalErrorId, externalInvalid, onCommit }: {
+  uid: number;
+  index: number;
+  value: string;
+  taken: string[];
+  externalErrorId?: string;
+  externalInvalid?: boolean;
+  onCommit: (id: string) => void;
+}) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const id = text.trim();
@@ -17,16 +25,23 @@ function IdField({ uid, index, value, taken, onCommit }: { uid: number; index: n
     : taken.includes(id) ? t("workflows.id_taken")
     : null;
   return (
-    <div className="step-id">
-      <label htmlFor={`st-${uid}-id`} className="sr-only">{t("workflows.identificativo_del_passo", { number: index + 1 })}</label>
+    <Field
+      label={t("workflows.identificativo_del_passo", { number: index + 1 })}
+      htmlFor={`st-${uid}-id`}
+      labelHidden
+      error={problem ?? undefined}
+      errorId={`st-${uid}-id-err`}
+      externalErrorId={externalErrorId}
+      invalid={Boolean(problem || externalInvalid)}
+      className="step-id"
+    >
       <Input
-        id={`st-${uid}-id`} mono value={text} spellCheck={false} aria-invalid={!!problem} aria-describedby={problem ? `st-${uid}-id-err` : undefined}
+        id={`st-${uid}-id`} mono value={text} spellCheck={false}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => (problem || id === value ? setText(value) : onCommit(id))}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       />
-      {problem && <span id={`st-${uid}-id-err`} className="field-error" role="alert">{problem}</span>}
-    </div>
+    </Field>
   );
 }
 
@@ -54,6 +69,7 @@ export function StepCard({ uid, index, steps, catalog, inputKeys, issues, runSta
   const errors = issues.filter((i) => i.level === "error").length;
   const common = { uid, issues, catalog, before: steps.slice(0, index), inputKeys, others: steps.filter((_, i) => i !== index), onChange };
   const idIssue = issues.find((i) => i.field === "id");
+  const idIssueId = idIssue ? `st-${uid}-id-issue` : undefined;
   return (
     <li className="step-card" id={`step-${uid}`} data-kind={step.kind} data-invalid={errors > 0 || undefined}>
       <div className="step-rail" aria-hidden="true"><b>{index + 1}</b>{index < steps.length - 1 && <i />}</div>
@@ -63,11 +79,19 @@ export function StepCard({ uid, index, steps, catalog, inputKeys, issues, runSta
           <Select aria-label={t("workflows.tipo_del_passo", { number: index + 1 })} value={step.kind} className="step-kind" onChange={(e) => onKind(e.target.value as StepKind)}>
             {STEP_KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
           </Select>
-          <IdField uid={uid} index={index} value={step.id} taken={steps.filter((_, i) => i !== index).map((s) => s.id)} onCommit={onRename} />
+          <IdField
+            uid={uid}
+            index={index}
+            value={step.id}
+            taken={steps.filter((_, i) => i !== index).map((s) => s.id)}
+            externalErrorId={idIssueId}
+            externalInvalid={idIssue?.level === "error"}
+            onCommit={onRename}
+          />
           {runStatus && <span className="step-status"><StatusPill status={runStatus} /></span>}
           <RowControls index={index} count={steps.length} noun={t("workflows.il_passo_2", { number: index + 1, id: step.id })} onMove={onMove} onRemove={onRemove} />
         </div>
-        {idIssue && <p className={idIssue.level === "error" ? "field-error" : "row-warn"}>{idIssue.message}</p>}
+        {idIssue && <FieldError id={idIssueId} message={idIssue.message} tone={idIssue.level} />}
         {collapsed ? (
           <p className="step-summary mono muted text-xs"><Icon name={meta.icon} size={13} /> {stepSummary(step)}{hasOptions(step) && optionsSummary(step.opts) ? ` (${optionsSummary(step.opts)})` : ""}</p>
         ) : (

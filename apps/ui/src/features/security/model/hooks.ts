@@ -64,10 +64,13 @@ export const hookEvent = (id: string): HookEventInfo | undefined => HOOK_EVENTS.
 
 export const MAX_TIMEOUT_S = 600;
 
+export type HookIssueField = "event" | "matcher" | "timeout_s" | "command";
+
 export interface HookIssue {
   index: number;
   level: "error" | "warn";
   message: string;
+  field?: HookIssueField;
 }
 
 /**
@@ -79,17 +82,17 @@ export function checkHooks(hooks: readonly HookConfig[], globProblem: (glob: str
   const issues: HookIssue[] = [];
   hooks.forEach((h, index) => {
     const info = hookEvent(h.event);
-    if (!info) issues.push({ index, level: "error", message: t("security.invalid_hook_event", { event: String(h.event), list: HOOK_EVENTS.map((e) => e.id).join(", ") }) });
-    if (!h.command.trim()) issues.push({ index, level: "error", message: t("security.scrivi_il_comando_da_eseguire") });
+    if (!info) issues.push({ index, level: "error", field: "event", message: t("security.invalid_hook_event", { event: String(h.event), list: HOOK_EVENTS.map((e) => e.id).join(", ") }) });
+    if (!h.command.trim()) issues.push({ index, level: "error", field: "command", message: t("security.scrivi_il_comando_da_eseguire") });
     if (!Number.isInteger(h.timeout_s) || h.timeout_s < 1 || h.timeout_s > MAX_TIMEOUT_S) {
-      issues.push({ index, level: "error", message: t("security.il_timeout_deve_essere_tra", { max: MAX_TIMEOUT_S }) });
+      issues.push({ index, level: "error", field: "timeout_s", message: t("security.il_timeout_deve_essere_tra", { max: MAX_TIMEOUT_S }) });
     }
     if (info && !info.active) issues.push({ index, level: "warn", message: t("security.il_backend_non_esegue_ancora") });
     // The filter is sent only for the events that have a tool (see `normalizeHooks`).
     const matcher = info?.tools ? h.matcher?.trim() : "";
     if (matcher) {
       const p = globProblem(matcher);
-      if (p) issues.push({ index, level: "error", message: t("security.il_filtro_non_e_un", { matcher, error: p }) });
+      if (p) issues.push({ index, level: "error", field: "matcher", message: t("security.il_filtro_non_e_un", { matcher, error: p }) });
     }
   });
   return issues;

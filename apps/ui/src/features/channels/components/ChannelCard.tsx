@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { AgentProfile, ChannelInfo, ChannelMode, ChannelPairing } from "../../../shared/api/types";
-import { Button, Field, Icon, Input, Led, Pill, Segmented, Select, TagInput, Toggle } from "../../../shared/ui";
+import { Button, Field, Icon, Input, Led, Pill, Segmented, Select, TagInput, Toggle, UnsavedChangesDialog } from "../../../shared/ui";
 import { useDeleteChannel, usePairChannel, useTestChannel, useUpdateChannel } from "../api";
 import { alwaysOnNote, downgradeNote, MODE_LABEL, MODE_NOTE, STATE_LABEL, diffPatch, enableProblem, ignoredNote, kindInfo, minutesLeft, pairProblem, stateTone } from "../model/channels";
 
@@ -34,15 +35,27 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
   const state = channel.status.state;
   const busy = update.isPending || remove.isPending;
 
-  const save = () => {
+  const reset = () => {
+    setName(channel.name);
+    setMode(channel.mode);
+    setAllowed(channel.allowed);
+    setSettings(Object.fromEntries(info.settings.map((f) => [f.key, typeof channel.settings[f.key] === "string" ? (channel.settings[f.key] as string) : ""])));
+    setTyped({});
     setError(null);
-    update.mutate({ id: channel.id, patch }, {
-      onSuccess: () => {
-        setTyped({});
-        toast(t("channels.canale_salvato"));
-      },
-      onError: (e) => setError(errorMessage(e)),
-    });
+  };
+  const guard = useUnsavedGuard(dirty, { onDiscard: reset });
+
+  const save = async (): Promise<boolean> => {
+    setError(null);
+    try {
+      await update.mutateAsync({ id: channel.id, patch });
+      setTyped({});
+      toast(t("channels.canale_salvato"));
+      return true;
+    } catch (e) {
+      setError(errorMessage(e));
+      return false;
+    }
   };
   const setEnabled = (on: boolean) => {
     setError(null);
@@ -116,7 +129,7 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
 
       {pairBlocker && <p id={`chn-pair-hint-${channel.id}`} className="faint text-sm">{pairBlocker}</p>}
       <div className="row">
-        <Button variant="primary" disabled={!dirty || busy} onClick={save}>{t("channels.salva")}</Button>
+        <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>{t("channels.salva")}</Button>
         <Button icon="check" disabled={test.isPending} onClick={() => test.mutate(channel.id, { onSuccess: setResult, onError: (e) => setResult({ ok: false, detail: errorMessage(e) }) })}>{t("channels.prova")}</Button>
         {channel.kind === "telegram" && (
           <Button icon="key" disabled={pair.isPending || !channel.secrets.bot_token || pairBlocker !== null} aria-describedby={pairBlocker ? `chn-pair-hint-${channel.id}` : undefined} onClick={() => pair.mutate(channel.id, { onSuccess: setCode, onError: (e) => setError(errorMessage(e)) })}>{t("channels.genera_il_codice")}</Button>
@@ -133,6 +146,13 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
       </div>
       <p className="faint text-xs">{alwaysOnNote()}</p>
       {channel.kind === "email" && <p className="faint text-xs">{tNode("channels.la_posta_da_altri_indirizzi", { pill: <Pill tone="neutral">{t("channels.dkim_spf")}</Pill> })}</p>}
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={t("channels.il_canale", { name: channel.name })}
+        onSave={save}
+        saving={update.isPending}
+        canSave={!busy}
+      />
     </article>
   );
 }

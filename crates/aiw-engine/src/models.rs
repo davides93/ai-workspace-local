@@ -142,7 +142,8 @@ impl Engine {
     // ------------------------------------------------------------------ search and remote models
     pub async fn search_models(&self, provider: &str, q: SearchQuery) -> Result<SearchPage> {
         if provider == "catalog" {
-            self.catalog_entries();
+            let e = self.clone();
+            tokio::task::spawn_blocking(move || e.catalog_entries()).await.map_err(Error::other)?;
         }
         self.0.hub.search(provider, &q).await
     }
@@ -150,8 +151,14 @@ impl Engine {
     /// Variants of a remote model with fit, runtimes and installed state for this device.
     pub async fn remote_model(&self, provider: &str, model: &str, revision: Option<&str>) -> Result<RemoteModelDetail> {
         let mut d = self.0.hub.detail(provider, model, revision).await?;
-        self.annotate(&mut d, provider);
-        Ok(d)
+        let e = self.clone();
+        let provider = provider.to_string();
+        tokio::task::spawn_blocking(move || {
+            e.annotate(&mut d, &provider);
+            d
+        })
+        .await
+        .map_err(Error::other)
     }
 
     fn annotate(&self, d: &mut RemoteModelDetail, provider: &str) {
@@ -186,20 +193,29 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ local models
-    pub(crate) fn local_enrichment(&self, mut models: Vec<LocalModel>) -> Vec<LocalModel> {
+    pub(crate) fn local_enrichment(&self, models: Vec<LocalModel>) -> Vec<LocalModel> {
+        let device = self.device();
+        let infos = self.0.runtimes.list();
+        self.local_enrichment_with(models, &device, &infos)
+    }
+
+    pub(crate) fn local_enrichment_with(
+        &self,
+        mut models: Vec<LocalModel>,
+        device: &DeviceProfile,
+        infos: &[RuntimeInfo],
+    ) -> Vec<LocalModel> {
         const DEFAULT_FIT_CONTEXT: u32 = 8192;
         const MIN_FIT_CONTEXT: u32 = 2048;
 
-        let device = self.device();
-        let infos = self.0.runtimes.list();
         let profiles: Vec<InferenceProfile> = self.0.store.list_docs("profile").unwrap_or_default();
-        let mlx_lm = runtime_compat(&infos, &device.os, "mlx").into_iter().find(|runtime| runtime.id == "mlx-lm");
+        let mlx_lm = runtime_compat(infos, &device.os, "mlx").into_iter().find(|runtime| runtime.id == "mlx-lm");
         let mut by_format: HashMap<String, Vec<RuntimeCompat>> = HashMap::new();
         for m in models.iter_mut() {
             if m.format == "system" {
                 continue;
             }
-            let mut compat = by_format.entry(m.format.clone()).or_insert_with(|| runtime_compat(&infos, &device.os, &m.format)).clone();
+            let mut compat = by_format.entry(m.format.clone()).or_insert_with(|| runtime_compat(infos, &device.os, &m.format)).clone();
             // Verified with the original Google safetensors: mlx-lm uses the text branch of Gemma 3.
             let is_medgemma = m
                 .source
@@ -227,7 +243,7 @@ impl Engine {
             }
             let ctx = ctx.max(MIN_FIT_CONTEXT);
             let (need, _, _) = aiw_models::memory_need_mb(m.size_bytes, kv_per_tok, ctx);
-            let (fit, detail) = aiw_models::fit_need_live(need, &m.format, &device);
+            let (fit, detail) = aiw_models::fit_need_live(need, &m.format, device);
             m.fit = fit;
             m.fit_detail = detail;
         }
@@ -235,32 +251,56 @@ impl Engine {
     }
 
     pub fn rescan_models(&self) -> Vec<LocalModel> {
+        let device = self.device();
+        let infos = self.0.runtimes.list();
+        let entries = self.catalog_entries();
         let roots = self.0.external_roots.read().unwrap().clone();
-        let mut found = self.local_enrichment(aiw_models::scan_all(&self.0.models_dir, &roots));
-        let system = self.available_system_models();
+        let mut found = self.local_enrichment_with(aiw_models::scan_all(&self.0.models_dir, &roots), &device, &infos);
+        let system = self.available_system_models_with(&device.os, &infos, &entries);
         found.retain(|m| !system.iter().any(|s| s.id == m.id));
         found.extend(system);
         *self.0.models.write().unwrap() = found.clone();
         found
     }
 
+    pub(crate) fn rescan_models_with_index(
+        &self,
+        device: &DeviceProfile,
+        infos: &[RuntimeInfo],
+        entries: &[CatalogModel],
+    ) -> (Vec<LocalModel>, Vec<aiw_models::InstalledEntry>) {
+        let roots = self.0.external_roots.read().unwrap().clone();
+        let (scanned, index) = aiw_models::scan_all_with_index(&self.0.models_dir, &roots);
+        let mut found = self.local_enrichment_with(scanned, device, infos);
+        let system = self.available_system_models_with(&device.os, infos, entries);
+        found.retain(|m| !system.iter().any(|s| s.id == m.id));
+        found.extend(system);
+        *self.0.models.write().unwrap() = found.clone();
+        (found, index)
+    }
+
     pub(crate) fn available_system_models(&self) -> Vec<LocalModel> {
-        let mut found = Vec::new();
         let os = self.device().os;
         let runtimes = self.0.runtimes.list();
-        let compatible = runtime_compat(&runtimes, &os, "system");
-        for model in self.catalog_entries() {
-            let ModelSource::System { runtime } = model.source else { continue };
-            let Some(compat) = compatible.iter().find(|c| c.id == runtime && c.available) else { continue };
+        let entries = self.catalog_entries();
+        self.available_system_models_with(&os, &runtimes, &entries)
+    }
+
+    pub(crate) fn available_system_models_with(&self, os: &str, runtimes: &[RuntimeInfo], entries: &[CatalogModel]) -> Vec<LocalModel> {
+        let mut found = Vec::new();
+        let compatible = runtime_compat(runtimes, os, "system");
+        for model in entries {
+            let ModelSource::System { runtime } = &model.source else { continue };
+            let Some(compat) = compatible.iter().find(|c| c.id == *runtime && c.available) else { continue };
             found.push(LocalModel {
-                id: model.id,
-                name: model.name,
+                id: model.id.clone(),
+                name: model.name.clone(),
                 format: "system".into(),
                 origin: "system".into(),
                 params_b: (model.params_b > 0.0).then_some(model.params_b),
                 context_length: (model.context_length > 0).then_some(model.context_length),
-                capabilities: model.capabilities,
-                runtimes: vec![runtime],
+                capabilities: model.capabilities.clone(),
+                runtimes: vec![runtime.clone()],
                 runtime_compat: vec![compat.clone()],
                 fit_detail: "Fornito dal sistema operativo. Nessun download richiesto.".into(),
                 ..Default::default()
@@ -294,17 +334,34 @@ impl Engine {
         let infos = self.0.runtimes.list();
         let index = aiw_models::installed_index(&self.0.models_dir);
         let local = self.0.models.read().unwrap().clone();
-        self.catalog_entries()
+        self.catalog_from(&device, &infos, &index, &local, self.catalog_entries())
+    }
+
+    pub(crate) fn catalog_from(
+        &self,
+        device: &DeviceProfile,
+        infos: &[RuntimeInfo],
+        index: &[aiw_models::InstalledEntry],
+        local: &[LocalModel],
+        entries: Vec<CatalogModel>,
+    ) -> Vec<CatalogModel> {
+        entries
             .into_iter()
             .map(|mut c| {
-                let (fit, detail) = aiw_models::fit(&c, &device);
+                let (fit, detail) = aiw_models::fit(&c, device);
                 c.fit = fit;
                 c.fit_detail = detail;
                 c.downloadable = c.format != "system";
-                c.runtime_compat = runtime_compat(&infos, &device.os, &c.format);
+                c.runtime_compat = runtime_compat(infos, &device.os, &c.format);
                 c.installed = match &c.source {
                     ModelSource::Hf { repo, file } if !file.is_empty() => {
-                        index.iter().any(|e| e.provider == "hf" && e.model == *repo && e.files.iter().any(|f| f == file || f.ends_with(&format!("/{file}")) || Some(f.as_str()) == file.rsplit('/').next()))
+                        index.iter().any(|e| {
+                            e.provider == "hf"
+                                && e.model == *repo
+                                && e.files
+                                    .iter()
+                                    .any(|f| f == file || f.ends_with(&format!("/{file}")) || Some(f.as_str()) == file.rsplit('/').next())
+                        })
                             // v0.3: the bare file in the models directory (exact file name, not a suffix).
                             || local.iter().any(|m| m.origin == "manual" && file_name_of(m.path.as_deref()) == Some(file.as_str()))
                     }
@@ -327,7 +384,8 @@ impl Engine {
                 (format!("{provider}:{} ({vid})", detail.model.id), self.0.hub.prepare(&provider, &detail, &vid)?)
             }
             PullRequest::Catalog { id } => {
-                self.catalog_entries();
+                let e = self.clone();
+                tokio::task::spawn_blocking(move || e.catalog_entries()).await.map_err(Error::other)?;
                 self.0.hub.catalog().target(&id)?;
                 let detail = self.remote_model("catalog", &id, None).await?;
                 let vid = pick_variant(&detail, "")?;
@@ -430,8 +488,15 @@ impl Engine {
     /// no other variant lives there) or the single v0.3 file. Models of other apps are never
     /// touched.
     pub fn delete_model(&self, id: &str) -> Result<()> {
-        let models = self.rescan_models();
-        let m = models.iter().find(|m| m.id == id).ok_or_else(|| Error::NotFound(format!("modello `{id}` non trovato")))?;
+        let cached = self.0.models.read().unwrap().iter().find(|m| m.id == id).cloned();
+        let m = match cached {
+            Some(m) => m,
+            None => self
+                .rescan_models()
+                .into_iter()
+                .find(|m| m.id == id)
+                .ok_or_else(|| Error::NotFound(format!("modello `{id}` non trovato")))?,
+        };
         if !m.removable {
             return Err(Error::Invalid(format!(
                 "«{}» appartiene a {} e AIW lo usa in sola lettura: eliminalo da lì",
@@ -1189,6 +1254,22 @@ mod tests {
         assert_eq!(e.0.models.read().unwrap().len(), 1, "no new rescan without a new completion");
         assert!(matches!(e.cancel_download("dl_nope"), Err(Error::NotFound(_))));
         assert!(matches!(e.clear_download("dl_nope"), Err(Error::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn delete_model_uses_cached_entry_and_falls_back_to_rescan_when_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let e = engine_in(d.path()).await;
+        let g = tiny_gguf();
+        // Dropped directly on disk without a prior `e.models()` call: delete_model falls back to rescan.
+        let uncached = e.0.models_dir.join("uncached-Q4_K_M.gguf");
+        put(&uncached, &g);
+        assert!(e.0.models.read().unwrap().is_empty());
+        e.delete_model("uncached-q4_k_m").unwrap();
+        assert!(!uncached.exists());
+        assert!(e.0.models.read().unwrap().is_empty());
+        // Deleting a second time returns NotFound after the post-delete rescan cleared it.
+        assert!(matches!(e.delete_model("uncached-q4_k_m"), Err(Error::NotFound(_))));
     }
 
     fn put_sparse_gguf(p: &Path, size_bytes: u64) {

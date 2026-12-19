@@ -459,8 +459,8 @@ async fn hybrid_ask_session_prompts_once_for_remote_role_and_blocks_remote_subag
 
 #[tokio::test]
 async fn explicit_remote_team_member_obeys_privacy_switch_session_local_only_and_depth() {
-    let (e, _d, _w) = small_hybrid_engine().await;
-    // Default workspace mode: local_only with privacy.allow_cloud_models = true.
+    let (e, _d, w) = small_hybrid_engine().await;
+    // Default global mode: local_only with privacy.allow_cloud_models = true.
     e.set_config("global", "routing.mode", json!("local_only")).unwrap();
     e.save_profile(profile("default", "llama-embedded", "scripted")).unwrap();
     e.save_remote_agent(RemoteAgent {
@@ -492,23 +492,59 @@ async fn explicit_remote_team_member_obeys_privacy_switch_session_local_only_and
     team_input.in_team = true;
     let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None);
 
-    // 1. Default local_only with allow_cloud_models=true and no session override:
-    //    explicit top-level team member passes the policy gate (fails only trying to reach 127.0.0.1:9).
+    // 1. Default local_only blocks even top-level remote:* team members.
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-1").await.unwrap_err();
-    assert!(!is_denied(&err), "explicit top-level team member should pass policy gate: {err}");
+    assert!(is_denied(&err), "default local_only must block remote team member: {err}");
 
-    // 2. Nested subagent inside a team (depth > 0) is still blocked in local_only.
+    // 2. Nested subagent inside a team (depth > 0) is also blocked in local_only.
     team_input.depth = 1;
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-2").await.unwrap_err();
     assert!(is_denied(&err), "nested team subagent must be blocked in local_only: {err}");
     team_input.depth = 0;
 
-    // 3. Explicit per-session local_only override blocks even top-level team members.
+    // 3. Workspace-tightened local_only (under global hybrid_auto) blocks top-level team members.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    std::fs::create_dir_all(w.path().join(".aiw")).unwrap();
+    std::fs::write(w.path().join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(w.path()));
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-ws").await.unwrap_err();
+    assert!(is_denied(&err), "workspace local_only must block remote team member: {err}");
+
+    // 4. Clearing workspace tightening (effective hybrid_auto) allows top-level team member past
+    //    the policy gate (fails only trying to reach 127.0.0.1:9).
+    std::fs::write(w.path().join(".aiw/config.json"), "{}").unwrap();
+    e.0.config.set_workspace_root(Some(w.path()));
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-auto").await.unwrap_err();
+    assert!(!is_denied(&err), "hybrid_auto should allow remote team member past policy gate: {err}");
+
+    // 5. Under hybrid_ask: refused when approvals are denied, allowed past policy gate when confirmed.
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let denying_host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).denying_approvals();
+    let err = aiw_agent::RunHost::subagent(&denying_host, &team_input, "remote:srv", "lavoro", "sub-ask-deny").await.unwrap_err();
+    assert!(is_denied(&err), "hybrid_ask without approval must block remote team member: {err}");
+
+    let e_approve = e.clone();
+    let approver = tokio::spawn(async move {
+        for _ in 0..200 {
+            if let Some(apr) = e_approve.approvals().first().cloned() {
+                e_approve.respond_approval(&apr.id, true, false).unwrap();
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    });
+    let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-ask-allow").await.unwrap_err();
+    assert!(approver.await.unwrap(), "hybrid_ask must prompt once for remote team member");
+    assert!(!is_denied(&err), "confirmed hybrid_ask should allow remote team member past policy gate: {err}");
+
+    // 6. Explicit per-session local_only override blocks top-level team members under hybrid_auto.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-3").await.unwrap_err();
     assert!(is_denied(&err), "explicit session local_only must block remote team member: {err}");
 
-    // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
+    // 7. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
     e.set_session_routing_mode(&s.id, None).unwrap();
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = aiw_agent::RunHost::subagent(&host, &team_input, "remote:srv", "lavoro", "sub-4").await.unwrap_err();
@@ -516,9 +552,9 @@ async fn explicit_remote_team_member_obeys_privacy_switch_session_local_only_and
 }
 
 #[tokio::test]
-async fn explicit_remote_primary_profile_allowed_under_default_local_only_while_non_primary_and_session_override_blocked() {
-    let (e, _d, _w) = small_hybrid_engine().await;
-    // Default workspace mode: local_only with privacy.allow_cloud_models = true.
+async fn explicit_remote_primary_profile_obeys_local_only_and_hybrid_policies() {
+    let (e, _d, w) = small_hybrid_engine().await;
+    // Default global mode: local_only with privacy.allow_cloud_models = true.
     e.set_config("global", "routing.mode", json!("local_only")).unwrap();
     let cloud = ScriptedBackend::new(vec![ScriptedBackend::text_turn("ok")]);
     e.register_native_runtime("remote-openai", Arc::new(cloud));
@@ -529,21 +565,58 @@ async fn explicit_remote_primary_profile_allowed_under_default_local_only_while_
     e.save_profile(other_remote.clone()).unwrap();
 
     let s = e.create_session("operator", None).unwrap();
-    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).with_primary_profile(&primary);
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).with_route("run-primary".into(), None);
 
-    // 1. Explicit primary remote profile is allowed under default workspace local_only.
-    assert!(aiw_agent::RunHost::backend(&host, &primary).await.is_ok());
-
-    // 2. A non-primary remote profile (role/escalation/compaction) is still blocked.
+    // 1. Default local_only denies both explicit primary and non-primary remote profiles.
+    let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("default local_only must block primary remote profile");
+    assert!(is_denied(&err), "{err}");
     let err = aiw_agent::RunHost::backend(&host, &other_remote).await.err().expect("non-primary remote profile must be blocked");
     assert!(is_denied(&err), "{err}");
 
-    // 3. Explicit per-session local_only override blocks even the primary remote profile.
+    // 2. Workspace-tightened local_only (under global hybrid_auto) denies primary remote profile.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    std::fs::create_dir_all(w.path().join(".aiw")).unwrap();
+    std::fs::write(w.path().join(".aiw/config.json"), r#"{"routing.mode":"local_only"}"#).unwrap();
+    e.0.config.set_workspace_root(Some(w.path()));
+    let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("workspace local_only must block primary remote profile");
+    assert!(is_denied(&err), "{err}");
+
+    // 3. Clearing workspace tightening (effective hybrid_auto) allows primary remote profile.
+    std::fs::write(w.path().join(".aiw/config.json"), "{}").unwrap();
+    e.0.config.set_workspace_root(Some(w.path()));
+    assert!(aiw_agent::RunHost::backend(&host, &primary).await.is_ok());
+
+    // 4. Under hybrid_ask: denied when approvals are refused, allowed when confirmed interactively.
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let denying_host =
+        crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None).with_route("run-ask-deny".into(), None).denying_approvals();
+    let err = aiw_agent::RunHost::backend(&denying_host, &primary)
+        .await
+        .err()
+        .expect("hybrid_ask without approval must block primary remote profile");
+    assert!(is_denied(&err), "{err}");
+
+    let e_approve = e.clone();
+    let approver = tokio::spawn(async move {
+        for _ in 0..200 {
+            if let Some(apr) = e_approve.approvals().first().cloned() {
+                e_approve.respond_approval(&apr.id, true, false).unwrap();
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    });
+    assert!(aiw_agent::RunHost::backend(&host, &primary).await.is_ok());
+    assert!(approver.await.unwrap(), "hybrid_ask must prompt once for explicit remote profile");
+
+    // 5. Explicit per-session local_only override blocks primary remote profile under hybrid_auto.
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     e.set_session_routing_mode(&s.id, Some("local_only")).unwrap();
     let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("session local_only must block primary remote profile");
     assert!(is_denied(&err), "{err}");
 
-    // 4. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
+    // 6. Clearing session override and turning privacy.allow_cloud_models off blocks it too.
     e.set_session_routing_mode(&s.id, None).unwrap();
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
     let err = aiw_agent::RunHost::backend(&host, &primary).await.err().expect("allow_cloud_models=false must block primary remote profile");
