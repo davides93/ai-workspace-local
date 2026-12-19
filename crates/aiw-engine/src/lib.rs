@@ -20,6 +20,7 @@ mod dataset;
 pub mod defaults;
 pub mod diagnostics;
 pub mod eval;
+mod harness;
 mod host;
 pub mod inbox_router;
 mod isolation;
@@ -371,6 +372,8 @@ pub(crate) struct Inner {
     pub current_version: semver::Version,
     /// Running fine-tuning jobs.
     pub train: train_jobs::TrainState,
+    /// Cached snapshot of [`Engine::known_secrets`], keyed by `(doc_revision, ttl)`.
+    pub(crate) secrets_cache: Mutex<Option<diagnostics::CachedSecrets>>,
 }
 
 /// Maximum number of `(runtime_id, image_fingerprint)` consent decisions cached per session.
@@ -601,6 +604,7 @@ impl Engine {
             pair_guard: Default::default(),
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
+            secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
         }));
@@ -883,6 +887,8 @@ impl Engine {
                     backend,
                     model,
                     prefix: Some(format!("[Modello di sistema non disponibile ({}): risposta di un modello locale]\n\n", attempt.error)),
+                    in_place: false,
+                    on_success: None,
                 })
             })
         });
@@ -4421,6 +4427,8 @@ mod tests_folders;
 #[cfg(test)]
 mod tests_hardening;
 #[cfg(test)]
+mod tests_harness;
+#[cfg(test)]
 mod tests_inference;
 #[cfg(test)]
 mod tests_isolation;
@@ -4470,5 +4478,36 @@ fn sandbox_rank(s: &str) -> u8 {
         "read-only" => 0,
         "workspace-write" => 1,
         _ => 2,
+    }
+}
+
+/// Lowercase ASCII words joined by `-`, truncated to `max_len` with no trailing `-`.
+/// Returns an empty string when `input` contains no ASCII alphanumeric characters.
+pub(crate) fn slug(input: &str, max_len: usize) -> String {
+    let out: String = input.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    out.split('-')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .chars()
+        .take(max_len)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_string()
+}
+
+#[cfg(test)]
+mod slug_tests {
+    use super::slug;
+
+    #[test]
+    fn slug_lowercases_collapses_and_trims_trailing_dashes_after_truncation() {
+        assert_eq!(slug("Studio PC #2", 32), "studio-pc-2");
+        assert_eq!(slug("qwen3-0.6b-q8_0", 40), "qwen3-0-6b-q8-0");
+        assert_eq!(slug("  ---!!!  ", 48), "");
+        // Truncating right on a dash boundary must trim the trailing dash.
+        let on_boundary = format!("{}-tail", "a".repeat(31));
+        assert_eq!(slug(&on_boundary, 32), "a".repeat(31));
+        assert_eq!(slug("hello---world", 48), "hello-world");
     }
 }

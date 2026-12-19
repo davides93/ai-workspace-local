@@ -70,6 +70,9 @@ const RULES: &[(&str, &str, Required)] = &[
     ("*", "/api/backup", FULL),
     ("*", "/api/backup/**", FULL),
     ("*", "/api/diagnostics", FULL),
+    // Harness store: the prompts are the person's, so the owner only, reads included.
+    ("*", "/api/harness", FULL),
+    ("*", "/api/harness/**", FULL),
     // Runtimes.
     ("GET", "/api/runtimes", DEVICE),
     ("POST", "/api/runtimes/refresh", DEVICE),
@@ -256,6 +259,20 @@ mod tests {
         assert!(!matches_pattern("/v1/**", "/v2/x"));
         assert!(matches_pattern("/api/tokens/**", "/api/tokens/tok_1/rotate"));
         assert!(!matches_pattern("/api/tokens", "/api/tokens/x"));
+    }
+
+    #[test]
+    fn harness_store_is_owner_only() {
+        for (m, p) in [
+            ("GET", "/api/harness"),
+            ("GET", "/api/harness/hrn_x"),
+            ("POST", "/api/harness/import"),
+            ("GET", "/api/harness/hrn_x/versions/0"),
+            ("POST", "/api/harness/hrn_x/versions"),
+            ("POST", "/api/harness/hrn_x/activate"),
+        ] {
+            assert_eq!(required_scope(m, p), Some(FULL), "{m} {p}");
+        }
     }
 
     #[test]

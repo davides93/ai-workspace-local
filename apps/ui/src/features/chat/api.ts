@@ -193,7 +193,11 @@ export function useStartRun() {
 
 export function useCancelRun() {
   const api = useApi();
-  return useMutation({ mutationFn: (runId: string) => api.cancelRun(runId) });
+  return useMutation({
+    mutationFn: (runId: string) => api.cancelRun(runId),
+    // `useConversation.stop()` reconciles 404s and surfaces network errors directly.
+    meta: { handled: true },
+  });
 }
 
 /** Which speech-to-text backend voice mode would use here (and why not, when none is available). */

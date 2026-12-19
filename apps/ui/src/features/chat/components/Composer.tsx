@@ -68,8 +68,15 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const kbBtnRef = useRef<HTMLButtonElement>(null);
+  const kbListRef = useRef<HTMLUListElement>(null);
+  const kbManageRef = useRef<HTMLButtonElement>(null);
+  const kbOpenerRef = useRef<"button" | "hash" | "external" | null>(null);
+  const wasKbOpen = useRef(false);
   const hintId = useId();
   const kbPopoverId = useId();
+  const kbListboxId = useId();
   const wasRunning = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -79,9 +86,23 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
 
   const kbOpen = !!knowledge && !disabled && (knowledge.pickerOpen ?? localKbOpen);
   const setKbOpen = (open: boolean) => {
-    if (!open) setHashMatch(null);
+    if (!open) {
+      setHashMatch(null);
+      kbOpenerRef.current = null;
+    }
     setLocalKbOpen(open);
     knowledge?.onPickerOpenChange?.(open);
+  };
+
+  const closeKb = (returnFocus: "opener" | "textarea" | "none" = "none") => {
+    const opener = kbOpenerRef.current;
+    setKbOpen(false);
+    if (returnFocus === "opener") {
+      if (opener === "button") kbBtnRef.current?.focus({ preventScroll: true });
+      else ref.current?.focus({ preventScroll: true });
+    } else if (returnFocus === "textarea") {
+      ref.current?.focus({ preventScroll: true });
+    }
   };
 
   const filteredCollections = useMemo(() => {
@@ -91,9 +112,25 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
     return all.filter((c) => c.name.toLowerCase().includes(q) || (c.description ?? "").toLowerCase().includes(q));
   }, [knowledge?.collections, hashMatch]);
 
+  const clampedActiveIndex = filteredCollections.length > 0 ? Math.min(kbActiveIndex, filteredCollections.length - 1) : -1;
+  const activeOptionId = clampedActiveIndex >= 0 ? `${kbListboxId}-opt-${clampedActiveIndex}` : undefined;
+  const isHashCombobox = kbOpen && hashMatch !== null;
+
   useEffect(() => {
     setKbActiveIndex(0);
   }, [kbOpen, hashMatch?.query]);
+
+  useEffect(() => {
+    if (kbOpen && !wasKbOpen.current) {
+      if (kbOpenerRef.current === "button") {
+        if (filteredCollections.length > 0) kbListRef.current?.focus({ preventScroll: true });
+        else kbManageRef.current?.focus({ preventScroll: true });
+      } else if (kbOpenerRef.current === null) {
+        kbOpenerRef.current = "external";
+      }
+    }
+    wasKbOpen.current = kbOpen;
+  }, [kbOpen, filteredCollections.length]);
 
   useEffect(() => {
     if (!kbOpen) return;
@@ -116,8 +153,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
     } else {
       knowledge.onToggle(col);
     }
-    setKbOpen(false);
-    requestAnimationFrame(() => ref.current?.focus({ preventScroll: true }));
+    closeKb("textarea");
   };
 
   useLayoutEffect(() => {
@@ -190,50 +226,17 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
       {voice && voice.convo !== "off" && (
         <VoiceBar convo={voice.convo} level={voice.level} waiting={voice.waitingApproval} backend={voice.status?.backend} onStop={voice.stopConvo} />
       )}
-      <div className="ws-composer-anchor">
-        {kbOpen && knowledge && (
-          <div id={kbPopoverId} className="ws-kb-popover" role="dialog" aria-label={t("chat.scegli_raccolta")}>
-            {filteredCollections.length === 0 ? (
-              <p className="ws-kb-popover-empty muted text-xs">{t("chat.nessuna_raccolta_trovata")}</p>
-            ) : (
-              <ul className="ws-kb-popover-list" role="listbox" aria-label={t("chat.scegli_raccolta")}>
-                {filteredCollections.map((col, idx) => {
-                  const isSelected = knowledge.selected.some((s) => s.id === col.id);
-                  return (
-                    <li key={col.id} role="option" aria-selected={isSelected}>
-                      <button
-                        type="button"
-                        className={`ws-kb-popover-item${idx === kbActiveIndex ? " is-active" : ""}${isSelected ? " is-selected" : ""}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onMouseEnter={() => setKbActiveIndex(idx)}
-                        onClick={() => chooseCollection(col)}
-                      >
-                        <span className="ws-kb-popover-name">{`# ${col.name}`}</span>
-                        <span className="faint text-xs">{t("documents.n_documents", { n: col.documents })}</span>
-                        {isSelected && <Icon name="check" size={14} className="ws-kb-popover-check" />}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {knowledge.onManage && (
-              <div className="ws-kb-popover-foot">
-                <button
-                  type="button"
-                  className="ws-kb-popover-manage"
-                  onClick={() => {
-                    setKbOpen(false);
-                    knowledge.onManage?.();
-                  }}
-                >
-                  <Icon name="folder" size={14} />
-                  <span>{t("chat.gestisci_documenti")}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+      <div
+        ref={anchorRef}
+        className="ws-composer-anchor"
+        onBlur={(e) => {
+          if (!kbOpen) return;
+          const next = e.relatedTarget as Node | null;
+          if (!next || !anchorRef.current?.contains(next)) {
+            setKbOpen(false);
+          }
+        }}
+      >
       <div className="ws-composer-box">
         {attachments && (
           <>
@@ -252,6 +255,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
         )}
         {knowledge && (
           <IconButton
+            ref={kbBtnRef}
             icon="folder"
             className={`ws-attach ws-knowledge-btn${kbOpen || knowledge.selected.length > 0 ? " is-on" : ""}`}
             aria-label={t("chat.allega_conoscenza")}
@@ -261,8 +265,39 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             aria-controls={kbOpen ? kbPopoverId : undefined}
             disabled={disabled}
             onClick={() => {
-              setHashMatch(null);
-              setKbOpen(!kbOpen);
+              if (kbOpen) {
+                setKbOpen(false);
+              } else {
+                kbOpenerRef.current = "button";
+                setHashMatch(null);
+                setKbOpen(true);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (!kbOpen) return;
+              if (e.key === "Escape") {
+                e.preventDefault();
+                closeKb("opener");
+                return;
+              }
+              if (filteredCollections.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setKbActiveIndex((i) => (i + 1) % filteredCollections.length);
+                kbListRef.current?.focus({ preventScroll: true });
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setKbActiveIndex((i) => (i - 1 + filteredCollections.length) % filteredCollections.length);
+                kbListRef.current?.focus({ preventScroll: true });
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                setKbActiveIndex(0);
+                kbListRef.current?.focus({ preventScroll: true });
+              } else if (e.key === "End") {
+                e.preventDefault();
+                setKbActiveIndex(filteredCollections.length - 1);
+                kbListRef.current?.focus({ preventScroll: true });
+              }
             }}
           />
         )}
@@ -272,9 +307,13 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
         <textarea
           ref={ref}
           id="composer"
+          role={isHashCombobox ? "combobox" : undefined}
+          aria-autocomplete={isHashCombobox ? "list" : undefined}
+          aria-expanded={isHashCombobox ? true : undefined}
+          aria-controls={isHashCombobox ? (filteredCollections.length > 0 ? kbListboxId : kbPopoverId) : undefined}
+          aria-activedescendant={isHashCombobox ? activeOptionId : undefined}
           aria-label={t("chat.messaggio")}
           aria-describedby={hintId}
-          aria-controls={kbOpen ? kbPopoverId : undefined}
           rows={1}
           placeholder={placeholder}
           value={value}
@@ -286,6 +325,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
               const cursor = e.target.selectionStart ?? next.length;
               const match = activeHashQuery(next, cursor);
               if (match) {
+                kbOpenerRef.current = "hash";
                 setHashMatch(match);
                 setKbOpen(true);
               } else if (hashMatch) {
@@ -299,7 +339,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             if (kbOpen) {
               if (e.key === "Escape") {
                 e.preventDefault();
-                setKbOpen(false);
+                closeKb("opener");
                 return;
               }
               if (e.key === "ArrowDown" && filteredCollections.length > 0) {
@@ -314,7 +354,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
               }
               if (((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === "Tab") && filteredCollections.length > 0) {
                 e.preventDefault();
-                chooseCollection(filteredCollections[Math.min(kbActiveIndex, filteredCollections.length - 1)]);
+                chooseCollection(filteredCollections[clampedActiveIndex]);
                 return;
               }
             }
@@ -363,7 +403,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             />}
           </>
         )}
-        {onBranchSend && (
+        {onBranchSend && running && !waitingPrompt && (
           <Button
             variant="default"
             icon="branch"
@@ -382,6 +422,94 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
           <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>{t("chat.invia")}</Button>
         )}
       </div>
+        {kbOpen && knowledge && (
+          <div
+            id={kbPopoverId}
+            className="ws-kb-popover"
+            role="dialog"
+            aria-label={t("chat.scegli_raccolta")}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                closeKb("opener");
+                return;
+              }
+              if (e.target === kbManageRef.current || filteredCollections.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setKbActiveIndex((i) => (i + 1) % filteredCollections.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setKbActiveIndex((i) => (i - 1 + filteredCollections.length) % filteredCollections.length);
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                setKbActiveIndex(0);
+              } else if (e.key === "End") {
+                e.preventDefault();
+                setKbActiveIndex(filteredCollections.length - 1);
+              } else if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                chooseCollection(filteredCollections[clampedActiveIndex]);
+              }
+            }}
+          >
+            <div
+              role="status"
+              aria-live="polite"
+              className={filteredCollections.length === 0 ? "ws-kb-popover-empty muted text-xs" : "sr-only"}
+            >
+              {filteredCollections.length === 0 ? t("chat.nessuna_raccolta_trovata") : ""}
+            </div>
+            {filteredCollections.length > 0 && (
+              <ul
+                ref={kbListRef}
+                id={kbListboxId}
+                className="ws-kb-popover-list"
+                role="listbox"
+                aria-label={t("chat.scegli_raccolta")}
+                aria-multiselectable="true"
+                tabIndex={0}
+                aria-activedescendant={!hashMatch ? activeOptionId : undefined}
+              >
+                {filteredCollections.map((col, idx) => {
+                  const isSelected = knowledge.selected.some((s) => s.id === col.id);
+                  return (
+                    <li
+                      key={col.id}
+                      id={`${kbListboxId}-opt-${idx}`}
+                      role="option"
+                      aria-selected={isSelected}
+                      className={`ws-kb-popover-item${idx === clampedActiveIndex ? " is-active" : ""}${isSelected ? " is-selected" : ""}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setKbActiveIndex(idx)}
+                      onClick={() => chooseCollection(col)}
+                    >
+                      <span className="ws-kb-popover-name">{`# ${col.name}`}</span>
+                      <span className="faint text-xs">{t("documents.n_documents", { n: col.documents })}</span>
+                      {isSelected && <Icon name="check" size={14} className="ws-kb-popover-check" />}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {knowledge.onManage && (
+              <div className="ws-kb-popover-foot">
+                <button
+                  ref={kbManageRef}
+                  type="button"
+                  className="ws-kb-popover-manage"
+                  onClick={() => {
+                    setKbOpen(false);
+                    knowledge.onManage?.();
+                  }}
+                >
+                  <Icon name="folder" size={14} />
+                  <span>{t("chat.gestisci_documenti")}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
       <div className="ws-composer-meta">
         {thinking && !simple && (
@@ -395,7 +523,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             </Select>
           </label>
         )}
-        {(routing || modelLabel) && (
+        {!simple && (routing || modelLabel) && (
           <span className="ws-composer-route">
             {routing && (
               <Pill

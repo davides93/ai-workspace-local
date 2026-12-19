@@ -7,7 +7,6 @@
 
 use crate::sandbox::{self, SandboxSpec};
 use aiw_core::api::McpServerConfig;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// The isolation of one stdio server.
@@ -129,8 +128,7 @@ pub fn approval_hash(cfg: &McpServerConfig) -> String {
         "args": cfg.args.clone().unwrap_or_default(),
         "env_keys": keys,
     });
-    let digest = Sha256::digest(serde_json::to_vec(&canonical).unwrap_or_default());
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    aiw_core::sha256_hex(&serde_json::to_vec(&canonical).unwrap_or_default())
 }
 
 /// The command line as shown to the person: `npx -y @scope/server`.

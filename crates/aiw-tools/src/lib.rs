@@ -6,6 +6,7 @@ pub mod browser;
 pub mod checkpoint;
 pub mod computer;
 pub mod connectors;
+pub mod device;
 pub mod fs;
 pub mod mcp;
 pub mod mcp_oauth;

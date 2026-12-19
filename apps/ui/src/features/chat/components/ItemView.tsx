@@ -217,7 +217,7 @@ function AssistantTextRow({
         <Markdown text={it.text} streaming={it.streaming} renderCitation={hasCitations ? renderCitation : undefined} />
       </div>
       {hasCitations && (
-        <div className="ws-sources" aria-label={t("chat.sources_label")}>
+        <div className="ws-sources" role="group" aria-label={t("chat.sources_label")}>
           <span className="ws-sources-label">
             <Icon name="book" size={12} />
             {t("chat.sources_label")}
