@@ -839,6 +839,7 @@ impl RuntimeRegistry {
         if !m.capabilities.iter().any(|c| c == "stt") {
             return Err(Error::Unsupported(format!("{} non trascrive l'audio", m.name)));
         }
+        self.check_egress(&m)?;
         let settings = self.settings(id)?;
         let api_key = settings.get("api_key").and_then(|v| v.as_str()).filter(|k| !k.is_empty()).map(String::from);
         let api = if m.api == "openai" { SttApi::OpenAi } else { SttApi::Whisper };
@@ -1634,6 +1635,8 @@ mod tests {
         assert!(matches!(reg.backend("remote-openai", Some("gpt-4o")).await, Err(Error::Denied(_))));
         assert!(matches!(reg.backend_for("aiw-peer", Some("qwen"), None, &[], None).await, Err(Error::Denied(_))));
         assert!(reg.embedding_backend("remote-openai", "text-embedding-3-small").await.is_none());
+        assert!(matches!(reg.stt_target("remote-openai", None).await, Err(Error::Denied(_))));
+        assert!(matches!(reg.stt_target("aiw-peer", None).await, Err(Error::Denied(_))));
 
         // Even a bridge registered under a remote runtime id is gated by the egress guard.
         reg.register_bridge("remote-openai", Arc::new(crate::ScriptedBackend::new(vec![])));
@@ -1643,6 +1646,8 @@ mod tests {
         blocked.store(false, Ordering::Relaxed);
         assert!(reg.backend("remote-openai", Some("gpt-4o")).await.is_ok());
         assert!(reg.backend("aiw-peer", Some("qwen")).await.is_ok());
+        assert!(reg.stt_target("remote-openai", None).await.is_ok());
+        assert!(reg.stt_target("aiw-peer", None).await.is_ok());
     }
 
     #[tokio::test]
