@@ -532,6 +532,97 @@ fn models_hot_paths(c: &mut Criterion) {
     g.finish();
 }
 
+// ------------------------------------------------------------------------------- memory_semantic
+
+fn memory_semantic_search(c: &mut Criterion) {
+    const COUNT: usize = 10_000;
+    const DIM: usize = 1_536;
+
+    let rt = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let db_path = DataDirs::at(data.path()).db_file();
+
+    // Ensure schema is migrated, then bulk-seed 10,000 embedded memories in one transaction.
+    {
+        let _st = Store::open(&db_path).unwrap();
+    }
+    {
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        let tx = conn.transaction().unwrap();
+        {
+            let mut st = tx
+                .prepare(
+                    "INSERT INTO memories (id, text, kind, scope, pinned, created_at, updated_at, status, embedding, embedding_model)
+                     VALUES (?1, ?2, 'fact', 'all', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'active', ?3, 'bench-embed')",
+                )
+                .unwrap();
+            let mut blob = vec![0u8; DIM * 4];
+            for i in 0..COUNT {
+                // Sparse deterministic unit-ish vector; every 200th row aligns closely with query_vec.
+                blob.fill(0);
+                let primary = i % DIM;
+                blob[primary * 4..(primary + 1) * 4].copy_from_slice(&1.0f32.to_le_bytes());
+                if i % 200 == 0 {
+                    let score = 0.5 + (i as f32 / COUNT as f32) * 0.5;
+                    blob[0..4].copy_from_slice(&score.to_le_bytes());
+                }
+                let id = format!("mem_{i:06}");
+                let text = format!("Nota di memoria numero {i} per il benchmark semantico");
+                st.execute(rusqlite::params![id, text, blob]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }
+
+    let mut query_vec = vec![0.0f32; DIM];
+    query_vec[0] = 1.0;
+    let backend = Arc::new(BenchEmbedChatBackend { query_vec });
+    let engine = rt.block_on(async {
+        let e = Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        e.use_embedder(Some(backend), "bench-embed");
+        e
+    });
+
+    let mut g = c.benchmark_group("memory/semantic_search");
+    g.sample_size(10);
+    g.bench_function("10000_memories_1536d", |b| {
+        b.iter(|| rt.block_on(engine.memory_search(black_box("progetto documenti"), None, &["active"], 10)).unwrap())
+    });
+    g.bench_function("concurrent_read_10000_memories_1536d", |b| {
+        b.iter(|| {
+            rt.block_on(async {
+                let search_engine = engine.clone();
+                let search = tokio::spawn(async move {
+                    search_engine.memory_search(black_box("progetto documenti"), None, &["active"], 10).await.unwrap()
+                });
+                let read_engine = engine.clone();
+                let reader = tokio::spawn(async move {
+                    let mut max_wait = Duration::ZERO;
+                    for _ in 0..20 {
+                        let t0 = std::time::Instant::now();
+                        let _ = black_box(read_engine.memory("mem_000000").unwrap());
+                        max_wait = max_wait.max(t0.elapsed());
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    max_wait
+                });
+                let (hits, max_wait) = tokio::join!(search, reader);
+                black_box((hits.unwrap(), max_wait.unwrap()))
+            })
+        })
+    });
+    g.finish();
+}
+
 // ------------------------------------------------------------------------------ run_lifecycle
 
 fn run_lifecycle(c: &mut Criterion) {
@@ -590,5 +681,16 @@ fn run_lifecycle(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, kb_search, kb_ingest, chunker, store, route_message, session_images, models_hot_paths, run_lifecycle);
+criterion_group!(
+    benches,
+    kb_search,
+    kb_ingest,
+    chunker,
+    store,
+    route_message,
+    session_images,
+    models_hot_paths,
+    memory_semantic_search,
+    run_lifecycle
+);
 criterion_main!(benches);

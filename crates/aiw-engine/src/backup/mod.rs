@@ -71,13 +71,14 @@ const fn area(path: &'static str, dir: bool, secret: bool) -> Area {
 }
 
 /// Everything a backup can contain besides the database (`aiw.db`). Anything else in the data folder is never saved.
-const AREAS: [Area; 11] = [
+const AREAS: [Area; 12] = [
     area("config.json", false, false),
     area("devices", true, false),
     area("skills", true, false),
     area("workflows", true, false),
     area("evals", true, false),
     area("datasets", true, false),
+    area("harness", true, false),
     area("attachments", true, false),
     area("AGENTS.md", false, false),
     area(".shell-network-migrated", false, false),

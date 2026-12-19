@@ -633,7 +633,7 @@ async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_emb
     let coffee = create(&e, "Beve solo espresso", "preference");
 
     // Without stored embeddings, Embedder::Auto must check memory_has_embeddings, skip
-    // memory_embeddings, and never wake the embedding runtime.
+    // memory_scan_embeddings, and never wake the embedding runtime.
     let log = Arc::new(Mutex::new(Vec::new()));
     e.0.store.trace_sql(Some(log.clone()));
     let idle = e.memory_search_with("gatto", None, &["active"], 10, Embedder::Auto, None).await.unwrap();
@@ -643,7 +643,7 @@ async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_emb
     {
         let stmts = log.lock().unwrap();
         assert_eq!(stmts.iter().filter(|s| s.contains("SELECT 1 FROM memories")).count(), 1);
-        assert_eq!(stmts.iter().filter(|s| s.contains("SELECT id, embedding FROM memories")).count(), 0);
+        assert_eq!(stmts.iter().filter(|s| s.contains("SELECT seq, id, embedding FROM memories")).count(), 0);
         assert_eq!(stmts.iter().filter(|s| s.contains("FROM memories WHERE id = ?1")).count(), 0);
     }
 
@@ -664,10 +664,10 @@ async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_emb
     assert!(hits[0].score > hits[1].score);
     {
         let stmts = log.lock().unwrap();
-        let emb_scans = stmts.iter().filter(|s| s.contains("SELECT id, embedding FROM memories")).count();
+        let emb_scans = stmts.iter().filter(|s| s.contains("SELECT seq, id, embedding FROM memories")).count();
         let point_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id = ?1")).count();
         let batch_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id IN (")).count();
-        assert_eq!(emb_scans, 1, "memory_embeddings must run at most once per search: {stmts:?}");
+        assert_eq!(emb_scans, 1, "memory_scan_embeddings must run once for <256 rows: {stmts:?}");
         assert_eq!(point_gets, 0, "memory_get must not run in a loop: {stmts:?}");
         assert_eq!(batch_gets, 1, "memory_get_batch must fetch all fused rows in one query: {stmts:?}");
     }
@@ -710,7 +710,7 @@ async fn memory_prompt_batches_row_fetch_and_touch_in_single_statements() {
     assert!(sections[1].contains("Tom") && sections[1].contains("felino"));
     {
         let stmts = log.lock().unwrap();
-        let emb_scans = stmts.iter().filter(|s| s.contains("SELECT id, embedding FROM memories")).count();
+        let emb_scans = stmts.iter().filter(|s| s.contains("SELECT seq, id, embedding FROM memories")).count();
         let point_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id = ?1")).count();
         let batch_gets = stmts.iter().filter(|s| s.contains("FROM memories WHERE id IN (")).count();
         let touch_updates = stmts.iter().filter(|s| s.starts_with("UPDATE memories SET last_used_at = ?1 WHERE id IN (")).count();
@@ -723,4 +723,183 @@ async fn memory_prompt_batches_row_fetch_and_touch_in_single_statements() {
         assert!(e.memory(id).unwrap().last_used_at.is_some(), "{id} should be touched");
     }
     assert!(e.memory(&unrelated.id).unwrap().last_used_at.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn semantic_search_10k_concurrent_reads_matches_semantic_rank() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    const COUNT: usize = 10_000;
+    const DIM: usize = 16;
+
+    struct FixedVecBackend(Vec<f32>);
+    #[async_trait]
+    impl ChatBackend for FixedVecBackend {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec!["vec-model".into()])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            Ok(texts.iter().map(|_| self.0.clone()).collect())
+        }
+    }
+
+    let (e, d, _w) = engine(vec![]).await;
+    let db_path = aiw_core::paths::DataDirs::at(d.path()).db_file();
+
+    let mut query_vec = vec![0.0f32; DIM];
+    query_vec[0] = 1.0;
+
+    // Seed 10,000 embedded memories across many 256-row batches, including ties at identical scores
+    // and rows below MIN_SIMILARITY.
+    let mut stored_for_ref: Vec<(String, Vec<f32>)> = Vec::with_capacity(COUNT);
+    {
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        let tx = conn.transaction().unwrap();
+        {
+            let mut st = tx
+                .prepare(
+                    "INSERT INTO memories (id, text, kind, scope, pinned, created_at, updated_at, status, embedding, embedding_model)
+                     VALUES (?1, ?2, 'fact', 'all', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'active', ?3, 'vec-model')",
+                )
+                .unwrap();
+            for i in 0..COUNT {
+                // Reverse-ordered IDs on some ties to verify (score DESC, id ASC) tie-breaking.
+                let id = format!("mem_{:05}", COUNT - 1 - i);
+                let mut vec = vec![0.0f32; DIM];
+                if i % 100 == 0 {
+                    // Group into pairs with identical cosine similarity to exercise id ASC tie-breaking.
+                    let bucket = (i / 200) as f32;
+                    vec[0] = 0.30 + (bucket / 100.0);
+                    vec[1] = (1.0 - vec[0] * vec[0]).max(0.0).sqrt();
+                } else {
+                    // Below MIN_SIMILARITY (orthogonal to query_vec).
+                    vec[1 + (i % (DIM - 1))] = 1.0;
+                }
+                let blob: Vec<u8> = vec.iter().flat_map(|x| x.to_le_bytes()).collect();
+                st.execute(rusqlite::params![id, format!("nota generica {i}"), blob]).unwrap();
+                stored_for_ref.push((id, vec));
+            }
+        }
+        tx.commit().unwrap();
+    }
+
+    let expected_top50: Vec<String> = semantic_rank(&query_vec, &stored_for_ref).into_iter().take(50).map(|(id, _)| id).collect();
+    assert_eq!(expected_top50.len(), 50);
+
+    // Run concurrent SQLite reads while semantic search scans all 10,000 vectors.
+    let done = Arc::new(AtomicBool::new(false));
+    let reader_done = done.clone();
+    let reader_engine = e.clone();
+    let reader = tokio::spawn(async move {
+        let mut waits = Vec::new();
+        while !reader_done.load(Ordering::Relaxed) || waits.len() < 10 {
+            let t0 = Instant::now();
+            assert!(reader_engine.memory("mem_00000").is_ok());
+            waits.push(t0.elapsed());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        waits
+    });
+
+    // Query word "zzz" matches no FTS rows, so fused order is purely the semantic top-50 order.
+    let backend = Arc::new(FixedVecBackend(query_vec));
+    let hits = e.memory_search_with("zzz", None, &["active"], 50, Embedder::Fixed(backend, "vec-model".into()), None).await.unwrap();
+    done.store(true, Ordering::Relaxed);
+    let waits = reader.await.unwrap();
+
+    let got_ids: Vec<String> = hits.into_iter().map(|h| h.memory.id).collect();
+    assert_eq!(got_ids, expected_top50, "paginated TopK semantic search must match semantic_rank exactly");
+    assert!(!waits.is_empty());
+}
+
+#[tokio::test]
+async fn semantic_search_skips_embedding_scan_when_embedder_fails_or_times_out() {
+    use std::time::Duration;
+
+    struct FailingEmbedder;
+    #[async_trait]
+    impl ChatBackend for FailingEmbedder {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec!["fail-model".into()])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, _texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            Err(Error::Runtime("embedder offline".into()))
+        }
+    }
+
+    struct SlowEmbedder;
+    #[async_trait]
+    impl ChatBackend for SlowEmbedder {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec!["slow-model".into()])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, _model: &str, _texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(vec![vec![1.0, 0.0]])
+        }
+    }
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let m = create(&e, "Beve solo espresso al mattino", "preference");
+    e.0.store.memory_set_embedding(&m.id, "fail-model", &[1.0, 0.0]).unwrap();
+    e.0.store.memory_set_embedding(&m.id, "slow-model", &[1.0, 0.0]).unwrap();
+
+    // Case 1: embedder returns an error -> zero embedding scan SQL queries.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    e.0.store.trace_sql(Some(log.clone()));
+    let hits = e
+        .memory_search_with("espresso", None, &["active"], 10, Embedder::Fixed(Arc::new(FailingEmbedder), "fail-model".into()), None)
+        .await
+        .unwrap();
+    e.0.store.trace_sql(None);
+    assert_eq!(hits.len(), 1, "keyword fallback must still return the FTS match");
+    {
+        let stmts = log.lock().unwrap();
+        let scans = stmts.iter().filter(|s| s.contains("embedding FROM memories")).count();
+        assert_eq!(scans, 0, "embedder error must execute zero embedding scan queries: {stmts:?}");
+    }
+
+    // Case 2: embedder exceeds timeout -> zero embedding scan SQL queries.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    e.0.store.trace_sql(Some(log.clone()));
+    let hits = e
+        .memory_search_with(
+            "espresso",
+            None,
+            &["active"],
+            10,
+            Embedder::Fixed(Arc::new(SlowEmbedder), "slow-model".into()),
+            Some(Duration::from_millis(50)),
+        )
+        .await
+        .unwrap();
+    e.0.store.trace_sql(None);
+    assert_eq!(hits.len(), 1, "keyword fallback must still return the FTS match after timeout");
+    {
+        let stmts = log.lock().unwrap();
+        let scans = stmts.iter().filter(|s| s.contains("embedding FROM memories")).count();
+        assert_eq!(scans, 0, "embedder timeout must execute zero embedding scan queries: {stmts:?}");
+    }
 }

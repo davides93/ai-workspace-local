@@ -1,9 +1,14 @@
 import { lazy, Suspense } from "react";
 import { Dialog, SkeletonLines } from "../../shared/ui";
 
-import { t } from "../../shared/i18n";
+import { ensureNamespaces, getLocale, t } from "../../shared/i18n";
 // The updater panel lives with the settings; load it only when someone opens the notice.
-const UpdatePanel = lazy(() => import("../../features/settings/components/UpdatePanel").then((m) => ({ default: m.UpdatePanel })));
+const UpdatePanel = lazy(() =>
+  Promise.all([
+    import("../../features/settings/components/UpdatePanel"),
+    ensureNamespaces(getLocale(), ["settings"]),
+  ]).then(([m]) => ({ default: m.UpdatePanel })),
+);
 
 /** The notice of a new version in the simple interface: the updater itself in a dialog, since the Impostazioni page is not there. */
 export function UpdateDialog({ onClose }: { onClose: () => void }) {

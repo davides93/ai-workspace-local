@@ -20,6 +20,7 @@ mod dataset;
 pub mod defaults;
 pub mod diagnostics;
 pub mod eval;
+mod harness;
 mod host;
 pub mod inbox_router;
 mod isolation;
@@ -905,6 +906,8 @@ impl Engine {
                     backend,
                     model,
                     prefix: Some(format!("[Modello di sistema non disponibile ({}): risposta di un modello locale]\n\n", attempt.error)),
+                    in_place: false,
+                    on_success: None,
                 })
             })
         });
@@ -4440,6 +4443,8 @@ mod tests_credentials;
 mod tests_folders;
 #[cfg(test)]
 mod tests_hardening;
+#[cfg(test)]
+mod tests_harness;
 #[cfg(test)]
 mod tests_inference;
 #[cfg(test)]

@@ -1,7 +1,10 @@
 export * from "./locale";
 export {
+  areNamespacesLoaded,
   ensureLocale,
+  ensureNamespaces,
   formatMessage,
+  getActiveNamespaces,
   isLocaleLoaded,
   labelMap,
   registerCatalog,
@@ -11,7 +14,9 @@ export {
   tNode,
   useT,
   type Catalog,
+  type I18nNamespace,
   type MessageKey,
   type Params,
+  type PartialCatalog,
   type TFunction,
 } from "./t";
