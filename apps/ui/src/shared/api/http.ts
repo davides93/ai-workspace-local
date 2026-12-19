@@ -13,7 +13,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
   CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
-  WorkspaceEvent,
+  WorkspaceEvent, HarnessSummary,
 } from "./types";
 
 export const RUN_STREAM_MAX_RETRIES = 5;
@@ -659,6 +659,11 @@ export class HttpTransport implements Transport {
   setPolicy = (rules: PolicyRule[]) => this.req<{ rules: PolicyRule[] }>("PUT", "/policy", { rules });
   hooks = () => this.req<{ hooks: HookConfig[] }>("GET", "/hooks");
   setHooks = (hooks: HookConfig[]) => this.req<{ hooks: HookConfig[] }>("PUT", "/hooks", { hooks });
+
+  harnesses = () => this.req<HarnessSummary[]>("GET", "/harness");
+  importHarness = (agentId: string) => this.req<HarnessSummary>("POST", "/harness/import", { agent_id: agentId });
+  activateHarness = (id: string, version: number, expectedActive: number | null) =>
+    this.req<HarnessSummary>("POST", `/harness/${enc(id)}/activate`, { version, expected_active: expectedActive });
 
   config = () => this.req<ConfigView>("GET", "/config");
   setConfig = (layer: "global" | "device" | "workspace", key: string, value: unknown) =>
