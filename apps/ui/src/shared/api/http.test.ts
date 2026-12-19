@@ -293,6 +293,36 @@ describe("HttpTransport attachments", () => {
   });
 });
 
+describe("HttpTransport turn edit, regenerate, retry and versions", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("calls the turn versioning endpoints with encoded ids", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      return new Response(JSON.stringify({ run_id: "r", anchor_message_id: "m 1", active_index: 1, total: 2, versions: [] }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.editMessage("s 1", "m/1", "nuovo testo", "deep");
+    await t.regenerateMessage("s 1", "m/2", "auto");
+    await t.retryRun("s 1");
+    await t.messageVersions("s 1", "m/2");
+    await t.sessionVersions("s 1");
+    await t.activateMessageVersion("s 1", "m/2", "ver/1");
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /sessions/s%201/messages/m%2F1/edit",
+      "POST /sessions/s%201/messages/m%2F2/regenerate",
+      "POST /sessions/s%201/runs/retry",
+      "GET /sessions/s%201/messages/m%2F2/versions",
+      "GET /sessions/s%201/versions",
+      "POST /sessions/s%201/messages/m%2F2/versions/ver%2F1/activate",
+    ]);
+    expect(JSON.parse(calls[0].body!)).toEqual({ content: "nuovo testo", thinking: "deep" });
+    expect(JSON.parse(calls[1].body!)).toEqual({ thinking: "auto" });
+    expect(JSON.parse(calls[2].body!)).toEqual({});
+  });
+});
+
 describe("HttpTransport memories", () => {
   afterEach(() => vi.unstubAllGlobals());
 

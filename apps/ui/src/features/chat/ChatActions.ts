@@ -8,6 +8,8 @@ import type { NoticeAction } from "./model/runNotice";
 export interface ChatActions {
   /** Puts the sentence in the message box (below what is typed) and focuses it. */
   askAssistant: (text: string) => void;
+  /** Retries the last failed or cancelled run in place without duplicating the user prompt. */
+  retryRun: () => void;
 }
 
 export const ChatActionsContext = createContext<ChatActions | null>(null);
@@ -15,4 +17,7 @@ export const ChatActionsContext = createContext<ChatActions | null>(null);
 export const useChatActions = (): ChatActions | null => useContext(ChatActionsContext);
 
 /** Runs a note's action with the chat's actions. */
-export const runNoticeAction = (a: NoticeAction, actions: ChatActions): void => actions.askAssistant(a.text);
+export const runNoticeAction = (a: NoticeAction, actions: ChatActions): void => {
+  if (a.kind === "retry") return actions.retryRun();
+  actions.askAssistant(a.text);
+};

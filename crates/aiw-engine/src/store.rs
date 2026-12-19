@@ -33,6 +33,17 @@ pub struct CompactionCheckpoint {
     pub created_at: String,
 }
 
+/// One persisted turn snapshot (`turn_versions`).
+#[derive(Debug, Clone)]
+pub struct TurnVersionRow {
+    pub id: String,
+    pub session_id: String,
+    pub anchor_message_id: String,
+    pub version_index: i64,
+    pub created_at: String,
+    pub messages_json: String,
+}
+
 mod memory;
 pub use memory::MemoryFilter;
 mod kb;
@@ -94,13 +105,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 13] = [
+const MIGRATIONS: [(i64, &str, Step); 14] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -117,6 +128,7 @@ const MIGRATIONS: [(i64, &str, Step); 13] = [
     (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
     (12, "indice a prefissi FTS5 (prefix='2 3') per i passaggi della base di conoscenza", kb::migrate_fts_prefix),
     (13, "indice degli eventi immagine per sessione", migrate_v13),
+    (14, "versioni dei turni per modifica e rigenerazione", migrate_v14),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -323,6 +335,21 @@ fn migrate_v13(conn: &Connection) -> Result<()> {
          WHERE e.json LIKE '%\"aiw.image\"%'
            AND json_extract(e.json, '$.type') = 'CUSTOM'
            AND json_extract(e.json, '$.name') = 'aiw.image';",
+    )
+    .map_err(db)
+}
+
+fn migrate_v14(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS turn_versions (
+             id TEXT PRIMARY KEY,
+             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+             anchor_message_id TEXT NOT NULL,
+             version_index INTEGER NOT NULL,
+             created_at TEXT NOT NULL,
+             messages_json TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);",
     )
     .map_err(db)
 }
@@ -1214,6 +1241,125 @@ impl Store {
             )
             .map_err(db)?;
         Ok(())
+    }
+    /// Deletes the compaction checkpoint for `session_id` if its `up_to_seq >= from_seq`
+    /// so truncated or edited turns never feed stale summaries to subsequent runs.
+    pub fn invalidate_compaction_checkpoint_from(&self, session_id: &str, from_seq: i64) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM compaction_checkpoints WHERE session_id=?1 AND up_to_seq >= ?2", params![session_id, from_seq])
+            .map_err(db)?;
+        Ok(())
+    }
+    /// Saves a turn tail snapshot for `(session_id, anchor_message_id)` if an identical snapshot does not already exist.
+    pub fn save_turn_version(&self, session_id: &str, anchor_message_id: &str, messages: &[ChatMessage]) -> Result<TurnVersionRow> {
+        let messages_json = serde_json::to_string(messages)?;
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        let existing: Option<TurnVersionRow> = tx
+            .query_row(
+                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
+                 FROM turn_versions
+                 WHERE session_id=?1 AND anchor_message_id=?2 AND messages_json=?3
+                 LIMIT 1",
+                params![session_id, anchor_message_id, &messages_json],
+                |r| {
+                    Ok(TurnVersionRow {
+                        id: r.get(0)?,
+                        session_id: r.get(1)?,
+                        anchor_message_id: r.get(2)?,
+                        version_index: r.get(3)?,
+                        created_at: r.get(4)?,
+                        messages_json: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(db)?;
+        if let Some(row) = existing {
+            tx.commit().map_err(db)?;
+            return Ok(row);
+        }
+        let next_idx: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(version_index), 0) + 1 FROM turn_versions WHERE session_id=?1 AND anchor_message_id=?2",
+                params![session_id, anchor_message_id],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        let row = TurnVersionRow {
+            id: aiw_core::ids::new_id("ver"),
+            session_id: session_id.into(),
+            anchor_message_id: anchor_message_id.into(),
+            version_index: next_idx,
+            created_at: aiw_core::now_rfc3339(),
+            messages_json,
+        };
+        tx.execute(
+            "INSERT INTO turn_versions(id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![&row.id, &row.session_id, &row.anchor_message_id, row.version_index, &row.created_at, &row.messages_json],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(row)
+    }
+    /// Lists persisted turn versions for `(session_id, anchor_message_id)` ordered by `version_index ASC`.
+    pub fn turn_versions(&self, session_id: &str, anchor_message_id: &str) -> Result<Vec<TurnVersionRow>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
+                 FROM turn_versions
+                 WHERE session_id=?1 AND anchor_message_id=?2
+                 ORDER BY version_index ASC",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map(params![session_id, anchor_message_id], |r| {
+                Ok(TurnVersionRow {
+                    id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    anchor_message_id: r.get(2)?,
+                    version_index: r.get(3)?,
+                    created_at: r.get(4)?,
+                    messages_json: r.get(5)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
+    /// Looks up a specific persisted turn version by id.
+    pub fn turn_version(&self, session_id: &str, anchor_message_id: &str, version_id: &str) -> Result<Option<TurnVersionRow>> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
+                 FROM turn_versions
+                 WHERE session_id=?1 AND anchor_message_id=?2 AND id=?3",
+                params![session_id, anchor_message_id, version_id],
+                |r| {
+                    Ok(TurnVersionRow {
+                        id: r.get(0)?,
+                        session_id: r.get(1)?,
+                        anchor_message_id: r.get(2)?,
+                        version_index: r.get(3)?,
+                        created_at: r.get(4)?,
+                        messages_json: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(db)
+    }
+    /// Distinct anchor message IDs in `session_id` that have at least one saved turn version.
+    pub fn session_turn_version_anchors(&self, session_id: &str) -> Result<Vec<String>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT DISTINCT anchor_message_id FROM turn_versions WHERE session_id=?1").map_err(db)?;
+        let rows = st.query_map(params![session_id], |r| r.get::<_, String>(0)).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
 
     // ---------------- feedback

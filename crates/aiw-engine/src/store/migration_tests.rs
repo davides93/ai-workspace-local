@@ -17,6 +17,8 @@
 //! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
 //! 11. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
 //! 12. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
+//! 13. Session image event index (`session_image_events`).
+//! 14. Turn version snapshots (`turn_versions`) for inline edit and regenerate.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -230,8 +232,20 @@ CREATE TABLE session_image_events (
 CREATE INDEX session_image_events_session ON session_image_events(session_id);
 ";
 
-const STAGES: [&str; 13] =
-    [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13];
+const STAGE_14: &str = "
+CREATE TABLE turn_versions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    version_index INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    messages_json TEXT NOT NULL
+);
+CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
+";
+
+const STAGES: [&str; 14] =
+    [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -274,6 +288,9 @@ fn data_for(stage: usize) -> &'static str {
         }
         13 => {
             "INSERT INTO session_image_events (session_id, run_id, seq) VALUES ('ses_1', 'run_1', 1);"
+        }
+        14 => {
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
         }
         _ => "",
     }
@@ -428,6 +445,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
             }
+            if stage >= 14 {
+                let vers = s.turn_versions("ses_1", "m1").unwrap();
+                assert_eq!(vers.len(), 1, "{ctx}");
+                assert_eq!(vers[0].id, "ver_1", "{ctx}");
+            }
 
             // The tables the stage did not have exist now and work.
             s.put_doc("agent", "nuovo", &serde_json::json!({"x": 1})).unwrap();
@@ -546,6 +568,7 @@ fn table_counts_list_the_data_tables_without_the_index_internals() {
             && names.contains(&"kb_chunks")
             && names.contains(&"memories")
             && names.contains(&"compaction_checkpoints")
+            && names.contains(&"turn_versions")
     );
     assert!(!names.iter().any(|n| n.starts_with("sqlite_") || n.contains("_fts_")), "{names:?}");
     assert_eq!(counts.iter().find(|(n, _)| n == "documents").unwrap().1, 1);
@@ -577,9 +600,12 @@ fn deleting_a_session_cascades_to_compaction_checkpoints() {
     s.upsert_session(&ses).unwrap();
     s.upsert_compaction_checkpoint("ses_del", 5, "Summary up to 5").unwrap();
     assert_eq!(s.compaction_checkpoint("ses_del").unwrap().unwrap().up_to_seq, 5);
+    s.save_turn_version("ses_del", "m1", &[]).unwrap();
+    assert_eq!(s.turn_versions("ses_del", "m1").unwrap().len(), 1);
 
     s.delete_session("ses_del").unwrap();
     assert!(s.compaction_checkpoint("ses_del").unwrap().is_none());
+    assert!(s.turn_versions("ses_del", "m1").unwrap().is_empty());
 }
 
 #[test]

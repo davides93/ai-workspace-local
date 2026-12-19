@@ -14,7 +14,7 @@ import type {
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
-  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
+  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, ChatMessage, TurnVersionsResponse, WorkspaceEvent, WorkspaceTopic,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -1384,6 +1384,165 @@ export class MockTransport implements Transport {
     const f = this.attachmentFiles.get(`${sessionId}/${attachmentId}`);
     if (!f) throw new ApiError(404, "allegato non trovato");
     return structuredClone(f);
+  }
+
+  /** Stored turn snapshots for demo mode, keyed by `${sessionId}:${anchorMessageId}`. */
+  private turnVersions = new Map<string, { id: string; created_at: string; messages: ChatMessage[] }[]>();
+
+  private resolveTurnAnchor(msgs: ChatMessage[], messageId: string): number {
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    if (idx < 0) throw new ApiError(404, `messaggio ${messageId} non trovato`);
+    if (msgs[idx].role === "user") return idx;
+    for (let i = idx - 1; i >= 0; i--) {
+      if (msgs[i].role === "user") return i;
+    }
+    throw new ApiError(400, "nessun messaggio utente precedente per questo turno");
+  }
+
+  private saveTurnSnapshot(sessionId: string, anchorId: string, tail: ChatMessage[]) {
+    const key = `${sessionId}:${anchorId}`;
+    const list = this.turnVersions.get(key) ?? [];
+    const serialized = JSON.stringify(tail);
+    if (list.some((v) => JSON.stringify(v.messages) === serialized)) return;
+    list.push({ id: nid("ver"), created_at: now(), messages: structuredClone(tail) });
+    this.turnVersions.set(key, list);
+  }
+
+  private buildTurnVersions(sessionId: string, msgs: ChatMessage[], anchorIdx: number): TurnVersionsResponse {
+    const anchorId = msgs[anchorIdx].id;
+    const liveTail = msgs.slice(anchorIdx);
+    const liveJson = JSON.stringify(liveTail);
+    const saved = this.turnVersions.get(`${sessionId}:${anchorId}`) ?? [];
+    let activeIndex: number | null = null;
+    const versions = saved.map((row, i) => {
+      const active = JSON.stringify(row.messages) === liveJson;
+      if (active) activeIndex = i + 1;
+      return { id: row.id, index: i + 1, created_at: row.created_at, active };
+    });
+    if (activeIndex === null) {
+      activeIndex = saved.length + 1;
+      versions.push({
+        id: "current",
+        index: activeIndex,
+        created_at: liveTail[liveTail.length - 1]?.created_at ?? now(),
+        active: true,
+      });
+    }
+    return { anchor_message_id: anchorId, active_index: activeIndex, total: versions.length, versions };
+  }
+
+  private async versionedReply(runId: string, sessionId: string, prompt: string, mode: "edit" | "regenerate" | "retry") {
+    await sleep(60);
+    this.emit(runId, { type: "RUN_STARTED", threadId: sessionId, runId });
+    const messageId = nid("m");
+    const final = mode === "edit"
+      ? `Ecco la risposta aggiornata per «${prompt.trim()}».`
+      : mode === "regenerate"
+        ? `Ecco una nuova risposta rigenerata per «${prompt.trim()}».`
+        : `Run riprovato con successo per «${prompt.trim()}».`;
+    this.emit(runId, { type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
+    await this.streamText(runId, messageId, final, "text");
+    this.emit(runId, { type: "TEXT_MESSAGE_END", messageId });
+    (sessionMessages[sessionId] ??= []).push({ id: messageId, role: "assistant", content: final, created_at: now() });
+    const s = sessions.find((x) => x.id === sessionId);
+    if (s) {
+      s.updated_at = now();
+      s.last_status = "succeeded";
+    }
+    this.emit(runId, { type: "RUN_FINISHED", threadId: sessionId, runId });
+  }
+
+  async editMessage(sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) {
+    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
+    const msgs = sessionMessages[sessionId] ?? [];
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    if (idx < 0) throw new ApiError(404, `messaggio ${messageId} non trovato`);
+    if (msgs[idx].role !== "user") throw new ApiError(400, "si possono modificare solo i messaggi dell'utente");
+    if (!content.trim() && !(msgs[idx].attachments?.length)) throw new ApiError(400, "messaggio vuoto");
+    this.saveTurnSnapshot(sessionId, messageId, msgs.slice(idx));
+    msgs[idx] = { ...msgs[idx], content };
+    msgs.splice(idx + 1);
+    const runId = nid("run");
+    this.runThinking.push({ runId, thinking });
+    void this.versionedReply(runId, sessionId, content, "edit");
+    return { run_id: runId };
+  }
+
+  async regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode) {
+    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
+    const msgs = sessionMessages[sessionId] ?? [];
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    if (idx < 0) throw new ApiError(404, `messaggio ${messageId} non trovato`);
+    if (msgs[idx].role !== "assistant") throw new ApiError(400, "si possono rigenerare solo le risposte dell'assistente");
+    const anchorIdx = this.resolveTurnAnchor(msgs, messageId);
+    const anchor = msgs[anchorIdx];
+    this.saveTurnSnapshot(sessionId, anchor.id, msgs.slice(anchorIdx));
+    msgs.splice(anchorIdx + 1);
+    const runId = nid("run");
+    this.runThinking.push({ runId, thinking });
+    void this.versionedReply(runId, sessionId, anchor.content, "regenerate");
+    return { run_id: runId };
+  }
+
+  async retryRun(sessionId: string, thinking?: ThinkingMode) {
+    const s = sessions.find((x) => x.id === sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
+    const msgs = sessionMessages[sessionId] ?? [];
+    let anchorIdx = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user") { anchorIdx = i; break; }
+    }
+    if (anchorIdx < 0) throw new ApiError(400, "nessun messaggio utente da riprovare in questa sessione");
+    const anchor = msgs[anchorIdx];
+    msgs.splice(anchorIdx + 1);
+    s.last_status = "running";
+    const runId = nid("run");
+    this.runThinking.push({ runId, thinking });
+    void this.versionedReply(runId, sessionId, anchor.content, "retry");
+    return { run_id: runId };
+  }
+
+  async messageVersions(sessionId: string, messageId: string): Promise<TurnVersionsResponse> {
+    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const msgs = sessionMessages[sessionId] ?? [];
+    const anchorIdx = this.resolveTurnAnchor(msgs, messageId);
+    return this.buildTurnVersions(sessionId, msgs, anchorIdx);
+  }
+
+  async sessionVersions(sessionId: string): Promise<Record<string, TurnVersionsResponse>> {
+    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const msgs = sessionMessages[sessionId] ?? [];
+    const out: Record<string, TurnVersionsResponse> = {};
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (m.role !== "user") continue;
+      if (!this.turnVersions.has(`${sessionId}:${m.id}`)) continue;
+      const info = this.buildTurnVersions(sessionId, msgs, i);
+      if (info.total <= 1) continue;
+      out[m.id] = info;
+      for (let j = i + 1; j < msgs.length; j++) {
+        if (msgs[j].role === "user") break;
+        if (msgs[j].role === "assistant") out[msgs[j].id] = info;
+      }
+    }
+    return out;
+  }
+
+  async activateMessageVersion(sessionId: string, messageId: string, versionId: string): Promise<TurnVersionsResponse> {
+    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
+    const msgs = sessionMessages[sessionId] ?? [];
+    const anchorIdx = this.resolveTurnAnchor(msgs, messageId);
+    const anchorId = msgs[anchorIdx].id;
+    this.saveTurnSnapshot(sessionId, anchorId, msgs.slice(anchorIdx));
+    const saved = this.turnVersions.get(`${sessionId}:${anchorId}`) ?? [];
+    const target = saved.find((v) => v.id === versionId);
+    if (!target) throw new ApiError(404, `versione ${versionId} non trovata`);
+    msgs.splice(anchorIdx, msgs.length - anchorIdx, ...structuredClone(target.messages));
+    return this.buildTurnVersions(sessionId, msgs, anchorIdx);
   }
 
   async startRun(
