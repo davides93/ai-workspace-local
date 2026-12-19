@@ -368,6 +368,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.crea_un_branch": "Branch chat",
   "chat.chiedi_in_nuovo_branch": "Ask in new branch",
   "chat.branch_da_qui": "Branch from this message",
+  "chat.cerca_chat": "Search chats",
   "chat.cerca_chat_e_messaggi": "Search chats and messages",
   "chat.scrivi_per_iniziare": "Write a message to start a new chat…",
   "chat.cambio_argomento_rilevato": "Topic shift detected · Split into a new thread?",

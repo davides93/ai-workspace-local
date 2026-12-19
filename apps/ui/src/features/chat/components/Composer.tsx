@@ -359,7 +359,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             />}
           </>
         )}
-        {onBranchSend && (
+        {onBranchSend && running && !waitingPrompt && (
           <Button
             variant="default"
             icon="branch"
@@ -391,7 +391,7 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
             </Select>
           </label>
         )}
-        {(routing || modelLabel) && (
+        {!simple && (routing || modelLabel) && (
           <span className="ws-composer-route">
             {routing && (
               <Pill
