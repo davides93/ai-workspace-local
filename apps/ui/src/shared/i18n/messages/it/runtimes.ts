@@ -106,4 +106,5 @@ export const runtimesIt = {
   "runtimes.acceleratori": "Acceleratori",
   "runtimes.caricato_label": "Caricato",
   "runtimes.progetto": "Progetto",
+  "runtimes.il_runtime": "il runtime «{name}»",
 } as const;

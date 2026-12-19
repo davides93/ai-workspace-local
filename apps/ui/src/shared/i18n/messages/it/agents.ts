@@ -284,4 +284,6 @@ export const agentsIt = {
   "agents.cat_computer": "Computer-use",
   "agents.unavailable_default": "non disponibile",
   "agents.tool_selezionati_di_totale": "{count} di {total} tool",
+  "agents.il_profilo": "il profilo «{name}»",
+  "agents.il_nuovo_profilo": "il nuovo profilo",
 } as const;

@@ -105,7 +105,8 @@ describe("chat, simple interface", () => {
     expect(within(strip).getByText("Riepilogo del mattino pronto")).toBeInTheDocument();
     expect(within(strip).getByText("2 proposte in attesa")).toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
-    expect(within(sidebar).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
+    expect(within(sidebar).getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument();
+    expect(sidebar.querySelector(".ws-foot-menu-wrap .nav-badge")).toHaveTextContent("2");
 
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
