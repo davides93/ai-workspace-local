@@ -147,6 +147,25 @@ pub(crate) struct RunHandle {
     origin: Option<RunOrigin>,
 }
 
+/// Removes a run handle from `Inner::runs` when dropped, ensuring early startup errors or
+/// abnormal task exits without a terminal event never leave orphaned entries behind.
+pub(crate) struct RunCleanupGuard {
+    engine: Engine,
+    run_id: String,
+}
+
+impl RunCleanupGuard {
+    pub(crate) fn new(engine: Engine, run_id: String) -> Self {
+        Self { engine, run_id }
+    }
+}
+
+impl Drop for RunCleanupGuard {
+    fn drop(&mut self) {
+        self.engine.0.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.run_id);
+    }
+}
+
 /// Where a top-level run came from and what that caller may do through the agent. Only the
 /// handlers of the server set it (a chat message, an AG-UI request); a run started any other way
 /// (channels, the proactive assistant, workflows, the MCP server, sub-agents) has none, and the
@@ -2257,11 +2276,10 @@ impl Engine {
         };
         let _ = self.0.bus.send(RunEventMsg { run_id: run_id.to_string(), seq, event: timed });
         if let Some(evs) = to_persist {
-            if self.0.store.save_events(run_id, &evs).is_ok() {
-                if let Some(h) = self.0.runs.lock().unwrap().get_mut(run_id) {
-                    h.persisted = true;
-                }
+            if let Err(e) = self.0.store.save_events(run_id, &evs) {
+                tracing::warn!(run_id, error = %e, "failed to persist run events before evicting run handle");
             }
+            self.0.runs.lock().unwrap().remove(run_id);
         }
     }
 
@@ -2857,15 +2875,10 @@ impl Engine {
                 },
             );
         }
+        let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
         // The files are written now that the run is registered (a second run on the session is
         // refused above, and the registration keeps it out while a PDF is read).
-        let attached = match self.save_attachments(session_id, files).await {
-            Ok(a) => a,
-            Err(e) => {
-                self.0.runs.lock().unwrap().remove(&run_id);
-                return Err(e);
-            }
-        };
+        let attached = self.save_attachments(session_id, files).await?;
         self.0.store.start_run(&run_id, Some(session_id))?;
         if let Some((p, choice)) = &routed {
             self.remember_route(&run_id, &agent.id, &p.id);
@@ -2984,6 +2997,7 @@ impl Engine {
         let rid = run_id.clone();
         let (from_name, from_mode) = (run_input.agent.name.clone(), run_input.policy.mode.clone());
         tokio::spawn(async move {
+            let run_guard = run_guard;
             let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None).with_route(rid.clone(), route_plan);
             let host = if read_only_run { host.denying_approvals() } else { host };
             let host = match &task_ctx {
@@ -3014,6 +3028,9 @@ impl Engine {
                     engine.emit(&rid, AgEvent::RunError { message: e.to_string(), code: None });
                 }
             }
+            // Ensure the run handle is removed even if the runner returned without emitting a
+            // terminal event, before post-run hooks or handoffs start a follow-up run.
+            drop(run_guard);
             // A task's run has written its messages to the session at every step already: only the rest is left.
             let already = task_ctx.as_ref().map_or(0, |c| c.saved.load(std::sync::atomic::Ordering::SeqCst));
             let mut stored: Vec<ChatMessage> = out.new_messages.get(1 + already..).unwrap_or(&[]).to_vec();

@@ -532,5 +532,63 @@ fn models_hot_paths(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, kb_search, kb_ingest, chunker, store, route_message, session_images, models_hot_paths);
+// ------------------------------------------------------------------------------ run_lifecycle
+
+fn run_lifecycle(c: &mut Criterion) {
+    let rt = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let backend = Arc::new(BenchEmbedChatBackend { query_vec: vec![1.0; 4] });
+    let (engine, session_id) = rt.block_on(async {
+        let e = Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        e.register_native_runtime("llama-embedded", backend.clone());
+        e.save_profile(InferenceProfile {
+            id: "default".into(),
+            name: "Bench".into(),
+            description: None,
+            runtime_id: "llama-embedded".into(),
+            model: "bench-chat".into(),
+            params: InferenceParams { context: Some(8192), ..Default::default() },
+        })
+        .unwrap();
+        // Enable proactive gating without quiet hours or battery blocks so `tick_gate` reaches the `runs` scan.
+        e.set_config("global", "proactive.level", serde_json::json!("propose")).unwrap();
+        e.set_config("global", "proactive.quiet_hours", serde_json::json!("")).unwrap();
+        e.set_config("global", "proactive.only_on_power", serde_json::json!(false)).unwrap();
+        let s = e.create_session("operator", Some("bench".into())).unwrap();
+        for i in 0..1_000usize {
+            let mut rx = e.subscribe();
+            let rid = e.start_run(&s.id, format!("turn {i}")).await.unwrap();
+            if !e.run_done(&rid) {
+                while let Ok(msg) = rx.recv().await {
+                    if msg.run_id == rid && msg.event.event.is_terminal() {
+                        break;
+                    }
+                }
+            }
+            // Wait until the run is marked done in memory or evicted.
+            while !e.run_done(&rid) {
+                tokio::task::yield_now().await;
+            }
+        }
+        assert!(e.active_run(&s.id).is_none());
+        assert!(e.bench_tick_gate().is_none(), "tick_gate must reach the runs scan");
+        (e, s.id)
+    });
+
+    let mut g = c.benchmark_group("run_lifecycle");
+    g.bench_function("active_run_after_1000_completed", |b| b.iter(|| black_box(engine.active_run(black_box(&session_id)))));
+    g.bench_function("tick_gate_after_1000_completed", |b| b.iter(|| black_box(engine.bench_tick_gate())));
+    g.finish();
+}
+
+criterion_group!(benches, kb_search, kb_ingest, chunker, store, route_message, session_images, models_hot_paths, run_lifecycle);
 criterion_main!(benches);
