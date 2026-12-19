@@ -38,8 +38,12 @@ export function App() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreSection, setMoreSection] = useState<MenuSection | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
   const mainRef = useRef<HTMLElement>(null);
   const current = resolved?.route.id;
+  const routeKey = current ?? "404";
+  const prevRouteKeyRef = useRef(routeKey);
+  const pendingFocusRef = useRef(false);
   // Simple mode has one route: any other address goes to the chat, but only once the configuration confirms the mode.
   const gate = routeGate({ routeId: current, mode, configMode });
   useEffect(() => {
@@ -74,22 +78,42 @@ export function App() {
     [],
   );
 
-  // The sheet is about the section you were in: close it whenever the section changes.
+  // The sheet and palette are about the section you were in: close them whenever the section changes.
   useEffect(() => {
     setMoreOpen(false);
     setMoreSection(undefined);
+    setPaletteOpen(false);
   }, [resolved?.path]);
 
-  // Announce the page to assistive tech and in the tab title.
+  // Announce the page in the tab title.
   useEffect(() => {
     document.title = resolved ? t("shell.page_title", { section: routeLabel(resolved.route, mode) }) : t("shell.page_title_not_found");
   }, [resolved, mode, locale]);
+
+  // Move focus to <main> and announce the destination on top-level route changes (skipping initial load,
+  // query-only updates via setQuery, and intra-route param/tab changes).
+  useEffect(() => {
+    if (needsPairing || gate !== "show") return;
+    if (prevRouteKeyRef.current === routeKey) return;
+    prevRouteKeyRef.current = routeKey;
+    const label = resolved ? routeLabel(resolved.route, mode) : t("shell.pagina_non_trovata");
+    setAnnouncement((prev) => (prev === label ? `${label} ` : label));
+    pendingFocusRef.current = true;
+  }, [routeKey, gate, needsPairing, resolved, mode, locale]);
+
+  // Apply the pending focus move once no shell overlay is isolating #root with `inert`.
+  useEffect(() => {
+    if (!pendingFocusRef.current || needsPairing || gate !== "show" || moreOpen || paletteOpen) return;
+    pendingFocusRef.current = false;
+    mainRef.current?.focus({ preventScroll: true });
+  }, [routeKey, gate, needsPairing, moreOpen, paletteOpen]);
 
   const View = resolved?.route.View;
   const showNav = hasNavigation(ROUTES, mode);
   return (
     <div className={showNav ? "shell" : "shell is-simple"} data-ui-mode={mode}>
       <button type="button" className="skip-link" onClick={() => mainRef.current?.focus()}>{t("shell.vai_al_contenuto")}</button>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="route-announcer">{announcement}</div>
       {showNav && <Rail current={current} onOpenPalette={() => setPaletteOpen(true)} onOpenMenu={() => { setMoreSection(undefined); setMoreOpen(true); }} />}
 
       <main className="main" ref={mainRef} tabIndex={-1} id="main">
