@@ -181,6 +181,17 @@ button.rail-update { border: 0; font-family: inherit; text-align: left; cursor: 
 }
 .btn:hover:not(:disabled) { background: var(--surface-2); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn.is-pending, .btn[aria-busy="true"] { opacity: 0.85; cursor: progress; }
+.btn-spinner {
+  width: 15px; height: 15px; flex: none;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: btn-spin 0.75s linear infinite;
+}
+.btn.sm .btn-spinner { width: 14px; height: 14px; border-width: 1.75px; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner { animation: none; border-style: dotted; }
+}
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.06); }
 .btn.danger { border-color: var(--crit); color: var(--crit); }
