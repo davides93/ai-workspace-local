@@ -2,6 +2,15 @@
 import type { settingsIt } from "../it/settings";
 
 export const settingsEn: Record<keyof typeof settingsIt, string> = {
+  "settings.h_local": "Local only",
+  "settings.h_day": "day",
+  "settings.h_review": "Routines prepare proposals for review. Routing applies across the selected layer. In hybrid mode chat can ask to use the cloud.",
+  "settings.h_hybrid": "Hybrid with confirmation",
+  "settings.h_enable": "Enable proposals",
+  "settings.h_pause": "Pause routines",
+  "settings.h_check": "Check now",
+  "settings.h_restricted": "Privacy settings block remote models.",
+  "settings.h_count": "Proposals created · {count}",
   "settings.impostazioni": "Settings",
   "settings.configurazione_a_strati_default_globale": "Layered configuration: default → global → device → workspace. For each value you can see which layer wins.",
   "settings.tema": "Theme",
