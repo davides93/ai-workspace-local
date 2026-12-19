@@ -1,8 +1,34 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
-import type { Session } from "../../shared/api/types";
+import type { DownloadProgress, EmailDraft, Session } from "../../shared/api/types";
 import { renderApp } from "../../test-utils/render";
+import { seedComposer, takeComposerSeed } from "./model/composerSeed";
+import { setDraft } from "./model/drafts";
+
+class EmptySessionsMock extends MockTransport {
+  private created: Session[] = [];
+  private activeDownloads: DownloadProgress[];
+  private pendingDrafts: EmailDraft[];
+
+  constructor(opts?: { downloads?: DownloadProgress[]; emailDrafts?: EmailDraft[] }) {
+    super();
+    this.activeDownloads = opts?.downloads ?? [];
+    this.pendingDrafts = opts?.emailDrafts ?? [];
+  }
+
+  override async sessions() { return structuredClone(this.created); }
+
+  override async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
+    const s = await super.createSession(input);
+    this.created.unshift(s);
+    return s;
+  }
+
+  override async downloads() { return structuredClone(this.activeDownloads); }
+
+  override async emailDrafts() { return structuredClone(this.pendingDrafts); }
+}
 
 // The chat view inside the whole shell, against the demo transport, in both interface modes. What the browser does with the layout
 // (scrolling, the phone sheet) is in the Playwright tests; here the structure, the rules of each mode and the run of a message.
@@ -27,6 +53,15 @@ describe("chat, simple interface", () => {
     // Every link of the page stays within the 5 allowed simple sections.
     const hrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("#/"));
     expect(hrefs.filter((h) => !/^#\/($|chat(\/|\?|$)|agents(\/|\?|$)|models(\/|\?|$)|settings(\/|\?|$))/.test(h))).toEqual([]);
+    // Idle Simple chat hides raw model IDs, duplicate composer routing, and the idle branch button; uses concise search placeholder.
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(meta).not.toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(within(meta).getByText("Locale")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+    const composer = box().closest(".ws-composer") as HTMLElement;
+    expect(within(composer).queryByText("Locale")).toBeNull();
+    expect(composer).not.toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat");
   });
 
   it("redirects a Developer-only section to Home while keeping Settings accessible in simple mode", async () => {
@@ -53,6 +88,8 @@ describe("chat, simple interface", () => {
     const options = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
     expect(options).toHaveTextContent("Approvazione");
     expect(options).toHaveTextContent("Chiedi");
+    expect(meta).not.toHaveTextContent("Qwen3-8B");
+    expect(options).toHaveTextContent("hf-cache:Qwen/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf");
     await user.keyboard("{Escape}");
     // The model of this conversation can be switched from the same options.
     await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
@@ -105,7 +142,8 @@ describe("chat, simple interface", () => {
     expect(within(strip).getByText("Riepilogo del mattino pronto")).toBeInTheDocument();
     expect(within(strip).getByText("2 proposte in attesa")).toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
-    expect(within(sidebar).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
+    expect(within(sidebar).getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument();
+    expect(sidebar.querySelector(".ws-foot-menu-wrap .nav-badge")).toHaveTextContent("2");
 
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
@@ -140,8 +178,11 @@ describe("chat, simple interface", () => {
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
 
-    // Trigger Kill Switch: halted banner appears in MoreSheet and ProactiveStrip, and Resume clears it.
+    // Trigger Kill Switch: confirmation modal opens, confirming shows halted banner in MoreSheet, and Resume clears it.
     await user.click(within(menu).getByRole("button", { name: /Kill switch/ }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Ferma tutto" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
     expect(await within(menu).findByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
     await user.click(within(menu).getByRole("button", { name: "Riprendi" }));
     await waitFor(() => expect(within(menu).queryByText("Assistente proattivo fermato dal Kill switch")).toBeNull());
@@ -170,6 +211,13 @@ describe("chat, Developer interface", () => {
     expect(screen.getByRole("combobox", { name: "Agente della nuova sessione" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Prompt MCP" })).toBeInTheDocument();
     expect(location.hash).toBe("#/chat/ses_pdf");
+    // Developer mode preserves raw model ID in header, composer footer routing/model metadata, and full search placeholder.
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(meta).toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    const composer = box().closest(".ws-composer") as HTMLElement;
+    expect(within(composer).getByText("Locale")).toBeInTheDocument();
+    expect(composer).toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat e messaggi");
   });
 
   it("a failed run offers the way to the runtime, not a question to the Assistente", async () => {
@@ -199,15 +247,7 @@ describe("chat, Developer interface", () => {
   }, 60_000);
 
   it("allows typing and sending immediately when zero sessions exist", async () => {
-    class EmptySessionsMock extends MockTransport {
-      private created: Session[] = [];
-      override async sessions() { return structuredClone(this.created); }
-      override async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
-        const s = await super.createSession(input);
-        this.created.unshift(s);
-        return s;
-      }
-    }
+    setDraft("__new__", "");
     const { user } = await renderApp({ route: "/chat", mode: "simple", api: new EmptySessionsMock() });
     await screen.findByRole("button", { name: "Inizia una chat" });
     expect(box()).toBeEnabled();
@@ -215,6 +255,84 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
     expect(await within(log()).findByText("Ciao dal workspace vuoto", {}, { timeout: SLOW })).toBeInTheDocument();
   }, 60_000);
+
+  it("consumes queued composer seeds in zero-session chat without leaking into newly created sessions", async () => {
+    takeComposerSeed();
+    setDraft("__new__", "");
+    seedComposer("Scarica il modello di embedding");
+
+    const { user } = await renderApp({ route: "/chat", mode: "simple", api: new EmptySessionsMock() });
+    await screen.findByRole("button", { name: "Inizia una chat" });
+    await waitFor(() => expect(box()).toHaveValue("Scarica il modello di embedding"));
+
+    // Queuing another seed while zero-session draft text exists appends instead of overwriting.
+    act(() => seedComposer("Controlla i documenti locali"));
+    await waitFor(() => expect(box()).toHaveValue("Scarica il modello di embedding\nControlla i documenti locali"));
+
+    // Creating a new session afterward must not receive a stale leaked seed.
+    await user.click(screen.getByRole("button", { name: "Nuova" }));
+    await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
+    expect(box()).toHaveValue("");
+    expect(takeComposerSeed()).toBeNull();
+    setDraft("__new__", "");
+  });
+
+  it("renders DownloadsStrip, DraftsStrip, and ProactiveStrip in zero-session Simple mode and hides them in Developer mode", async () => {
+    const activeDownload: DownloadProgress = {
+      id: "dl_zero",
+      model_id: "qwen3-embed",
+      file: "qwen3-embedding.gguf",
+      received: 50,
+      total: 100,
+      status: "running",
+      provider: "hf",
+      model_ref: "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      variant: "Q8_0",
+      files_total: 1,
+      files_done: 0,
+      speed_bps: 1_000_000,
+      dest: "/tmp/models",
+    };
+    const pendingDraft: EmailDraft = {
+      id: "draft_zero",
+      status: "draft",
+      channel_id: "ch_mail",
+      from: "assistant@example.com",
+      to: ["owner@example.com"],
+      cc: [],
+      bcc: [],
+      subject: "Riepilogo",
+      body: "Bozza pronta per la revisione.",
+      attachments: [],
+      created_by: "assistant",
+      source: "chat",
+      content_hash: "a".repeat(64),
+      revision: 1,
+      created_at: "2026-12-19T08:00:00Z",
+      updated_at: "2026-12-19T08:00:00Z",
+    };
+
+    const simpleView = await renderApp({
+      route: "/chat",
+      mode: "simple",
+      api: new EmptySessionsMock({ downloads: [activeDownload], emailDrafts: [pendingDraft] }),
+    });
+    await screen.findByRole("button", { name: "Inizia una chat" });
+    expect(await screen.findByRole("region", { name: "Download in corso" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Bozze di posta da rivedere" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Aggiornamenti dall'assistente" })).toBeInTheDocument();
+    simpleView.unmount();
+
+    await renderApp({
+      route: "/chat",
+      mode: "developer",
+      api: new EmptySessionsMock({ downloads: [activeDownload], emailDrafts: [pendingDraft] }),
+    });
+    await screen.findByRole("button", { name: "Nuova sessione" });
+    expect(screen.queryByRole("region", { name: "Download in corso" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bozze di posta da rivedere" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Aggiornamenti dall'assistente" })).toBeNull();
+  });
 
   it("pins a chat into the top Pinned group and hides archived chats behind the Archived toggle", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });

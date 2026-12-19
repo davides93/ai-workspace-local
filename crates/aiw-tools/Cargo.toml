@@ -14,12 +14,13 @@ computer-use = ["dep:xcap", "dep:enigo", "dep:image"]
 testing = ["dep:rcgen"]
 
 [dependencies]
-aiw-core.workspace = true
+aiw-core = { workspace = true, features = ["net-http"] }
 async-trait.workspace = true
 base64.workspace = true
 futures.workspace = true
 globset.workspace = true
 ignore.workspace = true
+jiff.workspace = true
 regex.workspace = true
 sha2.workspace = true
 reqwest.workspace = true

@@ -33,6 +33,7 @@ async-trait.workspace = true
 futures.workspace = true
 globset.workspace = true
 ignore.workspace = true
+jiff.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

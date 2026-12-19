@@ -1,5 +1,5 @@
 import { errorMessage } from "../../../shared/lib/errors";
-import { Pill, Panel, CopyButton, KeyValue } from "../../../shared/ui";
+import { AccessibleText, Pill, Panel, CopyButton, KeyValue } from "../../../shared/ui";
 import { usePairingQr } from "../api";
 import { digitsOf, groupCode } from "../model/mesh";
 
@@ -22,7 +22,12 @@ export function PairingCard({ code, address, discovery }: { code?: string; addre
         <div className="stack min-w-0">
           <span className="eyebrow">{t("devices.codice_di_pairing")}</span>
           <div className="row nowrap">
-            <span className="mono pair-code" aria-label={t("devices.codice_di_pairing_2", { p: code ? digitsOf(code).split("").join(" ") : t("devices.non_disponibile") })}>{code ? groupCode(code) : "—"}</span>
+            <AccessibleText
+              className="mono pair-code"
+              label={t("devices.codice_di_pairing_2", { p: code ? digitsOf(code).split("").join(" ") : t("devices.non_disponibile") })}
+            >
+              {code ? groupCode(code) : "—"}
+            </AccessibleText>
             {code && <CopyButton text={digitsOf(code)} label={t("devices.copia")} />}
           </div>
           <span className="muted text-sm">

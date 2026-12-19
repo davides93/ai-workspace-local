@@ -30,5 +30,3 @@ export function useAttachments() {
 
   return { files, add, remove, clear, restore };
 }
-
-export type AttachmentsState = ReturnType<typeof useAttachments>;

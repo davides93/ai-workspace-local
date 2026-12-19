@@ -15,6 +15,10 @@ fn secret_id(id: &str) -> String {
     format!("imap:{id}")
 }
 
+/// Persisted IMAP account ID formatter — intentionally isolated from `crate::slug`.
+/// Preserves `_`, does not collapse consecutive `-`, and trims `-` before truncating to 32 chars.
+/// Changing this output would break persisted `imap:{id}` secret lookups in `set_mail_accounts`
+/// and `mail_account_test`.
 fn slug(s: &str) -> String {
     let t: String =
         s.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
@@ -146,5 +150,25 @@ impl Engine {
             }
             Err(e) => MailAccountTest { ok: false, detail: e.to_string(), folders: vec![] },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slug;
+
+    #[test]
+    fn imap_slug_preserves_underscores_and_repeated_dashes() {
+        assert_eq!(slug("Work_Mail_Account"), "work_mail_account");
+        assert_eq!(slug("my--imap__acct"), "my--imap__acct");
+        assert_eq!(slug("user  name@imap.example.org"), "user--name-imap-example-org");
+        assert_eq!(slug("---leading_and_trailing---"), "leading_and_trailing");
+    }
+
+    #[test]
+    fn imap_slug_truncates_at_32_chars_after_trimming() {
+        let long = format!("{}-tail", "a".repeat(31));
+        assert_eq!(slug(&long), format!("{}-", "a".repeat(31)));
+        assert_eq!(slug(&"x".repeat(40)), "x".repeat(32));
     }
 }

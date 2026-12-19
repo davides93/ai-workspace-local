@@ -654,8 +654,11 @@ impl Engine {
         Ok(ChannelPairing {
             command: format!("/start {code}"),
             code,
-            expires_at: (aiw_core::datetime::Utc::now() + aiw_core::datetime::Duration::from_std(PAIR_TTL).unwrap())
-                .to_rfc3339_opts(aiw_core::datetime::SecondsFormat::Secs, true),
+            expires_at: aiw_core::datetime::format_rfc3339_utc(
+                jiff::Timestamp::now() + jiff::SignedDuration::try_from(PAIR_TTL).unwrap(),
+                aiw_core::datetime::SecondsFormat::Secs,
+                true,
+            ),
         })
     }
 
@@ -742,7 +745,7 @@ impl Engine {
         h.update(ch.kind.as_bytes());
         h.update(serde_json::to_string(&ch.secrets).unwrap_or_default());
         h.update(serde_json::to_string(&ch.settings).unwrap_or_default());
-        h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+        aiw_core::hex_encode(&h.finalize()[..8])
     }
 
     /// Starts the connectors that should run and stops the ones that should not. Called at start and
