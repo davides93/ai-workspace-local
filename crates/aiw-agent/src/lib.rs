@@ -4,6 +4,7 @@ pub mod a2ui;
 pub mod budget;
 pub mod code;
 pub mod fallback;
+pub mod harness_tree;
 pub mod hooks;
 pub mod internal;
 pub mod narrow;
