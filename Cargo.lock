@@ -73,7 +73,6 @@ dependencies = [
  "criterion",
  "futures",
  "globset",
- "regex",
  "rhai",
  "serde",
  "serde_json",
@@ -97,7 +96,6 @@ dependencies = [
  "clap",
  "serde_json",
  "tokio",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -127,11 +125,9 @@ version = "0.5.0-beta.17"
 dependencies = [
  "aiw-core",
  "aiw-engine",
- "aiw-runtimes",
  "aiw-server",
  "aiw-tools",
  "jni",
- "serde",
  "serde_json",
  "tauri",
  "tauri-build",
