@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { cx } from "../../../shared/lib/cx";
 import { relTime } from "../../../shared/lib/format";
 import { Icon, IconButton, Led, type LedTone } from "../../../shared/ui";
@@ -13,7 +13,7 @@ const CHANNEL_NAME = { telegram: "Telegram", slack: "Slack", email: "Email" } as
 const ledTone = (s: Session): LedTone => (s.last_status === "failed" ? "crit" : s.last_status === "running" ? "run" : s.last_status === "cancelled" ? "warn" : s.last_status ? "ok" : "off");
 
 /** Inline rename: Enter saves, Esc (or leaving the field) cancels. */
-function RenameForm({ session, onDone }: { session: Session; onDone: () => void }) {
+function RenameForm({ session, onDone }: { session: Session; onDone: (restoreFocus: boolean) => void }) {
   const rename = useRenameSession();
   const [value, setValue] = useState(session.title);
   const [error, setError] = useState<string | null>(null);
@@ -27,18 +27,18 @@ function RenameForm({ session, onDone }: { session: Session; onDone: () => void 
     e?.preventDefault();
     const v = validateTitle(value);
     if (!v.ok) return setError(v.error);
-    if (v.title === session.title) return onDone();
-    rename.mutate({ id: session.id, title: v.title }, { onSuccess: onDone });
+    if (v.title === session.title) return onDone(true);
+    rename.mutate({ id: session.id, title: v.title }, { onSuccess: () => onDone(true) });
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      onDone();
+      if (!rename.isPending) onDone(true);
     }
   };
   return (
-    <form className="ws-rename" onSubmit={submit} onKeyDown={onKey} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && !rename.isPending && onDone()}>
+    <form className="ws-rename" onSubmit={submit} onKeyDown={onKey} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && !rename.isPending && onDone(false)}>
       <div className="ws-rename-row">
         <input
           ref={input}
@@ -54,7 +54,7 @@ function RenameForm({ session, onDone }: { session: Session; onDone: () => void 
           }}
         />
         <IconButton type="submit" aria-label={t("chat.salva_il_titolo")} icon="check" size={16} disabled={rename.isPending} />
-        <IconButton aria-label={t("chat.annulla_la_modifica")} icon="close" size={16} onClick={onDone} />
+        <IconButton aria-label={t("chat.annulla_la_modifica")} icon="close" size={16} onClick={() => !rename.isPending && onDone(true)} />
       </div>
       {error && <span className="field-error" role="alert">{error}</span>}
     </form>
@@ -81,16 +81,32 @@ export function SessionItem({ session, agentName, active, nested = false, renami
   onDelete: () => void;
 }) {
   const titleId = useId();
+  const renameButtonRef = useRef<HTMLButtonElement>(null);
+  const mainButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
   const status = session.last_status ? RUN_STATUS_LABEL[session.last_status] ?? session.last_status : tr("chat.nessun_run");
   const isPinned = !!session.pinned_at;
   const isArchived = !!session.archived_at;
+
+  useLayoutEffect(() => {
+    if (!renaming && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      (renameButtonRef.current ?? mainButtonRef.current)?.focus();
+    }
+  }, [renaming]);
+
+  const handleRenameDone = (restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus;
+    onRenamed();
+  };
+
   return (
     <li className={cx("ws-session", active && "is-active", nested && "is-branch", isArchived && "is-archived")}>
       {renaming ? (
-        <RenameForm session={session} onDone={onRenamed} />
+        <RenameForm session={session} onDone={handleRenameDone} />
       ) : (
         <>
-          <button type="button" className="ws-session-main" aria-current={active ? "true" : undefined} onClick={onSelect}>
+          <button ref={mainButtonRef} type="button" className="ws-session-main" aria-current={active ? "true" : undefined} onClick={onSelect}>
             <span className="ws-session-title-row">
               {nested && <Icon name="subbranch" size={13} className="ws-session-branch-icon" />}
               {!nested && isPinned && <Icon name="pin" size={12} className="ws-session-pin-icon" />}
@@ -147,7 +163,7 @@ export function SessionItem({ session, agentName, active, nested = false, renami
                 onClick={onArchive}
               />
             )}
-            <IconButton aria-label={t("chat.rinomina_la_sessione")} aria-describedby={titleId} icon="edit" size={14} onClick={onRename} />
+            <IconButton ref={renameButtonRef} aria-label={t("chat.rinomina_la_sessione")} aria-describedby={titleId} icon="edit" size={14} onClick={onRename} />
             <IconButton
               aria-label={t("chat.rifletti_su_questa_conversazione")} aria-describedby={titleId} icon="sparkle" size={14} disabled={reflecting || session.last_status === "running"}
               title={reflecting ? t("chat.l_agente_sta_scrivendo_una") : t("chat.rifletti_su_questa_conversazione_l")} onClick={onReflect}

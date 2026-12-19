@@ -1,5 +1,5 @@
 import { Link } from "../../../app/router";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
@@ -31,7 +31,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export const ChatHeader = memo(function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -91,10 +91,10 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
         {!simple && <IconButton aria-label={t("chat.pannello_del_run")} aria-pressed={inspectorOpen} icon="panel" onClick={onToggleInspector} className={inspectorOpen ? "is-on" : undefined} />}
         {onOpenMenu && (
           <span className="ws-menu-wrap">
-            <button type="button" className="icon-btn ws-menu-btn" aria-label={t("shell.menu")} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
+            <button type="button" className="icon-btn ws-menu-btn" aria-label={menuLabel} title={menuLabel} aria-haspopup="dialog" onClick={onOpenMenu}>
               <Icon name="more" size={18} />
             </button>
-            <InboxBadge />
+            <InboxBadge decorative />
           </span>
         )}
       </div>
@@ -110,7 +110,6 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
                 <Icon name="cube" size={13} />
                 <span className="sr-only">{t("chat.opzioni_conversazione")}: </span>
                 <span className="ws-meta-text">{role ?? profile.name}</span>
-                {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
                 <Icon name="settings" size={13} />
               </button>
             </li>
@@ -120,7 +119,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
               {simple
                 ? <span className="ws-meta-text">{role ?? profile.name}</span>
                 : <Link className="ws-meta-text" to="/models/profiles" title={t("chat.gestisci_i_profili_di_inferenza")}>{profile.name}</Link>}
-              {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
+              {!simple && profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
             </Meta>
           )}
           {profile && routing && (
@@ -182,4 +181,4 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
       )}
     </header>
   );
-}
+});

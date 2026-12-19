@@ -81,4 +81,6 @@ export const uiEn: Record<keyof typeof uiIt, string> = {
   "ui.schema_bad_properties": "{path}: “properties” must be an object.",
   "ui.schema_bad_enum": "{path}: “enum” must be a list.",
   "ui.schema_bad_count": "{path}: “{key}” must be a non-negative integer.",
+  "ui.tabella": "Table",
+  "ui.formula_matematica": "Math formula",
 };

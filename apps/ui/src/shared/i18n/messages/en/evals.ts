@@ -205,4 +205,6 @@ export const evalsEn: Record<keyof typeof evalsIt, string> = {
   "evals.v_grader_criteria": "Enter the grading criteria for the judge.",
   "evals.v_grader_threshold": "Threshold must be a number between 0 and 1.",
   "evals.not_found_item": "{id} (not found)",
+  "evals.la_suite": "suite \"{name}\"",
+  "evals.la_nuova_suite": "the new suite",
 };

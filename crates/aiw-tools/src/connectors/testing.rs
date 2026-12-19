@@ -94,7 +94,7 @@ fn msg(uid: u32, date: &str, text: &str) -> ImapMessage {
 
 /// A message with the headers a mail client would show.
 pub fn imap_message(uid: u32, date: &str, from: &str, subject: &str, body: &str) -> ImapMessage {
-    let now = aiw_core::datetime::Local::now().to_rfc2822();
+    let now = aiw_core::datetime::format_rfc2822(&jiff::Zoned::now());
     msg(
         uid,
         date,
@@ -195,9 +195,9 @@ async fn imap_session(
                 let newest = msgs.iter().map(|m| m.uid).max();
                 msgs.iter().filter(|m| m.uid >= from || Some(m.uid) == newest).map(|m| m.uid.to_string()).collect()
             } else if upper.starts_with("UID SEARCH SINCE ") {
-                let since = aiw_core::datetime::NaiveDate::parse_from_str(cmd["UID SEARCH SINCE ".len()..].trim(), "%d-%b-%Y").ok();
+                let since = jiff::civil::Date::strptime("%d-%b-%Y", cmd["UID SEARCH SINCE ".len()..].trim()).ok();
                 msgs.iter()
-                    .filter(|m| match (since, aiw_core::datetime::NaiveDate::parse_from_str(&m.date, "%Y-%m-%d")) {
+                    .filter(|m| match (since, jiff::civil::Date::strptime("%Y-%m-%d", &m.date)) {
                         (Some(s), Ok(md)) => md >= s,
                         _ => true,
                     })
@@ -215,9 +215,8 @@ async fn imap_session(
             for uid in set.split(',').filter_map(|u| u.parse::<u32>().ok()) {
                 if let Some(m) = msgs.iter().find(|m| m.uid == uid) {
                     let body = &m.raw[..m.raw.len().min(limit)];
-                    let date = aiw_core::datetime::NaiveDate::parse_from_str(&m.date, "%Y-%m-%d")
-                        .map(|d| d.format("%d-%b-%Y").to_string())
-                        .unwrap_or_default();
+                    let date =
+                        jiff::civil::Date::strptime("%Y-%m-%d", &m.date).map(|d| d.strftime("%d-%b-%Y").to_string()).unwrap_or_default();
                     io.get_mut().write_all(out.as_bytes()).await?;
                     out.clear();
                     io.get_mut()

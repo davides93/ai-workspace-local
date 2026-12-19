@@ -1,5 +1,6 @@
 // Design system entry point: import components from "shared/ui".
 export { Icon, type IconName } from "./Icon";
+export { AccessibleText, type AccessibleTextProps } from "./AccessibleText";
 export { Button, IconButton, type ButtonProps, type IconButtonProps } from "./Button";
 export { Pill, Led, Chip, Chips, type PillTone, type LedTone, type LedProps } from "./Pill";
 export { StatusPill, statusTone, statusLabel } from "./StatusPill";
@@ -15,6 +16,7 @@ export { DataTable, type Column } from "./DataTable";
 export { EmptyState, ErrorState, Skeleton, SkeletonLines, PageSkeleton, QueryState } from "./states";
 export { ToastHost } from "./Toast";
 export { CodeBlock, CopyField, CopyButton } from "./CodeBlock";
+export { ScrollRegion, type ScrollRegionProps } from "./ScrollRegion";
 export { Markdown } from "./Markdown";
 export { parseMarkdown, safeHref, type Block as MarkdownBlock, type Inline as MarkdownInline } from "./markdownParse";
 export { InlineText } from "./InlineText";

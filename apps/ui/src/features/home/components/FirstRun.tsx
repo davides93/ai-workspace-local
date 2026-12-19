@@ -3,7 +3,7 @@ import { Link, navigate } from "../../../app/router";
 import { defaultAgentId } from "../../../shared/lib/agents";
 import { cx } from "../../../shared/lib/cx";
 import { formatBytes, formatPercent } from "../../../shared/lib/format";
-import { Button, Icon, Meter, Panel } from "../../../shared/ui";
+import { AccessibleText, Button, Icon, Meter, Panel } from "../../../shared/ui";
 import type { CatalogModel, DownloadProgress, InferenceProfile, LocalModel, RuntimeInfo, SystemInfo } from "../../../shared/api/types";
 import { useAgents } from "../../agents/api";
 import { useCreateSession } from "../../chat/api";
@@ -58,8 +58,8 @@ function stepBody(id: ChecklistId, c: StepContext, done: boolean): { detail: Rea
         actions: job ? <Link to="/models/downloads" className="btn sm">{t("home.vedi_i_download")}</Link> : (
           <>
             {rec && <Button size="sm" variant="primary" icon="download" disabled={c.busy.pull} onClick={() => c.pull(rec.id)}>{t("home.scarica", { name: rec.name })}</Button>}
-            <Link to="/models/discover" className={cx("btn sm", !rec && "primary")}>{rec ? t("home.altri_modelli") : t("home.scopri_modelli")}</Link>
-            {rec && <Link to="/models/catalog" className="btn sm ghost">{t("home.catalogo")}</Link>}
+            <Link to="/models/explore?source=providers" className={cx("btn sm", !rec && "primary")}>{rec ? t("home.altri_modelli") : t("home.scopri_modelli")}</Link>
+            {rec && <Link to="/models/explore" className="btn sm ghost">{t("home.catalogo")}</Link>}
           </>
         ),
       };
@@ -113,7 +113,9 @@ export function FirstRun({ steps, runtimes, models, profile, device, onDismiss }
       title={t("home.per_iniziare")} icon="sparkle" className="hm-firstrun"
       actions={
         <>
-          <span className="faint text-sm num" aria-label={tr("home.passi_su_completati", { done, length: steps.length })}>{t("home.di", { done, length: steps.length })}</span>
+          <AccessibleText className="faint text-sm num" label={tr("home.passi_su_completati", { done, length: steps.length })}>
+            {t("home.di", { done, length: steps.length })}
+          </AccessibleText>
           <Button size="sm" variant="ghost" onClick={onDismiss} title={tr("home.nasconde_questo_elenco")}>{t("home.nascondi")}</Button>
         </>
       }

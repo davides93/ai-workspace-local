@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Button, EmptyState, Icon, QueryState, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
 import { keyed, keyedOne, moveRow, unkeyed, type Keyed } from "../../../shared/lib/keyedList";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { PolicyRule } from "../../../shared/api/types";
 import { useAnalyzeCommand, usePolicy, useSetPolicy, useToolList } from "../api";
@@ -25,6 +26,7 @@ export function PolicyEditor() {
     saved: policy.data?.rules, fromSaved: keyed, toSaved: unkeyed, normalize: normalizeRules,
   });
   const rows = useMemo(() => draft ?? [], [draft]);
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLOListElement, HTMLButtonElement>(rows.length);
 
   const guard = useUnsavedGuard(dirty, { onDiscard: reset });
   const issues = useMemo(() => checkRules(unkeyed(rows), globProblem), [rows]);
@@ -77,15 +79,18 @@ export function PolicyEditor() {
             <EmptyState
               icon="shield" title={t("security.nessuna_regola")}
               description={t("security.senza_regole_decide_solo_la")}
-              action={<Button variant="primary" icon="plus" onClick={add}>{t("security.aggiungi_una_regola")}</Button>}
+              action={<Button ref={fallbackRef} variant="primary" icon="plus" onClick={add}>{t("security.aggiungi_una_regola")}</Button>}
             />
           ) : (
             <div className="stack">
               <div className="rule-head" aria-hidden="true"><span /><span>{t("security.tool_glob")}</span><span>{t("security.pattern_glob_facoltativo")}</span><span>{t("security.azione")}</span><span /></div>
-              <RuleList rows={rows} issues={issues} marks={marks} focusUid={focusUid} tools={tools.data ?? []}
+              <RuleList listRef={listRef} rows={rows} issues={issues} marks={marks} focusUid={focusUid} tools={tools.data ?? []}
                 onChange={change}
                 onMove={(uid, d) => setDraft((r) => moveRow(r, uid, d))}
-                onRemove={(uid) => setDraft((r) => r.filter((x) => x.uid !== uid))} />
+                onRemove={(uid, i) => {
+                  markRemoved(i);
+                  setDraft((r) => r.filter((x) => x.uid !== uid));
+                }} />
               <div><Button icon="plus" onClick={add}>{t("security.aggiungi_regola")}</Button></div>
             </div>
           )}

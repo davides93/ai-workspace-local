@@ -79,4 +79,6 @@ export const uiIt = {
   "ui.schema_bad_properties": "{path}: «properties» deve essere un oggetto.",
   "ui.schema_bad_enum": "{path}: «enum» deve essere un elenco.",
   "ui.schema_bad_count": "{path}: «{key}» deve essere un intero non negativo.",
+  "ui.tabella": "Tabella",
+  "ui.formula_matematica": "Formula matematica",
 } as const;

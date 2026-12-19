@@ -5,8 +5,8 @@
 //! `assets/agent-computer/` (nothing pulled from an AIW registry); the compose file is written next to the agent's folder
 //! and started with `docker compose -p aiw-computer-<id>`. No secret goes into the container's environment.
 //!
-//! Not here yet: a shell inside the container (`sandbox.backend = container`), the screen view for a paired phone, and
-//! digest-pinned base images. Never run against a live Docker/Podman daemon by the author: the command lines are tested
+//! Not here yet: a shell inside the container (`sandbox.backend = container`) and the screen view for a paired phone.
+//! Never run against a live Docker/Podman daemon by the author: the command lines are tested
 //! against a fake runner; see `docs/STATUS.md`.
 //!
 //! Every action is an explicit one: `up` can take minutes and download an image, so it only runs when asked.
@@ -16,7 +16,7 @@ use aiw_core::api::AgentComputer;
 use aiw_core::{Error, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 const DOCKERFILE: &str = include_str!("../assets/agent-computer/Dockerfile");
@@ -38,8 +38,8 @@ pub(crate) type Runner = dyn Fn(&str, &[String], &[(String, String)], &Path, Dur
 /// Progress of the actions asked in this process: `starting`, or the words of a failure. Not stored: after a restart the
 /// answer comes from the engine's own `ps`.
 fn ops() -> &'static Mutex<HashMap<String, Op>> {
-    static OPS: OnceLock<Mutex<HashMap<String, Op>>> = OnceLock::new();
-    OPS.get_or_init(Default::default)
+    static OPS: LazyLock<Mutex<HashMap<String, Op>>> = LazyLock::new(Default::default);
+    &OPS
 }
 #[derive(Clone)]
 enum Op {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, EmptyState, Field, Icon, Input, Panel, QueryState, Select, RowControls, SaveBar, ToolCombobox, UnsavedChangesDialog } from "../../../shared/ui";
 import { keyed, keyedOne, moveRow, unkeyed, type Keyed } from "../../../shared/lib/keyedList";
 import { useDraft } from "../../../shared/lib/useDraft";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { HookConfig, HookEvent } from "../../../shared/api/types";
 import { useHooks, useSetHooks, useToolList } from "../api";
@@ -19,6 +20,7 @@ export function HooksEditor() {
     saved: hooks.data?.hooks, fromSaved: keyed, toSaved: unkeyed, normalize: normalizeHooks,
   });
   const rows = useMemo(() => draft ?? [], [draft]);
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLOListElement, HTMLButtonElement>(rows.length);
   const guard = useUnsavedGuard(dirty, { onDiscard: reset });
   const issues = useMemo(() => checkHooks(unkeyed(rows), globProblem), [rows]);
   const hasError = issues.some((i) => i.level === "error");
@@ -60,11 +62,11 @@ export function HooksEditor() {
             <EmptyState
               icon="terminal" title={t("security.nessun_hook")}
               description={t("security.un_hook_esegue_un_comando")}
-              action={<Button variant="primary" icon="plus" onClick={add}>{t("security.aggiungi_un_hook")}</Button>}
+              action={<Button ref={fallbackRef} variant="primary" icon="plus" onClick={add}>{t("security.aggiungi_un_hook")}</Button>}
             />
           ) : (
             <div className="stack">
-              <ol className="hook-list" aria-label={t("security.hook")}>
+              <ol ref={listRef} className="hook-list" aria-label={t("security.hook")}>
                 {rows.map(({ uid, value: h }, i) => {
                   const info = hookEvent(h.event);
                   const n = i + 1;
@@ -84,7 +86,14 @@ export function HooksEditor() {
                         <Input id={`hook-timeout-${uid}`} className="num" type="number" min={1} max={600} value={Number.isNaN(h.timeout_s) ? "" : h.timeout_s} onChange={(e) => change(uid, { timeout_s: e.target.value === "" ? Number.NaN : Number(e.target.value) })} />
                       </Field>
                       <div className="rule-buttons">
-                        <RowControls index={i} count={rows.length} noun={t("security.l_hook", { n })} onMove={(d) => setDraft((r) => moveRow(r, uid, d))} onRemove={() => setDraft((r) => r.filter((x) => x.uid !== uid))} />
+                        <RowControls
+                          index={i} count={rows.length} noun={t("security.l_hook", { n })}
+                          onMove={(d) => setDraft((r) => moveRow(r, uid, d))}
+                          onRemove={() => {
+                            markRemoved(i);
+                            setDraft((r) => r.filter((x) => x.uid !== uid));
+                          }}
+                        />
                       </div>
                       <Field label={t("security.comando_dell_hook", { n })} htmlFor={`hook-command-${uid}`} className="hook-command">
                         <Input id={`hook-command-${uid}`} mono placeholder="./.aiw/hooks/check.sh" value={h.command} onChange={(e) => change(uid, { command: e.target.value })} autoComplete="off" spellCheck={false} />

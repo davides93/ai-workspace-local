@@ -297,4 +297,6 @@ export const agentsIt = {
   "agents.schema_add_field": "Aggiungi campo",
   "agents.schema_duplicate_field": "Campo duplicato: «{name}».",
   "agents.schema_fix_json_first": "Correggi prima gli errori nel JSON per passare alla vista visuale.",
+  "agents.il_profilo": "il profilo «{name}»",
+  "agents.il_nuovo_profilo": "il nuovo profilo",
 } as const;

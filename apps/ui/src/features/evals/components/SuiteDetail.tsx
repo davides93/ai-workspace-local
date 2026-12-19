@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { navigate } from "../../../app/router";
 import {
-  Button, DecisionDialog, EmptyState, Field, Icon, Input, KeyValueEditor, Panel, RowControls, Segmented, Select, Textarea,
+  Button, DecisionDialog, EmptyState, Field, Icon, Input, KeyValueEditor, Panel, RowControls, Segmented, Select, Textarea, UnsavedChangesDialog,
 } from "../../../shared/ui";
 import { errorMessage } from "../../../shared/lib/errors";
 import { recordToRows, rowsToRecord } from "../../../shared/lib/kvRows";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { EvalGraderSpec, EvalSuite, EvalTask } from "../../../shared/api/types";
 import { useAgentChoices, useProfileChoices } from "../../workflows/api";
 import { useDeleteEvalSuite, useSaveEvalSuite } from "../api";
@@ -73,18 +73,20 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
     () => ({ agents: agentList.map((a) => a.id), profiles: profileList.map((p) => p.id) }),
     [agentList, profileList],
   );
+  const dirty = (isNew || !!saved) && text !== initial;
+  const parsed = useMemo(() => parseSuiteText(text), [text]);
+  const issues = useMemo(
+    () => (parsed.suite ? validateSuite(parsed.suite, validationCtx) : []),
+    [parsed.suite, validationCtx],
+  );
+  const reset = () => { setText(initial); setSchemaBuffers({}); setLocalError(undefined); save.reset(); };
+  const guard = useUnsavedGuard(dirty, { onDiscard: reset });
 
   if (!isNew && !saved) {
     return <EmptyState icon="check" headingLevel={isPhone ? 1 : 3} title={tr("evals.suite_non_trovata")} description={tr("evals.potrebbe_essere_stata_eliminata_da")} />;
   }
 
-  const dirty = text !== initial;
-  const parsed = parseSuiteText(text);
   const shown = parsed.suite ?? saved;
-  const issues = useMemo(
-    () => (parsed.suite ? validateSuite(parsed.suite, validationCtx) : []),
-    [parsed.suite, validationCtx],
-  );
   const hasSchemaBufferError = Object.values(schemaBuffers).some((b) => !!b.error);
 
   const updateSuite = (fn: (s: EvalSuite) => EvalSuite) => {
@@ -127,28 +129,32 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
     setMode("visual");
   };
 
-  const submit = () => {
+  const submit = async (opts?: { navigateAfter?: boolean }): Promise<boolean> => {
     if (!parsed.suite) {
       setLocalError(parsed.error);
-      return;
+      return false;
     }
     const bufferErr = Object.values(schemaBuffers).find((b) => b.error)?.error;
     if (bufferErr) {
       setLocalError(bufferErr);
-      return;
+      return false;
     }
     if (issues.length > 0) {
       setLocalError(issues[0].message);
-      return;
+      return false;
     }
     setLocalError(undefined);
-    save.mutate(parsed.suite, {
-      onSuccess: (s) => {
-        setText(suiteText(s));
-        setSchemaBuffers({});
-        navigate(`/evals/suites?suite=${encodeURIComponent(s.id)}`, { replace: true });
-      },
-    });
+    try {
+      const s = await save.mutateAsync(parsed.suite);
+      setText(suiteText(s));
+      setSchemaBuffers({});
+      if (opts?.navigateAfter !== false) {
+        guard.go(`/evals/suites?suite=${encodeURIComponent(s.id)}`, { replace: true });
+      }
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const error = localError ?? (save.isError ? errorMessage(save.error) : undefined);
@@ -578,14 +584,10 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
         )}
         <p className="faint text-xs row"><Icon name="shield" size={13} /> {trNode("evals.i_grader_eseguono_comandi_con", { code: <code>{tr("evals.command")}</code>, code2: <code>~/.aiw/evals</code> })}</p>
         <div className="row ev-actions">
-          <Button variant="primary" onClick={submit} disabled={save.isPending || hasSchemaBufferError || (!dirty && !isNew)}>
+          <Button variant="primary" onClick={() => void submit()} disabled={save.isPending || hasSchemaBufferError || (!dirty && !isNew)}>
             {save.isPending ? tr("evals.salvataggio") : isNew ? tr("evals.crea_suite") : tr("evals.salva")}
           </Button>
-          <Button
-            variant="ghost"
-            onClick={() => { setText(initial); setSchemaBuffers({}); setLocalError(undefined); save.reset(); }}
-            disabled={!dirty || save.isPending}
-          >
+          <Button variant="ghost" onClick={reset} disabled={!dirty || save.isPending}>
             {tr("evals.annulla_modifiche")}
           </Button>
         </div>
@@ -597,10 +599,17 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
         <DecisionDialog
           title={t("evals.eliminare", { name: saved.name })} confirmLabel={t("evals.elimina")} pending={remove.isPending} error={remove.error}
           onCancel={() => { setDeleting(false); remove.reset(); }}
-          onConfirm={() => remove.mutate(saved.id, { onSuccess: () => { setDeleting(false); navigate("/evals/suites", { replace: true }); } })}
+          onConfirm={() => remove.mutate(saved.id, { onSuccess: () => { setDeleting(false); guard.go("/evals/suites", { replace: true }); } })}
         >
           {tr("evals.la_suite_sparisce_i_report")}</DecisionDialog>
       )}
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={saved ? tr("evals.la_suite", { name: saved.name }) : tr("evals.la_nuova_suite")}
+        onSave={() => submit({ navigateAfter: false })}
+        saving={save.isPending}
+        canSave={!!parsed.suite && !hasSchemaBufferError && issues.length === 0}
+      />
     </div>
   );
 }

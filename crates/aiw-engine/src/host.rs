@@ -41,10 +41,6 @@ pub struct EngineHost {
     /// The run this host serves and the runtime router's plan for it (`runtime_id: "auto"`).
     run_id: Option<String>,
     route: Option<crate::router::RoutePlan>,
-    /// The run's resolved primary `(runtime_id, model)` so explicit remote primary profiles
-    /// chosen by the user stay allowed under default workspace `local_only` (matching `router.rs`),
-    /// while non-primary remote profiles (roles, escalations, compaction) remain blocked.
-    primary_profile: Option<(String, String)>,
     /// The background task this run is a segment of (see `bgtasks`).
     task: Option<crate::bgtasks::RunCtx>,
     /// Cancels a workflow run (kill switch or explicit user cancel).
@@ -70,7 +66,6 @@ impl EngineHost {
             approval_timeout: None,
             run_id: None,
             route: None,
-            primary_profile: None,
             task: None,
             cancel: CancellationToken::new(),
             approval_waited_ms: AtomicU64::new(0),
@@ -91,7 +86,6 @@ impl EngineHost {
             approval_timeout: None,
             run_id: None,
             route: None,
-            primary_profile: None,
             task: None,
             cancel: CancellationToken::new(),
             approval_waited_ms: AtomicU64::new(0),
@@ -111,12 +105,6 @@ impl EngineHost {
     pub fn with_route(mut self, run_id: String, route: Option<crate::router::RoutePlan>) -> Self {
         self.run_id = Some(run_id);
         self.route = route;
-        self
-    }
-    /// Records the run's resolved primary profile so `backend()` can distinguish an explicit
-    /// user-chosen primary remote profile from non-primary role/escalation/compaction profiles.
-    pub fn with_primary_profile(mut self, profile: &InferenceProfile) -> Self {
-        self.primary_profile = Some((profile.runtime_id.clone(), profile.model.clone()));
         self
     }
     /// A background task does not count the time its run spent waiting for the person.
@@ -341,6 +329,10 @@ impl RunHost for EngineHost {
         }
     }
 
+    fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+        self.engine.is_remote_runtime(runtime_id)
+    }
+
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
         let is_remote = self.engine.is_remote_runtime(&profile.runtime_id);
         let policy = self.engine.session_routing_policy(self.session_id.as_deref());
@@ -358,16 +350,11 @@ impl RunHost for EngineHost {
                     .await;
             }
         }
-        // Non-primary profiles (roles, escalations, or direct calls without a RoutePlan) must
-        // obey the session routing policy: blocked in `local_only`, confirmed in `hybrid_ask`.
-        // An explicit remote primary profile chosen by the user follows the same rule as
-        // `router.rs::resolve_runtime_with_mode`: default workspace `local_only` governs automatic
-        // routing and escalation only, so it stays allowed while `privacy.allow_cloud_models` is
-        // enabled and the session is not explicitly tightened to `local_only`.
+        // Remote profiles without a RoutePlan (explicit primary profiles, roles, escalations, or
+        // direct calls) obey the effective session routing policy consistently with
+        // `router.rs::resolve_runtime_with_mode`: blocked in `local_only`, confirmed in `hybrid_ask`.
         if is_remote {
-            let explicit_primary = self.primary_profile.as_ref().is_some_and(|(rt, m)| rt == &profile.runtime_id && m == &profile.model)
-                && !self.engine.session_explicitly_local_only(self.session_id.as_deref());
-            if !policy.allows_remote() && !explicit_primary {
+            if !policy.allows_remote() {
                 return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
             }
             if policy.requires_confirmation() && !Self::take_approved(&self.cloud_approved_for_backend, &profile.runtime_id, &profile.model)
@@ -423,14 +410,7 @@ impl RunHost for EngineHost {
         let policy = self.engine.session_routing_policy(session_id);
         if agent_id.starts_with(crate::REMOTE_PREFIX) {
             let parent_forbids = parent.hybrid.as_ref().is_some_and(|h| !h.allows_cloud());
-            // Explicit team members configured directly by the user follow the same rule as
-            // explicit remote profiles (`router.rs`): workspace default `local_only` governs
-            // automatic routing and model-initiated delegation only, so an explicit top-level
-            // team member stays allowed while `privacy.allow_cloud_models` is enabled and the
-            // session was not explicitly tightened to `local_only`.
-            let explicit_team_member =
-                parent.in_team && parent.depth == 0 && policy.allow_cloud_models && !self.engine.session_explicitly_local_only(session_id);
-            if (!policy.allows_remote() && !explicit_team_member) || parent_forbids {
+            if !policy.allows_remote() || parent_forbids {
                 return Err(self.engine.cloud_egress_blocked_error(agent_id));
             }
             let needs_confirm = policy.requires_confirmation() || parent.hybrid.as_ref().is_some_and(|h| h.mode == "hybrid_ask");
@@ -518,9 +498,12 @@ impl RunHost for EngineHost {
         }
         // Narrow child HybridConfig so a subagent never gains broader cloud access than its parent.
         input.hybrid = self.narrow_child_hybrid(parent.hybrid.as_ref(), &input.profile, policy);
+        // Propagate the parent's effective knowledge collection allowlist so a sub-agent never
+        // widens beyond the parent's agent or per-turn scope.
+        input.knowledge_collections = Engine::effective_kb_scope(&parent.agent.knowledge, parent.knowledge_collections.as_deref());
+        input.system_extra.extend(self.engine.kb_prompt_scoped(&input.agent, input.knowledge_collections.as_deref()));
         let mut host = EngineHost::new(self.engine.clone(), self.session_id.clone(), Some(parent.run_id.clone()))
-            .with_route(run_id.to_string(), child_route)
-            .with_primary_profile(&input.profile);
+            .with_route(run_id.to_string(), child_route);
         host.deny_approvals = self.deny_approvals;
         host.approval_timeout = self.approval_timeout;
         let host = Arc::new(host);
@@ -538,11 +521,11 @@ impl RunHost for EngineHost {
     }
 
     fn kb_available(&self, input: &RunInput) -> bool {
-        self.engine.kb_available(&input.agent.knowledge)
+        self.engine.kb_available_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref())
     }
 
     async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {
-        self.engine.kb_tool(&input.agent.knowledge, name, args).await
+        self.engine.kb_tool_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref(), name, args).await
     }
 
     fn refuse_tool(&self, run_id: &str, tool: &str) -> Option<String> {

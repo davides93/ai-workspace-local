@@ -203,4 +203,6 @@ export const evalsIt = {
   "evals.v_grader_criteria": "Indica i criteri di valutazione per il giudice.",
   "evals.v_grader_threshold": "La soglia deve essere un numero tra 0 e 1.",
   "evals.not_found_item": "{id} (non trovato)",
+  "evals.la_suite": "la suite «{name}»",
+  "evals.la_nuova_suite": "la nuova suite",
 } as const;

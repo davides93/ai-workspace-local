@@ -265,8 +265,8 @@ impl Tool for ListDir {
             let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
             let modified = meta
                 .and_then(|m| m.modified().ok())
-                .and_then(|t| aiw_core::datetime::DateTime::try_from(t).ok())
-                .map(|t| t.format("%Y-%m-%d %H:%M"))
+                .and_then(|t| jiff::Timestamp::try_from(t).ok())
+                .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_default();
             rows.push((is_dir, name, size, modified));
         }
