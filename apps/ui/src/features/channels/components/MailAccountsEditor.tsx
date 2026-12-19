@@ -2,8 +2,9 @@ import "../channels.css";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { MailAccount, MailAccountTest } from "../../../shared/api/types";
-import { Button, Field, Input, QueryState } from "../../../shared/ui";
+import { Button, Field, Input, QueryState, UnsavedChangesDialog } from "../../../shared/ui";
 import { useMailAccounts, useSetMailAccounts, useTestMailAccount } from "../api";
 import { MAIL_ACCOUNT_LIMIT, accountProblem, emptyAccount, hasStoredPassword, parseFolders } from "../model/channels";
 
@@ -46,7 +47,7 @@ function AccountForm({ account, onChange, onRemove }: { account: MailAccount; on
  * «Account di posta (IMAP)» in Settings → «Calendario e posta»: read-only access to a mailbox on a server.
  * The password is kept by the app and never shown again; the assistant reads, it never changes or sends.
  */
-export function MailAccountsEditor() {
+export function MailAccountsEditor({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const saved = useMailAccounts();
   const save = useSetMailAccounts();
   const [draft, setDraft] = useState<MailAccount[] | null>(null);
@@ -57,6 +58,33 @@ export function MailAccountsEditor() {
   const list = draft ?? saved.data ?? [];
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved.data);
   const problem = list.map(accountProblem).find((p) => p !== null) ?? null;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  const guard = useUnsavedGuard(dirty, {
+    onDiscard: () => {
+      setDraft(saved.data ?? []);
+      setError(null);
+    },
+  });
+
+  const saveAccounts = async (): Promise<boolean> => {
+    if (problem !== null) return false;
+    setError(null);
+    try {
+      const next = await save.mutateAsync(list);
+      setDraft(next);
+      toast(tr("channels.account_di_posta_salvati"));
+      return true;
+    } catch (e) {
+      setError(errorMessage(e));
+      return false;
+    }
+  };
+
   return (
     <section className="section" aria-label={t("channels.account_di_posta_imap")}>
       <div className="section-head">
@@ -75,12 +103,19 @@ export function MailAccountsEditor() {
             <div className="row">
               <Button icon="plus" disabled={list.length >= MAIL_ACCOUNT_LIMIT} onClick={() => setDraft([...list, emptyAccount()])}>{t("channels.aggiungi_un_account")}</Button>
               <Button variant="primary" disabled={!dirty || save.isPending || problem !== null} title={problem ?? undefined}
-                onClick={() => { setError(null); save.mutate(list, { onSuccess: (next) => { setDraft(next); toast(tr("channels.account_di_posta_salvati")); }, onError: (e) => setError(errorMessage(e)) }); }}>
+                onClick={() => void saveAccounts()}>
                 {t("channels.salva_gli_account")}</Button>
             </div>
           </div>
         )}
       </QueryState>
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={t("channels.gli_account_di_posta")}
+        onSave={saveAccounts}
+        saving={save.isPending}
+        canSave={problem === null}
+      />
     </section>
   );
 }

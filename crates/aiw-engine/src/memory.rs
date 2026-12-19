@@ -262,6 +262,9 @@ impl Engine {
                     return Some(fixed);
                 }
                 let (runtime, model) = self.embedding_model()?;
+                if self.ensure_runtime_allowed(&runtime, false).is_err() {
+                    return None;
+                }
                 if !has_work(&model) {
                     return None;
                 }
@@ -322,8 +325,8 @@ impl Engine {
     fn check_due(due: Option<&str>) -> Result<Option<String>> {
         match due.map(str::trim) {
             None | Some("") => Ok(None),
-            Some(d) => aiw_core::datetime::DateTime::parse_from_rfc3339(d)
-                .map(|t| Some(t.to_rfc3339()))
+            Some(d) => aiw_core::datetime::parse_rfc3339(d)
+                .map(|(ts, offset)| Some(aiw_core::datetime::format_rfc3339(ts, offset, aiw_core::datetime::SecondsFormat::Auto, false)))
                 .map_err(|_| Error::Invalid(format!("data non valida «{d}»: usa il formato 2026-12-31T09:00:00+01:00"))),
         }
     }
@@ -417,18 +420,26 @@ impl Engine {
             false
         };
         let Some((backend, model)) = self.embed_target(embedder, has_work).await else { return vec![] };
-        let stored = self.0.store.memory_embeddings(filter, &model).unwrap_or_default();
-        if stored.is_empty() {
-            return vec![];
-        }
-        match backend.embed(&model, &[query.to_string()]).await {
-            Ok(mut v) if v.len() == 1 => semantic_rank(&v.remove(0), &stored),
-            Ok(_) => vec![],
+        let mut q = match backend.embed(&model, &[query.to_string()]).await {
+            Ok(v) if v.len() == 1 => v,
+            Ok(_) => return vec![],
             Err(e) => {
                 tracing::debug!("embedding della ricerca non disponibile: {e}");
-                vec![]
+                return vec![];
             }
-        }
+        };
+        let q = q.remove(0);
+        let engine = self.clone();
+        let filter = filter.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut top = crate::kb::TopK::new(CANDIDATES);
+            engine.0.store.memory_scan_embeddings(&filter, &model, |id, v| top.push(id, cosine(&q, v))).ok()?;
+            Some(top.finish())
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
     }
 
     // -------------------------------------------------------------- write
@@ -672,21 +683,27 @@ impl Engine {
     /// `runtime/model` pair, or an installed embedding model that is served right now. Anything
     /// else (OpenAI clients send names like `text-embedding-3-small`) gets the adviser's embedding
     /// model, like the memory and the knowledge base. Never starts or restarts a runtime.
-    async fn embed_target_named(&self, requested: &str) -> Option<EmbedTarget> {
+    async fn embed_target_named(&self, requested: &str) -> Result<Option<EmbedTarget>> {
         let r = requested.trim();
         if !r.is_empty() && self.0.embedder_override.read().unwrap().is_none() {
-            if let Ok(p) = self.profile(r) {
-                // A chat profile is not an embedding model: only one that names an embedding model is used.
-                if crate::defaults::looks_like_embedding_model(&p.model) {
-                    if let Some(b) = self.0.runtimes.embedding_backend(&p.runtime_id, &p.model).await {
-                        return Some((b, p.model));
+            match self.profile(r) {
+                Ok(p) => {
+                    // A chat profile is not an embedding model: only one that names an embedding model is used.
+                    if crate::defaults::looks_like_embedding_model(&p.model) {
+                        self.ensure_runtime_allowed(&p.runtime_id, false)?;
+                        if let Some(b) = self.0.runtimes.embedding_backend(&p.runtime_id, &p.model).await {
+                            return Ok(Some((b, p.model)));
+                        }
                     }
                 }
+                Err(e) if e.is_denied() => return Err(e),
+                Err(_) => {}
             }
             if let Some((rt, m)) = r.split_once('/') {
                 if self.0.runtimes.manifest(rt).is_ok() {
+                    self.ensure_runtime_allowed(rt, false)?;
                     if let Some(b) = self.0.runtimes.embedding_backend(rt, m).await {
-                        return Some((b, m.to_string()));
+                        return Ok(Some((b, m.to_string())));
                     }
                 }
             }
@@ -702,19 +719,20 @@ impl Engine {
                 None
             };
             if let Some(rt) = runtime {
+                self.ensure_runtime_allowed(rt, false)?;
                 if let Some(b) = self.0.runtimes.embedding_backend(rt, r).await {
-                    return Some((b, r.to_string()));
+                    return Ok(Some((b, r.to_string())));
                 }
             }
         }
-        self.embed_target(Embedder::Auto, |_| true).await
+        Ok(self.embed_target(Embedder::Auto, |_| true).await)
     }
 
     /// The vectors of `texts` for the gateway (`POST /v1/embeddings`), with the model that made
     /// them. `None`: no embedding model is available (the caller answers 503). The model has to be
     /// running already: nothing is started for it.
     pub async fn embed_texts(&self, requested: &str, texts: &[String]) -> Result<Option<(String, Vec<Vec<f32>>)>> {
-        let Some((backend, model)) = self.embed_target_named(requested).await else { return Ok(None) };
+        let Some((backend, model)) = self.embed_target_named(requested).await? else { return Ok(None) };
         let mut vectors = Vec::with_capacity(texts.len());
         for batch in texts.chunks(EMBED_BATCH * 4) {
             let v = backend.embed(&model, batch).await?;

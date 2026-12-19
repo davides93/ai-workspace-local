@@ -126,3 +126,77 @@ pub fn normalize(p: &Path) -> PathBuf {
     }
     out
 }
+
+/// Canonicalises `p` even when its tail does not exist yet: the deepest existing ancestor is
+/// canonicalised (on Windows this yields the `\\?\` form and expands 8.3 short names) and the
+/// missing components are appended, so paths compare equal whether or not the folder exists.
+///
+/// Returns `None` when a component exists on disk but cannot be resolved (a dangling or looping
+/// symlink) or when no prefix of `p` exists on disk.
+pub fn canonical_lenient(p: &Path) -> Option<PathBuf> {
+    // Walk by components, not by `file_name()`: it is `None` for a trailing `..`, which would
+    // make the walk give up and leave a symlinked ancestor (such as macOS's `/var` -> `/private/var`)
+    // unresolved.
+    let comps: Vec<std::path::Component> = p.components().collect();
+    for k in (1..=comps.len()).rev() {
+        let prefix: PathBuf = comps[..k].iter().collect();
+        if std::fs::symlink_metadata(&prefix).is_ok() {
+            let mut base = std::fs::canonicalize(&prefix).ok()?;
+            base.extend(&comps[k..]);
+            return Some(base);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_lenient_resolves_missing_tail_against_existing_ancestor() {
+        let d = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        assert_eq!(canonical_lenient(&d.path().join("a/b/c")), Some(real.join("a/b/c")));
+        assert_eq!(canonical_lenient(d.path()), Some(real.clone()));
+        assert_eq!(canonical_lenient(&d.path().join("x/../y")), Some(real.join("x/../y")));
+        assert_eq!(canonical_lenient(&d.path().join("x/..")), Some(real.join("x/..")));
+    }
+
+    /// A symlinked ancestor (macOS: `/var` -> `/private/var`) must be resolved even when the
+    /// missing tail contains `..`.
+    #[cfg(unix)]
+    #[test]
+    fn canonical_lenient_resolves_a_symlinked_ancestor() {
+        let d = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        std::fs::create_dir(real.join("target")).unwrap();
+        std::os::unix::fs::symlink(real.join("target"), real.join("link")).unwrap();
+        let t = real.join("target");
+        assert_eq!(canonical_lenient(&real.join("link/a/b")), Some(t.join("a/b")));
+        assert_eq!(canonical_lenient(&real.join("link/x/../y")), Some(t.join("x/../y")));
+        assert_eq!(canonical_lenient(&real.join("link/x/..")), Some(t.join("x/..")));
+        assert_eq!(canonical_lenient(&real.join("link")), Some(t));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_lenient_returns_none_for_dangling_and_looping_symlinks() {
+        let d = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        std::os::unix::fs::symlink(real.join("does-not-exist"), real.join("dangling")).unwrap();
+        std::os::unix::fs::symlink(real.join("loop_b"), real.join("loop_a")).unwrap();
+        std::os::unix::fs::symlink(real.join("loop_a"), real.join("loop_b")).unwrap();
+
+        assert_eq!(canonical_lenient(&real.join("dangling")), None);
+        assert_eq!(canonical_lenient(&real.join("dangling/child")), None);
+        assert_eq!(canonical_lenient(&real.join("loop_a")), None);
+        assert_eq!(canonical_lenient(&real.join("loop_a/child")), None);
+    }
+
+    #[test]
+    fn canonical_lenient_returns_none_for_missing_roots() {
+        assert_eq!(canonical_lenient(Path::new("")), None);
+        assert_eq!(canonical_lenient(Path::new("aiw-nonexistent-root-dir-9f3c2a/sub/file")), None);
+    }
+}

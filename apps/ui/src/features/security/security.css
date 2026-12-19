@@ -18,10 +18,10 @@
 /* ---------- Editable rows (rules, hooks) ---------- */
 .rule-list, .hook-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .rule-head, .rule-row {
-  display: grid; align-items: end; gap: var(--space-2) var(--space-3);
+  display: grid; align-items: start; gap: var(--space-2) var(--space-3);
   grid-template-columns: 1.75rem minmax(0, 1fr) minmax(0, 1.4fr) 8.5rem 12.5rem;
 }
-.rule-head { padding: 0 var(--space-3) 0 calc(var(--space-3) + 4px); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-faint); }
+.rule-head { align-items: end; padding: 0 var(--space-3) 0 calc(var(--space-3) + 4px); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-faint); }
 .rule-row, .hook-row {
   position: relative; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
   border-left-width: 4px;
@@ -32,10 +32,10 @@
 .rule-row[data-mark="winner"] { background: var(--accent-soft); border-color: var(--accent); border-left-color: var(--accent); }
 .rule-row[data-mark="match"] { border-color: var(--line-strong); background: var(--surface-2); }
 .rule-n {
-  width: 1.5rem; height: 1.5rem; display: grid; place-items: center; align-self: center; border-radius: 50%;
+  width: 1.5rem; height: 1.5rem; display: grid; place-items: center; align-self: start; margin-top: 0.35rem; border-radius: 50%;
   background: var(--surface-3); color: var(--fg-muted); font: 600 var(--fs-xs) var(--font-mono);
 }
-.rule-buttons { display: flex; align-items: center; gap: var(--space-2); justify-content: flex-end; align-self: end; min-height: 2.25rem; }
+.rule-buttons { display: flex; align-items: center; gap: var(--space-2); justify-content: flex-end; align-self: start; min-height: 2.25rem; }
 .rule-issues { grid-column: 2 / -1; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 
 /* The labels are read by assistive technology; they show only where the column headings do not. */
@@ -44,7 +44,7 @@
 }
 
 .hook-row {
-  display: grid; align-items: end; gap: var(--space-2) var(--space-3);
+  display: grid; align-items: start; gap: var(--space-2) var(--space-3);
   grid-template-columns: 1.75rem minmax(0, 1.2fr) minmax(0, 1fr) 6rem 7rem;
   border-left-color: var(--info);
 }
@@ -85,7 +85,7 @@ table.data tr.current-os th.cell-os { background: var(--accent-soft); }
   .rule-row { grid-template-columns: 1.75rem minmax(0, 1fr) auto; }
   .rule-row .rule-tool, .rule-row .rule-pattern { grid-column: 2 / -1; }
   .rule-row .rule-action { grid-column: 2 / 3; }
-  .rule-row .rule-buttons { grid-column: 3 / 4; }
+  .rule-row .rule-buttons { grid-column: 3 / 4; align-self: end; }
   .rule-row .field > label, .hook-row .field > label {
     position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal;
     font-size: var(--fs-xs); font-weight: 600; color: var(--fg-muted);

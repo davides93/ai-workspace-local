@@ -1,4 +1,4 @@
-import type { Transport, TransportCapabilities } from "../transport";
+import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
 import { ApiError } from "../http";
 import { isSecretName } from "../../lib/secrets";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES, guessKind, humanSize } from "../../lib/attachments";
@@ -9,12 +9,12 @@ import { mockSpeak, mockTtsStatus } from "./voice";
 import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
 import type { BrowserViewRequests, BrowserViewStatus } from "../types";
 import type {
-  AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
+  AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, KillResult, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
   ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
-  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic,
+  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, WorkspaceEvent, WorkspaceTopic, HarnessSummary,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -187,25 +187,58 @@ export class MockTransport implements Transport {
     folderGrants.splice(i, 1);
     return { supported: system.folder_access === true, folders: structuredClone(folderGrants) };
   }
-  async kill() {
+  async kill(): Promise<KillResult> {
+    let runsCount = 0;
+    for (const s of sessions) {
+      if (s.last_status === "running" || s.last_status === "waiting_approval") {
+        s.last_status = "cancelled";
+        runsCount += 1;
+      }
+    }
+    const approvalsCount = this.pendingApprovals.size;
     for (const [, p] of this.pendingApprovals) p.resolve(false);
     this.taskStore.killSwitch();
     proactiveState.killed = true;
+    let workflowsCount = 0;
     for (const r of workflowRuns) {
       if (r.status === "running" || r.status === "waiting_approval") {
         r.status = "cancelled";
         r.pause_reason = "kill_switch";
-        r.pause_text = "Fermato dal pulsante di emergenza: riparte solo quando riattivi l'automazione nelle impostazioni.";
+        r.pause_text = "Fermato dal pulsante di emergenza: riprendi l'automazione in background per continuare.";
         r.finished_at = now();
+        workflowsCount += 1;
       }
     }
+    const questionsCount = this.ask.openQuestions().length;
+    const secretRequestsCount = this.ask.openSecrets().length;
     this.ask.cancelRun();
+    let trainingCount = 0;
+    for (const j of training.jobs) {
+      if (j.status === "queued" || j.status === "running") {
+        training.cancelJob(j.id);
+        trainingCount += 1;
+      }
+    }
+    const channelsCount = chan.killChannels();
+    const browserClosed = this.browser.state().running;
     this.browser.endHandover();
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "kill", detail: "Kill switch premuto dalla UI" });
     this.emitWorkspaceEvent("approvals");
     this.emitWorkspaceEvent("tasks");
     this.emitWorkspaceEvent("proposals");
+    this.emitWorkspaceEvent("channels");
     this.emitWorkspaceEvent("system");
+    return {
+      runs: runsCount,
+      workflows: workflowsCount,
+      approvals: approvalsCount,
+      questions: questionsCount,
+      secret_requests: secretRequestsCount,
+      training: trainingCount,
+      channels: channelsCount,
+      sidecars: 0,
+      browser: browserClosed,
+    };
   }
 
   async runtimes() { return runtimes.map(localizeMockRuntime); }
@@ -1276,12 +1309,13 @@ export class MockTransport implements Transport {
   private workspaceListeners = new Set<(e: WorkspaceEvent) => void>();
   private unsubDrafts?: () => void;
 
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void) {
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void {
+    callbacks?.onStatus?.("connected");
     (this.runLog.get(runId) ?? []).forEach(onEvent);
     const set = this.runListeners.get(runId) ?? new Set();
     set.add(onEvent);
     this.runListeners.set(runId, set);
-    return () => set.delete(onEvent);
+    return () => { set.delete(onEvent); };
   }
 
   subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void) {
@@ -1352,7 +1386,14 @@ export class MockTransport implements Transport {
     return structuredClone(f);
   }
 
-  async startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments: AttachmentUpload[] = []) {
+  async startRun(
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments: AttachmentUpload[] = [],
+    _knowledgeCollections: string[] = [],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const stored = this.storeAttachments(sessionId, attachments);
@@ -2079,6 +2120,32 @@ export class MockTransport implements Transport {
     const text = VOICE_DEMO_SENTENCES[this.voiceTurn++ % VOICE_DEMO_SENTENCES.length];
     // 16 kHz mono 16-bit: 32 bytes per millisecond after the 44-byte header.
     return { text, language: "it", backend: "whisper.cpp server · ggml-large-v3-turbo-q5_0", duration_ms: Math.round(Math.max(0, wav.size - 44) / 32), elapsed_ms: 640 };
+  }
+
+  private savedHarnesses: HarnessSummary[] = [
+    { id: "hrn_demo", scope: "agent", agent_id: "operator", domain: null, active: 1, versions: [0, 1] },
+  ];
+
+  async harnesses() {
+    return structuredClone(this.savedHarnesses);
+  }
+
+  async importHarness(agentId: string): Promise<HarnessSummary> {
+    if (!agents.some((agent) => agent.id === agentId)) throw new ApiError(404, "Agent not found");
+    if (this.savedHarnesses.some((item) => item.agent_id === agentId)) throw new ApiError(409, "Agent already imported");
+    const harness: HarnessSummary = {
+      id: `hrn_${agentId}`, scope: "agent", agent_id: agentId, domain: null, active: 0, versions: [0],
+    };
+    this.savedHarnesses.push(harness);
+    return structuredClone(harness);
+  }
+
+  async activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary> {
+    const harness = this.savedHarnesses.find((item) => item.id === id);
+    if (!harness || !harness.versions.includes(version)) throw new ApiError(404, "Version not found");
+    if (harness.active !== expectedActive) throw new ApiError(409, "The active version changed");
+    harness.active = version;
+    return structuredClone(harness);
   }
 
   async config() {

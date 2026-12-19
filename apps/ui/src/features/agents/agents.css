@@ -85,8 +85,7 @@
 /* ---------- Phones: the detail is its own page, so the page chrome above it steps aside ---------- */
 @media (max-width: 700px) {
   .check-inline { min-height: 32px; }
-  .agents-page:has(.agents-ws[data-detail="open"]) > .page-head,
-  .agents-page:has(.agents-ws[data-detail="open"]) > .agents-tabs { display: none; }
+  .agents-page:has(.agents-ws[data-detail="open"]) > .page-head { display: none; }
   /* Nothing is open on the phone list: no row looks selected. */
   .agents-ws[data-detail="closed"] .list-item[aria-current="true"] { background: transparent; }
   .agents-ws[data-detail="closed"] .agent-item[aria-current="true"] > svg { color: var(--fg-muted); }

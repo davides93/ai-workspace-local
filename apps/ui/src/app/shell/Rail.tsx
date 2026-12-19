@@ -59,7 +59,7 @@ function writeStoredGroups(next: ExpandedGroups): void {
  * middle navigation list (with collapsible Developer groups persisted in localStorage), and a pinned footer
  * keeping KillSwitch always reachable without scrolling.
  */
-export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId; onOpenPalette: () => void; onOpenMenu: () => void }) {
+export function Rail({ current, onOpenPalette, onOpenMenu, onKill }: { current?: RouteId; onOpenPalette: () => void; onOpenMenu: () => void; onKill: () => void }) {
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
   const [mode] = useUiMode();
@@ -67,9 +67,10 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
   const simple = mode === "simple";
   const showNav = hasNavigation(ROUTES, mode);
   const openProposals = useOpenProposalCount();
-  const menuLabel = openProposals > 0
-    ? `${t("shell.menu")} · ${openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals })}`
-    : t("shell.menu");
+  const proposalCountLabel = openProposals > 0
+    ? (openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals }))
+    : null;
+  const menuLabel = proposalCountLabel ? `${t("shell.menu")} · ${proposalCountLabel}` : t("shell.menu");
   const [expanded, setExpanded] = useState<ExpandedGroups>(() => {
     const initial: ExpandedGroups = { ...DEFAULT_EXPANDED, ...readStoredGroups() };
     const activeGroup = groupOfRoute(current);
@@ -119,8 +120,9 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
             <button type="button" className="rail-search rail-menu" aria-haspopup="dialog" onClick={onOpenMenu} title={menuLabel}>
               <Icon name="more" size={16} />
               <span className="nav-text">{t("shell.menu")}</span>
+              {proposalCountLabel && <>{" "}<span className="sr-only">{proposalCountLabel}</span></>}
             </button>
-            <InboxBadge />
+            <InboxBadge decorative />
           </div>
         )}
       </div>
@@ -171,7 +173,7 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
       </div>
 
       <div className="rail-foot">
-        <KillSwitch />
+        <KillSwitch onTrigger={onKill} />
       </div>
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </nav>

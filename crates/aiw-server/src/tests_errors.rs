@@ -518,7 +518,6 @@ async fn runtime_installation_api() {
 mod updates {
     use super::*;
     use axum::routing::get;
-    use sha2::{Digest, Sha256};
 
     const REPO: &str = "davides93/ai-workspace-local";
     const FILE: &[u8] = b"installer bytes";
@@ -527,7 +526,7 @@ mod updates {
     async fn fake_github(good_checksum: bool) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
-        let hash: String = Sha256::digest(FILE).iter().map(|b| format!("{b:02x}")).collect();
+        let hash = aiw_core::sha256_hex(FILE);
         let sums_hash = if good_checksum { hash } else { "0".repeat(64) };
         let asset = |name: &str| json!({"name": name, "size": FILE.len(), "browser_download_url": format!("{base}/dl/{name}")});
         let assets = |v: &str| {

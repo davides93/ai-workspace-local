@@ -229,7 +229,10 @@ fn history_skips_blocked_prompts_and_notes() {
 async fn attach_engine(caps: Option<Vec<&str>>) -> (Engine, ScriptedBackend, tempfile::TempDir, tempfile::TempDir) {
     let (e, d, w) = engine(vec![]).await;
     let backend = ScriptedBackend::new(vec![ScriptedBackend::text_turn("visto"), ScriptedBackend::text_turn("ancora")]);
-    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+    e.register_native_runtime("llama-server", Arc::new(backend.clone()));
+    let mut p = e.profile("default").unwrap();
+    p.runtime_id = "llama-server".into();
+    e.save_profile(p).unwrap();
     if let Some(caps) = caps {
         *e.0.models.write().unwrap() = vec![LocalModel {
             id: "scripted".into(),

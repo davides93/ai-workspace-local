@@ -15,11 +15,11 @@ async fn wait_status(app: &Router, id: &str, status: &str) -> Value {
 }
 
 fn quiet_now() -> String {
-    let n = aiw_core::datetime::Local::now();
+    let n = jiff::Zoned::now();
     format!(
         "{}-{}",
-        (n - aiw_core::datetime::Duration::hours(1)).format("%H:%M"),
-        (n + aiw_core::datetime::Duration::hours(1)).format("%H:%M")
+        (&n - jiff::SignedDuration::from_hours(1)).strftime("%H:%M"),
+        (&n + jiff::SignedDuration::from_hours(1)).strftime("%H:%M")
     )
 }
 
