@@ -28,7 +28,6 @@ use super::smtp::{self, Attach, Outgoing};
 use super::*;
 use aiw_tools::{SandboxMode, ToolContext};
 use base64::Engine as _;
-use sha2::{Digest, Sha256};
 
 const MAX_BODY_CHARS: usize = 100_000;
 const MAX_SUBJECT_CHARS: usize = 300;
@@ -110,10 +109,6 @@ fn mime_of(name: &str) -> &'static str {
         Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         _ => "application/octet-stream",
     }
-}
-
-fn sha_hex(data: &[u8]) -> String {
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Characters that print as nothing, or change the direction of the text around them (zero-width and bidirectional
@@ -249,7 +244,7 @@ impl Engine {
             d.references,
             attachments
         ]);
-        sha_hex(canonical.to_string().as_bytes())
+        aiw_core::sha256_hex(canonical.to_string().as_bytes())
     }
 
     fn draft_tool_ctx(&self) -> ToolContext {
@@ -274,7 +269,7 @@ impl Engine {
                 return Err(Error::Invalid(format!("«{raw}» è troppo grande da allegare (al massimo {} MB)", MAX_FILE_BYTES >> 20)));
             }
             let data = std::fs::read(&path).map_err(|e| Error::Invalid(format!("non riesco a leggere «{raw}»: {e}")))?;
-            let sha = sha_hex(&data);
+            let sha = aiw_core::sha256_hex(&data);
             if files.iter().any(|f| f.sha256 == sha) {
                 continue;
             }
@@ -358,12 +353,12 @@ impl Engine {
 
     /// Another draft with the same content that was not refused and is recent: worth a look before sending.
     fn draft_twin(d: &EmailDraft, all: &[EmailDraft]) -> Option<String> {
-        let now = aiw_core::datetime::Utc::now();
+        let now = jiff::Timestamp::now();
         all.iter()
             .filter(|o| o.id != d.id && matches!(o.status.as_str(), "draft" | "sending" | "sent" | "uncertain"))
             .filter(|o| {
-                aiw_core::datetime::DateTime::parse_from_rfc3339(&o.created_at)
-                    .is_ok_and(|t| (now - t.to_utc()).to_std().is_ok_and(|age| age < DUPLICATE_WINDOW))
+                aiw_core::datetime::parse_rfc3339(&o.created_at)
+                    .is_ok_and(|(t, _)| Duration::try_from(now.duration_since(t)).is_ok_and(|age| age < DUPLICATE_WINDOW))
             })
             .find(|o| o.content_hash == d.content_hash)
             .map(|o| o.id.clone())
@@ -375,9 +370,9 @@ impl Engine {
     fn drafts_recover(&self) {
         let inflight = self.0.channels.drafts.inflight.lock().unwrap().clone();
         for d in self.drafts_raw().into_iter().filter(|d| d.status == "sending" && !inflight.contains(&d.id)) {
-            let stale = aiw_core::datetime::DateTime::parse_from_rfc3339(&d.updated_at)
+            let stale = aiw_core::datetime::parse_rfc3339(&d.updated_at)
                 .ok()
-                .is_some_and(|t| (aiw_core::datetime::Utc::now() - t.to_utc()).to_std().is_ok_and(|age| age > STUCK_AFTER));
+                .is_some_and(|(t, _)| Duration::try_from(jiff::Timestamp::now().duration_since(t)).is_ok_and(|age| age > STUCK_AFTER));
             if stale {
                 let _ = self.draft_transition(&d.id, &["sending"], |d| {
                     d.status = "uncertain".into();
@@ -656,7 +651,7 @@ impl Engine {
         let mut attachments = Vec::with_capacity(files.len());
         for f in &files {
             let data = base64::engine::general_purpose::STANDARD.decode(&f.data).map_err(|_| mismatch())?;
-            if data.len() as u64 != f.size || sha_hex(&data) != f.sha256 {
+            if data.len() as u64 != f.size || aiw_core::sha256_hex(&data) != f.sha256 {
                 return Err(mismatch());
             }
             attachments.push(Attach { name: f.name.clone(), mime: f.mime.clone(), data });

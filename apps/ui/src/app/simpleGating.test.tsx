@@ -94,7 +94,7 @@ describe("Models controls never link to blocked /runtimes in Simple mode", () =>
   });
 
   it("InstallRuntimeAction stays in Simple mode with inline status instead of navigating to /runtimes", async () => {
-    location.hash = "#/models/catalog";
+    location.hash = "#/models/explore";
     const api = makeApi("simple");
     const runtimes = await api.runtimes();
     const target = { ...runtimes[0], id: "llama-server", name: "llama.cpp", install_auto: true, status: "installable" as const };
@@ -109,7 +109,7 @@ describe("Models controls never link to blocked /runtimes in Simple mode", () =>
     const btn = await screen.findByRole("button", { name: "Installa llama.cpp" });
     await user.click(btn);
     await expect(screen.findByText("Installazione di llama.cpp avviata in background.")).resolves.toBeInTheDocument();
-    expect(location.hash).toBe("#/models/catalog");
+    expect(location.hash).toBe("#/models/explore");
   });
 });
 
@@ -143,7 +143,7 @@ describe("SettingsView Simple vs Developer gating", () => {
 });
 
 describe("AgentsView and ModelsView Simple vs Developer gating", () => {
-  it("AgentsView uses Assistants heading, hides Inference profiles tab, hides Routing/Output/Budget, and hides raw policy IDs in Simple mode", async () => {
+  it("AgentsView uses Assistants heading, hides Inference profiles link, hides Routing/Output/Budget, and hides raw policy IDs in Simple mode", async () => {
     const api = makeApi("simple");
     const { container } = renderIn(
       <RouteProvider value={{ params: { agentId: "operator" }, query: {} }}>
@@ -154,14 +154,14 @@ describe("AgentsView and ModelsView Simple vs Developer gating", () => {
 
     await expect(screen.findByRole("heading", { name: "Assistenti", level: 1 })).resolves.toBeInTheDocument();
     await expect(screen.findByRole("heading", { name: "Identità" })).resolves.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Profili di inferenza" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Profili di inferenza/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Router" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Risposta" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Budget" })).not.toBeInTheDocument();
     expect(container.querySelector(".choice-card code")).toBeNull();
   });
 
-  it("AgentsView restores Inference profiles tab, Routing/Output/Budget, and raw policy IDs in Developer mode", async () => {
+  it("AgentsView restores Inference profiles link, Routing/Output/Budget, and raw policy IDs in Developer mode", async () => {
     const api = makeApi("developer");
     const { container } = renderIn(
       <RouteProvider value={{ params: { agentId: "operator" }, query: {} }}>
@@ -172,7 +172,9 @@ describe("AgentsView and ModelsView Simple vs Developer gating", () => {
 
     await expect(screen.findByRole("heading", { name: "Agenti", level: 1 })).resolves.toBeInTheDocument();
     await expect(screen.findByRole("heading", { name: "Router" })).resolves.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Profili di inferenza" })).toBeInTheDocument();
+    const profileLinks = screen.getAllByRole("link", { name: /Profili di inferenza/ });
+    expect(profileLinks.length).toBeGreaterThanOrEqual(1);
+    for (const link of profileLinks) expect(link).toHaveAttribute("href", "#/models/profiles");
     expect(screen.getByRole("heading", { name: "Risposta" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Budget" })).toBeInTheDocument();
     expect(container.querySelector(".choice-card code")).not.toBeNull();

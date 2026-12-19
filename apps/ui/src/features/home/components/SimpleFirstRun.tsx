@@ -121,7 +121,7 @@ export function SimpleFirstRunPanel({ state, models, runtimes, profile, device, 
         <div className="row">
           {action === "go" && <Button variant="primary" icon={state.kind === "chat" ? "plus" : "download"} disabled={busy && !error} onClick={go}>{error && working ? t("home.riprova") : label}</Button>}
           {action === "developer" && <Button onClick={() => showAll("/")}>{t("home.mostra_tutte_le_sezioni")}</Button>}
-          {action === "models" && <Button variant="primary" onClick={() => navigate("/models/discover")}>{t("models.scopri_modelli")}</Button>}
+          {action === "models" && <Button variant="primary" onClick={() => navigate("/models/explore?source=providers")}>{t("models.scopri_modelli")}</Button>}
         </div>
       </div>
     </Panel>

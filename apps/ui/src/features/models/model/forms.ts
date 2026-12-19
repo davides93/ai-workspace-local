@@ -1,16 +1,8 @@
 import type { ModelProviderInfo, PullRequest } from "../../../shared/api/types";
+import { isHttpUrl } from "../../../shared/lib/url";
 
 import { t as tr } from "../../../shared/i18n";
 // Validation and request building of the two hand-written forms: direct URL and provider settings.
-
-export function isHttpUrl(value: string): boolean {
-  try {
-    const u = new URL(value.trim());
-    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname !== "";
-  } catch {
-    return false;
-  }
-}
 
 export interface UrlFormValues {
   url: string;

@@ -289,4 +289,6 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.subtitle_simple": "Choose how each assistant introduces itself, which model it uses, and how it helps you.",
   "agents.nuovo_assistente": "New assistant",
   "agents.scarichi_i_modelli_in_semplice": "Download models in",
+  "agents.il_profilo": "profile \"{name}\"",
+  "agents.il_nuovo_profilo": "the new profile",
 };

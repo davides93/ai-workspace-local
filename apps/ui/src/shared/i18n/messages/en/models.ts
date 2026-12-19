@@ -7,6 +7,12 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.sezioni_dei_modelli": "Model sections",
   "models.galleria": "Gallery",
   "models.disponibili_qui": "Available here",
+  "models.esplora": "Explore",
+  "models.esplora_modelli": "Explore models",
+  "models.sorgente_modelli": "Model source",
+  "models.curati": "Curated",
+  "models.provider_online": "Online providers",
+  "models.scelti_per_dispositivo": "Device picks",
   "models.profili": "Profiles",
   "models.scopri": "Discover",
   "models.download": "Downloads",
@@ -317,4 +323,5 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.apri_i_runtime_in_sviluppatore": "Open runtimes in Developer view",
   "models.installazione_avviata_toast": "Started installing {name}",
   "models.installazione_in_corso": "Installing {name} in the background.",
+  "models.il_provider": "provider \"{name}\"",
 };

@@ -287,4 +287,6 @@ export const agentsIt = {
   "agents.subtitle_simple": "Scegli come si presenta, quale modello usa e come ti aiuta ogni assistente.",
   "agents.nuovo_assistente": "Nuovo assistente",
   "agents.scarichi_i_modelli_in_semplice": "Scarichi i modelli in",
+  "agents.il_profilo": "il profilo «{name}»",
+  "agents.il_nuovo_profilo": "il nuovo profilo",
 } as const;

@@ -18,8 +18,9 @@
 use crate::proactive::Wake;
 use crate::{Engine, EngineOptions};
 use aiw_core::api::{BackgroundRequest, BackgroundSummary, LocalNotice, Proposal};
-use aiw_core::datetime::{DateTime, Local};
+use aiw_core::datetime::{format_rfc3339_zoned, SecondsFormat};
 use aiw_core::{Error, Result};
+use jiff::Zoned;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -84,22 +85,17 @@ impl Engine {
     /// One proactive check woken by the system, inside `budget`. Never returns an error for something a tick would
     /// skip (those come back as `outcome: "skipped"` with the reason); an error means the engine itself failed.
     pub async fn proactive_background_tick(&self, req: &BackgroundRequest) -> Result<BackgroundSummary> {
-        self.proactive_background_tick_at(req, Local::now()).await
+        self.proactive_background_tick_at(req, Zoned::now()).await
     }
 
     /// [`Self::proactive_background_tick`] with the clock as a parameter.
-    pub async fn proactive_background_tick_at(&self, req: &BackgroundRequest, now: DateTime<Local>) -> Result<BackgroundSummary> {
+    pub async fn proactive_background_tick_at(&self, req: &BackgroundRequest, now: Zoned) -> Result<BackgroundSummary> {
         let budget = Duration::from_secs(req.budget_s.unwrap_or(DEFAULT_BUDGET_S).clamp(MIN_BUDGET_S, MAX_BUDGET_S) as u64);
         self.background_tick_within(req, now, budget).await
     }
 
     /// The check with an exact budget (the public entry keeps it between 5 and 600 seconds; tests use less).
-    pub(crate) async fn background_tick_within(
-        &self,
-        req: &BackgroundRequest,
-        now: DateTime<Local>,
-        budget: Duration,
-    ) -> Result<BackgroundSummary> {
+    pub(crate) async fn background_tick_within(&self, req: &BackgroundRequest, now: Zoned, budget: Duration) -> Result<BackgroundSummary> {
         let reason = normalize_reason(&req.reason);
         if let Some(p) = req.on_power {
             self.set_on_power(Some(p));
@@ -107,7 +103,7 @@ impl Engine {
         let started = Instant::now();
         let before: HashSet<String> = self.0.store.proposal_list(None, 500)?.into_iter().map(|p| p.id).collect();
 
-        let tick = self.proactive_tick_at(wake_for(reason), now);
+        let tick = self.proactive_tick_at(wake_for(reason), now.clone());
         let (result, timed_out) = match tokio::time::timeout(budget, tick).await {
             Ok(r) => (Some(r?), false),
             Err(_) => {
@@ -118,7 +114,7 @@ impl Engine {
         };
 
         let new: Vec<Proposal> = self.0.store.proposal_list(None, 500)?.into_iter().filter(|p| !before.contains(&p.id)).collect();
-        let today = format!("briefing:{}", now.format("%Y-%m-%d"));
+        let today = format!("briefing:{}", now.strftime("%Y-%m-%d"));
         let todays_briefing = self.0.store.proposal_list(None, 500)?.into_iter().find(|p| p.kind == "briefing" && p.source == today);
         let new_briefing = new.iter().find(|p| p.kind == "briefing" && p.status == "open").map(|p| p.noticed.clone());
         // `briefing` and `shortcut` give today's text back even when an earlier check wrote it.
@@ -153,7 +149,7 @@ impl Engine {
             notification,
             timed_out,
             elapsed_ms: started.elapsed().as_millis() as u64,
-            at: now.to_rfc3339(),
+            at: format_rfc3339_zoned(&now, SecondsFormat::Auto, false),
         })
     }
 }

@@ -16,7 +16,7 @@ export const SAMPLES = {
   "evals/tab": ["suites", "reports"],
   "training/tab": ["jobs", "datasets", "adapters"],
   "capabilities/tab": ["tools", "mcp", "browser"],
-  "models/tab": ["installed", "discover", "downloads", "catalog"],
+  "models/tab": ["installed", "explore", "downloads", "profiles"],
   "runtimes/runtimeId": ["llama-server", "vllm"],
   "security/tab": ["policy", "hooks", "sandbox"],
 };

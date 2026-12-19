@@ -1,23 +1,20 @@
-import { Link, navigate, useParams, useQueryParams } from "../../app/router";
+import { Link, useParams, useQueryParams } from "../../app/router";
 import { useUiMode } from "../../app/useUiMode";
-import { EmptyState, Icon, MasterDetail, Page, PageHeader, QueryState, TabPanel, Tabs } from "../../shared/ui";
+import { EmptyState, Icon, MasterDetail, Page, PageHeader, QueryState } from "../../shared/ui";
 import { useAgents } from "./api";
 import { AgentEditor } from "./components/AgentEditor";
 import { AgentList } from "./components/AgentList";
-import { ProfilesPanel } from "./components/ProfilesPanel";
 import "./agents.css";
 
 import { t as tr } from "../../shared/i18n";
-type Tab = "agents" | "profiles";
 
-/** `#/agents` and `#/agents/:agentId` (`new` opens a blank form, `?from=` a copy); `?tab=profiles` lists the inference profiles. */
+/** `#/agents` and `#/agents/:agentId` (`new` opens a blank form, `?from=` a copy). */
 export function AgentsView() {
   const [uiMode] = useUiMode();
   const simple = uiMode === "simple";
   const agentId = useParams().agentId;
   const query = useQueryParams();
   const agents = useAgents();
-  const tab: Tab = !simple && query.tab === "profiles" && !agentId ? "profiles" : "agents";
   const list = agents.data ?? [];
   // Wide screens show the first agent while the URL names none; on phones the list is the page.
   const selectedId = agentId ?? list[0]?.id;
@@ -42,21 +39,20 @@ export function AgentsView() {
       <PageHeader
         eyebrow={tr("nav.group_work")} title={simple ? tr("nav.agents_simple") : tr("agents.agenti")}
         subtitle={simple ? tr("agents.subtitle_simple") : tr("agents.un_agente_unisce_un_profilo")}
-        actions={tab === "agents" && <Link to="/agents/new" className="btn primary"><Icon name="plus" size={15} /> {" "}{simple ? tr("agents.nuovo_assistente") : tr("agents.nuovo_agente")}</Link>}
+        actions={
+          <>
+            {!simple && (
+              <Link to="/models/profiles" className="btn ghost">
+                {tr("agents.profili_di_inferenza")}{" "}<Icon name="forward" size={14} />
+              </Link>
+            )}
+            <Link to="/agents/new" className="btn primary">
+              <Icon name="plus" size={15} /> {" "}{simple ? tr("agents.nuovo_assistente") : tr("agents.nuovo_agente")}
+            </Link>
+          </>
+        }
       />
-      {simple ? content : (
-        <>
-          <div className="agents-tabs" data-detail={agentId ? "open" : "closed"}>
-            <Tabs
-              idPrefix="ag" label={tr("agents.agenti_e_profili")} value={tab} onChange={(t) => navigate(t === "profiles" ? "/agents?tab=profiles" : "/agents")}
-              tabs={[{ id: "agents", label: tr("agents.agenti"), count: agents.data?.length }, { id: "profiles", label: tr("agents.profili_di_inferenza") }]}
-            />
-          </div>
-          <TabPanel idPrefix="ag" id={tab}>
-            {tab === "profiles" ? <ProfilesPanel /> : content}
-          </TabPanel>
-        </>
-      )}
+      {content}
     </Page>
   );
 }

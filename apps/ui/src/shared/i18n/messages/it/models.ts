@@ -5,6 +5,12 @@ export const modelsIt = {
   "models.sezioni_dei_modelli": "Sezioni dei modelli",
   "models.galleria": "Galleria",
   "models.disponibili_qui": "Disponibili qui",
+  "models.esplora": "Esplora",
+  "models.esplora_modelli": "Esplora modelli",
+  "models.sorgente_modelli": "Sorgente dei modelli",
+  "models.curati": "Curati",
+  "models.provider_online": "Provider online",
+  "models.scelti_per_dispositivo": "Per questo dispositivo",
   "models.profili": "Profili",
   "models.scopri": "Scopri",
   "models.download": "Download",
@@ -315,4 +321,5 @@ export const modelsIt = {
   "models.apri_i_runtime_in_sviluppatore": "Apri i runtime nella vista Sviluppatore",
   "models.installazione_avviata_toast": "Installazione di {name} avviata",
   "models.installazione_in_corso": "Installazione di {name} avviata in background.",
+  "models.il_provider": "il provider «{name}»",
 } as const;
