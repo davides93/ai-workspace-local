@@ -2,7 +2,7 @@
 //! Markdown to plain text, and the reading of a «sì» / «no» answer.
 
 use regex::Regex;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 /// Splits `text` into pieces of at most `limit` characters, cutting at a blank line, a line end, a
 /// sentence end or a space (in that order of preference) and only in the middle of a word when there
@@ -37,25 +37,21 @@ pub fn split_message(text: &str, limit: usize) -> Vec<String> {
     out
 }
 
-fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
-    cell.get_or_init(|| Regex::new(pattern).expect("static regex"))
-}
-
 /// Markdown to plain text without losing information: headings lose their `#`, bold and italic their
 /// markers, a link `[testo](url)` becomes `testo (url)`, a code block keeps its lines, a bullet becomes `•`.
 /// Platforms that would try to interpret the Markdown (and fail on the first unbalanced `_`) get text instead.
 pub fn plain_text(md: &str) -> String {
-    static FENCE: OnceLock<Regex> = OnceLock::new();
-    static HEAD: OnceLock<Regex> = OnceLock::new();
-    static LINK: OnceLock<Regex> = OnceLock::new();
-    static BOLD: OnceLock<Regex> = OnceLock::new();
-    static ITALIC: OnceLock<Regex> = OnceLock::new();
-    static CODE: OnceLock<Regex> = OnceLock::new();
-    static BULLET: OnceLock<Regex> = OnceLock::new();
-    static RULE: OnceLock<Regex> = OnceLock::new();
-    let s = re(&FENCE, r"(?m)^\s*```[a-zA-Z0-9_+-]*\s*$\n?").replace_all(md, "");
-    let s = re(&HEAD, r"(?m)^\s{0,3}#{1,6}\s+").replace_all(&s, "");
-    let s = re(&LINK, r"!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)").replace_all(&s, |c: &regex::Captures| {
+    static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*```[a-zA-Z0-9_+-]*\s*$\n?").expect("static regex"));
+    static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s{0,3}#{1,6}\s+").expect("static regex"));
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)").expect("static regex"));
+    static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\*\*|__)(.+?)(\*\*|__)").expect("static regex"));
+    static ITALIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s(])[*_]([^*_\n]+)[*_]($|[\s).,;:!?])").expect("static regex"));
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\n]+)`").expect("static regex"));
+    static BULLET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(\s*)[-*+]\s+").expect("static regex"));
+    static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*([-*_]\s*){3,}$").expect("static regex"));
+    let s = FENCE.replace_all(md, "");
+    let s = HEAD.replace_all(&s, "");
+    let s = LINK.replace_all(&s, |c: &regex::Captures| {
         let (t, u) = (&c[1], &c[2]);
         if t.is_empty() || t == u {
             u.to_string()
@@ -63,11 +59,11 @@ pub fn plain_text(md: &str) -> String {
             format!("{t} ({u})")
         }
     });
-    let s = re(&BOLD, r"(\*\*|__)(.+?)(\*\*|__)").replace_all(&s, "$2");
-    let s = re(&ITALIC, r"(^|[\s(])[*_]([^*_\n]+)[*_]($|[\s).,;:!?])").replace_all(&s, "$1$2$3");
-    let s = re(&CODE, r"`([^`\n]+)`").replace_all(&s, "$1");
-    let s = re(&BULLET, r"(?m)^(\s*)[-*+]\s+").replace_all(&s, "$1• ");
-    let s = re(&RULE, r"(?m)^\s*([-*_]\s*){3,}$").replace_all(&s, "");
+    let s = BOLD.replace_all(&s, "$2");
+    let s = ITALIC.replace_all(&s, "$1$2$3");
+    let s = CODE.replace_all(&s, "$1");
+    let s = BULLET.replace_all(&s, "$1• ");
+    let s = RULE.replace_all(&s, "");
     s.trim().to_string()
 }
 

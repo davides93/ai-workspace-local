@@ -72,6 +72,10 @@ mod tests {
         pub(crate) checkpoints: Mutex<std::collections::VecDeque<crate::Checkpoint>>,
         /// How many messages the run had produced at each boundary it was asked at.
         pub(crate) boundaries: Mutex<Vec<usize>>,
+        /// Additional runtime IDs (e.g. non-loopback sidecars) that this test host treats as remote.
+        pub(crate) remote_runtimes: Mutex<HashSet<String>>,
+        /// Approval requests received by `approve`.
+        pub(crate) approval_requests: Mutex<Vec<ApprovalRequest>>,
     }
 
     #[async_trait]
@@ -79,11 +83,15 @@ mod tests {
         fn emit(&self, _run_id: &str, ev: AgEvent) {
             self.events.lock().unwrap().push(ev);
         }
-        async fn approve(&self, _req: ApprovalRequest) -> bool {
+        async fn approve(&self, req: ApprovalRequest) -> bool {
+            self.approval_requests.lock().unwrap().push(req);
             self.approve
         }
         fn audit(&self, e: AuditEntry) {
             self.audits.lock().unwrap().push(e);
+        }
+        fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+            matches!(runtime_id, "remote-openai" | "aiw-peer") || self.remote_runtimes.lock().unwrap().contains(runtime_id)
         }
         async fn backend(&self, p: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
             if self.unavailable.lock().unwrap().contains(&p.model) {
@@ -140,6 +148,8 @@ mod tests {
             refused: Default::default(),
             checkpoints: Default::default(),
             boundaries: Default::default(),
+            remote_runtimes: Default::default(),
+            approval_requests: Default::default(),
         });
         (host, tempfile::tempdir().unwrap())
     }
