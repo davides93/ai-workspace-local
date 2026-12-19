@@ -819,14 +819,6 @@ impl Engine {
     /// The collections an agent can search: all of them when its list is empty, otherwise the
     /// listed ones that still exist (a list whose collections are all gone finds nothing: it never
     /// turns into «all»).
-    pub fn kb_scope(&self, knowledge: &[String]) -> Result<Vec<KbCollection>> {
-        let all = self.0.store.kb_collections()?;
-        if knowledge.is_empty() {
-            return Ok(all);
-        }
-        Ok(all.into_iter().filter(|c| knowledge.contains(&c.id)).collect())
-    }
-
     fn kb_scope_refs(&self, knowledge: &[String]) -> Result<Vec<KbCollectionRef>> {
         if knowledge.is_empty() {
             self.0.store.kb_collection_refs()
