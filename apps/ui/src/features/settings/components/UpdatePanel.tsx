@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../shared/lib/errors";
 import { currentLocaleTag, formatBytes } from "../../../shared/lib/format";
-import { Button, Led, Markdown, Meter, Pill, QueryState, Section, Field, Select } from "../../../shared/ui";
+import { Button, Led, Markdown, Meter, Pill, QueryState, ScrollRegion, Section, Field, Select } from "../../../shared/ui";
 import { useCheckUpdate, useDownloadUpdate, useInstallUpdate, useUpdateStatus } from "../updateApi";
 import { useSetConfig } from "../api";
 import { CHANNEL_LABEL, downloadPercent, updateStep } from "../model/update";
@@ -60,7 +60,11 @@ export function UpdatePanel() {
                     <b>{t("settings.versione", { version: s.available.version })}</b>
                     <Pill tone={s.available.channel === "stable" ? "ok" : "warn"}>{CHANNEL_LABEL[s.available.channel]}</Pill>
                   </div>
-                  {s.available.notes && <Markdown text={s.available.notes} className="upd-notes" />}
+                  {s.available.notes && (
+                    <ScrollRegion className="upd-notes" label={t("settings.note_di_rilascio_regione")}>
+                      <Markdown text={s.available.notes} />
+                    </ScrollRegion>
+                  )}
                   {step === "download" && (
                     <div className="row">
                       <Button variant="primary" icon="download" onClick={() => download.mutate()} disabled={busy}>

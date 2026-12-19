@@ -417,7 +417,8 @@ test.describe("proactive assistant in simple chat", () => {
   test("shows the ambient strip and rail badge, opens the slide-over drawer, and keeps every link inside /chat", async ({ page }) => {
     await openApp(page, "/chat/ses_pdf");
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
-    await expect(sidebar.getByLabel("2 proposte in attesa", { exact: true })).toHaveText("2");
+    await expect(sidebar.getByRole("button", { name: "Altro 2 proposte in attesa", exact: true })).toBeVisible();
+    await expect(sidebar.locator(".nav-badge")).toHaveText("2");
 
     const strip = page.getByRole("region", { name: "Aggiornamenti dall'assistente" });
     await expect(strip).toBeVisible();
@@ -458,8 +459,8 @@ test.describe("proactive assistant in simple chat", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, "/chat/ses_pdf");
     const menuWrap = page.locator(".ws-menu-wrap");
-    await expect(menuWrap.getByRole("button", { name: "Altro" })).toBeVisible();
-    await expect(menuWrap.getByLabel("2 proposte in attesa")).toHaveText("2");
+    await expect(menuWrap.getByRole("button", { name: "Altro · 2 proposte in attesa", exact: true })).toBeVisible();
+    await expect(menuWrap.locator(".nav-badge")).toHaveText("2");
   });
 
   test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({ page }) => {

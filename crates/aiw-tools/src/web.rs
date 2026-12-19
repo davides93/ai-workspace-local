@@ -1,7 +1,7 @@
 use crate::{arg_str, Risk, Tool, ToolContext, ToolOutput};
 use aiw_core::net::{
-    follow_redirects_with, proxy_applies, vet_url_with as core_vet_url_with, RedirectError, RedirectOptions, VetError, VetPolicy,
-    MAX_REDIRECTS,
+    follow_redirects_with, proxy_applies, system_resolve, vet_url_with as core_vet_url_with, RedirectError, RedirectOptions, VetError,
+    VetPolicy, MAX_REDIRECTS,
 };
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-pub use aiw_core::net::{is_blocked_ip, system_resolve, VettedUrl as Vetted};
+pub use aiw_core::net::{is_blocked_ip, VettedUrl as Vetted};
 
 #[derive(Default)]
 pub struct WebFetchTool;

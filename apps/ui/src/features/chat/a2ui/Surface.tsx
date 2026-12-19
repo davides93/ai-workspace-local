@@ -44,7 +44,7 @@ export function A2uiSurface({ surface, onAction, disabled = false }: { surface: 
   if (surface.deleted) return <div className="a2ui-surface faint">{tr("chat.interfaccia_chiusa")}</div>;
   if (!surface.components.root) return <div className="a2ui-surface faint">{tr("chat.interfaccia_senza_componente_root")}</div>;
   return (
-    <div className="a2ui-surface" data-surface={surface.surfaceId} aria-label={tr("chat.interfaccia", { surfaceId: surface.surfaceId })}>
+    <div className="a2ui-surface" role="group" data-surface={surface.surfaceId} aria-label={tr("chat.interfaccia", { surfaceId: surface.surfaceId })}>
       <Node id="root" ctx={ctx} scope={{ data, base: "" }} />
     </div>
   );

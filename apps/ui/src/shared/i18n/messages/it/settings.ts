@@ -61,6 +61,7 @@ export const settingsIt = {
   "settings.questa_release_non_ha_un": "Questa release non ha un installer per questo sistema: {a}.",
   "settings.release_nel_canale": "Release nel canale {p} ({length})",
   "settings.note_di_rilascio": "{version} · Note di rilascio",
+  "settings.note_di_rilascio_regione": "Note di rilascio",
   "settings.installata": "Installata",
   "settings.installer_per_questo_dispositivo": "Installer per questo dispositivo",
   "settings.installer_assente": "Installer assente",
@@ -233,4 +234,6 @@ export const settingsIt = {
   "settings.privacy_images_strip": "Rimuovi",
   "settings.privacy_images_allow": "Consenti",
   "settings.privacy_images_block": "Blocca",
+  "settings.modifiche_non_salvate_nascoste_posta": "Hai modifiche non salvate negli account di posta (sezione nascosta dalla ricerca).",
+  "settings.mostra_sezione": "Mostra sezione",
 } as const;

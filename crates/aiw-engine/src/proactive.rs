@@ -24,11 +24,12 @@
 use crate::adviser::{self, MainModel};
 use crate::{defaults, Engine};
 use aiw_core::api::{AdviserTask, AgentProfile, BudgetLimits, InferenceProfile, ProactiveStatus, Proposal, TickResult, WorkflowDef};
-use aiw_core::datetime::{DateTime, Duration as WallDuration, Local, NaiveTime};
+use aiw_core::datetime::{format_rfc3339_zoned, parse_rfc3339, resolve_local_earliest, unix_seconds, SecondsFormat};
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use aiw_runtimes::{ChatDelta, ChatRequest, Msg};
 use aiw_tools::Risk;
 use futures::StreamExt;
+use jiff::{civil, tz::TimeZone, SignedDuration, Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -105,7 +106,7 @@ struct TickAccounting<'a> {
     engine: &'a Engine,
     state: State,
     started: std::time::Instant,
-    at: DateTime<Local>,
+    at: Zoned,
     result: TickResult,
     cancel: CancellationToken,
     advance_watermark: bool,
@@ -117,7 +118,7 @@ impl Drop for TickAccounting<'_> {
         *self.engine.0.proactive.current.lock().unwrap() = None;
         self.state.spent_s += self.started.elapsed().as_secs_f64();
         if self.advance_watermark {
-            self.state.last_tick_at = Some(self.at.to_rfc3339());
+            self.state.last_tick_at = Some(format_rfc3339_zoned(&self.at, SecondsFormat::Auto, false));
         }
         self.state.last_skip = None;
         self.state.last_result = Some(self.result.clone());
@@ -127,20 +128,20 @@ impl Drop for TickAccounting<'_> {
 
 // ------------------------------------------------------------------------------------ pure helpers
 
-fn parse_hhmm(s: &str) -> Option<NaiveTime> {
+fn parse_hhmm(s: &str) -> Option<civil::Time> {
     let (h, m) = s.trim().split_once(':')?;
-    NaiveTime::from_hms_opt(h.trim().parse().ok()?, m.trim().parse().ok()?, 0)
+    civil::Time::new(h.trim().parse().ok()?, m.trim().parse().ok()?, 0, 0).ok()
 }
 
 /// `22:00-07:00` → `(22:00, 07:00)`; anything else (including an empty value) → `None` (no quiet hours).
-pub fn parse_quiet_hours(spec: &str) -> Option<(NaiveTime, NaiveTime)> {
+pub fn parse_quiet_hours(spec: &str) -> Option<(civil::Time, civil::Time)> {
     let (a, b) = spec.split_once('-')?;
     let (a, b) = (parse_hhmm(a)?, parse_hhmm(b)?);
     (a != b).then_some((a, b))
 }
 
 /// Is `t` inside the quiet hours? The window may cross midnight; the start is included, the end is not.
-pub fn in_quiet_hours(spec: &str, t: NaiveTime) -> bool {
+pub fn in_quiet_hours(spec: &str, t: civil::Time) -> bool {
     match parse_quiet_hours(spec) {
         Some((a, b)) if a < b => t >= a && t < b,
         Some((a, b)) => t >= a || t < b,
@@ -169,7 +170,7 @@ pub(crate) fn short(s: &str, n: usize) -> String {
 }
 
 /// Files in `folders` (two levels deep, no hidden ones, at most 400 entries looked at) modified after `since`, newest first.
-fn new_files(folders: &[String], since: DateTime<Local>) -> Vec<(String, PathBuf, DateTime<Local>)> {
+fn new_files(folders: &[String], since: Timestamp) -> Vec<(String, PathBuf, Timestamp)> {
     let mut out = Vec::new();
     let mut seen = 0usize;
     for f in folders {
@@ -190,7 +191,7 @@ fn new_files(folders: &[String], since: DateTime<Local>) -> Vec<(String, PathBuf
                     if depth < 1 {
                         stack.push((e.path(), depth + 1));
                     }
-                } else if let Some(m) = meta.modified().ok().and_then(|t| DateTime::try_from(t).ok()) {
+                } else if let Some(m) = meta.modified().ok().and_then(|t| Timestamp::try_from(t).ok()) {
                     if m > since {
                         out.push((f.clone(), e.path(), m));
                     }
@@ -304,23 +305,23 @@ impl ConnectorCtx {
     }
 
     /// Things the filter may pick. The key changes only when the thing does (same events, same newest message).
-    pub(crate) fn items(&self, now: DateTime<Local>) -> Vec<Item> {
+    pub(crate) fn items(&self, now: &Zoned) -> Vec<Item> {
         let mut out = vec![];
         if !self.events.is_empty() {
             use sha2::{Digest, Sha256};
             let mut h = Sha256::new();
             for e in &self.events {
-                h.update(format!("{}|{}\n", e.start.timestamp(), e.summary));
+                h.update(format!("{}|{}\n", unix_seconds(e.start.timestamp()), e.summary));
             }
-            let digest: String = h.finalize().iter().take(6).map(|b| format!("{b:02x}")).collect();
+            let digest = aiw_core::hex_encode(&h.finalize()[..6]);
             let list: Vec<String> = self.events.iter().take(5).map(aiw_tools::connectors::event_line).collect();
             out.push(Item {
-                source: format!("calendar:{}:{digest}", now.format("%Y-%m-%d")),
+                source: format!("calendar:{}:{digest}", now.strftime("%Y-%m-%d")),
                 text: format!("In agenda oggi, ancora da fare: {}.", list.join("; ")),
             });
         }
         if let Some(newest) = self.mail.first() {
-            out.push(Item { source: format!("mail:{}", newest.date.timestamp()), text: self.mail_line() });
+            out.push(Item { source: format!("mail:{}", unix_seconds(newest.date.timestamp())), text: self.mail_line() });
         }
         out
     }
@@ -341,8 +342,8 @@ impl Engine {
             _ => "off".into(),
         }
     }
-    fn briefing_time(&self) -> NaiveTime {
-        parse_hhmm(&self.cfg_str("proactive.briefing_time", "08:00")).unwrap_or_else(|| NaiveTime::from_hms_opt(8, 0, 0).unwrap())
+    fn briefing_time(&self) -> civil::Time {
+        parse_hhmm(&self.cfg_str("proactive.briefing_time", "08:00")).unwrap_or_else(|| civil::time(8, 0, 0, 0))
     }
     fn state(&self) -> State {
         self.0.store.get_doc(STATE_KIND, STATE_ID).ok().flatten().unwrap_or_default()
@@ -352,9 +353,9 @@ impl Engine {
         self.state().last_tick_at
     }
     /// Seconds the heartbeat itself used today (the time of the background tasks is counted apart).
-    pub(crate) fn proactive_spent_s(&self, now: DateTime<Local>) -> f64 {
+    pub(crate) fn proactive_spent_s(&self, now: &Zoned) -> f64 {
         let st = self.state();
-        if st.spent_day == now.format("%Y-%m-%d") {
+        if st.spent_day == now.strftime("%Y-%m-%d").to_string() {
             st.spent_s
         } else {
             0.0
@@ -391,11 +392,11 @@ impl Engine {
 
     /// Quiet hours right now (for the desktop shell, which holds notifications back).
     pub fn proactive_quiet_now(&self) -> bool {
-        self.in_quiet_hours_now(Local::now())
+        self.in_quiet_hours_now(&Zoned::now())
     }
 
     /// Whether `now` is inside `proactive.quiet_hours` (used by the heartbeat and by the notifications).
-    pub fn in_quiet_hours_now(&self, now: DateTime<Local>) -> bool {
+    pub fn in_quiet_hours_now(&self, now: &Zoned) -> bool {
         in_quiet_hours(&self.cfg_str("proactive.quiet_hours", ""), now.time())
     }
 
@@ -426,16 +427,16 @@ impl Engine {
 
     // -------------------------------------------------------------------------------- status & API
     pub fn proactive_status(&self) -> ProactiveStatus {
-        self.proactive_status_at(Local::now())
+        self.proactive_status_at(&Zoned::now())
     }
 
-    pub fn proactive_status_at(&self, now: DateTime<Local>) -> ProactiveStatus {
+    pub fn proactive_status_at(&self, now: &Zoned) -> ProactiveStatus {
         let st = self.state();
         let level = self.proactive_level();
         let gate = self.automation_gate();
-        let today = now.format("%Y-%m-%d").to_string();
+        let today = now.strftime("%Y-%m-%d").to_string();
         let spent = if st.spent_day == today { st.spent_s } else { 0.0 } + self.tasks_seconds_today(now);
-        let next_wake = (level != "off").then(|| self.next_wake(&st, now).to_rfc3339());
+        let next_wake = (level != "off").then(|| format_rfc3339_zoned(&self.next_wake(&st, now), SecondsFormat::Auto, false));
         let quiet = gate.quiet_hours();
         let quiet_hours = (!quiet.trim().is_empty()).then(|| quiet.trim().to_string());
         ProactiveStatus {
@@ -460,13 +461,17 @@ impl Engine {
         }
     }
 
-    fn next_wake(&self, st: &State, now: DateTime<Local>) -> DateTime<Local> {
-        let every = WallDuration::minutes(self.cfg_u64("proactive.interval_minutes", 30).max(5) as i64);
-        let last = st.last_tick_at.as_deref().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Local));
-        let interval = last.map(|l| l + every).filter(|t| *t > now).unwrap_or(now + every);
-        let today = Local.from_local_datetime(&now.date_naive().and_time(self.briefing_time())).earliest().unwrap_or(now);
-        let briefing = if today > now { today } else { today + WallDuration::days(1) };
-        interval.min(briefing)
+    fn next_wake(&self, st: &State, now: &Zoned) -> Zoned {
+        let every = SignedDuration::from_mins(self.cfg_u64("proactive.interval_minutes", 30).max(5) as i64);
+        let last = st.last_tick_at.as_deref().and_then(|t| parse_rfc3339(t).ok()).map(|(t, _)| t.to_zoned(TimeZone::system()));
+        let interval = last.map(|l| &l + every).filter(|t| t.timestamp() > now.timestamp()).unwrap_or_else(|| now + every);
+        let today = resolve_local_earliest(now.date().to_datetime(self.briefing_time())).unwrap_or_else(|| now.clone());
+        let briefing = if today.timestamp() > now.timestamp() { today } else { &today + SignedDuration::from_hours(24) };
+        if interval.timestamp() <= briefing.timestamp() {
+            interval
+        } else {
+            briefing
+        }
     }
 
     /// Proposals, newest first. `status` / `kind` narrow the list. Approved proposals whose run ended become `done`,
@@ -482,7 +487,7 @@ impl Engine {
                 return Err(Error::Invalid(format!("tipo non valido «{k}»: usa {}", aiw_core::api::PROPOSAL_KINDS.join(", "))));
             }
         }
-        self.refresh_proposals(Local::now());
+        self.refresh_proposals(&Zoned::now());
         let mut list = self.0.store.proposal_list(status.filter(|s| !s.is_empty()), 500)?;
         if let Some(k) = kind.filter(|k| !k.is_empty()) {
             list.retain(|p| p.kind == k);
@@ -491,12 +496,12 @@ impl Engine {
     }
 
     pub fn proposal(&self, id: &str) -> Result<Proposal> {
-        self.refresh_proposals(Local::now());
+        self.refresh_proposals(&Zoned::now());
         self.0.store.proposal_get(id)?.ok_or_else(|| Error::NotFound(format!("proposta {id} non trovata")))
     }
 
-    fn refresh_proposals(&self, now: DateTime<Local>) {
-        let _ = self.0.store.proposal_expire(&now.to_rfc3339());
+    fn refresh_proposals(&self, now: &Zoned) {
+        let _ = self.0.store.proposal_expire(&format_rfc3339_zoned(now, SecondsFormat::Auto, false));
         for p in self.0.store.proposal_list(Some("approved"), 100).unwrap_or_default() {
             // A proposal that became a task is done when the task is; one approved before tasks existed, when its run is.
             let finished = match self.proposal_task_finished(&p.id) {
@@ -575,7 +580,7 @@ impl Engine {
 
     /// Which wake sources are due at `now`: the scheduler's interval and daily time, and due reminders that
     /// have no proposal yet. Called by the background loop every few seconds.
-    pub(crate) fn proactive_due_wakes(&self, now: DateTime<Local>) -> Vec<Wake> {
+    pub(crate) fn proactive_due_wakes(&self, now: &Zoned) -> Vec<Wake> {
         if self.proactive_level() == "off" {
             return vec![];
         }
@@ -602,7 +607,7 @@ impl Engine {
 
     /// Runs the wakes that are due, each in its own task (the tick lock keeps them from overlapping).
     pub(crate) fn proactive_pass(&self) {
-        for wake in self.proactive_due_wakes(Local::now()) {
+        for wake in self.proactive_due_wakes(&Zoned::now()) {
             let e = self.clone();
             tokio::spawn(async move {
                 if let Err(err) = e.proactive_tick(wake).await {
@@ -612,20 +617,21 @@ impl Engine {
         }
     }
 
-    fn unproposed_due_reminders(&self, now: DateTime<Local>) -> Vec<aiw_core::api::Memory> {
+    fn unproposed_due_reminders(&self, now: &Zoned) -> Vec<aiw_core::api::Memory> {
         let Ok(list) = self.memories(Some("active"), Some("reminder")) else { return vec![] };
+        let now_ts = now.timestamp();
         list.into_iter()
-            .filter(|m| m.due_at.as_deref().and_then(|d| DateTime::parse_from_rfc3339(d).ok()).is_some_and(|d| d <= now))
+            .filter(|m| m.due_at.as_deref().and_then(|d| parse_rfc3339(d).ok()).is_some_and(|(d, _)| d <= now_ts))
             .filter(|m| !self.0.store.proposal_source_exists(&format!("reminder:{}", m.id)).unwrap_or(true))
             .collect()
     }
 
     // -------------------------------------------------------------------------------- the tick
     pub async fn proactive_tick(&self, wake: Wake) -> Result<TickResult> {
-        self.proactive_tick_at(wake, Local::now()).await
+        self.proactive_tick_at(wake, Zoned::now()).await
     }
 
-    fn result(wake: Wake, outcome: &str, reason: Option<String>, now: DateTime<Local>) -> TickResult {
+    fn result(wake: Wake, outcome: &str, reason: Option<String>, now: &Zoned) -> TickResult {
         TickResult {
             wake: wake.as_str().into(),
             outcome: outcome.into(),
@@ -634,24 +640,24 @@ impl Engine {
             model_called: false,
             model_skipped: None,
             delegated_to: None,
-            at: now.to_rfc3339(),
+            at: format_rfc3339_zoned(now, SecondsFormat::Auto, false),
         }
     }
 
     /// One heartbeat at `now` (the clock is a parameter so that tests can move it). Never runs two at once:
     /// a tick that finds another one going answers `skipped` and records nothing.
-    pub async fn proactive_tick_at(&self, wake: Wake, now: DateTime<Local>) -> Result<TickResult> {
+    pub async fn proactive_tick_at(&self, wake: Wake, now: Zoned) -> Result<TickResult> {
         let Ok(_guard) = self.0.proactive.lock.try_lock() else {
-            return Ok(Self::result(wake, "skipped", Some("Un controllo è già in corso.".into()), now));
+            return Ok(Self::result(wake, "skipped", Some("Un controllo è già in corso.".into()), &now));
         };
         let mut state = self.state();
-        let today = now.format("%Y-%m-%d").to_string();
+        let today = now.strftime("%Y-%m-%d").to_string();
         if state.spent_day != today {
             state.spent_day = today;
             state.spent_s = 0.0;
         }
-        if let Some(why) = self.tick_gate(&state, now) {
-            let r = Self::result(wake, "skipped", Some(why.clone()), now);
+        if let Some(why) = self.tick_gate(&state, &now) {
+            let r = Self::result(wake, "skipped", Some(why.clone()), &now);
             state.last_skip = Some(why);
             state.last_result = Some(r.clone());
             self.save_state(&state);
@@ -664,27 +670,27 @@ impl Engine {
             engine: self,
             state,
             started,
-            at: now,
-            result: Self::result(wake, "nothing", Some("Il controllo è stato interrotto.".into()), now),
+            at: now.clone(),
+            result: Self::result(wake, "nothing", Some("Il controllo è stato interrotto.".into()), &now),
             cancel: cancel.clone(),
             advance_watermark: false,
         };
-        let (mut result, advance_watermark) = match self.tick_work(wake, now, &accounting.state, &cancel).await {
+        let (mut result, advance_watermark) = match self.tick_work(wake, &now, &accounting.state, &cancel).await {
             Ok(pair) => pair,
             Err(e) => {
-                let mut r = Self::result(wake, "nothing", Some(format!("Non sono riuscito a completare il controllo: {e}")), now);
+                let mut r = Self::result(wake, "nothing", Some(format!("Non sono riuscito a completare il controllo: {e}")), &now);
                 r.model_called = false;
                 (r, false)
             }
         };
-        result.at = now.to_rfc3339();
+        result.at = format_rfc3339_zoned(&now, SecondsFormat::Auto, false);
         accounting.result = result.clone();
         accounting.advance_watermark = advance_watermark;
         Ok(result)
     }
 
     /// Why the tick must not run now, in Italian; `None` when it may.
-    fn tick_gate(&self, state: &State, now: DateTime<Local>) -> Option<String> {
+    fn tick_gate(&self, state: &State, now: &Zoned) -> Option<String> {
         if self.proactive_level() == "off" {
             return Some("L'assistente proattivo è spento: lo accendi dalle impostazioni.".into());
         }
@@ -706,14 +712,15 @@ impl Engine {
     /// Benchmarks only: evaluate [`Self::tick_gate`] against the current state and clock.
     #[doc(hidden)]
     pub fn bench_tick_gate(&self) -> Option<String> {
-        self.tick_gate(&self.state(), Local::now())
+        self.tick_gate(&self.state(), &Zoned::now())
     }
 
-    async fn tick_work(&self, wake: Wake, now: DateTime<Local>, state: &State, cancel: &CancellationToken) -> Result<(TickResult, bool)> {
+    async fn tick_work(&self, wake: Wake, now: &Zoned, state: &State, cancel: &CancellationToken) -> Result<(TickResult, bool)> {
         self.refresh_proposals(now);
         let mut created: Vec<String> = vec![];
         let agent_id = self.cfg_str("proactive.agent", "operator");
-        let expires = (now + WallDuration::days(PROPOSAL_DAYS)).to_rfc3339();
+        let expires = format_rfc3339_zoned(&(now + SignedDuration::from_hours(PROPOSAL_DAYS * 24)), SecondsFormat::Auto, false);
+        let now_rfc3339_str = format_rfc3339_zoned(now, SecondsFormat::Auto, false);
         let new_proposal = |kind: &str, title: String, noticed: String, instruction: String, source: String, status: &str| Proposal {
             id: new_id("prp"),
             kind: kind.into(),
@@ -723,7 +730,7 @@ impl Engine {
             source,
             agent_id: agent_id.clone(),
             status: status.into(),
-            created_at: now.to_rfc3339(),
+            created_at: now_rfc3339_str.clone(),
             expires_at: expires.clone(),
             decided_at: None,
             run_id: None,
@@ -733,17 +740,17 @@ impl Engine {
         let since = state
             .last_tick_at
             .as_deref()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| t.with_timezone(&Local))
-            .unwrap_or(now - WallDuration::days(1));
+            .and_then(|t| parse_rfc3339(t).ok())
+            .map(|(t, _)| t.to_zoned(TimeZone::system()))
+            .unwrap_or_else(|| now - SignedDuration::from_hours(24));
         let folders: Vec<String> =
             self.0.config.get("proactive.watch_folders").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
 
         // Today's events and the mail that arrived since the last tick, when the person turned the connectors on.
-        let conn = self.connector_context(now, since).await;
+        let conn = self.connector_context(now, &since).await;
 
         // The morning briefing: once a day, from the briefing time on, from data only.
-        let day_key = format!("briefing:{}", now.format("%Y-%m-%d"));
+        let day_key = format!("briefing:{}", now.strftime("%Y-%m-%d"));
         if (now.time() >= self.briefing_time() || wake == Wake::Briefing) && !self.0.store.proposal_source_exists(&day_key)? {
             let (text, empty) = self.briefing_text(now, &folders, conn.lines());
             let status = if empty { "done" } else { "open" };
@@ -776,8 +783,8 @@ impl Engine {
         let mut items: Vec<Item> = vec![];
         let workflows = self.workflows().unwrap_or_default();
         for r in self.0.store.workflow_runs(50)?.into_iter().filter(|r| r.status == "failed") {
-            let started = DateTime::parse_from_rfc3339(&r.started_at).map(|t| t.with_timezone(&Local)).unwrap_or(now);
-            if started > since {
+            let started = parse_rfc3339(&r.started_at).map(|(t, _)| t).unwrap_or_else(|_| now.timestamp());
+            if started > since.timestamp() {
                 let name =
                     workflows.iter().find(|w| w.id == r.workflow_id).map(|w| w.name.clone()).unwrap_or_else(|| r.workflow_id.clone());
                 items.push(Item { source: format!("workflow_failed:{}", r.id), text: format!("Il workflow «{name}» è fallito.") });
@@ -789,7 +796,7 @@ impl Engine {
                 text: format!("Una conferma aspetta una risposta: {}", short(&a.reason, 100)),
             });
         }
-        let files = new_files(&folders, since);
+        let files = new_files(&folders, since.timestamp());
         for folder in &folders {
             let mine: Vec<_> = files.iter().filter(|f| &f.0 == folder).collect();
             if let Some(newest) = mine.first() {
@@ -800,7 +807,7 @@ impl Engine {
                     .collect::<Vec<_>>()
                     .join(", ");
                 items.push(Item {
-                    source: format!("files:{folder}:{}", newest.2.timestamp()),
+                    source: format!("files:{folder}:{}", unix_seconds(newest.2)),
                     text: format!("{} file nuovi in {folder}: {names}", mine.len()),
                 });
             }
@@ -910,15 +917,13 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
     }
 
     /// Today's remaining events and the mail since `since`, from the local connectors (none when they are off).
-    pub(crate) async fn connector_context(&self, now: DateTime<Local>, since: DateTime<Local>) -> ConnectorCtx {
+    pub(crate) async fn connector_context(&self, now: &Zoned, since: &Zoned) -> ConnectorCtx {
         let c = &self.0.connectors;
         let mut ctx = ConnectorCtx::default();
         if c.calendar_enabled() {
-            let midnight_next = Local
-                .from_local_datetime(&(now.date_naive() + WallDuration::days(1)).and_hms_opt(0, 0, 0).unwrap())
-                .earliest()
-                .unwrap_or(now);
-            let (events, notes) = c.calendar_events(now, midnight_next).await;
+            let midnight_next =
+                now.date().tomorrow().ok().and_then(|d| resolve_local_earliest(d.at(0, 0, 0, 0))).unwrap_or_else(|| now.clone());
+            let (events, notes) = c.calendar_events(now, &midnight_next).await;
             ctx.events = events;
             ctx.calendar_unread = notes.len();
         }
@@ -932,16 +937,17 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
     }
 
     /// The text of the briefing and whether there was nothing to report.
-    fn briefing_text(&self, now: DateTime<Local>, folders: &[String], extra: Vec<String>) -> (String, bool) {
+    fn briefing_text(&self, now: &Zoned, folders: &[String], extra: Vec<String>) -> (String, bool) {
         let mut lines: Vec<String> = extra;
-        let day_start = Local.from_local_datetime(&now.date_naive().and_hms_opt(0, 0, 0).unwrap()).earliest().unwrap_or(now);
+        let day_start = resolve_local_earliest(now.date().at(0, 0, 0, 0)).unwrap_or_else(|| now.clone());
+        let now_ts = now.timestamp();
         let due = self.unproposed_due_reminders(now).len()
             + self
                 .memories(Some("active"), Some("reminder"))
                 .unwrap_or_default()
                 .iter()
                 .filter(|m| {
-                    m.due_at.as_deref().and_then(|d| DateTime::parse_from_rfc3339(d).ok()).is_some_and(|d| d <= now)
+                    m.due_at.as_deref().and_then(|d| parse_rfc3339(d).ok()).is_some_and(|(d, _)| d <= now_ts)
                         && self.0.store.proposal_source_exists(&format!("reminder:{}", m.id)).unwrap_or(false)
                 })
                 .count();
@@ -952,8 +958,8 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
             .filter(|m| {
                 m.due_at
                     .as_deref()
-                    .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
-                    .is_some_and(|d| d > now && d <= now + WallDuration::hours(24))
+                    .and_then(|d| parse_rfc3339(d).ok())
+                    .is_some_and(|(d, _)| d > now_ts && d <= now_ts + SignedDuration::from_hours(24))
             })
             .map(|m| short(&m.text, 60))
             .collect();
@@ -967,8 +973,14 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
         if open > 0 {
             lines.push(format!("Proposte in attesa: {open}."));
         }
-        let (ran, failed) =
-            self.0.store.run_counts_between(&(day_start - WallDuration::days(1)).to_rfc3339(), &day_start.to_rfc3339()).unwrap_or((0, 0));
+        let (ran, failed) = self
+            .0
+            .store
+            .run_counts_between(
+                &format_rfc3339_zoned(&(&day_start - SignedDuration::from_hours(24)), SecondsFormat::Auto, false),
+                &format_rfc3339_zoned(&day_start, SecondsFormat::Auto, false),
+            )
+            .unwrap_or((0, 0));
         if ran > 0 {
             lines.push(if failed > 0 {
                 format!("Ieri: {ran} lavori, {failed} non riusciti.")
@@ -976,7 +988,7 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
                 format!("Ieri: {ran} lavori, tutti riusciti.")
             });
         }
-        let files = new_files(folders, now - WallDuration::hours(24));
+        let files = new_files(folders, now_ts - SignedDuration::from_hours(24));
         if !files.is_empty() {
             let names = files
                 .iter()
@@ -1156,8 +1168,8 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
 mod tests {
     use super::*;
 
-    fn t(h: u32, m: u32) -> NaiveTime {
-        NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    fn t(h: i8, m: i8) -> civil::Time {
+        civil::time(h, m, 0, 0)
     }
 
     #[test]

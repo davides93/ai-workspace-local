@@ -390,6 +390,8 @@ pub(crate) struct Inner {
     pub current_version: semver::Version,
     /// Running fine-tuning jobs.
     pub train: train_jobs::TrainState,
+    /// Cached snapshot of [`Engine::known_secrets`], keyed by `(doc_revision, ttl)`.
+    pub(crate) secrets_cache: Mutex<Option<diagnostics::CachedSecrets>>,
 }
 
 /// Maximum number of `(runtime_id, image_fingerprint)` consent decisions cached per session.
@@ -620,6 +622,7 @@ impl Engine {
             pair_guard: Default::default(),
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
+            secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
         }));
@@ -681,10 +684,11 @@ impl Engine {
         let s = &self.0.store;
         self.fail_interrupted_train_jobs()?;
         // Tasks served to other agents expire after a day.
-        let _ = s.a2a_cleanup(
-            &(aiw_core::datetime::Utc::now() - aiw_core::datetime::Duration::hours(24))
-                .to_rfc3339_opts(aiw_core::datetime::SecondsFormat::Millis, true),
-        );
+        let _ = s.a2a_cleanup(&aiw_core::datetime::format_rfc3339_utc(
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24),
+            aiw_core::datetime::SecondsFormat::Millis,
+            true,
+        ));
         // Nothing can be running yet: whatever says so was interrupted by a crash or a kill.
         if s.fail_interrupted_runs()? > 0 {
             for mut session in s.all_sessions()?.into_iter().filter(|x| x.last_status.as_deref() == Some("running")) {
@@ -790,7 +794,7 @@ impl Engine {
             loop {
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 tick += 1;
-                e.scheduled_workflows_pass(aiw_core::datetime::Local::now()).await;
+                e.scheduled_workflows_pass(jiff::Zoned::now()).await;
                 e.proactive_pass();
                 e.tasks_pass();
                 if tick % 3 == 0 {
@@ -2511,7 +2515,7 @@ impl Engine {
         let folders_line = if apart { String::new() } else { self.folders_env_line().unwrap_or_default() };
         let env = format!(
             "# Ambiente\n- Data e ora: {}\n- Dispositivo: {} ({} {}, classe {})\n- Cartella di lavoro: {}{isolated}{folders_line}\n- Inferenza locale: runtime `{}`, modello `{}`",
-            aiw_core::datetime::Local::now().format("%A %d %B %Y, %H:%M"),
+            jiff::Zoned::now().strftime("%A %d %B %Y, %H:%M"),
             device.name,
             device.os,
             device.arch,
@@ -2582,6 +2586,7 @@ impl Engine {
             thinking,
             roles,
             hybrid,
+            knowledge_collections: None,
         }
     }
 
@@ -2674,6 +2679,22 @@ impl Engine {
         self.start_run_ctx(session_id, input, kind, thinking, uploads, origin, None).await
     }
 
+    /// [`Engine::start_run_from`] with an optional per-turn allowlist of knowledge collection IDs.
+    /// An empty list applies no per-turn narrowing.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_run_scoped(
+        &self,
+        session_id: &str,
+        input: String,
+        kind: Option<&str>,
+        thinking: Option<ThinkingMode>,
+        uploads: Vec<aiw_core::api::AttachmentUpload>,
+        origin: Option<RunOrigin>,
+        knowledge_collections: Vec<String>,
+    ) -> Result<String> {
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, uploads, origin, None, knowledge_collections).await
+    }
+
     /// [`Engine::start_run_from`] with what the client application says about itself for this run
     /// only (`app_context`, a ready-made section of text: the AG-UI `context` and `state`). It goes to
     /// the model in the system prompt, as data and not as instructions, and is not part of the session history.
@@ -2687,6 +2708,21 @@ impl Engine {
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
+    ) -> Result<String> {
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, uploads, origin, app_context, vec![]).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_run_ctx_scoped(
+        &self,
+        session_id: &str,
+        input: String,
+        kind: Option<&str>,
+        thinking: Option<ThinkingMode>,
+        uploads: Vec<aiw_core::api::AttachmentUpload>,
+        origin: Option<RunOrigin>,
+        app_context: Option<String>,
+        knowledge_collections: Vec<String>,
     ) -> Result<String> {
         if input.trim().is_empty() && uploads.is_empty() {
             return Err(Error::Invalid("messaggio vuoto".into()));
@@ -2702,7 +2738,7 @@ impl Engine {
             }
             Some(other) => return Err(Error::Invalid(format!("tipo di messaggio non valido: {other}"))),
         };
-        self.start_run_inner(session_id, input, name, 0, thinking, files, origin, app_context, None).await
+        self.start_run_inner(session_id, input, name, 0, thinking, files, origin, app_context, None, knowledge_collections).await
     }
 
     /// Most handoffs one user message can chain before the conversation stops with a note.
@@ -2722,8 +2758,9 @@ impl Engine {
         origin: Option<RunOrigin>,
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
+        knowledge_collections: Vec<String>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
-        Box::pin(self.start_run_body(session_id, input, name, hops, thinking, files, origin, app_context, task))
+        Box::pin(self.start_run_body(session_id, input, name, hops, thinking, files, origin, app_context, task, knowledge_collections))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2738,6 +2775,7 @@ impl Engine {
         origin: Option<RunOrigin>,
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
+        knowledge_collections: Vec<String>,
     ) -> Result<String> {
         let mut session = self.0.store.session(session_id)?;
         // 404 is reserved for the session itself: a session whose agent, profile or runtime was
@@ -2900,6 +2938,19 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
+        let turn_knowledge: Vec<String> = {
+            let mut seen = HashSet::new();
+            knowledge_collections
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .filter(|s| seen.insert(*s))
+                .map(str::to_string)
+                .collect()
+        };
+        if !turn_knowledge.is_empty() {
+            run_input.knowledge_collections = Some(turn_knowledge);
+        }
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
         if !attached.is_empty() {
             let (extra, vision_blocked) = attachments::user_extra(&self.load_attachment_files(session_id, &attached, vision), vision);
@@ -2933,7 +2984,7 @@ impl Engine {
         let memory = self.memory_prompt(&run_input.agent.id, &run_input.user_input).await;
         run_input.system_extra.extend(memory);
         // Which document collections exist (the passages themselves are found with `kb_search`, never injected).
-        run_input.system_extra.extend(self.kb_prompt(&run_input.agent));
+        run_input.system_extra.extend(self.kb_prompt_scoped(&run_input.agent, run_input.knowledge_collections.as_deref()));
         // What the client application said about itself (AG-UI `context` and `state`): data for this run only.
         run_input.system_extra.extend(app_context.filter(|c| !c.trim().is_empty()));
         if let Some(team) = &team {
@@ -3129,8 +3180,9 @@ impl Engine {
         self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         let input = format!("[Passaggio da {from_name}] {summary}");
         // The next agent starts without an origin: a handoff does not carry the person's rights over.
-        if let Err(e) =
-            self.start_run_inner(session_id, input, Some(HANDOFF_MESSAGE.into()), hops + 1, thinking, vec![], None, None, None).await
+        if let Err(e) = self
+            .start_run_inner(session_id, input, Some(HANDOFF_MESSAGE.into()), hops + 1, thinking, vec![], None, None, None, vec![])
+            .await
         {
             note(format!("Il passaggio a «{}» non è partito: {e}", target.name));
         }
@@ -3393,8 +3445,8 @@ impl Engine {
                 inputs.insert("payload".into(), Value::String(String::from_utf8_lossy(body).chars().take(100_000).collect()));
             }
         }
-        let now = aiw_core::datetime::Local::now();
-        if let Some(block) = self.automation_gate().evaluate(now, false) {
+        let now = jiff::Zoned::now();
+        if let Some(block) = self.automation_gate().evaluate(&now, false) {
             let _ = self.0.store.add_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
@@ -3428,13 +3480,13 @@ impl Engine {
     /// Evaluates due scheduled workflows against the shared [`automation_gate::AutomationGate`].
     /// Blocked triggers are recorded in audit and status; allowed triggers launch and charge active
     /// execution time to the shared daily budget.
-    pub async fn scheduled_workflows_pass(&self, now: aiw_core::datetime::DateTime<aiw_core::datetime::Local>) -> usize {
+    pub async fn scheduled_workflows_pass(&self, now: jiff::Zoned) -> usize {
         let wfs: Vec<WorkflowDef> = self.0.store.list_docs("workflow").unwrap_or_default();
-        let due = self.0.scheduler.lock().unwrap().due(&wfs, now);
+        let due = self.0.scheduler.lock().unwrap().due(&wfs, &now);
         let mut launched = 0usize;
         for id in due {
             let name = wfs.iter().find(|w| w.id == id).map(|w| w.name.as_str()).unwrap_or(id.as_str());
-            if let Some(block) = self.automation_gate().evaluate(now, false) {
+            if let Some(block) = self.automation_gate().evaluate(&now, false) {
                 tracing::info!(workflow = %id, reason = block.reason, "scheduled trigger skipped by safety gate");
                 self.record_workflow_skip(Some(format!("{name}: {}", block.text)));
                 let _ = self.0.store.add_audit(&AuditEntry {
@@ -3512,7 +3564,7 @@ impl Engine {
             engine.0.workflow_cancels.lock().unwrap().remove(&cleanup_id);
             if charge_budget {
                 let active = started.elapsed().saturating_sub(host.approval_waited());
-                engine.spend_add(aiw_core::datetime::Local::now(), active.as_secs_f64());
+                engine.spend_add(&jiff::Zoned::now(), active.as_secs_f64());
             }
         });
         rx.await.map_err(|_| Error::Runtime("il workflow non è partito".into()))
@@ -3568,7 +3620,7 @@ impl Engine {
         if st.run.status != "paused" {
             return Err(Error::Conflict(format!("l'esecuzione {run_id} non è in pausa (stato: {})", st.run.status)));
         }
-        if let Some(block) = self.automation_gate().evaluate(aiw_core::datetime::Local::now(), force) {
+        if let Some(block) = self.automation_gate().evaluate(&jiff::Zoned::now(), force) {
             return Err(Error::Conflict(block.text));
         }
         let wf: WorkflowDef = match self.0.store.get_doc("workflow", &st.run.workflow_id)? {
@@ -4438,5 +4490,36 @@ fn sandbox_rank(s: &str) -> u8 {
         "read-only" => 0,
         "workspace-write" => 1,
         _ => 2,
+    }
+}
+
+/// Lowercase ASCII words joined by `-`, truncated to `max_len` with no trailing `-`.
+/// Returns an empty string when `input` contains no ASCII alphanumeric characters.
+pub(crate) fn slug(input: &str, max_len: usize) -> String {
+    let out: String = input.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    out.split('-')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .chars()
+        .take(max_len)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_string()
+}
+
+#[cfg(test)]
+mod slug_tests {
+    use super::slug;
+
+    #[test]
+    fn slug_lowercases_collapses_and_trims_trailing_dashes_after_truncation() {
+        assert_eq!(slug("Studio PC #2", 32), "studio-pc-2");
+        assert_eq!(slug("qwen3-0.6b-q8_0", 40), "qwen3-0-6b-q8-0");
+        assert_eq!(slug("  ---!!!  ", 48), "");
+        // Truncating right on a dash boundary must trim the trailing dash.
+        let on_boundary = format!("{}-tail", "a".repeat(31));
+        assert_eq!(slug(&on_boundary, 32), "a".repeat(31));
+        assert_eq!(slug("hello---world", 48), "hello-world");
     }
 }

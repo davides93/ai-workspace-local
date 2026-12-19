@@ -12,13 +12,27 @@
 //! Paths under the home folder are shown as `~` (they would name the person), and so are the computer's and paired devices'
 //! names (left out).
 
-use crate::store::Store;
 use crate::traces::{Redactor, REDACTED};
 use crate::Engine;
 use aiw_core::api::{McpServerConfig, SECRET_MASK};
 use aiw_core::{now_rfc3339, Result};
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Fallback TTL for [`Engine::known_secrets`] cache to pick up config or runtime setting edits.
+const SECRETS_CACHE_TTL: Duration = Duration::from_secs(5);
+
+/// All distinct `documents.kind` values inspected by [`Engine::known_secrets`].
+const SECRET_DOC_KINDS: [&str; 9] =
+    ["mcp", "mcp_oauth", "secret", "peer_token", "model_provider", "remote_agent", "channel", "agent_credential", "workflow"];
+
+pub(crate) struct CachedSecrets {
+    pub(crate) doc_revision: u64,
+    pub(crate) cached_at: Instant,
+    pub(crate) secrets: Arc<Vec<String>>,
+}
 
 /// Layout of the document; raised when a field changes meaning.
 pub const DIAGNOSTICS_FORMAT: u32 = 1;
@@ -73,20 +87,42 @@ impl Engine {
     }
 
     /// The exact values of the secrets this installation stores: the list the redactor is told to hide.
+    ///
+    /// Cached on `Inner` keyed by `(Store::doc_revision, 5s TTL)` so warm requests execute zero
+    /// SQLite queries and zero disk reads while invalidating immediately on any document write.
     pub(crate) fn known_secrets(&self) -> Vec<String> {
-        let mut out = mcp_secret_values(&self.0.store);
+        (*self.known_secrets_arc()).clone()
+    }
+
+    pub(crate) fn known_secrets_arc(&self) -> Arc<Vec<String>> {
+        let rev = self.0.store.doc_revision();
+        {
+            let guard = self.0.secrets_cache.lock().unwrap();
+            if let Some(entry) = guard.as_ref() {
+                if entry.doc_revision == rev && entry.cached_at.elapsed() < SECRETS_CACHE_TTL {
+                    return Arc::clone(&entry.secrets);
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for (kind, doc) in self.0.store.list_docs_by_kinds(&SECRET_DOC_KINDS).unwrap_or_default() {
+            match kind.as_str() {
+                "mcp" => collect_mcp_secret_values(&doc, &mut out),
+                "mcp_oauth" => {
+                    crate::mcp_oauth::collect_secret_values_from_doc(&doc, &mut out);
+                    collect_secret_strings(&doc, &mut out);
+                }
+                _ => collect_secret_strings(&doc, &mut out),
+            }
+        }
+
         let schema = self.0.config.schema();
         for (k, f) in &schema.properties {
             if f.secret {
                 if let Some(s) = self.0.config.get_str(k).filter(|s| !s.is_empty()) {
                     out.push(s);
                 }
-            }
-        }
-        let store = &self.0.store;
-        for kind in ["secret", "peer_token", "model_provider", "remote_agent", "channel", "mcp_oauth", "agent_credential", "workflow"] {
-            for doc in store.list_docs::<Value>(kind).unwrap_or_default() {
-                collect_secret_strings(&doc, &mut out);
             }
         }
         // The secret settings of the engines (`api_key`, …): only the fields their manifest marks, as for the app's own settings.
@@ -98,15 +134,18 @@ impl Engine {
                 }
             }
         }
-        for cfg in store.list_docs::<McpServerConfig>("mcp").unwrap_or_default() {
-            if let Some(u) = cfg.url {
-                out.extend(url_credentials(&u));
-            }
+        if !self.0.token.is_empty() {
+            out.push(self.0.token.clone());
         }
-        if let Ok(t) = std::fs::read_to_string(self.0.dirs.root.join("token")) {
-            out.push(t.trim().to_string());
+        out.sort_unstable();
+        out.dedup();
+
+        let snapshot = Arc::new(out);
+        let mut guard = self.0.secrets_cache.lock().unwrap();
+        if guard.as_ref().is_none_or(|existing| existing.doc_revision <= rev) {
+            *guard = Some(CachedSecrets { doc_revision: rev, cached_at: Instant::now(), secrets: Arc::clone(&snapshot) });
         }
-        out
+        snapshot
     }
 
     /// The diagnostics document. See the module documentation for what is in it and what never is.
@@ -213,25 +252,27 @@ fn collect_secret_strings(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// The values of the stored MCP servers that are secrets (see `secrets::is_secret_name`).
-fn mcp_secret_values(store: &Store) -> Vec<String> {
-    let mut out = crate::mcp_oauth::secret_values(store);
-    for cfg in store.list_docs::<McpServerConfig>("mcp").unwrap_or_default() {
-        for map in [cfg.headers.as_ref(), cfg.env.as_ref()].into_iter().flatten() {
-            for (k, v) in map {
-                if crate::secrets::is_secret_name(k) {
-                    if let Some(s) = v.as_str() {
-                        out.push(s.to_string());
-                        // `Authorization: Bearer xyz` is quoted by the model without the scheme.
-                        if let Some((_, token)) = s.split_once(' ') {
-                            out.push(token.to_string());
-                        }
+/// Extracts secret headers/env values and URL credentials from a single `mcp` document.
+fn collect_mcp_secret_values(doc: &Value, out: &mut Vec<String>) {
+    let Ok(cfg) = serde_json::from_value::<McpServerConfig>(doc.clone()) else {
+        return;
+    };
+    for map in [cfg.headers.as_ref(), cfg.env.as_ref()].into_iter().flatten() {
+        for (k, v) in map {
+            if crate::secrets::is_secret_name(k) {
+                if let Some(s) = v.as_str() {
+                    out.push(s.to_string());
+                    // `Authorization: Bearer xyz` is quoted by the model without the scheme.
+                    if let Some((_, token)) = s.split_once(' ') {
+                        out.push(token.to_string());
                     }
                 }
             }
         }
     }
-    out
+    if let Some(u) = cfg.url {
+        out.extend(url_credentials(&u));
+    }
 }
 
 /// The password and user of a `scheme://user:password@host` URL.
@@ -239,4 +280,111 @@ fn url_credentials(u: &str) -> Vec<String> {
     let Some(rest) = u.split_once("://").map(|x| x.1) else { return vec![] };
     let Some(auth) = rest.split('/').next().and_then(|a| a.rsplit_once('@')).map(|x| x.0) else { return vec![] };
     auth.split(':').filter(|p| p.len() >= 6).map(String::from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::EngineOptions;
+
+    #[tokio::test]
+    async fn known_secrets_batches_queries_caches_warm_turns_and_invalidates_on_doc_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let engine = Engine::new(EngineOptions {
+            data_dir: Some(dir.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            offline: true,
+            no_tasks: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        // Seed multiple secret-bearing document kinds including mcp and mcp_oauth.
+        engine
+            .0
+            .store
+            .put_doc(
+                "mcp",
+                "srv1",
+                &json!({
+                    "id": "srv1",
+                    "name": "Test MCP",
+                    "transport": "http",
+                    "url": "https://mcpuser:mcppassword123@mcp.example.com/rpc",
+                    "headers": { "Authorization": "Bearer mcp-header-secret-token" },
+                    "env": { "API_KEY": "mcp-env-secret-value" }
+                }),
+            )
+            .unwrap();
+        engine
+            .0
+            .store
+            .put_doc(
+                "mcp_oauth",
+                "srv1",
+                &json!({
+                    "client_id": "cid-1",
+                    "client_secret": "oauth-client-secret-123",
+                    "redirect_uri": "http://127.0.0.1:7777/api/mcp/oauth/callback",
+                    "issuer": "https://auth.example.com",
+                    "token_endpoint": "https://auth.example.com/token",
+                    "resource": "https://mcp.example.com/rpc",
+                    "access_token": "oauth-access-token-abc123",
+                    "refresh_token": "oauth-refresh-token-xyz789"
+                }),
+            )
+            .unwrap();
+        engine.0.store.put_doc("secret", "initial", &json!({ "value": "vault-initial-secret-42" })).unwrap();
+
+        // Remove the on-disk token file to verify `known_secrets` reads `self.0.token` from memory.
+        let _ = std::fs::remove_file(engine.0.dirs.root.join("token"));
+
+        // Clear cache and reset query counter to measure cold + warm turns.
+        *engine.0.secrets_cache.lock().unwrap() = None;
+        engine.0.store.reset_query_count();
+
+        // Cold call: must run exactly 1 batched SQLite query (not 10).
+        let cold = engine.known_secrets();
+        assert_eq!(engine.0.store.query_count(), 1, "cold known_secrets must execute a single batched SQLite query");
+        for expected in [
+            engine.0.token.as_str(),
+            "vault-initial-secret-42",
+            "Bearer mcp-header-secret-token",
+            "mcp-header-secret-token",
+            "mcp-env-secret-value",
+            "mcppassword123",
+            "oauth-client-secret-123",
+            "oauth-access-token-abc123",
+            "oauth-refresh-token-xyz789",
+        ] {
+            assert!(cold.iter().any(|s| s == expected), "missing expected secret `{expected}` in {cold:?}");
+        }
+
+        // Verify deduplication.
+        let mut deduped = cold.clone();
+        deduped.sort_unstable();
+        deduped.dedup();
+        assert_eq!(cold.len(), deduped.len(), "known_secrets must be deduplicated");
+
+        // 30 warm turns: must execute 0 additional SQLite queries.
+        for _ in 0..30 {
+            let warm = engine.known_secrets();
+            assert_eq!(warm, cold);
+        }
+        assert_eq!(engine.0.store.query_count(), 1, "warm turns must execute zero SQLite queries");
+
+        // Immediate invalidation on Store::put_doc.
+        engine.0.store.put_doc("secret", "rotated", &json!({ "value": "rotated-secret-9999" })).unwrap();
+        let after_put = engine.known_secrets();
+        assert!(after_put.iter().any(|s| s == "rotated-secret-9999"), "put_doc must invalidate cache immediately");
+        assert_eq!(engine.0.store.query_count(), 2, "only 1 batched query after invalidation");
+
+        // Immediate invalidation on Store::delete_doc.
+        assert!(engine.0.store.delete_doc("secret", "rotated").unwrap());
+        let after_del = engine.known_secrets();
+        assert!(!after_del.iter().any(|s| s == "rotated-secret-9999"), "delete_doc must invalidate cache immediately");
+        assert_eq!(engine.0.store.query_count(), 3, "only 1 batched query after delete invalidation");
+    }
 }

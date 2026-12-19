@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type Ref } from "react";
 import { Field, Input, Pill, Select, RowControls } from "../../../shared/ui";
 import type { Keyed } from "../../../shared/lib/keyedList";
 import type { PolicyAction, PolicyRule } from "../../../shared/api/types";
@@ -10,23 +10,24 @@ export type RuleMark = "winner" | "match";
 const ACTIONS: PolicyAction[] = ["allow", "ask", "deny"];
 
 /** Rules as editable rows: position, tool glob, pattern glob, action and the reorder/remove buttons. */
-export function RuleList({ rows, issues, marks, onChange, onMove, onRemove, focusUid }: {
+export function RuleList({ rows, issues, marks, onChange, onMove, onRemove, focusUid, listRef }: {
   rows: Keyed<PolicyRule>[];
   issues: RuleIssue[];
   /** Rows highlighted by the rule tester, by position. */
   marks: Map<number, RuleMark>;
   onChange: (uid: number, patch: Partial<PolicyRule>) => void;
   onMove: (uid: number, delta: -1 | 1) => void;
-  onRemove: (uid: number) => void;
+  onRemove: (uid: number, index: number) => void;
   /** Row just added: its tool field takes the focus. */
   focusUid: number | null;
+  listRef?: Ref<HTMLOListElement>;
 }) {
   useEffect(() => {
     if (focusUid !== null) document.getElementById(`rule-tool-${focusUid}`)?.focus();
   }, [focusUid]);
 
   return (
-    <ol className="rule-list" aria-label={t("security.regole_di_policy")}>
+    <ol ref={listRef} className="rule-list" aria-label={t("security.regole_di_policy")}>
       {rows.map(({ uid, value: r }, i) => {
         const mark = marks.get(i);
         const mine = issues.filter((x) => x.index === i);
@@ -47,7 +48,7 @@ export function RuleList({ rows, issues, marks, onChange, onMove, onRemove, focu
             </Field>
             <div className="rule-buttons">
               {mark && <Pill tone={mark === "winner" ? "run" : "neutral"}>{mark === "winner" ? t("security.decide") : t("security.combacia")}</Pill>}
-              <RowControls index={i} count={rows.length} noun={t("security.la_regola", { n })} onMove={(d) => onMove(uid, d)} onRemove={() => onRemove(uid)} />
+              <RowControls index={i} count={rows.length} noun={t("security.la_regola", { n })} onMove={(d) => onMove(uid, d)} onRemove={() => onRemove(uid, i)} />
             </div>
             {mine.length > 0 && (
               <ul className="rule-issues">

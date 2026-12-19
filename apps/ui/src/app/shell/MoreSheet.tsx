@@ -24,6 +24,7 @@ import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawe
 import { LanguageSelect } from "../LanguageSelect";
 import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
+import { CloudPrivacyControls } from "../../features/settings/components/CloudPrivacyControls";
 import { useConfig, useSetConfig } from "../../features/settings/api";
 import { useRuntimes } from "../../features/runtimes/api";
 import { DeviceChip } from "./DeviceChip";
@@ -174,6 +175,7 @@ export function MoreSheet({
                 disabled={setConfig.isPending || !eff}
               />
             </div>
+            {eff && <CloudPrivacyControls effective={eff} disabled={setConfig.isPending || !eff} />}
             {lines.length > 0 && (
               <ul className="set-privacy-list more-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
                 {lines.map((l) => (
