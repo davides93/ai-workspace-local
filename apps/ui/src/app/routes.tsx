@@ -49,7 +49,7 @@ const view = <K extends string>(load: () => Promise<Record<K, ComponentType>>, n
 export const ROUTES: AppRoute[] = [
   { id: "home", path: "/", label: "nav.home", icon: "home", group: "overview", tab: 0, simple: true, keywords: "nav.home_keywords", View: view(() => import("../features/home/HomeView"), "HomeView") },
   { id: "chat", path: "/chat/:sessionId?", label: "nav.chat", simpleLabel: "nav.chat_simple", icon: "chat", group: "work", tab: 1, simple: true, keywords: "nav.chat_keywords", View: view(() => import("../features/chat/ChatView"), "ChatView") },
-  { id: "inbox", path: "/inbox", label: "nav.inbox", icon: "sparkle", group: "work", keywords: "nav.inbox_keywords", View: view(() => import("../features/inbox/InboxView"), "InboxView") },
+  { id: "inbox", path: "/inbox/:tab?", label: "nav.inbox", icon: "sparkle", group: "work", keywords: "nav.inbox_keywords", View: view(() => import("../features/inbox/InboxView"), "InboxView") },
   { id: "agents", path: "/agents/:agentId?", label: "nav.agents", simpleLabel: "nav.agents_simple", icon: "agent", group: "work", simple: true, keywords: "nav.agents_keywords", View: view(() => import("../features/agents/AgentsView"), "AgentsView") },
   { id: "teach", path: "/teach", label: "nav.teach", icon: "bulb", group: "work", keywords: "nav.teach_keywords", View: view(() => import("../features/teach/TeachView"), "TeachView") },
   { id: "documents", path: "/documents", label: "nav.documents", icon: "file", group: "work", keywords: "nav.documents_keywords", View: view(() => import("../features/documents/DocumentsView"), "DocumentsView") },

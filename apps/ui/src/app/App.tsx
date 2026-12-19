@@ -3,6 +3,8 @@ import { PairingScreen } from "../features/pairing/PairingScreen";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
 import { ViewRequestPrompt } from "../features/browser/ViewRequestPrompt";
+import { CollaboratorsSheet } from "../features/collaborators/CollaboratorsSheet";
+import { onOpenCollaboratorsSheet } from "../features/collaborators/openCollaboratorsSheet";
 import { McpElicitationCenter } from "../features/mcp/McpElicitationCenter";
 import { useDownloadsWatcher } from "../features/models/api";
 import { rememberChatSession } from "../shared/lib/navMemory";
@@ -37,6 +39,7 @@ export function App() {
   useLanguage();
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreSection, setMoreSection] = useState<MenuSection | undefined>(undefined);
+  const [collabOpen, setCollabOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [killDialogOpen, setKillDialogOpen] = useState(false);
   const openKillDialog = useCallback(() => {
@@ -65,6 +68,7 @@ export function App() {
   useEffect(
     () => onOpenPalette(() => {
       setMoreOpen(false);
+      setCollabOpen(false);
       setPaletteOpen(true);
     }),
     [],
@@ -74,8 +78,18 @@ export function App() {
   useEffect(
     () => onOpenMenu((section) => {
       setPaletteOpen(false);
+      setCollabOpen(false);
       setMoreSection(section);
       setMoreOpen(true);
+    }),
+    [],
+  );
+
+  // Simple mode opens the single Background tasks sheet from either MoreSheet (stacked) or ProactiveDrawer.
+  useEffect(
+    () => onOpenCollaboratorsSheet(() => {
+      setPaletteOpen(false);
+      setCollabOpen(true);
     }),
     [],
   );
@@ -84,6 +98,7 @@ export function App() {
   useEffect(() => {
     setMoreOpen(false);
     setMoreSection(undefined);
+    setCollabOpen(false);
   }, [resolved?.path]);
 
   // Announce the page to assistive tech and in the tab title.
@@ -125,6 +140,7 @@ export function App() {
 
       <TabBar current={current} moreOpen={moreOpen} onMore={() => { setMoreSection(undefined); setMoreOpen(true); }} />
       {moreOpen && <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} onKill={openKillDialog} />}
+      {collabOpen && <CollaboratorsSheet onClose={() => setCollabOpen(false)} />}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
       {killDialogOpen && <KillSwitchDialog onClose={() => setKillDialogOpen(false)} />}
       <ViewRequestPrompt />
