@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { Field, Icon, Input, RowControls, Segmented, Select } from "../../../shared/ui";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import type { TeamDef } from "../../../shared/api/types";
 import { agentLabel, isRemoteAgent, MAX_MEMBERS, STRATEGIES, type AgentOption, type TeamIssue } from "../model/teams";
 
@@ -7,15 +8,15 @@ import { t } from "../../../shared/i18n";
 const issueOf = (issues: TeamIssue[], field: TeamIssue["field"]) => issues.find((i) => i.field === field && i.level === "error")?.message;
 
 /** One option list: the agents that are not taken yet, remote ones apart. */
-function AgentSelect({ id, value, options, taken, onChange, placeholder, label, "aria-describedby": ariaDescribedBy, "aria-invalid": ariaInvalid }: {
-  id: string; value: string; options: AgentOption[]; taken: readonly string[]; onChange: (id: string) => void; placeholder: string; label: string;
+function AgentSelect({ id, ref, value, options, taken, onChange, placeholder, label, "aria-describedby": ariaDescribedBy, "aria-invalid": ariaInvalid }: {
+  id: string; ref?: Ref<HTMLSelectElement>; value: string; options: AgentOption[]; taken: readonly string[]; onChange: (id: string) => void; placeholder: string; label: string;
   "aria-describedby"?: string; "aria-invalid"?: boolean;
 }) {
   const free = options.filter((o) => o.id === value || !taken.includes(o.id));
   const local = free.filter((o) => !o.remote);
   const remote = free.filter((o) => o.remote);
   return (
-    <Select id={id} aria-label={label} aria-describedby={ariaDescribedBy} aria-invalid={ariaInvalid} value={value} onChange={(e) => onChange(e.target.value)}>
+    <Select ref={ref} id={id} aria-label={label} aria-describedby={ariaDescribedBy} aria-invalid={ariaInvalid} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{placeholder}</option>
       {value && !options.some((o) => o.id === value) && <option value={value}>{t("teams.non_trovato", { value })}</option>}
       {local.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -32,6 +33,7 @@ export function MembersSection({ team, options, issues, onChange }: {
   onChange: (patch: Partial<TeamDef>) => void;
 }) {
   const [adding, setAdding] = useState("");
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLOListElement, HTMLSelectElement>(team.members.length);
   const strategy = STRATEGIES.find((s) => s.id === team.strategy);
   const memberIds = team.members.map((m) => m.agent);
   const supervisorError = issueOf(issues, "supervisor");
@@ -70,7 +72,7 @@ export function MembersSection({ team, options, issues, onChange }: {
       <div className="field">
         <span className="field-label" id="tm-members-label">{t("teams.membri")} <span className="faint num">({team.members.length}/{MAX_MEMBERS})</span></span>
         {team.members.length > 0 && (
-          <ol className="team-members" aria-labelledby="tm-members-label">
+          <ol ref={listRef} className="team-members" aria-labelledby="tm-members-label">
             {team.members.map((m, i) => (
               <li key={m.agent} className="team-member">
                 <span className="team-member-agent">
@@ -84,7 +86,10 @@ export function MembersSection({ team, options, issues, onChange }: {
                 />
                 <RowControls
                   index={i} count={team.members.length} noun={t("teams.il_membro", { agent: agentLabel(m.agent, options) })} onMove={(d) => move(i, d)}
-                  onRemove={() => onChange({ members: team.members.filter((_, j) => j !== i) })}
+                  onRemove={() => {
+                    markRemoved(i);
+                    onChange({ members: team.members.filter((_, j) => j !== i) });
+                  }}
                 />
               </li>
             ))}
@@ -93,6 +98,7 @@ export function MembersSection({ team, options, issues, onChange }: {
         {team.members.length < MAX_MEMBERS && (
           <div className="team-add">
             <AgentSelect
+              ref={fallbackRef}
               id="tm-add" label={t("teams.aggiungi_un_membro")} value={adding} options={options} taken={[...memberIds, ...(team.supervisor ? [team.supervisor] : [])]}
               placeholder={t("teams.aggiungi_un_membro_2")} onChange={add}
               aria-describedby={membersError ? "tm-members-error tm-members-hint" : "tm-members-hint"}

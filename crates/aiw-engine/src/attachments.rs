@@ -404,8 +404,22 @@ impl Engine {
         Ok(AttachmentData { name: meta.name, mime: meta.mime, data: base64::engine::general_purpose::STANDARD.encode(bytes) })
     }
 
-    /// Does the model of a profile see images? `None` when the model is not known.
+    /// Whether `runtime_id` declares the `"vision"` capability in its live [`RuntimeInfo`] or manifest.
+    pub(crate) fn runtime_supports_vision(&self, runtime_id: &str) -> Option<bool> {
+        self.0
+            .runtimes
+            .info(runtime_id)
+            .map(|r| r.capabilities.iter().any(|c| c == "vision"))
+            .or_else(|_| self.0.runtimes.manifest(runtime_id).map(|m| m.capabilities.iter().any(|c| c == "vision")))
+            .ok()
+    }
+
+    /// Does the model+runtime pair of a profile see images? `None` when the model is not known
+    /// and the runtime itself does not rule out vision.
     pub(crate) fn vision_support(&self, profile: &aiw_core::api::InferenceProfile) -> Option<bool> {
+        if self.runtime_supports_vision(&profile.runtime_id) == Some(false) {
+            return Some(false);
+        }
         let models = self.0.models.read().unwrap();
         models.iter().find(|m| m.id == profile.model).map(|m| m.capabilities.iter().any(|c| c == "vision"))
     }

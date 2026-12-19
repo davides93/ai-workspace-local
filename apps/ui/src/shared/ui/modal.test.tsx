@@ -238,4 +238,76 @@ describe("ModalShell and useModal", () => {
     fireEvent.keyDown(insideBtn, { key: "Escape", bubbles: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("skips focus restoration when the normalized hash path changes while open, but restores on query or trailing-slash tweaks", () => {
+    function NavModal() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Apri</button>
+          {open && (
+            <Dialog title="Navigazione" onClose={() => setOpen(false)}>
+              <button type="button" onClick={() => setOpen(false)}>Chiudi</button>
+            </Dialog>
+          )}
+        </>
+      );
+    }
+
+    location.hash = "#/models";
+    render(<NavModal />, { container: rootEl });
+    const opener = screen.getByRole("button", { name: "Apri" });
+
+    // Query and trailing slash tweaks keep the same normalized path: focus restores to opener.
+    opener.focus();
+    fireEvent.click(opener);
+    location.hash = "#/models/?q=qwen";
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).toBe(opener);
+
+    // Changing the normalized path while open suppresses focus restoration to opener.
+    opener.focus();
+    fireEvent.click(opener);
+    location.hash = "#/runtimes";
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).not.toBe(opener);
+  });
+
+  it("skips focus restoration when restoreFocus is false on ModalShell and Sheet", () => {
+    function NoRestoreDemo() {
+      const [sheetOpen, setSheetOpen] = useState(false);
+      const [shellOpen, setShellOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setSheetOpen(true)}>Apri sheet</button>
+          <button type="button" onClick={() => setShellOpen(true)}>Apri shell</button>
+          {sheetOpen && (
+            <Sheet title="Sheet senza restore" onClose={() => setSheetOpen(false)} restoreFocus={false}>
+              <button type="button" onClick={() => setSheetOpen(false)}>Fatto</button>
+            </Sheet>
+          )}
+          {shellOpen && (
+            <ModalShell variant="palette" title="Palette senza restore" onClose={() => setShellOpen(false)} restoreFocus={false}>
+              <button type="button" onClick={() => setShellOpen(false)}>Fatto</button>
+            </ModalShell>
+          )}
+        </>
+      );
+    }
+
+    location.hash = "#/";
+    render(<NoRestoreDemo />, { container: rootEl });
+
+    const sheetOpener = screen.getByRole("button", { name: "Apri sheet" });
+    sheetOpener.focus();
+    fireEvent.click(sheetOpener);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).not.toBe(sheetOpener);
+
+    const shellOpener = screen.getByRole("button", { name: "Apri shell" });
+    shellOpener.focus();
+    fireEvent.click(shellOpener);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).not.toBe(shellOpener);
+  });
 });

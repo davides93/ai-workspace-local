@@ -64,6 +64,8 @@ pub struct Store {
     query_count: AtomicUsize,
     /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
     a2a_get_count: AtomicU64,
+    /// Monotonic counter incremented on every document insert, update, or delete.
+    doc_revision: AtomicU64,
 }
 
 fn db<E: std::fmt::Display>(e: E) -> Error {
@@ -92,13 +94,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 12] = [
+const MIGRATIONS: [(i64, &str, Step); 13] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -114,6 +116,7 @@ const MIGRATIONS: [(i64, &str, Step); 12] = [
     (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
     (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
     (12, "indice a prefissi FTS5 (prefix='2 3') per i passaggi della base di conoscenza", kb::migrate_fts_prefix),
+    (13, "indice degli eventi immagine per sessione", migrate_v13),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -303,6 +306,27 @@ fn migrate_v10(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
+fn migrate_v13(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_image_events (
+             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+             run_id TEXT NOT NULL,
+             seq INTEGER NOT NULL,
+             PRIMARY KEY(run_id, seq)
+         );
+         CREATE INDEX IF NOT EXISTS session_image_events_session ON session_image_events(session_id);
+         INSERT OR IGNORE INTO session_image_events (session_id, run_id, seq)
+         SELECT r.session_id, e.run_id, e.seq
+         FROM events e
+         JOIN runs r ON r.id = e.run_id
+         JOIN sessions s ON s.id = r.session_id
+         WHERE e.json LIKE '%\"aiw.image\"%'
+           AND json_extract(e.json, '$.type') = 'CUSTOM'
+           AND json_extract(e.json, '$.name') = 'aiw.image';",
+    )
+    .map_err(db)
+}
+
 fn user_version(conn: &Connection) -> Result<i64> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db)
 }
@@ -399,6 +423,7 @@ impl Store {
             #[cfg(test)]
             query_count: AtomicUsize::new(0),
             a2a_get_count: AtomicU64::new(0),
+            doc_revision: AtomicU64::new(0),
         })
     }
 
@@ -588,6 +613,11 @@ impl Store {
         serde_json::from_value(v).map_err(Error::from)
     }
 
+    /// Current document revision counter; increments on every document write or deletion.
+    pub fn doc_revision(&self) -> u64 {
+        self.doc_revision.load(Ordering::Acquire)
+    }
+
     pub fn put_doc<T: Serialize>(&self, kind: &str, id: &str, v: &T) -> Result<()> {
         let json = if crate::vault::rules::rule_for(kind).is_some() {
             let mut value = serde_json::to_value(v)?;
@@ -601,6 +631,7 @@ impl Store {
             .unwrap()
             .execute("INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at", params![kind, id, json, aiw_core::now_rfc3339()])
             .map_err(db)?;
+        self.doc_revision.fetch_add(1, Ordering::Release);
         Ok(())
     }
     pub fn get_doc<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
@@ -653,8 +684,40 @@ impl Store {
         }
         Ok(out)
     }
+    /// Fetches all documents matching any of `kinds` in a single SQLite query under one lock.
+    pub fn list_docs_by_kinds(&self, kinds: &[&str]) -> Result<Vec<(String, serde_json::Value)>> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(test)]
+        self.count_query();
+        let placeholders = (1..=kinds.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+        let sql = format!("SELECT kind, json FROM documents WHERE kind IN ({placeholders}) ORDER BY rowid");
+        let rows: Vec<(String, String)> = {
+            let c = self.conn.lock().unwrap();
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let mapped = st
+                .query_map(rusqlite::params_from_iter(kinds.iter().copied()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(db)?;
+            mapped.collect::<std::result::Result<_, _>>().map_err(db)?
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for (kind, text) in rows {
+            match self.parse_doc::<serde_json::Value>(&kind, &text) {
+                Ok(v) => out.push((kind, v)),
+                Err(e) => tracing::warn!(kind, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
     pub fn delete_doc(&self, kind: &str, id: &str) -> Result<bool> {
-        Ok(self.conn.lock().unwrap().execute("DELETE FROM documents WHERE kind=?1 AND id=?2", params![kind, id]).map_err(db)? > 0)
+        let deleted =
+            self.conn.lock().unwrap().execute("DELETE FROM documents WHERE kind=?1 AND id=?2", params![kind, id]).map_err(db)? > 0;
+        if deleted {
+            self.doc_revision.fetch_add(1, Ordering::Release);
+        }
+        Ok(deleted)
     }
 
     /// Writes a document only if there is none of that kind and id yet; says whether it did. Two processes starting together
@@ -670,6 +733,9 @@ impl Store {
                 params![kind, id, json, aiw_core::now_rfc3339()],
             )
             .map_err(db)?;
+        if n > 0 {
+            self.doc_revision.fetch_add(1, Ordering::Release);
+        }
         Ok(n > 0)
     }
 
@@ -722,6 +788,7 @@ impl Store {
             Ok(changed)
         })();
         if matches!(done, Ok(n) if n > 0) {
+            self.doc_revision.fetch_add(1, Ordering::Release);
             // Rewriting the rows overwrites their cells, but the pages that held EARLIER versions of a value (a token that was
             // rotated, an account that was deleted, a document saved several times before the upgrade) are free pages that
             // still hold it. Compacting the file drops them; then the log is truncated so that none of it stays in the `-wal`.
@@ -1291,14 +1358,53 @@ impl Store {
     pub fn save_events(&self, run_id: &str, evs: &[SeqEvent]) -> Result<()> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db)?;
+        let mut image_seqs: Vec<i64> = Vec::new();
         for e in evs {
             tx.execute(
                 "INSERT OR REPLACE INTO events(run_id,seq,json) VALUES(?1,?2,?3)",
                 params![run_id, e.seq as i64, serde_json::to_string(&e.event)?],
             )
             .map_err(db)?;
+            if matches!(
+                &e.event.event,
+                aiw_core::events::AgEvent::Custom { name, .. } if name == aiw_agent::runner::IMAGE_EVENT
+            ) {
+                image_seqs.push(e.seq as i64);
+            }
+        }
+        if !image_seqs.is_empty() {
+            let session_id: Option<String> = tx
+                .query_row("SELECT r.session_id FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?1", params![run_id], |r| {
+                    r.get(0)
+                })
+                .optional()
+                .map_err(db)?;
+            if let Some(session_id) = session_id {
+                let mut st = tx
+                    .prepare_cached("INSERT OR REPLACE INTO session_image_events(session_id, run_id, seq) VALUES(?1, ?2, ?3)")
+                    .map_err(db)?;
+                for seq in image_seqs {
+                    st.execute(params![&session_id, run_id, seq]).map_err(db)?;
+                }
+            }
         }
         tx.commit().map_err(db)
+    }
+    /// Persisted `aiw.image` event payloads of a session, newest first (`(run_id, json)`).
+    pub fn session_image_events(&self, session_id: &str) -> Result<Vec<(String, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT si.run_id, e.json
+                 FROM session_image_events si
+                 JOIN runs r ON r.id = si.run_id
+                 JOIN events e ON e.run_id = si.run_id AND e.seq = si.seq
+                 WHERE si.session_id = ?1
+                 ORDER BY r.started_at DESC, r.rowid DESC, si.seq DESC",
+            )
+            .map_err(db)?;
+        let rows = st.query_map(params![session_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
     pub fn events(&self, run_id: &str) -> Result<Vec<SeqEvent>> {
         let c = self.conn.lock().unwrap();

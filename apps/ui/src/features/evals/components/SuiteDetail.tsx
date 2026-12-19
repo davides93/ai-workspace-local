@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { navigate } from "../../../app/router";
-import { Button, DecisionDialog, EmptyState, Field, Icon, Panel, Textarea } from "../../../shared/ui";
+import { Button, DecisionDialog, EmptyState, Field, Icon, Panel, Textarea, UnsavedChangesDialog } from "../../../shared/ui";
 import { errorMessage } from "../../../shared/lib/errors";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { EvalSuite } from "../../../shared/api/types";
 import { useDeleteEvalSuite, useSaveEvalSuite } from "../api";
 import { blankSuite, parseSuiteText, suiteText } from "../model/evals";
@@ -33,21 +33,28 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
   const [optimizing, setOptimizing] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const dirty = (isNew || !!saved) && text !== initial;
+  const parsed = parseSuiteText(text);
+  const reset = () => { setText(initial); setLocalError(undefined); save.reset(); };
+  const guard = useUnsavedGuard(dirty, { onDiscard: reset });
+
   if (!isNew && !saved) {
     return <EmptyState icon="check" headingLevel={isPhone ? 1 : 3} title={tr("evals.suite_non_trovata")} description={tr("evals.potrebbe_essere_stata_eliminata_da")} />;
   }
-  const dirty = text !== initial;
-  const parsed = parseSuiteText(text);
   const shown = parsed.suite ?? saved;
-  const submit = () => {
+  const submit = async (opts?: { navigateAfter?: boolean }): Promise<boolean> => {
     setLocalError(parsed.error);
-    if (!parsed.suite) return;
-    save.mutate(parsed.suite, {
-      onSuccess: (s) => {
-        setText(suiteText(s));
-        navigate(`/evals/suites?suite=${encodeURIComponent(s.id)}`, { replace: true });
-      },
-    });
+    if (!parsed.suite) return false;
+    try {
+      const s = await save.mutateAsync(parsed.suite);
+      setText(suiteText(s));
+      if (opts?.navigateAfter !== false) {
+        guard.go(`/evals/suites?suite=${encodeURIComponent(s.id)}`, { replace: true });
+      }
+      return true;
+    } catch {
+      return false;
+    }
   };
   const error = localError ?? (save.isError ? errorMessage(save.error) : undefined);
 
@@ -87,8 +94,8 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
         </Field>
         <p className="faint text-xs row"><Icon name="shield" size={13} /> {trNode("evals.i_grader_eseguono_comandi_con", { code: <code>{tr("evals.command")}</code>, code2: <code>~/.aiw/evals</code> })}</p>
         <div className="row ev-actions">
-          <Button variant="primary" onClick={submit} disabled={save.isPending || (!dirty && !isNew)}>{save.isPending ? tr("evals.salvataggio") : isNew ? tr("evals.crea_suite") : tr("evals.salva")}</Button>
-          <Button variant="ghost" onClick={() => { setText(initial); setLocalError(undefined); save.reset(); }} disabled={!dirty || save.isPending}>{tr("evals.annulla_modifiche")}</Button>
+          <Button variant="primary" onClick={() => void submit()} disabled={save.isPending || (!dirty && !isNew)}>{save.isPending ? tr("evals.salvataggio") : isNew ? tr("evals.crea_suite") : tr("evals.salva")}</Button>
+          <Button variant="ghost" onClick={reset} disabled={!dirty || save.isPending}>{tr("evals.annulla_modifiche")}</Button>
         </div>
       </Panel>
 
@@ -98,10 +105,17 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
         <DecisionDialog
           title={t("evals.eliminare", { name: saved.name })} confirmLabel={t("evals.elimina")} pending={remove.isPending} error={remove.error}
           onCancel={() => { setDeleting(false); remove.reset(); }}
-          onConfirm={() => remove.mutate(saved.id, { onSuccess: () => { setDeleting(false); navigate("/evals/suites", { replace: true }); } })}
+          onConfirm={() => remove.mutate(saved.id, { onSuccess: () => { setDeleting(false); guard.go("/evals/suites", { replace: true }); } })}
         >
           {tr("evals.la_suite_sparisce_i_report")}</DecisionDialog>
       )}
+      <UnsavedChangesDialog
+        guard={guard}
+        subject={saved ? tr("evals.la_suite", { name: saved.name }) : tr("evals.la_nuova_suite")}
+        onSave={() => submit({ navigateAfter: false })}
+        saving={save.isPending}
+        canSave={!!parsed.suite}
+      />
     </div>
   );
 }

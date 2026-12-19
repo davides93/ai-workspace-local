@@ -9,7 +9,7 @@
 
 use crate::proactive::{in_quiet_hours, parse_quiet_hours};
 use crate::Engine;
-use aiw_core::datetime::{DateTime, Local};
+use jiff::Zoned;
 use std::sync::atomic::Ordering;
 
 /// A safety rule blocking background automation right now.
@@ -43,7 +43,7 @@ impl<'a> AutomationGate<'a> {
         self.engine.cfg_str("proactive.quiet_hours", "")
     }
 
-    pub(crate) fn in_quiet_hours(&self, now: DateTime<Local>) -> bool {
+    pub(crate) fn in_quiet_hours(&self, now: &Zoned) -> bool {
         in_quiet_hours(&self.quiet_hours(), now.time())
     }
 
@@ -60,14 +60,14 @@ impl<'a> AutomationGate<'a> {
     }
 
     /// Total background seconds spent today across proactive ticks, background tasks, and scheduled workflows.
-    pub(crate) fn spent_seconds_today(&self, now: DateTime<Local>) -> f64 {
+    pub(crate) fn spent_seconds_today(&self, now: &Zoned) -> f64 {
         self.engine.proactive_spent_s(now) + self.engine.tasks_seconds_today(now)
     }
 
     /// Evaluates the shared safety policy at `now`.
     /// When `allow_soft_override` is `true`, quiet hours, battery, and daily budget are bypassed,
     /// while the emergency kill switch (`hard: true`) is still enforced.
-    pub(crate) fn evaluate(&self, now: DateTime<Local>, allow_soft_override: bool) -> Option<GateBlock> {
+    pub(crate) fn evaluate(&self, now: &Zoned, allow_soft_override: bool) -> Option<GateBlock> {
         if self.is_killed() {
             return Some(GateBlock {
                 reason: "kill_switch",
@@ -81,7 +81,7 @@ impl<'a> AutomationGate<'a> {
         }
         let quiet = self.quiet_hours();
         if in_quiet_hours(&quiet, now.time()) {
-            let end = parse_quiet_hours(&quiet).map(|(_, b)| b.format("%H:%M").to_string()).unwrap_or_default();
+            let end = parse_quiet_hours(&quiet).map(|(_, b)| b.strftime("%H:%M").to_string()).unwrap_or_default();
             return Some(GateBlock {
                 reason: "quiet_hours",
                 text: format!("Orario di silenzio ({}): riprende da solo alle {end}.", quiet.trim()),

@@ -372,6 +372,83 @@ async fn session_images_over_the_cap_drop_the_oldest() {
     assert_eq!(e.session_images(&sid).unwrap().len(), 3);
 }
 
+#[tokio::test]
+async fn session_images_uses_constant_sql_on_text_only_history() {
+    let (e, _d, _w) = scripted(vec![]).await;
+    let s = e.create_session("coder", None).unwrap();
+
+    // Seed 20 runs with 500 text-delta events each (10,000 events total) directly in the store.
+    for run_idx in 0..20 {
+        let run_id = format!("run_text_{run_idx:03}");
+        e.0.store.start_run(&run_id, Some(&s.id)).unwrap();
+        let evs: Vec<aiw_core::events::SeqEvent> = (0..500u64)
+            .map(|seq| aiw_core::events::SeqEvent {
+                seq,
+                event: aiw_core::events::TimedEvent::now(AgEvent::TextMessageContent {
+                    message_id: format!("msg_{run_idx}"),
+                    delta: "tok ".into(),
+                }),
+            })
+            .collect();
+        e.0.store.save_events(&run_id, &evs).unwrap();
+        e.0.store.finish_run(&run_id, "completed").unwrap();
+    }
+
+    let sql_log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    e.0.store.trace_sql(Some(sql_log.clone()));
+    let imgs = e.session_images(&s.id).unwrap();
+    e.0.store.trace_sql(None);
+
+    assert!(imgs.is_empty());
+    let stmts = sql_log.lock().unwrap();
+    assert!(stmts.len() <= 2, "expected at most 2 SQL statements, got {}: {stmts:?}", stmts.len());
+    assert!(
+        !stmts.iter().any(|sql| sql.contains("SELECT seq,json FROM events WHERE run_id=?1")),
+        "session_images must not scan events per run: {stmts:?}"
+    );
+}
+
+#[tokio::test]
+async fn session_images_combines_unpersisted_in_memory_and_persisted_runs_without_duplicates() {
+    let (e, _d, _w, sid, runs) = session_with_three_screenshots().await;
+
+    // Simulate an active (unpersisted) run that has emitted an image event.
+    let live_run = "run_live_img".to_string();
+    e.0.runs.lock().unwrap().insert(
+        live_run.clone(),
+        RunHandle {
+            session_id: Some(sid.clone()),
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin: None,
+            user_msg_seq: None,
+        },
+    );
+    e.0.store.start_run(&live_run, Some(&sid)).unwrap();
+    e.emit(
+        &live_run,
+        AgEvent::Custom {
+            name: aiw_agent::runner::IMAGE_EVENT.into(),
+            value: json!({"toolCallId": "c_live", "mime": "image/png", "data": "iVBORw0KGgo="}),
+        },
+    );
+
+    let imgs = e.session_images(&sid).unwrap();
+    let ids: Vec<&str> = imgs.iter().map(|i| i.tool_call_id.as_str()).collect();
+    assert_eq!(ids, ["c1", "c2", "c3", "c_live"]);
+    assert_eq!(imgs[3].run_id, live_run);
+    assert_eq!(imgs[0].run_id, runs[0]);
+
+    // Finish the run so emit persists it and marks persisted = true; still no duplicates.
+    e.emit(&live_run, AgEvent::RunFinished { thread_id: sid.clone(), run_id: live_run.clone(), result: None });
+    let after = e.session_images(&sid).unwrap();
+    let after_ids: Vec<&str> = after.iter().map(|i| i.tool_call_id.as_str()).collect();
+    assert_eq!(after_ids, ["c1", "c2", "c3", "c_live"]);
+}
+
 // ------------------------------------------------------------------ delete and rename
 
 #[tokio::test]
@@ -553,7 +630,9 @@ async fn a_second_run_on_a_busy_session_is_refused() {
             session_id: Some(s.id.clone()),
             cancel: CancellationToken::new(),
             events: vec![],
+            images: vec![],
             done: false,
+            persisted: false,
             origin: None,
             user_msg_seq: None,
         },
