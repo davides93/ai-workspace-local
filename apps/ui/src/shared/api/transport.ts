@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import { isUiMode } from "../lib/uiMode";
+import { HttpTransport } from "./http";
 import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
   AgEvent, AgentProfile, BrowserViewRequests, BrowserViewStatus, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
@@ -7,7 +8,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  CommandAnalysis, InferenceProfile, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
+  CommandAnalysis, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
   WorkflowDef, WorkflowRun, ApprovalRequest, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
@@ -15,6 +16,13 @@ import type {
   PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect, TurnVersionsResponse,
   WorkspaceEvent,
 } from "./types";
+
+export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
+
+export interface RunSubscriptionCallbacks {
+  onStatus?: (status: RunStreamStatus, detail?: { attempt?: number; maxAttempts?: number; error?: unknown }) => void;
+  onError?: (error: unknown) => void;
+}
 
 /** What the current carrier can do; the UI branches on this instead of sniffing `kind`. */
 export interface TransportCapabilities {
@@ -57,7 +65,7 @@ export interface Transport {
   containers(): Promise<ContainerStatus>;
   /** The folders of the computer handed to the agents besides the workspace (read-only: GET /api/folders). */
   folders(): Promise<FoldersInfo>;
-  kill(): Promise<void>;
+  kill(): Promise<KillResult>;
 
   runtimes(): Promise<RuntimeInfo[]>;
   /** Re-runs detection of every runtime (POST /api/runtimes/refresh). */
@@ -269,11 +277,19 @@ export interface Transport {
   /** `kind: "a2ui.action"` when an A2UI surface reports a user action. */
   /** `thinking` is the reasoning of this run only: it wins over the profile's. */
   /** `attachments`: files sent with the message (the text may be empty when there are some). */
-  startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[]): Promise<{ run_id: string }>;
+  /** `knowledgeCollections`: Knowledge Base collection IDs selected for this turn only. */
+  startRun(
+    sessionId: string,
+    input: string,
+    kind?: "a2ui.action",
+    thinking?: ThinkingMode,
+    attachments?: AttachmentUpload[],
+    knowledgeCollections?: string[],
+  ): Promise<{ run_id: string }>;
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
   cancelRun(runId: string): Promise<void>;
-  subscribeRun(runId: string, onEvent: (e: AgEvent) => void): () => void;
+  subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void;
   /**
    * Subscribes to workspace-level topic invalidation events (`GET /api/events` over SSE or
    * `aiw://workspace-event` in Tauri). `onStatus` reports whether the push channel is currently connected.
@@ -421,8 +437,18 @@ export interface Transport {
 
 declare const __AIW_FORCE_MOCK__: boolean;
 
-/** Picks the carrier for the current environment. */
-export async function createTransport(): Promise<Transport> {
+export interface BootTransport {
+  api: Transport;
+  initialSystem?: SystemInfo;
+  initialConfig?: ConfigView;
+}
+
+/**
+ * Picks the carrier for the current environment and, in HTTP mode, preserves the initial
+ * `/api/system` and `/api/config` payloads fetched in parallel during boot so the app can
+ * seed TanStack Query before mounting.
+ */
+export async function createBootTransport(): Promise<BootTransport> {
   const params = new URLSearchParams(location.search);
   if ((typeof __AIW_FORCE_MOCK__ !== "undefined" && __AIW_FORCE_MOCK__) || (import.meta.env.DEV && params.get("demo") === "1")) {
     const { MockTransport } = await import("./mock");
@@ -438,13 +464,12 @@ export async function createTransport(): Promise<Transport> {
     // `?scope=device`: the demo as a paired device, which may not provide secrets (the end-to-end tests of the card that says so).
     if (params.get("scope") === "device") demo.secretScope = "device";
     // `?scenario=offline` and `?scenario=unpaired` change how the connection answers, not the data.
-    return transportForScenario(demo, named);
+    return { api: transportForScenario(demo, named) };
   }
   if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
     const { TauriTransport } = await import("./tauri");
-    return new TauriTransport();
+    return { api: new TauriTransport() };
   }
-  const { HttpTransport } = await import("./http");
   // The API token may arrive in the URL (…/?token=…): keep it in storage and drop it from the
   // address bar so it does not end up in the history, in screenshots or in shared links.
   const server = params.get("server") ?? "";
@@ -470,18 +495,27 @@ export async function createTransport(): Promise<Transport> {
     const q = params.toString();
     history.replaceState(null, "", `${location.pathname}${q ? `?${q}` : ""}${location.hash}`);
   }
+  // Start `/api/config` in parallel with `/api/system`, discarding config failures so `http.system()`
+  // remains the sole authority for 401 pairing, dev fallback, and production BootError.
+  const configPromise = http.config().catch(() => undefined);
   try {
-    await http.system();
-    return http;
+    const initialSystem = await http.system();
+    const initialConfig = await configPromise;
+    return { api: http, initialSystem, initialConfig };
   } catch (e) {
     // 401 = we are on another device of the LAN: the app shows the pairing screen.
-    if ((e as { status?: number }).status === 401) return http;
+    if ((e as { status?: number }).status === 401) return { api: http };
     // No backend reachable: in development fall back to the demo so the UI is still explorable;
     // in production rethrow so BootError shows the error with a retry button.
     if (import.meta.env.DEV) {
       const { MockTransport } = await import("./mock");
-      return new MockTransport(() => t("shell.backend_unreachable_demo"));
+      return { api: new MockTransport(() => t("shell.backend_unreachable_demo")) };
     }
     throw e;
   }
+}
+
+/** Picks the carrier for the current environment. */
+export async function createTransport(): Promise<Transport> {
+  return (await createBootTransport()).api;
 }

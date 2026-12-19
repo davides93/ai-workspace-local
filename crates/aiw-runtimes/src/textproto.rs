@@ -3,7 +3,27 @@
 //! `<tool_call>{"name": …, "arguments": …}</tool_call>` blocks (parsed by the agent loop) and
 //! results come back as `<tool_response>` user turns.
 
-use crate::types::{ChatRequest, Msg};
+use crate::types::{ChatRequest, ContentPart, Msg, MsgContent};
+use aiw_core::{Error, Result};
+
+/// Message returned when a text-only embedded engine receives image parts.
+/// Matches `FailureKind::UnsupportedCapability`, `is_capability_or_context_error`, and `looks_like_vision_error`.
+pub const EMBEDDED_VISION_UNSUPPORTED: &str =
+    "llama-embedded non supporta le immagini (vision / multimodal): usa llama-server o un runtime con visione";
+
+/// Fails closed with [`Error::Unsupported`] when any message in `req` contains a [`ContentPart::ImageUrl`].
+pub fn reject_embedded_images(req: &ChatRequest) -> Result<()> {
+    let has_image = req.messages.iter().any(|m| {
+        matches!(
+            &m.content,
+            Some(MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, ContentPart::ImageUrl { .. }))
+        )
+    });
+    if has_image {
+        return Err(Error::Unsupported(EMBEDDED_VISION_UNSUPPORTED.into()));
+    }
+    Ok(())
+}
 
 /// The conversation as `(role, content)` turns ready for a chat template.
 pub fn chat_turns(req: &ChatRequest) -> Vec<(String, String)> {
@@ -117,5 +137,38 @@ mod tests {
         assert!(!t[2].1.contains("/no_think"));
         let plain = ChatRequest { thinking: None, ..req.clone() };
         assert_eq!(chat_turns(&plain)[1].1, "elenca");
+    }
+
+    #[test]
+    fn reject_embedded_images_fails_closed_on_image_parts() {
+        use crate::types::ImageUrl;
+
+        let text_only = ChatRequest {
+            model: "qwen3-4b".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![ContentPart::Text { text: "solo testo".into() }])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(reject_embedded_images(&text_only).is_ok());
+
+        let with_image = ChatRequest {
+            model: "qwen3-vl".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![
+                    ContentPart::Text { text: "che cosa vedi?".into() },
+                    ContentPart::ImageUrl { image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() } },
+                ])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let err = reject_embedded_images(&with_image).expect_err("image request must fail closed");
+        assert!(matches!(err, Error::Unsupported(_)), "expected Error::Unsupported, got {err:?}");
+        let msg = err.to_string().to_lowercase();
+        assert!(msg.contains("vision") && msg.contains("non supporta le immagini"), "{msg}");
     }
 }

@@ -1,17 +1,18 @@
 //! The connector tools end to end, on fixture files.
 
 use super::*;
-use aiw_core::datetime::NaiveDate;
+use aiw_core::datetime::format_rfc2822;
+use jiff::civil;
 
-fn day(offset: i64) -> NaiveDate {
-    Local::now().date_naive() + Duration::days(offset)
+fn day(offset: i64) -> civil::Date {
+    Zoned::now().date() + SignedDuration::from_hours(offset * 24)
 }
 
-fn ics_for(date: NaiveDate, h: u32, summary: &str) -> String {
+fn ics_for(date: civil::Date, h: u32, summary: &str) -> String {
     format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{summary}\r\nDTSTART:{}T{h:02}0000\r\nDTEND:{}T{:02}0000\r\nSUMMARY:{summary}\r\nLOCATION:Ufficio\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-        date.format("%Y%m%d"),
-        date.format("%Y%m%d"),
+        date.strftime("%Y%m%d"),
+        date.strftime("%Y%m%d"),
         h + 1
     )
 }
@@ -73,8 +74,8 @@ async fn without_sources_the_tools_say_what_to_do() {
     assert!(tool(&shared, "mail_recent").call(json!({}), &ctx()).await.is_err());
 }
 
-fn eml(from: &str, subject: &str, date: DateTime<Local>, body: &str) -> String {
-    format!("From: {from}\r\nSubject: {subject}\r\nDate: {}\r\n\r\n{body}\r\n", date.to_rfc2822())
+fn eml(from: &str, subject: &str, date: &Zoned, body: &str) -> String {
+    format!("From: {from}\r\nSubject: {subject}\r\nDate: {}\r\n\r\n{body}\r\n", format_rfc2822(date))
 }
 
 #[tokio::test]
@@ -84,17 +85,23 @@ async fn mail_recent_and_search_on_a_maildir_and_an_eml() {
     for s in ["cur", "new", "tmp"] {
         std::fs::create_dir_all(inbox.join(s)).unwrap();
     }
-    let now = Local::now();
+    let now = Zoned::now();
     std::fs::write(
         inbox.join("new/a"),
-        eml("Anna <anna@example.org>", "Fattura di marzo", now - Duration::hours(2), "Ti mando la fattura da pagare entro venerdì."),
+        eml(
+            "Anna <anna@example.org>",
+            "Fattura di marzo",
+            &(&now - SignedDuration::from_hours(2)),
+            "Ti mando la fattura da pagare entro venerdì.",
+        ),
     )
     .unwrap();
     // A colon is not allowed in a Windows file name: Maildir there separates the flags with ';'.
     let read = if cfg!(windows) { "cur/b;2,S" } else { "cur/b:2,S" };
-    std::fs::write(inbox.join(read), eml("Bruno <b@example.org>", "Cena", now - Duration::hours(30), "Sabato alle otto?")).unwrap();
+    std::fs::write(inbox.join(read), eml("Bruno <b@example.org>", "Cena", &(&now - SignedDuration::from_hours(30)), "Sabato alle otto?"))
+        .unwrap();
     let single = dir.path().join("ciao.eml");
-    std::fs::write(&single, eml("Carla <c@example.org>", "Ciao", now - Duration::minutes(10), "Come stai?")).unwrap();
+    std::fs::write(&single, eml("Carla <c@example.org>", "Ciao", &(&now - SignedDuration::from_mins(10)), "Come stai?")).unwrap();
     let shared = ConnectorSettings::new(Config {
         mail_enabled: true,
         mail_sources: vec![inbox.display().to_string(), single.display().to_string()],
@@ -122,8 +129,8 @@ fn urls_are_recognised_and_secrets_are_not_shown() {
 
 #[test]
 fn day_labels_are_in_italian() {
-    let d = Local.from_local_datetime(&NaiveDate::from_ymd_opt(2030, 6, 10).unwrap().and_hms_opt(9, 0, 0).unwrap()).earliest().unwrap();
-    assert_eq!(day_label(d), "lunedì 10 giugno");
+    let d = resolve_local_earliest(civil::date(2030, 6, 10).at(9, 0, 0, 0)).unwrap();
+    assert_eq!(day_label(&d), "lunedì 10 giugno");
 }
 
 /// Test-only vetting hook that pins a single synthetic public host (`public_host:public_addr.port()`)
@@ -151,7 +158,7 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
     let body1 = ics_for(d, 10, "Remoto Beta");
     let body2 = ics_for(d, 9, "Remoto Alfa");
     let body3 = ics_for(d, 11, "Remoto Gamma");
-    let delay = std::time::Duration::from_millis(250);
+    let delay = std::time::Duration::from_millis(400);
 
     let app = Router::new()
         .route(
@@ -208,15 +215,16 @@ async fn calendar_remote_urls_and_local_files_are_fetched_concurrently() {
         stand_in_vet("cal.example", addr),
     );
 
-    let start_day = midnight(Local::now());
+    let start_day = midnight(&Zoned::now());
     let t0 = std::time::Instant::now();
-    let (events, notes) = shared.calendar_events(start_day, start_day + Duration::days(1)).await;
+    let (events, notes) = shared.calendar_events(&start_day, &(&start_day + SignedDuration::from_hours(24))).await;
     let elapsed = t0.elapsed();
 
     assert!(notes.is_empty(), "{notes:?}");
     let summaries: Vec<&str> = events.iter().map(|e| e.summary.as_str()).collect();
     assert_eq!(summaries, vec!["Locale Zero", "Remoto Alfa", "Remoto Beta", "Remoto Gamma"]);
-    assert!(elapsed < std::time::Duration::from_millis(650), "expected concurrent ICS fetch (~250ms), got {elapsed:?}");
+    // Three remote fetches of 400 ms: one after the other they would take over 1.2 s; concurrent, about 400 ms (slow runners allow more).
+    assert!(elapsed < std::time::Duration::from_millis(1000), "expected concurrent ICS fetch (~400ms), got {elapsed:?}");
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { MAX_FEEDBACK_NOTE_CHARS, type Feedback, type TurnVersionsResponse } from "../../../shared/api/types";
 import { cx } from "../../../shared/lib/cx";
 import { Button, Field, IconButton, Textarea } from "../../../shared/ui";
@@ -34,12 +34,23 @@ export function MessageActions({ messageId, text, rateable, rating, pending, bus
   const [noteOpen, setNoteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const noteId = useId();
+  const noteTriggerRef = useRef<HTMLButtonElement>(null);
+  const thumbDownRef = useRef<HTMLButtonElement>(null);
+  const restoreNoteFocusRef = useRef(false);
   const value = rating?.rating;
 
   // The rating was taken back or turned into a thumbs up (also from another client): the note has no place any more.
   useEffect(() => {
-    if (value !== -1) setNoteOpen(false);
+    if (value !== -1) {
+      restoreNoteFocusRef.current = false;
+      setNoteOpen(false);
+    }
   }, [value]);
+
+  const closeNote = (restoreFocus: boolean) => {
+    restoreNoteFocusRef.current = restoreFocus;
+    setNoteOpen(false);
+  };
 
   const click = (clicked: 1 | -1) => {
     const change = ratingChange(rating, clicked);
@@ -55,6 +66,14 @@ export function MessageActions({ messageId, text, rateable, rating, pending, bus
     setNoteOpen((open) => !open);
   };
   const showNote = rateable && value === -1 && noteOpen;
+
+  useLayoutEffect(() => {
+    if (!showNote && restoreNoteFocusRef.current) {
+      restoreNoteFocusRef.current = false;
+      (noteTriggerRef.current ?? thumbDownRef.current)?.focus();
+    }
+  }, [showNote]);
+
   const tooLong = [...draft].length > MAX_FEEDBACK_NOTE_CHARS;
   const hasVersions = !!versions && versions.total > 1;
   const prevVersion = hasVersions && versions.active_index > 1 ? versions.versions[versions.active_index - 2] : undefined;
@@ -107,12 +126,14 @@ export function MessageActions({ messageId, text, rateable, rating, pending, bus
               className={cx("ws-rate", value === 1 && "on")} onClick={() => click(1)}
             />
             <IconButton
+              ref={thumbDownRef}
               icon="thumbdown" size={15} disabled={pending} aria-pressed={value === -1}
               aria-label={t("chat.risposta_da_migliorare")} title={value === -1 ? t("chat.valutata_da_migliorare_tocca_per") : t("chat.risposta_da_migliorare")}
               className={cx("ws-rate", value === -1 && "on")} onClick={() => click(-1)}
             />
             {value === -1 && (
               <IconButton
+                ref={noteTriggerRef}
                 icon="edit" size={15} aria-expanded={noteOpen} aria-controls={noteId}
                 aria-label={rating?.note ? t("chat.modifica_la_nota") : t("chat.aggiungi_una_nota")} title={rating?.note ? t("chat.modifica_la_nota") : t("chat.aggiungi_una_nota")}
                 onClick={openNote}
@@ -124,11 +145,18 @@ export function MessageActions({ messageId, text, rateable, rating, pending, bus
       {showNote && (
         <form
           id={noteId} className="ws-rate-note"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              closeNote(true);
+            }
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             if (tooLong) return;
             onRate(messageId, -1, draft.trim() || undefined);
-            setNoteOpen(false);
+            closeNote(true);
           }}
         >
           <Field
@@ -139,7 +167,7 @@ export function MessageActions({ messageId, text, rateable, rating, pending, bus
           </Field>
           <div className="ws-rate-note-actions">
             <Button size="sm" variant="primary" type="submit" disabled={tooLong || pending}>{t("chat.salva_nota")}</Button>
-            <Button size="sm" variant="ghost" onClick={() => setNoteOpen(false)}>{t("chat.chiudi")}</Button>
+            <Button size="sm" variant="ghost" onClick={() => closeNote(true)}>{t("chat.chiudi")}</Button>
           </div>
         </form>
       )}

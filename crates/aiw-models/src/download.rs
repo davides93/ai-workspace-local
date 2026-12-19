@@ -135,23 +135,6 @@ pub fn safe_rel(p: &Path) -> Result<PathBuf> {
     Ok(out)
 }
 
-/// Canonicalise `p` even when it does not exist yet: the deepest existing ancestor is
-/// canonicalised (on Windows this yields the `\\?\` form and expands 8.3 short names) and the
-/// missing tail is appended, so paths compare equal whether or not the folder exists.
-fn canonical_lenient(p: &Path) -> PathBuf {
-    // Walk by components, not by `file_name()`: it is `None` for a trailing `..`, which used to
-    // make the walk give up and return the path unresolved (a symlinked ancestor such as
-    // macOS's `/var` -> `/private/var` then went unnoticed).
-    let comps: Vec<std::path::Component> = p.components().collect();
-    for k in (1..=comps.len()).rev() {
-        let prefix: PathBuf = comps[..k].iter().collect();
-        if let Ok(c) = std::fs::canonicalize(&prefix) {
-            return comps[k..].iter().fold(c, |acc, n| acc.join(n));
-        }
-    }
-    p.to_path_buf()
-}
-
 fn part_path(dest: &Path) -> PathBuf {
     let mut n = dest.file_name().map(|s| s.to_os_string()).unwrap_or_default();
     n.push(".part");
@@ -236,10 +219,6 @@ fn provider_label(p: &str) -> &'static str {
         "ollama" => "il registro Ollama",
         _ => "il server",
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Free bytes on the volume that holds `path` (the disk whose mount point is the longest prefix).
@@ -431,7 +410,8 @@ impl DownloadManager {
 
     /// Whether a queued, running or verifying job writes below `folder` (an absolute path).
     pub fn is_busy_in(&self, folder: &Path) -> bool {
-        let (base, folder) = (canonical_lenient(&self.inner.dir), canonical_lenient(folder));
+        let resolve = |p: &Path| aiw_core::paths::canonical_lenient(p).unwrap_or_else(|| p.to_path_buf());
+        let (base, folder) = (resolve(&self.inner.dir), resolve(folder));
         let items = self.inner.items.lock().unwrap();
         items.iter().any(|i| active(&i.p.status) && i.dests.iter().any(|d| base.join(d).starts_with(&folder)))
     }
@@ -765,7 +745,7 @@ impl DownloadManager {
                 return Err(FileErr::Fatal(Error::Runtime(format!("{name}: ricevuti più byte del previsto ({written} su {exp})"))));
             }
         }
-        self.finish(id, job, &name, dest, part, written, Some(hex(&hasher.finalize())), cancel).await
+        self.finish(id, job, &name, dest, part, written, Some(aiw_core::hex_encode(&hasher.finalize())), cancel).await
     }
 
     /// Verifies a complete `.part` (hashing it when the hash was not computed on the way) and moves it in place.
@@ -787,7 +767,7 @@ impl DownloadManager {
             None => {
                 let mut h = Sha256::new();
                 hash_prefix(part, size, &mut h, cancel).await?;
-                hex(&h.finalize())
+                aiw_core::hex_encode(&h.finalize())
             }
         };
         match &job.sha256 {
@@ -1776,7 +1756,8 @@ mod tests {
         let m = manager(d.path());
         let p = m.enqueue(request("url", "u/s", vec![job_no_sha(&base, "/s.gguf", "s.gguf", 0, "u/s")])).unwrap();
         for _ in 0..200 {
-            if d.path().join("u/s/s.gguf.part.meta").exists() {
+            // Both files: on a slow runner the record can be there a moment before the `.part`.
+            if d.path().join("u/s/s.gguf.part.meta").exists() && d.path().join("u/s/s.gguf.part").exists() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1807,30 +1788,6 @@ mod tests {
         assert!(!m.is_busy_in(&d.path().join("hf/acme/other")));
         m.cancel(&p.id).unwrap();
         assert!(!m.is_busy_in(&folder));
-    }
-
-    #[test]
-    fn canonical_lenient_resolves_missing_tail_against_existing_ancestor() {
-        let d = tempfile::tempdir().unwrap();
-        let real = std::fs::canonicalize(d.path()).unwrap();
-        assert_eq!(canonical_lenient(&d.path().join("a/b/c")), real.join("a/b/c"));
-        assert_eq!(canonical_lenient(d.path()), real);
-        assert_eq!(canonical_lenient(&d.path().join("x/../y")), real.join("x/../y"));
-    }
-
-    /// A symlinked ancestor (macOS: `/var` -> `/private/var`) must be resolved even when the
-    /// missing tail contains `..`.
-    #[cfg(unix)]
-    #[test]
-    fn canonical_lenient_resolves_a_symlinked_ancestor() {
-        let d = tempfile::tempdir().unwrap();
-        let real = std::fs::canonicalize(d.path()).unwrap();
-        std::fs::create_dir(real.join("target")).unwrap();
-        std::os::unix::fs::symlink(real.join("target"), real.join("link")).unwrap();
-        let t = real.join("target");
-        assert_eq!(canonical_lenient(&real.join("link/a/b")), t.join("a/b"));
-        assert_eq!(canonical_lenient(&real.join("link/x/../y")), t.join("x/../y"));
-        assert_eq!(canonical_lenient(&real.join("link")), t);
     }
 
     #[test]

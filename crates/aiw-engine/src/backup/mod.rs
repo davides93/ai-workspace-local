@@ -203,10 +203,6 @@ fn db_err<E: std::fmt::Display>(e: E) -> Error {
     Error::Other(format!("errore del database: {e}"))
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// A scratch folder that is removed when it goes out of scope.
 struct Work(PathBuf);
 
@@ -567,7 +563,7 @@ pub fn create(dirs: &DataDirs, opts: &BackupOptions, out: &Path) -> Result<Backu
     for it in &items {
         let mut r = Hashing::new(it.open()?);
         std::io::copy(&mut r, &mut std::io::sink()).map_err(|e| Error::Other(format!("{}: {e}", it.rel)))?;
-        files.push(ManifestFile { path: it.rel.clone(), size: r.bytes, sha256: hex(&r.hasher.finalize()) });
+        files.push(ManifestFile { path: it.rel.clone(), size: r.bytes, sha256: aiw_core::hex_encode(&r.hasher.finalize()) });
     }
     let mut notes = vec![];
     if opts.include_secrets {
@@ -612,14 +608,14 @@ pub fn create(dirs: &DataDirs, opts: &BackupOptions, out: &Path) -> Result<Backu
     let written = (|| -> Result<()> {
         let mut f = std::fs::File::create(&partial)?;
         restrict(&partial, 0o600);
-        let mtime = aiw_core::datetime::Utc::now().timestamp().max(0) as u64;
+        let mtime = aiw_core::datetime::unix_seconds(jiff::Timestamp::now()).max(0) as u64;
         let mode = if opts.include_secrets { 0o600 } else { 0o644 };
         let mut w = tar::Writer::new(GzEncoder::new(std::io::BufWriter::new(&mut f), Compression::default()));
         w.bytes(MANIFEST_NAME, 0o644, mtime, &serde_json::to_vec_pretty(&manifest)?)?;
         for (it, mf) in items.iter().zip(&manifest.files) {
             let mut r = Hashing::new(it.open()?);
             w.file(&it.rel, mf.size, mode, mtime, &mut r)?;
-            if r.bytes != mf.size || hex(&r.hasher.finalize()) != mf.sha256 {
+            if r.bytes != mf.size || aiw_core::hex_encode(&r.hasher.finalize()) != mf.sha256 {
                 return Err(Error::Other(format!("{}: il file è cambiato durante il backup: riprova", it.rel)));
             }
         }
@@ -723,7 +719,7 @@ fn scan(archive: &Path, on_file: &mut dyn FnMut(&ManifestFile, &mut dyn Read) ->
         let mut body = Hashing::new(r.body());
         on_file(mf, &mut body)?;
         std::io::copy(&mut body, &mut std::io::sink()).map_err(corrupt)?;
-        if body.bytes != mf.size || hex(&body.hasher.finalize()) != mf.sha256 {
+        if body.bytes != mf.size || aiw_core::hex_encode(&body.hasher.finalize()) != mf.sha256 {
             return Err(invalid(format!(
                 "«{}» non corrisponde alla somma SHA-256 del manifesto: il file è danneggiato o alterato",
                 h.path
@@ -859,11 +855,8 @@ pub fn restore(dirs: &DataDirs, archive: &Path) -> Result<RestoreReport> {
         let backups = dirs.root.join("backups");
         std::fs::create_dir_all(&backups)?;
         restrict(&backups, 0o700);
-        let name = format!(
-            "prima-del-ripristino-{}-{}.tar.gz",
-            aiw_core::datetime::Local::now().format("%Y%m%d-%H%M%S"),
-            &aiw_core::ids::new_id("r")[14..]
-        );
+        let name =
+            format!("prima-del-ripristino-{}-{}.tar.gz", jiff::Zoned::now().strftime("%Y%m%d-%H%M%S"), &aiw_core::ids::new_id("r")[14..]);
         let path = backups.join(name);
         create(dirs, &BackupOptions { include_secrets: true, codec: None }, &path)
             .map_err(|e| Error::Other(format!("copia di sicurezza dei dati attuali non riuscita, non ho toccato nulla: {e}")))?;

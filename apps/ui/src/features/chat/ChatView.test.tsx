@@ -27,6 +27,15 @@ describe("chat, simple interface", () => {
     // Every link of the page stays within the 5 allowed simple sections.
     const hrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("#/"));
     expect(hrefs.filter((h) => !/^#\/($|chat(\/|\?|$)|agents(\/|\?|$)|models(\/|\?|$)|settings(\/|\?|$))/.test(h))).toEqual([]);
+    // Idle Simple chat hides raw model IDs, duplicate composer routing, and the idle branch button; uses concise search placeholder.
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(meta).not.toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(within(meta).getByText("Locale")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+    const composer = box().closest(".ws-composer") as HTMLElement;
+    expect(within(composer).queryByText("Locale")).toBeNull();
+    expect(composer).not.toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat");
   });
 
   it("redirects a Developer-only section to Home while keeping Settings accessible in simple mode", async () => {
@@ -53,6 +62,8 @@ describe("chat, simple interface", () => {
     const options = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
     expect(options).toHaveTextContent("Approvazione");
     expect(options).toHaveTextContent("Chiedi");
+    expect(meta).not.toHaveTextContent("Qwen3-8B");
+    expect(options).toHaveTextContent("hf-cache:Qwen/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf");
     await user.keyboard("{Escape}");
     // The model of this conversation can be switched from the same options.
     await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
@@ -106,7 +117,8 @@ describe("chat, simple interface", () => {
     expect(within(strip).getByText("Riepilogo del mattino pronto")).toBeInTheDocument();
     expect(within(strip).getByText("2 proposte in attesa")).toBeInTheDocument();
     const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
-    expect(within(sidebar).getByLabelText("2 proposte in attesa")).toHaveTextContent("2");
+    expect(within(sidebar).getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument();
+    expect(sidebar.querySelector(".ws-foot-menu-wrap .nav-badge")).toHaveTextContent("2");
 
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
@@ -141,8 +153,11 @@ describe("chat, simple interface", () => {
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
 
-    // Trigger Kill Switch: halted banner appears in MoreSheet and ProactiveStrip, and Resume clears it.
+    // Trigger Kill Switch: confirmation modal opens, confirming shows halted banner in MoreSheet, and Resume clears it.
     await user.click(within(menu).getByRole("button", { name: /Kill switch/ }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Ferma tutto" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
     expect(await within(menu).findByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
     await user.click(within(menu).getByRole("button", { name: "Riprendi" }));
     await waitFor(() => expect(within(menu).queryByText("Assistente proattivo fermato dal Kill switch")).toBeNull());
@@ -171,6 +186,13 @@ describe("chat, Developer interface", () => {
     expect(screen.getByRole("combobox", { name: "Agente della nuova sessione" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Prompt MCP" })).toBeInTheDocument();
     expect(location.hash).toBe("#/chat/ses_pdf");
+    // Developer mode preserves raw model ID in header, composer footer routing/model metadata, and full search placeholder.
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(meta).toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    const composer = box().closest(".ws-composer") as HTMLElement;
+    expect(within(composer).getByText("Locale")).toBeInTheDocument();
+    expect(composer).toHaveTextContent("qwen3.5-35b-a3b-q4_k_m");
+    expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat e messaggi");
   });
 
   it("a failed run offers inline retry alongside the link to the runtime, not a question to the Assistente", async () => {
@@ -183,6 +205,16 @@ describe("chat, Developer interface", () => {
     await user.click(retry);
     await waitFor(() => expect(within(log()).queryByText(/memoria video esaurita/)).toBeNull(), { timeout: SLOW });
   }, 60_000);
+
+  it("warns about pasted credentials in Developer mode without blocking sending and omits the protected-field button when the agent lacks aiw_secret_request", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
+    const fakeKey = ["sk", "TEST_ONLY_not_a_real_key_0000"].join("-");
+    await user.type(box(), `Usa ${fakeKey}`);
+    expect(await screen.findByText(/Sembra una chiave o un token/)).toBeInTheDocument();
+    // `operator` does not expose `aiw_secret_request`, so the shortcut button is omitted while the warning stays visible.
+    expect(screen.queryByRole("button", { name: "Togli il testo e chiedi il campo protetto" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Invia" })).toBeEnabled();
+  });
 
   it("the confirmation offers «Consenti per la sessione», and the session keeps what it was told", async () => {
     const { user } = await renderApp({ route: "/chat/ses_ui", mode: "developer" });

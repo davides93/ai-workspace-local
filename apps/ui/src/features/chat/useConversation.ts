@@ -13,10 +13,12 @@ import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
 import { HANDOFF, type ApprovalItem, type Item, type QuestionItem, type SecretItem } from "./model/items";
 import { localAttachments, toUploads, type PendingFile } from "./model/pending";
-import { parseImageEvent, reduce, settle } from "./model/reduce";
+import { parseImageEvent, reduceBatch, settle } from "./model/reduce";
 
 import { t } from "../../shared/i18n";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
+export type StreamStatus = "idle" | "connected" | "reconnecting" | "disconnected";
+type ReconcileOutcome = "cleared" | "switched" | "active" | "unreachable" | "stale";
 
 /**
  * State of the open conversation: the rows (stored history first, then the live AG-UI events of the
@@ -37,11 +39,19 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   const [items, setItems] = useState<Item[]>([]);
   const [versions, setVersions] = useState<Record<string, TurnVersionsResponse>>({});
   const [runId, setRunId] = useState<string | null>(null);
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>("idle");
   const [runState, setRunState] = useState<RunState>({});
   const [history, setHistory] = useState<HistoryState>({ status: "loading" });
   const [readySessionId, setReadySessionId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const unsub = useRef<(() => void) | null>(null);
+  const mounted = useRef(true);
+  const activeRunRef = useRef<string | null>(null);
+  const inFlightReconcile = useRef<{ id: number; key: string; promise: Promise<ReconcileOutcome> } | null>(null);
+  const reconcileSeq = useRef(0);
+  const attachRef = useRef<((id: string, forSession: string, initialStatus?: StreamStatus) => void) | null>(null);
+  const queueRef = useRef<AgEvent[]>([]);
+  const rafRef = useRef<number | null>(null);
   // The run asked to hand the conversation over: the engine starts the next agent's run once this one is stored.
   const handoffSeen = useRef(false);
   const follow = useRef<((forSession: string) => Promise<void>) | null>(null);
@@ -54,11 +64,58 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   const onEvent = useRef(opts.onEvent);
   onEvent.current = opts.onEvent;
 
+  const cancelPendingFlush = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    queueRef.current = [];
+  }, []);
+
+  const flush = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const batch = queueRef.current;
+    if (batch.length === 0) return;
+    queueRef.current = [];
+    setItems((prev) => reduceBatch(prev, batch));
+  }, []);
+
   const handle = useCallback(
     (forSession: string, e: AgEvent) => {
       // An event of a subscription that was dropped while it was being delivered.
       if (current.current !== forSession) return;
       onEvent.current?.(e);
+      if (e.type === "TEXT_MESSAGE_CONTENT" || e.type === "REASONING_MESSAGE_CONTENT" || e.type === "TOOL_CALL_ARGS") {
+        const q = queueRef.current;
+        const last = q[q.length - 1];
+        if (last && last.type === e.type) {
+          if (e.type === "TEXT_MESSAGE_CONTENT" && last.type === "TEXT_MESSAGE_CONTENT" && last.messageId === e.messageId) {
+            q[q.length - 1] = { ...last, delta: last.delta + e.delta };
+          } else if (e.type === "REASONING_MESSAGE_CONTENT" && last.type === "REASONING_MESSAGE_CONTENT" && last.messageId === e.messageId) {
+            q[q.length - 1] = { ...last, delta: last.delta + e.delta };
+          } else if (e.type === "TOOL_CALL_ARGS" && last.type === "TOOL_CALL_ARGS" && last.toolCallId === e.toolCallId) {
+            q[q.length - 1] = { ...last, delta: last.delta + e.delta };
+          } else {
+            q.push(e);
+          }
+        } else {
+          q.push(e);
+        }
+        if (rafRef.current === null) {
+          if (typeof requestAnimationFrame === "function") {
+            rafRef.current = requestAnimationFrame(() => {
+              rafRef.current = null;
+              flush();
+            });
+          } else {
+            flush();
+          }
+        }
+        return;
+      }
       if (e.type === "RUN_STARTED") rememberRun(e.runId, forSession);
       // A member of a team sends a snapshot with only the shared state: merge, so the plan and usage stay.
       if (e.type === "STATE_SNAPSHOT") setRunState((prev) => ({ ...prev, ...e.snapshot }));
@@ -71,7 +128,9 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
         // The run is over: nothing more is expected from it (a carrier that keeps the stream open must not feed a stopped run).
         unsub.current?.();
         unsub.current = null;
+        activeRunRef.current = null;
         setRunId(null);
+        setStreamStatus("idle");
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
         void qc.invalidateQueries({ queryKey: qk.approvals() });
         if (e.type === "RUN_FINISHED" && handoffSeen.current) void follow.current?.(forSession);
@@ -113,20 +172,117 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
           });
         }
       }
-      setItems((prev) => reduce(prev, e));
+      if (e.type === "RUN_STARTED" || e.type === "STATE_SNAPSHOT" || e.type === "STEP_STARTED" || e.type === "STEP_FINISHED") {
+        return;
+      }
+      // Structural or terminal event: flush any buffered deltas synchronously before applying this event.
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      const batch = queueRef.current;
+      queueRef.current = [];
+      batch.push(e);
+      setItems((prev) => reduceBatch(prev, batch));
     },
-    [api, qc],
+    [api, qc, flush],
+  );
+
+  const runReconcile = useCallback(
+    (forSession: string, expectedRunId: string): Promise<ReconcileOutcome> => {
+      const key = `${forSession}:${expectedRunId}`;
+      if (inFlightReconcile.current?.key === key) return inFlightReconcile.current.promise;
+      const reconcileId = ++reconcileSeq.current;
+      const promise: Promise<ReconcileOutcome> = (async () => {
+        try {
+          const live = await api.activeRun(forSession);
+          if (!mounted.current || current.current !== forSession || activeRunRef.current !== expectedRunId) return "stale";
+          if (live === null) {
+            flush();
+            unsub.current?.();
+            unsub.current = null;
+            activeRunRef.current = null;
+            setItems((prev) => settle(prev));
+            setRunId(null);
+            setStreamStatus("idle");
+            void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+            void qc.invalidateQueries({ queryKey: qk.approvals() });
+            void (async () => {
+              try {
+                const [msgs, stored, vers] = await Promise.all([
+                  qc.fetchQuery({ queryKey: qk.sessions.messages(forSession), queryFn: () => api.messages(forSession), staleTime: 0 }),
+                  Promise.resolve().then(() => api.sessionImages(forSession)).catch(() => []),
+                  Promise.resolve().then(() => api.sessionVersions(forSession)).catch(() => null),
+                ]);
+                if (!mounted.current || current.current !== forSession || activeRunRef.current !== null) return;
+                rememberSessionImages(forSession, stored);
+                setItems(historyToItems(msgs, { images: imagesFor(forSession) }));
+                if (vers) setVersions(vers);
+              } catch {
+                // Keep settled streaming rows visible if the background history refresh fails.
+              }
+            })();
+            return "cleared";
+          }
+          if (live !== expectedRunId) {
+            attachRef.current?.(live, forSession);
+            return "switched";
+          }
+          return "active";
+        } catch (e) {
+          if (!mounted.current || current.current !== forSession || activeRunRef.current !== expectedRunId) return "stale";
+          if (isNotFound(e) && onGone.current) {
+            onGone.current(forSession);
+            return "cleared";
+          }
+          return "unreachable";
+        } finally {
+          if (inFlightReconcile.current?.id === reconcileId) inFlightReconcile.current = null;
+        }
+      })();
+      inFlightReconcile.current = { id: reconcileId, key, promise };
+      return promise;
+    },
+    [api, qc, flush],
   );
 
   const attach = useCallback(
-    (id: string, forSession: string) => {
+    (id: string, forSession: string, initialStatus: StreamStatus = "connected") => {
+      cancelPendingFlush();
       unsub.current?.();
       rememberRun(id, forSession);
+      activeRunRef.current = id;
       setRunId(id);
-      unsub.current = api.subscribeRun(id, (e) => handle(forSession, e));
+      setStreamStatus(initialStatus);
+      unsub.current = api.subscribeRun(
+        id,
+        (e) => handle(forSession, e),
+        {
+          onStatus: (status) => {
+            if (!mounted.current || current.current !== forSession || activeRunRef.current !== id) return;
+            if (status === "connected") {
+              setStreamStatus("connected");
+              return;
+            }
+            if (status === "reconnecting") {
+              setStreamStatus("reconnecting");
+              void runReconcile(forSession, id);
+              return;
+            }
+            setStreamStatus("disconnected");
+            void runReconcile(forSession, id);
+          },
+          onError: () => {
+            if (!mounted.current || current.current !== forSession || activeRunRef.current !== id) return;
+            setStreamStatus("disconnected");
+            void runReconcile(forSession, id);
+          },
+        },
+      );
     },
-    [api, handle],
+    [api, handle, runReconcile, cancelPendingFlush],
   );
+  attachRef.current = attach;
 
   /** After a handoff: waits for the run of the agent the conversation moved to, and follows it. */
   const followHandoff = useCallback(
@@ -150,9 +306,13 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
 
   useEffect(() => {
     handoffSeen.current = false;
+    inFlightReconcile.current = null;
+    cancelPendingFlush();
     unsub.current?.();
     unsub.current = null;
+    activeRunRef.current = null;
     setRunId(null);
+    setStreamStatus("idle");
     setRunState({});
     setItems([]);
     setVersions({});
@@ -192,9 +352,16 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
     return () => {
       alive = false;
     };
-  }, [sessionId, api, qc, attach, reloadTick]);
+  }, [sessionId, api, qc, attach, reloadTick, cancelPendingFlush]);
 
-  useEffect(() => () => unsub.current?.(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      unsub.current?.();
+      cancelPendingFlush();
+    };
+  }, [cancelPendingFlush]);
 
   const openQuestion = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -222,7 +389,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
    * `aiw.secret_request`), answers a free-text-capable question directly or supersedes the paused run
    * (declining the prompt first — never forwarding a secret through chat history).
    */
-  const send = useCallback(async (text: string, onRejected?: () => void, files: PendingFile[] = []) => {
+  const send = useCallback(async (text: string, onRejected?: () => void, files: PendingFile[] = [], knowledgeCollections: string[] = []) => {
     const { sessionId: sid, runId: rid, startRun: start, attach: join, openQuestion: oq, openSecret: os } = latest.current;
     if (!sid) return;
     if (rid) {
@@ -263,7 +430,13 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
       return [...base, { kind: "user", id: tempId, text, ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}) }];
     });
     start.mutate(
-      { sessionId: sid, input: text, thinking: thinking.current, ...(uploads.length > 0 ? { attachments: uploads } : {}) },
+      {
+        sessionId: sid,
+        input: text,
+        thinking: thinking.current,
+        ...(uploads.length > 0 ? { attachments: uploads } : {}),
+        ...(knowledgeCollections.length > 0 ? { knowledgeCollections } : {}),
+      },
       {
         onSuccess: ({ run_id }) => {
           if (superseding) {
@@ -299,8 +472,30 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   }, []);
 
   const stop = useCallback(() => {
-    const { runId: rid, cancelRun: cancel } = latest.current;
-    if (rid) cancel.mutate(rid);
+    const { sessionId: sid, runId: rid, cancelRun: cancel } = latest.current;
+    if (!rid || !sid) return;
+    cancel.mutate(rid, {
+      onError: (e) => {
+        if (!mounted.current || current.current !== sid || activeRunRef.current !== rid) return;
+        const notFound = isNotFound(e);
+        void runReconcile(sid, rid).then((outcome) => {
+          if (!mounted.current || current.current !== sid) return;
+          if (outcome === "unreachable" || (!notFound && outcome === "active")) {
+            if (outcome === "unreachable") setStreamStatus("disconnected");
+            toast(t("chat.impossibile_fermare_il_run", { error: errorMessage(e) }), "crit");
+          }
+        });
+      },
+    });
+  }, [runReconcile]);
+
+  const retryStream = useCallback(() => {
+    const { sessionId: sid, runId: rid, attach: join } = latest.current;
+    if (sid && rid) {
+      join(rid, sid, "reconnecting");
+    } else {
+      setReloadTick((n) => n + 1);
+    }
   }, []);
 
   const respond = useCallback((req: ApprovalRequest, decision: "allow" | "deny", remember = false) => {
@@ -310,8 +505,16 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
     );
   }, []);
 
-  const pending = useMemo(() => items.filter((i): i is ApprovalItem => i.kind === "approval" && i.resolved === undefined), [items]);
+  const pendingRef = useRef<ApprovalItem[]>([]);
+  const pending = useMemo(() => {
+    const next = items.filter((i): i is ApprovalItem => i.kind === "approval" && i.resolved === undefined);
+    const prev = pendingRef.current;
+    if (next.length === prev.length && next.every((item, idx) => item === prev[idx])) return prev;
+    pendingRef.current = next;
+    return next;
+  }, [items]);
   const respondingId = respondApproval.isPending ? respondApproval.variables?.request.id ?? null : null;
+  const reload = useCallback(() => setReloadTick((n) => n + 1), []);
 
   /** Attaches to a run already started by `/api/sessions/route` on the currently open session. */
   const attachRouted = useCallback((rid: string, sid: string, text: string, files: PendingFile[] = [], uploads: AttachmentUpload[] = []) => {
@@ -423,9 +626,10 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   const effectiveHistory: HistoryState = sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
 
   return {
-    items, versions, runId, running: runId !== null, runState, history: effectiveHistory, readySessionId, pending, respondingId,
+    items, versions, runId, running: runId !== null, streamStatus, runState, history: effectiveHistory, readySessionId, pending, respondingId,
     openQuestion, openSecret, openPrompt, hasOpenPrompt: openPrompt !== null,
-    reload: () => setReloadTick((n) => n + 1),
+    reload,
+    retryStream,
     send, attachRouted, sendAction, stop, respond, editMessage, regenerateMessage, retryRun, switchVersion,
   };
 }

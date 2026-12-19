@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyRow } from "../../../shared/lib/kvRows";
 import type { McpServer } from "../../../shared/api/types";
-import { draftFromServer, draftToPayload, emptyDraft, isHttpUrl, isSecretKey, normalizeName, serverTarget, splitCommandLine, validateDraft } from "./mcpForm";
+import { draftFromServer, draftToPayload, emptyDraft, isSecretKey, normalizeName, serverTarget, splitCommandLine, validateDraft } from "./mcpForm";
 
 const stdio: McpServer = {
   id: "m1", name: "filesystem", transport: "stdio", command: "npx", args: ["-y", "server-fs", "~/My Documents"],
@@ -92,14 +92,6 @@ describe("masked secrets", () => {
     expect(validateDraft(typed, []).headers).toMatch(/X-Api-Key/);
     const stdio2 = { ...emptyDraft(), name: "fs", command: "npx", env: [emptyRow("GITHUB_TOKEN", "••••••")] };
     expect(validateDraft(stdio2, []).env).toMatch(/GITHUB_TOKEN/);
-  });
-});
-
-describe("isHttpUrl", () => {
-  it("accepts only http and https addresses with a host", () => {
-    expect(isHttpUrl("http://127.0.0.1:8931/mcp")).toBe(true);
-    expect(isHttpUrl("https://x.test")).toBe(true);
-    for (const u of ["ftp://x.test", "x.test", "http://", "file:///etc/passwd", ""]) expect(isHttpUrl(u), u).toBe(false);
   });
 });
 

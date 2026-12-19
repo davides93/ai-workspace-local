@@ -60,6 +60,7 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.nessuna_esecuzione": "No runs",
   "workflows.quando_il_workflow_parte_manualmente": "Once the workflow starts, manually or from a trigger, you'll see the status of each step, the result, and any errors here.",
   "workflows.esegui_ora": "Run now",
+  "workflows.running": "Running…",
   "workflows.esecuzioni_del_workflow": "Workflow runs",
   "workflows.non_riuscito": "· “{failed}” failed",
   "workflows.identificativo_del_passo": "Identifier of step {number}",

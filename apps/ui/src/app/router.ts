@@ -118,11 +118,37 @@ const LEGACY: Record<string, string> = {
 export function legacyRedirect(hash: string): string | null {
   const h = hash.startsWith("#") ? hash.slice(1) : hash;
   if (h === "" || h === "/") return h === "" && hash !== "" ? "#/" : null;
-  if (h.startsWith("/")) return null;
-  const key = h.split("?")[0].toLowerCase();
-  const target = LEGACY[key];
-  if (target) return `#${target}${h.includes("?") ? `?${h.split("?")[1]}` : ""}`;
-  return `#/${h}`;
+  let normalized = hash;
+  if (!h.startsWith("/")) {
+    const key = h.split("?")[0].toLowerCase();
+    const target = LEGACY[key];
+    normalized = target ? `#${target}${h.includes("?") ? `?${h.split("?")[1]}` : ""}` : `#/${h}`;
+  }
+  const { path, query } = parseHash(normalized);
+  if (path === "/models/gallery") {
+    const next = new URLSearchParams();
+    next.set("preset", query.preset || "device");
+    for (const [k, v] of Object.entries(query)) if (k !== "preset") next.set(k, v);
+    return `#/models/explore?${next.toString()}`;
+  }
+  if (path === "/models/catalog") {
+    const next = new URLSearchParams(query);
+    const qs = next.toString();
+    return `#/models/explore${qs ? `?${qs}` : ""}`;
+  }
+  if (path === "/models/discover") {
+    const next = new URLSearchParams();
+    next.set("source", "providers");
+    for (const [k, v] of Object.entries(query)) if (k !== "source") next.set(k, v);
+    return `#/models/explore?${next.toString()}`;
+  }
+  if (path === "/agents" && query.tab === "profiles") {
+    const next = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (k !== "tab") next.set(k, v);
+    const qs = next.toString();
+    return `#/models/profiles${qs ? `?${qs}` : ""}`;
+  }
+  return normalized !== hash ? normalized : null;
 }
 
 // ---------------------------------------------------------------- React bindings
@@ -151,7 +177,7 @@ export function useHash(): string {
 /** Resolves the current hash against the route table. `null` = unknown path (not found). */
 export function useRoute<T extends RoutePattern>(routes: readonly T[]): Resolved<T> | null {
   const hash = useHash();
-  return useMemo(() => resolveRoute(routes, hash), [routes, hash]);
+  return useMemo(() => resolveRoute(routes, legacyRedirect(hash) ?? hash), [routes, hash]);
 }
 
 /** Goes to `to` (`/models/discover?q=x` or `#/…`). `replace` does not add a history entry. */

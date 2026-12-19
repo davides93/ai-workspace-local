@@ -45,27 +45,23 @@ env:
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       full: ${{ steps.v.outputs.full }}
       short: ${{ steps.v.outputs.short }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: v
-        run: |
-          full=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
-          # Su un tag la versione dei file deve essere quella del tag: niente upload con numeri sbagliati.
-          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${full}" ]; then
-            echo "::error::il tag ${GITHUB_REF_NAME} non corrisponde alla versione ${full} di tauri.conf.json"
-            exit 1
-          fi
-          # Apple accetta solo X.Y.Z numerico come versione breve: 0.5.0-beta.2 -> 0.5.0
-          echo "full=$full" >> "$GITHUB_OUTPUT"
-          echo "short=${full%%-*}" >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          CHECK_RELEASE_NOTES: "false"
+        run: bash scripts/ci/check-release-preflight.sh
 
   ios:
     if: github.event_name == 'push' || inputs.ios
     needs: version
     runs-on: macos-15
+    timeout-minutes: 60
     environment: app-store
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -118,6 +114,7 @@ jobs:
     if: github.event_name == 'push' || inputs.macos
     needs: version
     runs-on: macos-15
+    timeout-minutes: 90
     environment: app-store
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -247,6 +244,7 @@ jobs:
     if: github.event_name == 'push' || inputs.android
     needs: version  # su un tag controlla anche qui che versione e tag coincidano
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment: google-play
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
