@@ -94,7 +94,8 @@ pub enum PrivacyMode {
     /// vault secrets; configurable image/embed policies (strip images, mask embeddings by default).
     Mask,
     /// Irreversible redaction for known vault secrets AND detected credentials; reversible
-    /// placeholders for structured PII; blocks images and remote embeddings unless explicitly allowed.
+    /// placeholders for structured PII; blocks remote embeddings by default (image handling is
+    /// governed independently by `ImagePolicy`).
     Strict,
     /// Decorator disabled (e.g. trusted paired LAN peer).
     Off,
@@ -164,6 +165,17 @@ pub enum EmbedPolicy {
     Allow,
 }
 
+impl EmbedPolicy {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "mask" => Some(Self::Mask),
+            "block" => Some(Self::Block),
+            "allow" => Some(Self::Allow),
+            _ => None,
+        }
+    }
+}
+
 /// Resolved privacy configuration for a remote runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrivacyConfig {
@@ -187,72 +199,80 @@ impl PrivacyConfig {
         Self { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Allow }
     }
 
+    /// Returns `true` only when text masking, image handling, and remote embeddings are all passthrough.
+    pub fn is_passthrough(self) -> bool {
+        self.mode == PrivacyMode::Off && self.image_policy == ImagePolicy::Allow && self.embed_policy == EmbedPolicy::Allow
+    }
+
     /// Resolves privacy settings from a runtime manifest's effective settings map.
     ///
-    /// Paired LAN peers (`aiw-peer`) default to `PrivacyMode::Off` unless configured otherwise;
-    /// all other remote runtimes default to `PrivacyMode::Mask`.
+    /// Paired LAN peers (`aiw-peer`) default to passthrough (`Off`, `Allow`, `Allow`) unless
+    /// configured otherwise; all other remote runtimes resolve `mode`, `image_policy`, and
+    /// `embed_policy` independently.
     pub fn from_settings(manifest_id: &str, settings: &Map<String, Value>) -> Self {
-        let mode = match settings.get("privacy_mode").and_then(Value::as_str) {
-            Some("strict") => PrivacyMode::Strict,
-            Some("mask") => PrivacyMode::Mask,
-            Some("off") => PrivacyMode::Off,
-            _ => {
-                if manifest_id == "aiw-peer" {
-                    PrivacyMode::Off
-                } else {
-                    PrivacyMode::Mask
-                }
+        let is_peer = manifest_id == "aiw-peer";
+        let mode = settings.get("privacy_mode").and_then(Value::as_str).and_then(PrivacyMode::parse).unwrap_or(if is_peer {
+            PrivacyMode::Off
+        } else {
+            PrivacyMode::Mask
+        });
+        let image_policy = settings.get("image_policy").and_then(Value::as_str).and_then(ImagePolicy::parse).unwrap_or(if is_peer {
+            ImagePolicy::Allow
+        } else {
+            match mode {
+                PrivacyMode::Strict => ImagePolicy::Block,
+                PrivacyMode::Mask => ImagePolicy::Strip,
+                PrivacyMode::Off => ImagePolicy::Allow,
             }
-        };
-        if mode == PrivacyMode::Off {
-            return Self::off();
-        }
-        let image_policy = match settings.get("image_policy").and_then(Value::as_str) {
-            Some("ask") => ImagePolicy::Ask,
-            Some("block") => ImagePolicy::Block,
-            Some("allow") => ImagePolicy::Allow,
-            Some("strip") => ImagePolicy::Strip,
-            _ if mode == PrivacyMode::Strict => ImagePolicy::Block,
-            _ => ImagePolicy::Strip,
-        };
-        let embed_policy = match settings.get("embed_policy").and_then(Value::as_str) {
-            Some("block") => EmbedPolicy::Block,
-            Some("allow") => EmbedPolicy::Allow,
-            _ if mode == PrivacyMode::Strict => EmbedPolicy::Block,
-            _ => EmbedPolicy::Mask,
-        };
+        });
+        let embed_policy = settings.get("embed_policy").and_then(Value::as_str).and_then(EmbedPolicy::parse).unwrap_or(
+            if is_peer && mode == PrivacyMode::Off {
+                EmbedPolicy::Allow
+            } else {
+                match mode {
+                    PrivacyMode::Strict => EmbedPolicy::Block,
+                    PrivacyMode::Mask => EmbedPolicy::Mask,
+                    PrivacyMode::Off => EmbedPolicy::Allow,
+                }
+            },
+        );
         Self { mode, image_policy, embed_policy }
     }
 
     /// Resolves privacy settings for a non-loopback runtime using layered precedence:
     /// per-runtime `overrides` > workspace/global `defaults` > built-in manifest fallbacks.
-    /// Trusted `aiw-peer` runtimes keep `PrivacyMode::Off` unless explicitly overridden.
+    ///
+    /// `mode`, `image_policy`, and `embed_policy` are resolved independently so `PrivacyMode::Off`
+    /// never bypasses `image_policy` or explicit `embed_policy`, and `PrivacyMode::Strict` never
+    /// overrides workspace `defaults.image_policy`. Trusted `aiw-peer` runtimes default to
+    /// passthrough (`Off`, `Allow`, `Allow`) unless explicitly overridden per runtime.
     pub fn resolve(
         manifest_id: &str,
         overrides: Option<&Map<String, Value>>,
         settings: &Map<String, Value>,
         defaults: PrivacyDefaults,
     ) -> Self {
+        let is_peer = manifest_id == "aiw-peer";
         let mode = overrides
             .and_then(|o| o.get("privacy_mode"))
             .and_then(Value::as_str)
             .and_then(PrivacyMode::parse)
-            .unwrap_or_else(|| if manifest_id == "aiw-peer" { PrivacyMode::Off } else { defaults.mode });
-        if mode == PrivacyMode::Off {
-            return Self::off();
-        }
+            .unwrap_or(if is_peer { PrivacyMode::Off } else { defaults.mode });
         let image_policy = overrides
             .and_then(|o| o.get("image_policy"))
             .and_then(Value::as_str)
             .and_then(ImagePolicy::parse)
-            .unwrap_or_else(|| if mode == PrivacyMode::Strict { ImagePolicy::Block } else { defaults.image_policy });
+            .unwrap_or(if is_peer { ImagePolicy::Allow } else { defaults.image_policy });
         let embed_policy =
-            match overrides.and_then(|o| o.get("embed_policy")).or_else(|| settings.get("embed_policy")).and_then(Value::as_str) {
-                Some("block") => EmbedPolicy::Block,
-                Some("allow") => EmbedPolicy::Allow,
-                _ if mode == PrivacyMode::Strict => EmbedPolicy::Block,
-                _ => EmbedPolicy::Mask,
-            };
+            overrides.and_then(|o| o.get("embed_policy")).and_then(Value::as_str).and_then(EmbedPolicy::parse).unwrap_or_else(
+                || match mode {
+                    PrivacyMode::Strict => EmbedPolicy::Block,
+                    PrivacyMode::Mask => {
+                        settings.get("embed_policy").and_then(Value::as_str).and_then(EmbedPolicy::parse).unwrap_or(EmbedPolicy::Mask)
+                    }
+                    PrivacyMode::Off => EmbedPolicy::Allow,
+                },
+            );
         Self { mode, image_policy, embed_policy }
     }
 }
@@ -897,41 +917,54 @@ impl PrivacyMaskingBackend {
         mut req: ChatRequest,
         resolved_image_policy: ResolvedImagePolicy<'_>,
     ) -> Result<(ChatRequest, PrivacyVault, PrivacyEvent)> {
+        let mask_text = self.config.mode != PrivacyMode::Off;
         let strict = self.config.mode == PrivacyMode::Strict;
-        let mut masker = PrivacyMasker::new(self.load_secrets(), strict);
+        let mut masker = mask_text.then(|| PrivacyMasker::new(self.load_secrets(), strict));
         let mut stripped_images = 0usize;
         let mut sent_images = 0usize;
         for msg in &mut req.messages {
-            self.mask_message(msg, &mut masker, resolved_image_policy, &mut stripped_images, &mut sent_images)?;
+            self.mask_message(msg, masker.as_mut(), resolved_image_policy, &mut stripped_images, &mut sent_images)?;
         }
+        let (redacted_secrets, masked_pii, vault) = match masker {
+            Some(m) => (m.redacted_secrets(), m.masked_pii(), m.into_vault()),
+            None => (0, 0, PrivacyVault::default()),
+        };
         let event = PrivacyEvent {
             mode: self.config.mode.as_str(),
             image_policy: self.config.image_policy.as_str(),
-            redacted_secrets: masker.redacted_secrets(),
-            masked_pii: masker.masked_pii(),
+            redacted_secrets,
+            masked_pii,
             stripped_images,
             sent_images,
             runtime: self.runtime_id.clone(),
             model: (!req.model.is_empty()).then(|| req.model.clone()),
         };
-        Ok((req, masker.into_vault(), event))
+        Ok((req, vault, event))
     }
 
     fn mask_message(
         &self,
         msg: &mut Msg,
-        masker: &mut PrivacyMasker,
+        mut masker: Option<&mut PrivacyMasker>,
         resolved_image_policy: ResolvedImagePolicy<'_>,
         stripped_images: &mut usize,
         sent_images: &mut usize,
     ) -> Result<()> {
         if let Some(content) = &mut msg.content {
             match content {
-                MsgContent::Text(t) => *t = masker.mask_text(t),
+                MsgContent::Text(t) => {
+                    if let Some(m) = masker.as_deref_mut() {
+                        *t = m.mask_text(t);
+                    }
+                }
                 MsgContent::Parts(parts) => {
                     for part in parts.iter_mut() {
                         match part {
-                            ContentPart::Text { text } => *text = masker.mask_text(text),
+                            ContentPart::Text { text } => {
+                                if let Some(m) = masker.as_deref_mut() {
+                                    *text = m.mask_text(text);
+                                }
+                            }
                             ContentPart::ImageUrl { image_url } => {
                                 let effective_policy = match resolved_image_policy {
                                     ResolvedImagePolicy::Uniform(policy) => policy,
@@ -965,8 +998,10 @@ impl PrivacyMaskingBackend {
             }
         }
         if let Some(calls) = &mut msg.tool_calls {
-            for call in calls {
-                call.function.arguments = masker.mask_tool_arguments(&call.function.arguments);
+            if let Some(m) = masker {
+                for call in calls {
+                    call.function.arguments = m.mask_tool_arguments(&call.function.arguments);
+                }
             }
         }
         Ok(())
@@ -1091,7 +1126,7 @@ impl ChatBackend for PrivacyMaskingBackend {
     }
 
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
-        if self.config.mode == PrivacyMode::Off {
+        if self.config.is_passthrough() {
             return self.inner.chat(req, cancel).await;
         }
         let (image_count, image_fingerprints) = Self::collect_image_fingerprints(&req);
@@ -1123,7 +1158,7 @@ impl ChatBackend for PrivacyMaskingBackend {
     }
 
     async fn embed(&self, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        if self.config.mode == PrivacyMode::Off {
+        if self.config.is_passthrough() {
             return self.inner.embed(model, texts).await;
         }
         match self.config.embed_policy {
@@ -1571,6 +1606,252 @@ mod tests {
         assert!(!serialized.contains("alice@example.com"));
         assert!(!serialized.contains("bob@example.org"));
         assert!(!serialized.contains("data:image/png"));
+    }
+
+    #[test]
+    fn privacy_config_resolves_mode_image_and_embed_independently() {
+        let empty = Map::new();
+        let remote_settings = json!({"privacy_mode": "mask", "image_policy": "ask", "embed_policy": "mask"}).as_object().unwrap().clone();
+        let peer_settings = json!({"privacy_mode": "off", "image_policy": "strip", "embed_policy": "mask"}).as_object().unwrap().clone();
+
+        // is_passthrough is true only when all three policies are passthrough.
+        assert!(PrivacyConfig::off().is_passthrough());
+        assert!(
+            !PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }.is_passthrough()
+        );
+        assert!(
+            !PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Block }.is_passthrough()
+        );
+        assert!(
+            !PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Allow }.is_passthrough()
+        );
+
+        // from_settings resolves image_policy and embed_policy even when privacy_mode = off.
+        let off_block_img =
+            PrivacyConfig::from_settings("remote-openai", json!({"privacy_mode": "off", "image_policy": "block"}).as_object().unwrap());
+        assert_eq!(
+            off_block_img,
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }
+        );
+        let off_block_embed =
+            PrivacyConfig::from_settings("remote-openai", json!({"privacy_mode": "off", "embed_policy": "block"}).as_object().unwrap());
+        assert_eq!(
+            off_block_embed,
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Block }
+        );
+        let peer_override = PrivacyConfig::from_settings("aiw-peer", json!({"image_policy": "block"}).as_object().unwrap());
+        assert_eq!(
+            peer_override,
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }
+        );
+
+        // resolve: off mode preserves workspace image_policy (e.g. repo-tightened block).
+        let cfg = PrivacyConfig::resolve(
+            "remote-openai",
+            None,
+            &remote_settings,
+            PrivacyDefaults { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block },
+        );
+        assert_eq!(cfg, PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow });
+        assert!(!cfg.is_passthrough());
+
+        // resolve: off + allow without embed override is passthrough.
+        let passthrough = PrivacyConfig::resolve(
+            "remote-openai",
+            None,
+            &remote_settings,
+            PrivacyDefaults { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow },
+        );
+        assert!(passthrough.is_passthrough());
+
+        // resolve: off + per-runtime embed_policy = block enforces embed blocking.
+        let off_embed_block = PrivacyConfig::resolve(
+            "remote-openai",
+            Some(json!({"embed_policy": "block"}).as_object().unwrap()),
+            &remote_settings,
+            PrivacyDefaults { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow },
+        );
+        assert_eq!(
+            off_embed_block,
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Block }
+        );
+        assert!(!off_embed_block.is_passthrough());
+
+        // resolve: strict mode honors workspace image_policy (e.g. strip or ask) instead of forcing block.
+        let strict_strip = PrivacyConfig::resolve(
+            "remote-openai",
+            None,
+            &remote_settings,
+            PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip },
+        );
+        assert_eq!(
+            strict_strip,
+            PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip, embed_policy: EmbedPolicy::Block }
+        );
+
+        // resolve: unconfigured aiw-peer stays passthrough even under strict/block workspace defaults.
+        let peer_default = PrivacyConfig::resolve(
+            "aiw-peer",
+            None,
+            &peer_settings,
+            PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block },
+        );
+        assert!(peer_default.is_passthrough());
+
+        // resolve: aiw-peer applies explicit per-runtime image_policy or embed_policy overrides.
+        let peer_img_block = PrivacyConfig::resolve(
+            "aiw-peer",
+            Some(json!({"image_policy": "block"}).as_object().unwrap()),
+            &empty,
+            PrivacyDefaults { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Ask },
+        );
+        assert_eq!(
+            peer_img_block,
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }
+        );
+    }
+
+    #[tokio::test]
+    async fn decoupled_off_and_strict_modes_enforce_image_and_embed_policies() {
+        type Captured = Arc<Mutex<Option<Value>>>;
+        let captured_chat: Captured = Arc::new(Mutex::new(None));
+        let captured_embed: Captured = Arc::new(Mutex::new(None));
+
+        let chat_store = captured_chat.clone();
+        let embed_store = captured_embed.clone();
+        let app = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(|State((chat_store, _)): State<(Captured, Captured)>, Json(body): Json<Value>| async move {
+                    *chat_store.lock().unwrap() = Some(body);
+                    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                    Response::builder().header(header::CONTENT_TYPE, "text/event-stream").body(Body::from(sse)).unwrap()
+                }),
+            )
+            .route(
+                "/v1/embeddings",
+                post(|State((_, embed_store)): State<(Captured, Captured)>, Json(body): Json<Value>| async move {
+                    *embed_store.lock().unwrap() = Some(body);
+                    Json(json!({"data": [{"index": 0, "embedding": [0.5]}]}))
+                }),
+            )
+            .with_state((chat_store, embed_store));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let inner = Arc::new(OpenAiBackend::new(format!("http://127.0.0.1:{port}/v1"), None, Duration::from_secs(10)));
+
+        let text_and_tool_req = ChatRequest {
+            model: "cloud-model".into(),
+            messages: vec![
+                Msg::user("Email alice@example.com secret vault-secret-token-xyz"),
+                Msg {
+                    role: "assistant".into(),
+                    tool_calls: Some(vec![OaiToolCall {
+                        id: "c1".into(),
+                        kind: "function".into(),
+                        function: OaiFunctionCall { name: "send".into(), arguments: r#"{"email":"alice@example.com"}"#.into() },
+                    }]),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let img_req = ChatRequest {
+            model: "cloud-model".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![
+                    ContentPart::Text { text: "Key sk-proj-abcdef1234567890 email alice@example.com".into() },
+                    ContentPart::ImageUrl { image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() } },
+                ])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        // 1. mode = Off + image_policy = Block: rejects images with Error::Denied, sends text & tool args unmasked.
+        let off_block = PrivacyMaskingBackend::with_known_secrets(
+            inner.clone(),
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow },
+            vec!["vault-secret-token-xyz".into()],
+        );
+        let err = off_block.chat(img_req.clone(), CancellationToken::new()).await.err().expect("off + block denies images");
+        assert!(matches!(err, Error::Denied(_)), "expected Denied, got {err:?}");
+
+        let mut s = off_block.chat(text_and_tool_req, CancellationToken::new()).await.unwrap();
+        while s.next().await.is_some() {}
+        let sent_str = serde_json::to_string(&captured_chat.lock().unwrap().clone().unwrap()).unwrap();
+        assert!(sent_str.contains("alice@example.com"));
+        assert!(sent_str.contains("vault-secret-token-xyz"));
+
+        // 2. mode = Off + image_policy = Ask: invokes consent handler, strips when declined, keeps text unmasked, emits telemetry.
+        let consent_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let consent_flag = consent_called.clone();
+        let events: Arc<Mutex<Vec<PrivacyEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = events.clone();
+        let off_ask = PrivacyMaskingBackend::with_known_secrets(
+            inner.clone(),
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Ask, embed_policy: EmbedPolicy::Allow },
+            vec!["vault-secret-token-xyz".into()],
+        )
+        .with_runtime_id("remote-openai")
+        .with_event_sink(Arc::new(move |ev| events_sink.lock().unwrap().push(ev)))
+        .with_image_consent(Arc::new(move |req| {
+            assert_eq!(req.image_count, 1);
+            consent_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async { Ok(HashMap::new()) })
+        }));
+        let mut s = off_ask.chat(img_req.clone(), CancellationToken::new()).await.unwrap();
+        while s.next().await.is_some() {}
+        assert!(consent_called.load(std::sync::atomic::Ordering::SeqCst));
+        let sent_str = serde_json::to_string(&captured_chat.lock().unwrap().clone().unwrap()).unwrap();
+        assert!(sent_str.contains("sk-proj-abcdef1234567890"));
+        assert!(sent_str.contains("alice@example.com"));
+        assert!(sent_str.contains(IMAGE_STRIPPED_NOTICE));
+        assert!(!sent_str.contains("data:image/png;base64,AAAA"));
+        let recorded = events.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].mode, "off");
+        assert_eq!(recorded[0].image_policy, "ask");
+        assert_eq!(recorded[0].redacted_secrets, 0);
+        assert_eq!(recorded[0].masked_pii, 0);
+        assert_eq!(recorded[0].stripped_images, 1);
+
+        // 3. mode = Off + embed_policy = Block / Mask: enforces embed_policy even when text mode is Off.
+        let off_embed_block = PrivacyMaskingBackend::new(
+            inner.clone(),
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Block },
+            None,
+        );
+        assert!(matches!(off_embed_block.embed("emb", &["hello".into()]).await, Err(Error::Denied(_))));
+
+        let off_embed_mask = PrivacyMaskingBackend::with_known_secrets(
+            inner.clone(),
+            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Mask },
+            vec!["vault-secret-token-xyz".into()],
+        );
+        off_embed_mask.embed("emb", &["Contact alice@example.com vault-secret-token-xyz".into()]).await.unwrap();
+        let sent_embed = serde_json::to_string(&captured_embed.lock().unwrap().clone().unwrap()).unwrap();
+        assert!(!sent_embed.contains("alice@example.com"));
+        assert!(!sent_embed.contains("vault-secret-token-xyz"));
+        assert!(sent_embed.contains(REDACTED_SECRET));
+
+        // 4. mode = Strict + image_policy = Strip: redacts secrets irreversibly and strips images instead of returning Error::Denied.
+        let strict_strip = PrivacyMaskingBackend::with_known_secrets(
+            inner,
+            PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip, embed_policy: EmbedPolicy::Block },
+            vec![],
+        );
+        let mut s = strict_strip.chat(img_req, CancellationToken::new()).await.unwrap();
+        while s.next().await.is_some() {}
+        let sent_str = serde_json::to_string(&captured_chat.lock().unwrap().clone().unwrap()).unwrap();
+        assert!(sent_str.contains(REDACTED_SECRET));
+        assert!(!sent_str.contains("sk-proj-abcdef1234567890"));
+        assert!(!sent_str.contains("alice@example.com"));
+        assert!(sent_str.contains(IMAGE_STRIPPED_NOTICE));
+        assert!(!sent_str.contains("data:image/png;base64,AAAA"));
     }
 
     #[test]
