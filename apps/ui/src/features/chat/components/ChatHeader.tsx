@@ -1,5 +1,5 @@
 import { Link } from "../../../app/router";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
@@ -31,7 +31,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export const ChatHeader = memo(function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -182,4 +182,4 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
       )}
     </header>
   );
-}
+});

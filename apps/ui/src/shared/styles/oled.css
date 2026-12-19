@@ -7,6 +7,7 @@
     --surface-2: #10171e;
     --surface-3: #18222c;
     --line: #5c7082;
+    --track-bg: #5d7387;
     --code-bg: #060a0d;
   }
   html:not([data-theme]) { background: #000000; }

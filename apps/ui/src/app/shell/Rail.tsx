@@ -59,7 +59,7 @@ function writeStoredGroups(next: ExpandedGroups): void {
  * middle navigation list (with collapsible Developer groups persisted in localStorage), and a pinned footer
  * keeping KillSwitch always reachable without scrolling.
  */
-export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId; onOpenPalette: () => void; onOpenMenu: () => void }) {
+export function Rail({ current, onOpenPalette, onOpenMenu, onKill }: { current?: RouteId; onOpenPalette: () => void; onOpenMenu: () => void; onKill: () => void }) {
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
   const [mode] = useUiMode();
@@ -171,7 +171,7 @@ export function Rail({ current, onOpenPalette, onOpenMenu }: { current?: RouteId
       </div>
 
       <div className="rail-foot">
-        <KillSwitch />
+        <KillSwitch onTrigger={onKill} />
       </div>
       {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </nav>
