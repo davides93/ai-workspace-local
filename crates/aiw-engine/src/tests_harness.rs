@@ -63,7 +63,10 @@ async fn a_secret_is_refused_and_nothing_is_left_on_disk() {
     let skill = |body: &str| format!("---\nname: tono\ndescription: Il tono\n---\n{body}\n");
     for secret in ["BRAVEKEY-S3CR3T-111", "sk-abcdefghijklmnopqrstuvwxyz0123456789", "scrivi a mario.rossi@example.org"] {
         let t = tree(&[("prompt.md", "usa `tono`"), ("skills/tono/SKILL.md", &skill(secret))]);
-        assert!(matches!(e.harness_save_version(&id, t, "manuale", None), Err(Error::Invalid(_))), "{secret}");
+        match e.harness_save_version(&id, t, "manuale", None) {
+            Err(Error::Invalid(m)) => assert!(m.contains("secret_found"), "{secret}: {m}"),
+            other => panic!("{secret}: {other:?}"),
+        }
         assert_eq!(e.harness_versions(&id).unwrap(), vec![0], "{secret}");
     }
     let names: Vec<_> =
@@ -140,4 +143,44 @@ async fn the_backup_includes_the_harness_folder() {
         m.files.iter().map(|f| &f.path).collect::<Vec<_>>()
     );
     assert!(m.files.iter().any(|f| f.path == format!("harness/{id}/active")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_for_the_harness_or_version_folder_is_invalid() {
+    let (e, d, _w, a) = with_agent("Sei utile.").await;
+    let id = e.harness_import_agent(&a).unwrap();
+    let h = root(&d).join(&id);
+    std::os::unix::fs::symlink(h.join("v0"), h.join("v1")).unwrap();
+    assert!(matches!(e.harness_version(&id, 1), Err(Error::Invalid(_))));
+    assert!(matches!(e.harness_activate(&id, 1, Some(0)), Err(Error::Invalid(_))));
+    let other = "hrn_0123456789abcdef0123";
+    std::os::unix::fs::symlink(&h, root(&d).join(other)).unwrap();
+    assert!(matches!(e.harness_versions(other), Err(Error::Invalid(_))));
+    assert!(matches!(e.harness_version(other, 0), Err(Error::Invalid(_))));
+}
+
+#[tokio::test]
+async fn only_plain_version_folders_count() {
+    let (e, d, _w, a) = with_agent("Sei utile.").await;
+    let id = e.harness_import_agent(&a).unwrap();
+    let h = root(&d).join(&id);
+    for name in ["v01", "v+1", "v-1", "v", "v1x", "v00", "x1"] {
+        std::fs::create_dir(h.join(name)).unwrap();
+    }
+    assert_eq!(e.harness_versions(&id).unwrap(), vec![0]);
+    assert_eq!(e.harness_save_version(&id, tree(&[("prompt.md", "uno")]), "manuale", None).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn parent_must_exist_in_the_same_harness_and_import_is_v0_only() {
+    let (e, _d, _w, a) = with_agent("Sei utile.").await;
+    let id = e.harness_import_agent(&a).unwrap();
+    let t = || tree(&[("prompt.md", "uno")]);
+    let r = |h: &str, v: u32| Some(HarnessRef { harness_id: h.to_string(), version: v });
+    assert!(matches!(e.harness_save_version(&id, t(), "manuale", r(&id, 7)), Err(Error::Invalid(_))));
+    assert!(matches!(e.harness_save_version(&id, t(), "manuale", r("hrn_0123456789abcdef0123", 0)), Err(Error::Invalid(_))));
+    assert!(matches!(e.harness_save_version(&id, t(), "import", None), Err(Error::Invalid(_))));
+    assert_eq!(e.harness_versions(&id).unwrap(), vec![0]);
+    assert_eq!(e.harness_save_version(&id, t(), "manuale", r(&id, 0)).unwrap(), 1);
 }

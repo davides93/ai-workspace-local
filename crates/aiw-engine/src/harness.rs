@@ -13,7 +13,10 @@
 //!   accept is `Invalid`.
 //! - The import is refused with `Conflict` when a harness of that agent exists (its `v0` names the agent); the agent must exist.
 //! - `harness_activate` with a corrupt `active` file reads it as "no active version".
-//! - A directory entry in a version that is not a regular file or a directory (a link, a socket) is `Invalid` on read.
+//! - A directory entry in a version that is not a regular file or a directory (a link, a socket) is `Invalid` on read;
+//!   so is a link in place of `<id>` or `v<N>`.
+//! - Version folders are `v0` or `v` + digits without a leading zero; `import` is an origin of `v0` only; a `parent` must be
+//!   an existing version of the same harness.
 
 use crate::traces::Redactor;
 use crate::Engine;
@@ -39,6 +42,16 @@ pub(crate) fn secret_scan(known: Vec<String>) -> impl Fn(&str) -> bool {
         let mut m = PrivacyMasker::with_home_dir(known.clone(), None, true);
         m.mask_text(t);
         m.masked_pii() + m.redacted_secrets() > 0
+    }
+}
+
+/// `dir` must be a real directory: missing is `NotFound`, a link (or anything else) is `Invalid`.
+fn check_real_dir(dir: &Path, missing: impl FnOnce() -> String) -> Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.is_dir() => Ok(()),
+        Ok(_) => Err(Error::Invalid(format!("non è una cartella regolare: {}", dir.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::NotFound(missing())),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -95,11 +108,14 @@ impl Engine {
         self.0.dirs.root.join("harness")
     }
 
+    /// The folder of harness `id`: `NotFound` for a bad id or a missing folder, `Invalid` when it is a link.
     fn harness_dir(&self, id: &str) -> Result<PathBuf> {
         if !valid_id(id) {
             return Err(Error::NotFound(format!("harness {id:?} non trovato")));
         }
-        Ok(self.harness_root().join(id))
+        let dir = self.harness_root().join(id);
+        check_real_dir(&dir, || format!("harness {id} non trovato"))?;
+        Ok(dir)
     }
 
     fn harness_issues(&self, tree: &HarnessTree, agent_tools: Option<BTreeSet<String>>) -> Vec<Issue> {
@@ -153,7 +169,7 @@ impl Engine {
             parent: None,
             origin: "import".into(),
         };
-        let dir = self.harness_dir(&id)?;
+        let dir = self.harness_root().join(&id);
         let n = self.harness_write_next(&dir, &tree, &manifest)?;
         write_active(&dir, n)?;
         self.audit_user("harness_import", &format!("{id} agente {agent_id}"));
@@ -177,7 +193,16 @@ impl Engine {
         if tree.files.contains_key(MANIFEST_FILE) {
             return Err(Error::Invalid(format!("{MANIFEST_FILE} non va nell'albero: lo scrive lo store")));
         }
+        if origin == "import" {
+            return Err(Error::Invalid("l'origine `import` è ammessa solo per v0".into()));
+        }
         let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = &parent {
+            if p.harness_id != id || !versions_in(&dir).contains(&p.version) {
+                return Err(Error::Invalid(format!("parent {}@v{} non esiste in questo harness", p.harness_id, p.version)));
+            }
+        }
+        check_real_dir(&dir.join("v0"), || format!("harness {id} non trovato"))?;
         let text = std::fs::read_to_string(dir.join("v0").join(MANIFEST_FILE))
             .map_err(|_| Error::NotFound(format!("harness {id} non trovato")))?;
         let base = HarnessManifest::parse(&text).map_err(Error::Invalid)?;
@@ -201,27 +226,19 @@ impl Engine {
     /// The tree of version `n` (without `HARNESS.toml`).
     pub fn harness_version(&self, id: &str, n: u32) -> Result<HarnessTree> {
         let dir = self.harness_dir(id)?.join(format!("v{n}"));
-        if !dir.is_dir() {
-            return Err(Error::NotFound(format!("harness {id} v{n} non trovato")));
-        }
+        check_real_dir(&dir, || format!("harness {id} v{n} non trovato"))?;
         read_tree(&dir)
     }
 
     /// The versions that exist, ascending.
     pub fn harness_versions(&self, id: &str) -> Result<Vec<u32>> {
         let dir = self.harness_dir(id)?;
-        if !dir.is_dir() {
-            return Err(Error::NotFound(format!("harness {id} non trovato")));
-        }
         Ok(versions_in(&dir))
     }
 
     /// The active version, if any.
     pub fn harness_active(&self, id: &str) -> Result<Option<u32>> {
         let dir = self.harness_dir(id)?;
-        if !dir.is_dir() {
-            return Err(Error::NotFound(format!("harness {id} non trovato")));
-        }
         Ok(read_active(&dir))
     }
 
@@ -229,12 +246,7 @@ impl Engine {
     pub fn harness_activate(&self, id: &str, version: u32, expected_active: Option<u32>) -> Result<()> {
         let dir = self.harness_dir(id)?;
         let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        if !dir.is_dir() {
-            return Err(Error::NotFound(format!("harness {id} non trovato")));
-        }
-        if !dir.join(format!("v{version}")).is_dir() {
-            return Err(Error::NotFound(format!("harness {id} v{version} non trovato")));
-        }
+        check_real_dir(&dir.join(format!("v{version}")), || format!("harness {id} v{version} non trovato"))?;
         let current = read_active(&dir);
         if current != expected_active {
             return Err(Error::Conflict(format!("la versione attiva è {current:?}, non {expected_active:?}")));
@@ -250,7 +262,16 @@ fn versions_in(dir: &Path) -> Vec<u32> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| e.file_name().to_string_lossy().strip_prefix('v')?.parse().ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let digits = name.strip_prefix('v')?;
+            let plain = digits.bytes().all(|b| b.is_ascii_digit()) && (digits == "0" || !digits.starts_with('0'));
+            if plain {
+                digits.parse().ok()
+            } else {
+                None
+            }
+        })
         .collect();
     v.sort_unstable();
     v
