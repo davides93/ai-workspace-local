@@ -10,7 +10,7 @@ RUN npm ci --no-audit --no-fund
 COPY apps/ui ./
 RUN npm run build
 
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1-bookworm@sha256:1308c6c67cdc495e5ac02c7d6f650e6a406d152d7b1a15062b5a1d4d708c416c AS chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.0-bookworm@sha256:9573268a2a874efc1c755a0094a50c25988b2c6a0b7a520ddb7fd08d868d1c43 AS chef
 WORKDIR /src
 
 FROM chef AS planner
