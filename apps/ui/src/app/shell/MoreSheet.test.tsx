@@ -38,7 +38,7 @@ describe("MoreSheet privacy focus management", () => {
             Privacy: Solo locale
           </button>
           {open && (
-            <MoreSheet
+            <MoreSheet onKill={() => {}}
               focusSection="privacy"
               onClose={() => setOpen(false)}
               onOpenPalette={() => {}}
@@ -79,7 +79,7 @@ describe("MoreSheet privacy focus management", () => {
     Element.prototype.scrollIntoView = scrollSpy;
 
     const { rerender } = renderIn(
-      <MoreSheet onClose={() => {}} onOpenPalette={() => {}} />,
+      <MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />,
     );
 
     const dialog = await screen.findByRole("dialog");
@@ -91,7 +91,7 @@ describe("MoreSheet privacy focus management", () => {
     expect(scrollSpy).not.toHaveBeenCalled();
 
     // Updating focusSection to "privacy" while already open scrolls and moves focus to the privacy region.
-    rerender(<MoreSheet focusSection="privacy" onClose={() => {}} onOpenPalette={() => {}} />);
+    rerender(<MoreSheet onKill={() => {}} focusSection="privacy" onClose={() => {}} onOpenPalette={() => {}} />);
     expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
     expect(document.activeElement).toBe(privacyPanel);
   });
@@ -101,7 +101,7 @@ describe("MoreSheet privacy focus management", () => {
     vi.spyOn(api, "config").mockReturnValue(new Promise(() => {}));
 
     renderIn(
-      <MoreSheet focusSection={"privacy" as MenuSection} onClose={() => {}} onOpenPalette={() => {}} />,
+      <MoreSheet onKill={() => {}} focusSection={"privacy" as MenuSection} onClose={() => {}} onOpenPalette={() => {}} />,
       api,
     );
 
