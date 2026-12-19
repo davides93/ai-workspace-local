@@ -97,8 +97,8 @@ pub enum PrivacyMode {
     /// vault secrets; configurable image/embed policies (strip images, mask embeddings by default).
     Mask,
     /// Irreversible redaction for known vault secrets AND detected credentials; reversible
-    /// placeholders for structured PII; blocks remote embeddings by default (image handling is
-    /// governed independently by `ImagePolicy`).
+    /// placeholders for structured PII; blocks remote embeddings and images by default (an explicit
+    /// per-runtime `image_policy` override can relax image handling).
     Strict,
     /// Decorator disabled (e.g. trusted paired LAN peer).
     Off,
@@ -219,15 +219,17 @@ impl PrivacyConfig {
         } else {
             PrivacyMode::Mask
         });
-        let image_policy = settings.get("image_policy").and_then(Value::as_str).and_then(ImagePolicy::parse).unwrap_or(if is_peer {
-            ImagePolicy::Allow
-        } else {
-            match mode {
-                PrivacyMode::Strict => ImagePolicy::Block,
-                PrivacyMode::Mask => ImagePolicy::Strip,
-                PrivacyMode::Off => ImagePolicy::Allow,
-            }
-        });
+        let image_policy = settings.get("image_policy").and_then(Value::as_str).and_then(ImagePolicy::parse).unwrap_or(
+            if is_peer && mode != PrivacyMode::Strict {
+                ImagePolicy::Allow
+            } else {
+                match mode {
+                    PrivacyMode::Strict => ImagePolicy::Block,
+                    PrivacyMode::Mask => ImagePolicy::Strip,
+                    PrivacyMode::Off => ImagePolicy::Allow,
+                }
+            },
+        );
         let embed_policy = settings.get("embed_policy").and_then(Value::as_str).and_then(EmbedPolicy::parse).unwrap_or(
             if is_peer && mode == PrivacyMode::Off {
                 EmbedPolicy::Allow
@@ -262,14 +264,15 @@ impl PrivacyConfig {
             .and_then(Value::as_str)
             .and_then(PrivacyMode::parse)
             .unwrap_or(if is_peer { PrivacyMode::Off } else { defaults.mode });
-        let image_policy =
-            overrides.and_then(|o| o.get("image_policy")).and_then(Value::as_str).and_then(ImagePolicy::parse).unwrap_or(if is_peer {
-                ImagePolicy::Allow
-            } else if mode == PrivacyMode::Strict {
+        let image_policy = overrides.and_then(|o| o.get("image_policy")).and_then(Value::as_str).and_then(ImagePolicy::parse).unwrap_or(
+            if mode == PrivacyMode::Strict {
                 ImagePolicy::Block
+            } else if is_peer {
+                ImagePolicy::Allow
             } else {
                 defaults.image_policy
-            });
+            },
+        );
         let embed_policy =
             overrides.and_then(|o| o.get("embed_policy")).and_then(Value::as_str).and_then(EmbedPolicy::parse).unwrap_or_else(
                 || match mode {
@@ -2078,6 +2081,25 @@ mod tests {
             peer_img_block,
             PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }
         );
+
+        // Explicit strict on a peer blocks images (and embeds) in both resolvers; a per-runtime image override still wins.
+        let strict_peer = json!({"privacy_mode": "strict"});
+        let from = PrivacyConfig::from_settings("aiw-peer", strict_peer.as_object().unwrap());
+        assert_eq!(from, PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block });
+        let res = PrivacyConfig::resolve(
+            "aiw-peer",
+            Some(strict_peer.as_object().unwrap()),
+            &empty,
+            PrivacyDefaults { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Allow },
+        );
+        assert_eq!(res, from);
+        let relaxed = PrivacyConfig::resolve(
+            "aiw-peer",
+            Some(json!({"privacy_mode": "strict", "image_policy": "allow"}).as_object().unwrap()),
+            &empty,
+            PrivacyDefaults { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Allow },
+        );
+        assert_eq!(relaxed.image_policy, ImagePolicy::Allow);
     }
 
     #[tokio::test]
