@@ -557,6 +557,28 @@ async fn compaction_records_total_and_cloud_token_usage_into_run_budget() {
     assert_eq!(local_budget.used_cloud_tokens(), 0, "local summarizer must not charge cloud tokens");
 }
 
+#[tokio::test]
+async fn hybrid_vision_run_on_llama_embedded_escalates_image_turn_to_vision_profile() {
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("non dovevo rispondere localmente")], true);
+    let cloud_vision = give(&host, "gpt-4o-vision", vec![ScriptedBackend::text_turn("Vedo un gatto nell'immagine.")]);
+    let mut i = input(dir.path(), "auto");
+    i.profile.runtime_id = "llama-embedded".into();
+    i.profile.model = "gemma3-vl-4b".into();
+    i.user_input = "Che cosa vedi?".into();
+    i.user_extra.images = vec!["data:image/png;base64,iVBORw0KGgo=".into()];
+    i.hybrid = Some(crate::runner::HybridConfig {
+        mode: "hybrid_auto".into(),
+        cloud_roles: vec!["vision".into()],
+        local_supports_vision: false,
+        vision_profile: Some(cloud_prof("gpt-4o-vision")),
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Vedo un gatto nell'immagine.");
+    assert_eq!(cloud_vision.requests.lock().unwrap().len(), 1, "image turn must escalate to cloud vision_profile");
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 0, "llama-embedded must not receive the image turn");
+}
+
 #[allow(dead_code)]
 fn _assert_host_is_run_host(h: &TestHost) -> &dyn RunHost {
     h
