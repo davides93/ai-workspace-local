@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgEvent, ChatMessage } from "../../../shared/api/types";
 import { getPath, setPath } from "../a2ui/protocol";
 import { historyToItems } from "./history";
 import { lastRunNotice } from "./runNotice";
 import type { Item, ToolItem } from "./items";
-import { parseImageEvent, reduce, settle } from "./reduce";
+import { parseImageEvent, reduce, reduceBatch, settle } from "./reduce";
 import { traceItems } from "./trace";
 
 const fold = (events: AgEvent[], from: Item[] = []): Item[] => events.reduce<Item[]>((items, e) => reduce(items, e), from);
@@ -67,6 +67,60 @@ describe("reduce", () => {
       { type: "CUSTOM", name: "aiw.approval_resolved", value: { id: "a1", allowed: true } },
     ]);
     expect(items[0]).toMatchObject({ kind: "approval", resolved: true });
+  });
+});
+
+describe("reduceBatch", () => {
+  it("produces identical output to sequential reduce across mixed text, reasoning, tool, and custom events while cloning items at most once", () => {
+    const initial: Item[] = [
+      { kind: "user", id: "u1", text: "Ciao" },
+      { kind: "text", id: "m0", text: "Precedente", streaming: false },
+    ];
+    const req = { id: "ap1", run_id: "r1", tool: "shell", args: { cmd: "ls" }, reason: "test", risk: "medium" as const };
+    const events: AgEvent[] = [
+      { type: "REASONING_START", messageId: "r1", timestamp: 10 },
+      { type: "REASONING_MESSAGE_CONTENT", messageId: "r1", delta: "Penso " },
+      { type: "REASONING_MESSAGE_CONTENT", messageId: "r1", delta: "bene." },
+      { type: "REASONING_END", messageId: "r1", timestamp: 20 },
+      { type: "CUSTOM", name: "aiw.model", value: { role: "smart", model: "qwen", runtime: "ollama" } },
+      { type: "CUSTOM", name: "aiw.model", value: { role: "smart", model: "qwen", runtime: "ollama" } },
+      { type: "TOOL_CALL_START", toolCallId: "t1", toolCallName: "shell", timestamp: 30 },
+      { type: "TOOL_CALL_ARGS", toolCallId: "t1", delta: '{"cmd":' },
+      { type: "TOOL_CALL_ARGS", toolCallId: "t1", delta: '"ls"}' },
+      { type: "CUSTOM", name: "aiw.approval_request", value: req },
+      { type: "CUSTOM", name: "aiw.approval_resolved", value: { id: "ap1", allowed: true } },
+      { type: "TOOL_CALL_RESULT", messageId: "tr1", toolCallId: "t1", content: "ok", timestamp: 40 },
+      { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Risposta " },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "finale." },
+      { type: "TEXT_MESSAGE_END", messageId: "m1" },
+      { type: "RUN_FINISHED", threadId: "th1", runId: "r1" },
+    ];
+
+    const expected = fold(events, initial);
+    const sliceSpy = vi.spyOn(Array.prototype, "slice");
+    try {
+      const actual = reduceBatch(initial, events);
+      expect(actual).toEqual(expected);
+      expect(actual).not.toBe(initial);
+      expect(actual[0]).toBe(initial[0]);
+      expect(actual[1]).toBe(initial[1]);
+      expect(sliceSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      sliceSpy.mockRestore();
+    }
+  });
+
+  it("returns the same array reference for empty or no-op batches without cloning", () => {
+    const initial: Item[] = [{ kind: "text", id: "m1", text: "ok", streaming: false }];
+    const sliceSpy = vi.spyOn(Array.prototype, "slice");
+    try {
+      expect(reduceBatch(initial, [])).toBe(initial);
+      expect(reduceBatch(initial, [{ type: "STEP_STARTED", stepName: "s1" }, { type: "CUSTOM", name: "aiw.compacted", value: {} }])).toBe(initial);
+      expect(sliceSpy).not.toHaveBeenCalled();
+    } finally {
+      sliceSpy.mockRestore();
+    }
   });
 });
 

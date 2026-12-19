@@ -9,7 +9,7 @@ import { renderApp } from "../test-utils/render";
 // The shell around the views: the route table, the 5-section simple interface, collapsible developer rail, palette and connection states.
 describe("App shell: simple interface", () => {
   it("opens all five simple sections and redirects Developer-only or unknown routes to /", async () => {
-    for (const route of ["/", "/chat", "/agents", "/models/catalog", "/settings"]) {
+    for (const route of ["/", "/chat", "/agents", "/models/explore", "/settings"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
       if (route === "/chat") await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
       else await waitFor(() => expect(location.hash, route).toBe(`#${route}`));
@@ -102,8 +102,8 @@ describe("App shell: Developer interface", () => {
   });
 
   it("opens the route that was asked, with its title in the tab and in the page", async () => {
-    await renderApp({ route: "/models/catalog", mode: "developer" });
-    expect(location.hash).toBe("#/models/catalog");
+    await renderApp({ route: "/models/explore", mode: "developer" });
+    expect(location.hash).toBe("#/models/explore");
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(document.title).toBe("Modelli · AI Workspace");
     expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" })).toHaveAttribute("aria-current", "page");
@@ -143,6 +143,39 @@ describe("App shell: Developer interface", () => {
     const { user } = await renderApp({ route: "/", mode: "developer" });
     await user.click(screen.getByRole("button", { name: "Vai al contenuto" }));
     expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("opens the kill switch confirmation dialog from Rail and CommandPalette with cancel focused, never firing kill until confirmed", async () => {
+    const api = new MockTransport();
+    const killSpy = vi.spyOn(api, "kill");
+    const { user } = await renderApp({ route: "/", mode: "developer", api });
+
+    // 1. Clicking Kill switch in Rail opens confirmation dialog with Cancel focused.
+    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }));
+    let dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    expect(killSpy).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Annulla" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
+    expect(killSpy).not.toHaveBeenCalled();
+
+    // 2. Pressing Enter on Kill switch in CommandPalette opens the dialog with Cancel focused so a second Enter cancels safely.
+    await user.keyboard("{Control>}k{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Cerca e comandi" });
+    await user.type(within(palette).getByRole("combobox"), "kill switch");
+    await user.keyboard("{Enter}");
+    dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    expect(killSpy).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Annulla" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
+    expect(killSpy).not.toHaveBeenCalled();
+
+    // 3. Confirming fires api.kill() once.
+    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }));
+    dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    await user.click(within(dialog).getByRole("button", { name: "Ferma tutto" }));
+    await waitFor(() => expect(killSpy).toHaveBeenCalledTimes(1));
   });
 });
 

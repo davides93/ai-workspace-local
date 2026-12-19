@@ -97,6 +97,11 @@ pub trait RunHost: Send + Sync {
         }
     }
     fn audit(&self, entry: AuditEntry);
+    /// True when `runtime_id` sends prompts off the local device (a remote cloud runtime,
+    /// a paired peer, or a sidecar configured with a non-loopback endpoint).
+    fn is_remote_runtime(&self, runtime_id: &str) -> bool {
+        matches!(runtime_id, "remote-openai" | "aiw-peer")
+    }
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>>;
     fn tools(&self) -> Arc<ToolRegistry>;
     fn skills(&self) -> Vec<Skill>;
@@ -177,12 +182,6 @@ pub struct HybridConfig {
     pub vision_profile: Option<InferenceProfile>,
     /// Mapped cloud profile for `long_context` escalation (if configured and allowed).
     pub long_context_profile: Option<InferenceProfile>,
-}
-
-/// Runtimes that send the prompt off the device. Budget, confirmation and the fail-closed
-/// hybrid gate apply to both the configured cloud endpoint and a paired peer.
-fn is_cloud_runtime(runtime_id: &str) -> bool {
-    matches!(runtime_id, "remote-openai" | "aiw-peer")
 }
 
 impl HybridConfig {
@@ -790,13 +789,13 @@ impl AgentRunner {
             let site = CallSite { first_call: !made_call, after_failure };
             let role = roles::role_for_call(site);
             let mut picked = match Self::gate_cloud_pick(role, &mut routing, &host, input, &ev, false).await {
-                CloudGate::Use(p) => p,
+                CloudGate::Use(p) => *p,
                 CloudGate::Blocked => routing.base().clone(),
             };
             let mut escalation_reason: Option<&'static str> = None;
 
             // Pre-turn hybrid escalation & cloud budget enforcement.
-            let is_cloud = |p: &roles::Picked| is_cloud_runtime(&p.profile.runtime_id);
+            let is_cloud = |p: &roles::Picked| host.is_remote_runtime(&p.profile.runtime_id);
             let local_ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
             let est_prompt_tokens = estimate_tokens(&messages);
 
@@ -894,10 +893,10 @@ impl AgentRunner {
                     let stats = match Self::gate_cloud_pick(ModelRole::Summarize, &mut routing, &host, input, &ev, true).await {
                         CloudGate::Use(summ) => {
                             if routing.active() {
-                                Self::announce(&ev, &summ, None, None);
+                                Self::announce(&ev, host.as_ref(), &summ, None, None);
                             }
                             let summ_ctx = effective_context(summ.profile.params.context, summ.backend.served_context());
-                            let summ_is_cloud = is_cloud_runtime(&summ.profile.runtime_id);
+                            let summ_is_cloud = host.is_remote_runtime(&summ.profile.runtime_id);
                             compact_context(
                                 &mut messages,
                                 &mut msg_seqs,
@@ -966,7 +965,7 @@ impl AgentRunner {
             // The stored message keeps the id its live events carry, so that clients can refer to it (feedback).
             let msg_id = new_id("msg");
             if routing.active() || escalation_reason.is_some() {
-                Self::announce(&ev, &picked, Some(&msg_id), escalation_reason);
+                Self::announce(&ev, host.as_ref(), &picked, Some(&msg_id), escalation_reason);
             }
             let ConsumeOutcome { text, reasoning, mut calls, usage, first_token_ms, finish_reason, stream_error } =
                 Self::consume(stream, &ev, turn, &msg_id, turn_started).await;
@@ -1330,8 +1329,8 @@ impl AgentRunner {
     }
 
     /// The small label of the inspector: which model handles this call, and in which role.
-    fn announce(ev: &Emitter<'_>, picked: &roles::Picked, message_id: Option<&str>, escalation: Option<&str>) {
-        let remote = matches!(picked.profile.runtime_id.as_str(), "remote-openai" | "aiw-peer");
+    fn announce(ev: &Emitter<'_>, host: &dyn RunHost, picked: &roles::Picked, message_id: Option<&str>, escalation: Option<&str>) {
+        let remote = host.is_remote_runtime(&picked.profile.runtime_id);
         let mut val = json!({
             "role": picked.role.map(|r| r.as_str()),
             "model": picked.profile.model,
@@ -1404,10 +1403,10 @@ impl AgentRunner {
         let over_budget = input.budget.cloud_budget_exceeded();
         let fallback_local = |routing: &Routing| {
             let local = routing.base().clone();
-            if is_cloud_runtime(&local.profile.runtime_id) {
+            if host.is_remote_runtime(&local.profile.runtime_id) {
                 CloudGate::Blocked
             } else {
-                CloudGate::Use(local)
+                CloudGate::Use(Box::new(local))
             }
         };
         let emit_budget = || {
@@ -1428,7 +1427,7 @@ impl AgentRunner {
         // Check planned cloud profile before initializing its backend so disallowed or over-budget
         // turns never start a remote backend or prompt the user.
         if let Some(planned) = routing.plan().and_then(|p| p.model(role)) {
-            if is_cloud_runtime(&planned.profile.runtime_id) {
+            if host.is_remote_runtime(&planned.profile.runtime_id) {
                 if !allowed {
                     return fallback_local(routing);
                 }
@@ -1440,8 +1439,8 @@ impl AgentRunner {
         }
 
         let picked = routing.pick(role, host).await;
-        if !is_cloud_runtime(&picked.profile.runtime_id) {
-            return CloudGate::Use(picked);
+        if !host.is_remote_runtime(&picked.profile.runtime_id) {
+            return CloudGate::Use(Box::new(picked));
         }
         if !allowed {
             return fallback_local(routing);
@@ -1463,7 +1462,7 @@ impl AgentRunner {
                 return fallback_local(routing);
             }
         }
-        CloudGate::Use(picked)
+        CloudGate::Use(Box::new(picked))
     }
 
     /// The `check` pass: a short review of what the run did before it declares itself finished.
@@ -1478,14 +1477,14 @@ impl AgentRunner {
         answer: &str,
     ) -> Option<String> {
         let picked = match Self::gate_cloud_pick(ModelRole::Check, routing, host, input, ev, true).await {
-            CloudGate::Use(p) => p,
+            CloudGate::Use(p) => *p,
             CloudGate::Blocked => {
                 tracing::info!("check pass skipped: cloud review is not allowed");
                 return None;
             }
         };
-        let check_is_cloud = is_cloud_runtime(&picked.profile.runtime_id);
-        Self::announce(ev, &picked, None, None);
+        let check_is_cloud = host.is_remote_runtime(&picked.profile.runtime_id);
+        Self::announce(ev, host.as_ref(), &picked, None, None);
         let req = ChatRequest {
             model: picked.profile.model.clone(),
             messages: roles::check_messages(&input.user_input, actions, answer),
@@ -2350,7 +2349,7 @@ fn deterministic_trim(messages: &mut Vec<Msg>, msg_seqs: &mut Vec<i64>, target_t
 }
 
 enum CloudGate {
-    Use(roles::Picked),
+    Use(Box<roles::Picked>),
     Blocked,
 }
 

@@ -16,12 +16,38 @@ function indexOf(items: Item[], kind: Item["kind"], id: string): number {
   return -1;
 }
 
-function update<K extends "text" | "reasoning" | "tool" | "subagent">(items: Item[], kind: K, id: string, fn: (it: Of<K>) => Of<K>): Item[] {
-  const i = indexOf(items, kind, id);
-  if (i < 0) return items;
-  const next = items.slice();
-  next[i] = fn(items[i] as Of<K>);
-  return next;
+interface ReduceState {
+  items: Item[];
+  cloned: boolean;
+}
+
+function ensureCloned(state: ReduceState): Item[] {
+  if (!state.cloned) {
+    state.items = state.items.slice();
+    state.cloned = true;
+  }
+  return state.items;
+}
+
+function append(state: ReduceState, ...added: Item[]): void {
+  ensureCloned(state).push(...added);
+}
+
+function replaceAt(state: ReduceState, i: number, item: Item): void {
+  ensureCloned(state)[i] = item;
+}
+
+function updateInState<K extends "text" | "reasoning" | "tool" | "subagent">(
+  state: ReduceState,
+  kind: K,
+  id: string,
+  fn: (it: Of<K>) => Of<K>,
+): void {
+  const i = indexOf(state.items, kind, id);
+  if (i < 0) return;
+  const cur = state.items[i] as Of<K>;
+  const next = fn(cur);
+  if (next !== cur) replaceAt(state, i, next);
 }
 
 /** A well-formed `aiw.privacy` custom event (count-only telemetry, never raw secrets/PII/image bytes). */
@@ -79,74 +105,106 @@ export function parseImageEvent(value: unknown): { toolCallId: string; image: To
   return { toolCallId: v.toolCallId, image: { mime: v.mime, data } };
 }
 
+function settleInState(state: ReduceState): void {
+  const items = state.items;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if ((it.kind === "text" || it.kind === "reasoning") && it.streaming) {
+      replaceAt(state, i, { ...it, streaming: false });
+    } else if (it.kind === "tool" && it.status === "running") {
+      replaceAt(state, i, { ...it, status: "interrupted" });
+    } else if (it.kind === "subagent" && it.result === undefined && !it.interrupted) {
+      replaceAt(state, i, { ...it, interrupted: true });
+    } else if (it.kind === "approval" && it.resolved === undefined) {
+      replaceAt(state, i, { ...it, resolved: false });
+    } else if ((it.kind === "question" || it.kind === "secret") && it.outcome === undefined) {
+      // Nobody can answer a question or provide a secret of a run that is over.
+      replaceAt(state, i, { ...it, outcome: "cancelled" });
+    }
+  }
+}
+
 /**
  * The run is over (finished, failed or stopped): nothing is streaming, running or waiting any more.
  * Returns the same array when there is nothing to settle.
  */
 export function settle(items: Item[]): Item[] {
-  let changed = false;
-  const next = items.map((it): Item => {
-    if ((it.kind === "text" || it.kind === "reasoning") && it.streaming) {
-      changed = true;
-      return { ...it, streaming: false };
-    }
-    if (it.kind === "tool" && it.status === "running") {
-      changed = true;
-      return { ...it, status: "interrupted" };
-    }
-    if (it.kind === "subagent" && it.result === undefined && !it.interrupted) {
-      changed = true;
-      return { ...it, interrupted: true };
-    }
-    if (it.kind === "approval" && it.resolved === undefined) {
-      changed = true;
-      return { ...it, resolved: false };
-    }
-    // Nobody can answer a question or provide a secret of a run that is over.
-    if ((it.kind === "question" || it.kind === "secret") && it.outcome === undefined) {
-      changed = true;
-      return { ...it, outcome: "cancelled" };
-    }
-    return it;
-  });
-  return changed ? next : items;
+  const state: ReduceState = { items, cloned: false };
+  settleInState(state);
+  return state.items;
+}
+
+function applyEvent(state: ReduceState, e: AgEvent): void {
+  switch (e.type) {
+    case "TEXT_MESSAGE_START":
+      append(state, { kind: "text", id: e.messageId, text: "", streaming: true });
+      return;
+    case "TEXT_MESSAGE_CONTENT":
+      if (indexOf(state.items, "text", e.messageId) < 0) {
+        append(state, { kind: "text", id: e.messageId, text: e.delta, streaming: true });
+      } else {
+        updateInState(state, "text", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
+      }
+      return;
+    case "TEXT_MESSAGE_END":
+      updateInState(state, "text", e.messageId, (it) => ({ ...it, streaming: false }));
+      return;
+    case "REASONING_START":
+      append(state, { kind: "reasoning", id: e.messageId, text: "", streaming: true, startedAt: e.timestamp });
+      return;
+    case "REASONING_MESSAGE_CONTENT":
+      updateInState(state, "reasoning", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
+      return;
+    case "REASONING_END":
+      updateInState(state, "reasoning", e.messageId, (it) => ({ ...it, streaming: false, endedAt: e.timestamp }));
+      return;
+    case "TOOL_CALL_START":
+      append(state, { kind: "tool", id: e.toolCallId, name: e.toolCallName, args: "", status: "running", startedAt: e.timestamp });
+      return;
+    case "TOOL_CALL_ARGS":
+      updateInState(state, "tool", e.toolCallId, (it) => ({ ...it, args: it.args + e.delta }));
+      return;
+    case "TOOL_CALL_RESULT":
+      if (!closeAskInState(state, e.toolCallId, e.content)) {
+        updateInState(state, "tool", e.toolCallId, (it) => ({ ...it, result: e.content, status: resultStatus(e.content), endedAt: e.timestamp }));
+      }
+      return;
+    case "SUBAGENT_STARTED":
+      append(state, { kind: "subagent", id: e.subagentId, name: e.name, ...(e.runId ? { runId: e.runId } : {}) });
+      return;
+    case "SUBAGENT_FINISHED":
+      updateInState(state, "subagent", e.subagentId, (it) => ({ ...it, result: e.result ?? "completato" }));
+      return;
+    case "CUSTOM":
+      applyCustom(state, e.name, e.value);
+      return;
+    case "RUN_FINISHED":
+      settleInState(state);
+      return;
+    case "RUN_ERROR":
+      settleInState(state);
+      append(state, { kind: "error", id: `err-${state.items.length}`, message: e.message, code: e.code });
+      return;
+    default:
+      return;
+  }
 }
 
 /** Folds one AG-UI event into the conversation rows (pure: returns a new array). */
 export function reduce(items: Item[], e: AgEvent): Item[] {
-  switch (e.type) {
-    case "TEXT_MESSAGE_START":
-      return [...items, { kind: "text", id: e.messageId, text: "", streaming: true }];
-    case "TEXT_MESSAGE_CONTENT":
-      if (indexOf(items, "text", e.messageId) < 0) return [...items, { kind: "text", id: e.messageId, text: e.delta, streaming: true }];
-      return update(items, "text", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
-    case "TEXT_MESSAGE_END":
-      return update(items, "text", e.messageId, (it) => ({ ...it, streaming: false }));
-    case "REASONING_START":
-      return [...items, { kind: "reasoning", id: e.messageId, text: "", streaming: true, startedAt: e.timestamp }];
-    case "REASONING_MESSAGE_CONTENT":
-      return update(items, "reasoning", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
-    case "REASONING_END":
-      return update(items, "reasoning", e.messageId, (it) => ({ ...it, streaming: false, endedAt: e.timestamp }));
-    case "TOOL_CALL_START":
-      return [...items, { kind: "tool", id: e.toolCallId, name: e.toolCallName, args: "", status: "running", startedAt: e.timestamp }];
-    case "TOOL_CALL_ARGS":
-      return update(items, "tool", e.toolCallId, (it) => ({ ...it, args: it.args + e.delta }));
-    case "TOOL_CALL_RESULT":
-      return closeAsk(items, e.toolCallId, e.content) ?? update(items, "tool", e.toolCallId, (it) => ({ ...it, result: e.content, status: resultStatus(e.content), endedAt: e.timestamp }));
-    case "SUBAGENT_STARTED":
-      return [...items, { kind: "subagent", id: e.subagentId, name: e.name, ...(e.runId ? { runId: e.runId } : {}) }];
-    case "SUBAGENT_FINISHED":
-      return update(items, "subagent", e.subagentId, (it) => ({ ...it, result: e.result ?? "completato" }));
-    case "CUSTOM":
-      return reduceCustom(items, e.name, e.value);
-    case "RUN_FINISHED":
-      return settle(items);
-    case "RUN_ERROR":
-      return [...settle(items), { kind: "error", id: `err-${items.length}`, message: e.message, code: e.code }];
-    default:
-      return items;
+  const state: ReduceState = { items, cloned: false };
+  applyEvent(state, e);
+  return state.items;
+}
+
+/** Folds a batch of AG-UI events into the conversation rows, cloning `items` at most once. */
+export function reduceBatch(items: Item[], events: readonly AgEvent[]): Item[] {
+  if (events.length === 0) return items;
+  const state: ReduceState = { items, cloned: false };
+  for (let i = 0; i < events.length; i++) {
+    applyEvent(state, events[i]);
   }
+  return state.items;
 }
 
 interface RuntimeEvent {
@@ -163,17 +221,12 @@ interface RuntimeEvent {
   fallback?: { from?: string; note?: string } | null;
 }
 
-/**
- * The runtime router (`aiw.runtime`): the first event says what it chose and why (a Developer-mode row); a
- * later one says that it moved on to another runtime, and that is a note for everybody. Whenever the router
- * escalates to a cloud model (`escalated: true`), a compact cloud notice is shown in Simple mode too.
- */
-export function reduceRuntime(items: Item[], value: unknown): Item[] {
+function runtimeRows(length: number, value: unknown): Item[] {
   const v = (value ?? {}) as RuntimeEvent;
   const name = v.name ?? v.runtime ?? "runtime";
   const routeRow: Item = {
     kind: "route",
-    id: `rr-${items.length}`,
+    id: `rr-${length}`,
     label: t(v.fallback?.note ? "chat.runtime" : "chat.runtime_automatico", { name }),
     lines: routeLines(v),
   };
@@ -184,17 +237,26 @@ export function reduceRuntime(items: Item[], value: unknown): Item[] {
       || undefined;
     const notice: Item = {
       kind: "cloud_notice",
-      id: `cn-${items.length}`,
+      id: `cn-${length}`,
       provider: name,
       model: v.model || undefined,
       reason,
     };
-    return [...items, notice, routeRow];
+    return [notice, routeRow];
   }
   if (v.fallback?.note) {
-    return [...items, { kind: "note", id: `rt-${items.length}`, text: `${v.fallback.note}.` }, routeRow];
+    return [{ kind: "note", id: `rt-${length}`, text: `${v.fallback.note}.` }, routeRow];
   }
-  return [...items, routeRow];
+  return [routeRow];
+}
+
+/**
+ * The runtime router (`aiw.runtime`): the first event says what it chose and why (a Developer-mode row); a
+ * later one says that it moved on to another runtime, and that is a note for everybody. Whenever the router
+ * escalates to a cloud model (`escalated: true`), a compact cloud notice is shown in Simple mode too.
+ */
+export function reduceRuntime(items: Item[], value: unknown): Item[] {
+  return [...items, ...runtimeRows(items.length, value)];
 }
 
 function routeLines(v: RuntimeEvent): string[] {
@@ -209,7 +271,8 @@ function routeLines(v: RuntimeEvent): string[] {
  * carries no call id: the call is the first one of that tool, in this turn, still running: the ones before it already have
  * their row). Without such a call the row is added at the end.
  */
-function openAsk(items: Item[], tool: string, row: (callId: string | undefined) => Item): Item[] {
+function openAskInState(state: ReduceState, tool: string, row: (callId: string | undefined) => Item): void {
+  const items = state.items;
   let turn = 0;
   for (let i = items.length - 1; i >= 0; i--) {
     if (items[i].kind === "user" || items[i].kind === "action") {
@@ -220,34 +283,34 @@ function openAsk(items: Item[], tool: string, row: (callId: string | undefined) 
   for (let i = turn; i < items.length; i++) {
     const it = items[i];
     if (it.kind === "tool" && it.name === tool && it.status === "running") {
-      const next = items.slice();
-      next[i] = row(it.id);
-      return next;
+      replaceAt(state, i, row(it.id));
+      return;
     }
   }
-  return [...items, row(undefined)];
+  append(state, row(undefined));
 }
 
 /**
  * The result of the `ask_user` or `aiw_secret_request` call closes its row when the event that closes it was missed.
- * `null`: no open row stands for this call (the normal tool card takes the result).
+ * Returns `false` when no open row stands for this call (the normal tool card takes the result).
  */
-function closeAsk(items: Item[], callId: string, content: string): Item[] | null {
+function closeAskInState(state: ReduceState, callId: string, content: string): boolean {
+  const items = state.items;
   const i = items.findIndex((x) => (x.kind === "question" || x.kind === "secret") && x.callId === callId);
-  if (i < 0) return null;
+  if (i < 0) return false;
   const it = items[i];
-  if ((it.kind !== "question" && it.kind !== "secret") || it.outcome !== undefined) return items;
-  const next = items.slice();
+  if ((it.kind !== "question" && it.kind !== "secret") || it.outcome !== undefined) return true;
   if (it.kind === "question") {
     const r = parseQuestionResult(content);
-    next[i] = { ...it, outcome: r?.outcome ?? "cancelled", answer: r?.answer ?? null };
+    replaceAt(state, i, { ...it, outcome: r?.outcome ?? "cancelled", answer: r?.answer ?? null });
   } else {
-    next[i] = { ...it, outcome: parseSecretResult(content) ?? "cancelled" };
+    replaceAt(state, i, { ...it, outcome: parseSecretResult(content) ?? "cancelled" });
   }
-  return next;
+  return true;
 }
 
-function reduceCustom(items: Item[], name: string, value: unknown): Item[] {
+function applyCustom(state: ReduceState, name: string, value: unknown): void {
+  const items = state.items;
   switch (name) {
     case "a2ui": {
       const v = value as { surfaceId: string; messages: A2uiMessage[] };
@@ -255,99 +318,134 @@ function reduceCustom(items: Item[], name: string, value: unknown): Item[] {
       if (i >= 0) {
         const it = items[i] as Of<"surface">;
         const surface = applyA2ui(it.surface, v.messages);
-        if (!surface) return items;
-        const next = items.slice();
-        next[i] = { ...it, surface };
-        return next;
+        if (!surface) return;
+        replaceAt(state, i, { ...it, surface });
+        return;
       }
       const surface = applyA2ui(null, v.messages);
-      return surface ? [...items, { kind: "surface", id: v.surfaceId, surface }] : items;
+      if (surface) append(state, { kind: "surface", id: v.surfaceId, surface });
+      return;
     }
     case SELF_CHECK:
-      return [...items, { kind: "note", id: `sc-${items.length}`, text: selfCheckText((value as { failed?: string[] }).failed ?? []) }];
+      append(state, { kind: "note", id: `sc-${items.length}`, text: selfCheckText((value as { failed?: string[] }).failed ?? []) });
+      return;
     case "aiw.model": {
       const v = value as { role?: string | null; model?: string; runtime?: string };
       const label = modelLabel(v.role, v.model);
       // Only when it changes within this turn: a run of calls by the same model gets one label.
-      const turnStart = items.map((x) => x.kind).lastIndexOf("user") + 1;
-      const last = items.slice(turnStart).filter((x) => x.kind === "model").pop();
-      if (last && last.kind === "model" && last.label === label) return items;
-      return [...items, { kind: "model", id: `md-${items.length}`, label, title: [v.runtime, v.model].filter(Boolean).join(" · ") }];
+      for (let i = items.length - 1; i >= 0; i--) {
+        const x = items[i];
+        if (x.kind === "user") break;
+        if (x.kind === "model") {
+          if (x.label === label) return;
+          break;
+        }
+      }
+      append(state, { kind: "model", id: `md-${items.length}`, label, title: [v.runtime, v.model].filter(Boolean).join(" · ") });
+      return;
     }
     case "aiw.runtime":
-      return reduceRuntime(items, value);
+      append(state, ...runtimeRows(items.length, value));
+      return;
     case "aiw.roles": {
       const notes = (value as { notes?: string[] }).notes ?? [];
-      return notes.length > 0 ? [...items, { kind: "note", id: `rl-${items.length}`, text: rolesNoteText(notes) }] : items;
+      if (notes.length > 0) append(state, { kind: "note", id: `rl-${items.length}`, text: rolesNoteText(notes) });
+      return;
     }
     case CHECK: {
       const v = value as { passed?: boolean; note?: string | null };
-      return [...items, { kind: "note", id: `ck-${items.length}`, text: checkText(v.passed !== false, v.note) }];
+      append(state, { kind: "note", id: `ck-${items.length}`, text: checkText(v.passed !== false, v.note) });
+      return;
     }
     case FORMAT_CHECK:
-      return [...items, { kind: "note", id: `fc-${items.length}`, text: formatCheckText((value as { errors?: string[] }).errors ?? []) }];
+      append(state, { kind: "note", id: `fc-${items.length}`, text: formatCheckText((value as { errors?: string[] }).errors ?? []) });
+      return;
     case HANDOFF: {
       const v = value as { to?: string; to_name?: string };
-      return [...items, { kind: "note", id: `ho-${items.length}`, text: tr("chat.la_conversazione_passa_a", { name: v.to_name ?? v.to ?? tr("chat.un_altro_agente") }) }];
+      append(state, { kind: "note", id: `ho-${items.length}`, text: tr("chat.la_conversazione_passa_a", { name: v.to_name ?? v.to ?? tr("chat.un_altro_agente") }) });
+      return;
     }
     case "aiw.budget_exceeded": {
       const reason = (value as { reason?: string }).reason;
-      return [...items, { kind: "note", id: `bx-${items.length}`, text: tr(reason ? "chat.budget_exhausted_reason" : "chat.budget_del_run_esaurito_l", { reason: reason ?? "" }) }];
+      append(state, { kind: "note", id: `bx-${items.length}`, text: tr(reason ? "chat.budget_exhausted_reason" : "chat.budget_del_run_esaurito_l", { reason: reason ?? "" }) });
+      return;
     }
     case ATTACHMENTS_EVENT: {
       const warning = (value as { warning?: unknown } | null)?.warning;
-      return typeof warning === "string" && warning ? [...items, { kind: "warning", id: `aw-${items.length}`, text: warning }] : items;
+      if (typeof warning === "string" && warning) append(state, { kind: "warning", id: `aw-${items.length}`, text: warning });
+      return;
     }
     case PRIVACY_EVENT: {
       const notice = parsePrivacyEvent(value);
-      if (!notice) return items;
-      return [...items, { kind: "privacy", id: `pv-${items.length}`, notice }];
+      if (!notice) return;
+      append(state, { kind: "privacy", id: `pv-${items.length}`, notice });
+      return;
     }
     case MESSAGE_STATS_EVENT: {
       const parsed = parseMessageStatsEvent(value);
-      if (!parsed) return items;
-      return update(items, "text", parsed.messageId, (it) => ({ ...it, stats: parsed.stats }));
+      if (!parsed) return;
+      updateInState(state, "text", parsed.messageId, (it) => ({ ...it, stats: parsed.stats }));
+      return;
     }
     case "aiw.format_error":
-      return [...items, { kind: "note", id: `fe-${items.length}`, text: tr("chat.la_risposta_non_rispetta_lo") }];
+      append(state, { kind: "note", id: `fe-${items.length}`, text: tr("chat.la_risposta_non_rispetta_lo") });
+      return;
     case "aiw.approval_request":
-      return [...items, { kind: "approval", req: value as ApprovalRequest, ...(readsExternalContent(items) ? { afterExternal: true } : {}) }];
+      append(state, { kind: "approval", req: value as ApprovalRequest, ...(readsExternalContent(items) ? { afterExternal: true } : {}) });
+      return;
     case QUESTION_EVENT: {
       const q = parseQuestion(value);
       // The same question again (the events of a run replayed on re-attach): the row is already there.
-      if (!q || items.some((x) => x.kind === "question" && x.id === q.id)) return items;
-      return openAsk(items, toolOfQuestion(q), (callId) => ({ kind: "question", id: q.id, ...(callId ? { callId } : {}), q }));
+      if (!q || items.some((x) => x.kind === "question" && x.id === q.id)) return;
+      openAskInState(state, toolOfQuestion(q), (callId) => ({ kind: "question", id: q.id, ...(callId ? { callId } : {}), q }));
+      return;
     }
     case QUESTION_RESOLVED_EVENT: {
       const v = (value ?? {}) as { id?: string; outcome?: string; answer?: unknown };
-      return items.map((x) =>
-        x.kind === "question" && x.id === v.id && x.outcome === undefined ? { ...x, outcome: asQuestionOutcome(v.outcome) ?? "cancelled", answer: toAnswer(v.answer) } : x,
-      );
+      for (let i = 0; i < items.length; i++) {
+        const x = items[i];
+        if (x.kind === "question" && x.id === v.id && x.outcome === undefined) {
+          replaceAt(state, i, { ...x, outcome: asQuestionOutcome(v.outcome) ?? "cancelled", answer: toAnswer(v.answer) });
+        }
+      }
+      return;
     }
     case SECRET_EVENT: {
       const req = parseSecret(value);
-      if (!req || items.some((x) => x.kind === "secret" && x.id === req.id)) return items;
-      return openAsk(items, SECRET_TOOL, (callId) => ({ kind: "secret", id: req.id, ...(callId ? { callId } : {}), req }));
+      if (!req || items.some((x) => x.kind === "secret" && x.id === req.id)) return;
+      openAskInState(state, SECRET_TOOL, (callId) => ({ kind: "secret", id: req.id, ...(callId ? { callId } : {}), req }));
+      return;
     }
     case SECRET_RESOLVED_EVENT: {
       const v = (value ?? {}) as { id?: string; outcome?: string };
-      return items.map((x) =>
-        x.kind === "secret" && x.id === v.id && x.outcome === undefined ? { ...x, outcome: asSecretOutcome(v.outcome) ?? "cancelled" } : x,
-      );
+      for (let i = 0; i < items.length; i++) {
+        const x = items[i];
+        if (x.kind === "secret" && x.id === v.id && x.outcome === undefined) {
+          replaceAt(state, i, { ...x, outcome: asSecretOutcome(v.outcome) ?? "cancelled" });
+        }
+      }
+      return;
     }
     case "aiw.approval_resolved": {
       const v = value as { id: string; allowed: boolean };
-      return items.map((x) => (x.kind === "approval" && x.req.id === v.id ? { ...x, resolved: v.allowed } : x));
+      for (let i = 0; i < items.length; i++) {
+        const x = items[i];
+        if (x.kind === "approval" && x.req.id === v.id) {
+          replaceAt(state, i, { ...x, resolved: v.allowed });
+        }
+      }
+      return;
     }
     case "aiw.image": {
       // Screenshot of a browser or computer-use tool: shown inside the card of that tool call.
       const ev = parseImageEvent(value);
-      if (!ev) return items;
-      return update(items, "tool", ev.toolCallId, (it) =>
+      if (!ev) return;
+      updateInState(state, "tool", ev.toolCallId, (it) =>
         it.images?.some((x) => x.data === ev.image.data) ? it : { ...it, images: [...(it.images ?? []), ev.image] },
       );
+      return;
     }
     default:
-      return items;
+      return;
   }
 }

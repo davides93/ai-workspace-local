@@ -140,8 +140,11 @@ describe("chat, simple interface", () => {
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
 
-    // Trigger Kill Switch: halted banner appears in MoreSheet and ProactiveStrip, and Resume clears it.
+    // Trigger Kill Switch: confirmation modal opens, confirming shows halted banner in MoreSheet, and Resume clears it.
     await user.click(within(menu).getByRole("button", { name: /Kill switch/ }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Ferma tutto" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attivare il kill switch?" })).toBeNull());
     expect(await within(menu).findByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
     await user.click(within(menu).getByRole("button", { name: "Riprendi" }));
     await waitFor(() => expect(within(menu).queryByText("Assistente proattivo fermato dal Kill switch")).toBeNull());
@@ -177,6 +180,16 @@ describe("chat, Developer interface", () => {
     expect(await within(log()).findByText(/memoria video esaurita/)).toBeInTheDocument();
     expect(within(log()).queryByRole("button", { name: /^Chiedi all'assistente/ })).toBeNull();
     expect(within(log()).getByRole("link", { name: /Apri i runtime/ })).toHaveAttribute("href", "#/runtimes");
+  });
+
+  it("warns about pasted credentials in Developer mode without blocking sending and omits the protected-field button when the agent lacks aiw_secret_request", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
+    const fakeKey = ["sk", "TEST_ONLY_not_a_real_key_0000"].join("-");
+    await user.type(box(), `Usa ${fakeKey}`);
+    expect(await screen.findByText(/Sembra una chiave o un token/)).toBeInTheDocument();
+    // `operator` does not expose `aiw_secret_request`, so the shortcut button is omitted while the warning stays visible.
+    expect(screen.queryByRole("button", { name: "Togli il testo e chiedi il campo protetto" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Invia" })).toBeEnabled();
   });
 
   it("the confirmation offers «Consenti per la sessione», and the session keeps what it was told", async () => {

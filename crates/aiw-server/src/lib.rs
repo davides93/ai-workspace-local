@@ -1323,7 +1323,9 @@ async fn active_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiRes
 }
 /// Screenshots tools took in the session's runs, so the chat can show them again after a reload.
 async fn session_images(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<SessionImage>> {
-    ok(s.engine.session_images(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_images(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 #[derive(Deserialize)]
 struct RunBody {
@@ -2289,15 +2291,11 @@ pub async fn dispatch_with_locale(
         Ok(r) => r,
         Err(e) => return (400, json!({"error": e.to_string()})),
     };
-    match app.oneshot(req).await {
-        Ok(res) => {
-            let status = res.status().as_u16();
-            let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await.unwrap_or_default();
-            let v = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-            (status, v)
-        }
-        Err(e) => match e {},
-    }
+    let Ok(res) = app.oneshot(req).await;
+    let status = res.status().as_u16();
+    let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await.unwrap_or_default();
+    let v = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, v)
 }
 
 /// Binds and serves until the process stops. LAN exposure follows `server.lan`; when the listener is

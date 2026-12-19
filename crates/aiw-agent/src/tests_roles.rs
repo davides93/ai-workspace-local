@@ -441,6 +441,153 @@ async fn check_pass_does_not_escalate_to_cloud_without_confirmation() {
 }
 
 #[tokio::test]
+async fn external_sidecar_enforces_hybrid_gate_confirmation_budget_and_check_pass() {
+    use crate::runner::{HybridConfig, CLOUD_BUDGET_EVENT, MODEL_EVENT};
+
+    let sidecar_prof = |model: &str| InferenceProfile {
+        id: model.into(),
+        name: model.into(),
+        description: None,
+        runtime_id: "ollama".into(),
+        model: model.into(),
+        params: InferenceParams { context: Some(8192), ..Default::default() },
+    };
+
+    // 1. Without HybridConfig, a turn targeting a non-loopback sidecar fails closed to local.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Resto locale.")], true);
+    host.remote_runtimes.lock().unwrap().insert("ollama".into());
+    let ext_plan = give(&host, "ext-ollama", vec![ScriptedBackend::text_turn("non dovevo")]);
+    let rp = RolePlan { plan: Some(RoleModel { profile: sidecar_prof("ext-ollama"), can_reason: true }), ..Default::default() };
+    let i = with_roles(dir.path(), rp);
+    assert!(i.hybrid.is_none());
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Resto locale.");
+    assert_eq!(ext_plan.requests.lock().unwrap().len(), 0, "missing HybridConfig must block external sidecar");
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1);
+
+    // 2. Under hybrid_ask, denying cloud_escalation keeps the turn local; approving calls the
+    //    external sidecar, emits MODEL_EVENT with remote: true, and charges cloud_budget_tokens.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Negato locale.")], false);
+    host.remote_runtimes.lock().unwrap().insert("ollama".into());
+    let ext_plan = give(&host, "ext-ollama", vec![ScriptedBackend::text_turn("non dovevo")]);
+    let rp = RolePlan { plan: Some(RoleModel { profile: sidecar_prof("ext-ollama"), can_reason: true }), ..Default::default() };
+    let mut i = with_roles(dir.path(), rp);
+    i.hybrid = Some(HybridConfig {
+        mode: "hybrid_ask".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Negato locale.");
+    assert_eq!(ext_plan.requests.lock().unwrap().len(), 0);
+    assert!(
+        host.approval_requests.lock().unwrap().iter().any(|r| r.tool == "cloud_escalation" && r.args["runtime"] == "ollama"),
+        "hybrid_ask must request cloud_escalation for external sidecar"
+    );
+
+    // Approved under hybrid_ask: turn 1 charges 60 cloud tokens (> 50 budget), so turn 2 falls back to local.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback budget locale.")], true);
+    host.remote_runtimes.lock().unwrap().insert("ollama".into());
+    let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    let ext_plan = give(&host, "ext-ollama", vec![turn1]);
+    let sp = Some(RoleModel { profile: sidecar_prof("ext-ollama"), can_reason: true });
+    let rp = RolePlan { plan: sp.clone(), act: sp, ..Default::default() };
+    let mut i = with_roles(dir.path(), rp);
+    i.hybrid = Some(HybridConfig {
+        mode: "hybrid_ask".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    i.budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(50)));
+    let budget = i.budget.clone();
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Fallback budget locale.");
+    assert_eq!(ext_plan.requests.lock().unwrap().len(), 1);
+    assert_eq!(host.backend.requests.lock().unwrap().len(), 1);
+    assert_eq!(budget.used_cloud_tokens(), 60);
+    assert_eq!(custom_events(&host, CLOUD_BUDGET_EVENT).len(), 1);
+    let models = custom_events(&host, MODEL_EVENT);
+    assert!(
+        models.iter().any(|v| v["runtime"] == "ollama" && v["remote"] == true),
+        "MODEL_EVENT must report remote: true for external sidecar: {models:?}"
+    );
+    assert!(
+        host.approval_requests.lock().unwrap().iter().any(|r| r.tool == "cloud_escalation" && r.args["runtime"] == "ollama"),
+        "hybrid_ask must prompt for external sidecar turn"
+    );
+
+    // 3. maybe_check pass targeting an external sidecar: refused when hybrid_ask denies;
+    //    approved charges cloud budget and emits remote: true in MODEL_EVENT.
+    let (host, dir) = setup(vec![ScriptedBackend::text_turn("PASS")], false);
+    host.remote_runtimes.lock().unwrap().insert("ollama".into());
+    give(&host, "big", vec![write_call()]);
+    give(&host, "fast", vec![ScriptedBackend::text_turn("Fatto.")]);
+    let ext_check = give(&host, "ext-check", vec![ScriptedBackend::text_turn("PASS")]);
+    let mut rp = plan(false);
+    rp.check = Some(RoleModel { profile: sidecar_prof("ext-check"), can_reason: false });
+    rp.check_enabled = true;
+    let mut i = with_roles(dir.path(), rp);
+    i.policy.mode = "auto".into();
+    i.hybrid = Some(HybridConfig {
+        mode: "hybrid_ask".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Fatto.");
+    assert_eq!(ext_check.requests.lock().unwrap().len(), 0, "denied hybrid_ask must block external sidecar check pass");
+    assert!(
+        host.approval_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.tool == "cloud_escalation" && r.args["role"] == "check" && r.args["runtime"] == "ollama"),
+        "hybrid_ask must prompt for external sidecar check pass"
+    );
+
+    let (host, dir) = setup(vec![], true);
+    host.remote_runtimes.lock().unwrap().insert("ollama".into());
+    give(&host, "big", vec![write_call()]);
+    give(&host, "fast", vec![ScriptedBackend::text_turn("Fatto.")]);
+    let check_turn = vec![
+        aiw_runtimes::ChatDelta::Text("PASS".into()),
+        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 15, completion_tokens: 5, tokens_per_s: None }),
+        aiw_runtimes::ChatDelta::Done { finish_reason: Some("stop".into()) },
+    ];
+    let ext_check = give(&host, "ext-check", vec![check_turn]);
+    let mut rp = plan(false);
+    rp.check = Some(RoleModel { profile: sidecar_prof("ext-check"), can_reason: false });
+    rp.check_enabled = true;
+    let mut i = with_roles(dir.path(), rp);
+    i.policy.mode = "auto".into();
+    i.hybrid = Some(HybridConfig {
+        mode: "hybrid_ask".into(),
+        cloud_roles: vec!["plan".into()],
+        local_supports_vision: true,
+        vision_profile: None,
+        long_context_profile: None,
+    });
+    i.budget = Arc::new(RunBudget::unlimited().with_cloud_budget(Some(100)));
+    let budget = i.budget.clone();
+    let out = AgentRunner::run(i, host.clone()).await.unwrap();
+    assert_eq!(out.final_text, "Fatto.");
+    assert_eq!(ext_check.requests.lock().unwrap().len(), 1);
+    assert_eq!(budget.used_cloud_tokens(), 20);
+    let models = custom_events(&host, MODEL_EVENT);
+    assert!(
+        models.iter().any(|v| v["role"] == "check" && v["runtime"] == "ollama" && v["remote"] == true),
+        "check pass MODEL_EVENT must report remote: true for external sidecar: {models:?}"
+    );
+}
+
+#[tokio::test]
 async fn compaction_respects_local_only_hybrid_ask_and_cloud_budget_with_local_and_trim_fallback() {
     use crate::runner::CLOUD_BUDGET_EVENT;
 
