@@ -130,7 +130,12 @@ export const ChatHeader = memo(function ChatHeader({ session, agent, profile, ro
                   <span className="sr-only">{t("chat.modello")}: </span>
                   <span className="ws-meta-text">{profile.name}</span>
                   {profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
-                  {hasSessionOverrides(session) && <span className="ws-customized-dot" aria-label={t("chat.personalizzato")} title={t("chat.personalizzato")} />}
+                  {hasSessionOverrides(session) && (
+                    <>
+                      <span className="ws-customized-dot" aria-hidden="true" title={t("chat.personalizzato")} />
+                      <span className="sr-only"> ({t("chat.personalizzato")})</span>
+                    </>
+                  )}
                 </button>
               </li>
             ) : (
