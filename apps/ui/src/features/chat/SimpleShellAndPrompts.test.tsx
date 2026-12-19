@@ -13,6 +13,8 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5);
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     expect(within(sidebar).getByText("AI Workspace")).toBeInTheDocument();
+    const sessionsHeading = within(sidebar).getByRole("heading", { level: 2, name: "Sessioni" });
+    expect(sessionsHeading).toHaveClass("sr-only");
     await user.click(within(sidebar).getByRole("button", { name: /Cerca Ctrl K/ }));
     expect(await screen.findByRole("dialog", { name: "Cerca e comandi" })).toBeInTheDocument();
   });

@@ -45,6 +45,15 @@ for (const size of SIZES) {
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });
+      if (size.name === "390") {
+        test("the sessions drawer", async ({ page }, info) => {
+          await openApp(page, "/chat", { theme });
+          await page.getByRole("button", { name: "Sessioni", exact: true }).click();
+          await expect(page.getByRole("dialog", { name: "Sessioni" })).toBeVisible();
+          await expectNoBlockingViolations(page, info);
+          await expectNoPlaceholderLeaks(page);
+        });
+      }
       test("an address that redirects to Home", async ({ page }, info) => {
         await openApp(page, "/runtimes", { theme });
         await expect(page).toHaveURL(/#\/$/);
