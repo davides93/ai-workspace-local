@@ -8,8 +8,8 @@
 //! - `dumpsys` is queried on every action, also when `deny_apps` is empty (a failure then just means app `None`).
 //! - A failed `uiautomator dump` gives `tree: None`; a failed `screencap` is an error.
 //! - Scroll is a 300 ms swipe from `(x, y)` to `(x+dx, y+dy)` clamped to the frame; Drag also takes 300 ms.
-//! - Every argument after `shell` goes through `sh_quote`, numbers and fixed words included.
-//! - The monkey category flag is built from an escape so the source holds no shell-wrapper flag literal.
+//! - Every argument after `shell` goes through `sh_quote`, numbers and fixed words included (exception: the fixed `dumpsys window` query).
+//! - Known limits: a focused popup without `/` falls back to the app below; foreground can change between `dumpsys` and `input`.
 
 use super::*;
 use std::collections::HashSet;
@@ -23,8 +23,8 @@ pub const STATE_TIMEOUT: Duration = Duration::from_secs(5);
 
 const MAX_TEXT_CHARS: usize = 1000;
 const SWIPE_MS: &str = "300";
-/// `-c` of `monkey`, written as an escape on purpose (see the note at the top).
-const MONKEY_CATEGORY_FLAG: &str = "\x2dc";
+/// `-c` of `monkey` (a category option, not a shell wrapper; the argument still goes through `sh_quote`).
+const MONKEY_CATEGORY_FLAG: &str = "-c";
 const ALL_CAPS: [Capability; 7] = [
     Capability::Screenshot,
     Capability::A11yTree,
