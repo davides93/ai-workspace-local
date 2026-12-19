@@ -6,12 +6,15 @@
 //! - `HARNESS.toml` is a flat `key = "value"` file (blank lines and `#` lines skipped, no tables, no crate); a value escapes only
 //!   `\\` and `\"`. `id` and `origin` are required; `domain` is required for scope `domain` and optional for scope `agent`;
 //!   `parent` is `"<harness id>@v<N>"` and optional. A repeated key is an error.
-//! - The frontmatter of `SKILL.md` and `AGENT.md` is flat `key: value` lines between two `---` lines; `tools` is a comma
-//!   separated list, with or without `[ ]`. A missing or broken frontmatter is `BadFrontmatter`.
+//! - The frontmatter of `SKILL.md` and `AGENT.md` is flat `key: value` lines between two `---` lines (lines without `:` are
+//!   skipped, as in `skills::parse_frontmatter`); `tools` is a comma separated list, with or without `[ ]`. Multi-line YAML
+//!   lists for `tools` are not supported. A missing or unclosed frontmatter is `BadFrontmatter`.
 //! - The always-on limit counts the characters of the four always-on files together.
 //! - `hooks.json` is a flat JSON object `{"<hook id>": true|false}`; any other shape is `HookNotInCatalog` on `hooks.json`.
 //! - A skill counts as named in the always-on text when its name appears there as a plain substring.
-//!   The repair appends one line per missing skill to `prompt.md` (created if absent).
+//!   The repair appends one short line per missing skill (its name in backticks) to `prompt.md` (created if absent).
+//!   To review in PR 3: the name search is by substring (`review` is found inside `previews`), and `AlwaysOnTooLong` reports
+//!   `prompt.md` even when that file does not exist.
 //! - A path that does not normalize is `ForbiddenFile`. The checks of the manifest itself are those of [`HarnessManifest::parse`];
 //!   `validate` only treats `HARNESS.toml` as an allowed file (and scans it for secrets).
 
@@ -47,8 +50,8 @@ impl HarnessTree {
     }
 }
 
-/// Normalizes a relative path of the tree: `./a/b.md` is `a/b.md`. Refused: empty, absolute, `\`, `..`, empty segments and
-/// control characters.
+/// Normalizes a relative path of the tree: `./a/b.md` is `a/b.md`. Refused: empty, absolute, `\`, `..`, empty segments,
+/// control characters and `:` (Windows drive paths such as `C:/x`, `C:x`, `a/C:/b`).
 pub fn normalize_path(path: &str) -> Result<String, String> {
     if path.is_empty() {
         return Err("empty path".into());
@@ -61,6 +64,9 @@ pub fn normalize_path(path: &str) -> Result<String, String> {
     }
     if path.chars().any(char::is_control) {
         return Err(format!("control character in path: {path:?}"));
+    }
+    if path.contains(':') {
+        return Err(format!("`:` in path: {path:?}"));
     }
     let mut parts: Vec<&str> = Vec::new();
     for (i, seg) in path.split('/').enumerate() {
@@ -138,6 +144,9 @@ impl HarnessManifest {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
+            if line.chars().any(char::is_control) {
+                return Err(format!("control character in line: {line:?}"));
+            }
             let (k, v) = line.split_once('=').ok_or_else(|| format!("not `key = \"value\"`: {line:?}"))?;
             let key = k.trim();
             if !matches!(key, "id" | "scope" | "agent_id" | "domain" | "parent" | "origin") {
@@ -175,8 +184,14 @@ impl HarnessManifest {
         Ok(Self { id, scope, agent_id, domain, parent, origin })
     }
 
-    /// The text of `HARNESS.toml`; `parse(render(m)) == m` for a manifest that `parse` accepts.
-    pub fn render(&self) -> String {
+    /// The text of `HARNESS.toml`; `parse(render(m)) == m` for a manifest that `parse` accepts. A value with a control
+    /// character (`\n`, `\r`, ...) is refused, so a value can never inject a line.
+    pub fn render(&self) -> Result<String, String> {
+        let values = [Some(&self.id), self.agent_id.as_ref(), self.domain.as_ref(), Some(&self.origin)];
+        let parent = self.parent.as_ref().map(HarnessRef::render);
+        if values.into_iter().flatten().chain(parent.iter()).any(|v| v.chars().any(char::is_control)) {
+            return Err("control character in manifest value".into());
+        }
         let mut out = format!("id = {}\nscope = {}\n", quote(&self.id), quote(self.scope.as_str()));
         if let Some(a) = &self.agent_id {
             out.push_str(&format!("agent_id = {}\n", quote(a)));
@@ -188,7 +203,7 @@ impl HarnessManifest {
             out.push_str(&format!("parent = {}\n", quote(&p.render())));
         }
         out.push_str(&format!("origin = {}\n", quote(&self.origin)));
-        out
+        Ok(out)
     }
 }
 
@@ -197,6 +212,9 @@ fn quote(s: &str) -> String {
 }
 
 fn unquote(v: &str) -> Result<String, String> {
+    if v.chars().any(char::is_control) {
+        return Err(format!("control character in value: {v:?}"));
+    }
     let inner = v.strip_prefix('"').and_then(|r| r.strip_suffix('"')).ok_or_else(|| format!("value not quoted: {v:?}"))?;
     let mut out = String::new();
     let mut chars = inner.chars();
@@ -296,7 +314,7 @@ pub struct ValidateCtx<'a> {
 
 /// `min(6000, 15% of the context of the model)`, in characters.
 pub fn always_on_limit(ctx_chars: usize) -> usize {
-    ALWAYS_ON_MAX_CHARS.min(ctx_chars * 15 / 100)
+    ALWAYS_ON_MAX_CHARS.min(ctx_chars.saturating_mul(15) / 100)
 }
 
 /// Splits `---` frontmatter into flat `key: value` pairs; `None` when it is not there or not closed.
@@ -310,7 +328,7 @@ fn frontmatter(text: &str) -> Option<BTreeMap<String, String>> {
         if line.trim_end() == "---" {
             return Some(out);
         }
-        let (k, v) = line.split_once(':')?;
+        let Some((k, v)) = line.split_once(':') else { continue };
         out.insert(k.trim().to_string(), v.trim().trim_matches(['"', '\'']).to_string());
     }
     None
@@ -429,20 +447,16 @@ pub fn validate(tree: &HarnessTree, ctx: &ValidateCtx) -> Vec<Issue> {
     issues
 }
 
-/// Adds to `prompt.md` one line for every skill the always-on text does not name; a tree that is fine is returned as it was,
+/// Adds to `prompt.md` one short line (the name in backticks) for every skill the always-on text does not name; a tree that is fine is returned as it was,
 /// and repairing twice is the same as repairing once.
 pub fn repair_activations(tree: &HarnessTree) -> HarnessTree {
     let mut out = tree.clone();
-    for (path, text) in &tree.files {
+    for path in tree.files.keys() {
         let Some(name) = folder_of(path, "skills", "SKILL.md") else { continue };
         if always_on_text(&out).contains(name) {
             continue;
         }
-        let desc = frontmatter(text).and_then(|fm| fm.get("description").cloned()).filter(|d| !d.is_empty());
-        let line = match desc {
-            Some(d) => format!("Skill `{name}`: {d}"),
-            None => format!("Skill `{name}`"),
-        };
+        let line = format!("`{name}`");
         let prompt = out.files.entry("prompt.md".to_string()).or_default();
         if !prompt.is_empty() && !prompt.ends_with('\n') {
             prompt.push('\n');
@@ -463,7 +477,7 @@ mod tests {
 
     #[test]
     fn normalize_path_refuses_bad_paths_and_cleans_dot_prefix() {
-        for bad in ["", "/a", "a/../b", "../a", "a\\b", "a//b", "a/", "a/b\n", "a/\u{7f}", "./", "a/./b"] {
+        for bad in ["", "/a", "a/../b", "../a", "a\\b", "a//b", "a/", "a/b\n", "a/\u{7f}", "./", "a/./b", "C:/x", "C:x", "a/C:/b"] {
             assert!(normalize_path(bad).is_err(), "{bad:?} must be refused");
         }
         assert_eq!(normalize_path("./a/b.md").unwrap(), "a/b.md");
@@ -518,7 +532,7 @@ mod tests {
             parent: Some(HarnessRef { harness_id: "hrn_dom".into(), version: 3 }),
             origin: "fork".into(),
         };
-        assert_eq!(HarnessManifest::parse(&m.render()).unwrap(), m);
+        assert_eq!(HarnessManifest::parse(&m.render().unwrap()).unwrap(), m);
         let d = HarnessManifest {
             id: "hrn_d".into(),
             scope: Scope::Domain,
@@ -527,9 +541,32 @@ mod tests {
             parent: None,
             origin: "sonda".into(),
         };
-        assert_eq!(HarnessManifest::parse(&d.render()).unwrap(), d);
+        assert_eq!(HarnessManifest::parse(&d.render().unwrap()).unwrap(), d);
         // blank lines and comments are skipped
         assert!(HarnessManifest::parse(&format!("# c\n\n{}", manifest_text(""))).is_ok());
+    }
+
+    #[test]
+    fn manifest_refuses_control_characters() {
+        let mut m = HarnessManifest::parse(&manifest_text("")).unwrap();
+        for bad in ["a\nb", "a\rb", "a\tb"] {
+            m.agent_id = Some(bad.into());
+            assert!(m.render().is_err(), "{bad:?} must not render");
+            assert!(HarnessManifest::parse(&manifest_text(&format!("domain = \"{bad}\"\n"))).is_err());
+        }
+        assert!(HarnessManifest::parse("id = \"a\rb\"\nscope = \"agent\"\nagent_id = \"a\"\norigin = \"import\"\n").is_err());
+    }
+
+    #[test]
+    fn frontmatter_skips_lines_without_colon() {
+        let mut t = good_tree();
+        t.files.insert("skills/review/SKILL.md".into(), "---\nname: review\n\nnota senza due punti\ndescription: d\n---\nx".into());
+        assert_eq!(validate(&t, &ctx(&no_secret)), vec![]);
+    }
+
+    #[test]
+    fn always_on_limit_does_not_overflow() {
+        assert_eq!(always_on_limit(usize::MAX), 6_000);
     }
 
     fn tree(files: &[(&str, &str)]) -> HarnessTree {
@@ -637,6 +674,19 @@ mod tests {
     }
 
     #[test]
+    fn eight_skills_are_ok() {
+        let mut t = good_tree();
+        for i in 1..8 {
+            let n = format!("s{i}");
+            t.files.insert(format!("skills/{n}/SKILL.md"), skill(&n, "d"));
+        }
+        t.files.insert("prompt.md".into(), "review s1 s2 s3 s4 s5 s6 s7".into());
+        let mut c = ctx(&no_secret);
+        c.always_on_limit = 10_000;
+        assert_eq!(validate(&t, &c), vec![]);
+    }
+
+    #[test]
     fn skill_too_long() {
         let mut t = good_tree();
         let body = |n: usize| format!("---\nname: review\ndescription: d\n---\n{}", "x".repeat(n));
@@ -666,6 +716,15 @@ mod tests {
         }
         assert_eq!(codes(&validate(&t, &ctx(&no_secret))), vec![("too_many_agents", "agenti")]);
         // 5 agents
+    }
+
+    #[test]
+    fn four_agents_are_ok() {
+        let mut t = good_tree();
+        for i in 1..4 {
+            t.files.insert(format!("agenti/a{i}/AGENT.md"), agent("d", "read"));
+        }
+        assert_eq!(validate(&t, &ctx(&no_secret)), vec![]);
     }
 
     #[test]
@@ -715,11 +774,11 @@ mod tests {
         assert_eq!(codes(&validate(&t, &ctx(&no_secret))), vec![("activation_missing", "skills/review/SKILL.md")]);
         let fixed = repair_activations(&t);
         assert_eq!(validate(&fixed, &ctx(&no_secret)), vec![]);
-        assert!(fixed.files["prompt.md"].starts_with("Nessun nome qui.\nSkill `review`: Rivedi il codice\n"));
+        assert!(fixed.files["prompt.md"].starts_with("Nessun nome qui.\n`review`\n"));
         assert_eq!(repair_activations(&fixed), fixed); // idempotent
         assert_eq!(repair_activations(&good_tree()), good_tree()); // nothing to repair
                                                                    // no prompt.md at all: it is created
         t.files.remove("prompt.md");
-        assert!(repair_activations(&t).files["prompt.md"].contains("`review`"));
+        assert_eq!(repair_activations(&t).files["prompt.md"], "`review`\n");
     }
 }
