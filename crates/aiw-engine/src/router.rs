@@ -1582,7 +1582,7 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                                 if start_kind.is_load_error() {
                                     env.memory.record(&step.runtime_id, &step.model, start_kind, Some(ctx), gpu_layers, &text);
                                 }
-                                if matches!(e, Error::Cancelled | Error::Denied(_)) {
+                                if matches!(e, Error::Cancelled) || e.is_denied() {
                                     return None;
                                 }
                                 if start_kind == FailureKind::Memory {
