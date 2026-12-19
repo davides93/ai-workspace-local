@@ -12,7 +12,7 @@ import type {
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
-  CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, WebSearchMode, BackupFile, BackupInspect,
   WorkspaceEvent,
 } from "./types";
 
@@ -282,12 +282,13 @@ export class HttpTransport implements Transport {
     this.req<Feedback>("PUT", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`, note ? { rating, note } : { rating });
   deleteFeedback = (sessionId: string, messageId: string) =>
     this.req<void>("DELETE", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`);
-  startRun = (sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[]) =>
+  startRun = (sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[], webSearch?: WebSearchMode) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
       ...(kind ? { kind } : {}),
       ...(thinking ? { thinking } : {}),
       ...(attachments?.length ? { attachments } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);

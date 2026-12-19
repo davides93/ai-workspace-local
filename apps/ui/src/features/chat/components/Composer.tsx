@@ -1,7 +1,8 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from "react";
 import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
-import type { KbCollection, ThinkingMode } from "../../../shared/api/types";
+import type { KbCollection, ThinkingMode, WebSearchMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
 import type { VoiceController } from "../useVoice";
 import type { PendingFile } from "../model/pending";
 import { activeHashQuery, stripHashToken, type HashMatch } from "../model/knowledge";
@@ -18,7 +19,7 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * ring is drawn on the box (`:focus-within`), the textarea grows with its text, and the box takes
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
-export const Composer = memo(function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, attachments, knowledge, onMcpPrompt, simple }: {
+export const Composer = memo(function Composer({ value, onChange, onSend, onBranchSend, onStop, running, waitingPrompt = false, disabled, placeholder, modelLabel, routing, cloudMasked = false, localOnly, privacySummary, onOpenPrivacy, focusKey, voice, thinking, webSearch, attachments, knowledge, onMcpPrompt, simple }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -49,6 +50,8 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
   voice?: VoiceController;
   /** "Ragionamento" of the conversation; only given when the model can reason. */
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
+  /** Per-chat web search toggle (`auto` | `on` | `off`), disabled when global search.provider is off. */
+  webSearch?: { value: WebSearchMode; onChange: (mode: WebSearchMode) => void; disabled?: boolean; disabledReason?: string };
   /** Files for the message: chosen with the paperclip, dropped on the box or pasted. Without it the box takes text only. */
   attachments?: { items: PendingFile[]; onAdd: (files: File[], opts?: { pasted?: boolean }) => void; onRemove: (key: string) => void };
   /** Knowledge Base collections that can be attached via the folder button or `#` in the textarea. */
@@ -266,6 +269,29 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
         {onMcpPrompt && (
           <IconButton icon="plug" aria-label={t("chat.prompt_mcp")} title={t("chat.inserisci_un_prompt_di_un")} disabled={disabled} onClick={onMcpPrompt} />
         )}
+        {webSearch && (() => {
+          const searchDisabled = disabled || webSearch.disabled === true;
+          const isOn = !webSearch.disabled && webSearch.value === "on";
+          const isOff = !webSearch.disabled && webSearch.value === "off";
+          const title = webSearch.disabled
+            ? (webSearch.disabledReason ?? t("chat.ricerca_web_disabilitata"))
+            : isOn
+              ? t("chat.ricerca_web_attiva")
+              : isOff
+                ? t("chat.ricerca_web_spenta")
+                : t("chat.ricerca_web_auto");
+          return (
+            <IconButton
+              icon="globe"
+              className={`ws-attach ws-web-search-btn${isOn ? " is-on" : ""}${isOff ? " is-off" : ""}`}
+              aria-label={t("chat.ricerca_web")}
+              aria-pressed={isOn}
+              title={title}
+              disabled={searchDisabled}
+              onClick={() => webSearch.onChange(webSearch.value === "on" ? "auto" : "on")}
+            />
+          );
+        })()}
         <textarea
           ref={ref}
           id="composer"
@@ -388,6 +414,19 @@ export const Composer = memo(function Composer({ value, onChange, onSend, onBran
               onChange={(e) => isThinkingMode(e.target.value) && thinking.onChange(e.target.value)}
             >
               {THINKING_MODES.map((m) => <option key={m} value={m}>{THINKING_LABEL[m]}</option>)}
+            </Select>
+          </label>
+        )}
+        {webSearch && !simple && (
+          <label className="ws-think" title={webSearch.disabled ? (webSearch.disabledReason ?? t("chat.ricerca_web_disabilitata")) : WEB_SEARCH_HINT[webSearch.value]}>
+            <span>{tr("chat.ricerca_web_2")}</span>
+            <Select
+              aria-label={t("chat.opz_ricerca_web")}
+              value={webSearch.disabled ? "off" : webSearch.value}
+              disabled={disabled || webSearch.disabled === true}
+              onChange={(e) => isWebSearchMode(e.target.value) && webSearch.onChange(e.target.value)}
+            >
+              {WEB_SEARCH_MODES.map((m) => <option key={m} value={m}>{WEB_SEARCH_LABEL[m]}</option>)}
             </Select>
           </label>
         )}

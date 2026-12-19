@@ -407,7 +407,7 @@ mod tests {
             ]);
             e.register_native_runtime("llama-embedded", Arc::new(backend));
             let s = e.create_session("assistant", None).unwrap();
-            let run = e.start_run_from(&s.id, "Accedi per me".into(), None, None, vec![], Some(origin)).await.unwrap();
+            let run = e.start_run_from(&s.id, "Accedi per me".into(), None, None, None, vec![], Some(origin)).await.unwrap();
             // Whatever asks for a confirmation on the way (delegating, browsing) is allowed: the person is not the point here.
             let answered = tokio::spawn({
                 let e = e.clone();
@@ -623,7 +623,7 @@ mod tests {
                 ]);
                 e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
                 let s = e.create_session(agent_id, None).unwrap();
-                let run = e.start_run_from(&s.id, "Elenca le schede".into(), None, None, vec![], origin).await.unwrap();
+                let run = e.start_run_from(&s.id, "Elenca le schede".into(), None, None, None, vec![], origin).await.unwrap();
                 wait_run_done(&e, &run).await;
 
                 let reqs = backend.requests.lock().unwrap();
@@ -660,7 +660,7 @@ mod tests {
             ]);
             e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
             let s = e.create_session("assistant", None).unwrap();
-            let run = e.start_run_from(&s.id, "Guarda il browser".into(), None, None, vec![], origin).await.unwrap();
+            let run = e.start_run_from(&s.id, "Guarda il browser".into(), None, None, None, vec![], origin).await.unwrap();
             wait_run_done(&e, &run).await;
 
             let reqs = backend.requests.lock().unwrap();
@@ -708,7 +708,7 @@ mod tests {
             let backend = ScriptedBackend::new(vec![ScriptedBackend::text_turn("ok")]);
             e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
             let s = e.create_session(agent_id, None).unwrap();
-            let run = e.start_run_from(&s.id, "ciao".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+            let run = e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
             wait_run_done(&e, &run).await;
 
             let reqs = backend.requests.lock().unwrap();
@@ -725,7 +725,7 @@ mod tests {
         ]);
         e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "Usa il browser".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "Usa il browser".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         wait_run_done(&e, &run).await;
 
         let reqs = backend.requests.lock().unwrap();

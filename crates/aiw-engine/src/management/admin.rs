@@ -1890,7 +1890,7 @@ mod tests {
         };
         e.save_agent(gestore).unwrap();
         let s = e.create_session("gestore", None).unwrap();
-        let run_id = e.start_run_from(&s.id, "metti il tema scuro".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run_id = e.start_run_from(&s.id, "metti il tema scuro".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         let req = next_approval(&e).await;
         assert_eq!(req.tool, "aiw_setting_set");
         assert_eq!(req.risk, "medium");
@@ -1927,7 +1927,7 @@ mod tests {
         })
         .unwrap();
         let s = e.create_session("gestore", None).unwrap();
-        let run_id = e.start_run_from(&s.id, "metti il tema scuro".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run_id = e.start_run_from(&s.id, "metti il tema scuro".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         let req = next_approval(&e).await;
         e.respond_approval_as(&req.id, false, false, true).unwrap();
         wait_finished(&e, &run_id).await;
@@ -2324,7 +2324,7 @@ mod tests {
             .unwrap();
         }
         let s = e.create_session("gestore", None).unwrap();
-        let run_id = e.start_run_from(&s.id, "sistema il connettore".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run_id = e.start_run_from(&s.id, "sistema il connettore".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         let req = next_approval(e).await;
         e.respond_approval_as(&req.id, true, false, true).unwrap();
         wait_finished(e, &run_id).await;

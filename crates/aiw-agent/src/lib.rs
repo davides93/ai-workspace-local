@@ -203,6 +203,7 @@ mod tests {
             shared: Default::default(),
             root_run: "run_1".into(),
             thinking: None,
+            web_search: None,
             roles: None,
             hybrid: None,
         }
@@ -1269,5 +1270,88 @@ mod budget_tests {
         let out = AgentRunner::run(inp, host.clone()).await.unwrap();
         assert!(out.final_text.starts_with("Sto lavorando.") && out.final_text.contains("Budget del run esaurito"), "{}", out.final_text);
         assert_eq!(budget_events(&host), 1);
+    }
+
+    struct StubWebSearch {
+        available: bool,
+    }
+
+    #[async_trait]
+    impl aiw_tools::Tool for StubWebSearch {
+        fn name(&self) -> &str {
+            "web_search"
+        }
+        fn description(&self) -> &str {
+            "stub web search"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            json!({"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]})
+        }
+        fn risk(&self) -> aiw_tools::Risk {
+            aiw_tools::Risk::Network
+        }
+        fn available(&self) -> std::result::Result<(), String> {
+            if self.available {
+                Ok(())
+            } else {
+                Err("La ricerca web è spenta".into())
+            }
+        }
+        async fn call(&self, args: serde_json::Value, _ctx: &aiw_tools::ToolContext) -> Result<aiw_tools::ToolOutput> {
+            Ok(aiw_tools::ToolOutput::text(format!("results for {}", args["query"].as_str().unwrap_or(""))))
+        }
+    }
+
+    #[tokio::test]
+    async fn web_search_off_excludes_tool_and_denies_invocation() {
+        let turns = vec![
+            ScriptedBackend::tool_turn("ws1", "web_search", json!({"query": "rust"})),
+            ScriptedBackend::text_turn("senza web"),
+            ScriptedBackend::text_turn("senza web"),
+        ];
+        let (host, dir) = tests_support::setup(turns, true);
+        host.tools().register(Arc::new(StubWebSearch { available: true }));
+        let mut inp = tests_support::input(dir.path(), "auto");
+        inp.agent.tools = vec!["*".into()];
+        inp.web_search = Some(aiw_core::api::WebSearchMode::Off);
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "senza web");
+        let reqs = host.backend.requests.lock().unwrap();
+        assert!(!reqs[0].tools.iter().any(|t| t.function.name == "web_search"), "web_search must not be in tool specs when off");
+        let tool_msg = out.new_messages.iter().find(|m| m.role == "tool").unwrap();
+        assert!(tool_msg.content.contains("non è abilitato"), "{}", tool_msg.content);
+    }
+
+    #[tokio::test]
+    async fn web_search_on_exposes_tool_even_when_omitted_from_agent_tools() {
+        let turns = vec![ScriptedBackend::tool_turn("ws1", "web_search", json!({"query": "news"})), ScriptedBackend::text_turn("fatto")];
+        let (host, dir) = tests_support::setup(turns, true);
+        host.tools().register(Arc::new(StubWebSearch { available: true }));
+        let mut inp = tests_support::input(dir.path(), "auto");
+        inp.agent.tools = vec!["agent".into(), "todo".into()];
+        inp.web_search = Some(aiw_core::api::WebSearchMode::On);
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "fatto");
+        let reqs = host.backend.requests.lock().unwrap();
+        assert!(reqs[0].tools.iter().any(|t| t.function.name == "web_search"), "web_search must be exposed when on");
+        let sys = reqs[0].messages[0].text();
+        assert!(sys.contains("# Ricerca web") && sys.contains("web_search"), "system prompt should include web search instruction");
+        let tool_msg = out.new_messages.iter().find(|m| m.role == "tool").unwrap();
+        assert!(tool_msg.content.contains("results for news"), "{}", tool_msg.content);
+    }
+
+    #[tokio::test]
+    async fn web_search_on_still_respects_unavailable_tool() {
+        let (host, dir) = tests_support::setup(vec![ScriptedBackend::text_turn("locale")], true);
+        host.tools().register(Arc::new(StubWebSearch { available: false }));
+        let mut inp = tests_support::input(dir.path(), "auto");
+        inp.agent.tools = vec!["*".into()];
+        inp.web_search = Some(aiw_core::api::WebSearchMode::On);
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "locale");
+        let reqs = host.backend.requests.lock().unwrap();
+        assert!(!reqs[0].tools.iter().any(|t| t.function.name == "web_search"), "unavailable web_search must remain hidden");
+        let sys = reqs[0].messages[0].text();
+        assert!(!sys.contains("# Ricerca web"), "system prompt must omit search instruction when unavailable");
     }
 }

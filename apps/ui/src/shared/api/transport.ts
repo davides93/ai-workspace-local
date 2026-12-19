@@ -12,7 +12,7 @@ import type {
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
-  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, WebSearchMode, BackupFile, BackupInspect,
   WorkspaceEvent,
 } from "./types";
 
@@ -257,7 +257,8 @@ export interface Transport {
   /** `kind: "a2ui.action"` when an A2UI surface reports a user action. */
   /** `thinking` is the reasoning of this run only: it wins over the profile's. */
   /** `attachments`: files sent with the message (the text may be empty when there are some). */
-  startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[]): Promise<{ run_id: string }>;
+  /** `webSearch` overrides web search for this run (`auto` | `on` | `off`). */
+  startRun(sessionId: string, input: string, kind?: "a2ui.action", thinking?: ThinkingMode, attachments?: AttachmentUpload[], webSearch?: WebSearchMode): Promise<{ run_id: string }>;
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
   cancelRun(runId: string): Promise<void>;

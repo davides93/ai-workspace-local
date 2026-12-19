@@ -1801,7 +1801,7 @@ mod tests {
         // The Assistant itself, pinned, runs on that model: the engine is asked for it by its id.
         call(&e, "aiw_model_use", json!({"model": "mini-q8_0"})).await.unwrap();
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "ciao".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         crate::tests::wait_finished(&e, &run).await;
         assert_eq!(e.messages(&s.id).unwrap().last().unwrap().content, "Ciao!");
         assert_eq!(backend.requests.lock().unwrap()[0].model, "mini-q8_0");
@@ -2350,7 +2350,7 @@ mod tests {
         // The file stalls half way: when the run is over the download is still going, so it can be seen and stopped.
         fake.stall.store(true, Ordering::SeqCst);
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "scarica un modello leggero".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "scarica un modello leggero".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
 
         let req = next_approval(&e).await;
         assert_eq!(req.tool, "aiw_model_download");
@@ -2399,7 +2399,7 @@ mod tests {
         let (base, fake) = fake_hf().await;
         e.0.hub.set_auth("hf", None, Some(base)).unwrap();
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "scarica un modello".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "scarica un modello".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         let req = next_approval(&e).await;
         e.respond_approval_as(&req.id, false, false, true).unwrap();
         crate::tests::wait_finished(&e, &run).await;
@@ -2425,7 +2425,7 @@ mod tests {
             std::fs::write(e.0.models_dir.join(name), gguf(6000)).unwrap();
         }
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "sistema i modelli".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "sistema i modelli".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         // «Consenti per la sessione» (remember = true) is asked for each time and never sticks.
         for (tool, risk, subject) in [
             ("aiw_model_use", "medium", "tiny-q4_k_m → assistant"),
