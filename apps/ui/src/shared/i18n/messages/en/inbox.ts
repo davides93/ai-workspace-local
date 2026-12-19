@@ -175,4 +175,5 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.proactive_optin_body": "In Propose mode the assistant checks for updates and prepares ready suggestions. Nothing runs until you approve.",
   "inbox.proactive_optin_enable": "Enable Propose",
   "inbox.proactive_optin_dismiss": "Not now",
+  "inbox.rivedi_in_chat": "Review in chat",
 };

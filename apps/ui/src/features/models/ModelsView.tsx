@@ -1,6 +1,7 @@
 import { ProfilesPanel } from "../agents/components/ProfilesPanel";
 import "../agents/agents.css";
 import { navigate, useParams } from "../../app/router";
+import { useUiMode } from "../../app/useUiMode";
 import { isApplePhoneOrTablet } from "../../shared/lib/platform";
 import { formatBytes, formatMb } from "../../shared/lib/format";
 import { useSystem } from "../../shared/query/system";
@@ -22,11 +23,14 @@ const defaultTab = (): Tab => (isApplePhoneOrTablet() ? "gallery" : "installed")
 
 /** Modelli: installed, live discovery on several providers, the download queue, and the curated catalog. */
 export function ModelsView() {
+  const [uiMode] = useUiMode();
+  const simple = uiMode === "simple";
   const models = useModels();
   const downloads = useDownloads();
   const system = useSystem();
   const rawTab = useParams().tab;
-  const tab: Tab = TABS.includes(rawTab as Tab) ? (rawTab as Tab) : defaultTab();
+  const visibleTabs = simple ? TABS.filter((id) => id !== "profiles") : TABS;
+  const tab: Tab = visibleTabs.includes(rawTab as Tab) ? (rawTab as Tab) : defaultTab();
   const jobs = downloads.data ?? [];
 
   const totalInstalled = models.data?.reduce((s, m) => s + m.size_bytes, 0) ?? 0;
@@ -35,7 +39,7 @@ export function ModelsView() {
   return (
     <Page>
       <PageHeader
-        eyebrow={tr("nav.group_inference")} title={tr("models.modelli")}
+        eyebrow={simple ? tr("nav.group_inference_simple") : tr("nav.group_inference")} title={tr("models.modelli")}
         subtitle={tr("models.disponibili_su_disco_memoria_disponibile", { p: models.data?.length ?? 0, p2: formatBytes(totalInstalled), p3: formatMb(system.data?.device.memory_mb), p4: vram ? `, VRAM ${formatMb(vram)}` : "" })}
       />
       <Tabs
@@ -43,7 +47,7 @@ export function ModelsView() {
         tabs={[
           { id: "gallery", label: tr("models.galleria") },
           { id: "installed", label: tr("models.disponibili_qui"), count: models.data?.length },
-          { id: "profiles", label: tr("models.profili") },
+          ...(!simple ? [{ id: "profiles" as const, label: tr("models.profili") }] : []),
           { id: "discover", label: tr("models.scopri") },
           { id: "downloads", label: tr("models.download"), count: jobs.filter(isActiveDownload).length || undefined },
           { id: "catalog", label: tr("models.catalogo") },

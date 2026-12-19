@@ -17,7 +17,7 @@ import { PrivacyPanel } from "./components/PrivacyPanel";
 import { UpdatePanel } from "./components/UpdatePanel";
 import { SettingRow } from "./components/SettingRow";
 import { changesSchedule, isPhoneOs, shouldAskNotifications } from "./model/background";
-import { configTheme, DEVELOPER_ONLY, groupSettings, isTheme, LAYER_LABEL, THEME_LABEL, THEMES, winningLayer, type WritableLayer } from "./model/config";
+import { configTheme, groupSettings, isSimpleSetting, isTheme, LAYER_LABEL, THEME_LABEL, THEMES, winningLayer, writeLayerFor, type WritableLayer } from "./model/config";
 import "./settings.css";
 
 /** `#/settings` — the layered configuration (default → global → device → workspace) with the winning layer of every value. */
@@ -34,10 +34,12 @@ export function SettingsView() {
   // The Mac App Store build works in the app's own folder, and the person grants more folders below: the workspace setting does nothing there.
   const sandboxed = system.data?.sandboxed === true;
 
+  const simple = uiMode === "simple";
   const commit = (key: string, title: string, value: unknown) => {
     const before = cfg.data?.effective["proactive.level"];
+    const targetLayer = simple ? writeLayerFor(cfg.data, key) : layer;
     setConfig.mutate(
-      { layer, key, value, title },
+      { layer: targetLayer, key, value, title, simple },
       {
         onSuccess: () => {
           if (!isPhoneOs(os) || !changesSchedule(key)) return;
@@ -60,10 +62,10 @@ export function SettingsView() {
     <Page>
       <PageHeader
         eyebrow={tr("nav.group_control")} title={tr("settings.impostazioni")}
-        subtitle={tr("settings.configurazione_a_strati_default_globale")}
+        subtitle={simple ? tr("settings.subtitle_simple") : tr("settings.configurazione_a_strati_default_globale")}
         actions={<Segmented label={tr("settings.tema")} value={theme} onChange={chooseTheme} options={THEMES.map((t) => ({ id: t, label: THEME_LABEL[t] }))} />}
       />
-      {cfg.data && wanted && wanted !== theme && (
+      {!simple && cfg.data && wanted && wanted !== theme && (
         <p className="set-note text-sm">
           <Icon name="info" size={15} />
           <span>
@@ -98,13 +100,13 @@ export function SettingsView() {
       <QueryState query={cfg}>
         {(view) => {
           const groups = groupSettings(view.schema, query)
-            .map((group) => ({ ...group, entries: group.entries.filter((entry) => entry.key !== "update.channel" && entry.key !== "voice.tts.voice" && entry.key !== "connectors.mail.imap" && !(sandboxed && entry.key === "workspace.root") && (uiMode === "developer" || !DEVELOPER_ONLY.includes(entry.key))) }))
+            .map((group) => ({ ...group, entries: group.entries.filter((entry) => entry.key !== "update.channel" && entry.key !== "voice.tts.voice" && entry.key !== "connectors.mail.imap" && !(sandboxed && entry.key === "workspace.root") && (!simple || isSimpleSetting(entry.key))) }))
             .filter((group) => group.entries.length > 0);
           return (
             <>
-              <LayerBar view={view} layer={layer} onLayer={setLayer} />
+              {!simple && <LayerBar view={view} layer={layer} onLayer={setLayer} />}
               <Field label={tr("settings.cerca_un_impostazione")} htmlFor="set-search" className="set-search">
-                <Input id="set-search" type="search" placeholder={tr("settings.nome_chiave_o_descrizione")} value={query} onChange={(e) => setQuery(e.target.value)} />
+                <Input id="set-search" type="search" placeholder={simple ? tr("settings.cerca_placeholder_simple") : tr("settings.nome_chiave_o_descrizione")} value={query} onChange={(e) => setQuery(e.target.value)} />
               </Field>
               {groups.length === 0 && (
                 <EmptyState icon="search" title={tr("settings.nessuna_impostazione_corrisponde")} description={tr("settings.prova_con_un_altro_termine")} action={<Button onClick={() => setQuery("")}>{tr("settings.cancella_la_ricerca")}</Button>} />
@@ -113,7 +115,7 @@ export function SettingsView() {
                 <Section key={section.id} title={section.title} hint={section.description}>
                   <div className="panel">
                     <ul className="set-list">
-                      {entries.map((e) => <SettingRow key={e.key} view={view} entry={e} layer={layer} onCommit={commit} />)}
+                      {entries.map((e) => <SettingRow key={e.key} view={view} entry={e} layer={layer} simple={simple} onCommit={commit} />)}
                     </ul>
                   </div>
                   {section.id === "connectors" && <MailAccountsEditor />}
