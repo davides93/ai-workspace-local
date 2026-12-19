@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use tokio_util::sync::CancellationToken;
 
 /// Irreversible replacement for known vault secrets (and detected credentials in `strict` mode).
@@ -356,8 +356,7 @@ struct CompiledPatterns {
 }
 
 fn patterns() -> &'static CompiledPatterns {
-    static PATTERNS: OnceLock<CompiledPatterns> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
+    static PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| {
         let creds = aiw_core::redaction::patterns();
         let mut all_patterns: Vec<&str> = Vec::with_capacity(PAT_CRED_START + creds.credentials.len());
         all_patterns.extend_from_slice(&PII_PATTERN_STRINGS);
@@ -381,7 +380,8 @@ fn patterns() -> &'static CompiledPatterns {
             windows_home: Regex::new(PII_PATTERN_STRINGS[PAT_WINDOWS_HOME]).expect("windows home regex"),
             phone: Regex::new(PII_PATTERN_STRINGS[PAT_PHONE]).expect("phone regex"),
         }
-    })
+    });
+    &PATTERNS
 }
 
 fn luhn_valid(candidate: &str) -> bool {

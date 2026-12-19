@@ -112,6 +112,8 @@ describe("ApprovalCard", () => {
           runtime_name: "OpenAI Remote",
           model: "gpt-4o",
           reason: "Nessun modello locale supporta le immagini",
+          privacy_mode: "mask",
+          image_policy: "ask",
         },
         reason: "Invio al cloud",
       }),
@@ -121,6 +123,11 @@ describe("ApprovalCard", () => {
     expect(within(card).getByText("gpt-4o")).toBeInTheDocument();
     expect(within(card).getByText("OpenAI Remote")).toBeInTheDocument();
     expect(within(card).getByText("Nessun modello locale supporta le immagini")).toBeInTheDocument();
+    expect(within(card).getByText("Mascheramento")).toBeInTheDocument();
+    expect(within(card).getByText("Attivo — segreti e dati personali mascherati prima dell'invio")).toBeInTheDocument();
+    expect(within(card).getByText("Immagini")).toBeInTheDocument();
+    expect(within(card).getByText("Chiedi prima di inviare immagini")).toBeInTheDocument();
+    expect(within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo.")).toBeInTheDocument();
     expect(within(card).queryByText("cloud_escalation")).toBeNull();
     // Raw JSON details stay collapsed by default.
     const details = card.querySelector("details")!;
@@ -129,5 +136,82 @@ describe("ApprovalCard", () => {
     await user.click(within(card).getByRole("button", { name: "Consenti per questa chat" }));
     await user.click(within(card).getByRole("button", { name: "Resta in locale" }));
     expect(onRespond.mock.calls).toEqual([["allow"], ["allow", true], ["deny"]]);
+  });
+
+  it("hides policy rows in CloudEscalationCard when privacy_mode or image_policy are absent or unrecognized", () => {
+    show({
+      request: request({
+        tool: "cloud_escalation",
+        args: {
+          runtime: "remote-openai",
+          runtime_name: "OpenAI Remote",
+          model: "gpt-4o",
+          reason: "Contesto lungo",
+          privacy_mode: "unknown_mode",
+        },
+        reason: "Invio al cloud",
+      }),
+    });
+    const card = screen.getByTestId("cloud-escalation-card");
+    expect(within(card).queryByText("Mascheramento")).toBeNull();
+    expect(within(card).queryByText("Immagini")).toBeNull();
+    expect(within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo.")).toBeInTheDocument();
+  });
+
+  it("exposes Alt+Shift+A and Alt+Shift+N shortcuts on cloud_image_consent when showShortcuts is true", () => {
+    show({
+      showShortcuts: true,
+      request: request({
+        tool: "cloud_image_consent",
+        args: { runtime: "remote-openai", runtime_name: "OpenAI", model: "gpt-4o", image_count: 1 },
+        reason: "1 attached image held",
+      }),
+    });
+    const allow = screen.getByRole("button", { name: "Consenti immagine una volta" });
+    expect(allow).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+A");
+    expect(within(allow).getByText("Alt+Shift+A")).toHaveAttribute("aria-hidden", "true");
+    const deny = screen.getByRole("button", { name: "Mantieni rimossa" });
+    expect(deny).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+N");
+    expect(within(deny).getByText("Alt+Shift+N")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("exposes Alt+Shift+A and Alt+Shift+N shortcuts and a visible aria-describedby chat hint on CloudEscalationCard", () => {
+    const cloudReq = request({
+      tool: "cloud_escalation",
+      args: {
+        runtime: "remote-openai",
+        runtime_name: "OpenAI Remote",
+        model: "gpt-4o",
+        reason: "Nessun modello locale supporta le immagini",
+      },
+      reason: "Invio al cloud",
+    });
+    const { rerender } = show({ showShortcuts: true, allowRemember: true, request: cloudReq });
+    const card = screen.getByTestId("cloud-escalation-card");
+    const sendOnce = within(card).getByRole("button", { name: "Invia una volta" });
+    expect(sendOnce).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+A");
+    expect(within(sendOnce).getByText("Alt+Shift+A")).toHaveAttribute("aria-hidden", "true");
+
+    const keepLocal = within(card).getByRole("button", { name: "Resta in locale" });
+    expect(keepLocal).toHaveAttribute("aria-keyshortcuts", "Alt+Shift+N");
+    expect(within(keepLocal).getByText("Alt+Shift+N")).toHaveAttribute("aria-hidden", "true");
+
+    const allowChat = within(card).getByRole("button", { name: "Consenti per questa chat" });
+    const hintText = "Non chiedere più conferma per l'invio al cloud in questa conversazione";
+    const hint = within(card).getByText(hintText);
+    expect(hint).toBeVisible();
+    expect(allowChat).not.toHaveAttribute("title");
+    expect(allowChat).toHaveAttribute("aria-describedby", hint.id);
+    expect(allowChat).toHaveAccessibleDescription(hintText);
+
+    // When allowRemember is false, neither the button nor the helper note is rendered.
+    rerender(<ApprovalCard request={cloudReq} onRespond={vi.fn()} allowRemember={false} showShortcuts />);
+    expect(within(card).queryByRole("button", { name: "Consenti per questa chat" })).toBeNull();
+    expect(within(card).queryByText(hintText)).toBeNull();
+
+    // When resolved is defined, neither action buttons nor helper note is rendered.
+    rerender(<ApprovalCard request={cloudReq} onRespond={vi.fn()} allowRemember resolved={true} showShortcuts />);
+    expect(within(card).queryByRole("button", { name: "Consenti per questa chat" })).toBeNull();
+    expect(within(card).queryByText(hintText)).toBeNull();
   });
 });

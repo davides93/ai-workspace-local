@@ -16,6 +16,7 @@
 //! 9. Persisted compaction checkpoints (`compaction_checkpoints`).
 //! 10. Sort indexes on `sessions(updated_at DESC)`, `runs(session_id, started_at)`, and `audit(ts)`.
 //! 11. Composite deduplication indexes on `kb_documents` (`collection_id, sha256` and `collection_id, source`).
+//! 12. FTS5 prefix index (`prefix='2 3'`) on `kb_chunks_fts`.
 
 use super::*;
 use aiw_core::api::ChatMessage;
@@ -206,7 +207,31 @@ CREATE INDEX kb_documents_collection_sha256 ON kb_documents(collection_id, sha25
 CREATE INDEX kb_documents_collection_source ON kb_documents(collection_id, source);
 ";
 
-const STAGES: [&str; 11] = [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11];
+const STAGE_12: &str = "
+DROP TRIGGER IF EXISTS kb_chunks_ai;
+DROP TRIGGER IF EXISTS kb_chunks_ad;
+DROP TABLE IF EXISTS kb_chunks_fts;
+CREATE VIRTUAL TABLE kb_chunks_fts USING fts5(text, content='kb_chunks', content_rowid='rid', tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+CREATE TRIGGER kb_chunks_ai AFTER INSERT ON kb_chunks BEGIN
+  INSERT INTO kb_chunks_fts(rowid, text) VALUES (new.rid, new.text);
+END;
+CREATE TRIGGER kb_chunks_ad AFTER DELETE ON kb_chunks BEGIN
+  INSERT INTO kb_chunks_fts(kb_chunks_fts, rowid, text) VALUES ('delete', old.rid, old.text);
+END;
+";
+
+const STAGE_13: &str = "
+CREATE TABLE session_image_events (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(run_id, seq)
+);
+CREATE INDEX session_image_events_session ON session_image_events(session_id);
+";
+
+const STAGES: [&str; 13] =
+    [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -247,6 +272,9 @@ fn data_for(stage: usize) -> &'static str {
         9 => {
             "INSERT INTO compaction_checkpoints (session_id, up_to_seq, summary, created_at) VALUES ('ses_1', 1, 'Riassunto iniziale del contratto', '2026-11-12T10:30:00Z');"
         }
+        13 => {
+            "INSERT INTO session_image_events (session_id, run_id, seq) VALUES ('ses_1', 'run_1', 1);"
+        }
         _ => "",
     }
 }
@@ -279,7 +307,13 @@ fn build(path: &Path, stage: usize, stamp: i64) {
     let event =
         serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::StepStarted { step_name: "leggi".into() }))
             .unwrap();
+    let image_event = serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::Custom {
+        name: aiw_agent::runner::IMAGE_EVENT.into(),
+        value: serde_json::json!({"toolCallId": "call_img_1", "mime": "image/png", "data": "iVBORw0KGgo="}),
+    }))
+    .unwrap();
     conn.execute("INSERT INTO events VALUES ('run_1', 0, ?1)", params![event]).unwrap();
+    conn.execute("INSERT INTO events VALUES ('run_1', 1, ?1)", params![image_event]).unwrap();
     conn.execute("INSERT INTO messages VALUES ('msg_1', 'ses_1', 1, ?1)", params![message("msg_1", "user", "Riassumi l'affitto")]).unwrap();
     conn.execute(
         "INSERT INTO messages VALUES ('msg_2', 'ses_1', 2, ?1)",
@@ -349,7 +383,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             );
             let msgs = s.messages("ses_1").unwrap();
             assert_eq!(msgs.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg_1", "msg_2"], "{ctx}");
-            assert_eq!(s.events("run_1").unwrap().len(), 1, "{ctx}");
+            assert_eq!(s.events("run_1").unwrap().len(), 2, "{ctx}");
+            let img_rows = s.session_image_events("ses_1").unwrap();
+            assert_eq!(img_rows.len(), 1, "{ctx}: aiw.image event is backfilled into session_image_events");
+            assert_eq!(img_rows[0].0, "run_1", "{ctx}");
+            assert!(img_rows[0].1.contains("call_img_1"), "{ctx}");
             assert_eq!(s.audit(10).unwrap().len(), 1, "{ctx}");
             assert_eq!(s.session_runs("ses_1").unwrap()[0].status, "completed", "{ctx}");
             if stage >= 2 {
@@ -368,8 +406,17 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             }
             if stage >= 5 {
                 assert_eq!(s.kb_fts("\"canone\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["chk_1"], "{ctx}");
+                assert_eq!(
+                    s.kb_fts("\"can\"*", &KbFilter::default(), 5).unwrap().unwrap(),
+                    ["chk_1"],
+                    "{ctx}: prefix query after v12 rebuild"
+                );
                 assert_eq!(s.kb_document("doc_2").unwrap().unwrap().status, "failed", "{ctx}: a document left indexing is failed at start");
             }
+            assert!(
+                s.kb_fts_ddl().as_deref().is_some_and(|sql| sql.contains("prefix='2 3'")),
+                "{ctx}: kb_chunks_fts must include prefix='2 3'"
+            );
             if stage >= 6 {
                 assert_eq!(s.token_list().unwrap()[0].name, "Telefono", "{ctx}");
             }
@@ -533,4 +580,37 @@ fn deleting_a_session_cascades_to_compaction_checkpoints() {
 
     s.delete_session("ses_del").unwrap();
     assert!(s.compaction_checkpoint("ses_del").unwrap().is_none());
+}
+
+#[test]
+fn deleting_a_session_cascades_to_session_image_events_and_migration_skips_orphan_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("orphan.db");
+    build(&path, 12, 12);
+    {
+        let conn = Connection::open(&path).unwrap();
+        let img = serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::Custom {
+            name: aiw_agent::runner::IMAGE_EVENT.into(),
+            value: serde_json::json!({"toolCallId": "c_orphan", "mime": "image/png", "data": "AAAA"}),
+        }))
+        .unwrap();
+        // Run with NULL session_id and run referencing a missing session_id must both be skipped cleanly.
+        conn.execute("INSERT INTO runs VALUES ('run_null', NULL, 'completed', '2026-11-02T10:01:00Z', '2026-11-02T10:01:10Z')", [])
+            .unwrap();
+        conn.execute("INSERT INTO events VALUES ('run_null', 0, ?1)", params![&img]).unwrap();
+        conn.execute(
+            "INSERT INTO runs VALUES ('run_gone', 'ses_deleted', 'completed', '2026-11-02T10:02:00Z', '2026-11-02T10:02:10Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO events VALUES ('run_gone', 0, ?1)", params![&img]).unwrap();
+    }
+
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+    assert_eq!(s.session_image_events("ses_1").unwrap().len(), 1);
+    assert!(s.session_image_events("ses_deleted").unwrap().is_empty());
+
+    s.delete_session("ses_1").unwrap();
+    assert!(s.session_image_events("ses_1").unwrap().is_empty());
 }

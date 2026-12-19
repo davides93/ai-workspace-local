@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
 import { Icon, KeyValue, Led, Meter, Pill } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
@@ -28,7 +28,7 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
  * the agent's plan and the worktree. Rendered inline on desktop, in a drawer on tablets and in a
  * sheet on phones (the wrappers live in `ChatView`).
  */
-export function InspectorBody({ runState, agent, profile, session, pending, running, respondingId, compactAt, onRespond }: {
+export const InspectorBody = memo(function InspectorBody({ runState, agent, profile, session, pending, running, respondingId, compactAt, onRespond }: {
   runState: RunState;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -58,7 +58,7 @@ export function InspectorBody({ runState, agent, profile, session, pending, runn
         </Section>
       )}
 
-      <Section title={tr("chat.run")} aside={running ? <Pill tone="run"><Led tone="run" small />{t("chat.in_esecuzione")}</Pill> : <span className="faint text-xs">{tr("chat.inattivo")}</span>}>
+      <Section title={tr("chat.run")} aside={running ? <Pill tone="run"><Led tone="run" small decorative />{t("chat.in_esecuzione")}</Pill> : <span className="faint text-xs">{tr("chat.inattivo")}</span>}>
         <KeyValue
           items={[
             [t("chat.runtime_2"), <span className="mono">{runState.runtime ?? profile?.runtime_id ?? "—"}</span>],
@@ -90,7 +90,7 @@ export function InspectorBody({ runState, agent, profile, session, pending, runn
           <ul className="ws-todos">
             {todos.map((t, i) => (
               <li key={i} className={`ws-todo ${t.status}`}>
-                {t.status === "completed" ? <Icon name="check" size={15} /> : <Led tone={t.status === "in_progress" ? "run" : "off"} className="ws-todo-led" />}
+                {t.status === "completed" ? <Icon name="check" size={15} /> : <Led tone={t.status === "in_progress" ? "run" : "off"} className="ws-todo-led" decorative />}
                 <span>{t.content}</span>
                 <span className="sr-only">{t.status === "completed" ? tr("chat.completato") : t.status === "in_progress" ? tr("chat.in_corso") : tr("chat.da_fare")}</span>
               </li>
@@ -109,4 +109,4 @@ export function InspectorBody({ runState, agent, profile, session, pending, runn
       {session && <CheckpointPanel key={`ck-${session.id}`} sessionId={session.id} running={running} />}
     </div>
   );
-}
+});

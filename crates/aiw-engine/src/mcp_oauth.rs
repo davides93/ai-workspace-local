@@ -93,8 +93,9 @@ impl Engine {
             return doc.access_token;
         }
         let refresh = doc.refresh_token.clone()?;
-        let http = oa::http_client().ok()?;
-        match oa::refresh(&http, &doc.token_endpoint, &doc.client_id, doc.client_secret.as_deref(), &refresh, &doc.resource).await {
+        let allow_loopback = oa::is_loopback_target(&doc.resource);
+        match oa::refresh(&doc.token_endpoint, &doc.client_id, doc.client_secret.as_deref(), &refresh, &doc.resource, allow_loopback).await
+        {
             Ok(t) => {
                 doc.access_token = Some(t.access_token.clone());
                 doc.refresh_token = t.refresh_token.or(doc.refresh_token);
@@ -131,21 +132,21 @@ impl Engine {
             ));
         }
         let redirect_uri = format!("{}/api/mcp/oauth/callback", base_url.origin().ascii_serialization());
-        let http = oa::http_client()?;
+        let allow_loopback = oa::is_loopback_target(&url);
         let header = match self.mcp_client(id).and_then(|c| c.auth_challenge()) {
             Some(h) => h,
-            None => {
-                oa::probe_challenge(&http, &url).await?.ok_or_else(|| Error::Invalid("questo server MCP non richiede l'accesso".into()))?
-            }
+            None => oa::probe_challenge(&url, allow_loopback)
+                .await?
+                .ok_or_else(|| Error::Invalid("questo server MCP non richiede l'accesso".into()))?,
         };
-        let d = oa::discover(&http, &url, &oa::parse_www_authenticate(&header)).await?;
+        let d = oa::discover(&url, &oa::parse_www_authenticate(&header), allow_loopback).await?;
         // Reuse the registration of an earlier sign-in with the same authorization server and redirect address.
         let previous = self.oauth_doc(id).filter(|p| p.issuer == d.issuer && p.redirect_uri == redirect_uri);
         let (client_id, client_secret) = match (previous, cfg.oauth_client_id.clone().filter(|c| !c.trim().is_empty())) {
             (_, Some(manual)) => (manual, None),
             (Some(p), None) => (p.client_id, p.client_secret),
             (None, None) => {
-                let r = oa::register_client(&http, &d, &redirect_uri).await?;
+                let r = oa::register_client(&d, &redirect_uri, allow_loopback).await?;
                 (r.client_id, r.client_secret)
             }
         };
@@ -203,9 +204,8 @@ impl Engine {
         if doc.redirect_uri != pending.redirect_uri {
             return Err(Error::Denied("l'indirizzo di ritorno non corrisponde".into()));
         }
-        let http = oa::http_client()?;
+        let allow_loopback = oa::is_loopback_target(&doc.resource);
         let t = oa::exchange_code(
-            &http,
             &doc.token_endpoint,
             &doc.client_id,
             doc.client_secret.as_deref(),
@@ -213,6 +213,7 @@ impl Engine {
             &doc.redirect_uri,
             &pending.verifier,
             &doc.resource,
+            allow_loopback,
         )
         .await?;
         doc.access_token = Some(t.access_token);

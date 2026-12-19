@@ -1,5 +1,5 @@
 import { Link } from "../../../app/router";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
 import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../shared/ui";
 import type { AgentProfile, InferenceProfile, RoutingMode, Session } from "../../../shared/api/types";
@@ -31,7 +31,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export const ChatHeader = memo(function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -42,7 +42,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
-  routingMode?: { effective: RoutingMode; overridden: boolean };
+  routingMode?: { effective: RoutingMode; overridden: boolean; locked?: boolean };
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
@@ -74,7 +74,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
       <div className="ws-head-top">
         {sessionsButton && <IconButton aria-label={t("chat.sessioni")} icon="list" aria-haspopup="dialog" aria-expanded={sessionsButton.expanded} onClick={sessionsButton.onClick} />}
         <h2 className="ws-title" title={session?.title}>{session?.title ?? t("chat.workspace")}</h2>
-        {running && <Pill tone="run"><Led tone="run" small />{tr("chat.in_esecuzione")}</Pill>}
+        {running && <Pill tone="run"><Led tone="run" small decorative />{tr("chat.in_esecuzione")}</Pill>}
         {!running && session?.last_status && session.last_status !== "succeeded" && (
           <Pill tone={session.last_status === "failed" ? "crit" : "neutral"} title={t("chat.esito_dell_ultimo_run")}>{RUN_STATUS_LABEL[session.last_status] ?? session.last_status}</Pill>
         )}
@@ -84,7 +84,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
             aria-label={`${t("browser.pulsante")}: ${browserLive.status}`} aria-expanded={browserLive.open} aria-haspopup={browserLive.overlay ? "dialog" : undefined} onClick={browserLive.onToggle}
           >
             <span className="ws-browser-label">{t("browser.pulsante")}</span>
-            {browserLive.attention && <Led tone="warn" small />}
+            {browserLive.attention && <Led tone="warn" small decorative />}
           </Button>
         )}
         {onOpenBrowser && <IconButton aria-label={t("chat.browser_dell_agente")} title={t("chat.apri_il_browser_dell_agente")} icon="globe" onClick={onOpenBrowser} />}
@@ -137,7 +137,7 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
               {t(routing === "cloud" ? (cloudMasked ? "chat.badge_cloud_masked" : "chat.badge_cloud") : "chat.badge_locale")}
             </Meta>
           )}
-          {routingMode && (routingMode.effective !== "local_only" || routingMode.overridden) && (
+          {routingMode && !routingMode.locked && (routingMode.effective !== "local_only" || routingMode.overridden) && (
             simple && onOpenOptions ? (
               <li>
                 <button
@@ -182,4 +182,4 @@ export function ChatHeader({ session, agent, profile, role, routing, cloudMasked
       )}
     </header>
   );
-}
+});

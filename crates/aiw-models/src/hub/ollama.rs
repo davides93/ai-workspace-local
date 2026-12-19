@@ -13,7 +13,7 @@ use futures::{stream, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 const NAME: &str = "Registro Ollama";
 const MODEL_LAYER: &str = "application/vnd.ollama.image.model";
@@ -33,8 +33,9 @@ pub struct IndexEntry {
 
 /// Popular Ollama library models (a snapshot: tags that do not exist are skipped at listing time).
 pub fn library_index() -> &'static [IndexEntry] {
-    static INDEX: OnceLock<Vec<IndexEntry>> = OnceLock::new();
-    INDEX.get_or_init(|| serde_json::from_str(include_str!("../../catalog/ollama-library.json")).expect("ollama index JSON is valid"))
+    static INDEX: LazyLock<Vec<IndexEntry>> =
+        LazyLock::new(|| serde_json::from_str(include_str!("../../catalog/ollama-library.json")).expect("ollama index JSON is valid"));
+    &INDEX
 }
 
 pub struct OllamaProvider {
