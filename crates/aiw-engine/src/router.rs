@@ -1092,11 +1092,6 @@ impl crate::Engine {
         SessionRoutingPolicy { mode: self.routing_mode_for_session(session_id), allow_cloud_models: self.allow_cloud_models() }
     }
 
-    /// Whether the session itself has an explicit `local_only` override.
-    pub(crate) fn session_explicitly_local_only(&self, session_id: Option<&str>) -> bool {
-        session_id.and_then(|id| self.session_routing_mode(id)).and_then(|s| RoutingMode::parse_strict(&s)) == Some(RoutingMode::LocalOnly)
-    }
-
     /// The ranked runtimes for `model` on this device (`GET /api/route`).
     pub fn route(&self, model: &str, context: Option<u32>, allow_remote: bool) -> RouteDecision {
         let spec = self.model_spec(model);
