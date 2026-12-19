@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { getDraft, setDraft } from "./model/drafts";
 
@@ -47,7 +47,10 @@ export function useInspectorOpen(mode: InspectorMode) {
     },
     [mode],
   );
-  return { open, show: () => set(true), close: () => set(false), toggle: () => set(!open) };
+  const show = useCallback(() => set(true), [set]);
+  const close = useCallback(() => set(false), [set]);
+  const toggle = useCallback(() => set(!open), [set, open]);
+  return useMemo(() => ({ open, show, close, toggle }), [open, show, close, toggle]);
 }
 
 /** The unsent message of a session: each session keeps its own text while the user moves around. */
