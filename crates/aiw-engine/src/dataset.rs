@@ -432,7 +432,7 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ SFT
-    fn sft_examples(&self, spec: &DatasetSpec) -> Result<(Vec<Example>, Vec<String>)> {
+    pub(crate) fn sft_examples(&self, spec: &DatasetSpec) -> Result<(Vec<Example>, Vec<String>)> {
         let mut sources: Vec<String> = spec.sources.clone();
         if sources.is_empty() {
             sources.push("feedback".into());
@@ -449,12 +449,14 @@ impl Engine {
         if feedback || succeeded {
             let filter = TraceFilter {
                 agent: spec.agent.clone(),
+                status: (succeeded && !feedback).then(|| "succeeded".into()),
+                rated: (feedback && !succeeded).then(|| "up".into()),
                 since: spec.since.clone(),
                 until: spec.until.clone(),
                 redact: true,
                 ..Default::default()
             };
-            for r in self.export_traces(&filter)? {
+            for r in self.export_traces_with_runs(&filter, false)? {
                 if let Some(value) = session_example(&r, feedback, succeeded) {
                     out.push(Example { key: format!("session:{}", r.session_id), value, agent: r.agent_id });
                 }

@@ -92,13 +92,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 12] = [
+const MIGRATIONS: [(i64, &str, Step); 13] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -114,6 +114,7 @@ const MIGRATIONS: [(i64, &str, Step); 12] = [
     (10, "indici di ordinamento su sessions, runs e audit", migrate_v10),
     (11, "indici compositi di deduplicazione per kb_documents", kb::migrate_dedup_indexes),
     (12, "indice a prefissi FTS5 (prefix='2 3') per i passaggi della base di conoscenza", kb::migrate_fts_prefix),
+    (13, "indice su run_id e ts per audit", migrate_v13),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -301,6 +302,10 @@ fn migrate_v10(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);",
     )
     .map_err(db)
+}
+
+fn migrate_v13(conn: &Connection) -> Result<()> {
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS audit_run_ts ON audit(json_extract(json, '$.run_id'), ts);").map_err(db)
 }
 
 fn user_version(conn: &Connection) -> Result<i64> {
@@ -963,11 +968,31 @@ impl Store {
     }
     /// Every session, most recently active first (no cap, includes internal and archived): for exports and diagnostics.
     pub fn all_sessions(&self) -> Result<Vec<Session>> {
+        self.all_sessions_filtered(None, None)
+    }
+    /// Every session matching optional `agent_id` and `last_status` filters, most recently active first
+    /// (no cap, includes internal and archived): for trace exports and diagnostics.
+    pub fn all_sessions_filtered(&self, agent_id: Option<&str>, last_status: Option<&str>) -> Result<Vec<Session>> {
         #[cfg(test)]
         self.count_query();
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare(&format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC")).map_err(db)?;
-        let rows = st.query_map([], session_row).map_err(db)?;
+        let mut conds: Vec<&str> = Vec::new();
+        let mut vals: Vec<&str> = Vec::new();
+        if let Some(agent) = agent_id {
+            vals.push(agent);
+            conds.push(if vals.len() == 1 { "agent_id = ?1" } else { "agent_id = ?2" });
+        }
+        if let Some(status) = last_status {
+            vals.push(status);
+            conds.push(if vals.len() == 1 { "last_status = ?1" } else { "last_status = ?2" });
+        }
+        let sql = if conds.is_empty() {
+            format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC")
+        } else {
+            format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE {} ORDER BY updated_at DESC", conds.join(" AND "))
+        };
+        let mut st = c.prepare(&sql).map_err(db)?;
+        let rows = st.query_map(rusqlite::params_from_iter(vals), session_row).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
@@ -1279,9 +1304,32 @@ impl Store {
     }
     /// The audit entries of one run, oldest first.
     pub fn audit_for_run(&self, run_id: &str) -> Result<Vec<AuditEntry>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT json FROM audit WHERE json_extract(json,'$.run_id')=?1 ORDER BY ts, rowid").map_err(db)?;
+        let mut st = c.prepare("SELECT json FROM audit WHERE json_extract(json, '$.run_id')=?1 ORDER BY ts, rowid").map_err(db)?;
         let rows = st.query_map(params![run_id], |r| r.get::<_, String>(0)).map_err(db)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(serde_json::from_str(&r.map_err(db)?)?);
+        }
+        Ok(out)
+    }
+    /// The audit entries for all runs of a session in one query, ordered by run start then audit timestamp.
+    pub fn audit_for_session_runs(&self, session_id: &str) -> Result<Vec<AuditEntry>> {
+        #[cfg(test)]
+        self.count_query();
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT a.json
+                 FROM runs r
+                 JOIN audit a ON json_extract(a.json, '$.run_id') = +r.id
+                 WHERE r.session_id = ?1
+                 ORDER BY r.started_at, r.rowid, a.ts, a.rowid",
+            )
+            .map_err(db)?;
+        let rows = st.query_map(params![session_id], |r| r.get::<_, String>(0)).map_err(db)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(serde_json::from_str(&r.map_err(db)?)?);
@@ -1561,5 +1609,24 @@ mod tests {
         let audit_plan = explain("SELECT json FROM audit ORDER BY ts DESC, rowid DESC LIMIT 50");
         assert!(audit_plan.contains("audit_ts"), "expected audit_ts index: {audit_plan}");
         assert!(!audit_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_plan}");
+
+        let audit_for_run_plan = explain("SELECT json FROM audit WHERE json_extract(json, '$.run_id')='run_1' ORDER BY ts, rowid");
+        assert!(audit_for_run_plan.contains("audit_run_ts"), "expected audit_run_ts index: {audit_for_run_plan}");
+        assert!(!audit_for_run_plan.contains("SCAN audit"), "unexpected full scan of audit: {audit_for_run_plan}");
+        assert!(!audit_for_run_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_for_run_plan}");
+
+        let audit_for_session_runs_plan = explain(
+            "SELECT a.json FROM runs r JOIN audit a ON json_extract(a.json, '$.run_id') = +r.id WHERE r.session_id = 'ses_1' ORDER BY r.started_at, r.rowid, a.ts, a.rowid",
+        );
+        assert!(
+            audit_for_session_runs_plan.contains("runs_session_started"),
+            "expected runs_session_started index: {audit_for_session_runs_plan}"
+        );
+        assert!(audit_for_session_runs_plan.contains("audit_run_ts"), "expected audit_run_ts index: {audit_for_session_runs_plan}");
+        assert!(
+            !audit_for_session_runs_plan.contains("SCAN audit") && !audit_for_session_runs_plan.contains("SCAN a "),
+            "unexpected full scan of audit: {audit_for_session_runs_plan}"
+        );
+        assert!(!audit_for_session_runs_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_for_session_runs_plan}");
     }
 }
