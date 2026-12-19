@@ -460,4 +460,138 @@ test.describe("keyboard", () => {
       await expect(collabTrigger).toBeFocused();
     });
   });
+
+  test("keyboard row removal restores focus without dropping to document.body across all six editable lists", async ({ page }) => {
+    const assertFocusedNotBody = async (context: string) => {
+      const active = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        return {
+          isBody: !el || el === document.body,
+          tag: el?.tagName.toLowerCase() ?? "",
+          hasRowRemove: el?.hasAttribute("data-row-remove") ?? false,
+          id: el?.id ?? "",
+          label: (el?.getAttribute("aria-label") ?? el?.textContent ?? "").replace(/\s+/g, " ").trim(),
+        };
+      });
+      expect(active.isBody, `${context}: focus must not drop to document.body`).toBe(false);
+      return active;
+    };
+
+    // 1. Security -> PolicyEditor (RuleList): delete first, last, and final remaining rule -> EmptyState Add button.
+    await openApp(page, "/security", { mode: "developer" });
+    const ruleList = page.locator("ol.rule-list");
+    await expect(ruleList).toBeVisible();
+    // Ensure at least 3 rows so we test middle/first/last/empty transitions.
+    while ((await ruleList.locator("[data-row-remove]").count()) < 3) {
+      await page.getByRole("button", { name: "Aggiungi regola" }).click();
+    }
+    // Delete first row -> focus stays on remove button at index 0.
+    await ruleList.locator("[data-row-remove]").first().focus();
+    await page.keyboard.press("Enter");
+    expect((await assertFocusedNotBody("PolicyEditor delete first")).hasRowRemove).toBe(true);
+    // Delete last row -> focus moves to previous sibling remove button.
+    await ruleList.locator("[data-row-remove]").last().focus();
+    await page.keyboard.press("Enter");
+    expect((await assertFocusedNotBody("PolicyEditor delete last")).hasRowRemove).toBe(true);
+    // Delete remaining rows until empty -> focus moves to EmptyState primary Add button.
+    while ((await ruleList.locator("[data-row-remove]").count()) > 0) {
+      await ruleList.locator("[data-row-remove]").first().focus();
+      await page.keyboard.press("Enter");
+      await assertFocusedNotBody("PolicyEditor drain");
+    }
+    await expect(page.getByRole("button", { name: "Aggiungi una regola" })).toBeFocused();
+    // Adding a rule from EmptyState still focuses the new rule's tool input.
+    await page.keyboard.press("Enter");
+    const addedRuleFocus = await assertFocusedNotBody("PolicyEditor add after empty");
+    expect(addedRuleFocus.id).toMatch(/^rule-tool-/);
+    // Discard changes so openApp can navigate cleanly.
+    await page.getByRole("button", { name: "Annulla modifiche" }).click();
+
+    // 2. Security -> HooksEditor: delete rows until empty -> EmptyState Add button.
+    await openApp(page, "/security/hooks", { mode: "developer" });
+    const hookList = page.locator("ol.hook-list");
+    if ((await hookList.count()) === 0) {
+      await page.getByRole("button", { name: "Aggiungi un hook" }).click();
+    }
+    while ((await hookList.locator("[data-row-remove]").count()) < 2) {
+      await page.getByRole("button", { name: "Aggiungi hook" }).click();
+    }
+    await hookList.locator("[data-row-remove]").first().focus();
+    await page.keyboard.press("Enter");
+    expect((await assertFocusedNotBody("HooksEditor delete first")).hasRowRemove).toBe(true);
+    while ((await hookList.locator("[data-row-remove]").count()) > 0) {
+      await hookList.locator("[data-row-remove]").first().focus();
+      await page.keyboard.press("Enter");
+      await assertFocusedNotBody("HooksEditor drain");
+    }
+    await expect(page.getByRole("button", { name: "Aggiungi un hook" })).toBeFocused();
+    await page.getByRole("button", { name: "Annulla modifiche" }).click();
+
+    // 3. Workflows -> StepEditor (StepCard) and InputsEditor.
+    await openApp(page, "/workflows", { mode: "developer" });
+    const stepList = page.locator("ol.step-list");
+    await expect(stepList).toBeVisible();
+    while ((await stepList.locator("[data-row-remove]").count()) < 2) {
+      await page.locator(".step-add button").first().click();
+    }
+    await stepList.locator("[data-row-remove]").first().focus();
+    await page.keyboard.press("Enter");
+    expect((await assertFocusedNotBody("StepEditor delete first")).hasRowRemove).toBe(true);
+    while ((await stepList.locator("[data-row-remove]").count()) > 0) {
+      await stepList.locator("[data-row-remove]").first().focus();
+      await page.keyboard.press("Enter");
+      await assertFocusedNotBody("StepEditor drain");
+    }
+    await expect(page.locator(".step-add button").first()).toBeFocused();
+
+    // 4. Workflows -> InputsEditor: add 2 inputs if needed, delete until empty -> Aggiungi input button.
+    const addInputBtn = page.getByRole("button", { name: "Aggiungi input" });
+    await addInputBtn.scrollIntoViewIfNeeded();
+    const inputList = page.locator("ul.input-list");
+    while ((await inputList.locator("[data-row-remove]").count()) < 2) {
+      await addInputBtn.click();
+    }
+    await inputList.locator("[data-row-remove]").first().focus();
+    await page.keyboard.press("Enter");
+    expect((await assertFocusedNotBody("InputsEditor delete first")).hasRowRemove).toBe(true);
+    while ((await inputList.locator("[data-row-remove]").count()) > 0) {
+      await inputList.locator("[data-row-remove]").first().focus();
+      await page.keyboard.press("Enter");
+      await assertFocusedNotBody("InputsEditor drain");
+    }
+    await expect(addInputBtn).toBeFocused();
+    await page.getByRole("button", { name: "Annulla modifiche" }).click();
+
+    // 5. Teams -> MembersSection: delete members until empty -> #tm-add select.
+    await openApp(page, "/teams", { mode: "developer" });
+    const membersList = page.locator("ol.team-members");
+    await expect(membersList).toBeVisible();
+    while ((await membersList.locator("[data-row-remove]").count()) > 1) {
+      await membersList.locator("[data-row-remove]").first().focus();
+      await page.keyboard.press("Enter");
+      expect((await assertFocusedNotBody("MembersSection delete member")).hasRowRemove).toBe(true);
+    }
+    await membersList.locator("[data-row-remove]").first().focus();
+    await page.keyboard.press("Enter");
+    await assertFocusedNotBody("MembersSection delete last member");
+    await expect(page.locator("#tm-add")).toBeFocused();
+    await page.getByRole("button", { name: "Annulla modifiche" }).click();
+
+    // 6. Capabilities -> McpServerDrawer -> KeyValueEditor: add 2 rows, delete until empty -> Add button.
+    await openApp(page, "/capabilities/mcp", { mode: "developer" });
+    await page.getByRole("button", { name: "Aggiungi server" }).click();
+    const drawer = page.getByRole("dialog");
+    await expect(drawer).toBeVisible();
+    const kve = drawer.locator(".kve").first();
+    const kveAdd = kve.getByRole("button", { name: /Aggiungi/i });
+    await kveAdd.click();
+    await kveAdd.click();
+    await kve.locator("[data-row-remove]").first().focus();
+    await page.keyboard.press("Enter");
+    expect((await assertFocusedNotBody("KeyValueEditor delete first")).hasRowRemove).toBe(true);
+    await kve.locator("[data-row-remove]").first().focus();
+    await page.keyboard.press("Enter");
+    await assertFocusedNotBody("KeyValueEditor delete last");
+    await expect(kveAdd).toBeFocused();
+  });
 });

@@ -1,8 +1,8 @@
-import type { ButtonHTMLAttributes, ComponentPropsWithRef, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
-export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> {
+export interface ButtonProps extends Omit<ComponentPropsWithRef<"button">, "className"> {
   variant?: "default" | "primary" | "ghost" | "danger";
   size?: "sm" | "md";
   /** Leading icon name. */
