@@ -4,11 +4,16 @@
 use super::proactive::Wake;
 use super::tests::{engine, wait_finished};
 use super::*;
-use aiw_core::datetime::{DateTime, Duration as D, Local};
+use aiw_core::datetime::{format_rfc2822, format_rfc3339_zoned, parse_rfc3339, resolve_local_earliest, SecondsFormat};
 use aiw_runtimes::{ChatDelta, ScriptedBackend};
+use jiff::{SignedDuration as D, Zoned};
 
-fn at(h: u32, m: u32) -> DateTime<Local> {
-    Local.from_local_datetime(&Local::now().date_naive().and_hms_opt(h, m, 0).unwrap()).earliest().unwrap()
+fn at(h: i8, m: i8) -> Zoned {
+    resolve_local_earliest(Zoned::now().date().at(h, m, 0, 0)).unwrap()
+}
+
+fn rfc3339(z: &Zoned) -> String {
+    format_rfc3339_zoned(z, SecondsFormat::Auto, false)
 }
 
 fn on(e: &Engine, level: &str) {
@@ -34,7 +39,7 @@ fn open_proposals(e: &Engine) -> Vec<Proposal> {
 }
 
 fn proposal(e: &Engine, instruction: &str) -> Proposal {
-    let now = Local::now();
+    let now = Zoned::now();
     let p = Proposal {
         id: new_id("prp"),
         kind: "proposal".into(),
@@ -44,8 +49,8 @@ fn proposal(e: &Engine, instruction: &str) -> Proposal {
         source: format!("test:{}", new_id("x")),
         agent_id: "operator".into(),
         status: "open".into(),
-        created_at: now.to_rfc3339(),
-        expires_at: (now + D::days(7)).to_rfc3339(),
+        created_at: rfc3339(&now),
+        expires_at: rfc3339(&(&now + D::from_hours(7 * 24))),
         decided_at: None,
         run_id: None,
         session_id: None,
@@ -58,7 +63,7 @@ fn due_reminder(e: &Engine, text: &str) -> aiw_core::api::Memory {
     e.memory_create(MemoryCreate {
         text: text.into(),
         kind: Some("reminder".into()),
-        due_at: Some((Local::now() - D::days(2)).to_rfc3339()),
+        due_at: Some(rfc3339(&(Zoned::now() - D::from_hours(48)))),
         ..Default::default()
     })
     .unwrap()
@@ -71,8 +76,8 @@ async fn it_is_off_by_default_and_says_so() {
     let r = e.proactive_tick_at(Wake::Manual, at(10, 0)).await.unwrap();
     assert_eq!((r.outcome.as_str(), calls(&b)), ("skipped", 0));
     assert!(r.reason.unwrap().contains("spento"));
-    assert!(e.proactive_due_wakes(at(10, 0)).is_empty(), "no wake source runs while it is off");
-    let s = e.proactive_status_at(at(10, 0));
+    assert!(e.proactive_due_wakes(&at(10, 0)).is_empty(), "no wake source runs while it is off");
+    let s = e.proactive_status_at(&at(10, 0));
     assert_eq!((s.level.as_str(), s.open_proposals, s.next_wake.is_none()), ("off", 0, true));
     assert!(s.skipped_reason.unwrap().contains("spento"));
 }
@@ -86,7 +91,7 @@ async fn quiet_hours_budget_power_and_a_busy_assistant_skip_the_tick_and_say_why
     let r = e.proactive_tick_at(Wake::Interval, at(23, 0)).await.unwrap();
     assert!(r.outcome == "skipped" && r.reason.as_deref().unwrap().contains("silenzio"), "{r:?}");
     assert!(open_proposals(&e).is_empty(), "nothing is prepared during the quiet hours");
-    assert_eq!(e.proactive_status_at(at(23, 0)).skipped_reason.as_deref(), r.reason.as_deref());
+    assert_eq!(e.proactive_status_at(&at(23, 0)).skipped_reason.as_deref(), r.reason.as_deref());
 
     // Outside the quiet hours the same reminder becomes a proposal.
     e.set_config("global", "proactive.quiet_hours", json!("")).unwrap();
@@ -134,21 +139,21 @@ async fn a_due_reminder_becomes_a_proposal_without_a_model_and_only_once() {
     e.memory_create(MemoryCreate {
         text: "Domani il compleanno".into(),
         kind: Some("reminder".into()),
-        due_at: Some((Local::now() + D::days(2)).to_rfc3339()),
+        due_at: Some(rfc3339(&(Zoned::now() + D::from_hours(48)))),
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(e.proactive_due_wakes(Local::now()), vec![Wake::Reminder], "a due reminder is a wake source");
-    let r = e.proactive_tick_at(Wake::Reminder, Local::now()).await.unwrap();
+    assert_eq!(e.proactive_due_wakes(&Zoned::now()), vec![Wake::Reminder], "a due reminder is a wake source");
+    let r = e.proactive_tick_at(Wake::Reminder, Zoned::now()).await.unwrap();
     assert_eq!((r.outcome.as_str(), r.proposals.len(), r.model_called, calls(&b)), ("proposed", 1, false, 0), "{r:?}");
     let p = &open_proposals(&e)[0];
     assert_eq!((p.source.as_str(), p.status.as_str(), p.agent_id.as_str()), (format!("reminder:{}", m.id).as_str(), "open", "operator"));
     assert!(p.title.contains("dentista") && p.instruction.contains("dentista"));
     // Idempotent: the same tick again proposes nothing new, and the wake source is quiet.
-    let again = e.proactive_tick_at(Wake::Reminder, Local::now()).await.unwrap();
+    let again = e.proactive_tick_at(Wake::Reminder, Zoned::now()).await.unwrap();
     assert!(again.proposals.is_empty());
     assert_eq!(open_proposals(&e).len(), 1);
-    assert!(e.proactive_due_wakes(Local::now()).is_empty());
+    assert!(e.proactive_due_wakes(&Zoned::now()).is_empty());
 }
 
 #[tokio::test]
@@ -163,10 +168,10 @@ async fn the_filter_picks_one_item_and_the_agent_writes_a_read_only_proposal() {
     std::fs::create_dir(&inbox).unwrap();
     e.set_config("global", "proactive.watch_folders", json!([inbox.display().to_string()])).unwrap();
     // Nothing new yet: no question.
-    let r = e.proactive_tick_at(Wake::Interval, Local::now() - D::seconds(5)).await.unwrap();
+    let r = e.proactive_tick_at(Wake::Interval, Zoned::now() - D::from_secs(5)).await.unwrap();
     assert_eq!((r.outcome.as_str(), calls(&b)), ("nothing", 0));
     std::fs::write(inbox.join("fattura-001.pdf"), "x").unwrap();
-    let r = e.proactive_tick_at(Wake::Interval, Local::now() + D::seconds(5)).await.unwrap();
+    let r = e.proactive_tick_at(Wake::Interval, Zoned::now() + D::from_secs(5)).await.unwrap();
     assert_eq!((r.outcome.as_str(), r.model_called), ("proposed", true), "{r:?}");
     assert_eq!(calls(&b), 2, "one question to the filter, one run of the agent");
     {
@@ -183,7 +188,7 @@ async fn the_filter_picks_one_item_and_the_agent_writes_a_read_only_proposal() {
     assert_eq!((p.title.as_str(), p.instruction.as_str()), ("Ordina le fatture", "Sposta le fatture in Documenti/Fatture"));
     assert!(p.source.starts_with("files:"));
     // The same files are not proposed again.
-    let r = e.proactive_tick_at(Wake::Interval, Local::now() + D::seconds(10)).await.unwrap();
+    let r = e.proactive_tick_at(Wake::Interval, Zoned::now() + D::from_secs(10)).await.unwrap();
     assert_eq!((r.model_called, open_proposals(&e).len()), (false, 1));
 }
 
@@ -196,7 +201,7 @@ async fn a_no_or_a_malformed_filter_answer_proposes_nothing() {
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "x").unwrap();
         e.set_config("global", "proactive.watch_folders", json!([dir.display().to_string()])).unwrap();
-        let r = e.proactive_tick_at(Wake::Interval, Local::now()).await.unwrap();
+        let r = e.proactive_tick_at(Wake::Interval, Zoned::now()).await.unwrap();
         assert_eq!((r.outcome.as_str(), r.model_called, calls(&b)), ("nothing", true, 1), "{answer}");
         assert!(open_proposals(&e).is_empty());
     }
@@ -219,11 +224,11 @@ async fn the_morning_briefing_is_made_from_data_once_a_day_and_says_when_there_i
     assert_eq!(open_proposals(&e).len(), 0);
 
     // Another day, with something to say, works with no connector and no model.
-    let tomorrow = at(8, 5) + D::days(1);
+    let tomorrow = at(8, 5) + D::from_hours(24);
     e.memory_create(MemoryCreate {
         text: "Riunione con Anna".into(),
         kind: Some("reminder".into()),
-        due_at: Some((tomorrow + D::hours(3)).to_rfc3339()),
+        due_at: Some(rfc3339(&(&tomorrow + D::from_hours(3)))),
         ..Default::default()
     })
     .unwrap();
@@ -240,13 +245,13 @@ async fn the_wake_sources_use_the_trigger_machinery() {
     let (e, _b, _d, _w) = rig(vec![]).await;
     on(&e, "propose");
     e.set_config("global", "proactive.briefing_time", json!("08:00")).unwrap();
-    let t0 = at(7, 59) + D::seconds(30);
-    assert!(e.proactive_due_wakes(t0).is_empty());
-    assert_eq!(e.proactive_due_wakes(t0 + D::seconds(40)), vec![Wake::Briefing], "the daily time");
-    assert!(e.proactive_due_wakes(t0 + D::seconds(60)).is_empty(), "fires once");
+    let t0 = at(7, 59) + D::from_secs(30);
+    assert!(e.proactive_due_wakes(&t0).is_empty());
+    assert_eq!(e.proactive_due_wakes(&(&t0 + D::from_secs(40))), vec![Wake::Briefing], "the daily time");
+    assert!(e.proactive_due_wakes(&(&t0 + D::from_secs(60))).is_empty(), "fires once");
     // Default interval: every 30 minutes while the app runs.
-    assert_eq!(e.proactive_due_wakes(t0 + D::minutes(31)), vec![Wake::Interval]);
-    assert!(e.proactive_due_wakes(t0 + D::minutes(32)).is_empty());
+    assert_eq!(e.proactive_due_wakes(&(&t0 + D::from_mins(31))), vec![Wake::Interval]);
+    assert!(e.proactive_due_wakes(&(&t0 + D::from_mins(32))).is_empty());
 }
 
 #[tokio::test]
@@ -269,7 +274,7 @@ async fn the_kill_switch_stops_it_until_the_level_is_set_again() {
     assert!(e.proactive_status().stopped_by_kill_switch);
     let r = e.proactive_tick_at(Wake::Manual, at(10, 0)).await.unwrap();
     assert!(r.outcome == "skipped" && r.reason.as_deref().unwrap().contains("emergenza"), "{r:?}");
-    assert!(e.proactive_due_wakes(at(10, 0)).is_empty() || e.proactive_status().stopped_by_kill_switch);
+    assert!(e.proactive_due_wakes(&at(10, 0)).is_empty() || e.proactive_status().stopped_by_kill_switch);
     assert!(open_proposals(&e).is_empty());
     on(&e, "propose");
     assert!(!e.proactive_status().stopped_by_kill_switch);
@@ -288,7 +293,7 @@ async fn proposals_are_dismissed_and_expire() {
     // Past its date an open proposal expires (the clock is the stored date).
     let mut old = e.0.store.proposal_get(&b2.id).unwrap().unwrap();
     old.id = new_id("prp");
-    old.expires_at = (Local::now() - D::hours(1)).to_rfc3339();
+    old.expires_at = rfc3339(&(Zoned::now() - D::from_hours(1)));
     e.0.store.proposal_insert(&old).unwrap();
     assert_eq!(e.proposal(&old.id).unwrap().status, "expired");
     assert_eq!(e.proposals(Some("open"), None).unwrap().len(), 1);
@@ -397,13 +402,13 @@ async fn the_status_reports_the_budget_the_last_tick_and_the_next_wake() {
     on(&e, "propose");
     due_reminder(&e, "Chiamare");
     let now = at(10, 0);
-    e.proactive_tick_at(Wake::Manual, now).await.unwrap();
-    let s = e.proactive_status_at(now);
+    e.proactive_tick_at(Wake::Manual, now.clone()).await.unwrap();
+    let s = e.proactive_status_at(&now);
     assert_eq!((s.level.as_str(), s.budget_minutes, s.open_proposals), ("propose", 15, 1));
     assert_eq!(s.last_tick.as_ref().map(|t| t.outcome.as_str()), Some("proposed"));
     assert!(s.skipped_reason.is_none());
-    let next = DateTime::parse_from_rfc3339(&s.next_wake.unwrap()).unwrap();
-    assert!(next > now && next <= now + D::minutes(30) + D::seconds(1), "{next}");
+    let (next, _) = parse_rfc3339(&s.next_wake.unwrap()).unwrap();
+    assert!(next > now.timestamp() && next <= now.timestamp() + D::from_mins(30) + D::from_secs(1), "{next}");
 }
 
 #[test]
@@ -425,8 +430,8 @@ fn the_proposals_table_migrates_safely_on_an_old_database() {
 // ------------------------------------------------------------------------------------ connectors
 
 /// A calendar file with one event today at `h`:00 and a Maildir with one message dated `mail_at`.
-fn connector_fixtures(dir: &std::path::Path, mail_at: DateTime<Local>) -> (String, String) {
-    let today = Local::now().date_naive().format("%Y%m%d").to_string();
+fn connector_fixtures(dir: &std::path::Path, mail_at: Zoned) -> (String, String) {
+    let today = Zoned::now().date().strftime("%Y%m%d").to_string();
     let cal = dir.join("agenda.ics");
     std::fs::write(
         &cal,
@@ -441,7 +446,7 @@ fn connector_fixtures(dir: &std::path::Path, mail_at: DateTime<Local>) -> (Strin
         md.join("new/1"),
         format!(
             "From: Anna Verdi <anna@example.org>\r\nSubject: Contratto da firmare\r\nDate: {}\r\n\r\nTi allego il contratto.\r\n",
-            mail_at.to_rfc2822()
+            format_rfc2822(&mail_at)
         ),
     )
     .unwrap();
@@ -597,9 +602,9 @@ async fn auto_fallback_resolves_to_a_concrete_runtime_for_filter_and_ask_once() 
     let inbox = ws.path().join("inbox");
     std::fs::create_dir(&inbox).unwrap();
     e.set_config("global", "proactive.watch_folders", json!([inbox.display().to_string()])).unwrap();
-    let _ = e.proactive_tick_at(Wake::Interval, Local::now() - D::seconds(10)).await.unwrap();
+    let _ = e.proactive_tick_at(Wake::Interval, Zoned::now() - D::from_secs(10)).await.unwrap();
     std::fs::write(inbox.join("nota.txt"), "ciao").unwrap();
-    let r = e.proactive_tick_at(Wake::Interval, Local::now() + D::seconds(5)).await.unwrap();
+    let r = e.proactive_tick_at(Wake::Interval, Zoned::now() + D::from_secs(5)).await.unwrap();
     assert_eq!((r.outcome.as_str(), r.model_called), ("proposed", true), "{r:?}");
     assert_eq!(open_proposals(&e).len(), 1);
 
@@ -655,18 +660,18 @@ async fn skipped_model_tick_preserves_last_tick_at_so_items_are_not_dropped() {
     std::fs::create_dir(&inbox).unwrap();
     e.set_config("global", "proactive.watch_folders", json!([inbox.display().to_string()])).unwrap();
 
-    let t0 = Local::now() - D::seconds(30);
-    let r0 = e.proactive_tick_at(Wake::Interval, t0).await.unwrap();
+    let t0 = Zoned::now() - D::from_secs(30);
+    let r0 = e.proactive_tick_at(Wake::Interval, t0.clone()).await.unwrap();
     assert_eq!(r0.outcome, "nothing");
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()));
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t0).as_str()));
 
     std::fs::write(inbox.join("doc.txt"), "contenuto").unwrap();
-    let t1 = Local::now() + D::seconds(5);
+    let t1 = Zoned::now() + D::from_secs(5);
     let r1 = e.proactive_tick_at(Wake::Interval, t1).await.unwrap();
     assert!(r1.model_skipped.is_some(), "expected model_skipped: {r1:?}");
     assert_eq!(
         e.proactive_last_tick_at().as_deref(),
-        Some(t0.to_rfc3339().as_str()),
+        Some(rfc3339(&t0).as_str()),
         "last_tick_at must not advance when the model is skipped"
     );
 
@@ -686,10 +691,10 @@ async fn skipped_model_tick_preserves_last_tick_at_so_items_are_not_dropped() {
     })
     .unwrap();
 
-    let t2 = Local::now() + D::seconds(10);
-    let r2 = e.proactive_tick_at(Wake::Interval, t2).await.unwrap();
+    let t2 = Zoned::now() + D::from_secs(10);
+    let r2 = e.proactive_tick_at(Wake::Interval, t2.clone()).await.unwrap();
     assert_eq!((r2.outcome.as_str(), r2.model_called, open_proposals(&e).len()), ("proposed", true, 1), "{r2:?}");
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t2.to_rfc3339().as_str()));
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t2).as_str()));
     assert_eq!(calls(&backend), 2);
 }
 
@@ -703,16 +708,16 @@ async fn failed_filter_tick_preserves_last_tick_at_and_retries_on_next_tick() {
     std::fs::create_dir(&inbox).unwrap();
     e.set_config("global", "proactive.watch_folders", json!([inbox.display().to_string()])).unwrap();
 
-    let t0 = Local::now() - D::seconds(30);
-    let _ = e.proactive_tick_at(Wake::Interval, t0).await.unwrap();
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()));
+    let t0 = Zoned::now() - D::from_secs(30);
+    let _ = e.proactive_tick_at(Wake::Interval, t0.clone()).await.unwrap();
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t0).as_str()));
 
     std::fs::write(inbox.join("report.pdf"), "pdf").unwrap();
-    let t1 = Local::now() + D::seconds(5);
+    let t1 = Zoned::now() + D::from_secs(5);
     let r1 = e.proactive_tick_at(Wake::Interval, t1).await.unwrap();
     assert_eq!(r1.outcome, "nothing");
     assert!(r1.reason.as_deref().unwrap_or_default().contains("errore temporaneo"), "{r1:?}");
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()), "last_tick_at must not advance when tick_work fails");
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t0).as_str()), "last_tick_at must not advance when tick_work fails");
 
     let backend = ScriptedBackend::new(vec![
         ScriptedBackend::text_turn(r#"{"act": true, "item": 1, "why": "nuovo report"}"#),
@@ -720,10 +725,10 @@ async fn failed_filter_tick_preserves_last_tick_at_and_retries_on_next_tick() {
     ]);
     e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
 
-    let t2 = Local::now() + D::seconds(10);
-    let r2 = e.proactive_tick_at(Wake::Interval, t2).await.unwrap();
+    let t2 = Zoned::now() + D::from_secs(10);
+    let r2 = e.proactive_tick_at(Wake::Interval, t2.clone()).await.unwrap();
     assert_eq!((r2.outcome.as_str(), open_proposals(&e).len()), ("proposed", 1), "{r2:?}");
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t2.to_rfc3339().as_str()));
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t2).as_str()));
     assert_eq!(calls(&backend), 2);
 }
 
@@ -743,32 +748,32 @@ async fn multi_item_tick_holds_watermark_until_all_items_drain_without_duplicate
     std::fs::create_dir(&dir_b).unwrap();
     e.set_config("global", "proactive.watch_folders", json!([dir_a.display().to_string(), dir_b.display().to_string()])).unwrap();
 
-    let t0 = Local::now() - D::seconds(30);
-    let _ = e.proactive_tick_at(Wake::Interval, t0).await.unwrap();
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t0.to_rfc3339().as_str()));
+    let t0 = Zoned::now() - D::from_secs(30);
+    let _ = e.proactive_tick_at(Wake::Interval, t0.clone()).await.unwrap();
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t0).as_str()));
 
     std::fs::write(dir_a.join("a.txt"), "a").unwrap();
     std::fs::write(dir_b.join("b.txt"), "b").unwrap();
 
     // Tick 1 with 2 fresh items: proposes item 1 and keeps last_tick_at at t0.
-    let t1 = Local::now() + D::seconds(5);
+    let t1 = Zoned::now() + D::from_secs(5);
     let r1 = e.proactive_tick_at(Wake::Interval, t1).await.unwrap();
     assert_eq!((r1.outcome.as_str(), open_proposals(&e).len()), ("proposed", 1), "{r1:?}");
     assert_eq!(
         e.proactive_last_tick_at().as_deref(),
-        Some(t0.to_rfc3339().as_str()),
+        Some(rfc3339(&t0).as_str()),
         "watermark must stay at t0 while another fresh item remains unproposed"
     );
 
     // Tick 2: skips already-proposed item via proposal_source_exists, proposes the remaining item, and advances watermark.
-    let t2 = Local::now() + D::seconds(10);
-    let r2 = e.proactive_tick_at(Wake::Interval, t2).await.unwrap();
+    let t2 = Zoned::now() + D::from_secs(10);
+    let r2 = e.proactive_tick_at(Wake::Interval, t2.clone()).await.unwrap();
     assert_eq!((r2.outcome.as_str(), open_proposals(&e).len()), ("proposed", 2), "{r2:?}");
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t2.to_rfc3339().as_str()));
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t2).as_str()));
 
     // Tick 3: nothing left to drain, no duplicate proposals, no model call.
-    let t3 = Local::now() + D::seconds(15);
-    let r3 = e.proactive_tick_at(Wake::Interval, t3).await.unwrap();
+    let t3 = Zoned::now() + D::from_secs(15);
+    let r3 = e.proactive_tick_at(Wake::Interval, t3.clone()).await.unwrap();
     assert_eq!((r3.outcome.as_str(), r3.model_called, open_proposals(&e).len(), calls(&b)), ("nothing", false, 2, 4), "{r3:?}");
-    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(t3.to_rfc3339().as_str()));
+    assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t3).as_str()));
 }

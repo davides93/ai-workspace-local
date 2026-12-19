@@ -325,8 +325,8 @@ impl Engine {
     fn check_due(due: Option<&str>) -> Result<Option<String>> {
         match due.map(str::trim) {
             None | Some("") => Ok(None),
-            Some(d) => aiw_core::datetime::DateTime::parse_from_rfc3339(d)
-                .map(|t| Some(t.to_rfc3339()))
+            Some(d) => aiw_core::datetime::parse_rfc3339(d)
+                .map(|(ts, offset)| Some(aiw_core::datetime::format_rfc3339(ts, offset, aiw_core::datetime::SecondsFormat::Auto, false)))
                 .map_err(|_| Error::Invalid(format!("data non valida «{d}»: usa il formato 2026-12-31T09:00:00+01:00"))),
         }
     }

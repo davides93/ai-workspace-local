@@ -193,21 +193,6 @@ fn estimate_params_b(size_bytes: u64, quant: Option<&str>) -> f64 {
     size_bytes as f64 / 1e9 / gb_per_b
 }
 
-/// `qwen3:4b`, `llama3.2:3b-instruct`… → 4.0, 3.0.
-fn params_from_name(name: &str) -> Option<f64> {
-    let l = name.to_lowercase();
-    let b = l.as_bytes();
-    for (i, c) in l.char_indices() {
-        if c == 'b' && i > 0 && (i + 1 == l.len() || !b[i + 1].is_ascii_alphabetic()) {
-            let start = l[..i].rfind(|ch: char| !(ch.is_ascii_digit() || ch == '.')).map(|p| p + 1).unwrap_or(0);
-            if let Ok(v) = l[start..i].parse::<f64>() {
-                return Some(v);
-            }
-        }
-    }
-    None
-}
-
 /// What a model on disk or on Ollama is, for ranking.
 #[derive(Debug, Clone)]
 struct Candidate {
@@ -307,7 +292,7 @@ fn ollama_candidate(name: &str, reported_size_bytes: Option<u64>, device: &Devic
     if !embedding && ["llava", "-vl", "vision", "gemma3"].iter().any(|k| l.contains(k)) {
         caps.push("vision".into());
     }
-    let params_b = params_from_name(name).unwrap_or(if embedding { 0.5 } else { 4.0 });
+    let params_b = aiw_models::hub::variants::params_from_name(name).unwrap_or(if embedding { 0.5 } else { 4.0 });
     let size_bytes = reported_size_bytes.filter(|&s| s > 0).unwrap_or((params_b * 0.6 * 1e9) as u64);
     let fit = fit_with_kv(size_bytes, None, None, "gguf", device);
     Candidate {
@@ -1130,9 +1115,11 @@ mod tests {
 
     #[test]
     fn name_and_size_guesses() {
+        use aiw_models::hub::variants::params_from_name;
         assert_eq!(params_from_name("qwen3:4b"), Some(4.0));
         assert_eq!(params_from_name("llama3.2:3b-instruct"), Some(3.0));
         assert_eq!(params_from_name("gemma3:12b"), Some(12.0));
+        assert_eq!(params_from_name("smollm2:135m"), Some(0.135));
         assert_eq!(params_from_name("nomic-embed-text:latest"), None);
         assert!((estimate_params_b(5 * GB / 2, Some("Q4_K_M")) - 4.47).abs() < 0.1);
     }

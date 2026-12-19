@@ -221,10 +221,6 @@ fn provider_label(p: &str) -> &'static str {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Free bytes on the volume that holds `path` (the disk whose mount point is the longest prefix).
 pub fn free_space(path: &Path) -> Option<u64> {
     let canon = std::fs::canonicalize(path).ok()?;
@@ -749,7 +745,7 @@ impl DownloadManager {
                 return Err(FileErr::Fatal(Error::Runtime(format!("{name}: ricevuti più byte del previsto ({written} su {exp})"))));
             }
         }
-        self.finish(id, job, &name, dest, part, written, Some(hex(&hasher.finalize())), cancel).await
+        self.finish(id, job, &name, dest, part, written, Some(aiw_core::hex_encode(&hasher.finalize())), cancel).await
     }
 
     /// Verifies a complete `.part` (hashing it when the hash was not computed on the way) and moves it in place.
@@ -771,7 +767,7 @@ impl DownloadManager {
             None => {
                 let mut h = Sha256::new();
                 hash_prefix(part, size, &mut h, cancel).await?;
-                hex(&h.finalize())
+                aiw_core::hex_encode(&h.finalize())
             }
         };
         match &job.sha256 {
