@@ -201,7 +201,7 @@ describe("accessible-name primitives", () => {
     vi.mocked(hasNavigation).mockReturnValue(false);
     try {
       const { container: c3, unmount: u3 } = renderIn(
-        <Rail onOpenPalette={vi.fn()} onOpenMenu={vi.fn()} />,
+        <Rail onKill={vi.fn()} onOpenPalette={vi.fn()} onOpenMenu={vi.fn()} />,
         withProposals,
       );
       await waitFor(() =>
