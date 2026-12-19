@@ -8,6 +8,7 @@ mod anthropic;
 mod backup_api;
 mod extract;
 mod gateway;
+mod harness_api;
 mod kb_api;
 mod mcp_server;
 pub mod mesh;
@@ -298,6 +299,12 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/backup", post(backup_api::create))
         .route("/api/backup/inspect", post(backup_api::inspect).layer(DefaultBodyLimit::max(backup_api::INSPECT_BODY_LIMIT)))
         .route("/api/diagnostics", get(backup_api::diagnostics))
+        .route("/api/harness", get(harness_api::list))
+        .route("/api/harness/import", post(harness_api::import))
+        .route("/api/harness/{id}", get(harness_api::summary))
+        .route("/api/harness/{id}/versions", post(harness_api::save))
+        .route("/api/harness/{id}/versions/{n}", get(harness_api::version))
+        .route("/api/harness/{id}/activate", post(harness_api::activate))
         .route("/api/update", get(update_status))
         .route("/api/update/check", post(update_check))
         .route("/api/update/download", post(update_download))
@@ -2447,6 +2454,8 @@ mod tests_errors;
 mod tests_eval;
 #[cfg(test)]
 mod tests_harness;
+#[cfg(test)]
+mod tests_harness_store;
 #[cfg(test)]
 mod tests_interaction;
 #[cfg(test)]

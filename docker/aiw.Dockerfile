@@ -3,14 +3,14 @@
 #   docker build -f docker/aiw.Dockerfile -t aiw .
 # Per includere llama.cpp incorporato: --build-arg FEATURES=llama-embedded (build molto più lunga).
 
-FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS ui
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS ui
 WORKDIR /src/apps/ui
 COPY apps/ui/package.json apps/ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY apps/ui ./
 RUN npm run build
 
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1-bookworm@sha256:1308c6c67cdc495e5ac02c7d6f650e6a406d152d7b1a15062b5a1d4d708c416c AS chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.0-bookworm@sha256:9573268a2a874efc1c755a0094a50c25988b2c6a0b7a520ddb7fd08d868d1c43 AS chef
 WORKDIR /src
 
 FROM chef AS planner

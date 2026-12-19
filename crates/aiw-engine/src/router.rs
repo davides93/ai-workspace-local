@@ -66,6 +66,8 @@ use std::time::{Duration, Instant};
 pub const MIN_CONTEXT: u32 = 2048;
 /// Fallbacks a run may use after its first choice.
 pub const MAX_FALLBACKS: usize = 2;
+/// Most in-place OOM step-down retries (`gpu_layers` + context halving) on a single candidate.
+pub const MAX_IN_PLACE_RETRIES: usize = 24;
 /// Added to the priority of a runtime for a format that is not the first of its manifest's `formats`.
 pub const NON_NATIVE_PENALTY: u32 = 25;
 /// How long a failed candidate is skipped.
@@ -1417,6 +1419,24 @@ pub(crate) struct RouteEnv {
     pub confirm_remote: Option<RemoteConfirmer>,
 }
 
+fn in_place_oom_note(runtime_name: &str, gpu_retry: bool, ctx_retry: bool, gpu_layers: Option<i32>, ctx: u32) -> String {
+    match (gpu_retry, ctx_retry, gpu_layers) {
+        (true, true, Some(0)) => {
+            format!("{runtime_name} non ha abbastanza memoria: uso solo CPU e contesto {ctx}")
+        }
+        (true, true, Some(g)) => {
+            format!("{runtime_name} non ha abbastanza memoria: uso {g} layer GPU e contesto {ctx}")
+        }
+        (true, false, Some(0)) => {
+            format!("{runtime_name} non ha abbastanza memoria su GPU: uso solo CPU")
+        }
+        (true, false, Some(g)) => {
+            format!("{runtime_name} non ha abbastanza memoria su GPU: uso {g} layer GPU")
+        }
+        _ => format!("{runtime_name} non ha abbastanza memoria con il contesto richiesto: uso contesto {ctx}"),
+    }
+}
+
 /// Starts the first step of `plan`, from `from` on, that works. A step that fails is remembered (so
 /// that it is skipped for a while); a memory failure first steps down `gpu_layers` toward zero
 /// (CPU-only) and then halves the context before failing over to the next candidate. Returns the
@@ -1449,21 +1469,7 @@ pub(crate) async fn start_chain(
                     if let Some((name, kind)) = failed.take() {
                         (env.notify)(&effective, &name, &fallback_note(&name, kind, &step.runtime_name));
                     } else if gpu_retry || ctx_retry {
-                        let note = match (gpu_retry, ctx_retry, gpu_layers) {
-                            (true, true, Some(0)) => {
-                                format!("{} non ha abbastanza memoria: uso solo CPU e contesto {ctx}", step.runtime_name)
-                            }
-                            (true, true, Some(g)) => {
-                                format!("{} non ha abbastanza memoria: uso {g} layer GPU e contesto {ctx}", step.runtime_name)
-                            }
-                            (true, false, Some(0)) => {
-                                format!("{} non ha abbastanza memoria su GPU: uso solo CPU", step.runtime_name)
-                            }
-                            (true, false, Some(g)) => {
-                                format!("{} non ha abbastanza memoria su GPU: uso {g} layer GPU", step.runtime_name)
-                            }
-                            _ => format!("{} non ha abbastanza memoria con il contesto richiesto: uso contesto {ctx}", step.runtime_name),
-                        };
+                        let note = in_place_oom_note(&step.runtime_name, gpu_retry, ctx_retry, gpu_layers, ctx);
                         (env.notify)(&effective, &step.runtime_name, &note);
                     }
                     return Ok((i, effective, b));
@@ -1501,23 +1507,27 @@ pub(crate) async fn start_chain(
     Err(last)
 }
 
+struct ActiveRouteState {
+    step: RouteStep,
+    gpu_retry: bool,
+    ctx_retry: bool,
+}
+
 /// The backend of a run whose runtime was chosen by the router: the first candidate that starts,
-/// and, if it fails on the first request with a load, context-overflow, or unsupported-capability
-/// error, the next ones (up to the remaining steps in the plan, never once the reply has started,
-/// and never a remote device unless hybrid routing / profile policy allows it).
+/// and, if it fails on the first request with a memory error, steps down `gpu_layers` and halves
+/// `context` in place before moving on to the next candidates (up to the remaining steps in the
+/// plan, never once the reply has started, and never a remote device unless hybrid routing /
+/// profile policy allows it).
 pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result<Arc<dyn ChatBackend>> {
     let (index, active_step, backend) = start_chain(plan, 0, None, &env).await?;
-    if index + 1 >= plan.steps.len() {
-        return Ok(backend);
-    }
     let cursor = Arc::new(AtomicUsize::new(index));
-    let current_step = Arc::new(Mutex::new(active_step));
+    let state = Arc::new(Mutex::new(ActiveRouteState { step: active_step, gpu_retry: false, ctx_retry: false }));
     let plan = Arc::new(plan.clone());
     let left = plan.steps.len().saturating_sub(index + 1);
     let resolver: aiw_runtimes::FallbackResolver = {
         let (plan, env) = (plan.clone(), env.clone());
         Arc::new(move |attempt| {
-            let (plan, env, cursor, current_step) = (plan.clone(), env.clone(), cursor.clone(), current_step.clone());
+            let (plan, env, cursor, state) = (plan.clone(), env.clone(), cursor.clone(), state.clone());
             Box::pin(async move {
                 let kind = FailureKind::classify(&attempt.error);
                 let cap_or_ctx = matches!(kind, FailureKind::ContextOverflow | FailureKind::UnsupportedCapability)
@@ -1526,11 +1536,76 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                     return None;
                 }
                 let current = cursor.load(Ordering::SeqCst);
-                let step = current_step.lock().unwrap().clone();
+                let (step, mut gpu_retry, mut ctx_retry) = {
+                    let g = state.lock().unwrap();
+                    (g.step.clone(), g.gpu_retry, g.ctx_retry)
+                };
                 let capability = kind.allows_profile_fallback() || cap_or_ctx;
                 if kind.is_load_error() {
                     env.memory.record(&step.runtime_id, &step.model, kind, Some(step.context), step.gpu_layers, &attempt.error);
                 }
+
+                // Handle request-time memory errors in place: step down gpu_layers toward 0
+                // (CPU-only) and then halve context down to MIN_CONTEXT before switching runtimes.
+                if kind == FailureKind::Memory {
+                    let mut ctx = step.context;
+                    let mut gpu_layers = step.gpu_layers;
+                    loop {
+                        if let Some(next_g) = gpu_layers.and_then(|g| next_gpu_layers(g, plan.block_count)) {
+                            gpu_retry = true;
+                            gpu_layers = Some(next_g);
+                        } else if ctx / 2 >= MIN_CONTEXT {
+                            ctx_retry = true;
+                            ctx /= 2;
+                        } else {
+                            break;
+                        }
+                        match (env.starter)(&step, ctx, gpu_layers).await {
+                            Ok(backend) => {
+                                let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
+                                {
+                                    let mut g = state.lock().unwrap();
+                                    g.step = effective.clone();
+                                    g.gpu_retry = gpu_retry;
+                                    g.ctx_retry = ctx_retry;
+                                }
+                                let note = in_place_oom_note(&effective.runtime_name, gpu_retry, ctx_retry, gpu_layers, ctx);
+                                let env_notify = env.clone();
+                                let state_notify = state.clone();
+                                let effective_notify = effective.clone();
+                                let on_success: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                                    (env_notify.notify)(&effective_notify, &effective_notify.runtime_name, &note);
+                                    let mut g = state_notify.lock().unwrap();
+                                    g.gpu_retry = false;
+                                    g.ctx_retry = false;
+                                });
+                                return Some(aiw_runtimes::Fallback {
+                                    backend,
+                                    model: effective.model,
+                                    prefix: None,
+                                    in_place: true,
+                                    on_success: Some(on_success),
+                                });
+                            }
+                            Err(e) => {
+                                let text = e.to_string();
+                                let start_kind = FailureKind::classify(&text);
+                                tracing::warn!("runtime {} non è utilizzabile per {}: {text}", step.runtime_id, step.model);
+                                if start_kind.is_load_error() {
+                                    env.memory.record(&step.runtime_id, &step.model, start_kind, Some(ctx), gpu_layers, &text);
+                                }
+                                if matches!(e, Error::Cancelled) || e.is_denied() {
+                                    return None;
+                                }
+                                if start_kind == FailureKind::Memory {
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 // A missing capability (vision, tools) is a property of the model, so another
                 // local runtime of the same model is skipped. A context overflow is not: the next
                 // local candidate may have a larger window and must be tried before any cloud step.
@@ -1547,14 +1622,25 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                 } else {
                     return None;
                 };
+                if next_from >= plan.steps.len() {
+                    return None;
+                }
                 let (i, next_step, backend) = start_chain(&plan, next_from, Some((step.runtime_name.clone(), kind)), &env).await.ok()?;
                 cursor.store(i, Ordering::SeqCst);
-                *current_step.lock().unwrap() = next_step;
-                Some(aiw_runtimes::Fallback { backend, model: plan.steps[i].model.clone(), prefix: None })
+                *state.lock().unwrap() = ActiveRouteState { step: next_step, gpu_retry: false, ctx_retry: false };
+                Some(aiw_runtimes::Fallback {
+                    backend,
+                    model: plan.steps[i].model.clone(),
+                    prefix: None,
+                    in_place: false,
+                    on_success: None,
+                })
             })
         })
     };
-    Ok(Arc::new(aiw_runtimes::FallbackBackend::new(backend, resolver).with_max_fallbacks(left)))
+    Ok(Arc::new(
+        aiw_runtimes::FallbackBackend::new(backend, resolver).with_max_fallbacks(left).with_max_in_place_retries(MAX_IN_PLACE_RETRIES),
+    ))
 }
 
 impl crate::Engine {
