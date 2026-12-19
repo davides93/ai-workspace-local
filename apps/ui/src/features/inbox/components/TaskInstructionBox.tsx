@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { formatNumber } from "../../../shared/lib/format";
-import { Button, Icon, Textarea } from "../../../shared/ui";
+import { Button, FieldError, Icon, Textarea, mergeDescribedBy } from "../../../shared/ui";
 import { appendDictated, checkInstruction } from "../model/tasks";
 import { useDictation } from "./useDictation";
 
@@ -28,6 +28,7 @@ export function TaskInstructionBox({ busy, disabled, hint, onSend }: {
   const latest = useRef(text);
   latest.current = text;
   const check = checkInstruction(text);
+  const errorId = check.over ? `${id}-e` : undefined;
   const count = t("inbox.task_chars", { n: formatNumber(check.count, 0), max: formatNumber(check.max, 0) });
   const send = () => {
     if (!check.ok || busy || disabled) return;
@@ -45,7 +46,7 @@ export function TaskInstructionBox({ busy, disabled, hint, onSend }: {
         <label htmlFor={`${id}-i`}>{t("inbox.task_instruction")}</label>
         <Textarea
           id={`${id}-i`} rows={2} value={text} disabled={disabled} placeholder={t("inbox.task_instruction_placeholder")}
-          aria-invalid={check.over || undefined} aria-describedby={`${id}-h ${id}-c`} aria-keyshortcuts="Control+Enter Meta+Enter"
+          aria-invalid={check.over || undefined} aria-describedby={mergeDescribedBy(errorId, `${id}-h`, `${id}-c`)} aria-keyshortcuts="Control+Enter Meta+Enter"
           onChange={(e) => {
             setText(e.target.value);
             // Cleared by hand: what comes next is typed again.
@@ -75,7 +76,7 @@ export function TaskInstructionBox({ busy, disabled, hint, onSend }: {
         )}
         <Button type="submit" size="sm" variant="primary" icon="send" disabled={disabled || busy || !check.ok}>{t("inbox.task_instruction_send")}</Button>
       </div>
-      {check.over && <p className="field-error tk-over" role="alert">{t("inbox.task_instruction_too_long", { max: formatNumber(check.max, 0) })}</p>}
+      {check.over && <FieldError id={errorId} message={t("inbox.task_instruction_too_long", { max: formatNumber(check.max, 0) })} className="tk-over" />}
     </form>
   );
 }
