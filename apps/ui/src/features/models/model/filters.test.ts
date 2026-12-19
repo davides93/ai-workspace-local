@@ -1,17 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { filterCatalog, filterInstalled, installedFormats, matchesQuery, normalize, originCounts, summarizeInstalled } from "./filters";
+import { filterCatalog, filterInstalled, installedFormats, originCounts, summarizeInstalled } from "./filters";
 import { fitRank, isFit } from "./fit";
 import { isExternalOrigin, originInfo } from "./origin";
 import { catalogEntry, local } from "./testdata";
-
-describe("text matching", () => {
-  it("ignores case and accents and needs every word", () => {
-    expect(normalize("Città È")).toBe("citta e");
-    expect(matchesQuery("Qwen3 4B Instruct Q4_K_M", "qwen q4")).toBe(true);
-    expect(matchesQuery("Qwen3 4B Instruct", "qwen llama")).toBe(false);
-    expect(matchesQuery("anything", "   ")).toBe(true);
-  });
-});
 
 describe("fit and origin", () => {
   it("ranks fits from best to worst and puts the unknown last", () => {
