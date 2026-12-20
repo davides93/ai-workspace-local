@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApi } from "../api/context";
+import { useEffect } from "react";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useApi, useOptionalApi } from "../api/context";
 import type { KillResult } from "../api/types";
 import { isUnauthorized } from "../lib/errors";
 import { toast } from "../lib/toast";
@@ -10,10 +11,24 @@ import { t } from "../i18n";
 /** Polling interval of the system snapshot (device, version, pairing code, peers). */
 export const SYSTEM_POLL_MS = 15_000;
 
+const wasLostByClient = new WeakMap<QueryClient, boolean>();
+
+function refetchActiveErroredQueries(qc: QueryClient) {
+  return qc.refetchQueries({
+    type: "active",
+    predicate: (query) => query.state.status === "error" && query.state.fetchStatus === "idle",
+  });
+}
+
 export function useSystem() {
-  const api = useApi();
+  const api = useOptionalApi();
   const live = useWorkspaceEventsConnected();
-  return useQuery({ queryKey: qk.system(), queryFn: () => api.system(), refetchInterval: live ? false : SYSTEM_POLL_MS });
+  return useQuery({
+    queryKey: qk.system(),
+    queryFn: () => api!.system(),
+    enabled: api !== null,
+    refetchInterval: live ? false : SYSTEM_POLL_MS,
+  });
 }
 
 /**
@@ -21,13 +36,33 @@ export function useSystem() {
  * other failure means the workspace is unreachable (the shell shows the connection banner).
  */
 export function useConnection() {
+  const qc = useQueryClient();
   const q = useSystem();
   const unauthorized = q.isError && isUnauthorized(q.error);
+  const lost = q.isError && !unauthorized;
+
+  useEffect(() => {
+    const prevLost = wasLostByClient.get(qc) ?? false;
+    if (lost) {
+      wasLostByClient.set(qc, true);
+    } else if (prevLost && q.isSuccess) {
+      wasLostByClient.set(qc, false);
+      void refetchActiveErroredQueries(qc);
+    }
+  }, [lost, q.isSuccess, qc]);
+
   return {
     system: q.data,
     needsPairing: unauthorized,
-    lost: q.isError && !unauthorized,
-    retry: () => void q.refetch(),
+    lost,
+    retry: () => {
+      void q.refetch().then((result) => {
+        if (!result.isError) {
+          wasLostByClient.set(qc, false);
+          return refetchActiveErroredQueries(qc);
+        }
+      });
+    },
     retrying: q.isFetching,
   };
 }

@@ -8,7 +8,7 @@ export function ApiProvider({ api, children }: { api: Transport; children: React
   return <ApiContext.Provider value={api}>{children}</ApiContext.Provider>;
 }
 
-/** The active transport (Tauri IPC, HTTP+SSE or the demo mock), or null when rendered outside ApiProvider. */
+/** The active transport (Tauri IPC, HTTP+SSE or the demo mock), or null when rendered outside `ApiProvider` (e.g. isolated unit tests). */
 export function useOptionalApi(): Transport | null {
   return useContext(ApiContext);
 }

@@ -481,6 +481,9 @@ textarea.input { resize: vertical; min-height: 84px; font-family: var(--font-mon
 .empty h1, .empty h2, .empty h3 { color: var(--fg); font-size: var(--fs-md); font-weight: 650; }
 .error-state { border-color: var(--crit); background: var(--crit-soft); }
 .error-state svg { color: var(--crit); }
+.offline-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: 28px 16px; color: var(--fg-muted); text-align: center; min-width: 0; }
+.offline-state svg { color: var(--fg-faint); }
+.offline-state p { margin: 0; font-size: var(--fs-sm); color: var(--fg-muted); }
 .skeleton { display: block; border-radius: var(--r-sm); background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; max-width: 100%; }
 .skeleton-lines { display: flex; flex-direction: column; gap: var(--space-2); }
 .skeleton-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); margin-top: var(--space-6); }

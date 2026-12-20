@@ -1,5 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef, type ReactNode } from "react";
-import { ErrorState, Icon, SkeletonLines } from "../../../shared/ui";
+import { isUnauthorized } from "../../../shared/lib/errors";
+import { useConnection } from "../../../shared/query/system";
+import { ErrorState, Icon, OfflineState, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
 import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
 import { itemKey, type Item, type KbCitation } from "../model/items";
@@ -57,6 +59,7 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
   { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, onSelectCitation, onEdit, onRegenerate, versions, onSwitchVersion, footer },
   ref,
 ) {
+  const { lost } = useConnection();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   // The rows that are far from the end when the conversation opens (see `coldBefore`); the boundary stays where it was while rows arrive.
@@ -72,7 +75,11 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
       <div className="ws-log" ref={scrollRef} role="log" aria-label={t("chat.conversazione")} aria-live="off" tabIndex={0}>
         <div className="ws-log-inner" ref={contentRef}>
           {state.status === "loading" && <SkeletonLines lines={5} />}
-          {state.status === "error" && <ErrorState title={state.title ?? t("chat.impossibile_caricare_la_conversazione")} error={state.error} onRetry={onRetry} />}
+          {state.status === "error" && (
+            lost && !isUnauthorized(state.error)
+              ? <OfflineState />
+              : <ErrorState title={state.title ?? t("chat.impossibile_caricare_la_conversazione")} error={state.error} onRetry={onRetry} />
+          )}
           {state.status === "ready" && items.length === 0 && empty}
           {state.status === "ready" && items.map((it, i) => (
             <ItemView
