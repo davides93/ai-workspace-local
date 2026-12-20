@@ -971,6 +971,14 @@ async fn create_session(State(s): State<AppState>, Json(b): Json<NewSession>) ->
 async fn get_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
     ok(s.engine.session(&id)?)
 }
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 struct SessionPatch {
     title: Option<String>,
@@ -980,6 +988,12 @@ struct SessionPatch {
     mode: Option<String>,
     /// Hybrid routing override: `local_only` | `hybrid_ask` | `hybrid_auto`, or an empty string to inherit the effective mode.
     routing_mode: Option<String>,
+    /// Sampling and context overrides for this conversation; `null` or `{}` clears all overrides.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    inference_overrides: Option<Option<aiw_core::api::InferenceOverrides>>,
+    /// System prompt override for this conversation; `null` or an empty string clears the override.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    system_prompt: Option<Option<String>>,
     pinned: Option<bool>,
     archived: Option<bool>,
     topic: Option<String>,
@@ -995,12 +1009,19 @@ async fn patch_session(
         && b.profile.is_none()
         && b.mode.is_none()
         && b.routing_mode.is_none()
+        && b.inference_overrides.is_none()
+        && b.system_prompt.is_none()
         && b.pinned.is_none()
         && b.archived.is_none()
         && b.topic.is_none()
         && b.dismiss_topic_suggestion.is_none()
     {
         return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
+    }
+    // The system prompt replaces the agent's own prompt, which only the owner can edit (agents are `FULL`): a paired
+    // device could otherwise rewrite what the agent is told to do.
+    if b.system_prompt.is_some() && !owner {
+        return Err(Error::Denied("il prompt di sistema di una conversazione lo cambia solo il proprietario".into()).into());
     }
     let mut out = None;
     if let Some(t) = &b.title {
@@ -1014,6 +1035,12 @@ async fn patch_session(
     }
     if let Some(m) = &b.routing_mode {
         out = Some(s.engine.set_session_routing_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
+    }
+    if let Some(ov) = b.inference_overrides {
+        out = Some(s.engine.set_session_inference_overrides(&id, ov)?);
+    }
+    if let Some(sp) = b.system_prompt {
+        out = Some(s.engine.set_session_system_prompt(&id, sp.as_deref())?);
     }
     if let Some(pinned) = b.pinned {
         out = Some(s.engine.set_session_pinned(&id, pinned)?);
@@ -1440,6 +1467,12 @@ struct RunBody {
     /// Files attached to the message (`data` is base64). `input` may be empty when there are some.
     #[serde(default)]
     attachments: Vec<aiw_core::api::AttachmentUpload>,
+    /// Sampling and context overrides for this run only: wins over session and profile values.
+    #[serde(default)]
+    inference_overrides: Option<aiw_core::api::InferenceOverrides>,
+    /// System prompt override for this run only: wins over session and agent values.
+    #[serde(default)]
+    system_prompt: Option<String>,
     /// Knowledge base collection IDs selected for this turn only (empty = no per-turn narrowing).
     #[serde(default)]
     knowledge_collections: Vec<String>,
@@ -1450,9 +1483,14 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     // The chat of the app shows questions, and takes secrets only from the owner (the secrets
     // endpoint needs full access). This is where a run gets the origin the management tools look for.
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    ok(
-        json!({"run_id": s.engine.start_run_scoped(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), b.knowledge_collections).await?}),
-    )
+    if b.system_prompt.is_some() && !owner {
+        return Err(Error::Denied("il prompt di sistema di una esecuzione lo cambia solo il proprietario".into()).into());
+    }
+    let overrides = (b.inference_overrides.is_some() || b.system_prompt.is_some())
+        .then_some(aiw_core::api::RunOverrides { inference_overrides: b.inference_overrides, system_prompt: b.system_prompt });
+    ok(json!({
+        "run_id": s.engine.start_run_with_overrides(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), None, b.knowledge_collections, overrides).await?
+    }))
 }
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
     let e = s.engine.clone();

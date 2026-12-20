@@ -12,7 +12,7 @@ import { navigate, setQuery } from "./router";
 
 // The shell around the views: the route table, the 5-section simple interface, collapsible developer rail, palette and connection states.
 describe("App shell: simple interface", () => {
-  it("opens all five simple sections and redirects Developer-only or unknown routes to /", async () => {
+  it("opens all five simple sections, shows a Developer-view interstitial for Developer-only routes, and redirects unknown routes to /", async () => {
     for (const route of ["/", "/chat", "/agents", "/models/explore", "/settings"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
       if (route === "/chat") await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
@@ -22,10 +22,16 @@ describe("App shell: simple interface", () => {
       expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
       unmount();
     }
-    for (const route of ["/evals", "/runtimes", "tools", "/questa-pagina-non-esiste"]) {
+    for (const route of ["/evals", "/runtimes", "tools"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
-      await waitFor(() => expect(location.hash, route).toBe("#/"));
-      await waitFor(() => expect(screen.queryByText("Pagina non trovata"), route).toBeNull());
+      await waitFor(() => expect(screen.getByRole("button", { name: "Passa alla vista Sviluppatore" }), route).toBeInTheDocument());
+      expect(screen.getByRole("link", { name: "Torna alla Panoramica" })).toHaveAttribute("href", "#/");
+      unmount();
+    }
+    {
+      const { unmount } = await renderApp({ route: "/questa-pagina-non-esiste", mode: "simple" });
+      await waitFor(() => expect(location.hash).toBe("#/"));
+      await waitFor(() => expect(screen.queryByText("Pagina non trovata")).toBeNull());
       unmount();
     }
   });
@@ -138,8 +144,9 @@ describe("App shell: Developer interface", () => {
     await user.keyboard("{Control>}k{/Control}");
     await user.type(within(await screen.findByRole("dialog", { name: "Cerca e comandi" })).getByRole("combobox"), "semplice");
     await user.keyboard("{Enter}");
-    // /runtimes is Developer-only, so switching to simple redirects to / and shows the 5-item rail.
-    await waitFor(() => expect(location.hash).toBe("#/"));
+    // /runtimes is Developer-only, so switching to simple keeps the route with a Developer-view interstitial and shows the 5-item rail.
+    await waitFor(() => expect(location.hash).toBe("#/runtimes"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Passa alla vista Sviluppatore" })).toBeInTheDocument());
     await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5));
   });
 

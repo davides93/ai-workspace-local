@@ -319,5 +319,9 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.updated_when": "updated {when}",
   "models.esempio_indirizzo_modello": "https://example.org/models/qwen3-4b-Q4_K_M.gguf",
   "models.esempio_nome_file": "model.gguf",
+  "models.gestisci_in_sviluppatore": "Manage in Developer view",
+  "models.apri_i_runtime_in_sviluppatore": "Open runtimes in Developer view",
+  "models.installazione_avviata_toast": "Started installing {name}",
+  "models.installazione_in_corso": "Installing {name} in the background.",
   "models.il_provider": "provider \"{name}\"",
 };

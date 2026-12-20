@@ -182,8 +182,10 @@ const RULES: &[(&str, &str, Required)] = &[
     ("*", "/api/mcp/servers/**", FULL),
     ("GET", "/api/mcp/prompts", DEVICE),
     ("POST", "/api/mcp/prompts/get", DEVICE),
-    ("*", "/api/prompts", DEVICE),
-    ("*", "/api/prompts/**", DEVICE),
+    // Saved prompt library: a paired device reads it (slash commands), only the owner writes it.
+    ("GET", "/api/prompts", DEVICE),
+    ("*", "/api/prompts", FULL),
+    ("*", "/api/prompts/**", FULL),
     ("GET", "/api/mcp/elicitations", DEVICE),
     ("POST", "/api/mcp/elicitations/*", DEVICE),
     ("*", "/api/mcp/**", FULL),
@@ -298,6 +300,10 @@ mod tests {
         assert_eq!(required_scope("POST", "/api/lessons/les_1/approve"), Some(FULL));
         assert_eq!(required_scope("POST", "/api/lessons/les_1/approve/"), Some(FULL));
         assert_eq!(required_scope("POST", "/api/lessons"), Some(FULL));
+        assert_eq!(required_scope("GET", "/api/prompts"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/prompts"), Some(FULL));
+        assert_eq!(required_scope("PATCH", "/api/prompts/prm_1"), Some(FULL));
+        assert_eq!(required_scope("DELETE", "/api/prompts/prm_1"), Some(FULL));
         assert_eq!(required_scope("PATCH", "/api/nothing-here"), None);
     }
 

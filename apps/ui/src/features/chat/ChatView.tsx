@@ -13,7 +13,7 @@ import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
-import type { AgentProfile, KbCollection, SavedPrompt, Session, TeamDef } from "../../shared/api/types";
+import type { AgentProfile, KbCollection, SavedPrompt, Session, SessionPatchInput, TeamDef } from "../../shared/api/types";
 import { Button, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useAgents, useProfiles } from "../agents/api";
@@ -37,13 +37,14 @@ import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
 import {
   useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
-  usePinSession, useSavedPrompts, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
+  usePatchSession, usePinSession, useSavedPrompts, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
 } from "./api";
 import { toUploads } from "./model/pending";
 import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
+import { CitationDrawer } from "./components/CitationDrawer";
 import { Composer } from "./components/Composer";
 import { PromptLibraryDrawer } from "./components/PromptLibraryDrawer";
 import { PromptVariablesDialog, savedPromptFill, type PendingPromptFill } from "./components/PromptVariablesDialog";
@@ -70,6 +71,7 @@ import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoi
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
+import type { KbCitation } from "./model/items";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { useThinking } from "./useThinking";
@@ -124,6 +126,7 @@ export function ChatView() {
   const setSessionProfile = useSetSessionProfile();
   const setSessionMode = useSetSessionMode();
   const setSessionRoutingMode = useSetSessionRoutingMode();
+  const patchSession = usePatchSession();
   const pinSession = usePinSession();
   const archiveSession = useArchiveSession();
   const branchSession = useBranchSession();
@@ -228,16 +231,24 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
+  const [activeCitation, setActiveCitation] = useState<KbCitation | null>(null);
   const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
+  // Intersect with the active agent's allow-list (`knowledge: []` means all collections).
+  const availableCollections = useMemo(() => {
+    const allowed = agent?.knowledge;
+    if (!allowed || allowed.length === 0) return collections;
+    return collections.filter((c) => allowed.includes(c.id));
+  }, [collections, agent?.knowledge]);
   const selectedCollections = useMemo(
-    () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
-    [selectedCollectionIds, collections],
+    () => selectedCollectionIds.map((id) => availableCollections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
+    [selectedCollectionIds, availableCollections],
   );
   const hasDocuments = useMemo(() => collections.some((c) => c.documents > 0), [collections]);
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [focusModelTick, setFocusModelTick] = useState(0);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -360,6 +371,19 @@ export function ChatView() {
     },
     [api, insertPromptText, pickSavedPrompt],
   );
+  const openModelControls = useCallback(() => {
+    if (browserShown) setBrowserOpen(false);
+    panel.show();
+    setFocusModelTick((n) => n + 1);
+  }, [browserShown, panel]);
+  const { mutateAsync: mutateSessionPatch } = patchSession;
+  const handlePatchSession = useCallback(
+    (patch: SessionPatchInput) => {
+      if (!openId) return;
+      return mutateSessionPatch({ id: openId, patch });
+    },
+    [openId, mutateSessionPatch],
+  );
 
   // Say in a polite live region when a reply starts and ends; the log itself stays silent while it streams.
   const [announce, setAnnounce] = useState("");
@@ -387,7 +411,16 @@ export function ChatView() {
     clearAttachments();
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
+    setActiveCitation(null);
   }, [openId, clearAttachments]);
+
+  useEffect(() => {
+    setSelectedCollectionIds((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = prev.filter((id) => availableCollections.some((c) => c.id === id));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [availableCollections]);
 
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
@@ -502,7 +535,7 @@ export function ChatView() {
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
-    // A message that could not start gives its text and its files back.
+    // A message that could not start gives its text, files, and selected collections back.
     void sendConv(rawText, () => {
       curSetInput(rawText);
       curAttachments.restore(files);
@@ -732,8 +765,10 @@ export function ChatView() {
   );
   const inspector = !simple ? (
     <InspectorBody
-      runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
-      respondingId={conv.respondingId} compactAt={compactAt} onRespond={conv.respond}
+      runState={conv.runState} agent={agent} profile={profile} profiles={profiles.data} session={active} pending={conv.pending} running={conv.running}
+      respondingId={conv.respondingId} compactAt={compactAt} focusModelTick={focusModelTick}
+      onPatchSession={openId ? handlePatchSession : undefined}
+      onRespond={conv.respond}
     />
   ) : null;
 
@@ -750,7 +785,9 @@ export function ChatView() {
           routing={routing} cloudMasked={cloudMasked}
           routingMode={headerRoutingMode}
           running={conv.running} simple={simple}
-          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? openOptionsDialog : undefined} sessionsButton={headerSessionsButton}
+          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? openOptionsDialog : undefined}
+          onOpenModelControls={!simple ? openModelControls : undefined}
+          sessionsButton={headerSessionsButton}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={headerBrowserLive}
         />
@@ -781,6 +818,7 @@ export function ChatView() {
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
             onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
+            onSelectCitation={setActiveCitation}
             onEdit={openId ? (messageId, content) => {
               log.current?.scrollToBottom();
               return conv.editMessage(messageId, content);
@@ -929,6 +967,8 @@ export function ChatView() {
             privacyLocked: cloudBlocked,
             onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
           }}
+          running={conv.running}
+          onPatchSession={openId ? handlePatchSession : undefined}
           onDeleted={onDeleted} onClose={() => setShowOptions(false)}
         />
       )}
@@ -940,6 +980,7 @@ export function ChatView() {
         </Drawer>
       )}
       {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
+      {activeCitation && <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />}
       {simple && showDocuments && (
         <Drawer title={tr("documents.documenti")} subtitle={tr("documents.i_file_che_l_assistente")} onClose={() => setShowDocuments(false)}>
           <Suspense fallback={<SkeletonLines lines={4} />}>

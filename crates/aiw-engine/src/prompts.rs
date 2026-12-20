@@ -9,6 +9,9 @@ const MAX_SLUG_LEN: usize = 64;
 const MAX_TITLE_LEN: usize = 120;
 const MAX_DESC_LEN: usize = 400;
 const MAX_TAGS: usize = 16;
+/// A saved prompt is text the person pastes into the composer: same ceiling as a session system prompt.
+const MAX_BODY_CHARS: usize = 32_000;
+const MAX_TAG_CHARS: usize = 40;
 
 fn validate_slug(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
@@ -52,6 +55,9 @@ fn validate_body(raw: &str) -> Result<String> {
     if body.is_empty() {
         return Err(Error::Invalid("prompt body is required".into()));
     }
+    if body.chars().count() > MAX_BODY_CHARS {
+        return Err(Error::Invalid(format!("prompt body is too long (max {MAX_BODY_CHARS} characters)")));
+    }
     Ok(body.to_string())
 }
 
@@ -59,6 +65,7 @@ fn normalize_tags(raw: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for tag in raw {
         let t = tag.trim();
+        let t = t.char_indices().nth(MAX_TAG_CHARS).map_or(t, |(i, _)| &t[..i]);
         if !t.is_empty() && !out.iter().any(|x: &String| x.eq_ignore_ascii_case(t)) {
             out.push(t.to_string());
             if out.len() >= MAX_TAGS {

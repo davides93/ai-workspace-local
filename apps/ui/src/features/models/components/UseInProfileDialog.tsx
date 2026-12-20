@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { Link } from "../../../app/router";
+import { Link, navigate } from "../../../app/router";
+import { useUiMode } from "../../../app/useUiMode";
 import { Button, Chip, Chips, Dialog, ErrorState, Field, Input, Select, SkeletonLines } from "../../../shared/ui";
 import type { InferenceProfile, LocalModel } from "../../../shared/api/types";
 import { useProfiles, useSaveProfile } from "../../agents/api";
@@ -23,6 +24,7 @@ export function UseInProfileDialog({ model, onClose }: { model: LocalModel; onCl
 }
 
 function ProfileDialog({ model, profiles, onClose }: { model: LocalModel; profiles: InferenceProfile[]; onClose: () => void }) {
+  const [mode, setMode] = useUiMode();
   const save = useSaveProfile();
   const options = useMemo(() => runtimeOptions(model), [model]);
   const [target, setTarget] = useState(NEW);
@@ -85,7 +87,16 @@ function ProfileDialog({ model, profiles, onClose }: { model: LocalModel; profil
 
         {noRuntime && (
           <p className="mh-alert warn" role="alert">
-            {tNode("models.nessun_runtime_in_grado_di", { link: <Link to="/runtimes">{t("models.apri_i_runtime")}</Link> }, { format: model.format })}</p>
+            {mode === "developer"
+              ? tNode("models.nessun_runtime_in_grado_di", { link: <Link to="/runtimes">{t("models.apri_i_runtime")}</Link> }, { format: model.format })
+              : tNode("models.nessun_runtime_in_grado_di", {
+                  link: (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => { onClose(); setMode("developer"); navigate("/runtimes"); }}>
+                      {t("models.apri_i_runtime_in_sviluppatore")}
+                    </Button>
+                  ),
+                }, { format: model.format })}
+          </p>
         )}
         {profile && !noRuntime && (
           <p className="faint text-sm">

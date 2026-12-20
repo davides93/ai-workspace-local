@@ -121,3 +121,58 @@ async fn prompt_crud_and_duplicate_slug_rejection() {
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["slug"], "agenda-brief");
 }
+
+#[tokio::test]
+async fn a_device_token_reads_the_library_but_only_the_owner_writes_it_and_the_body_is_bounded() {
+    use super::tests_security::{fixture, req, send, LAN};
+    let (app, e, _d, _w) = fixture(vec![]).await;
+    let dev = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;
+    let auth = format!("Bearer {dev}");
+    let hdr = [("host", "192.168.1.5:7777"), ("authorization", auth.as_str())];
+
+    let created = e
+        .prompt_create(aiw_core::api::SavedPromptCreate {
+            slug: "riassumi".into(),
+            title: "Riassumi".into(),
+            body: "Riassumi: {{testo}}".into(),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let (st, _, body) = send(&app, req("GET", "/api/prompts", Some(LAN), &hdr, None)).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().unwrap().len(), 1);
+
+    let new = json!({"slug": "nuovo", "title": "Nuovo", "body": "x"});
+    let (st, _, body) = send(&app, req("POST", "/api/prompts", Some(LAN), &hdr, Some(new))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    let (st, _, body) =
+        send(&app, req("PATCH", &format!("/api/prompts/{}", created.id), Some(LAN), &hdr, Some(json!({"body": "cambiato"})))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    let (st, _, body) = send(&app, req("DELETE", &format!("/api/prompts/{}", created.id), Some(LAN), &hdr, None)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(e.prompts().unwrap().len(), 1);
+    assert_eq!(e.prompts().unwrap()[0].body, "Riassumi: {{testo}}");
+
+    // The owner (loopback) writes, within the length limit.
+    let owner = [("host", "127.0.0.1:7777")];
+    let long = "x".repeat(32_001);
+    let (st, _, body) = send(
+        &app,
+        req("POST", "/api/prompts", Some([127, 0, 0, 1]), &owner, Some(json!({"slug": "lungo", "title": "Lungo", "body": long}))),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    let (st, _, body) = send(
+        &app,
+        req("PATCH", &format!("/api/prompts/{}", created.id), Some([127, 0, 0, 1]), &owner, Some(json!({"body": "y".repeat(32_001)}))),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    let (st, _, body) = send(
+        &app,
+        req("POST", "/api/prompts", Some([127, 0, 0, 1]), &owner, Some(json!({"slug": "ok", "title": "Ok", "body": "x".repeat(32_000)}))),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+}
