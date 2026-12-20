@@ -8,6 +8,7 @@ import "./shared/styles/components.css";
 import "./shared/styles/utilities.css";
 import { App } from "./app/App";
 import { Providers } from "./app/providers";
+import { ErrorBoundary } from "./app/shell/ErrorBoundary";
 import { legacyRedirect, resolveRoute } from "./app/router";
 import { ROUTES } from "./app/routes";
 import { createBootTransport, type BootTransport } from "./shared/api/transport";
@@ -60,7 +61,9 @@ function Boot() {
   return (
     <Providers api={state.boot.api} initialSystem={state.boot.initialSystem} initialConfig={state.boot.initialConfig}>
       <LocaleBoundary>
-        <App />
+        <ErrorBoundary scope="app">
+          <App />
+        </ErrorBoundary>
       </LocaleBoundary>
     </Providers>
   );

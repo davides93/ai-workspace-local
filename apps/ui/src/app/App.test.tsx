@@ -191,7 +191,7 @@ describe("App shell: Developer interface", () => {
 });
 
 describe("App shell: the connection", () => {
-  it("scenario offline: a banner says the workspace is lost, «Riprova» asks again and the views say they could not load", async () => {
+  it("scenario offline: a banner says the workspace is lost, «Riprova» asks again and the views show a muted offline placeholder", async () => {
     const api = transportForScenario(new MockTransport(), "offline");
     // The configuration cannot be read, so the mode kept on the device decides: this device is the Developer's.
     setStoredUiMode("developer");
@@ -200,12 +200,14 @@ describe("App shell: the connection", () => {
     expect(banner).not.toBeNull();
     const retry = within(banner).getByRole("button", { name: "Riprova" });
     await user.click(retry);
-    // Still offline: after the new try fails the banner is there again, with the button for the next one.
+    // Still offline: after the new try fails the banner is there again, with the single retry button.
     await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 });
-    // The banner and the failed view each have their own button.
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Riprova" }).length).toBe(2));
-    for (const b of screen.getAllByRole("button", { name: "Riprova" })) expect(b).toBeEnabled();
-    expect(screen.getByText("Qualcosa non ha funzionato")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Riprova" })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Riprova" })).toBeEnabled();
+    expect(screen.getAllByRole("alert").filter((el) => el.textContent?.trim())).toHaveLength(1);
+    expect(screen.queryByText("Qualcosa non ha funzionato")).toBeNull();
+    expect(screen.getByText("In attesa del workspace")).toBeInTheDocument();
+    expect(screen.getByText("Workspace offline")).toBeInTheDocument();
     // The view around it is still the Models page (a failing request is not a crash).
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(screen.queryByText("Questa pagina non si è caricata")).toBeNull();

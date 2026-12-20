@@ -25,7 +25,7 @@ export { Dialog, Drawer, Sheet } from "./Dialog";
 export { ModalShell, useModal, type UseModalOptions } from "./modal";
 export { PageHeader, Page, Panel, Section, MasterDetail, BackLink, KeyValue } from "./layout";
 export { DataTable, type Column } from "./DataTable";
-export { EmptyState, ErrorState, Skeleton, SkeletonLines, PageSkeleton, QueryState } from "./states";
+export { EmptyState, ErrorState, OfflineState, Skeleton, SkeletonLines, PageSkeleton, QueryState } from "./states";
 export { ToastHost } from "./Toast";
 export { LiveStatus, type LiveStatusProps } from "./LiveStatus";
 export { CodeBlock, CopyField, CopyButton } from "./CodeBlock";
