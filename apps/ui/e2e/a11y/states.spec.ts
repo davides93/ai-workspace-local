@@ -270,7 +270,7 @@ for (const cfg of LABEL_IN_NAME_LOCALES) {
         await page.setViewportSize(size.viewport);
         await openApp(page, "/settings", { theme: "light", mode: "developer" });
         await expect(page.locator("html")).toHaveAttribute("lang", cfg.lang);
-        await page.getByRole("button", { name: cfg.checkNow, exact: true }).click();
+        await page.locator(".upd").getByRole("button", { name: cfg.checkNow, exact: true }).click();
         const rail = page.getByRole("navigation", { name: cfg.railName });
         await expect(rail.getByRole("link", { name: cfg.updatePrefix })).toBeVisible();
         await expectNoBlockingViolations(page, info);
