@@ -121,7 +121,7 @@ async fn run(e: &Engine, agent: &str, turns: Vec<Vec<aiw_runtimes::ChatDelta>>) 
     let backend = ScriptedBackend::new(turns);
     e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
     let s = e.create_session(agent, None).unwrap();
-    let run = e.start_run_from(&s.id, "leggi i dati".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+    let run = e.start_run_from(&s.id, "leggi i dati".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
     crate::tests::wait_finished(e, &run).await;
     (s.id, run, backend)
 }
