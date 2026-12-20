@@ -311,6 +311,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn voice_stt_blocks_loopback_peer_under_local_only() {
+        let (e, _data, _ws) = test_engine().await;
+        let wav = vec![0u8; 64];
+        // A paired device reached through a loopback tunnel is still another device.
+        let mut peer = Map::new();
+        peer.insert("base_url".into(), json!("http://127.0.0.1:9/v1"));
+        e.update_runtime_settings("aiw-peer", peer).unwrap();
+        e.set_config("global", "voice.stt_runtime", json!("aiw-peer")).unwrap();
+        let st = e.voice_status();
+        assert!(!st.available, "{st:?}");
+        assert_eq!(st.runtime, None);
+        assert!(e.transcribe(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+        assert!(e.transcribe_for_peer(&wav, "audio/wav", None).await.unwrap_err().is_denied());
+    }
+
+    #[tokio::test]
     async fn voice_stt_enforces_routing_and_cloud_egress_policy() {
         let (e, _data, _ws) = test_engine().await;
         let wav = vec![0u8; 64];
