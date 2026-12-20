@@ -1271,6 +1271,7 @@ fn blank_agent(id: String) -> AgentProfile {
         knowledge: vec![],
         delegate_tools: vec![],
         isolation: None,
+        harness: None,
     }
 }
 

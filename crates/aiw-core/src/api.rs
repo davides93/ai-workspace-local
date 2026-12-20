@@ -820,6 +820,30 @@ pub struct AgentProfile {
     /// the object with both flags `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<AgentIsolation>,
+    /// How the agent takes its working method from a harness (PR 3b). Absent: the agent uses its `system_prompt`, as always.
+    /// On save an absent value keeps the stored one (like `isolation`); `set_agent_harness` stores `none` as absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<AgentHarnessBinding>,
+}
+
+/// Where an agent takes its prompt from: `none` (its own `system_prompt`), `own` (the harness of the agent) or `inherit`
+/// (the harness of a domain, added to the prompt).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum HarnessMode {
+    #[default]
+    #[serde(rename = "none")]
+    Off,
+    Own,
+    Inherit,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentHarnessBinding {
+    #[serde(default)]
+    pub mode: HarnessMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_id: Option<String>,
 }
 
 impl AgentProfile {
