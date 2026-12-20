@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useUiMode } from "../../../app/useUiMode";
 import { useApi } from "../../../shared/api/context";
 import type { ChatImportReport } from "../../../shared/api/types";
 import { errorMessage } from "../../../shared/lib/errors";
@@ -16,6 +17,7 @@ export function BackupPanel() {
   const api = useApi();
   const qc = useQueryClient();
   const agents = useAgents();
+  const [uiMode] = useUiMode();
   const [withSecrets, setWithSecrets] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [importAgent, setImportAgent] = useState("");
@@ -87,7 +89,9 @@ export function BackupPanel() {
         <div className="bkp-actions">
           <Button variant="primary" disabled={backup.isPending} onClick={() => backup.mutate()}>{t("settings.backup_crea")}</Button>
         </div>
-        <p className="set-hint"><b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}</p>
+        {uiMode === "developer" && (
+          <p className="set-hint"><b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}</p>
+        )}
 
         <div className="bkp-divider" />
         <div className="stack stack-sm" data-testid="portable-chats-panel">

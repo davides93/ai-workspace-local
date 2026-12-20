@@ -930,6 +930,8 @@ where
             profile: None,
             mode: None,
             routing_mode: None,
+            inference_overrides: None,
+            system_prompt: None,
         };
 
         let msgs: Vec<ChatMessage> = ps
@@ -986,6 +988,8 @@ mod tests {
             profile: None,
             mode: None,
             routing_mode: None,
+            inference_overrides: None,
+            system_prompt: None,
         }
     }
 

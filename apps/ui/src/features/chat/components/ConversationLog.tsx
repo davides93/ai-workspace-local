@@ -2,7 +2,7 @@ import { forwardRef, useImperativeHandle, useRef, type ReactNode } from "react";
 import { ErrorState, Icon, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
 import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
-import { itemKey, type Item } from "../model/items";
+import { itemKey, type Item, type KbCitation } from "../model/items";
 import { coldBefore, tailSignature } from "../model/scroll";
 import type { RunNoticeInfo } from "../model/runNotice";
 import type { FeedbackController } from "../useFeedback";
@@ -34,6 +34,8 @@ interface Props {
   feedback?: FeedbackController;
   /** Fork a new thread starting at this message. */
   onBranch?: (messageId: string) => void;
+  /** Opens the passage preview drawer for a clicked KB citation. */
+  onSelectCitation?: (citation: KbCitation) => void;
   /** Edit a persisted user message in place. */
   onEdit?: (messageId: string, content: string) => Promise<boolean> | void;
   /** Regenerate an assistant reply in place. */
@@ -52,7 +54,7 @@ interface Props {
  * region of the view tells when a reply starts and ends.
  */
 export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-  { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, onEdit, onRegenerate, versions, onSwitchVersion, footer },
+  { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, onSelectCitation, onEdit, onRegenerate, versions, onSwitchVersion, footer },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -75,7 +77,7 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
           {state.status === "ready" && items.map((it, i) => (
             <ItemView
               key={itemKey(it, i)} it={it} cold={i < cold} sessionId={sessionKey ?? undefined} onRespond={onRespond} onAction={onAction} busy={busy} respondingId={respondingId}
-              onBranch={onBranch}
+              onBranch={onBranch} onSelectCitation={onSelectCitation}
               onEdit={onEdit}
               onRegenerate={onRegenerate}
               versions={it.kind === "text" ? versions?.[it.id] : undefined}
