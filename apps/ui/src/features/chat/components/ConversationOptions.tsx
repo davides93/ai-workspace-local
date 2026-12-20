@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button, Icon, IconButton, Input, Select, Sheet } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode, WebSearchMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
 import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
@@ -21,7 +22,7 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
  * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
+  session, profile, role, memoryFit, agent, thinking, webSearch, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
@@ -31,6 +32,7 @@ export function ConversationOptions({
   memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
+  webSearch?: { value: WebSearchMode; onChange: (mode: WebSearchMode) => void; privacyLocked?: boolean };
   voice?: VoiceController;
   /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
   models?: InferenceProfile[];
@@ -253,6 +255,38 @@ export function ConversationOptions({
                 {THINKING_MODES.map((m) => <option key={m} value={m}>{THINKING_LABEL[m]}</option>)}
               </Select>
               <span className="muted text-sm">{THINKING_HINT[thinking.value]}</span>
+            </div>
+          )}
+          {webSearch && (
+            <div className="stack stack-sm" data-testid="conv-web-search-section">
+              <label className="eyebrow" htmlFor="ws-opt-web-search">{t("chat.opz_ricerca_web")}</label>
+              <Select
+                id="ws-opt-web-search"
+                value={webSearch.privacyLocked ? "off" : webSearch.value}
+                disabled={webSearch.privacyLocked === true}
+                onChange={(e) => isWebSearchMode(e.target.value) && webSearch.onChange(e.target.value)}
+              >
+                {WEB_SEARCH_MODES.map((m) => <option key={m} value={m}>{WEB_SEARCH_LABEL[m]}</option>)}
+              </Select>
+              <span className="muted text-sm">{WEB_SEARCH_HINT[webSearch.privacyLocked ? "off" : webSearch.value]}</span>
+              {webSearch.privacyLocked && (
+                <div className="ws-note ws-note-warn" role="status" data-testid="conv-web-search-privacy-notice">
+                  <Icon name="lock" size={15} />
+                  <span>
+                    {tNode("chat.opz_ricerca_web_bloccata", {
+                      link: (
+                        <button
+                          type="button"
+                          className="ws-note-link"
+                          onClick={() => { onClose(); openMenu("privacy"); }}
+                        >
+                          {t("chat.opz_ricerca_web_privacy_link")}
+                        </button>
+                      ),
+                    })}
+                  </span>
+                </div>
+              )}
             </div>
           )}
           {voice && voice.supported && (

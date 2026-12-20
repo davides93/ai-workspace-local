@@ -990,6 +990,7 @@ async fn scoped_run_keeps_clean_title_and_topic_and_propagates_allowlist_to_suba
             "Confronta le spese del mutuo e le tasse".into(),
             None,
             None,
+            None,
             vec![],
             None,
             vec![a.id.clone(), b.id.clone()],
