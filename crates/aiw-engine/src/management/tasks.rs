@@ -254,7 +254,7 @@ mod tests {
         ]);
         e.register_native_runtime("llama-embedded", Arc::new(backend));
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "Ordina le mie foto in background".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "Ordina le mie foto in background".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         let mut ask = None;
         for _ in 0..300 {
             if let Some(a) = e.approvals().first() {

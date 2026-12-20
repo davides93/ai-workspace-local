@@ -130,7 +130,7 @@ async fn starting_a_new_run_supersedes_a_run_paused_on_ask_user() {
     let (e, _d, _w) = engine(vec![ask_turn, follow_turn]).await;
     let s = e.create_session("assistant", None).unwrap();
     let origin = RunOrigin { owner: true, questions: true, secrets: true };
-    let run1 = e.start_run_from(&s.id, "riordina i file".into(), None, None, vec![], Some(origin)).await.unwrap();
+    let run1 = e.start_run_from(&s.id, "riordina i file".into(), None, None, None, vec![], Some(origin)).await.unwrap();
 
     // Wait until the first run pauses on the open question.
     for _ in 0..100 {
@@ -168,7 +168,7 @@ async fn starting_a_new_run_declines_open_secret_request_before_starting_normal_
     let (e, _d, _w) = engine(vec![secret_turn, follow_turn]).await;
     let s = e.create_session("assistant", None).unwrap();
     let origin = RunOrigin { owner: true, questions: true, secrets: true };
-    let run1 = e.start_run_from(&s.id, "configura la ricerca".into(), None, None, vec![], Some(origin)).await.unwrap();
+    let run1 = e.start_run_from(&s.id, "configura la ricerca".into(), None, None, None, vec![], Some(origin)).await.unwrap();
 
     for _ in 0..100 {
         if !e.secret_requests().is_empty() {
