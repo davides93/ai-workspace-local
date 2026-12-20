@@ -12,7 +12,7 @@ import type {
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
   ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
-  CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, WebSearchMode, BackupFile, BackupInspect,
   WorkspaceEvent, HarnessSummary,
 } from "./types";
 
@@ -294,6 +294,7 @@ export class HttpTransport implements Transport {
     thinking?: ThinkingMode,
     attachments?: AttachmentUpload[],
     knowledgeCollections?: string[],
+    webSearch?: WebSearchMode,
   ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
@@ -301,6 +302,7 @@ export class HttpTransport implements Transport {
       ...(thinking ? { thinking } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);

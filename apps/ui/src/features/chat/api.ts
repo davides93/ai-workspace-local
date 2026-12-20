@@ -3,7 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode, WebSearchMode } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
@@ -211,10 +211,13 @@ export function useStartRun() {
       thinking?: ThinkingMode;
       attachments?: AttachmentUpload[];
       knowledgeCollections?: string[];
+      webSearch?: WebSearchMode;
     }) =>
-      v.knowledgeCollections?.length
-        ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections)
-        : api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
+      v.webSearch !== undefined
+        ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections?.length ? v.knowledgeCollections : undefined, v.webSearch)
+        : v.knowledgeCollections?.length
+          ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections)
+          : api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
     // The chat reports the failure itself (with the right wording): skip the generic toast.
     meta: { handled: true },
   });

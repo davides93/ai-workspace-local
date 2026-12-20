@@ -719,6 +719,17 @@ pub enum ThinkingMode {
     Deep,
 }
 
+/// Per-run web search preference: `auto` keeps the agent's default tool list, `on` exposes
+/// `web_search` directly (when globally available) and asks the model to ground answers with it,
+/// `off` excludes `web_search` for the agent and its subagents.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WebSearchMode {
+    Auto,
+    On,
+    Off,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct InferenceParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]

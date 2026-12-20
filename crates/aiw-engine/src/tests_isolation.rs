@@ -742,12 +742,12 @@ async fn the_boundary_is_checked_again_when_a_handoff_really_moves_the_conversat
     let agent_of = |id: &str| e.sessions().unwrap().into_iter().find(|x| x.id == id).unwrap().agent_id;
     // To an agent that became apart between the tool call and the move.
     let s = e.create_session("comune", None).unwrap();
-    e.continue_handoff(&s.id, "comune", "auto", "alfa", "passa", 0, None).await;
+    e.continue_handoff(&s.id, "comune", "auto", "alfa", "passa", 0, None, None).await;
     assert_eq!(agent_of(&s.id), "comune", "the conversation moved to an agent apart");
     assert!(e.messages(&s.id).unwrap().iter().any(|m| m.content.contains("rifiutato") && m.content.contains("isolato")));
     // From an agent apart.
     let s2 = e.create_session("alfa", None).unwrap();
-    e.continue_handoff(&s2.id, "alfa", "auto", "comune", "passa", 0, None).await;
+    e.continue_handoff(&s2.id, "alfa", "auto", "comune", "passa", 0, None, None).await;
     assert_eq!(agent_of(&s2.id), "alfa", "the conversation left an agent apart");
 }
 
