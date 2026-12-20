@@ -244,13 +244,14 @@ export function CodeBlock({
               srcDoc={srcdoc}
             />
           ) : mermaidSvg ? (
-            <div className="codeblock-mermaid-stage" role="img" aria-label={t("ui.preview_mermaid_label")}>
-              <div
-                className={cx("codeblock-mermaid-svg", zoom === "fit" && "is-fit")}
-                style={zoom === "fit" ? undefined : { transform: `scale(${zoom})`, transformOrigin: "top center" }}
-                dangerouslySetInnerHTML={{ __html: mermaidSvg }}
-              />
-            </div>
+            // The generated SVG is untrusted (it comes from model output): it lives in a sandboxed, script-less iframe
+            // with the strict preview CSP, never in the app's own DOM.
+            <iframe
+              className="codeblock-iframe is-svg"
+              title={t("ui.preview_mermaid_label")}
+              sandbox={buildPreviewSandbox(false)}
+              srcDoc={buildSrcdoc(mermaidSvg, "svg", false, zoom)}
+            />
           ) : (
             <div className="codeblock-mermaid-loading">{t("ui.preview_mermaid_loading")}</div>
           )}

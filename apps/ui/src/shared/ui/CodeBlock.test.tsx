@@ -153,7 +153,11 @@ describe("Markdown code fences", () => {
 
     // Streaming stops: lazy-loads Mermaid and renders SVG inline with zoom controls and Code toggle.
     rerender(<Markdown text={md} streaming={false} />);
-    await waitFor(() => expect(container.querySelector('[data-testid="mmd-svg"]')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("srcdoc") ?? "").toContain('data-testid="mmd-svg"'));
+    // The generated SVG lives in a script-less sandboxed iframe with the strict CSP, never in the app's DOM.
+    expect(container.querySelector('[data-testid="mmd-svg"]')).toBeNull();
+    expect(container.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+    expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("Content-Security-Policy");
     expect(loadSpy).toHaveBeenCalledTimes(1);
     expect(renderMock).toHaveBeenCalledWith(expect.stringMatching(/^mmd-/), "flowchart TD\n  A --> B");
     expect(screen.getByRole("button", { name: "Ingrandisci" })).toBeInTheDocument();

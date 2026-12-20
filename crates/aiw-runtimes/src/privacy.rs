@@ -207,43 +207,6 @@ impl PrivacyConfig {
         self.mode == PrivacyMode::Off && self.image_policy == ImagePolicy::Allow && self.embed_policy == EmbedPolicy::Allow
     }
 
-    /// Resolves privacy settings from a runtime manifest's effective settings map.
-    ///
-    /// Paired LAN peers (`aiw-peer`) default to passthrough (`Off`, `Allow`, `Allow`) unless
-    /// configured otherwise; all other remote runtimes resolve `mode`, `image_policy`, and
-    /// `embed_policy` independently.
-    pub fn from_settings(manifest_id: &str, settings: &Map<String, Value>) -> Self {
-        let is_peer = manifest_id == "aiw-peer";
-        let mode = settings.get("privacy_mode").and_then(Value::as_str).and_then(PrivacyMode::parse).unwrap_or(if is_peer {
-            PrivacyMode::Off
-        } else {
-            PrivacyMode::Mask
-        });
-        let image_policy = settings.get("image_policy").and_then(Value::as_str).and_then(ImagePolicy::parse).unwrap_or(
-            if is_peer && mode != PrivacyMode::Strict {
-                ImagePolicy::Allow
-            } else {
-                match mode {
-                    PrivacyMode::Strict => ImagePolicy::Block,
-                    PrivacyMode::Mask => ImagePolicy::Strip,
-                    PrivacyMode::Off => ImagePolicy::Allow,
-                }
-            },
-        );
-        let embed_policy = settings.get("embed_policy").and_then(Value::as_str).and_then(EmbedPolicy::parse).unwrap_or(
-            if is_peer && mode == PrivacyMode::Off {
-                EmbedPolicy::Allow
-            } else {
-                match mode {
-                    PrivacyMode::Strict => EmbedPolicy::Block,
-                    PrivacyMode::Mask => EmbedPolicy::Mask,
-                    PrivacyMode::Off => EmbedPolicy::Allow,
-                }
-            },
-        );
-        Self { mode, image_policy, embed_policy }
-    }
-
     /// Resolves privacy settings for a non-loopback runtime using layered precedence:
     /// per-runtime `overrides` > workspace/global `defaults` > built-in manifest fallbacks.
     ///
@@ -1620,24 +1583,28 @@ mod tests {
     }
 
     #[test]
-    fn privacy_config_from_settings_defaults_and_modes() {
+    fn privacy_config_resolve_defaults_and_modes() {
         let empty = Map::new();
-        let remote = PrivacyConfig::from_settings("remote-openai", &empty);
-        assert_eq!(remote, PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Strip, embed_policy: EmbedPolicy::Mask });
+        let defaults = PrivacyDefaults::default();
+        let remote = PrivacyConfig::resolve("remote-openai", None, &empty, defaults);
+        assert_eq!(remote, PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Ask, embed_policy: EmbedPolicy::Mask });
 
-        let peer = PrivacyConfig::from_settings("aiw-peer", &empty);
+        let peer = PrivacyConfig::resolve("aiw-peer", None, &empty, defaults);
         assert_eq!(peer.mode, PrivacyMode::Off);
 
-        let peer_mask = PrivacyConfig::from_settings(
+        let peer_mask = PrivacyConfig::resolve(
             "aiw-peer",
-            json!({"privacy_mode": "mask", "image_policy": "block", "embed_policy": "block"}).as_object().unwrap(),
+            Some(json!({"privacy_mode": "mask", "image_policy": "block", "embed_policy": "block"}).as_object().unwrap()),
+            &empty,
+            defaults,
         );
         assert_eq!(
             peer_mask,
             PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block }
         );
 
-        let strict = PrivacyConfig::from_settings("remote-openai", json!({"privacy_mode": "strict"}).as_object().unwrap());
+        let strict =
+            PrivacyConfig::resolve("remote-openai", Some(json!({"privacy_mode": "strict"}).as_object().unwrap()), &empty, defaults);
         assert_eq!(strict, PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block });
     }
 
@@ -1997,25 +1964,6 @@ mod tests {
             !PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Allow }.is_passthrough()
         );
 
-        // from_settings resolves image_policy and embed_policy even when privacy_mode = off.
-        let off_block_img =
-            PrivacyConfig::from_settings("remote-openai", json!({"privacy_mode": "off", "image_policy": "block"}).as_object().unwrap());
-        assert_eq!(
-            off_block_img,
-            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }
-        );
-        let off_block_embed =
-            PrivacyConfig::from_settings("remote-openai", json!({"privacy_mode": "off", "embed_policy": "block"}).as_object().unwrap());
-        assert_eq!(
-            off_block_embed,
-            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Allow, embed_policy: EmbedPolicy::Block }
-        );
-        let peer_override = PrivacyConfig::from_settings("aiw-peer", json!({"image_policy": "block"}).as_object().unwrap());
-        assert_eq!(
-            peer_override,
-            PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }
-        );
-
         // resolve: off mode preserves workspace image_policy (e.g. repo-tightened block).
         let cfg = PrivacyConfig::resolve(
             "remote-openai",
@@ -2090,17 +2038,15 @@ mod tests {
             PrivacyConfig { mode: PrivacyMode::Off, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Allow }
         );
 
-        // Explicit strict on a peer blocks images (and embeds) in both resolvers; a per-runtime image override still wins.
+        // Explicit strict on a peer blocks images (and embeds); a per-runtime image override still wins.
         let strict_peer = json!({"privacy_mode": "strict"});
-        let from = PrivacyConfig::from_settings("aiw-peer", strict_peer.as_object().unwrap());
-        assert_eq!(from, PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block });
         let res = PrivacyConfig::resolve(
             "aiw-peer",
             Some(strict_peer.as_object().unwrap()),
             &empty,
             PrivacyDefaults { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Allow },
         );
-        assert_eq!(res, from);
+        assert_eq!(res, PrivacyConfig { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block, embed_policy: EmbedPolicy::Block });
         let relaxed = PrivacyConfig::resolve(
             "aiw-peer",
             Some(json!({"privacy_mode": "strict", "image_policy": "allow"}).as_object().unwrap()),

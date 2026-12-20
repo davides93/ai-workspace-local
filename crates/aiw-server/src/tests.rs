@@ -1116,3 +1116,106 @@ fn worktree_handlers_do_not_block_single_tokio_worker() {
         .unwrap();
     });
 }
+
+#[test]
+fn attachment_handlers_do_not_block_single_tokio_worker() {
+    use base64::Engine as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+    use tower::ServiceExt;
+
+    async fn send_raw(app: Router, method: &'static str, path: &str, body: Option<Vec<u8>>) -> (u16, Value) {
+        let mut builder = axum::http::Request::builder().method(method).uri(path);
+        let body = match body {
+            Some(bytes) => {
+                builder = builder.header("content-type", "application/json");
+                Body::from(bytes)
+            }
+            None => Body::empty(),
+        };
+        let req = builder.body(body).unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let status = res.status().as_u16();
+        let bytes = axum::body::to_bytes(res.into_body(), 64 << 20).await.unwrap();
+        let val = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, val)
+    }
+
+    async fn assert_non_blocking(app: Router, label: &str, method: &'static str, path: String, body: Option<Vec<u8>>) -> Value {
+        let done = Arc::new(AtomicBool::new(false));
+        let done_bg = done.clone();
+        let app_bg = app.clone();
+        let t0 = Instant::now();
+        let task = tokio::spawn(async move {
+            let res = send_raw(app_bg, method, &path, body).await;
+            done_bg.store(true, Ordering::SeqCst);
+            (res, Instant::now())
+        });
+
+        tokio::task::yield_now().await;
+        let (st_sys, sys_body) = dispatch(app, "GET", "/api/system", None).await;
+        let concurrent_latency = t0.elapsed();
+        let finished_before_lightweight = done.load(Ordering::SeqCst);
+
+        let ((st, out), end) = task.await.unwrap();
+        let op_latency = end.duration_since(t0);
+        eprintln!(
+            "single-worker latency ({label}): lightweight={concurrent_latency:?}, op={op_latency:?}, op_finished_first={finished_before_lightweight}"
+        );
+
+        assert_eq!(st_sys, 200, "{label}: {sys_body}");
+        assert_eq!(st, 200, "{label}: {out}");
+        assert!(
+            !finished_before_lightweight,
+            "{label}: lightweight GET /api/system was blocked until handler finished (lightweight={concurrent_latency:?}, op={op_latency:?})"
+        );
+        out
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        tokio::spawn(async {
+            let (app, e, _d, _ws) = app().await;
+            let (st, ses) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "planner"}))).await;
+            assert_eq!(st, 200, "{ses}");
+            let sid = ses["id"].as_str().unwrap().to_string();
+
+            // 8 MB PNG payload: exercises base64 decode, disk write, and base64 re-encode on blocking threads.
+            let mut payload = vec![0xABu8; 8 << 20];
+            payload[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&payload);
+            let run_body = serde_json::to_vec(&json!({
+                "input": "Analizza immagine",
+                "attachments": [{
+                    "name": "grande.png",
+                    "mime": "image/png",
+                    "data": encoded,
+                }]
+            }))
+            .unwrap();
+
+            let run =
+                assert_non_blocking(app.clone(), "start_run_8mb_upload", "POST", format!("/api/sessions/{sid}/runs"), Some(run_body)).await;
+            let rid = run["run_id"].as_str().unwrap().to_string();
+            for _ in 0..200 {
+                if e.run_done(&rid) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+
+            let (st, msgs) = dispatch(app.clone(), "GET", &format!("/api/sessions/{sid}/messages"), None).await;
+            assert_eq!(st, 200, "{msgs}");
+            let att_id = msgs[0]["attachments"][0]["id"].as_str().unwrap().to_string();
+
+            let downloaded =
+                assert_non_blocking(app, "get_attachment_8mb_download", "GET", format!("/api/sessions/{sid}/attachments/{att_id}"), None)
+                    .await;
+            assert_eq!(downloaded["name"], "grande.png");
+            assert_eq!(downloaded["mime"], "image/png");
+            assert_eq!(downloaded["data"].as_str().unwrap().len(), encoded.len());
+        })
+        .await
+        .unwrap();
+    });
+}

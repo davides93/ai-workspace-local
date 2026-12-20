@@ -38,10 +38,25 @@ describe("codePreview helpers", () => {
     expect(frag).toContain("<h1>Hello</h1>");
 
     const fullDoc = buildSrcdoc("<!doctype html><html><head><title>T</title></head><body>Hi</body></html>", "html", true);
-    expect(fullDoc).toContain('<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; script-src \'unsafe-inline\'"><title>T</title>');
+    expect(fullDoc.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; script-src \'unsafe-inline\'">')).toBe(true);
+    expect(fullDoc.match(/<!doctype/gi)).toHaveLength(1);
+    expect(fullDoc).toContain("<title>T</title>");
 
     const htmlNoHead = buildSrcdoc("<html><body>Hi</body></html>", "html", false);
-    expect(htmlNoHead).toContain('<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"');
+    expect(htmlNoHead.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(true);
+  });
+
+  it("puts the CSP before any element of the snippet, so nothing placed before <head> can load first", () => {
+    for (const snippet of [
+      '<img src="https://evil.example/x.png"><head><title>T</title></head><body>x</body>',
+      '<link rel="stylesheet" href="https://evil.example/a.css"><html><body>x</body></html>',
+      '  <!DOCTYPE html>\n<img src="https://evil.example/x.png"><head></head>',
+      '<img src="https://evil.example/x.png">',
+    ]) {
+      const doc = buildSrcdoc(snippet, "html", false);
+      expect(doc.indexOf("Content-Security-Policy")).toBeGreaterThan(-1);
+      expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("evil.example"));
+    }
   });
 
   it("wraps SVG snippets with fit-to-width or numeric zoom scale inside srcdoc", () => {
