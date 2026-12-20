@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { navigate } from "../../../app/router";
+import { useUiMode } from "../../../app/useUiMode";
+import { toast } from "../../../shared/lib/toast";
 import { Button, Chip, Led, Pill } from "../../../shared/ui";
 import { useInstallRuntime, useRuntimes } from "../../runtimes/api";
 import type { RuntimeCompat } from "../../../shared/api/types";
@@ -66,20 +68,44 @@ export function RuntimeChips({ runtimes, explain = false }: { runtimes: RuntimeC
 /** One click to install, by itself, the first compatible runtime that AIW knows how to install
  *  (the progress is followed in that runtime's page). Nothing when none can be installed here. */
 function InstallRuntimeAction({ candidates }: { candidates: RuntimeCompat[] }) {
+  const [mode, setMode] = useUiMode();
   const runtimes = useRuntimes();
   const install = useInstallRuntime();
+  const [startedName, setStartedName] = useState<string | null>(null);
   const target = candidates
     .map((c) => runtimes.data?.find((r) => r.id === c.id))
     .find((r) => r && r.install_auto && r.status === "installable");
-  if (!target) return null;
+  if (!target) {
+    if (!startedName || mode === "developer") return null;
+    return <p className="faint text-xs" role="status">{t("models.installazione_in_corso", { name: startedName })}</p>;
+  }
   return (
-    <div className="row">
-      <Button
-        variant="primary" size="sm" icon="download" disabled={install.isPending}
-        onClick={() => install.mutate(target, { onSuccess: () => navigate(`/runtimes/${target.id}`) })}
-      >
-        {install.isPending ? t("models.avvio_l_installazione") : t("models.installa", { name: target.name })}
-      </Button>
+    <div className="stack stack-sm">
+      <div className="row">
+        <Button
+          variant="primary" size="sm" icon="download" disabled={install.isPending || startedName === target.name}
+          onClick={() => install.mutate(target, {
+            onSuccess: () => {
+              if (mode === "developer") {
+                navigate(`/runtimes/${target.id}`);
+              } else {
+                setStartedName(target.name);
+                toast(t("models.installazione_avviata_toast", { name: target.name }));
+              }
+            },
+          })}
+        >
+          {install.isPending ? t("models.avvio_l_installazione") : t("models.installa", { name: target.name })}
+        </Button>
+        {mode === "simple" && (
+          <Button size="sm" variant="ghost" onClick={() => { setMode("developer"); navigate(`/runtimes/${target.id}`); }}>
+            {t("models.apri_i_runtime_in_sviluppatore")}
+          </Button>
+        )}
+      </div>
+      {mode === "simple" && startedName === target.name && (
+        <p className="faint text-xs" role="status">{t("models.installazione_in_corso", { name: target.name })}</p>
+      )}
     </div>
   );
 }
