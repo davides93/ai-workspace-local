@@ -82,7 +82,12 @@ describe("KB citations model", () => {
       { type: "TOOL_CALL_START", toolCallId: "tc-kb", toolCallName: "kb_search" },
       { type: "TOOL_CALL_ARGS", toolCallId: "tc-kb", delta: '{"query":"recesso"}' },
       { type: "TOOL_CALL_END", toolCallId: "tc-kb" },
-      { type: "TOOL_CALL_RESULT", messageId: "tr-kb", toolCallId: "tc-kb", content: "[1] [contratto.pdf · parte 2]\nPreavviso di 30 giorni." },
+      {
+        type: "TOOL_CALL_RESULT",
+        messageId: "tr-kb",
+        toolCallId: "tc-kb",
+        content: "[1] [contratto.pdf · parte 2]\nPreavviso di 30 giorni.",
+      },
       {
         type: "CUSTOM",
         name: CITATIONS_EVENT,

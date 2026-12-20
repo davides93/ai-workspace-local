@@ -89,7 +89,9 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
 
     await user.type(box(), "Quanto costa l'affitto?{Enter}");
     await waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
-    expect(startRun).toHaveBeenCalledWith("ses_pdf", "Quanto costa l'affitto?", undefined, "auto", undefined, ["kbk_demo_casa"]);
+    expect(startRun).toHaveBeenCalledWith("ses_pdf", "Quanto costa l'affitto?", undefined, "auto", undefined, [
+      "kbk_demo_casa",
+    ]);
   });
 
   it("enables the # popover, folder picker, multi-collection structured send, and /documents navigation in Developer mode", async () => {
@@ -124,7 +126,10 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     // Send prompt: input stays clean and both collection IDs are sent structurally
     await user.type(box(), "Confronta i due documenti{Enter}");
     await waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
-    expect(startRun).toHaveBeenCalledWith("ses_pdf", "Confronta i due documenti", undefined, "auto", undefined, ["kbk_demo_casa", second.id]);
+    expect(startRun).toHaveBeenCalledWith("ses_pdf", "Confronta i due documenti", undefined, "auto", undefined, [
+      "kbk_demo_casa",
+      second.id,
+    ]);
 
     // Manage documents navigates to /documents in Developer mode
     await user.click(screen.getByRole("button", { name: "Allega documenti" }));

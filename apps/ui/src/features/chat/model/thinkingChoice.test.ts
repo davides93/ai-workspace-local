@@ -49,7 +49,17 @@ describe("Ragionamento chosen in a conversation", () => {
     expect(storage.data.has("aiw.chat.thinking.s1")).toBe(false);
   });
   it("still works for this page when the storage throws", async () => {
-    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } });
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+      removeItem: () => {
+        throw new Error("blocked");
+      },
+    });
     const m = await load();
     expect(() => m.setThinkingChoice("s1", "deep")).not.toThrow();
     expect(m.getThinkingChoice("s1")).toBe("deep");

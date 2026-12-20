@@ -1,5 +1,5 @@
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useApi } from "../api/context";
 import type { WorkspaceEvent, WorkspaceTopic } from "../api/types";
 import { qk } from "./keys";

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SECRET_MASK, type DownloadProgress } from "../types";
+import { type DownloadProgress, SECRET_MASK } from "../types";
 import { MockTransport, urlDest } from "./index";
 
 // Basic contract of the demo transport for the model hub (docs/architecture/model-hub.md §3-§4).
@@ -45,11 +45,17 @@ describe("model hub: providers and search", () => {
     expect(mlx.items.every((m) => m.formats.includes("mlx"))).toBe(true);
     const qwen = await api.searchModels({ provider: "hf", q: "qwen" });
     expect(qwen.items.length).toBeGreaterThan(0);
-    expect(qwen.items.every((m) => /qwen/i.test(`${m.id} ${m.name} ${m.publisher}`) || m.tags.some((t) => /qwen/i.test(t)))).toBe(true);
+    expect(
+      qwen.items.every((m) => /qwen/i.test(`${m.id} ${m.name} ${m.publisher}`) || m.tags.some((t) => /qwen/i.test(t))),
+    ).toBe(true);
   });
 
   it("covers about twenty results across hf, modelscope and ollama", async () => {
-    const counts = await Promise.all(["hf", "modelscope", "ollama"].map(async (provider) => (await api.searchModels({ provider, q: "", limit: 50 })).items.length));
+    const counts = await Promise.all(
+      ["hf", "modelscope", "ollama"].map(
+        async (provider) => (await api.searchModels({ provider, q: "", limit: 50 })).items.length,
+      ),
+    );
     const total = counts.reduce((a, b) => a + b, 0);
     expect(total).toBeGreaterThanOrEqual(20);
     expect(total).toBeLessThanOrEqual(30);
@@ -183,7 +189,10 @@ describe("model hub: downloads", () => {
     expect(added.removable).toBe(true);
     expect(added.runtime_compat.length).toBeGreaterThan(0);
     // The variant is now flagged as installed.
-    const [detail] = await Promise.all([api.remoteModel("hf", "google/gemma-4-27b-it-GGUF"), vi.advanceTimersByTimeAsync(500)]);
+    const [detail] = await Promise.all([
+      api.remoteModel("hf", "google/gemma-4-27b-it-GGUF"),
+      vi.advanceTimersByTimeAsync(500),
+    ]);
     expect(detail.variants.find((v) => v.id === "Q4_K_M")!.installed).toBe(true);
   });
 
@@ -267,7 +276,11 @@ describe("other v0.4 methods", () => {
     await api.setPolicy(rules);
 
     const { hooks } = await api.hooks();
-    expect(hooks[0]).toMatchObject({ event: expect.any(String), command: expect.any(String), timeout_s: expect.any(Number) });
+    expect(hooks[0]).toMatchObject({
+      event: expect.any(String),
+      command: expect.any(String),
+      timeout_s: expect.any(Number),
+    });
     expect((await api.setHooks([])).hooks).toEqual([]);
     expect((await api.hooks()).hooks).toEqual([]);
     await api.setHooks(hooks);
@@ -295,15 +308,38 @@ describe("other v0.4 methods", () => {
     expect(clearedFlags.pinned_at).toBeUndefined();
     expect(clearedFlags.archived_at).toBeUndefined();
 
-    await api.saveProfile({ id: "p-tmp", name: "Temporaneo", runtime_id: "llama-server", model: "gemma-4-e4b-q4_k_m", params: {} });
-    await api.saveAgent({ id: "a-tmp", name: "Tmp", description: "", inference_profile: "p-tmp", system_prompt: "", tools: [], mode: "ask", sandbox: "read-only", max_turns: 5 });
+    await api.saveProfile({
+      id: "p-tmp",
+      name: "Temporaneo",
+      runtime_id: "llama-server",
+      model: "gemma-4-e4b-q4_k_m",
+      params: {},
+    });
+    await api.saveAgent({
+      id: "a-tmp",
+      name: "Tmp",
+      description: "",
+      inference_profile: "p-tmp",
+      system_prompt: "",
+      tools: [],
+      mode: "ask",
+      sandbox: "read-only",
+      max_turns: 5,
+    });
     await expect(api.deleteProfile("p-tmp")).rejects.toThrow(/Tmp/);
     await api.deleteAgent("a-tmp");
     await api.deleteProfile("p-tmp");
     expect((await api.agents()).some((a) => a.id === "a-tmp")).toBe(false);
     expect((await api.profiles()).some((p) => p.id === "p-tmp")).toBe(false);
 
-    await api.saveWorkflow({ id: "wf-tmp", name: "Tmp", enabled: false, trigger: { kind: "manual" }, inputs: {}, steps: [] });
+    await api.saveWorkflow({
+      id: "wf-tmp",
+      name: "Tmp",
+      enabled: false,
+      trigger: { kind: "manual" },
+      inputs: {},
+      steps: [],
+    });
     await api.deleteWorkflow("wf-tmp");
     expect((await api.workflows()).some((w) => w.id === "wf-tmp")).toBe(false);
   });
@@ -313,17 +349,35 @@ describe("other v0.4 methods", () => {
     expect(demo[0]).toMatchObject({ id: "studio", token: SECRET_MASK });
     const base = { id: "tmp", name: "Tmp", url: "http://h:7777", token: "segreto", description: "" };
     await expect(api.saveRemoteAgent({ ...base, id: "a b" })).rejects.toMatchObject({ status: 400 });
-    await expect(api.saveRemoteAgent({ ...base, id: "peer-x" })).rejects.toMatchObject({ message: expect.stringContaining("riservati") });
-    await expect(api.saveRemoteAgent({ ...base, name: " " })).rejects.toMatchObject({ message: "il nome dell'agente remoto è obbligatorio" });
-    await expect(api.saveRemoteAgent({ ...base, url: "ftp://x" })).rejects.toMatchObject({ message: expect.stringContaining("http(s)") });
+    await expect(api.saveRemoteAgent({ ...base, id: "peer-x" })).rejects.toMatchObject({
+      message: expect.stringContaining("riservati"),
+    });
+    await expect(api.saveRemoteAgent({ ...base, name: " " })).rejects.toMatchObject({
+      message: "il nome dell'agente remoto è obbligatorio",
+    });
+    await expect(api.saveRemoteAgent({ ...base, url: "ftp://x" })).rejects.toMatchObject({
+      message: expect.stringContaining("http(s)"),
+    });
     const saved = await api.saveRemoteAgent(base);
     expect(saved.token).toBe(SECRET_MASK);
     // Sending the mask back keeps the stored token: nothing leaks, nothing is lost.
     await api.saveRemoteAgent({ ...saved, description: "nuova" });
-    expect((await api.remoteAgents()).find((r) => r.id === "tmp")).toMatchObject({ token: SECRET_MASK, description: "nuova" });
+    expect((await api.remoteAgents()).find((r) => r.id === "tmp")).toMatchObject({
+      token: SECRET_MASK,
+      description: "nuova",
+    });
 
-    await api.saveTeam({ id: "t-rem", name: "Con remoto", description: "", strategy: "parallel", members: [{ agent: "remote:tmp", role: "" }] });
-    await expect(api.deleteRemoteAgent("tmp")).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Con remoto") });
+    await api.saveTeam({
+      id: "t-rem",
+      name: "Con remoto",
+      description: "",
+      strategy: "parallel",
+      members: [{ agent: "remote:tmp", role: "" }],
+    });
+    await expect(api.deleteRemoteAgent("tmp")).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("Con remoto"),
+    });
     await api.deleteTeam("t-rem");
     await api.deleteRemoteAgent("tmp");
     await expect(api.deleteRemoteAgent("tmp")).rejects.toMatchObject({ status: 404 });
@@ -332,31 +386,63 @@ describe("other v0.4 methods", () => {
   it("saves, validates and deletes teams like the engine, and protects the agents they use", async () => {
     const demo = await api.teams();
     expect(demo.map((t) => t.id)).toContain("revisione");
-    const base = { id: "t-tmp", name: "Tmp", description: "", strategy: "pipeline" as const, members: [{ agent: "coder", role: "scrive" }] };
-    await expect(api.saveTeam({ ...base, strategy: "coro" as never })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("strategia non valida") });
-    await expect(api.saveTeam({ ...base, members: [] })).rejects.toMatchObject({ message: "un team ha da 1 a 8 membri" });
-    await expect(api.saveTeam({ ...base, members: [base.members[0], base.members[0]] })).rejects.toMatchObject({ message: expect.stringContaining("compare più volte") });
-    await expect(api.saveTeam({ ...base, members: [{ agent: "ghost", role: "" }] })).rejects.toMatchObject({ message: "l'agente `ghost` non esiste" });
-    await expect(api.saveTeam({ ...base, strategy: "supervisor" })).rejects.toMatchObject({ message: expect.stringContaining("richiede un supervisore") });
-    await expect(api.saveTeam({ ...base, strategy: "supervisor", supervisor: "coder" })).rejects.toMatchObject({ message: expect.stringContaining("non può essere anche un membro") });
-    await expect(api.saveTeam({ ...base, budget: { max_tokens: 0 } })).rejects.toMatchObject({ message: expect.stringContaining("budget.max_tokens") });
+    const base = {
+      id: "t-tmp",
+      name: "Tmp",
+      description: "",
+      strategy: "pipeline" as const,
+      members: [{ agent: "coder", role: "scrive" }],
+    };
+    await expect(api.saveTeam({ ...base, strategy: "coro" as never })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("strategia non valida"),
+    });
+    await expect(api.saveTeam({ ...base, members: [] })).rejects.toMatchObject({
+      message: "un team ha da 1 a 8 membri",
+    });
+    await expect(api.saveTeam({ ...base, members: [base.members[0], base.members[0]] })).rejects.toMatchObject({
+      message: expect.stringContaining("compare più volte"),
+    });
+    await expect(api.saveTeam({ ...base, members: [{ agent: "ghost", role: "" }] })).rejects.toMatchObject({
+      message: "l'agente `ghost` non esiste",
+    });
+    await expect(api.saveTeam({ ...base, strategy: "supervisor" })).rejects.toMatchObject({
+      message: expect.stringContaining("richiede un supervisore"),
+    });
+    await expect(api.saveTeam({ ...base, strategy: "supervisor", supervisor: "coder" })).rejects.toMatchObject({
+      message: expect.stringContaining("non può essere anche un membro"),
+    });
+    await expect(api.saveTeam({ ...base, budget: { max_tokens: 0 } })).rejects.toMatchObject({
+      message: expect.stringContaining("budget.max_tokens"),
+    });
     await expect(api.saveTeam({ ...base, members: [{ agent: "remote:r1", role: "" }] })).resolves.toBeDefined();
 
     await api.saveTeam({ ...base, members: [{ agent: "browser", role: "" }] });
-    await expect(api.deleteAgent("browser")).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/usato dai team: .*Tmp/) });
+    await expect(api.deleteAgent("browser")).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/usato dai team: .*Tmp/),
+    });
     await api.deleteTeam("t-tmp");
     await expect(api.deleteTeam("t-tmp")).rejects.toMatchObject({ status: 404 });
     expect((await api.teams()).some((t) => t.id === "t-tmp")).toBe(false);
   });
 
   it("saves, runs and compares evaluation suites like the engine does", async () => {
-    const suite = { id: "ev-tmp", name: "Tmp", tasks: [{ id: "t", prompt: "crea note.md", graders: [{ kind: "file_exists", path: "note.md" }] }] };
+    const suite = {
+      id: "ev-tmp",
+      name: "Tmp",
+      tasks: [{ id: "t", prompt: "crea note.md", graders: [{ kind: "file_exists", path: "note.md" }] }],
+    };
     expect((await api.evalSuites()).some((s) => s.id === "esempio")).toBe(true);
     expect((await api.saveEvalSuite(suite)).id).toBe("ev-tmp");
     // Refused with the reason, as the server does.
     await expect(api.saveEvalSuite({ ...suite, tasks: [] })).rejects.toThrow(/almeno un task/);
-    await expect(api.saveEvalSuite({ ...suite, tasks: [{ id: "t", prompt: "x", graders: [{ kind: "judge", criteria: " " }] }] })).rejects.toThrow(/criteri/);
-    await expect(api.saveEvalSuite({ ...suite, tasks: [{ id: "t", prompt: "x", graders: [{ kind: "command", run: "ls" }] }] })).rejects.toThrow(/command/);
+    await expect(
+      api.saveEvalSuite({ ...suite, tasks: [{ id: "t", prompt: "x", graders: [{ kind: "judge", criteria: " " }] }] }),
+    ).rejects.toThrow(/criteri/);
+    await expect(
+      api.saveEvalSuite({ ...suite, tasks: [{ id: "t", prompt: "x", graders: [{ kind: "command", run: "ls" }] }] }),
+    ).rejects.toThrow(/command/);
     await expect(api.saveEvalSuite({ ...suite, agent: "fantasma" })).rejects.toThrow(/fantasma/);
 
     vi.useFakeTimers();
@@ -440,7 +526,10 @@ describe("other v0.4 methods", () => {
     const api = new MockTransport();
     const connector = async () => (await api.tools()).filter((t) => /^(calendar|mail)_/.test(t.name));
     expect((await connector()).map((t) => [t.name, t.risk, t.available])).toEqual([
-      ["calendar_today", "read", false], ["calendar_upcoming", "read", false], ["mail_recent", "read", false], ["mail_search", "read", false],
+      ["calendar_today", "read", false],
+      ["calendar_upcoming", "read", false],
+      ["mail_recent", "read", false],
+      ["mail_search", "read", false],
     ]);
     expect((await connector())[0].unavailable_reason).toMatch(/Calendario e posta/);
     const schema = (await api.config()).schema.properties;
@@ -482,9 +571,19 @@ describe("other v0.4 methods", () => {
   it("answers the background check like the engine and keeps the phone side in step with the settings", async () => {
     const api = new MockTransport();
     // The demo runs on a computer: no background jobs, no notification permission.
-    expect(await api.backgroundStatus()).toMatchObject({ platform: "desktop", supported: false, notifications: "unsupported", scheduled: false });
+    expect(await api.backgroundStatus()).toMatchObject({
+      platform: "desktop",
+      supported: false,
+      notifications: "unsupported",
+      scheduled: false,
+    });
     api.phone = "android";
-    expect(await api.backgroundStatus()).toMatchObject({ platform: "android", supported: true, notifications: "not_determined", scheduled: false });
+    expect(await api.backgroundStatus()).toMatchObject({
+      platform: "android",
+      supported: true,
+      notifications: "not_determined",
+      scheduled: false,
+    });
     expect((await api.backgroundConfigure()).scheduled).toBe(true);
     expect((await api.backgroundRequestNotifications()).notifications).toBe("granted");
     expect((await api.backgroundCheckNow()).platform).toBe("android");
@@ -572,13 +671,20 @@ describe("other v0.4 methods", () => {
   it("optimizes a prompt in the background and applies a variant only on request, like the engine does", async () => {
     await expect(api.startPromptOptimization("esempio", { agent: "fantasma" })).rejects.toThrow(/non trovato/);
     await expect(api.startPromptOptimization("nessuna", { agent: "operator" })).rejects.toThrow(/non trovata/);
-    await expect(api.startPromptOptimization("esempio", { agent: "operator", variants: 6 })).rejects.toThrow(/variants/);
+    await expect(api.startPromptOptimization("esempio", { agent: "operator", variants: 6 })).rejects.toThrow(
+      /variants/,
+    );
     await expect(api.startPromptOptimization("esempio", { agent: "operator", repeat: 0 })).rejects.toThrow(/repeat/);
 
     const promptBefore = (await api.agents()).find((a) => a.id === "operator")!.system_prompt;
     vi.useFakeTimers();
     const started = await api.startPromptOptimization("esempio", { agent: "operator", variants: 2 });
-    expect(started).toMatchObject({ status: "running", suite_id: "esempio", agent_id: "operator", base_prompt: promptBefore });
+    expect(started).toMatchObject({
+      status: "running",
+      suite_id: "esempio",
+      agent_id: "operator",
+      base_prompt: promptBefore,
+    });
     await expect(api.applyPromptOptimization(started.id, 0)).rejects.toThrow(/in corso/);
     await vi.advanceTimersByTimeAsync(4000);
     vi.useRealTimers();
@@ -617,9 +723,25 @@ describe("backend fixes in the demo", () => {
   it("lists the tools of the agent loop as internal, always on, and refuses to switch them (400)", async () => {
     const api = new MockTransport();
     const internal = (await api.tools()).filter((t) => t.source === "internal");
-    expect(internal.map((t) => t.name).sort()).toEqual(["agent", "code", "handoff", "kb_search", "memory_forget", "memory_save", "memory_search", "memory_update", "render_ui", "skill", "team_state", "todo"]);
+    expect(internal.map((t) => t.name).sort()).toEqual([
+      "agent",
+      "code",
+      "handoff",
+      "kb_search",
+      "memory_forget",
+      "memory_save",
+      "memory_search",
+      "memory_update",
+      "render_ui",
+      "skill",
+      "team_state",
+      "todo",
+    ]);
     expect(internal.every((t) => t.enabled && t.available && t.risk === "read")).toBe(true);
-    await expect(api.setToolEnabled("todo", false)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("strumento interno") });
+    await expect(api.setToolEnabled("todo", false)).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("strumento interno"),
+    });
     await expect(api.setToolEnabled("nope", false)).rejects.toMatchObject({ status: 404 });
     await api.setToolEnabled("shell", false);
     await api.setToolEnabled("shell", true);
@@ -631,7 +753,11 @@ describe("backend fixes in the demo", () => {
     const pg = list.find((s) => s.name === "postgres")!;
     const notes = list.find((s) => s.name === "appunti")!;
     expect([pg.status, notes.status]).toEqual(["unreachable", "auth_required"]);
-    expect(list.find((s) => s.name === "github")!.capabilities).toEqual({ tools: true, resources: false, prompts: true });
+    expect(list.find((s) => s.name === "github")!.capabilities).toEqual({
+      tools: true,
+      resources: false,
+      prompts: true,
+    });
     expect((await api.reconnectMcpServer(pg.id)).status).toBe("connected");
     await expect(api.reconnectMcpServer("nope")).rejects.toMatchObject({ status: 404 });
     expect(await api.mcpOAuthStart(notes.id)).toEqual({ authorization_url: "" });
@@ -662,26 +788,51 @@ describe("backend fixes in the demo", () => {
     const changed = await api.saveMcpServer({ ...gh, headers: { Authorization: "Bearer nuovo" } });
     expect(changed.headers).toEqual({ Authorization: "••••••" });
     // A mask with nothing behind it is dropped.
-    const fresh = await api.saveMcpServer({ name: "x", transport: "http", url: "http://127.0.0.1:1/mcp", headers: { "X-Token": "••••••" } });
+    const fresh = await api.saveMcpServer({
+      name: "x",
+      transport: "http",
+      url: "http://127.0.0.1:1/mcp",
+      headers: { "X-Token": "••••••" },
+    });
     expect(fresh.headers).toEqual({});
   });
 
   it("validates an MCP server like the engine", async () => {
     const api = new MockTransport();
-    await expect(api.saveMcpServer({ name: " ", transport: "stdio", command: "npx" })).rejects.toMatchObject({ status: 400, message: "serve un nome" });
-    await expect(api.saveMcpServer({ name: "a", transport: "stdio" })).rejects.toMatchObject({ message: "un server MCP stdio richiede il comando da avviare" });
-    await expect(api.saveMcpServer({ name: "a", transport: "http" })).rejects.toMatchObject({ message: "un server MCP http richiede l'indirizzo (url)" });
-    await expect(api.saveMcpServer({ name: "a", transport: "http", url: "ftp://x" })).rejects.toMatchObject({ message: expect.stringContaining("indirizzo MCP non valido: ftp://x") });
-    await expect(api.saveMcpServer({ name: "a", transport: "ws" as never })).rejects.toMatchObject({ message: expect.stringContaining("non valido: usa stdio o http") });
+    await expect(api.saveMcpServer({ name: " ", transport: "stdio", command: "npx" })).rejects.toMatchObject({
+      status: 400,
+      message: "serve un nome",
+    });
+    await expect(api.saveMcpServer({ name: "a", transport: "stdio" })).rejects.toMatchObject({
+      message: "un server MCP stdio richiede il comando da avviare",
+    });
+    await expect(api.saveMcpServer({ name: "a", transport: "http" })).rejects.toMatchObject({
+      message: "un server MCP http richiede l'indirizzo (url)",
+    });
+    await expect(api.saveMcpServer({ name: "a", transport: "http", url: "ftp://x" })).rejects.toMatchObject({
+      message: expect.stringContaining("indirizzo MCP non valido: ftp://x"),
+    });
+    await expect(api.saveMcpServer({ name: "a", transport: "ws" as never })).rejects.toMatchObject({
+      message: expect.stringContaining("non valido: usa stdio o http"),
+    });
   });
 
   it("validates an agent like the engine", async () => {
     const api = new MockTransport();
     const base = (await api.agents())[0];
-    await expect(api.saveAgent({ ...base, max_turns: 0 })).rejects.toMatchObject({ status: 400, message: "max_turns deve essere almeno 1" });
-    await expect(api.saveAgent({ ...base, inference_profile: "ghost" })).rejects.toMatchObject({ message: "il profilo di inferenza `ghost` non esiste" });
-    await expect(api.saveAgent({ ...base, tools: ["read_file", "writ_file", "ghost"] })).rejects.toMatchObject({ message: expect.stringContaining("strumenti sconosciuti: writ_file, ghost") });
-    await expect(api.saveAgent({ ...base, tools: ["*", "mcp__x__y", "todo", "render_ui", "code"] })).resolves.toBeDefined();
+    await expect(api.saveAgent({ ...base, max_turns: 0 })).rejects.toMatchObject({
+      status: 400,
+      message: "max_turns deve essere almeno 1",
+    });
+    await expect(api.saveAgent({ ...base, inference_profile: "ghost" })).rejects.toMatchObject({
+      message: "il profilo di inferenza `ghost` non esiste",
+    });
+    await expect(api.saveAgent({ ...base, tools: ["read_file", "writ_file", "ghost"] })).rejects.toMatchObject({
+      message: expect.stringContaining("strumenti sconosciuti: writ_file, ghost"),
+    });
+    await expect(
+      api.saveAgent({ ...base, tools: ["*", "mcp__x__y", "todo", "render_ui", "code"] }),
+    ).resolves.toBeDefined();
   });
 
   it("answers 404 for a session that is gone", async () => {
@@ -701,16 +852,27 @@ describe("backend fixes in the demo", () => {
     const s = await api.createSession({ agent_id: "operator" });
     const a = await api.startRun(s.id, "uno", undefined, "deep");
     const b = await api.startRun(s.id, "due");
-    expect(api.runThinking).toEqual([{ runId: a.run_id, thinking: "deep" }, { runId: b.run_id, thinking: undefined }]);
+    expect(api.runThinking).toEqual([
+      { runId: a.run_id, thinking: "deep" },
+      { runId: b.run_id, thinking: undefined },
+    ]);
   });
 
   it("persists, validates, branches, and clears session inference_overrides and system_prompt", async () => {
     const api = new MockTransport();
     const s = await api.createSession({ agent_id: "operator" });
-    await expect(api.patchSession(s.id, { inference_overrides: { temperature: 2.5 } })).rejects.toMatchObject({ status: 400 });
-    await expect(api.patchSession(s.id, { inference_overrides: { top_p: 1.5 } })).rejects.toMatchObject({ status: 400 });
-    await expect(api.patchSession(s.id, { inference_overrides: { max_tokens: 0 } })).rejects.toMatchObject({ status: 400 });
-    await expect(api.patchSession(s.id, { inference_overrides: { context: -1 } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.patchSession(s.id, { inference_overrides: { temperature: 2.5 } })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.patchSession(s.id, { inference_overrides: { top_p: 1.5 } })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.patchSession(s.id, { inference_overrides: { max_tokens: 0 } })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.patchSession(s.id, { inference_overrides: { context: -1 } })).rejects.toMatchObject({
+      status: 400,
+    });
 
     const patched = await api.patchSession(s.id, {
       mode: "auto",
@@ -756,16 +918,28 @@ describe("backend fixes in the demo", () => {
     expect(run_id).toMatch(/^run_/);
     const [m] = await api.messages(s.id);
     expect(m.content).toBe("");
-    expect(m.attachments).toMatchObject([{ name: "foto.png", mime: "image/png", kind: "image" }, { name: "note.md", kind: "text", size: 6 }]);
+    expect(m.attachments).toMatchObject([
+      { name: "foto.png", mime: "image/png", kind: "image" },
+      { name: "note.md", kind: "text", size: 6 },
+    ]);
     expect(JSON.stringify(m)).not.toContain(png);
-    expect(await api.getAttachment(s.id, m.attachments![0].id)).toEqual({ name: "foto.png", mime: "image/png", data: png });
+    expect(await api.getAttachment(s.id, m.attachments![0].id)).toEqual({
+      name: "foto.png",
+      mime: "image/png",
+      data: png,
+    });
     expect((await api.sessions()).find((x) => x.id === s.id)?.title).toBe("foto.png");
     await expect(api.getAttachment(s.id, "att_none")).rejects.toMatchObject({ status: 404 });
     // limits and empty messages
     const many = Array.from({ length: 9 }, (_, i) => ({ name: `${i}.txt`, mime: "", data: btoa("x") }));
-    await expect(api.startRun(s.id, "ciao", undefined, undefined, many)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("al massimo 8 file") });
+    await expect(api.startRun(s.id, "ciao", undefined, undefined, many)).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("al massimo 8 file"),
+    });
     const big = btoa("a".repeat(10 * 1024 * 1024 + 1));
-    await expect(api.startRun(s.id, "ciao", undefined, undefined, [{ name: "grande.txt", mime: "", data: big }])).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.startRun(s.id, "ciao", undefined, undefined, [{ name: "grande.txt", mime: "", data: big }]),
+    ).rejects.toMatchObject({ status: 400 });
     await expect(api.startRun(s.id, "  ")).rejects.toMatchObject({ status: 400 });
     await api.deleteSession(s.id);
     await expect(api.getAttachment(s.id, m.attachments![0].id)).rejects.toMatchObject({ status: 404 });
@@ -781,7 +955,9 @@ describe("backend fixes in the demo", () => {
     expect(second.id).toBe(first.id);
     expect(second.note).toBeUndefined();
     expect(await api.sessionFeedback("ses_bug")).toEqual([second]);
-    await expect(api.setFeedback("ses_bug", msgs.find((m) => m.role === "user")!.id, 1)).rejects.toMatchObject({ status: 400 });
+    await expect(api.setFeedback("ses_bug", msgs.find((m) => m.role === "user")!.id, 1)).rejects.toMatchObject({
+      status: 400,
+    });
     await expect(api.setFeedback("ses_bug", answer.id, 2 as never)).rejects.toMatchObject({ status: 400 });
     await expect(api.setFeedback("ses_bug", answer.id, -1, "x".repeat(2001))).rejects.toMatchObject({ status: 400 });
     await expect(api.setFeedback("ses_none", answer.id, 1)).rejects.toMatchObject({ status: 404 });
@@ -816,13 +992,17 @@ describe("the scripted browser run", () => {
       const v = (images[0] as { value: { toolCallId: string; mime: string; data: string } }).value;
       expect(v.mime).toBe("image/png");
       expect(v.data.startsWith("data:")).toBe(false);
-      expect([...atob(v.data).slice(0, 8)].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("")).toBe("89504e470d0a1a0a");
+      expect([...atob(v.data).slice(0, 8)].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("")).toBe(
+        "89504e470d0a1a0a",
+      );
       const start = events.findIndex((e) => e.type === "TOOL_CALL_START" && e.toolCallId === v.toolCallId);
       const result = events.findIndex((e) => e.type === "TOOL_CALL_RESULT" && e.toolCallId === v.toolCallId);
       const at = events.indexOf(images[0]);
       expect(start).toBeLessThan(at);
       expect(at).toBeLessThan(result);
-      expect(events.find((e) => e.type === "TOOL_CALL_START" && e.toolCallId === v.toolCallId)).toMatchObject({ toolCallName: "browser_screenshot" });
+      expect(events.find((e) => e.type === "TOOL_CALL_START" && e.toolCallId === v.toolCallId)).toMatchObject({
+        toolCallName: "browser_screenshot",
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -867,9 +1047,13 @@ describe("direct URL downloads", () => {
   it("land in a folder of their own per URL: url/<host>[_<port>]/<name>-<hash>/<file>", () => {
     const a = urlDest("https://modelli.example.org/m/qwen3-4b-Q4_K_M.gguf", "qwen3-4b-Q4_K_M.gguf");
     const b = urlDest("https://modelli.example.org/altro/qwen3-4b-Q4_K_M.gguf", "qwen3-4b-Q4_K_M.gguf");
-    expect(a).toMatch(/^~\/\.aiw\/models\/url\/modelli\.example\.org\/qwen3-4b-Q4_K_M-[0-9a-f]{8}\/qwen3-4b-Q4_K_M\.gguf$/);
+    expect(a).toMatch(
+      /^~\/\.aiw\/models\/url\/modelli\.example\.org\/qwen3-4b-Q4_K_M-[0-9a-f]{8}\/qwen3-4b-Q4_K_M\.gguf$/,
+    );
     expect(a).not.toBe(b);
-    expect(urlDest("http://192.168.1.5:8080/x/m.gguf", "m.gguf")).toMatch(/\/url\/192\.168\.1\.5_8080\/m-[0-9a-f]{8}\/m\.gguf$/);
+    expect(urlDest("http://192.168.1.5:8080/x/m.gguf", "m.gguf")).toMatch(
+      /\/url\/192\.168\.1\.5_8080\/m-[0-9a-f]{8}\/m\.gguf$/,
+    );
   });
 });
 
@@ -882,13 +1066,27 @@ describe("voice mode (demo)", () => {
     expect(v.models).toContain("ggml-large-v3-turbo-q5_0");
     expect(v.language).toBe("it");
     const view = await api.config();
-    expect(Object.keys(view.schema.properties).filter((k) => k.startsWith("voice."))).toEqual(["voice.language", "voice.stt_runtime", "voice.stt_model", "voice.tts_voice", "voice.tts.engine", "voice.tts.voice", "voice.tts.speed", "voice.tts.server_url", "voice.tts.server_model"]);
+    expect(Object.keys(view.schema.properties).filter((k) => k.startsWith("voice."))).toEqual([
+      "voice.language",
+      "voice.stt_runtime",
+      "voice.stt_model",
+      "voice.tts_voice",
+      "voice.tts.engine",
+      "voice.tts.voice",
+      "voice.tts.speed",
+      "voice.tts.server_url",
+      "voice.tts.server_model",
+    ]);
   });
 
   it("offers the interface mode, simple by default, and saves a change in a layer", async () => {
     const api = new MockTransport();
     const view = await api.config();
-    expect(view.schema.properties["ui.mode"]).toMatchObject({ enum: ["simple", "developer"], default: "simple", title: "Modalità dell'interfaccia" });
+    expect(view.schema.properties["ui.mode"]).toMatchObject({
+      enum: ["simple", "developer"],
+      default: "simple",
+      title: "Modalità dell'interfaccia",
+    });
     expect(view.effective["ui.mode"] ?? view.schema.properties["ui.mode"].default).toBe("simple");
     expect((await api.setConfig("global", "ui.mode", "developer")).effective["ui.mode"]).toBe("developer");
     expect((await api.setConfig("global", "ui.mode", null)).effective["ui.mode"]).toBe("simple");
@@ -997,7 +1195,9 @@ describe("fine-tuning", () => {
   it("explains the device and refuses a dataset with too few examples", async () => {
     const d = await api.trainDoctor();
     expect(d.trainers.map((t) => t.id)).toEqual(["mlx-lm-lora", "trl", "unsloth"]);
-    await expect(api.buildDataset({ method: "sft", agent: "planner" })).rejects.toThrow(/almeno 10 esempi.*ne ho trovati 3/);
+    await expect(api.buildDataset({ method: "sft", agent: "planner" })).rejects.toThrow(
+      /almeno 10 esempi.*ne ho trovati 3/,
+    );
     await expect(api.buildDataset({ method: "sft", sources: ["eval"] })).rejects.toThrow(/report di valutazione/);
     await expect(api.buildDataset({ method: "sft", sources: ["boh"] })).rejects.toThrow(/sorgente/);
     const ds = await api.buildDataset({ method: "sft", name: "Nuovo" });
@@ -1013,7 +1213,10 @@ describe("fine-tuning", () => {
     await expect(api.saveAgent({ ...base, candidate_profiles: ["fantasma"] })).rejects.toThrow(/non esiste/);
     await api.saveAgent({ ...base, candidate_profiles: ["balanced", "fast-local"] });
     const stats = await api.agentRouting("operator");
-    expect(stats.candidates).toEqual([{ profile: "balanced", n: 12, reward_sum: 9, mean: 0.75 }, { profile: "fast-local", n: 0, reward_sum: 0 }]);
+    expect(stats.candidates).toEqual([
+      { profile: "balanced", n: 12, reward_sum: 9, mean: 0.75 },
+      { profile: "fast-local", n: 0, reward_sum: 0 },
+    ]);
     await api.resetAgentRouting("operator");
     expect((await api.agentRouting("operator")).candidates[0]).toMatchObject({ n: 0 });
     await expect(api.agentRouting("nessuno")).rejects.toThrow(/non trovato/);
@@ -1030,9 +1233,17 @@ describe("fine-tuning", () => {
 
   it("runs a job to the adapter, one at a time, and can cancel it", async () => {
     const ds = await api.buildDataset({ method: "sft" });
-    const job = await api.startTrainJob({ method: "sft", base_model: "Qwen/Qwen3-4B", dataset_id: ds.id, params: { iters: 3 }, name: "Prova" });
+    const job = await api.startTrainJob({
+      method: "sft",
+      base_model: "Qwen/Qwen3-4B",
+      dataset_id: ds.id,
+      params: { iters: 3 },
+      name: "Prova",
+    });
     expect(job.status).toBe("queued");
-    await expect(api.startTrainJob({ method: "sft", base_model: "x", dataset_id: ds.id })).rejects.toThrow(/già un addestramento/);
+    await expect(api.startTrainJob({ method: "sft", base_model: "x", dataset_id: ds.id })).rejects.toThrow(
+      /già un addestramento/,
+    );
     await expect(api.deleteDataset(ds.id)).rejects.toThrow(/in uso/);
     await sleep(3000);
     const done = (await api.trainJobs()).find((j) => j.id === job.id)!;
@@ -1041,7 +1252,12 @@ describe("fine-tuning", () => {
     expect((await api.adapters())[0]).toMatchObject({ id: done.adapter_id, name: "Prova", method: "sft" });
     expect((await api.trainJobLog(job.id, 2)).at(-1)).toBe("Addestramento completato.");
 
-    const second = await api.startTrainJob({ method: "sft", base_model: "x", dataset_id: ds.id, params: { iters: 50 } });
+    const second = await api.startTrainJob({
+      method: "sft",
+      base_model: "x",
+      dataset_id: ds.id,
+      params: { iters: 50 },
+    });
     await sleep(1200);
     await api.cancelTrainJob(second.id);
     await sleep(800);
@@ -1053,8 +1269,12 @@ describe("fine-tuning", () => {
 
   it("refuses a trainer that is missing or cannot run here", async () => {
     const ds = await api.buildDataset({ method: "sft" });
-    await expect(api.startTrainJob({ method: "sft", trainer: "unsloth", base_model: "x", dataset_id: ds.id })).rejects.toThrow(/non è installato/);
-    await expect(api.startTrainJob({ method: "sft", trainer: "mlx-lm-lora", base_model: "x", dataset_id: ds.id })).rejects.toThrow(/non si può usare qui/);
+    await expect(
+      api.startTrainJob({ method: "sft", trainer: "unsloth", base_model: "x", dataset_id: ds.id }),
+    ).rejects.toThrow(/non è installato/);
+    await expect(
+      api.startTrainJob({ method: "sft", trainer: "mlx-lm-lora", base_model: "x", dataset_id: ds.id }),
+    ).rejects.toThrow(/non si può usare qui/);
     await expect(api.startTrainJob({ method: "dpo", base_model: "x", dataset_id: ds.id })).rejects.toThrow(/è per SFT/);
     const install = await api.installTrainer("unsloth");
     expect(install.state).toBe("running");
@@ -1069,7 +1289,11 @@ describe("checkpoint rewind", () => {
     const api = new MockTransport();
     expect(await api.sessionCheckpoints("ses_altra")).toEqual([]);
     const [ck] = await api.sessionCheckpoints("ses_bug");
-    expect(ck).toMatchObject({ run_id: "run_bug", restore: ["crates/aiw-models/src/gguf.rs"], delete: ["crates/aiw-models/tests/header.rs"] });
+    expect(ck).toMatchObject({
+      run_id: "run_bug",
+      restore: ["crates/aiw-models/src/gguf.rs"],
+      delete: ["crates/aiw-models/tests/header.rs"],
+    });
     const res = await api.rewindRun(ck.run_id);
     expect(res).toMatchObject({ restored: ck.restore, deleted: ck.delete, failed: [] });
     expect(await api.sessionCheckpoints("ses_bug")).toEqual([]);
@@ -1134,7 +1358,13 @@ describe("voice: neural speech demo", () => {
 describe("MCP approval and isolation (demo)", () => {
   it("lists an unapproved stdio server as approval_required and approves it with its hash", async () => {
     const api = new MockTransport();
-    const saved = await api.saveMcpServer({ name: "novo", transport: "stdio", command: "node", args: ["s.js"], enabled: true });
+    const saved = await api.saveMcpServer({
+      name: "novo",
+      transport: "stdio",
+      command: "node",
+      args: ["s.js"],
+      enabled: true,
+    });
     expect(saved.approval_required).toBe(true);
     expect(saved.status).toBe("approval_required");
     expect(saved.command_line).toContain("node");
@@ -1143,6 +1373,14 @@ describe("MCP approval and isolation (demo)", () => {
   });
   it("refuses isolation where the demo system cannot isolate", async () => {
     const api = new MockTransport();
-    await expect(api.saveMcpServer({ name: "iso", transport: "stdio", command: "node", sandbox: "workspace-write", enabled: true })).rejects.toBeDefined();
+    await expect(
+      api.saveMcpServer({
+        name: "iso",
+        transport: "stdio",
+        command: "node",
+        sandbox: "workspace-write",
+        enabled: true,
+      }),
+    ).rejects.toBeDefined();
   });
 });

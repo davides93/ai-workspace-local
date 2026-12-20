@@ -39,14 +39,24 @@ export function Button({
       aria-busy={pending ? true : ariaBusy}
       {...rest}
     >
-      {pending ? <span className="btn-spinner" aria-hidden="true" /> : icon && <Icon name={icon} size={size === "sm" ? 14 : 15} />}
+      {pending ? (
+        <span className="btn-spinner" aria-hidden="true" />
+      ) : (
+        icon && <Icon name={icon} size={size === "sm" ? 14 : 15} />
+      )}
       {pending && pendingLabel ? pendingLabel : children}
-      {srSuffix && <>{" "}<span className="sr-only">{srSuffix}</span></>}
+      {srSuffix && (
+        <>
+          {" "}
+          <span className="sr-only">{srSuffix}</span>
+        </>
+      )}
     </button>
   );
 }
 
-export interface IconButtonProps extends Omit<ComponentPropsWithRef<"button">, "className" | "aria-label" | "children"> {
+export interface IconButtonProps
+  extends Omit<ComponentPropsWithRef<"button">, "className" | "aria-label" | "children"> {
   /** An icon-only control needs an accessible name. */
   "aria-label": string;
   icon: string;

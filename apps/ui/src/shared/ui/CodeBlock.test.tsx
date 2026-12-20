@@ -37,7 +37,12 @@ describe("CodeBlock", () => {
   });
 
   it("leaves a language without a grammar (or none) plain", async () => {
-    const { container } = render(<><CodeBlock code="if x then y" lang="cobol" /><CodeBlock code="if x then y" /></>);
+    const { container } = render(
+      <>
+        <CodeBlock code="if x then y" lang="cobol" />
+        <CodeBlock code="if x then y" />
+      </>,
+    );
     await new Promise((r) => setTimeout(r, 50));
     expect(container.querySelector("[class^='tok-']")).toBeNull();
     expect(container.querySelectorAll("pre code")[0].className).toBe("");
@@ -71,7 +76,9 @@ describe("CodeBlock", () => {
 
 describe("Markdown code fences", () => {
   it("colours a fence by the first word of its info string and still labels it", async () => {
-    const { container } = render(<Markdown text={"Ecco:\n\n```rust title=main.rs\nfn main() { println!(\"ciao\"); }\n```\n"} />);
+    const { container } = render(
+      <Markdown text={'Ecco:\n\n```rust title=main.rs\nfn main() { println!("ciao"); }\n```\n'} />,
+    );
     await waitFor(() => expect(container.querySelector(".tok-kw")?.textContent).toBe("fn"));
     expect(container.querySelector(".codeblock-title")?.textContent).toBe("rust");
     expect(container.querySelector("pre code")?.textContent).toBe('fn main() { println!("ciao"); }');
@@ -85,7 +92,9 @@ describe("Markdown code fences", () => {
 
   it("renders HTML preview in a sandboxed srcdoc iframe with opt-in scripts and never allow-same-origin", async () => {
     const user = userEvent.setup();
-    const { container } = render(<Markdown text={"```HTML\n<button>Hi</button><script>console.log(1)</script>\n```"} />);
+    const { container } = render(
+      <Markdown text={"```HTML\n<button>Hi</button><script>console.log(1)</script>\n```"} />,
+    );
 
     // Defaults to code view with Code/Preview toggle and Download button.
     expect(container.querySelector("iframe")).toBeNull();
@@ -119,7 +128,9 @@ describe("Markdown code fences", () => {
   it("supports SVG zoom/fit controls and local download", async () => {
     const user = userEvent.setup();
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    const { container } = render(<Markdown text={'```svg\n<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>\n```'} />);
+    const { container } = render(
+      <Markdown text={'```svg\n<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>\n```'} />,
+    );
 
     await user.click(screen.getByRole("button", { name: /Scarica/ }));
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -153,7 +164,9 @@ describe("Markdown code fences", () => {
 
     // Streaming stops: lazy-loads Mermaid and renders SVG inline with zoom controls and Code toggle.
     rerender(<Markdown text={md} streaming={false} />);
-    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("srcdoc") ?? "").toContain('data-testid="mmd-svg"'));
+    await waitFor(() =>
+      expect(container.querySelector("iframe")?.getAttribute("srcdoc") ?? "").toContain('data-testid="mmd-svg"'),
+    );
     // The generated SVG lives in a script-less sandboxed iframe with the strict CSP, never in the app's DOM.
     expect(container.querySelector('[data-testid="mmd-svg"]')).toBeNull();
     expect(container.querySelector("iframe")?.getAttribute("sandbox")).toBe("");

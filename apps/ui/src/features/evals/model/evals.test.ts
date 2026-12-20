@@ -1,15 +1,42 @@
 import { describe, expect, it } from "vitest";
 import type { EvalReport, EvalSuite, EvalTaskResult } from "../../../shared/api/types";
 import {
-  blankGrader, blankSuite, comparableWith, deltaTone, EVAL_GRADER_KINDS, parseSuiteText, pct, pointsDelta,
-  progress, reportWho, scoreDelta, suiteText, taskRows, validateSuite,
+  blankGrader,
+  blankSuite,
+  comparableWith,
+  deltaTone,
+  EVAL_GRADER_KINDS,
+  parseSuiteText,
+  pct,
+  pointsDelta,
+  progress,
+  reportWho,
+  scoreDelta,
+  suiteText,
+  taskRows,
+  validateSuite,
 } from "./evals";
 
 const task = (task_id: string, passed: boolean, score = passed ? 1 : 0, tokens = 100): EvalTaskResult => ({
-  task_id, attempt: 1, passed, score, graders: [], duration_ms: 2000, tokens, turns: 2,
+  task_id,
+  attempt: 1,
+  passed,
+  score,
+  graders: [],
+  duration_ms: 2000,
+  tokens,
+  turns: 2,
 });
 const report = (id: string, tasks: EvalTaskResult[], extra: Partial<EvalReport> = {}): EvalReport => ({
-  id, suite_id: "s", suite_name: "S", status: "completed", started_at: "2026-01-01T00:00:00Z", repeat: 1, tasks, summary: { passed: 0, total: 0, score: 0, pass_rate: 0 }, ...extra,
+  id,
+  suite_id: "s",
+  suite_name: "S",
+  status: "completed",
+  started_at: "2026-01-01T00:00:00Z",
+  repeat: 1,
+  tasks,
+  summary: { passed: 0, total: 0, score: 0, pass_rate: 0 },
+  ...extra,
 });
 
 describe("suite text", () => {
@@ -41,7 +68,14 @@ describe("task rows", () => {
 describe("progress and labels", () => {
   it("counts attempts done out of tasks × repeat", () => {
     const r = report("r", [task("a", true)], { repeat: 3 });
-    expect(progress(r, { tasks: [{ id: "a", prompt: "", graders: [] }, { id: "b", prompt: "", graders: [] }] })).toEqual({ done: 1, total: 6 });
+    expect(
+      progress(r, {
+        tasks: [
+          { id: "a", prompt: "", graders: [] },
+          { id: "b", prompt: "", graders: [] },
+        ],
+      }),
+    ).toEqual({ done: 1, total: 6 });
     expect(progress(r, undefined)).toEqual({ done: 1, total: null });
   });
   it("names who made a report", () => {
@@ -77,7 +111,12 @@ describe("deltas", () => {
 describe("what a report can be compared with", () => {
   it("offers other reports of the same suite that ran something", () => {
     const a = report("a", [task("t", true)]);
-    const all = [a, report("b", [task("t", false)]), report("c", [], { status: "running" }), report("d", [task("t", true)], { suite_id: "altra" })];
+    const all = [
+      a,
+      report("b", [task("t", false)]),
+      report("c", [], { status: "running" }),
+      report("d", [task("t", true)], { suite_id: "altra" }),
+    ];
     expect(comparableWith(a, all).map((r) => r.id)).toEqual(["b"]);
   });
 });
@@ -85,7 +124,12 @@ describe("what a report can be compared with", () => {
 describe("validateSuite and blankGrader", () => {
   it("provides valid defaults for all six grader kinds", () => {
     expect(EVAL_GRADER_KINDS).toEqual([
-      "file_exists", "file_contains", "output_matches", "json_schema", "command", "judge",
+      "file_exists",
+      "file_contains",
+      "output_matches",
+      "json_schema",
+      "command",
+      "judge",
     ]);
     for (const kind of EVAL_GRADER_KINDS) {
       const g = blankGrader(kind);

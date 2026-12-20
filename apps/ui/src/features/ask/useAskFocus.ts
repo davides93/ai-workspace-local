@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useState } from "react";
 
 /** Is the focus parked where the person is not working on something else: nowhere, in an empty message box, or in the conversation? */
 export function focusIsParked(active: Element | null): boolean {
@@ -19,7 +19,8 @@ export function useFocusOnOpen(root: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
-    if (focusIsParked(document.activeElement)) el.querySelector<HTMLElement>("[data-ask-first]")?.focus({ preventScroll: true });
+    if (focusIsParked(document.activeElement))
+      el.querySelector<HTMLElement>("[data-ask-first]")?.focus({ preventScroll: true });
     el.scrollIntoView?.({ block: "nearest" });
   }, [root]);
 }

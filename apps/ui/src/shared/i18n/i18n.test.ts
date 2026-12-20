@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import smokeScript from "../../../scripts/smoke.mjs?raw";
 import { ROUTES } from "../../app/routes";
+import { formatBytes, formatDuration, formatNumber, relTime } from "../lib/format";
 import { coreEn } from "./core-en";
 import { coreIt } from "./core-it";
 import { en } from "./en";
 import { it as itCatalog, type MessageKey } from "./it";
-import { forceLocale, getLanguageSetting, getLocale, localeFromBrowser, resolveLocale, setLanguageSetting } from "./locale";
+import {
+  forceLocale,
+  getLanguageSetting,
+  getLocale,
+  localeFromBrowser,
+  resolveLocale,
+  setLanguageSetting,
+} from "./locale";
 import {
   __resetCatalogsForTest,
   areNamespacesLoaded,
@@ -12,17 +21,15 @@ import {
   ensureNamespaces,
   formatMessage,
   getActiveNamespaces,
+  type I18nNamespace,
   isLocaleLoaded,
   labelMap,
+  type PartialCatalog,
   registerCatalog,
   t,
   tFields,
   tNode,
-  type I18nNamespace,
-  type PartialCatalog,
 } from "./t";
-import { formatBytes, formatDuration, formatNumber, relTime } from "../lib/format";
-import smokeScript from "../../../scripts/smoke.mjs?raw";
 import tSource from "./t.ts?raw";
 
 afterEach(() => {
@@ -61,7 +68,8 @@ describe("catalogs", () => {
 describe("English catalog quality", () => {
   it("has no Italian left in it: no Italian function words, no accented letters", () => {
     // Words that are Italian and not English ("per", "come", "se" are English words too, so they are not on the list).
-    const italian = /(?<![\w'-])(il|lo|gli|di|del|della|dei|delle|che|non|con|una|uno|sono|più|già|perché|nel|nella|nei|dal|dalla|alla|sul|sulla|questo|questa|quando|anche|ma|dove|tutti|tutte|ogni|senza|prima|dopo)(?![\w'-])/i;
+    const italian =
+      /(?<![\w'-])(il|lo|gli|di|del|della|dei|delle|che|non|con|una|uno|sono|più|già|perché|nel|nella|nei|dal|dalla|alla|sul|sulla|questo|questa|quando|anche|ma|dove|tutti|tutte|ogni|senza|prima|dopo)(?![\w'-])/i;
     const accented = /[àèéìòù]/i;
     const bad: string[] = [];
     for (const [k, v] of Object.entries(en)) {
@@ -71,7 +79,9 @@ describe("English catalog quality", () => {
     expect(bad).toEqual([]);
   });
   it("uses the single-character ellipsis (…), never three dots", () => {
-    const bad = Object.entries(en).filter(([, v]) => v.includes("...")).map(([k]) => k);
+    const bad = Object.entries(en)
+      .filter(([, v]) => v.includes("..."))
+      .map(([k]) => k);
     expect(bad).toEqual([]);
   });
   it("keeps the texts that the smoke and end-to-end scripts look for (they match the visible words, in both languages)", () => {
@@ -123,7 +133,9 @@ describe("t()", () => {
     expect(formatMessage(e, { n: 1234 }, "en")).toBe("1,234 files");
   });
   it("plural branches can hold parameters", () => {
-    expect(formatMessage("{n, plural, one {{who} ha # voto} other {{who} ha # voti}}", { n: 2, who: "Gino" }, "it")).toBe("Gino ha 2 voti");
+    expect(
+      formatMessage("{n, plural, one {{who} ha # voto} other {{who} ha # voti}}", { n: 2, who: "Gino" }, "it"),
+    ).toBe("Gino ha 2 voti");
   });
   it("labelMap follows the language at every read", () => {
     const labels = labelMap({ a: "common.language", b: "common.language_auto_short" });
@@ -226,7 +238,12 @@ describe("lazy catalog loading", () => {
 
   it("ensureNamespaces deduplicates concurrent calls and retries after a failure", async () => {
     let resolveWf!: (c: PartialCatalog) => void;
-    const wfLoader = vi.fn(() => new Promise<PartialCatalog>((resolve) => { resolveWf = resolve; }));
+    const wfLoader = vi.fn(
+      () =>
+        new Promise<PartialCatalog>((resolve) => {
+          resolveWf = resolve;
+        }),
+    );
     __resetCatalogsForTest({ en: async () => coreEn }, { en: { workflows: wfLoader } });
 
     const first = ensureNamespaces("en", ["workflows"]);
@@ -257,7 +274,12 @@ describe("lazy catalog loading", () => {
 
   it("ensureLocale deduplicates concurrent calls and retries after a failure", async () => {
     let resolveLoad!: (c: PartialCatalog) => void;
-    const enLoader = vi.fn(() => new Promise<PartialCatalog>((resolve) => { resolveLoad = resolve; }));
+    const enLoader = vi.fn(
+      () =>
+        new Promise<PartialCatalog>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
     __resetCatalogsForTest({ en: enLoader });
 
     const first = ensureLocale("en");
@@ -289,8 +311,18 @@ describe("lazy catalog loading", () => {
   it("setLanguageSetting loads core plus all active namespaces and prevents out-of-order switches", async () => {
     let resolveEnCore!: (c: PartialCatalog) => void;
     let resolveEnWf!: (c: PartialCatalog) => void;
-    const enCoreLoader = vi.fn(() => new Promise<PartialCatalog>((resolve) => { resolveEnCore = resolve; }));
-    const enWfLoader = vi.fn(() => new Promise<PartialCatalog>((resolve) => { resolveEnWf = resolve; }));
+    const enCoreLoader = vi.fn(
+      () =>
+        new Promise<PartialCatalog>((resolve) => {
+          resolveEnCore = resolve;
+        }),
+    );
+    const enWfLoader = vi.fn(
+      () =>
+        new Promise<PartialCatalog>((resolve) => {
+          resolveEnWf = resolve;
+        }),
+    );
     const itCoreLoader = vi.fn(async () => coreIt);
     const itWfLoader = vi.fn(async () => ({ "workflows.workflow_salvato": itCatalog["workflows.workflow_salvato"] }));
     __resetCatalogsForTest(
@@ -332,8 +364,14 @@ describe("lazy catalog loading", () => {
     let resolveEn2!: (c: PartialCatalog) => void;
     let resolveIt2!: (c: PartialCatalog) => void;
     __resetCatalogsForTest({
-      en: () => new Promise<PartialCatalog>((resolve) => { resolveEn2 = resolve; }),
-      it: () => new Promise<PartialCatalog>((resolve) => { resolveIt2 = resolve; }),
+      en: () =>
+        new Promise<PartialCatalog>((resolve) => {
+          resolveEn2 = resolve;
+        }),
+      it: () =>
+        new Promise<PartialCatalog>((resolve) => {
+          resolveIt2 = resolve;
+        }),
     });
 
     const firstSwitch = setLanguageSetting("en");

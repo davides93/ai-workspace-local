@@ -18,11 +18,14 @@ export const shellIt = {
   "shell.rilevamento": "Rilevamento…",
   "shell.ram": "{accel} · RAM {mem}",
   "shell.questa_pagina_non_si_e": "Questa pagina non si è caricata",
-  "shell.interrompe_run_addestramenti_runtime_gestiti": "Interrompe run, workflow, addestramenti, conferme in attesa, canali collegati, automazione proattiva, runtime gestiti e browser",
-  "shell.kill_switch_interrompi_run_e": "Kill switch: interrompi tutta l'attività del workspace, i canali collegati e l'automazione proattiva",
+  "shell.interrompe_run_addestramenti_runtime_gestiti":
+    "Interrompe run, workflow, addestramenti, conferme in attesa, canali collegati, automazione proattiva, runtime gestiti e browser",
+  "shell.kill_switch_interrompi_run_e":
+    "Kill switch: interrompi tutta l'attività del workspace, i canali collegati e l'automazione proattiva",
   "shell.kill_switch": "Kill switch",
   "shell.kill_dialog_title": "Attivare il kill switch?",
-  "shell.kill_dialog_lead": "Ferma subito tutta l'attività del workspace: run attivi, workflow, addestramenti, conferme e domande in attesa, runtime gestiti, browser controllato, automazione proattiva e canali collegati.",
+  "shell.kill_dialog_lead":
+    "Ferma subito tutta l'attività del workspace: run attivi, workflow, addestramenti, conferme e domande in attesa, runtime gestiti, browser controllato, automazione proattiva e canali collegati.",
   "shell.kill_dialog_confirm": "Ferma tutto",
   "shell.kill_dialog_preview_label": "Cosa verrà fermato ora",
   "shell.kill_preview_runs": "Run attivi",
@@ -34,8 +37,10 @@ export const shellIt = {
   "shell.kill_preview_proactive_active": "Attiva (verrà fermata)",
   "shell.kill_preview_proactive_halted": "Già fermata",
   "shell.kill_preview_proactive_off": "Spenta",
-  "shell.kill_dialog_channels_warning": "I canali collegati verranno spenti in modo persistente finché non li riattivi manualmente nella sezione Canali. L'automazione proattiva resterà ferma finché non la riprendi.",
-  "shell.kill_dialog_channels_warning_count": "{n, plural, one {# canale attivo verrà spento in modo persistente finché non lo riattivi manualmente nella sezione Canali.} other {# canali attivi verranno spenti in modo persistente finché non li riattivi manualmente nella sezione Canali.}} L'automazione proattiva resterà ferma finché non la riprendi.",
+  "shell.kill_dialog_channels_warning":
+    "I canali collegati verranno spenti in modo persistente finché non li riattivi manualmente nella sezione Canali. L'automazione proattiva resterà ferma finché non la riprendi.",
+  "shell.kill_dialog_channels_warning_count":
+    "{n, plural, one {# canale attivo verrà spento in modo persistente finché non lo riattivi manualmente nella sezione Canali.} other {# canali attivi verranno spenti in modo persistente finché non li riattivi manualmente nella sezione Canali.}} L'automazione proattiva resterà ferma finché non la riprendi.",
   "shell.altre_sezioni": "Altre sezioni",
   "shell.cerca_e_comandi_2": "Cerca e comandi…",
   "shell.modalita_dell_interfaccia": "Modalità dell'interfaccia",
@@ -82,7 +87,8 @@ export const shellIt = {
   "shell.demo_text": "dati di esempio; avvia {cmd} o apri l'app desktop per usare i tuoi runtime e modelli",
   "shell.connection_lost_text": "i dati mostrati potrebbero non essere aggiornati.",
   "shell.more": "Altro",
-  "shell.pair_help": "Sul dispositivo che esegue AI Workspace apri {devices} e inserisci qui il codice a 6 cifre. Il codice cambia ogni 10 minuti.",
+  "shell.pair_help":
+    "Sul dispositivo che esegue AI Workspace apri {devices} e inserisci qui il codice a 6 cifre. Il codice cambia ogni 10 minuti.",
   "shell.backend_unreachable_demo": "Backend non raggiungibile: modalità demo",
   "shell.menu": "Altro",
   "shell.aggiornamento_disponibile_titolo": "Aggiornamento disponibile",
@@ -97,16 +103,23 @@ export const shellIt = {
   "shell.routing_hybrid_auto": "Automatico",
   "shell.routing_hint_local_only": "Usa solo modelli sul dispositivo per le risposte.",
   "shell.routing_hint_hybrid_ask": "Prova prima in locale e chiede la tua conferma prima di inviare al cloud.",
-  "shell.routing_hint_hybrid_auto": "Prova prima in locale e scala automaticamente al cloud quando il locale non basta.",
-  "shell.routing_strict_offline_reason": "La modalità offline rigorosa è attiva. Disattivala qui sopra per consentire il routing cloud.",
-  "shell.routing_privacy_blocked_reason": "Le impostazioni globali di privacy bloccano i modelli cloud: l'escalation verso il cloud è disattivata.",
-  "shell.routing_workspace_restricted": "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
-  "shell.routing_privacy_locked": "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
-  "shell.routing_remote_unconfigured": "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
+  "shell.routing_hint_hybrid_auto":
+    "Prova prima in locale e scala automaticamente al cloud quando il locale non basta.",
+  "shell.routing_strict_offline_reason":
+    "La modalità offline rigorosa è attiva. Disattivala qui sopra per consentire il routing cloud.",
+  "shell.routing_privacy_blocked_reason":
+    "Le impostazioni globali di privacy bloccano i modelli cloud: l'escalation verso il cloud è disattivata.",
+  "shell.routing_workspace_restricted":
+    "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
+  "shell.routing_privacy_locked":
+    "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
+  "shell.routing_remote_unconfigured":
+    "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
   "shell.cmd_new_temporary_session": "Nuova chat temporanea",
   "shell.cmd_new_temporary_session_kw": "temporanea effimera incognito privata bozza temporary",
   "shell.developer_route_title": "«{section}» è nella vista Sviluppatore",
-  "shell.developer_route_desc": "Questa sezione è disponibile nella vista Sviluppatore. Puoi passare alla vista Sviluppatore per aprirla ora, oppure tornare alla Panoramica.",
+  "shell.developer_route_desc":
+    "Questa sezione è disponibile nella vista Sviluppatore. Puoi passare alla vista Sviluppatore per aprirla ora, oppure tornare alla Panoramica.",
   "shell.switch_to_developer_view": "Passa alla vista Sviluppatore",
   "shell.return_to_home": "Torna alla Panoramica",
   "shell.workspace_offline": "Workspace offline",

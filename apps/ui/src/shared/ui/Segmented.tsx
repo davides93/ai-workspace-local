@@ -8,7 +8,13 @@ export interface SegmentedOption<T extends string> {
 }
 
 /** Compact single-choice control (theme, filters, views). Not a tab list: it does not own a panel. */
-export function Segmented<T extends string>({ options, value, onChange, label, className }: {
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  className,
+}: {
   options: SegmentedOption<T>[];
   value: T;
   onChange: (id: T) => void;
@@ -18,7 +24,14 @@ export function Segmented<T extends string>({ options, value, onChange, label, c
   return (
     <div className={cx("seg", className)} role="group" aria-label={label}>
       {options.map((o) => (
-        <button key={o.id} type="button" aria-pressed={value === o.id} title={o.title} disabled={o.disabled} onClick={() => onChange(o.id)}>
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={value === o.id}
+          title={o.title}
+          disabled={o.disabled}
+          onClick={() => onChange(o.id)}
+        >
           {o.label}
         </button>
       ))}

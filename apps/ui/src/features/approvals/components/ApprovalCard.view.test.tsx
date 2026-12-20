@@ -6,7 +6,13 @@ import { ApprovalCard, type ApprovalCardProps } from "./ApprovalCard";
 
 // The card as a person uses it (the markup without a DOM is in ApprovalCard.test.ts; the flow in the browser in e2e/flows/approvals.spec.ts).
 const request = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
-  id: "ap_1", run_id: "run_1", tool: "shell", args: { command: "mkdir 2024 2025", cwd: "~/Downloads" }, reason: "Il comando sposta file nella cartella Downloads.", risk: "medium", ...over,
+  id: "ap_1",
+  run_id: "run_1",
+  tool: "shell",
+  args: { command: "mkdir 2024 2025", cwd: "~/Downloads" },
+  reason: "Il comando sposta file nella cartella Downloads.",
+  risk: "medium",
+  ...over,
 });
 const show = (props: Partial<ApprovalCardProps> = {}) => {
   const onRespond = vi.fn();
@@ -35,7 +41,8 @@ describe("ApprovalCard", () => {
 
   it("while the answer is on its way every button is off", () => {
     show({ pending: true });
-    for (const name of ["Consenti", "Consenti per la sessione", "Nega"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    for (const name of ["Consenti", "Consenti per la sessione", "Nega"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
   });
 
   it("the simple interface does not offer «per la sessione»: the caller does not ask for it", () => {
@@ -52,7 +59,9 @@ describe("ApprovalCard", () => {
     await user.click(within(details).getByText("Argomenti", { selector: ".apv-more" }));
     expect(details).toHaveAttribute("open");
     await waitFor(() => expect(details.querySelector(".tok-attr")).not.toBeNull());
-    expect(details.querySelector("pre code")?.textContent).toBe(JSON.stringify({ command: "mkdir 2024 2025", cwd: "~/Downloads" }, null, 2));
+    expect(details.querySelector("pre code")?.textContent).toBe(
+      JSON.stringify({ command: "mkdir 2024 2025", cwd: "~/Downloads" }, null, 2),
+    );
   });
 
   it("a decided card shows the decision and no buttons", () => {
@@ -127,7 +136,9 @@ describe("ApprovalCard", () => {
     expect(within(card).getByText("Attivo — segreti e dati personali mascherati prima dell'invio")).toBeInTheDocument();
     expect(within(card).getByText("Immagini")).toBeInTheDocument();
     expect(within(card).getByText("Chiedi prima di inviare immagini")).toBeInTheDocument();
-    expect(within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo.")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo."),
+    ).toBeInTheDocument();
     expect(within(card).queryByText("cloud_escalation")).toBeNull();
     // Raw JSON details stay collapsed by default.
     const details = card.querySelector("details")!;
@@ -155,7 +166,9 @@ describe("ApprovalCard", () => {
     const card = screen.getByTestId("cloud-escalation-card");
     expect(within(card).queryByText("Mascheramento")).toBeNull();
     expect(within(card).queryByText("Immagini")).toBeNull();
-    expect(within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo.")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Questo messaggio e il suo contesto lasceranno il tuo dispositivo."),
+    ).toBeInTheDocument();
   });
 
   it("exposes Alt+Shift+A and Alt+Shift+N shortcuts on cloud_image_consent when showShortcuts is true", () => {

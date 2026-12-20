@@ -2,10 +2,18 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { formatRouteExclusion } from "../../../shared/api/errors";
 import { forceLocale } from "../../../shared/i18n";
 import { historyToItems } from "./history";
-import { MODE_INFO, modeInfo, sandboxInfo } from "./labels";
 import { cachedImageChars, forgetSessionImages, imagesFor, rememberImage, rememberSessionImages } from "./imageCache";
 import type { Item } from "./items";
-import { attachmentsNotice, describeRunError, errorDetail, isStandardErrorMessage, lastRunNotice, runErrorCode, type RunNoticeInfo } from "./runNotice";
+import { MODE_INFO, modeInfo, sandboxInfo } from "./labels";
+import {
+  attachmentsNotice,
+  describeRunError,
+  errorDetail,
+  isStandardErrorMessage,
+  lastRunNotice,
+  type RunNoticeInfo,
+  runErrorCode,
+} from "./runNotice";
 import { distanceFromBottom, isNearBottom } from "./scroll";
 
 describe("run errors", () => {
@@ -42,7 +50,9 @@ describe("stored run errors", () => {
   });
   it("drops the words that only repeat the title, keeps the reason as a sentence", () => {
     expect(errorDetail("runtime", "Errore del runtime: il runtime si è chiuso")).toBe("Il runtime si è chiuso");
-    expect(errorDetail("runtime", "Runtime non disponibile: connessione rifiutata")).toBe("Runtime non disponibile: connessione rifiutata");
+    expect(errorDetail("runtime", "Runtime non disponibile: connessione rifiutata")).toBe(
+      "Runtime non disponibile: connessione rifiutata",
+    );
     expect(errorDetail("hook_blocked", "Prompt bloccato da un hook: parola vietata")).toBe("Parola vietata");
     expect(errorDetail("cancelled", "Run annullato")).toBeUndefined();
     expect(errorDetail("runtime", "Errore del runtime: ")).toBeUndefined();
@@ -61,7 +71,9 @@ describe("lastRunNotice", () => {
     expect(lastRunNotice(undefined, items, false)).toBeNull();
     expect(lastRunNotice("cancelled", items, true)).toBeNull();
     expect(lastRunNotice("cancelled", [], false)).toBeNull();
-    expect(lastRunNotice("cancelled", [...items, { kind: "error", id: "e", message: "x", code: "cancelled" }], false)).toBeNull();
+    expect(
+      lastRunNotice("cancelled", [...items, { kind: "error", id: "e", message: "x", code: "cancelled" }], false),
+    ).toBeNull();
   });
 });
 
@@ -121,7 +133,13 @@ describe("images replayed by the backend", () => {
   beforeEach(() => {
     for (const s of ["a", "b"]) forgetSessionImages(s);
   });
-  const entry = (toolCallId: string, data: string, extra: Record<string, unknown> = {}) => ({ run_id: "run1", toolCallId, mime: "image/png", data, ...extra });
+  const entry = (toolCallId: string, data: string, extra: Record<string, unknown> = {}) => ({
+    run_id: "run1",
+    toolCallId,
+    mime: "image/png",
+    data,
+    ...extra,
+  });
   it("remembers the well-formed entries by tool call, in order", () => {
     rememberSessionImages("a", [entry("c1", "AAAA"), entry("c1", "BBBB"), entry("c2", "CCCC")]);
     expect(imagesFor("a")("c1")).toEqual([
@@ -176,14 +194,21 @@ describe("model roles in the conversation", () => {
       ev("aiw.model", { role: "plan", model: "grande" }),
       ev("aiw.model", { role: "act", model: "veloce" }),
       ev("aiw.model", { role: "act", model: "veloce" }),
-    ]) items = reduceEvent(items, e);
-    expect(items.filter((i) => i.kind === "model").map((i) => (i.kind === "model" ? i.label : ""))).toEqual(["Pianifica · grande", "Esegue · veloce"]);
+    ])
+      items = reduceEvent(items, e);
+    expect(items.filter((i) => i.kind === "model").map((i) => (i.kind === "model" ? i.label : ""))).toEqual([
+      "Pianifica · grande",
+      "Esegue · veloce",
+    ]);
     expect(modelLabel(null, "m")).toBe("m");
     items = reduceEvent(items, ev("aiw.check", { passed: false, note: "manca il file" }));
     items = reduceEvent(items, ev("aiw.roles", { notes: ["Un solo modello."] }));
     items = reduceEvent(items, ev("aiw.roles", { notes: [] }));
     const notes = items.filter((i) => i.kind === "note").map((i) => (i.kind === "note" ? i.text : ""));
-    expect(notes).toEqual(["Verifica finale: manca il file. L'agente corregge prima di concludere.", "Un solo modello."]);
+    expect(notes).toEqual([
+      "Verifica finale: manca il file. L'agente corregge prima di concludere.",
+      "Un solo modello.",
+    ]);
   });
 });
 
@@ -191,30 +216,41 @@ describe("notes in the simple interface: nothing leads to a hidden section", () 
   const failed: Item[] = [{ kind: "user", id: "u", text: "ciao" }];
   /** Every note the chat can show, in the mode asked for. */
   const notes = (simple: boolean): RunNoticeInfo[] => [
-    describeRunError("cancelled", simple), describeRunError("runtime", simple), describeRunError("hook_blocked", simple), describeRunError(undefined, simple),
-    attachmentsNotice(simple), lastRunNotice("cancelled", failed, false, simple)!, lastRunNotice("failed", failed, false, simple)!,
+    describeRunError("cancelled", simple),
+    describeRunError("runtime", simple),
+    describeRunError("hook_blocked", simple),
+    describeRunError(undefined, simple),
+    attachmentsNotice(simple),
+    lastRunNotice("cancelled", failed, false, simple)!,
+    lastRunNotice("failed", failed, false, simple)!,
   ];
 
   it("has no link at all in simple mode, only actions", () => {
     for (const n of notes(true)) expect(n.link, n.title).toBeUndefined();
   });
   it("offers inline retry for runtime/failed errors in simple mode without askAssistant or developer escape hatches", () => {
-    expect(describeRunError("runtime", true).actions).toEqual([
-      { kind: "retry", label: "Riprova" },
-    ]);
+    expect(describeRunError("runtime", true).actions).toEqual([{ kind: "retry", label: "Riprova" }]);
     // A hook block cannot be resolved by the assistant; simple mode does not offer a developer-mode jump.
     expect(describeRunError("hook_blocked", true).actions).toBeUndefined();
-    expect(attachmentsNotice(true).actions).toEqual([{ kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("immagini") }]);
+    expect(attachmentsNotice(true).actions).toEqual([
+      { kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("immagini") },
+    ]);
     expect(lastRunNotice("failed", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["retry"]);
     expect(lastRunNotice("cancelled", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["retry"]);
   });
   it("keeps the links of developer mode and offers inline retry on failed/runtime/cancelled notices", () => {
-    expect(describeRunError("runtime")).toMatchObject({ link: { to: "/runtimes", label: "Apri i runtime" }, actions: [{ kind: "retry", label: "Riprova" }] });
+    expect(describeRunError("runtime")).toMatchObject({
+      link: { to: "/runtimes", label: "Apri i runtime" },
+      actions: [{ kind: "retry", label: "Riprova" }],
+    });
     expect(describeRunError("hook_blocked")).toMatchObject({ link: { to: "/security/hooks", label: "Vedi gli hook" } });
     expect(describeRunError("hook_blocked").actions).toBeUndefined();
     expect(attachmentsNotice()).toMatchObject({ link: { to: "/models", label: "Apri Modelli" } });
     expect(attachmentsNotice().actions).toBeUndefined();
-    expect(lastRunNotice("failed", failed, false)).toMatchObject({ link: { to: "/runtimes" }, actions: [{ kind: "retry", label: "Riprova" }] });
+    expect(lastRunNotice("failed", failed, false)).toMatchObject({
+      link: { to: "/runtimes" },
+      actions: [{ kind: "retry", label: "Riprova" }],
+    });
     expect(lastRunNotice("cancelled", failed, false)?.actions?.map((a) => a.kind)).toEqual(["retry"]);
   });
   it("keeps every simple-mode action as either inline retry or a plain assistant prompt", () => {
@@ -265,7 +301,12 @@ describe("structured run errors and router exclusions across locales", () => {
         },
       ]);
       const e1 = items[1] as Extract<Item, { kind: "error" }>;
-      expect(e1).toMatchObject({ kind: "error", code: "runtime", params: { detail: "connection refused", kind: "unavailable" }, stored: true });
+      expect(e1).toMatchObject({
+        kind: "error",
+        code: "runtime",
+        params: { detail: "connection refused", kind: "unavailable" },
+        stored: true,
+      });
       expect(describeRunError(e1.code).title).toBe("Runtime error");
       expect(errorDetail(e1.code, e1.message, e1.params)).toBe("Runtime unavailable: connection refused");
 
@@ -287,24 +328,32 @@ describe("structured run errors and router exclusions across locales", () => {
   it("localizes router exclusion codes in English and Italian and falls back to legacy reason", () => {
     try {
       forceLocale("en");
-      expect(formatRouteExclusion({
-        reason: "memoria insufficiente: servono ~8.0 GB anche con contesto 2048, ne restano ~4.0 GB",
-        reason_code: "router.insufficient_memory",
-        reason_params: { need_mb: 8192, have_mb: 4096, min_context: 2048 },
-      })).toContain("insufficient memory");
-      expect(formatRouteExclusion({
-        reason: "non installato",
-        reason_code: "router.not_installed",
-      })).toBe("not installed");
-      expect(formatRouteExclusion({
-        reason: "legacy custom reason",
-      })).toBe("legacy custom reason");
+      expect(
+        formatRouteExclusion({
+          reason: "memoria insufficiente: servono ~8.0 GB anche con contesto 2048, ne restano ~4.0 GB",
+          reason_code: "router.insufficient_memory",
+          reason_params: { need_mb: 8192, have_mb: 4096, min_context: 2048 },
+        }),
+      ).toContain("insufficient memory");
+      expect(
+        formatRouteExclusion({
+          reason: "non installato",
+          reason_code: "router.not_installed",
+        }),
+      ).toBe("not installed");
+      expect(
+        formatRouteExclusion({
+          reason: "legacy custom reason",
+        }),
+      ).toBe("legacy custom reason");
 
       forceLocale("it");
-      expect(formatRouteExclusion({
-        reason: "non installato",
-        reason_code: "router.not_installed",
-      })).toBe("non installato");
+      expect(
+        formatRouteExclusion({
+          reason: "non installato",
+          reason_code: "router.not_installed",
+        }),
+      ).toBe("non installato");
     } finally {
       forceLocale("it");
     }

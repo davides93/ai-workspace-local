@@ -1,6 +1,15 @@
-import type { AttachmentUpload, KbCollection, KbDocument, KbHit, KbJob, KbSearchBody, KbSearchResult, KbStatus } from "../types";
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_ATTACHMENTS_TOTAL_BYTES } from "../../lib/attachments";
 import { ApiError } from "../http";
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES } from "../../lib/attachments";
+import type {
+  AttachmentUpload,
+  KbCollection,
+  KbDocument,
+  KbHit,
+  KbJob,
+  KbSearchBody,
+  KbSearchResult,
+  KbStatus,
+} from "../types";
 import { tokenize } from "./memories";
 
 // Demo data and rules of the knowledge base, as the engine applies them (crates/aiw-engine/src/kb.rs).
@@ -14,7 +23,35 @@ const MAX_NAME_CHARS = 80;
 const MAX_DESCRIPTION_CHARS = 300;
 const MAX_RESULTS = 10;
 const TEXT_EXTENSIONS = new Set([
-  "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "css", "js", "mjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "c", "h", "cpp", "sh", "yaml", "yml", "toml", "ini", "log", "sql",
+  "txt",
+  "md",
+  "markdown",
+  "csv",
+  "tsv",
+  "json",
+  "xml",
+  "html",
+  "htm",
+  "css",
+  "js",
+  "mjs",
+  "ts",
+  "tsx",
+  "jsx",
+  "py",
+  "rs",
+  "go",
+  "java",
+  "c",
+  "h",
+  "cpp",
+  "sh",
+  "yaml",
+  "yml",
+  "toml",
+  "ini",
+  "log",
+  "sql",
 ]);
 
 interface Doc extends KbDocument {
@@ -49,7 +86,12 @@ function sha(text: string): string {
 }
 
 const collections: Array<{ id: string; name: string; description: string; created_at: string }> = [
-  { id: "kbk_demo_casa", name: "Casa", description: "Contratti, bollette e manuali degli elettrodomestici.", created_at: iso(4000) },
+  {
+    id: "kbk_demo_casa",
+    name: "Casa",
+    description: "Contratti, bollette e manuali degli elettrodomestici.",
+    created_at: iso(4000),
+  },
 ];
 
 const docs: Doc[] = [
@@ -86,13 +128,15 @@ const docView = ({ texts: _texts, ...d }: Doc): KbDocument => d;
 function cleanName(name: string): string {
   const n = name.split(/\s+/).filter(Boolean).join(" ");
   if (!n) throw new ApiError(400, "Dai un nome alla raccolta.");
-  if ([...n].length > MAX_NAME_CHARS) throw new ApiError(400, `Il nome della raccolta può avere al massimo ${MAX_NAME_CHARS} caratteri.`);
+  if ([...n].length > MAX_NAME_CHARS)
+    throw new ApiError(400, `Il nome della raccolta può avere al massimo ${MAX_NAME_CHARS} caratteri.`);
   return n;
 }
 
 function cleanDescription(d: string): string {
   const t = d.trim();
-  if ([...t].length > MAX_DESCRIPTION_CHARS) throw new ApiError(400, `La descrizione può avere al massimo ${MAX_DESCRIPTION_CHARS} caratteri.`);
+  if ([...t].length > MAX_DESCRIPTION_CHARS)
+    throw new ApiError(400, `La descrizione può avere al massimo ${MAX_DESCRIPTION_CHARS} caratteri.`);
   return t;
 }
 
@@ -112,7 +156,8 @@ export const listCollections = (): KbCollection[] => clone(collections.map(view)
 export function createCollection(body: { name: string; description?: string }): KbCollection {
   const name = cleanName(body.name);
   const description = cleanDescription(body.description ?? "");
-  if (collections.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new ApiError(409, `Esiste già una raccolta chiamata «${name}».`);
+  if (collections.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+    throw new ApiError(409, `Esiste già una raccolta chiamata «${name}».`);
   const c = { id: id("kbk"), name, description, created_at: new Date().toISOString() };
   collections.push(c);
   return clone(view(c));
@@ -122,7 +167,8 @@ export function updateCollection(key: string, patch: { name?: string; descriptio
   const c = find(key);
   const name = patch.name === undefined ? c.name : cleanName(patch.name);
   const description = patch.description === undefined ? c.description : cleanDescription(patch.description);
-  if (collections.some((o) => o.id !== c.id && o.name.toLowerCase() === name.toLowerCase())) throw new ApiError(409, `Esiste già una raccolta chiamata «${name}».`);
+  if (collections.some((o) => o.id !== c.id && o.name.toLowerCase() === name.toLowerCase()))
+    throw new ApiError(409, `Esiste già una raccolta chiamata «${name}».`);
   c.name = name;
   c.description = description;
   return clone(view(c));
@@ -150,7 +196,10 @@ export function deleteDocument(docId: string) {
 export function chunk(text: string): string[] {
   const out: string[] = [];
   let cur = "";
-  for (const para of text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)) {
+  for (const para of text
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean)) {
     if (cur && cur.length + para.length + 2 > CHUNK_TARGET) {
       out.push(cur);
       cur = "";
@@ -176,7 +225,19 @@ function decode(data: string): string {
   }
 }
 
-const newJob = (colId: string, total: number): KbJob => ({ id: id("kbj"), collection_id: colId, state: "running", total, done: 0, added: 0, unchanged: 0, replaced: 0, failed: 0, skipped: [], skipped_total: 0 });
+const newJob = (colId: string, total: number): KbJob => ({
+  id: id("kbj"),
+  collection_id: colId,
+  state: "running",
+  total,
+  done: 0,
+  added: 0,
+  unchanged: 0,
+  replaced: 0,
+  failed: 0,
+  skipped: [],
+  skipped_total: 0,
+});
 
 interface Item {
   name: string;
@@ -202,7 +263,8 @@ function run(job: KbJob, items: Item[]) {
           docs.splice(docs.indexOf(old), 1);
           job.replaced++;
         } else job.added++;
-        const texts = it.text === null ? [`${it.name}: documento PDF (nella demo il testo non viene estratto).`] : chunk(it.text);
+        const texts =
+          it.text === null ? [`${it.name}: documento PDF (nella demo il testo non viene estratto).`] : chunk(it.text);
         const d = doc(col, it.name, it.source, it.size, 0, texts);
         d.sha256 = hash;
         docs.unshift(d);
@@ -217,25 +279,35 @@ function run(job: KbJob, items: Item[]) {
 export function addFiles(key: string, files: AttachmentUpload[]): { job: KbJob } {
   const c = find(key);
   if (files.length === 0) throw new ApiError(400, "Scegli almeno un file.");
-  if (files.length > MAX_ATTACHMENTS) throw new ApiError(400, `Puoi aggiungere al massimo ${MAX_ATTACHMENTS} file per volta.`);
+  if (files.length > MAX_ATTACHMENTS)
+    throw new ApiError(400, `Puoi aggiungere al massimo ${MAX_ATTACHMENTS} file per volta.`);
   let total = 0;
   const items: Item[] = [];
   const skipped: KbJob["skipped"] = [];
   for (const f of files) {
     const size = Math.floor((f.data.replace(/=+$/, "").length * 3) / 4);
-    if (size > MAX_ATTACHMENT_BYTES) throw new ApiError(400, `«${f.name}» è troppo grande: ogni file può pesare al massimo ${MAX_ATTACHMENT_BYTES >> 20} MB.`);
+    if (size > MAX_ATTACHMENT_BYTES)
+      throw new ApiError(
+        400,
+        `«${f.name}» è troppo grande: ogni file può pesare al massimo ${MAX_ATTACHMENT_BYTES >> 20} MB.`,
+      );
     total += size;
     const name = f.name.split(/[\\/]/).pop()?.trim() || "documento";
     const ext = extensionOf(name);
     if (size === 0) skipped.push({ name, reason: "il file è vuoto" });
-    else if (ext === "pdf" || f.mime === "application/pdf") items.push({ name, source: "caricato", mime: "application/pdf", size, text: null });
+    else if (ext === "pdf" || f.mime === "application/pdf")
+      items.push({ name, source: "caricato", mime: "application/pdf", size, text: null });
     else if (f.mime.startsWith("text/") || TEXT_EXTENSIONS.has(ext)) {
       const text = decode(f.data);
       if (!text.trim()) skipped.push({ name, reason: "il file è vuoto" });
       else items.push({ name, source: "caricato", mime: f.mime || "text/plain", size, text });
     } else skipped.push({ name, reason: UNSUPPORTED });
   }
-  if (total > MAX_ATTACHMENTS_TOTAL_BYTES) throw new ApiError(400, `I file pesano troppo: in totale al massimo ${MAX_ATTACHMENTS_TOTAL_BYTES >> 20} MB per volta.`);
+  if (total > MAX_ATTACHMENTS_TOTAL_BYTES)
+    throw new ApiError(
+      400,
+      `I file pesano troppo: in totale al massimo ${MAX_ATTACHMENTS_TOTAL_BYTES >> 20} MB per volta.`,
+    );
   const job = newJob(c.id, items.length);
   job.skipped = skipped;
   job.skipped_total = skipped.length;
@@ -250,12 +322,27 @@ export function addPath(key: string, raw: string): { job: KbJob } {
   const path = raw.trim();
   if (!path) throw new ApiError(400, "Indica il percorso di un file o di una cartella.");
   if (!path.startsWith("/") && !path.startsWith("~") && !/^[A-Za-z]:[\\/]/.test(path)) {
-    throw new ApiError(400, `«${path}» non è un percorso assoluto: scrivilo per intero, ad esempio /home/nome/Documenti.`);
+    throw new ApiError(
+      400,
+      `«${path}» non è un percorso assoluto: scrivilo per intero, ad esempio /home/nome/Documenti.`,
+    );
   }
   const base = path.replace(/[\\/]+$/, "");
   const items: Item[] = [
-    { name: "appunti.md", source: `${base}/appunti.md`, mime: "text/markdown", size: 900, text: "# Appunti\n\nIdee per il progetto: raccogliere i documenti in una cartella e chiedere all'assistente di cercare tra le note." },
-    { name: "elenco.txt", source: `${base}/elenco.txt`, mime: "text/plain", size: 400, text: "Elenco della spesa e delle cose da fare questa settimana: pane, latte, chiamare l'idraulico." },
+    {
+      name: "appunti.md",
+      source: `${base}/appunti.md`,
+      mime: "text/markdown",
+      size: 900,
+      text: "# Appunti\n\nIdee per il progetto: raccogliere i documenti in una cartella e chiedere all'assistente di cercare tra le note.",
+    },
+    {
+      name: "elenco.txt",
+      source: `${base}/elenco.txt`,
+      mime: "text/plain",
+      size: 400,
+      text: "Elenco della spesa e delle cose da fare questa settimana: pane, latte, chiamare l'idraulico.",
+    },
   ];
   const job = newJob(c.id, items.length);
   job.skipped = [{ name: "foto.png", reason: UNSUPPORTED }];

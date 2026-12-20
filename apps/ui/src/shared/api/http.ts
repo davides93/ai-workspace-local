@@ -1,20 +1,148 @@
-import { translateApiError, type ErrorParams } from "./errors";
 import { getLocale, t } from "../i18n";
+import { type ErrorParams, translateApiError } from "./errors";
 import { safeStorage, serverOrigin, storeToken } from "./tokens";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "./transport";
 import type {
-  AgEvent, AgentProfile, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, ApprovalRequest, AuditEntry, CatalogModel, ChatMessage, ChatExportFile, ChatExportFormat, ChatImportReport, ChatImportRequest, ConfigView, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
-  Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
-  BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
-  ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  DownloadProgress, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, SavedPromptPatch, SavedPromptCreate, SavedPrompt, Question, QuestionReply, SecretReply, SecretRequest, RunOverrides, RuntimeInfo, Session, SessionImage, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, FoldersInfo,
-  ToolInfo, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
-  AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
-  BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
-  ModelProviderInfo, ModelSearchParams, PullRequest, RemoteModelDetail, SearchPage,
-  CommandAnalysis, PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, WebSearchMode, BackupFile, BackupInspect, TurnVersionsResponse,
-  WorkspaceEvent, HarnessSummary,
+  AdapterInfo,
+  AgEvent,
+  AgentProfile,
+  ApiTokenCreate,
+  ApiTokenCreated,
+  ApiTokenInfo,
+  ApprovalRequest,
+  AttachmentData,
+  AttachmentUpload,
+  AuditEntry,
+  BackgroundRequest,
+  BackgroundSummary,
+  BackgroundTask,
+  BackupFile,
+  BackupInspect,
+  BranchSessionInput,
+  BrowserControlAction,
+  BrowserDialogReply,
+  BrowserFrame,
+  BrowserInput,
+  BrowserState,
+  BrowserViewRequests,
+  BrowserViewStatus,
+  CatalogModel,
+  ChannelCreate,
+  ChannelInfo,
+  ChannelPairing,
+  ChannelPatch,
+  ChannelStatus,
+  ChannelTestResult,
+  ChatExportFile,
+  ChatExportFormat,
+  ChatImportReport,
+  ChatImportRequest,
+  ChatMessage,
+  CheckpointInfo,
+  CommandAnalysis,
+  ConfigView,
+  ContainerStatus,
+  ContextCreate,
+  ContextInfo,
+  ContextPatch,
+  DatasetInfo,
+  DatasetSpec,
+  DownloadProgress,
+  DraftStatus,
+  EmailDraft,
+  EmailDraftCreate,
+  EmailDraftPatch,
+  EmailDraftSend,
+  EvalComparison,
+  EvalReport,
+  EvalRunRequest,
+  EvalSuite,
+  Feedback,
+  FoldersInfo,
+  HarnessSummary,
+  HookConfig,
+  InferenceProfile,
+  InstallJob,
+  InstallPlan,
+  KbAddResult,
+  KbCollection,
+  KbCollectionCreate,
+  KbCollectionPatch,
+  KbDocument,
+  KbSearchBody,
+  KbSearchResult,
+  KbStatus,
+  KillResult,
+  Lesson,
+  LessonStatus,
+  LocalModel,
+  MailAccount,
+  MailAccountTest,
+  McpElicitation,
+  McpElicitationAnswer,
+  McpPromptInfo,
+  McpPromptResult,
+  McpServer,
+  Memory,
+  MemoryCreate,
+  MemoryPatch,
+  MemoryQuery,
+  MeshState,
+  ModelProviderInfo,
+  ModelSearchParams,
+  OptimizeRequest,
+  PeerDevice,
+  PolicyMode,
+  PolicyRule,
+  ProactiveStatus,
+  PromptOptimization,
+  Proposal,
+  ProposalQuery,
+  PullRequest,
+  Question,
+  QuestionReply,
+  Recommendations,
+  RemoteAgent,
+  RemoteModelDetail,
+  RewindResult,
+  RouteDecision,
+  RoutingMode,
+  RoutingStats,
+  RunOverrides,
+  RuntimeInfo,
+  SavedPrompt,
+  SavedPromptCreate,
+  SavedPromptPatch,
+  SearchPage,
+  SecretReply,
+  SecretRequest,
+  SecretsAtRest,
+  Session,
+  SessionImage,
+  SessionPatchInput,
+  SpeakRequest,
+  Speech,
+  SystemInfo,
+  TaskCreate,
+  TaskQuery,
+  TaskResume,
+  TeamDef,
+  ThinkingMode,
+  TickResult,
+  TlsStatus,
+  ToolInfo,
+  TrainDoctor,
+  TrainJob,
+  TrainJobRequest,
+  Transcript,
+  TurnVersionsResponse,
+  UpdateStatus,
+  VoiceStatus,
+  WebSearchMode,
+  WorkflowDef,
+  WorkflowRun,
+  WorkspaceEvent,
+  WorktreeStatus,
 } from "./types";
 
 export const RUN_STREAM_MAX_RETRIES = 5;
@@ -133,7 +261,10 @@ export function pullBody(req: string | PullRequest): PullRequest {
 }
 
 /** Body of PUT /api/models/providers/{id}/auth: an absent field is left unchanged, `token: null` removes the token. */
-export function authBody(token: string | null | undefined, endpoint?: string): { token?: string | null; endpoint?: string } {
+export function authBody(
+  token: string | null | undefined,
+  endpoint?: string,
+): { token?: string | null; endpoint?: string } {
   const body: { token?: string | null; endpoint?: string } = {};
   if (token !== undefined) body.token = token;
   if (endpoint !== undefined) body.endpoint = endpoint;
@@ -144,8 +275,26 @@ export function authBody(token: string | null | undefined, endpoint?: string): {
 /** Who this browser says it is when it pairs: a stable id (kept in storage) and a readable name, so the host lists and can revoke it. */
 export function browserIdentity(): { device_id?: string; name: string } {
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  const os = /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "Dispositivo";
-  const browser = /Firefox/.test(ua) ? "Firefox" : /Edg/.test(ua) ? "Edge" : /Chrome/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "browser";
+  const os = /iPhone|iPad/.test(ua)
+    ? "iPhone/iPad"
+    : /Android/.test(ua)
+      ? "Android"
+      : /Mac/.test(ua)
+        ? "Mac"
+        : /Windows/.test(ua)
+          ? "Windows"
+          : /Linux/.test(ua)
+            ? "Linux"
+            : "Dispositivo";
+  const browser = /Firefox/.test(ua)
+    ? "Firefox"
+    : /Edg/.test(ua)
+      ? "Edge"
+      : /Chrome/.test(ua)
+        ? "Chrome"
+        : /Safari/.test(ua)
+          ? "Safari"
+          : "browser";
   const name = `${os} · ${browser}`;
   const storage = safeStorage();
   try {
@@ -165,7 +314,11 @@ export class HttpTransport implements Transport {
   readonly capabilities: TransportCapabilities = { demo: false, native: false, pairing: true };
 
   /** `origin` = origin of `base`, used to store the token obtained by pairing for this server only. */
-  constructor(protected base: string, protected token: string | null, protected origin: string | null = null) {}
+  constructor(
+    protected base: string,
+    protected token: string | null,
+    protected origin: string | null = null,
+  ) {}
 
   protected async req<T>(method: string, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale() };
@@ -199,14 +352,17 @@ export class HttpTransport implements Transport {
   runtimeLogs = (id: string) => this.req<string[]>("GET", `/runtimes/${enc(id)}/logs`);
   runtimeInstallPlan = (id: string) => this.req<InstallPlan>("GET", `/runtimes/${enc(id)}/install-plan`);
   previewSystemModel = (id: string, prompt: string) => this.req<string>("POST", "/model-preview", { id, prompt });
-  installRuntime = (id: string, start = false) => this.req<InstallJob>("POST", `/runtimes/${enc(id)}/install${start ? "?start=true" : ""}`, {});
+  installRuntime = (id: string, start = false) =>
+    this.req<InstallJob>("POST", `/runtimes/${enc(id)}/install${start ? "?start=true" : ""}`, {});
   runtimeInstall = (id: string) => this.req<InstallJob | null>("GET", `/runtimes/${enc(id)}/install`);
 
   updateStatus = () => this.req<UpdateStatus>("GET", "/update");
   checkUpdate = () => this.req<UpdateStatus>("POST", "/update/check", {});
   downloadUpdate = () => this.req<UpdateStatus>("POST", "/update/download", {});
-  createBackup = (includeSecrets: boolean) => this.req<BackupFile>("POST", "/backup", { include_secrets: includeSecrets }, { timeoutMs: LONG_TIMEOUT_MS });
-  inspectBackup = (data: string) => this.req<BackupInspect>("POST", "/backup/inspect", { data }, { timeoutMs: LONG_TIMEOUT_MS });
+  createBackup = (includeSecrets: boolean) =>
+    this.req<BackupFile>("POST", "/backup", { include_secrets: includeSecrets }, { timeoutMs: LONG_TIMEOUT_MS });
+  inspectBackup = (data: string) =>
+    this.req<BackupInspect>("POST", "/backup/inspect", { data }, { timeoutMs: LONG_TIMEOUT_MS });
   diagnostics = () => this.req<Record<string, unknown>>("GET", "/diagnostics");
   installUpdate = () => this.req<UpdateStatus>("POST", "/update/install", {});
 
@@ -214,15 +370,22 @@ export class HttpTransport implements Transport {
   catalog = () => this.req<CatalogModel[]>("GET", "/models/catalog");
   recommend = () => this.req<Recommendations>("GET", "/recommend");
   route = (model: string, context?: number, remote?: boolean) =>
-    this.req<RouteDecision>("GET", `/route?model=${enc(model)}${context ? `&context=${context}` : ""}${remote ? "&remote=true" : ""}`);
+    this.req<RouteDecision>(
+      "GET",
+      `/route?model=${enc(model)}${context ? `&context=${context}` : ""}${remote ? "&remote=true" : ""}`,
+    );
   modelProviders = () => this.req<ModelProviderInfo[]>("GET", "/models/providers");
   setProviderAuth = (id: string, token: string | null | undefined, endpoint?: string) =>
     this.req<ModelProviderInfo>("PUT", `/models/providers/${enc(id)}/auth`, authBody(token, endpoint));
   searchModels = (p: ModelSearchParams) =>
-    this.req<SearchPage>("GET", `/models/search${queryString({ provider: p.provider, q: p.q, format: p.format, sort: p.sort, limit: p.limit, cursor: p.cursor })}`);
+    this.req<SearchPage>(
+      "GET",
+      `/models/search${queryString({ provider: p.provider, q: p.q, format: p.format, sort: p.sort, limit: p.limit, cursor: p.cursor })}`,
+    );
   remoteModel = (provider: string, model: string, revision?: string) =>
     this.req<RemoteModelDetail>("GET", `/models/remote${queryString({ provider, model, revision })}`);
-  pullModel = (req: string | PullRequest) => this.req<DownloadProgress>("POST", "/models/pull", pullBody(req), { timeoutMs: LONG_TIMEOUT_MS });
+  pullModel = (req: string | PullRequest) =>
+    this.req<DownloadProgress>("POST", "/models/pull", pullBody(req), { timeoutMs: LONG_TIMEOUT_MS });
   downloads = () => this.req<DownloadProgress[]>("GET", "/models/downloads");
   cancelDownload = (id: string) => this.req<DownloadProgress>("POST", `/models/downloads/${enc(id)}/cancel`);
   clearDownload = (id: string) => this.req<void>("DELETE", `/models/downloads/${enc(id)}`);
@@ -244,14 +407,21 @@ export class HttpTransport implements Transport {
   deleteTeam = (id: string) => this.req<void>("DELETE", `/teams/${enc(id)}`);
 
   sessions = (query?: { q?: string; include_archived?: boolean }) =>
-    this.req<Session[]>("GET", `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`);
+    this.req<Session[]>(
+      "GET",
+      `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`,
+    );
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
-  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) => this.req<Session>("POST", "/sessions", input);
+  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) =>
+    this.req<Session>("POST", "/sessions", input);
   saveSession = (id: string) => this.req<Session>("POST", `/sessions/${enc(id)}/save`);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
-  setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
-  setSessionMode = (id: string, mode: PolicyMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
-  setSessionRoutingMode = (id: string, mode: RoutingMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { routing_mode: mode ?? "" });
+  setSessionProfile = (id: string, profile: string | null) =>
+    this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
+  setSessionMode = (id: string, mode: PolicyMode | null) =>
+    this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
+  setSessionRoutingMode = (id: string, mode: RoutingMode | null) =>
+    this.req<Session>("PATCH", `/sessions/${enc(id)}`, { routing_mode: mode ?? "" });
   patchSession = (id: string, patch: SessionPatchInput) =>
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
       ...patch,
@@ -268,11 +438,14 @@ export class HttpTransport implements Transport {
   exportSession = (id: string, format: ChatExportFormat) =>
     this.req<ChatExportFile>("GET", `/sessions/${enc(id)}/export${queryString({ format })}`);
   exportAllSessions = (opts?: { include_archived?: boolean }) =>
-    this.req<ChatExportFile>("GET", `/sessions/export${queryString({ include_archived: opts?.include_archived ? "true" : undefined })}`);
-  importSessions = (req: ChatImportRequest) =>
-    this.req<ChatImportReport>("POST", "/sessions/import", req);
+    this.req<ChatExportFile>(
+      "GET",
+      `/sessions/export${queryString({ include_archived: opts?.include_archived ? "true" : undefined })}`,
+    );
+  importSessions = (req: ChatImportRequest) => this.req<ChatImportReport>("POST", "/sessions/import", req);
   mesh = () => this.req<MeshState>("GET", "/mesh");
-  pairPeer = (address: string, code: string, fingerprint?: string) => this.req<PeerDevice>("POST", "/mesh/pair", { address, code, fingerprint });
+  pairPeer = (address: string, code: string, fingerprint?: string) =>
+    this.req<PeerDevice>("POST", "/mesh/pair", { address, code, fingerprint });
   removePeer = (id: string) => this.req<void>("DELETE", `/mesh/peers/${enc(id)}`);
   pairingQr = () => this.req<{ url: string; svg: string }>("GET", "/pairing/qr");
   apiTokens = () => this.req<ApiTokenInfo[]>("GET", "/tokens");
@@ -287,7 +460,11 @@ export class HttpTransport implements Transport {
 
   /** Raw audio body (no JSON/base64 overhead). The Tauri carrier overrides it. */
   async transcribe(wav: Blob, language?: string): Promise<Transcript> {
-    const headers: Record<string, string> = { Accept: "application/json", "Accept-Language": getLocale(), "Content-Type": wav.type || "audio/wav" };
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "Accept-Language": getLocale(),
+      "Content-Type": wav.type || "audio/wav",
+    };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const { res, text } = await fetchTextWithTimeout(
       `${this.base}/api/voice/transcribe${queryString({ language: language !== "auto" ? language : undefined })}`,
@@ -315,7 +492,11 @@ export class HttpTransport implements Transport {
       ...(thinking ? { thinking } : {}),
     });
   regenerateMessage = (sessionId: string, messageId: string, thinking?: ThinkingMode) =>
-    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`, thinking ? { thinking } : {});
+    this.req<{ run_id: string }>(
+      "POST",
+      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`,
+      thinking ? { thinking } : {},
+    );
   retryRun = (sessionId: string, thinking?: ThinkingMode) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, thinking ? { thinking } : {});
   messageVersions = (sessionId: string, messageId: string) =>
@@ -323,10 +504,17 @@ export class HttpTransport implements Transport {
   sessionVersions = (sessionId: string) =>
     this.req<Record<string, TurnVersionsResponse>>("GET", `/sessions/${enc(sessionId)}/versions`);
   activateMessageVersion = (sessionId: string, messageId: string, versionId: string) =>
-    this.req<TurnVersionsResponse>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions/${enc(versionId)}/activate`);
+    this.req<TurnVersionsResponse>(
+      "POST",
+      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions/${enc(versionId)}/activate`,
+    );
   sessionFeedback = (sessionId: string) => this.req<Feedback[]>("GET", `/sessions/${enc(sessionId)}/feedback`);
   setFeedback = (sessionId: string, messageId: string, rating: 1 | -1, note?: string) =>
-    this.req<Feedback>("PUT", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`, note ? { rating, note } : { rating });
+    this.req<Feedback>(
+      "PUT",
+      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`,
+      note ? { rating, note } : { rating },
+    );
   deleteFeedback = (sessionId: string, messageId: string) =>
     this.req<void>("DELETE", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/feedback`);
   startRun = (
@@ -351,11 +539,13 @@ export class HttpTransport implements Transport {
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);
-  sessionCheckpoints = (sessionId: string) => this.req<CheckpointInfo[]>("GET", `/sessions/${enc(sessionId)}/checkpoints`);
+  sessionCheckpoints = (sessionId: string) =>
+    this.req<CheckpointInfo[]>("GET", `/sessions/${enc(sessionId)}/checkpoints`);
   rewindRun = (runId: string) => this.req<RewindResult>("POST", `/runs/${enc(runId)}/rewind`);
   cancelRun = (runId: string) => this.req<void>("POST", `/runs/${enc(runId)}/cancel`);
   sessionImages = (sessionId: string) => this.req<SessionImage[]>("GET", `/sessions/${enc(sessionId)}/images`);
-  activeRun = async (sessionId: string) => (await this.req<{ run_id: string | null }>("GET", `/sessions/${enc(sessionId)}/active-run`)).run_id;
+  activeRun = async (sessionId: string) =>
+    (await this.req<{ run_id: string | null }>("GET", `/sessions/${enc(sessionId)}/active-run`)).run_id;
   runEvents = async (runId: string) =>
     (await this.req<{ seq: number; event: AgEvent }[]>("GET", `/runs/${enc(runId)}/events.json`)).map((e) => e.event);
   approvals = () => this.req<ApprovalRequest[]>("GET", "/approvals");
@@ -369,13 +559,15 @@ export class HttpTransport implements Transport {
   browserViewStatus = () => this.req<BrowserViewStatus>("GET", "/browser/view");
   browserViewFrame = () => this.req<BrowserFrame>("GET", "/browser/view/frame");
   browserViewRequests = () => this.req<BrowserViewRequests>("GET", "/browser/view/requests");
-  browserViewDecide = (id: string, approve: boolean) => this.req<void>("POST", `/browser/view/requests/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`);
+  browserViewDecide = (id: string, approve: boolean) =>
+    this.req<void>("POST", `/browser/view/requests/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`);
   browserViewRevoke = () => this.req<void>("POST", "/browser/view/revoke");
   browserControl = (action: BrowserControlAction) => this.req<BrowserState>("POST", "/browser/control", { action });
   browserInput = (input: BrowserInput) => this.req<void>("POST", "/browser/input", input);
   browserDialog = (reply: BrowserDialogReply) => this.req<void>("POST", "/browser/dialog", reply);
   secretRequests = () => this.req<SecretRequest[]>("GET", "/secret-requests");
-  answerSecretRequest = (id: string, reply: SecretReply) => this.req<{ stored?: boolean }>("POST", `/secret-requests/${enc(id)}`, reply);
+  answerSecretRequest = (id: string, reply: SecretReply) =>
+    this.req<{ stored?: boolean }>("POST", `/secret-requests/${enc(id)}`, reply);
 
   /**
    * Streams the AG-UI events of a run over SSE. The server replays the whole history on every
@@ -479,10 +671,13 @@ export class HttpTransport implements Transport {
           return;
         }
         callbacks?.onStatus?.("reconnecting", { attempt, maxAttempts: RUN_STREAM_MAX_RETRIES });
-        timer = setTimeout(() => {
-          timer = null;
-          connect();
-        }, Math.min(5000, 500 * 2 ** Math.min(attempt, 4)));
+        timer = setTimeout(
+          () => {
+            timer = null;
+            connect();
+          },
+          Math.min(5000, 500 * 2 ** Math.min(attempt, 4)),
+        );
       };
     };
 
@@ -505,7 +700,10 @@ export class HttpTransport implements Transport {
    * Reconnects with exponential backoff on transient failures; stops permanently if the server returns 404
    * (older backend without `/api/events`) so the UI falls back cleanly to periodic polling.
    */
-  subscribeWorkspaceEvents(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void {
+  subscribeWorkspaceEvents(
+    onEvent: (event: WorkspaceEvent) => void,
+    onStatus?: (connected: boolean) => void,
+  ): () => void {
     if (typeof EventSource === "undefined") {
       onStatus?.(false);
       return () => {};
@@ -583,15 +781,21 @@ export class HttpTransport implements Transport {
   saveWorkflow = (w: WorkflowDef) => this.req<WorkflowDef>("PUT", `/workflows/${enc(w.id)}`, w);
   deleteWorkflow = (id: string) => this.req<void>("DELETE", `/workflows/${enc(id)}`);
   runWorkflow = (id: string, inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }) =>
-    this.req<WorkflowRun>("POST", `/workflows/${enc(id)}/run`, { inputs: inputs ?? {}, ...(opts?.confirm_kill_switch ? { confirm_kill_switch: true } : {}) }, { timeoutMs: LONG_TIMEOUT_MS });
+    this.req<WorkflowRun>(
+      "POST",
+      `/workflows/${enc(id)}/run`,
+      { inputs: inputs ?? {}, ...(opts?.confirm_kill_switch ? { confirm_kill_switch: true } : {}) },
+      { timeoutMs: LONG_TIMEOUT_MS },
+    );
   workflowRuns = () => this.req<WorkflowRun[]>("GET", "/workflows/runs");
   resumeWorkflowRun = (id: string, opts?: { force?: boolean }) =>
     this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/resume`, opts ?? {}, { timeoutMs: LONG_TIMEOUT_MS });
-  cancelWorkflowRun = (id: string) =>
-    this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/cancel`, {});
+  cancelWorkflowRun = (id: string) => this.req<WorkflowRun>("POST", `/workflows/runs/${enc(id)}/cancel`, {});
 
-  lessons = (status?: LessonStatus) => this.req<Lesson[]>("GET", status ? `/lessons?status=${enc(status)}` : "/lessons");
-  approveLesson = (id: string, edit?: { title?: string; content?: string }) => this.req<Lesson>("POST", `/lessons/${enc(id)}/approve`, edit ?? {});
+  lessons = (status?: LessonStatus) =>
+    this.req<Lesson[]>("GET", status ? `/lessons?status=${enc(status)}` : "/lessons");
+  approveLesson = (id: string, edit?: { title?: string; content?: string }) =>
+    this.req<Lesson>("POST", `/lessons/${enc(id)}/approve`, edit ?? {});
   rejectLesson = (id: string) => this.req<Lesson>("POST", `/lessons/${enc(id)}/reject`, {});
   reflectSession = (sessionId: string) => this.req<Lesson>("POST", `/sessions/${enc(sessionId)}/reflect`, {});
   memories = (query?: MemoryQuery) => {
@@ -611,12 +815,27 @@ export class HttpTransport implements Transport {
   deleteMemory = (id: string) => this.req<void>("DELETE", `/memories/${enc(id)}`);
   kbCollections = () => this.req<KbCollection[]>("GET", "/kb/collections");
   createKbCollection = (body: KbCollectionCreate) => this.req<KbCollection>("POST", "/kb/collections", body);
-  updateKbCollection = (id: string, patch: KbCollectionPatch) => this.req<KbCollection>("PATCH", `/kb/collections/${enc(id)}`, patch);
+  updateKbCollection = (id: string, patch: KbCollectionPatch) =>
+    this.req<KbCollection>("PATCH", `/kb/collections/${enc(id)}`, patch);
   deleteKbCollection = (id: string) => this.req<void>("DELETE", `/kb/collections/${enc(id)}`);
-  kbDocuments = (collectionId: string) => this.req<KbDocument[]>("GET", `/kb/collections/${enc(collectionId)}/documents`);
-  addKbFiles = (collectionId: string, files: AttachmentUpload[]) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/documents`, { files }, { timeoutMs: LONG_TIMEOUT_MS });
-  addKbPath = (collectionId: string, path: string) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/documents`, { path }, { timeoutMs: LONG_TIMEOUT_MS });
-  reindexKbCollection = (collectionId: string) => this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, {}, { timeoutMs: LONG_TIMEOUT_MS });
+  kbDocuments = (collectionId: string) =>
+    this.req<KbDocument[]>("GET", `/kb/collections/${enc(collectionId)}/documents`);
+  addKbFiles = (collectionId: string, files: AttachmentUpload[]) =>
+    this.req<KbAddResult>(
+      "POST",
+      `/kb/collections/${enc(collectionId)}/documents`,
+      { files },
+      { timeoutMs: LONG_TIMEOUT_MS },
+    );
+  addKbPath = (collectionId: string, path: string) =>
+    this.req<KbAddResult>(
+      "POST",
+      `/kb/collections/${enc(collectionId)}/documents`,
+      { path },
+      { timeoutMs: LONG_TIMEOUT_MS },
+    );
+  reindexKbCollection = (collectionId: string) =>
+    this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, {}, { timeoutMs: LONG_TIMEOUT_MS });
   deleteKbDocument = (id: string) => this.req<void>("DELETE", `/kb/documents/${enc(id)}`);
   kbSearch = (body: KbSearchBody) => this.req<KbSearchResult>("POST", "/kb/search", body);
   kbStatus = () => this.req<KbStatus>("GET", "/kb/status");
@@ -632,12 +851,16 @@ export class HttpTransport implements Transport {
   createContext = (body: ContextCreate) => this.req<ContextInfo>("POST", "/contexts", body);
   updateContext = (id: string, patch: ContextPatch) => this.req<ContextInfo>("PATCH", `/contexts/${enc(id)}`, patch);
   deleteContext = (id: string) => this.req<void>("DELETE", `/contexts/${enc(id)}`);
-  emailDrafts = (status?: DraftStatus) => this.req<EmailDraft[]>("GET", `/email-drafts${status ? `?status=${enc(status)}` : ""}`);
+  emailDrafts = (status?: DraftStatus) =>
+    this.req<EmailDraft[]>("GET", `/email-drafts${status ? `?status=${enc(status)}` : ""}`);
   createEmailDraft = (body: EmailDraftCreate) => this.req<EmailDraft>("POST", "/email-drafts", body);
-  updateEmailDraft = (id: string, patch: EmailDraftPatch) => this.req<EmailDraft>("PATCH", `/email-drafts/${enc(id)}`, patch);
+  updateEmailDraft = (id: string, patch: EmailDraftPatch) =>
+    this.req<EmailDraft>("PATCH", `/email-drafts/${enc(id)}`, patch);
   deleteEmailDraft = (id: string) => this.req<void>("DELETE", `/email-drafts/${enc(id)}`);
-  sendEmailDraft = (id: string, body: EmailDraftSend) => this.req<EmailDraft>("POST", `/email-drafts/${enc(id)}/send`, body);
-  rejectEmailDraft = (id: string, reason?: string) => this.req<EmailDraft>("POST", `/email-drafts/${enc(id)}/reject`, reason ? { reason } : {});
+  sendEmailDraft = (id: string, body: EmailDraftSend) =>
+    this.req<EmailDraft>("POST", `/email-drafts/${enc(id)}/send`, body);
+  rejectEmailDraft = (id: string, reason?: string) =>
+    this.req<EmailDraft>("POST", `/email-drafts/${enc(id)}/reject`, reason ? { reason } : {});
   cancelEmailDraft = (id: string) => this.req<EmailDraft>("POST", `/email-drafts/${enc(id)}/cancel`, {});
   mailAccounts = () => this.req<MailAccount[]>("GET", "/connectors/mail/accounts");
   setMailAccounts = (accounts: MailAccount[]) => this.req<MailAccount[]>("PUT", "/connectors/mail/accounts", accounts);
@@ -648,30 +871,38 @@ export class HttpTransport implements Transport {
     if (query?.kind) qs.set("kind", query.kind);
     return this.req<Proposal[]>("GET", qs.size ? `/proposals?${qs}` : "/proposals");
   };
-  approveProposal = (id: string, instruction?: string) => this.req<Proposal>("POST", `/proposals/${enc(id)}/approve`, instruction ? { instruction } : {});
+  approveProposal = (id: string, instruction?: string) =>
+    this.req<Proposal>("POST", `/proposals/${enc(id)}/approve`, instruction ? { instruction } : {});
   dismissProposal = (id: string) => this.req<Proposal>("POST", `/proposals/${enc(id)}/dismiss`, {});
   proactiveStatus = () => this.req<ProactiveStatus>("GET", "/proactive/status");
   proactiveTick = () => this.req<TickResult>("POST", "/proactive/tick", {});
-  proactiveBackgroundTick = (req: BackgroundRequest = {}) => this.req<BackgroundSummary>("POST", "/proactive/background-tick", req);
+  proactiveBackgroundTick = (req: BackgroundRequest = {}) =>
+    this.req<BackgroundSummary>("POST", "/proactive/background-tick", req);
   tasks = (query?: TaskQuery) => this.req<BackgroundTask[]>("GET", `/tasks${queryString({ status: query?.status })}`);
   createTask = (body: TaskCreate) => this.req<BackgroundTask>("POST", "/tasks", body);
   task = (id: string) => this.req<BackgroundTask>("GET", `/tasks/${enc(id)}`);
   pauseTask = (id: string) => this.req<BackgroundTask>("POST", `/tasks/${enc(id)}/pause`, {});
-  resumeTask = (id: string, body: TaskResume = {}) => this.req<BackgroundTask>("POST", `/tasks/${enc(id)}/resume`, body);
-  sendTaskInstruction = (id: string, text: string, source: "user" | "voice" = "user") => this.req<BackgroundTask>("POST", `/tasks/${enc(id)}/instructions`, { text, source });
+  resumeTask = (id: string, body: TaskResume = {}) =>
+    this.req<BackgroundTask>("POST", `/tasks/${enc(id)}/resume`, body);
+  sendTaskInstruction = (id: string, text: string, source: "user" | "voice" = "user") =>
+    this.req<BackgroundTask>("POST", `/tasks/${enc(id)}/instructions`, { text, source });
   cancelTask = (id: string) => this.req<BackgroundTask>("POST", `/tasks/${enc(id)}/cancel`, {});
   deleteAllMemories = () => this.req<{ deleted: number }>("DELETE", "/memories?confirm=true");
   evalSuites = () => this.req<EvalSuite[]>("GET", "/evals");
   saveEvalSuite = (s: EvalSuite) => this.req<EvalSuite>("PUT", `/evals/${enc(s.id)}`, s);
   deleteEvalSuite = (id: string) => this.req<void>("DELETE", `/evals/${enc(id)}`);
-  startEval = (suiteId: string, req?: EvalRunRequest) => this.req<EvalReport>("POST", `/evals/${enc(suiteId)}/runs`, req ?? {});
+  startEval = (suiteId: string, req?: EvalRunRequest) =>
+    this.req<EvalReport>("POST", `/evals/${enc(suiteId)}/runs`, req ?? {});
   evalReports = () => this.req<EvalReport[]>("GET", "/eval-runs");
   evalReport = (id: string) => this.req<EvalReport>("GET", `/eval-runs/${enc(id)}`);
-  compareEvalReports = (a: string, b: string) => this.req<EvalComparison>("GET", `/eval-runs/compare?a=${enc(a)}&b=${enc(b)}`);
-  startPromptOptimization = (suiteId: string, req: OptimizeRequest) => this.req<PromptOptimization>("POST", `/evals/${enc(suiteId)}/optimize`, req);
+  compareEvalReports = (a: string, b: string) =>
+    this.req<EvalComparison>("GET", `/eval-runs/compare?a=${enc(a)}&b=${enc(b)}`);
+  startPromptOptimization = (suiteId: string, req: OptimizeRequest) =>
+    this.req<PromptOptimization>("POST", `/evals/${enc(suiteId)}/optimize`, req);
   promptOptimizations = () => this.req<PromptOptimization[]>("GET", "/prompt-optimizations");
   promptOptimization = (id: string) => this.req<PromptOptimization>("GET", `/prompt-optimizations/${enc(id)}`);
-  applyPromptOptimization = (id: string, variant: number) => this.req<PromptOptimization>("POST", `/prompt-optimizations/${enc(id)}/apply`, { variant });
+  applyPromptOptimization = (id: string, variant: number) =>
+    this.req<PromptOptimization>("POST", `/prompt-optimizations/${enc(id)}/apply`, { variant });
 
   trainDoctor = () => this.req<TrainDoctor>("GET", "/train/doctor");
   installTrainer = (id: string) => this.req<InstallJob>("POST", `/trainers/${enc(id)}/install`);
@@ -683,18 +914,22 @@ export class HttpTransport implements Transport {
   trainJobs = () => this.req<TrainJob[]>("GET", "/train/jobs");
   startTrainJob = (req: TrainJobRequest) => this.req<TrainJob>("POST", "/train/jobs", req);
   cancelTrainJob = (id: string) => this.req<TrainJob>("POST", `/train/jobs/${enc(id)}/cancel`);
-  trainJobLog = async (id: string, lines = 200) => (await this.req<{ lines: string[] }>("GET", `/train/jobs/${enc(id)}/log?lines=${lines}`)).lines;
+  trainJobLog = async (id: string, lines = 200) =>
+    (await this.req<{ lines: string[] }>("GET", `/train/jobs/${enc(id)}/log?lines=${lines}`)).lines;
   adapters = () => this.req<AdapterInfo[]>("GET", "/adapters");
   deleteAdapter = (id: string) => this.req<void>("DELETE", `/adapters/${enc(id)}`);
 
   tools = () => this.req<ToolInfo[]>("GET", "/tools");
   setToolEnabled = (name: string, enabled: boolean) => this.req<void>("PUT", `/tools/${enc(name)}`, { enabled });
   mcpServers = () => this.req<McpServer[]>("GET", "/mcp/servers");
-  saveMcpServer = (s: Partial<McpServer> & { name: string; transport: "stdio" | "http" }) => this.req<McpServer>("POST", "/mcp/servers", s);
+  saveMcpServer = (s: Partial<McpServer> & { name: string; transport: "stdio" | "http" }) =>
+    this.req<McpServer>("POST", "/mcp/servers", s);
   removeMcpServer = (id: string) => this.req<void>("DELETE", `/mcp/servers/${enc(id)}`);
   reconnectMcpServer = (id: string) => this.req<McpServer>("POST", `/mcp/servers/${enc(id)}/reconnect`);
-  approveMcpServer = (id: string, hash: string) => this.req<McpServer>("POST", `/mcp/servers/${enc(id)}/approve`, { hash });
-  mcpOAuthStart = (id: string) => this.req<{ authorization_url: string }>("POST", `/mcp/servers/${enc(id)}/oauth/start`);
+  approveMcpServer = (id: string, hash: string) =>
+    this.req<McpServer>("POST", `/mcp/servers/${enc(id)}/approve`, { hash });
+  mcpOAuthStart = (id: string) =>
+    this.req<{ authorization_url: string }>("POST", `/mcp/servers/${enc(id)}/oauth/start`);
   mcpOAuthSignout = (id: string) => this.req<void>("DELETE", `/mcp/servers/${enc(id)}/oauth`);
   mcpPrompts = () => this.req<McpPromptInfo[]>("GET", "/mcp/prompts");
   mcpPromptGet = (serverId: string, name: string, args: Record<string, string>) =>
@@ -704,7 +939,8 @@ export class HttpTransport implements Transport {
   updatePrompt = (id: string, patch: SavedPromptPatch) => this.req<SavedPrompt>("PATCH", `/prompts/${enc(id)}`, patch);
   deletePrompt = (id: string) => this.req<void>("DELETE", `/prompts/${enc(id)}`);
   mcpElicitations = () => this.req<McpElicitation[]>("GET", "/mcp/elicitations");
-  respondMcpElicitation = (id: string, answer: McpElicitationAnswer) => this.req<void>("POST", `/mcp/elicitations/${enc(id)}`, answer);
+  respondMcpElicitation = (id: string, answer: McpElicitationAnswer) =>
+    this.req<void>("POST", `/mcp/elicitations/${enc(id)}`, answer);
 
   policy = () => this.req<{ rules: PolicyRule[] }>("GET", "/policy");
   analyzeCommand = (command: string) => this.req<CommandAnalysis>("POST", "/policy/analyze", { command });

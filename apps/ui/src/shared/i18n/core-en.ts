@@ -31,7 +31,8 @@ export const coreEn: Partial<Record<MessageKey, string>> = {
   "collab.open": "Background tasks",
   "containers.voce_menu": "A computer for your agents",
   "settings.privacy_solo_locale": "Strict offline mode",
-  "settings.privacy_solo_locale_dettaglio": "Blocks cloud models, web search, automatic updates, and proactive web reading.",
+  "settings.privacy_solo_locale_dettaglio":
+    "Blocks cloud models, web search, automatic updates, and proactive web reading.",
   "settings.privacy_cosa_esce": "What can leave this device",
   "settings.privacy_e_controllo": "Privacy and control",
   "inbox.1_proposta_in_attesa": "1 suggestion waiting",
@@ -40,7 +41,8 @@ export const coreEn: Partial<Record<MessageKey, string>> = {
   "browser.ask_allow": "Allow for 10 minutes",
   "browser.ask_deny": "Not now",
   "browser.ask_body": "“{device}” asks to see the agent's browser.",
-  "browser.ask_hint": "It will see images only, for 10 minutes, and cannot touch anything. The request expires in {left}.",
+  "browser.ask_hint":
+    "It will see images only, for 10 minutes, and cannot touch anything. The request expires in {left}.",
   "browser.viewing_now": "Someone is watching your browser: {devices}",
   "browser.viewing_stop": "Stop",
   "devices.il_codice_e_di_6": "The code is 6 digits",
@@ -56,7 +58,8 @@ export const coreEn: Partial<Record<MessageKey, string>> = {
   "chat.privacy_image_consent_title": "Cloud privacy · Image held",
   "chat.privacy_image_allowed": "Image allowed once",
   "chat.privacy_image_kept_stripped": "Kept stripped",
-  "chat.privacy_image_consent_body": "{n, plural, one {# attached image was held by your cloud image policy before sending to {target}.} other {# attached images were held by your cloud image policy before sending to {target}.}}",
+  "chat.privacy_image_consent_body":
+    "{n, plural, one {# attached image was held by your cloud image policy before sending to {target}.} other {# attached images were held by your cloud image policy before sending to {target}.}}",
   "chat.privacy_allow_image_once": "Allow image once",
   "chat.privacy_keep_stripped": "Keep stripped",
   "browser.handover_chiuso_non_finito": "You did not finish the step in the browser.",

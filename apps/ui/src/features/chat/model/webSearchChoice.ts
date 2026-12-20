@@ -1,5 +1,5 @@
-import { isWebSearchMode } from "../../../shared/lib/webSearch";
 import type { WebSearchMode } from "../../../shared/api/types";
+import { isWebSearchMode } from "../../../shared/lib/webSearch";
 
 // The per-chat web search choice. Like "Ragionamento", it is a device-local convenience stored in
 // memory and browser storage (which may be unavailable) and cleared when the session is deleted.

@@ -19,13 +19,7 @@ interface EditorState {
   slugTouched: boolean;
 }
 
-function PromptEditorDialog({
-  initial,
-  onClose,
-}: {
-  initial: EditorState;
-  onClose: () => void;
-}) {
+function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClose: () => void }) {
   const [form, setForm] = useState<EditorState>(initial);
   const [error, setError] = useState<string | null>(null);
   const createPrompt = useCreatePrompt();
@@ -301,11 +295,7 @@ export function PromptLibraryDrawer({
             return (
               <article key={p.id} className="ws-prompt-card">
                 <div className="ws-prompt-card-top">
-                  <button
-                    type="button"
-                    className="ws-prompt-card-trigger"
-                    onClick={() => onInsert(p)}
-                  >
+                  <button type="button" className="ws-prompt-card-trigger" onClick={() => onInsert(p)}>
                     <span className="ws-prompt-card-slug mono">
                       /{p.slug}
                       {p.pinned && <Icon name="pin" size={12} className="ws-prompt-pin-icon" />}
@@ -351,7 +341,9 @@ export function PromptLibraryDrawer({
                       <span key={v} className="ws-prompt-var-chip mono">{`{{${v}}}`}</span>
                     ))}
                     {p.tags.map((tag) => (
-                      <span key={tag} className="ws-prompt-tag-chip">#{tag}</span>
+                      <span key={tag} className="ws-prompt-tag-chip">
+                        #{tag}
+                      </span>
                     ))}
                   </div>
                 )}

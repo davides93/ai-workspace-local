@@ -23,15 +23,23 @@ describe("background tasks in the demo", () => {
     const api = new MockTransport();
     const list = await api.tasks();
     expect(list.map((t) => `${t.id}:${t.status}${t.pause_reason ? `/${t.pause_reason}` : ""}`)).toEqual([
-      "tsk_demo_run:running", "tsk_demo_quiet:paused/quiet_hours", "tsk_demo_budget:paused/task_budget", "tsk_demo_restart:paused/restart",
-      "tsk_demo_done:succeeded", "tsk_demo_failed:failed",
+      "tsk_demo_run:running",
+      "tsk_demo_quiet:paused/quiet_hours",
+      "tsk_demo_budget:paused/task_budget",
+      "tsk_demo_restart:paused/restart",
+      "tsk_demo_done:succeeded",
+      "tsk_demo_failed:failed",
     ]);
     expect((await api.tasks({ status: "paused" })).map((t) => t.id)).toEqual([QUIET, BUDGET, RESTART]);
     await expect(api.tasks({ status: "boh" as never })).rejects.toMatchObject({ status: 400 });
     await expect(api.task("nope")).rejects.toMatchObject({ status: 404 });
     // The sessions behind «Apri la chat» exist in the demo.
     const { sessions } = await import("./fixtures");
-    for (const t of list) expect(sessions.some((s) => s.id === t.session_id), t.id).toBe(true);
+    for (const t of list)
+      expect(
+        sessions.some((s) => s.id === t.session_id),
+        t.id,
+      ).toBe(true);
   });
 
   it("has no pending confirmation when it starts (the plain runs' banner must keep saying one)", async () => {
@@ -82,7 +90,11 @@ describe("background tasks in the demo", () => {
       await api.pauseTask(RUN);
       later(STEP_MS + 1);
       const told = await api.sendTaskInstruction(RUN, "  Guarda anche Documenti  ", "voice");
-      expect(told.instructions.at(-1)).toMatchObject({ text: "Guarda anche Documenti", source: "voice", status: "pending" });
+      expect(told.instructions.at(-1)).toMatchObject({
+        text: "Guarda anche Documenti",
+        source: "voice",
+        status: "pending",
+      });
       later(10_000);
       expect((await api.task(RUN)).instructions.at(-1)?.status).toBe("pending");
       await api.resumeTask(RUN);
@@ -106,10 +118,14 @@ describe("background tasks in the demo", () => {
     it("refuses what the engine refuses", async () => {
       const api = new MockTransport();
       await expect(api.sendTaskInstruction(RUN, "   ")).rejects.toMatchObject({ status: 400 });
-      await expect(api.sendTaskInstruction(RUN, "a".repeat(MAX_TASK_INSTRUCTION_CHARS + 1))).rejects.toMatchObject({ status: 400 });
+      await expect(api.sendTaskInstruction(RUN, "a".repeat(MAX_TASK_INSTRUCTION_CHARS + 1))).rejects.toMatchObject({
+        status: 400,
+      });
       await expect(api.sendTaskInstruction(RUN, "ok", "robot" as never)).rejects.toMatchObject({ status: 400 });
       // It counts characters, not bytes: 4000 emoji are fine.
-      await expect(api.sendTaskInstruction(RUN, "🙂".repeat(MAX_TASK_INSTRUCTION_CHARS))).resolves.toMatchObject({ id: RUN });
+      await expect(api.sendTaskInstruction(RUN, "🙂".repeat(MAX_TASK_INSTRUCTION_CHARS))).resolves.toMatchObject({
+        id: RUN,
+      });
       await expect(api.sendTaskInstruction("nope", "ok")).rejects.toMatchObject({ status: 404 });
     });
 
@@ -267,8 +283,17 @@ describe("background tasks in the demo", () => {
   describe("create", () => {
     it("starts a task in a new session with the title taken from the first line", async () => {
       const api = new MockTransport();
-      const t = await api.createTask({ instruction: "Ordina le foto di agosto\ne mettile in un album", limits: { max_seconds: 900 } });
-      expect(t).toMatchObject({ status: "running", origin: "user", agent_id: "operator", title: "Ordina le foto di agosto", limits: { max_seconds: 900 } });
+      const t = await api.createTask({
+        instruction: "Ordina le foto di agosto\ne mettile in un album",
+        limits: { max_seconds: 900 },
+      });
+      expect(t).toMatchObject({
+        status: "running",
+        origin: "user",
+        agent_id: "operator",
+        title: "Ordina le foto di agosto",
+        limits: { max_seconds: 900 },
+      });
       expect((await api.sessions()).some((s) => s.id === t.session_id)).toBe(true);
       expect((await api.tasks())[0].id).toBe(t.id);
     });
@@ -277,7 +302,9 @@ describe("background tasks in the demo", () => {
       const api = new MockTransport();
       await expect(api.createTask({ instruction: "  " })).rejects.toMatchObject({ status: 400 });
       await expect(api.createTask({ instruction: "x", agent_id: "nessuno" })).rejects.toMatchObject({ status: 404 });
-      await expect(api.createTask({ instruction: "x", limits: { max_turns: 0 } })).rejects.toMatchObject({ status: 400 });
+      await expect(api.createTask({ instruction: "x", limits: { max_turns: 0 } })).rejects.toMatchObject({
+        status: 400,
+      });
     });
   });
 });

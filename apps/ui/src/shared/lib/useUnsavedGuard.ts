@@ -34,11 +34,14 @@ export interface UnsavedGuard {
  * dismissals (Close, Cancel, Escape, backdrop) call `guardAction(fn)` to queue the same confirmation
  * prompt. Closing or reloading the tab asks through the browser's own prompt.
  */
-export function useUnsavedGuard(dirty: boolean, opts: {
-  onDiscard?: () => void;
-  /** True when moving between these two hashes keeps the form alive (a tab or a drawer of the same page). */
-  keep?: (from: string, to: string) => boolean;
-} = {}): UnsavedGuard {
+export function useUnsavedGuard(
+  dirty: boolean,
+  opts: {
+    onDiscard?: () => void;
+    /** True when moving between these two hashes keeps the form alive (a tab or a drawer of the same page). */
+    keep?: (from: string, to: string) => boolean;
+  } = {},
+): UnsavedGuard {
   const [pendingState, setPendingState] = useState<PendingExit | null>(null);
   const pendingRef = useRef<PendingExit | null>(null);
   pendingRef.current = pendingState;

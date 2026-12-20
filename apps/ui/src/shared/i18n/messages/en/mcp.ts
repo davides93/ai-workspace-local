@@ -6,7 +6,8 @@ export const mcpEn: Record<keyof typeof mcpIt, string> = {
   "mcp.rifiuta": "Decline",
   "mcp.annulla": "Cancel",
   "mcp.invia": "Send",
-  "mcp.la_domanda_viene_dal_server": "The question comes from the MCP server, not from AI Workspace. Do not enter passwords, keys or other secrets.",
+  "mcp.la_domanda_viene_dal_server":
+    "The question comes from the MCP server, not from AI Workspace. Do not enter passwords, keys or other secrets.",
   "mcp.prompt_mcp": "MCP prompt",
   "mcp.carico": "Loading…",
   "mcp.inserisci_nel_messaggio": "Insert into the message",

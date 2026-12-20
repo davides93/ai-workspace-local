@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { syncDraft, type DraftState } from "./useDraft";
+import { type DraftState, syncDraft } from "./useDraft";
 
 const make = (v: string) => () => v.toUpperCase();
 const state = (draft: string, base: string, scope = "a"): DraftState<string> => ({ draft, scope, base });
@@ -10,12 +10,20 @@ describe("syncDraft", () => {
   });
 
   it("starts a draft from the first saved value", () => {
-    expect(syncDraft(null, { savedKey: "one", scope: "a", draftKey: null, make: make("one") })).toEqual({ draft: "ONE", scope: "a", base: "one" });
+    expect(syncDraft(null, { savedKey: "one", scope: "a", draftKey: null, make: make("one") })).toEqual({
+      draft: "ONE",
+      scope: "a",
+      base: "one",
+    });
   });
 
   it("starts over when the scope changes, even with edits pending", () => {
     const s = state("edited", "one", "a");
-    expect(syncDraft(s, { savedKey: "two", scope: "b", draftKey: "edited", make: make("two") })).toEqual({ draft: "TWO", scope: "b", base: "two" });
+    expect(syncDraft(s, { savedKey: "two", scope: "b", draftKey: "edited", make: make("two") })).toEqual({
+      draft: "TWO",
+      scope: "b",
+      base: "two",
+    });
   });
 
   it("keeps the same state while nothing changed", () => {
@@ -25,7 +33,11 @@ describe("syncDraft", () => {
 
   it("follows the server while the user has not edited", () => {
     const s = state("one", "one");
-    expect(syncDraft(s, { savedKey: "two", scope: "a", draftKey: "one", make: make("two") })).toEqual({ draft: "TWO", scope: "a", base: "two" });
+    expect(syncDraft(s, { savedKey: "two", scope: "a", draftKey: "one", make: make("two") })).toEqual({
+      draft: "TWO",
+      scope: "a",
+      base: "two",
+    });
   });
 
   it("rebases on the answer to its own save without touching the draft", () => {

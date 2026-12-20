@@ -8,16 +8,80 @@ export const ROLE_KEYS: readonly ModelRole[] = ["plan", "act", "check", "summari
 export type RolesMode = "single" | "auto" | "custom";
 
 export const ROLE_INFO: Record<ModelRole, { label: string; hint: string; empty: string }> = {
-  plan: { get label() { return t("agents.pianifica"); }, get hint() { return t("agents.il_primo_passo_e_quello"); }, get empty() { return t("agents.come_l_agente"); } },
-  act: { get label() { return t("agents.esegue"); }, get hint() { return t("agents.i_passi_che_proseguono_dopo"); }, get empty() { return t("agents.come_l_agente"); } },
-  check: { get label() { return t("agents.verifica"); }, get hint() { return t("agents.un_controllo_finale_prima_di"); }, get empty() { return t("agents.nessuna_verifica"); } },
-  summarize: { get label() { return t("agents.riassume"); }, get hint() { return t("agents.accorcia_la_conversazione_quando_diventa"); }, get empty() { return t("agents.come_l_agente"); } },
+  plan: {
+    get label() {
+      return t("agents.pianifica");
+    },
+    get hint() {
+      return t("agents.il_primo_passo_e_quello");
+    },
+    get empty() {
+      return t("agents.come_l_agente");
+    },
+  },
+  act: {
+    get label() {
+      return t("agents.esegue");
+    },
+    get hint() {
+      return t("agents.i_passi_che_proseguono_dopo");
+    },
+    get empty() {
+      return t("agents.come_l_agente");
+    },
+  },
+  check: {
+    get label() {
+      return t("agents.verifica");
+    },
+    get hint() {
+      return t("agents.un_controllo_finale_prima_di");
+    },
+    get empty() {
+      return t("agents.nessuna_verifica");
+    },
+  },
+  summarize: {
+    get label() {
+      return t("agents.riassume");
+    },
+    get hint() {
+      return t("agents.accorcia_la_conversazione_quando_diventa");
+    },
+    get empty() {
+      return t("agents.come_l_agente");
+    },
+  },
 };
 
 export const MODES: readonly { value: RolesMode; label: string; hint: string }[] = [
-  { value: "auto", get label() { return t("agents.automatico"); }, get hint() { return t("agents.decide_l_app_in_base"); } },
-  { value: "single", get label() { return t("agents.un_solo_modello"); }, get hint() { return t("agents.tutto_il_lavoro_lo_fa"); } },
-  { value: "custom", get label() { return t("agents.personalizzato"); }, get hint() { return t("agents.scegli_tu_un_profilo_per"); } },
+  {
+    value: "auto",
+    get label() {
+      return t("agents.automatico");
+    },
+    get hint() {
+      return t("agents.decide_l_app_in_base");
+    },
+  },
+  {
+    value: "single",
+    get label() {
+      return t("agents.un_solo_modello");
+    },
+    get hint() {
+      return t("agents.tutto_il_lavoro_lo_fa");
+    },
+  },
+  {
+    value: "custom",
+    get label() {
+      return t("agents.personalizzato");
+    },
+    get hint() {
+      return t("agents.scegli_tu_un_profilo_per");
+    },
+  },
 ];
 
 export function rolesMode(r: AgentRoles | undefined): RolesMode {

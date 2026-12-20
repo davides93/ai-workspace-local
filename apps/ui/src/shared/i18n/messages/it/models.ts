@@ -1,7 +1,8 @@
 // Italian messages of "models" (source of truth). One entry per line.
 export const modelsIt = {
   "models.modelli": "Modelli",
-  "models.disponibili_su_disco_memoria_disponibile": "{p} disponibili · {p2} su disco · memoria disponibile: RAM {p3}{p4}",
+  "models.disponibili_su_disco_memoria_disponibile":
+    "{p} disponibili · {p2} su disco · memoria disponibile: RAM {p3}{p4}",
   "models.sezioni_dei_modelli": "Sezioni dei modelli",
   "models.galleria": "Galleria",
   "models.disponibili_qui": "Disponibili qui",
@@ -37,7 +38,8 @@ export const modelsIt = {
   "models.avvio": "Avvio…",
   "models.non_compatibile": "Non compatibile",
   "models.catalogo_consigliato": "Catalogo consigliato",
-  "models.modelli_scelti_e_provati_la": "Modelli scelti e provati. La compatibilità è calcolata su RAM, VRAM e acceleratori di questo device: quelli che ci stanno meglio vengono prima.",
+  "models.modelli_scelti_e_provati_la":
+    "Modelli scelti e provati. La compatibilità è calcolata su RAM, VRAM e acceleratori di questo device: quelli che ci stanno meglio vengono prima.",
   "models.cerca_nel_catalogo": "Cerca nel catalogo",
   "models.agent_vision_mobile_coding": "agent, vision, mobile, coding…",
   "models.mostra": "Mostra",
@@ -51,7 +53,8 @@ export const modelsIt = {
   "models.elimina_il_modello": "Elimina il modello",
   "models.elimino": "Elimino…",
   "models.elimina_dal_disco": "Elimina dal disco",
-  "models.vengono_tolti_solo_i_file": "Vengono tolti solo i file di questo modello. I file condivisi con un'altra variante (per esempio il proiettore mmproj di un modello vision) restano finché li usa un'altra variante.",
+  "models.vengono_tolti_solo_i_file":
+    "Vengono tolti solo i file di questo modello. I file condivisi con un'altra variante (per esempio il proiettore mmproj di un modello vision) restano finché li usa un'altra variante.",
   "models.scopri_nuovi_modelli": "Scopri nuovi modelli",
   "models.informazioni_su": "Informazioni su {name}",
   "models.si_apre_in_una_nuova": " (si apre in una nuova scheda)",
@@ -68,7 +71,8 @@ export const modelsIt = {
   "models.vedi_tra_gli_installati": "Vedi tra gli installati",
   "models.rimuovi_dalla_lista": "Rimuovi dalla lista",
   "models.nessun_download": "Nessun download",
-  "models.i_download_avviati_da_scopri": "I download avviati da Scopri o dal catalogo compaiono qui, con avanzamento, velocità, tempo stimato ed eventuali errori.",
+  "models.i_download_avviati_da_scopri":
+    "I download avviati da Scopri o dal catalogo compaiono qui, con avanzamento, velocità, tempo stimato ed eventuali errori.",
   "models.scopri_modelli": "Scopri modelli",
   "models.apri_il_catalogo": "Apri il catalogo",
   "models.coda_dei_download": "Coda dei download",
@@ -82,7 +86,8 @@ export const modelsIt = {
   "models.download_conclusi": "Download conclusi.",
   "models.rimuovi_i_conclusi": "Rimuovi i conclusi ({length})",
   "models.galleria_dei_modelli": "Galleria dei modelli",
-  "models.modelli_che_girano_sul_dispositivo": "Modelli che girano sul dispositivo, senza cloud. Scarica, prova con un messaggio e usali nei profili. Quelli di sistema non si scaricano.",
+  "models.modelli_che_girano_sul_dispositivo":
+    "Modelli che girano sul dispositivo, senza cloud. Scarica, prova con un messaggio e usali nei profili. Quelli di sistema non si scaricano.",
   "models.nessun_modello_in_galleria": "Nessun modello in galleria",
   "models.apri_il_catalogo_per_vedere": "Apri il catalogo per vedere tutti i modelli.",
   "models.prova": "Prova",
@@ -106,7 +111,8 @@ export const modelsIt = {
   "models.attendo_la_risposta": "Attendo la risposta…",
   "models.invia": "Invia",
   "models.nessun_modello_installato": "Nessun modello installato",
-  "models.scarica_un_modello_adatto_a": "Scarica un modello adatto a questo device dal catalogo consigliato o cercalo su Hugging Face, ModelScope e Ollama. I modelli già presenti in Ollama, LM Studio e nella cache di Hugging Face compaiono qui da soli.",
+  "models.scarica_un_modello_adatto_a":
+    "Scarica un modello adatto a questo device dal catalogo consigliato o cercalo su Hugging Face, ModelScope e Ollama. I modelli già presenti in Ollama, LM Studio e nella cache di Hugging Face compaiono qui da soli.",
   "models.modelli_installati": "Modelli installati",
   "models.cerca_tra_gli_installati": "Cerca tra gli installati",
   "models.nome_formato_quantizzazione": "Nome, formato, quantizzazione…",
@@ -145,7 +151,8 @@ export const modelsIt = {
   "models.serve_per_i_repository_gated": " Serve per i repository gated e per limiti più alti.",
   "models.rimuovi_il_token": "Rimuovi il token",
   "models.endpoint_o_mirror": "Endpoint o mirror",
-  "models.indirizzo_base_del_servizio_cambialo": "Indirizzo base del servizio: cambialo per usare un mirror. Il token viene inviato a questo indirizzo.",
+  "models.indirizzo_base_del_servizio_cambialo":
+    "Indirizzo base del servizio: cambialo per usare un mirror. Il token viene inviato a questo indirizzo.",
   "models.verra_usato_l_indirizzo_predefinito": "Verrà usato l'indirizzo predefinito",
   "models.ripristina_l_indirizzo_predefinito": "Ripristina l'indirizzo predefinito",
   "models.questo_provider_non_ha_impostazioni": "Questo provider non ha impostazioni.",
@@ -170,7 +177,8 @@ export const modelsIt = {
   "models.sha256_facoltativo": "sha256 (facoltativo)",
   "models.se_lo_indichi_a_fine": "Se lo indichi, a fine download il file viene verificato e scartato se non coincide.",
   "models.64_caratteri_esadecimali": "64 caratteri esadecimali",
-  "models.nessun_token_viene_inviato_a": "Nessun token viene inviato a questo indirizzo. Scarica solo da siti di cui ti fidi: un modello è un file binario.",
+  "models.nessun_token_viene_inviato_a":
+    "Nessun token viene inviato a questo indirizzo. Scarica solo da siti di cui ti fidi: un modello è un file binario.",
   "models.scarica": "Scarica",
   "models.profilo_di_inferenza": "Profilo di inferenza",
   "models.gli_agenti_che_usano_questo": "Gli agenti che usano questo profilo useranno il modello scelto.",
@@ -182,7 +190,8 @@ export const modelsIt = {
   "models.nessun_runtime_disponibile": "Nessun runtime disponibile",
   "models.non_disponibile": " · non disponibile{p}",
   "models.apri_i_runtime": "Apri i runtime",
-  "models.nessun_runtime_in_grado_di": "Nessun runtime in grado di aprire il formato .{format} è pronto su questo device. {link}.",
+  "models.nessun_runtime_in_grado_di":
+    "Nessun runtime in grado di aprire il formato .{format} è pronto su questo device. {link}.",
   "models.download_avviato_2": "Download avviato: {modelName} · {label}",
   "models.consigliata": "Consigliata",
   "models.installata": "Installata",
@@ -191,7 +200,8 @@ export const modelsIt = {
   "models.questa_variante_non_ci_sta": "Questa variante non ci sta su questo device",
   "models.scarica_2": "Scarica {p}",
   "models.non_ci_sta_su_questo": "Non ci sta su questo device",
-  "models.repository_gated_per_scaricarlo_serve": "Repository gated: per scaricarlo serve un token con accesso a questo modello.",
+  "models.repository_gated_per_scaricarlo_serve":
+    "Repository gated: per scaricarlo serve un token con accesso a questo modello.",
   "models.1_variante": "1 variante",
   "models.varianti_2": "{total} varianti",
   "models.filtro_varianti": "Filtro varianti",
@@ -211,8 +221,10 @@ export const modelsIt = {
   "models.avvio_l_installazione": "Avvio l'installazione…",
   "models.installa": "Installa {name}",
   "models.capacita": "Capacità",
-  "models.delete_in_use_one": "Il profilo {names} usa questo modello e smetterà di funzionare finché non ne scegli un altro.",
-  "models.delete_in_use_other": "I profili {names} usano questo modello e smetteranno di funzionare finché non ne scegli un altro.",
+  "models.delete_in_use_one":
+    "Il profilo {names} usa questo modello e smetterà di funzionare finché non ne scegli un altro.",
+  "models.delete_in_use_other":
+    "I profili {names} usano questo modello e smetteranno di funzionare finché non ne scegli un altro.",
   "models.download_completato": "Download completato: {name}",
   "models.download_non_riuscito": "Download non riuscito: {reason}",
   "models.download_riavviato": "Download riavviato",
@@ -222,7 +234,8 @@ export const modelsIt = {
   "models.fornito_dal_sistema_operativo": "Fornito dal sistema operativo",
   "models.riapre_il_modulo_con_l": "Riapre il modulo con l'indirizzo già inserito",
   "models.elimina_2": "Elimina {name}",
-  "models.repository_gated_per_scaricarlo_serve_2": "Repository gated: per scaricarlo serve un token con accesso al modello",
+  "models.repository_gated_per_scaricarlo_serve_2":
+    "Repository gated: per scaricarlo serve un token con accesso al modello",
   "models.varianti_di": "Varianti di {name}",
   "models.la_scelta_migliore_per_questo": "La scelta migliore per questo device",
   "models.nessun_token": "Nessun token",
@@ -234,14 +247,18 @@ export const modelsIt = {
   "models.token_opzionale": "Token opzionale",
   "models.funziona_senza_token_serve_per": "Funziona senza token; serve per i repository gated e per limiti più alti.",
   "models.in_download": "In download",
-  "models.stai_per_eliminare_dal_disco": "Stai per eliminare {name} dal disco. L'azione non si può annullare, ma potrai riscaricarlo.",
+  "models.stai_per_eliminare_dal_disco":
+    "Stai per eliminare {name} dal disco. L'azione non si può annullare, ma potrai riscaricarlo.",
   "models.models_from_other_apps": "{n, plural, one {# modello di altre app} other {# modelli di altre app}}",
-  "models.aiw_li_legge_dove_si_trovano": "AIW li legge dove si trovano, senza copiarli né modificarli, e li usa nei profili come gli altri. Per liberare spazio eliminali dall'app che li ha scaricati.",
+  "models.aiw_li_legge_dove_si_trovano":
+    "AIW li legge dove si trovano, senza copiarli né modificarli, e li usa nei profili come gli altri. Per liberare spazio eliminali dall'app che li ha scaricati.",
   "models.non_lo_trovi": "Non lo trovi?",
   "models.salvato_solo_su_questo_device_e_inviato": "Salvato solo su questo device e inviato soltanto a {host}.",
   "models.una_volta_salvato_non_viene_piu": "Una volta salvato non viene più mostrato.",
-  "models.profile_switches_model": "«{name}» passerà da {from} ({from_runtime}) a {to}. I parametri di campionamento restano quelli del profilo.",
-  "models.profile_switches_model_runtime": "«{name}» passerà da {from} ({from_runtime}) a {to} ({runtime}). I parametri di campionamento restano quelli del profilo.",
+  "models.profile_switches_model":
+    "«{name}» passerà da {from} ({from_runtime}) a {to}. I parametri di campionamento restano quelli del profilo.",
+  "models.profile_switches_model_runtime":
+    "«{name}» passerà da {from} ({from_runtime}) a {to} ({runtime}). I parametri di campionamento restano quelli del profilo.",
   "models.no_runtime_ready_on_device": "Nessun runtime pronto su questo device: {list}.",
   "models.spazio_liberato": "Spazio liberato",
   "models.file": "File",
@@ -251,12 +268,14 @@ export const modelsIt = {
   "models.nessun_modello_adatto_e_installato": "Nessun modello adatto è installato: scarica {name} da Modelli.",
   "models.nessun_modello_installato_e_adatto": "Nessun modello installato è adatto a questo compito.",
   "models.repository_intero": "repository intero",
-  "models.formato_mlx_si_scarica_il": "Formato MLX: si scarica il repository intero e gira solo su macOS con Apple Silicon.",
+  "models.formato_mlx_si_scarica_il":
+    "Formato MLX: si scarica il repository intero e gira solo su macOS con Apple Silicon.",
   "models.da_apple_intelligence_su_iphone": "da Apple Intelligence su iPhone e Mac",
   "models.da_android_aicore_sui_telefoni": "da Android (AICore) sui telefoni che lo supportano",
   "models.da_windows_sui_pc_copilot": "da Windows sui PC Copilot+",
   "models.dal_sistema_operativo": "dal sistema operativo",
-  "models.viene_fornito_non_si_scarica": "Viene fornito {where}: non si scarica e non occupa spazio nella cartella dei modelli. Compare tra i runtime se questo device lo include.",
+  "models.viene_fornito_non_si_scarica":
+    "Viene fornito {where}: non si scarica e non occupa spazio nella cartella dei modelli. Compare tra i runtime se questo device lo include.",
   "models.verifica_sha256_2": "Verifica sha256",
   "models.completato": "Completato",
   "models.errore": "Errore",
@@ -269,8 +288,10 @@ export const modelsIt = {
   "models.imposta_il_token_del_provider": "Imposta il token del provider e riprova.",
   "models.controlla_il_nome_esatto_del": "Controlla il nome esatto del modello o del file.",
   "models.lo_stesso_file_e_gia": "Lo stesso file è già in scrittura da un altro download: aspetta che finisca.",
-  "models.il_provider_non_risponde_controlla": "Il provider non risponde: controlla la connessione o l'endpoint (mirror) nelle impostazioni del provider, poi riprova.",
-  "models.non_c_e_abbastanza_spazio": "Non c'è abbastanza spazio su disco: libera spazio o elimina un modello installato.",
+  "models.il_provider_non_risponde_controlla":
+    "Il provider non risponde: controlla la connessione o l'endpoint (mirror) nelle impostazioni del provider, poi riprova.",
+  "models.non_c_e_abbastanza_spazio":
+    "Non c'è abbastanza spazio su disco: libera spazio o elimina un modello installato.",
   "models.ci_sta_comodo": "Ci sta comodo",
   "models.ci_sta": "Ci sta",
   "models.al_limite": "Al limite",
@@ -295,8 +316,10 @@ export const modelsIt = {
   "models.consigliati": "Consigliati",
   "models.hugging_face": "Hugging Face",
   "models.registry_ollama": "Registry Ollama",
-  "models.ollama_non_ha_una_ricerca": "Ollama non ha una ricerca pubblica: qui cerchi in un indice locale dei modelli più popolari. Per gli altri scrivi il nome esatto con il tag, per esempio qwen3:4b oppure utente/nome:tag, e aprilo da lì.",
-  "models.la_ricerca_usa_un_api": "La ricerca usa un'API del sito non documentata (best effort). Se un modello non compare, scrivi il nome esatto nella forma proprietario/nome e aprilo da lì.",
+  "models.ollama_non_ha_una_ricerca":
+    "Ollama non ha una ricerca pubblica: qui cerchi in un indice locale dei modelli più popolari. Per gli altri scrivi il nome esatto con il tag, per esempio qwen3:4b oppure utente/nome:tag, e aprilo da lì.",
+  "models.la_ricerca_usa_un_api":
+    "La ricerca usa un'API del sito non documentata (best effort). Se un modello non compare, scrivi il nome esatto nella forma proprietario/nome e aprilo da lì.",
   "models.piu_scaricati": "Più scaricati",
   "models.piu_apprezzati": "Più apprezzati",
   "models.aggiornati": "Aggiornati",

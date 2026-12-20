@@ -10,5 +10,7 @@
     --track-bg: #5d7387;
     --code-bg: #060a0d;
   }
-  html:not([data-theme]) { background: #000000; }
+  html:not([data-theme]) {
+    background: #000000;
+  }
 }

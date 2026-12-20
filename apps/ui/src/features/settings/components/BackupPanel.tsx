@@ -1,14 +1,14 @@
-import { useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type ChangeEvent, useRef, useState } from "react";
 import { useUiMode } from "../../../app/useUiMode";
 import { useApi } from "../../../shared/api/context";
 import type { ChatImportReport } from "../../../shared/api/types";
-import { errorMessage } from "../../../shared/lib/errors";
+import { t } from "../../../shared/i18n";
 import { downloadBase64, downloadFile } from "../../../shared/lib/download";
+import { errorMessage } from "../../../shared/lib/errors";
 import { formatBytes } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
 import { qk } from "../../../shared/query/keys";
-import { t } from "../../../shared/i18n";
 import { Button, Pill, Section, Select } from "../../../shared/ui";
 import { useAgents } from "../../agents/api";
 
@@ -65,7 +65,10 @@ export function BackupPanel() {
     e.target.value = "";
     if (!file) return;
     setImportError(null);
-    void file.text().then((content) => importChats.mutate(content)).catch((err) => setImportError(errorMessage(err)));
+    void file
+      .text()
+      .then((content) => importChats.mutate(content))
+      .catch((err) => setImportError(errorMessage(err)));
   };
 
   const error =
@@ -85,12 +88,20 @@ export function BackupPanel() {
           <span>{t("settings.backup_includi_segreti")}</span>
           {withSecrets && <Pill tone="warn">{t("settings.backup_sensibile")}</Pill>}
         </label>
-        {withSecrets && <p className="set-warn"><span>{t("settings.backup_segreti_avviso")}</span></p>}
+        {withSecrets && (
+          <p className="set-warn">
+            <span>{t("settings.backup_segreti_avviso")}</span>
+          </p>
+        )}
         <div className="bkp-actions">
-          <Button variant="primary" disabled={backup.isPending} onClick={() => backup.mutate()}>{t("settings.backup_crea")}</Button>
+          <Button variant="primary" disabled={backup.isPending} onClick={() => backup.mutate()}>
+            {t("settings.backup_crea")}
+          </Button>
         </div>
         {uiMode === "developer" && (
-          <p className="set-hint"><b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}</p>
+          <p className="set-hint">
+            <b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}
+          </p>
         )}
 
         <div className="bkp-divider" />
@@ -115,7 +126,11 @@ export function BackupPanel() {
                 onChange={(e) => setImportAgent(e.target.value)}
               >
                 <option value="">{t("settings.chat_importa_agente_default")}</option>
-                {agents.data!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {agents.data!.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
               </Select>
             </label>
           )}
@@ -160,9 +175,15 @@ export function BackupPanel() {
         <div className="bkp-divider" />
         <p className="set-hint">{t("settings.diagnostica_descrizione")}</p>
         <div className="bkp-actions">
-          <Button disabled={diag.isPending} onClick={() => diag.mutate()}>{t("settings.diagnostica_scarica")}</Button>
+          <Button disabled={diag.isPending} onClick={() => diag.mutate()}>
+            {t("settings.diagnostica_scarica")}
+          </Button>
         </div>
-        {error && <p role="alert" className="set-warn"><span>{error}</span></p>}
+        {error && (
+          <p role="alert" className="set-warn">
+            <span>{error}</span>
+          </p>
+        )}
       </div>
     </Section>
   );

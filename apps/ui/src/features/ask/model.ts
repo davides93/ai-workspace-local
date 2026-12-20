@@ -1,9 +1,19 @@
 import { matchPath, parseHash } from "../../app/router";
-import type { AgentProfile, McpElicitation, Question, QuestionAnswer, QuestionField, QuestionKind, QuestionOutcome, QuestionReply, SecretOutcome, SecretRequest } from "../../shared/api/types";
-import { errorStatus } from "../../shared/lib/errors";
-import { initialValues, toContent, type FormValues } from "../mcp/model";
-
+import type {
+  AgentProfile,
+  McpElicitation,
+  Question,
+  QuestionAnswer,
+  QuestionField,
+  QuestionKind,
+  QuestionOutcome,
+  QuestionReply,
+  SecretOutcome,
+  SecretRequest,
+} from "../../shared/api/types";
 import { t } from "../../shared/i18n";
+import { errorStatus } from "../../shared/lib/errors";
+import { type FormValues, initialValues, toContent } from "../mcp/model";
 /** The tool the agent asks a question with (a row of the conversation, `kind: "question"`). */
 export const ASK_TOOL = "ask_user";
 /** The tool with which the agent asks the person to step in in the controlled browser: its question is `kind: "handover"`. */
@@ -16,7 +26,8 @@ export const SECRET_TOOL = "aiw_secret_request";
  * Can the agent ask for a secret in the protected field? Only when `aiw_secret_request` is among its `tools` by name: a management tool
  * needs an explicit grant, so `"*"` (the Coder, for one) does not include it.
  */
-export const canRequestSecret = (agent: Pick<AgentProfile, "tools"> | null | undefined): boolean => !!agent?.tools.includes(SECRET_TOOL);
+export const canRequestSecret = (agent: Pick<AgentProfile, "tools"> | null | undefined): boolean =>
+  !!agent?.tools.includes(SECRET_TOOL);
 
 /** `name` of the custom events of the questions and the secret requests. */
 export const QUESTION_EVENT = "aiw.question";
@@ -38,15 +49,34 @@ const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : nu
 
 function parseOptions(v: unknown): Question["options"] {
   if (!Array.isArray(v)) return [];
-  return v.flatMap((o) => (isRecord(o) && typeof o.id === "string" && typeof o.label === "string" ? [{ id: o.id, label: o.label, description: strOrNull(o.description) }] : []));
+  return v.flatMap((o) =>
+    isRecord(o) && typeof o.id === "string" && typeof o.label === "string"
+      ? [{ id: o.id, label: o.label, description: strOrNull(o.description) }]
+      : [],
+  );
 }
 
 function parseFields(v: unknown): QuestionField[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((f): QuestionField[] => {
-    if (!isRecord(f) || typeof f.name !== "string" || typeof f.label !== "string" || !FIELD_TYPES.includes(f.type as QuestionField["type"])) return [];
+    if (
+      !isRecord(f) ||
+      typeof f.name !== "string" ||
+      typeof f.label !== "string" ||
+      !FIELD_TYPES.includes(f.type as QuestionField["type"])
+    )
+      return [];
     const options = Array.isArray(f.options) ? f.options.filter((o): o is string => typeof o === "string") : undefined;
-    return [{ name: f.name, label: f.label, type: f.type as QuestionField["type"], ...(options ? { options } : {}), required: f.required === true, placeholder: strOrNull(f.placeholder) }];
+    return [
+      {
+        name: f.name,
+        label: f.label,
+        type: f.type as QuestionField["type"],
+        ...(options ? { options } : {}),
+        required: f.required === true,
+        placeholder: strOrNull(f.placeholder),
+      },
+    ];
   });
 }
 
@@ -60,9 +90,18 @@ export function parseQuestion(value: unknown, fallback: { id?: string; run_id?: 
   const kind = value.kind as QuestionKind;
   if (!id || !KINDS.includes(kind) || typeof value.message !== "string") return null;
   return {
-    id, run_id: str(value.run_id) ?? fallback.run_id ?? "", kind, title: strOrNull(value.title), message: value.message,
-    options: parseOptions(value.options), multiple: value.multiple === true, allow_other: value.allow_other === true, fields: parseFields(value.fields),
-    confirm_label: strOrNull(value.confirm_label), deny_label: strOrNull(value.deny_label), expires_at: strOrNull(value.expires_at),
+    id,
+    run_id: str(value.run_id) ?? fallback.run_id ?? "",
+    kind,
+    title: strOrNull(value.title),
+    message: value.message,
+    options: parseOptions(value.options),
+    multiple: value.multiple === true,
+    allow_other: value.allow_other === true,
+    fields: parseFields(value.fields),
+    confirm_label: strOrNull(value.confirm_label),
+    deny_label: strOrNull(value.deny_label),
+    expires_at: strOrNull(value.expires_at),
   };
 }
 
@@ -97,15 +136,20 @@ function parseJson(content: string | undefined): Record<string, unknown> | null 
 }
 
 /** The outcome of a question as the engine names it, or `null` for anything else. */
-export const asQuestionOutcome = (v: unknown): QuestionOutcome | null => (QUESTION_OUTCOMES.includes(v as QuestionOutcome) ? (v as QuestionOutcome) : null);
+export const asQuestionOutcome = (v: unknown): QuestionOutcome | null =>
+  QUESTION_OUTCOMES.includes(v as QuestionOutcome) ? (v as QuestionOutcome) : null;
 /** The outcome of a request for a secret as the engine names it, or `null` for anything else. */
-export const asSecretOutcome = (v: unknown): SecretOutcome | null => (SECRET_OUTCOMES.includes(v as SecretOutcome) ? (v as SecretOutcome) : null);
+export const asSecretOutcome = (v: unknown): SecretOutcome | null =>
+  SECRET_OUTCOMES.includes(v as SecretOutcome) ? (v as SecretOutcome) : null;
 
 /** How a question ended, from the result of the `ask_user` call (`{"outcome":"answered","selected":["q4"],…}`); `null` when the text is not one. */
-export function parseQuestionResult(content: string | undefined): { outcome: QuestionOutcome; answer: QuestionAnswer | null } | null {
+export function parseQuestionResult(
+  content: string | undefined,
+): { outcome: QuestionOutcome; answer: QuestionAnswer | null } | null {
   const v = parseJson(content);
   // `browser_handover` says `returned` when the person gave the browser back: for the row that is a confirmation.
-  if (v?.outcome === "returned") return { outcome: "answered", answer: { selected: null, other: null, confirmed: true, values: null } };
+  if (v?.outcome === "returned")
+    return { outcome: "answered", answer: { selected: null, other: null, confirmed: true, values: null } };
   const outcome = asQuestionOutcome(v?.outcome);
   if (!v || !outcome) return null;
   return { outcome, answer: outcome === "answered" ? toAnswer(v) : null };
@@ -128,8 +172,13 @@ export function parseSecret(value: unknown, fallback: { id?: string; run_id?: st
   const id = str(value.id) ?? fallback.id;
   if (!id || typeof value.label !== "string") return null;
   return {
-    id, run_id: str(value.run_id) ?? fallback.run_id ?? "", target: str(value.target) ?? "", label: value.label, reason: strOrNull(value.reason),
-    destination: str(value.destination) ?? "", expires_at: strOrNull(value.expires_at),
+    id,
+    run_id: str(value.run_id) ?? fallback.run_id ?? "",
+    target: str(value.target) ?? "",
+    label: value.label,
+    reason: strOrNull(value.reason),
+    destination: str(value.destination) ?? "",
+    expires_at: strOrNull(value.expires_at),
   };
 }
 
@@ -165,7 +214,8 @@ export const choiceCount = (q: Question): number => q.options.length + (q.allow_
  */
 export function pickChoice(q: Question, st: ChoiceState, index: number): ChoiceState {
   if (index < 0 || index >= choiceCount(q)) return st;
-  if (index === q.options.length) return q.multiple ? { ...st, otherOn: !st.otherOn } : { ...st, selected: [], otherOn: true };
+  if (index === q.options.length)
+    return q.multiple ? { ...st, otherOn: !st.otherOn } : { ...st, selected: [], otherOn: true };
   const id = q.options[index].id;
   if (!q.multiple) return { ...st, selected: [id], otherOn: false };
   return { ...st, selected: st.selected.includes(id) ? st.selected.filter((x) => x !== id) : [...st.selected, id] };
@@ -185,7 +235,14 @@ export function digitChoice(key: string, q: Question): number | null {
 
 export type Built = { ok: true; reply: QuestionReply } | { ok: false; error: string };
 
-const answer = (a: Partial<QuestionAnswer>): QuestionReply => ({ action: "answer", selected: null, other: null, confirmed: null, values: null, ...a });
+const answer = (a: Partial<QuestionAnswer>): QuestionReply => ({
+  action: "answer",
+  selected: null,
+  other: null,
+  confirmed: null,
+  values: null,
+  ...a,
+});
 
 /** The reply to a `choice` question, or what is missing. Only ids of existing options are sent; with a single answer, one pick at most. */
 export function choiceReply(q: Question, st: ChoiceState): Built {
@@ -205,7 +262,16 @@ export const confirmReply = (confirmed: boolean): QuestionReply => answer({ conf
 export function fieldsSchema(fields: QuestionField[]): McpElicitation["schema"] {
   return {
     type: "object",
-    properties: Object.fromEntries(fields.map((f) => [f.name, { type: f.type === "enum" ? "string" : f.type, title: f.label, ...(f.type === "enum" ? { enum: f.options ?? [] } : {}) } as const])),
+    properties: Object.fromEntries(
+      fields.map((f) => [
+        f.name,
+        {
+          type: f.type === "enum" ? "string" : f.type,
+          title: f.label,
+          ...(f.type === "enum" ? { enum: f.options ?? [] } : {}),
+        } as const,
+      ]),
+    ),
     required: fields.filter((f) => f.required).map((f) => f.name),
   };
 }
@@ -229,10 +295,21 @@ const yesNo = (b: boolean) => (b ? t("ask.si") : t("ask.no"));
 /** The answer in a few words: the labels picked, «Sì»/«No» (or the labels of the buttons), the values of the form. */
 export function answerSummary(q: Question, a: QuestionAnswer | null): string {
   if (!a) return "";
-  if (q.kind === "confirm" || q.kind === "handover") return a.confirmed === null ? "" : a.confirmed ? q.confirm_label?.trim() || t("ask.si") : q.deny_label?.trim() || t("ask.no");
+  if (q.kind === "confirm" || q.kind === "handover")
+    return a.confirmed === null
+      ? ""
+      : a.confirmed
+        ? q.confirm_label?.trim() || t("ask.si")
+        : q.deny_label?.trim() || t("ask.no");
   if (q.kind === "form") {
     const values = a.values ?? {};
-    return q.fields.filter((f) => values[f.name] !== undefined).map((f) => `${f.label}: ${typeof values[f.name] === "boolean" ? yesNo(values[f.name] as boolean) : String(values[f.name])}`).join(" · ");
+    return q.fields
+      .filter((f) => values[f.name] !== undefined)
+      .map(
+        (f) =>
+          `${f.label}: ${typeof values[f.name] === "boolean" ? yesNo(values[f.name] as boolean) : String(values[f.name])}`,
+      )
+      .join(" · ");
   }
   const labels = (a.selected ?? []).map((id) => q.options.find((o) => o.id === id)?.label ?? id);
   if (a.other) labels.push(`«${a.other}»`);
@@ -242,26 +319,37 @@ export function answerSummary(q: Question, a: QuestionAnswer | null): string {
 /** The sentence a closed question shows. */
 export function closedText(q: Question, outcome: QuestionOutcome, a: QuestionAnswer | null): string {
   if (q.kind === "handover") {
-    if (outcome === "answered") return a?.confirmed === false ? t("browser.handover_chiuso_non_finito") : t("browser.handover_chiuso_restituito");
+    if (outcome === "answered")
+      return a?.confirmed === false ? t("browser.handover_chiuso_non_finito") : t("browser.handover_chiuso_restituito");
     if (outcome === "declined") return t("browser.handover_chiuso_non_posso");
   }
   switch (outcome) {
-    case "answered": return t("ask.risposta", { answer: answerSummary(q, a) });
-    case "declined": return t("ask.hai_scelto_di_non_rispondere");
-    case "timeout": return t("ask.tempo_scaduto");
-    case "unsupported": return t("ask.non_mostrata");
-    case "cancelled": return t("ask.senza_risposta");
+    case "answered":
+      return t("ask.risposta", { answer: answerSummary(q, a) });
+    case "declined":
+      return t("ask.hai_scelto_di_non_rispondere");
+    case "timeout":
+      return t("ask.tempo_scaduto");
+    case "unsupported":
+      return t("ask.non_mostrata");
+    case "cancelled":
+      return t("ask.senza_risposta");
   }
 }
 
 /** The sentence a closed request for a secret shows (never a value: there is none). */
 export function secretClosedText(label: string, outcome: SecretOutcome): string {
   switch (outcome) {
-    case "stored": return t("ask.segreto_salvato", { label });
-    case "declined": return t("ask.segreto_non_fornito", { label });
-    case "timeout": return t("ask.segreto_scaduto", { label });
-    case "unsupported": return t("ask.segreto_non_mostrato", { label });
-    case "cancelled": return t("ask.segreto_annullato", { label });
+    case "stored":
+      return t("ask.segreto_salvato", { label });
+    case "declined":
+      return t("ask.segreto_non_fornito", { label });
+    case "timeout":
+      return t("ask.segreto_scaduto", { label });
+    case "unsupported":
+      return t("ask.segreto_non_mostrato", { label });
+    case "cancelled":
+      return t("ask.segreto_annullato", { label });
   }
 }
 
@@ -287,12 +375,19 @@ export function openChatSession(hash: string): string | null {
 }
 
 /** Of the things waiting, those whose run is not in the open conversation (`sessionOf`: where the run belongs, when this tab knows). */
-export function waitingElsewhere<T extends { run_id: string }>(list: readonly T[] | null | undefined, open: string | null, sessionOf: (runId: string) => string | undefined): T[] {
+export function waitingElsewhere<T extends { run_id: string }>(
+  list: readonly T[] | null | undefined,
+  open: string | null,
+  sessionOf: (runId: string) => string | undefined,
+): T[] {
   return (list ?? []).filter((x) => open === null || sessionOf(x.run_id) !== open);
 }
 
 /** The conversation the banner leads to: the first one this tab knows among those waiting; `null` when it knows none. */
-export function bannerSession(waiting: readonly { run_id: string }[], sessionOf: (runId: string) => string | undefined): string | null {
+export function bannerSession(
+  waiting: readonly { run_id: string }[],
+  sessionOf: (runId: string) => string | undefined,
+): string | null {
   for (const w of waiting) {
     const s = sessionOf(w.run_id);
     if (s) return s;

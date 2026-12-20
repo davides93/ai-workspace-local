@@ -1,11 +1,13 @@
 // Italian messages of "inbox" (source of truth). One entry per line.
 export const inboxIt = {
   "inbox.proposte": "Proposte",
-  "inbox.cose_che_l_assistente_ha": "Cose che l'assistente ha notato mentre non c'eri. Non fa nulla da solo: parte solo se approvi.",
+  "inbox.cose_che_l_assistente_ha":
+    "Cose che l'assistente ha notato mentre non c'eri. Non fa nulla da solo: parte solo se approvi.",
   "inbox.controlla_adesso": "Controlla adesso",
   "inbox.fatto": "Fatto",
   "inbox.nessuna_proposta_per_ora": "Nessuna proposta per ora",
-  "inbox.accendi_l_assistente_proattivo_dalle": "Accendi l'assistente proattivo dalle impostazioni e comincerà a guardarsi intorno.",
+  "inbox.accendi_l_assistente_proattivo_dalle":
+    "Accendi l'assistente proattivo dalle impostazioni e comincerà a guardarsi intorno.",
   "inbox.quando_l_assistente_nota_qualcosa": "Quando l'assistente nota qualcosa di utile lo trovi qui.",
   "inbox.da_guardare": "Da guardare",
   "inbox.fatte": "Fatte",
@@ -32,13 +34,16 @@ export const inboxIt = {
   "inbox.scartata": "Scartata",
   "inbox.scaduta": "Scaduta",
   "inbox.l_assistente_proattivo_e_spento": "L'assistente proattivo è spento: lo accendi dalle impostazioni.",
-  "inbox.fermato_dal_pulsante_di_emergenza": "Fermato dal pulsante di emergenza: riprendi l'automazione in background per riavviarlo.",
+  "inbox.fermato_dal_pulsante_di_emergenza":
+    "Fermato dal pulsante di emergenza: riprendi l'automazione in background per riavviarlo.",
   "inbox.riguarda_tra_circa_minuti": "Riguarda tra circa {min} minuti.",
   "inbox.riguarda_piu_tardi": "Riguarda più tardi.",
   // ---- Lavori in background
   "inbox.task_panel_title": "Lavori in background",
-  "inbox.task_panel_hint": "Quello che l'assistente fa mentre non ci sei. Ogni azione che scrive chiede comunque la tua conferma.",
-  "inbox.task_none": "Nessun lavoro in background. Quando approvi una proposta lo trovi qui, con i comandi per fermarlo o dargli istruzioni.",
+  "inbox.task_panel_hint":
+    "Quello che l'assistente fa mentre non ci sei. Ogni azione che scrive chiede comunque la tua conferma.",
+  "inbox.task_none":
+    "Nessun lavoro in background. Quando approvi una proposta lo trovi qui, con i comandi per fermarlo o dargli istruzioni.",
   "inbox.task_list_error": "Non riesco a leggere i lavori in background",
   "inbox.task_open_label": "In corso e in pausa",
   "inbox.task_finished_title": "Finiti",
@@ -57,10 +62,13 @@ export const inboxIt = {
   "inbox.task_pause_user": "L'hai messo in pausa tu: riparte quando lo riprendi.",
   "inbox.task_pause_quiet_hours": "È il tuo orario di silenzio: riparte da solo quando finisce.",
   "inbox.task_pause_battery": "Il computer è a batteria: riparte da solo quando lo colleghi alla corrente.",
-  "inbox.task_pause_daily_budget": "Per oggi ha finito il tempo concesso ai lavori in background: riparte da solo domani.",
+  "inbox.task_pause_daily_budget":
+    "Per oggi ha finito il tempo concesso ai lavori in background: riparte da solo domani.",
   "inbox.task_pause_task_budget": "Ha usato tutto il budget che gli avevi dato: aggiungi tempo per farlo continuare.",
-  "inbox.task_pause_kill_switch": "Fermato dal pulsante di emergenza: riprendi l'automazione in background e poi riprendi questo lavoro.",
-  "inbox.task_pause_restart": "Si è interrotto perché l'app è stata riavviata: non riparte da solo, riprendilo quando vuoi.",
+  "inbox.task_pause_kill_switch":
+    "Fermato dal pulsante di emergenza: riprendi l'automazione in background e poi riprendi questo lavoro.",
+  "inbox.task_pause_restart":
+    "Si è interrotto perché l'app è stata riavviata: non riparte da solo, riprendilo quando vuoi.",
   "inbox.task_pause_error": "Non è riuscito a partire: prova a riprenderlo.",
   "inbox.task_progress_steps": "{n, plural, =0 {Nessun passo ancora} one {# passo} other {# passi}}",
   "inbox.task_progress_tool": "ultimo strumento {tool}",
@@ -131,7 +139,8 @@ export const inboxIt = {
   "inbox.safety_power_plugged": "Collegato",
   "inbox.safety_power_battery": "A batteria",
   "inbox.safety_budget": "Budget giornaliero {used} / {total} min",
-  "inbox.safety_kill_notice": "Fermata dal pulsante di emergenza: riprendi l'automazione in background da qui. I canali disattivati restano spenti finché non li riattivi in Canali.",
+  "inbox.safety_kill_notice":
+    "Fermata dal pulsante di emergenza: riprendi l'automazione in background da qui. I canali disattivati restano spenti finché non li riattivi in Canali.",
   "inbox.routines_title": "Routine programmate",
   "inbox.routines_paused_restart": "In pausa dopo il riavvio: riprendi quando vuoi",
   "inbox.routines_paused_generic": "In pausa: riprendi quando vuoi",
@@ -158,16 +167,19 @@ export const inboxIt = {
   "inbox.proactive_gate_battery": "In pausa a batteria",
   "inbox.proactive_gate_budget": "Budget giornaliero esaurito",
   "inbox.proactive_review": "Rivedi",
-  "inbox.proactive_drawer_off_description": "Accendi l'assistente proattivo dal menu Altro e comincerà a guardarsi intorno.",
+  "inbox.proactive_drawer_off_description":
+    "Accendi l'assistente proattivo dal menu Altro e comincerà a guardarsi intorno.",
   "inbox.proactive_open_menu": "Apri il menu",
   "inbox.proactive_halted_title": "Assistente proattivo fermato dal Kill switch",
   "inbox.proactive_halted_hint": "Il lavoro in background resta fermo finché non lo riprendi.",
-  "inbox.proactive_halted_channels_hint": "I canali collegati spenti dal Kill switch vanno riattivati manualmente in Canali.",
+  "inbox.proactive_halted_channels_hint":
+    "I canali collegati spenti dal Kill switch vanno riattivati manualmente in Canali.",
   "inbox.proactive_resume": "Riprendi",
   "inbox.proactive_budget_today": "{used} di {total} min usati oggi",
   "inbox.proactive_settings": "Impostazioni",
   "inbox.proactive_optin_title": "Vuoi il riepilogo del mattino?",
-  "inbox.proactive_optin_body": "In modalità «Propone» l'assistente controlla gli aggiornamenti e prepara proposte pronte. Non esegue nulla senza la tua conferma.",
+  "inbox.proactive_optin_body":
+    "In modalità «Propone» l'assistente controlla gli aggiornamenti e prepara proposte pronte. Non esegue nulla senza la tua conferma.",
   "inbox.proactive_optin_enable": "Attiva «Propone»",
   "inbox.proactive_optin_dismiss": "Non ora",
   "inbox.rivedi_in_chat": "Rivedi nella chat",

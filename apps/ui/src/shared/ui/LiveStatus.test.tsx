@@ -18,7 +18,11 @@ describe("LiveStatus", () => {
   });
 
   it("supports visible inline rendering without sr-only", () => {
-    render(<LiveStatus visible className="inline-note">Salvato</LiveStatus>);
+    render(
+      <LiveStatus visible className="inline-note">
+        Salvato
+      </LiveStatus>,
+    );
     const region = screen.getByRole("status");
 
     expect(region).not.toHaveClass("sr-only");

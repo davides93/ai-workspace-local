@@ -63,16 +63,15 @@ describe("MessageActions", () => {
     await user.click(screen.getByRole("button", { name: t("chat.salva_nota") }));
 
     expect(onRateSpy).toHaveBeenLastCalledWith("msg_1", -1, "Missed the edge case");
-    expect(screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("chat.modifica_la_nota") })).toHaveFocus();
   });
 
   it("restores focus to the note trigger when clicking Close", async () => {
     setLanguageSetting("en");
-    const { user } = renderIn(
-      <MessageActionsHarness initialRating={makeFeedback(-1)} />,
-      new MockTransport(),
-    );
+    const { user } = renderIn(<MessageActionsHarness initialRating={makeFeedback(-1)} />, new MockTransport());
 
     const noteTrigger = screen.getByRole("button", { name: t("chat.aggiungi_una_nota") });
     await user.click(noteTrigger);
@@ -80,23 +79,24 @@ describe("MessageActions", () => {
 
     await user.click(screen.getByRole("button", { name: t("chat.chiudi") }));
 
-    expect(screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("chat.aggiungi_una_nota") })).toHaveFocus();
   });
 
   it("restores focus to the note trigger when pressing Escape inside the note form", async () => {
     setLanguageSetting("en");
-    const { user } = renderIn(
-      <MessageActionsHarness initialRating={makeFeedback(-1)} />,
-      new MockTransport(),
-    );
+    const { user } = renderIn(<MessageActionsHarness initialRating={makeFeedback(-1)} />, new MockTransport());
 
     await user.click(screen.getByRole("button", { name: t("chat.aggiungi_una_nota") }));
     expect(screen.getByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") })).toHaveFocus();
 
     await user.keyboard("{Escape}");
 
-    expect(screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("chat.aggiungi_una_nota") })).toHaveFocus();
   });
 
@@ -104,10 +104,7 @@ describe("MessageActions", () => {
     setLanguageSetting("en");
     const onClearSpy = vi.fn();
     const { user } = renderIn(
-      <MessageActionsHarness
-        initialRating={makeFeedback(-1)}
-        onClearSpy={onClearSpy}
-      />,
+      <MessageActionsHarness initialRating={makeFeedback(-1)} onClearSpy={onClearSpy} />,
       new MockTransport(),
     );
 
@@ -118,16 +115,15 @@ describe("MessageActions", () => {
     await user.click(thumbDown);
 
     expect(onClearSpy).toHaveBeenCalledWith("msg_1");
-    expect(screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") }),
+    ).not.toBeInTheDocument();
     expect(thumbDown).toHaveFocus();
   });
 
   it("closes the note without stealing focus when switching to thumbs-up", async () => {
     setLanguageSetting("en");
-    const { user } = renderIn(
-      <MessageActionsHarness initialRating={makeFeedback(-1)} />,
-      new MockTransport(),
-    );
+    const { user } = renderIn(<MessageActionsHarness initialRating={makeFeedback(-1)} />, new MockTransport());
 
     await user.click(screen.getByRole("button", { name: t("chat.aggiungi_una_nota") }));
     expect(screen.getByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") })).toHaveFocus();
@@ -135,7 +131,9 @@ describe("MessageActions", () => {
     const thumbUp = screen.getByRole("button", { name: t("chat.risposta_utile") });
     await user.click(thumbUp);
 
-    expect(screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: t("chat.cosa_non_ha_funzionato_facoltativo") }),
+    ).not.toBeInTheDocument();
     expect(thumbUp).toHaveFocus();
   });
 });

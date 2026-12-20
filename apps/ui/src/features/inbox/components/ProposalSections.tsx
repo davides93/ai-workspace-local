@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import type { Proposal } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { relTime } from "../../../shared/lib/format";
@@ -63,9 +63,9 @@ export function ProposalSections({
           </section>
         );
 
-        const doneItems = done.slice(0, doneLimit).map((p) => (
-          <DoneRow key={p.id} proposal={p} onNavigate={onNavigate} />
-        ));
+        const doneItems = done
+          .slice(0, doneLimit)
+          .map((p) => <DoneRow key={p.id} proposal={p} onNavigate={onNavigate} />);
 
         if (variant === "drawer") {
           return (
@@ -74,11 +74,18 @@ export function ProposalSections({
                 <article className="ib-briefing-card" aria-label={briefing.title}>
                   <header className="ib-head">
                     <b className="ib-title">{briefing.title}</b>
-                    <time className="faint text-xs" dateTime={briefing.created_at}>{relTime(briefing.created_at)}</time>
+                    <time className="faint text-xs" dateTime={briefing.created_at}>
+                      {relTime(briefing.created_at)}
+                    </time>
                   </header>
                   <p className="text-sm ib-briefing-text">{briefing.noticed}</p>
                   <div className="ib-briefing-actions">
-                    <Button size="sm" variant="ghost" disabled={busyId === briefing.id} onClick={() => onDismiss(briefing.id)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyId === briefing.id}
+                      onClick={() => onDismiss(briefing.id)}
+                    >
                       {t("inbox.fatto")}
                     </Button>
                   </div>
@@ -106,7 +113,13 @@ export function ProposalSections({
                 title={briefing.title}
                 icon="bulb"
                 actions={
-                  <Button size="sm" variant="ghost" icon="close" disabled={busyId === briefing.id} onClick={() => onDismiss(briefing.id)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="close"
+                    disabled={busyId === briefing.id}
+                    onClick={() => onDismiss(briefing.id)}
+                  >
                     {t("inbox.fatto")}
                   </Button>
                 }

@@ -44,14 +44,18 @@ test.describe("reflow (WCAG 2.2 SC 1.4.10)", () => {
         });
 
         expect(metrics.taWidth, `${route} textarea width`).toBeGreaterThanOrEqual(260);
-        expect(metrics.scrollWidth, `${route} composer box horizontal overflow`).toBeLessThanOrEqual(metrics.clientWidth);
+        expect(metrics.scrollWidth, `${route} composer box horizontal overflow`).toBeLessThanOrEqual(
+          metrics.clientWidth,
+        );
         expect(metrics.buttons.length, `${route} composer action buttons`).toBeGreaterThanOrEqual(5);
         for (const btn of metrics.buttons) {
           expect(btn.width, `button "${btn.label}" visible width`).toBeGreaterThan(0);
           expect(btn.height, `button "${btn.label}" visible height`).toBeGreaterThan(0);
           expect(btn.left, `button "${btn.label}" inside box left`).toBeGreaterThanOrEqual(metrics.boxLeft - 1);
           expect(btn.right, `button "${btn.label}" inside box right`).toBeLessThanOrEqual(metrics.boxRight + 1);
-          expect(btn.top, `button "${btn.label}" sits on row below textarea`).toBeGreaterThanOrEqual(metrics.taBottom - 2);
+          expect(btn.top, `button "${btn.label}" sits on row below textarea`).toBeGreaterThanOrEqual(
+            metrics.taBottom - 2,
+          );
         }
       });
     }
@@ -74,7 +78,9 @@ test.describe("reflow (WCAG 2.2 SC 1.4.10)", () => {
       expect(overflows, "tablists with horizontal overflow at 320px").toEqual([]);
     });
 
-    test("/models wrapped tabs support ArrowLeft, ArrowRight, Home, and End with visible active state", async ({ page }) => {
+    test("/models wrapped tabs support ArrowLeft, ArrowRight, Home, and End with visible active state", async ({
+      page,
+    }) => {
       await openApp(page, "/models", { mode: "developer" });
       const tabs = page.locator('.tabs [role="tab"]');
       const count = await tabs.count();
@@ -82,7 +88,9 @@ test.describe("reflow (WCAG 2.2 SC 1.4.10)", () => {
 
       // Verify tabs wrapped onto more than one row without overflow.
       const layout = await page.locator(".tabs").evaluate((el) => {
-        const rects = Array.from(el.querySelectorAll<HTMLElement>('[role="tab"]')).map((t) => t.getBoundingClientRect());
+        const rects = Array.from(el.querySelectorAll<HTMLElement>('[role="tab"]')).map((t) =>
+          t.getBoundingClientRect(),
+        );
         const tops = new Set(rects.map((r) => Math.round(r.top)));
         return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, rowCount: tops.size };
       });
@@ -127,7 +135,9 @@ test.describe("reflow (WCAG 2.2 SC 1.4.10)", () => {
 
       await openApp(page, "/models", { mode: "developer" });
       const tabRows = await page.locator(".tabs").evaluate((el) => {
-        const rects = Array.from(el.querySelectorAll<HTMLElement>('[role="tab"]')).map((t) => t.getBoundingClientRect());
+        const rects = Array.from(el.querySelectorAll<HTMLElement>('[role="tab"]')).map((t) =>
+          t.getBoundingClientRect(),
+        );
         return new Set(rects.map((r) => Math.round(r.top))).size;
       });
       expect(tabRows).toBe(1);

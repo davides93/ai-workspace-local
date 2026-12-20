@@ -1,4 +1,4 @@
-import { RUN_ERROR_MESSAGE, type ChatMessage, type Session } from "../../../shared/api/types";
+import { type ChatMessage, RUN_ERROR_MESSAGE, type Session } from "../../../shared/api/types";
 
 function escapeHtml(raw: string): string {
   return raw
@@ -11,10 +11,14 @@ function escapeHtml(raw: string): string {
 
 function roleLabel(role: ChatMessage["role"]): string {
   switch (role) {
-    case "user": return "User";
-    case "assistant": return "Assistant";
-    case "tool": return "Tool";
-    case "system": return "System";
+    case "user":
+      return "User";
+    case "assistant":
+      return "Assistant";
+    case "tool":
+      return "Tool";
+    case "system":
+      return "System";
   }
 }
 
@@ -31,7 +35,10 @@ export function buildPrintableChatHtml(session: Session, messages: ChatMessage[]
       const content = m.content.trim() ? `<div class="content">${escapeHtml(m.content.trim())}</div>` : "";
       const tools = m.tool_calls?.length
         ? m.tool_calls
-            .map((tc) => `<div class="tool"><div class="label">Tool: ${escapeHtml(tc.name)}</div><pre>${escapeHtml(tc.arguments)}</pre></div>`)
+            .map(
+              (tc) =>
+                `<div class="tool"><div class="label">Tool: ${escapeHtml(tc.name)}</div><pre>${escapeHtml(tc.arguments)}</pre></div>`,
+            )
             .join("")
         : "";
       const atts = m.attachments?.length

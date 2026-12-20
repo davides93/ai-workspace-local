@@ -39,13 +39,20 @@ export function ProactiveControls() {
       <Segmented
         label={t("inbox.proactive_title")}
         value={level}
-        onChange={(next) => { if (!isPending) setLevel(next); }}
+        onChange={(next) => {
+          if (!isPending) setLevel(next);
+        }}
         options={LEVELS.map((id) => ({ id, label: proactiveLevelLabel(id) }))}
       />
       {killed ? (
-        <ProactiveHaltedBanner disabled={isPending} hasDisabledChannels={hasDisabledChannels} onResume={() => resume(level)} />
+        <ProactiveHaltedBanner
+          disabled={isPending}
+          hasDisabledChannels={hasDisabledChannels}
+          onResume={() => resume(level)}
+        />
       ) : (
-        status.data && level !== "off" && (
+        status.data &&
+        level !== "off" && (
           <p className="muted text-xs ib-budget">
             {t("inbox.proactive_budget_today", {
               used: formatNumber(status.data.budget_used_minutes),

@@ -1,16 +1,13 @@
 import type { RunStatus } from "../../../shared/api/types";
-import type { Item } from "./items";
-
 import { t } from "../../../shared/i18n";
+import type { Item } from "./items";
 export type NoticeTone = "neutral" | "warn" | "crit";
 
 /**
  * What a note offers: retrying a failed/cancelled run in place, or (in the simple interface, where a
  * section link would lead somewhere hidden) putting a sentence in the message box for the assistant.
  */
-export type NoticeAction =
-  | { kind: "ask"; label: string; text: string }
-  | { kind: "retry"; label: string };
+export type NoticeAction = { kind: "ask"; label: string; text: string } | { kind: "retry"; label: string };
 
 export interface RunNoticeInfo {
   tone: NoticeTone;
@@ -36,25 +33,44 @@ export function describeRunError(code?: string, simple = false): RunNoticeInfo {
   switch (code) {
     case "cancelled":
       return {
-        tone: "neutral", icon: "stop", title: t("chat.run_interrotto"), hint: t("chat.hai_fermato_l_esecuzione_quello"),
+        tone: "neutral",
+        icon: "stop",
+        title: t("chat.run_interrotto"),
+        hint: t("chat.hai_fermato_l_esecuzione_quello"),
         actions: [retryRunAction()],
       };
     case "runtime":
       return simple
         ? {
-            tone: "crit", icon: "alert", title: t("chat.errore_del_runtime"), hint: t("chat.il_modello_non_ha_risposto_semplice"),
+            tone: "crit",
+            icon: "alert",
+            title: t("chat.errore_del_runtime"),
+            hint: t("chat.il_modello_non_ha_risposto_semplice"),
             actions: [retryRunAction()],
           }
         : {
-            tone: "crit", icon: "alert", title: t("chat.errore_del_runtime"),
+            tone: "crit",
+            icon: "alert",
+            title: t("chat.errore_del_runtime"),
             hint: t("chat.il_modello_non_ha_risposto"),
             actions: [retryRunAction()],
             link: { to: "/runtimes", label: t("chat.apri_i_runtime") },
           };
     case "hook_blocked":
       return simple
-        ? { tone: "warn", icon: "shield", title: t("chat.bloccato_da_un_hook"), hint: t("chat.un_hook_di_sicurezza_ha") }
-        : { tone: "warn", icon: "shield", title: t("chat.bloccato_da_un_hook"), hint: t("chat.un_hook_di_sicurezza_ha"), link: { to: "/security/hooks", label: t("chat.vedi_gli_hook") } };
+        ? {
+            tone: "warn",
+            icon: "shield",
+            title: t("chat.bloccato_da_un_hook"),
+            hint: t("chat.un_hook_di_sicurezza_ha"),
+          }
+        : {
+            tone: "warn",
+            icon: "shield",
+            title: t("chat.bloccato_da_un_hook"),
+            hint: t("chat.un_hook_di_sicurezza_ha"),
+            link: { to: "/security/hooks", label: t("chat.vedi_gli_hook") },
+          };
     default:
       return { tone: "crit", icon: "alert", title: t("chat.run_non_riuscito"), actions: [retryRunAction()] };
   }
@@ -64,11 +80,16 @@ export function describeRunError(code?: string, simple = false): RunNoticeInfo {
 export const attachmentsNotice = (simple = false): RunNoticeInfo =>
   simple
     ? {
-        tone: "warn", icon: "alert", title: t("chat.questo_modello_non_vede_le"), hint: t("chat.l_immagine_e_stata_allegata_semplice"),
+        tone: "warn",
+        icon: "alert",
+        title: t("chat.questo_modello_non_vede_le"),
+        hint: t("chat.l_immagine_e_stata_allegata_semplice"),
         actions: [askAssistant(t("chat.richiesta_modello_con_visione"))],
       }
     : {
-        tone: "warn", icon: "alert", title: t("chat.questo_modello_non_vede_le"),
+        tone: "warn",
+        icon: "alert",
+        title: t("chat.questo_modello_non_vede_le"),
         hint: t("chat.l_immagine_e_stata_allegata"),
         link: { to: "/models", label: t("chat.apri_modelli") },
       };
@@ -97,7 +118,11 @@ const TITLE_PREFIX: Record<string, RegExp> = {
 };
 
 /** The text shown under the title of an error row, or undefined when the title already says everything. */
-export function errorDetail(code: string | undefined, message: string, params?: Record<string, unknown>): string | undefined {
+export function errorDetail(
+  code: string | undefined,
+  message: string,
+  params?: Record<string, unknown>,
+): string | undefined {
   if (params) {
     if (code === "cancelled") return undefined;
     if (code === "hook_blocked" && typeof params.reason === "string") {
@@ -126,19 +151,36 @@ export function errorDetail(code: string | undefined, message: string, params?: 
  * Note under a history that ends with a stopped or failed run: the stored messages hold what the
  * run produced, but not how it ended (that came with the live events, which are gone).
  */
-export function lastRunNotice(status: RunStatus | undefined, items: Item[], running: boolean, simple = false): RunNoticeInfo | null {
+export function lastRunNotice(
+  status: RunStatus | undefined,
+  items: Item[],
+  running: boolean,
+  simple = false,
+): RunNoticeInfo | null {
   if (running || items.length === 0 || items[items.length - 1].kind === "error") return null;
   if (status === "cancelled") {
     return {
-      tone: "neutral", icon: "stop", title: t("chat.l_ultimo_run_e_stato"), hint: t("chat.il_lavoro_gia_svolto_e"),
+      tone: "neutral",
+      icon: "stop",
+      title: t("chat.l_ultimo_run_e_stato"),
+      hint: t("chat.il_lavoro_gia_svolto_e"),
       actions: [retryRunAction()],
     };
   }
   if (status === "failed") {
     return simple
-      ? { tone: "crit", icon: "alert", title: t("chat.l_ultimo_run_non_e"), hint: t("chat.qui_sopra_c_e_quello_semplice"), actions: [retryRunAction()] }
+      ? {
+          tone: "crit",
+          icon: "alert",
+          title: t("chat.l_ultimo_run_non_e"),
+          hint: t("chat.qui_sopra_c_e_quello_semplice"),
+          actions: [retryRunAction()],
+        }
       : {
-          tone: "crit", icon: "alert", title: t("chat.l_ultimo_run_non_e"), hint: t("chat.qui_sopra_c_e_quello"),
+          tone: "crit",
+          icon: "alert",
+          title: t("chat.l_ultimo_run_non_e"),
+          hint: t("chat.qui_sopra_c_e_quello"),
           actions: [retryRunAction()],
           link: { to: "/runtimes", label: t("chat.apri_i_runtime") },
         };

@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { Button, Field, Icon, IconButton, Input, Segmented, Select, Textarea } from "../../../shared/ui";
 import {
   emptySchemaField,
   FLAT_FIELD_TYPES,
+  type FlatFieldType,
   flatFieldsToSchema,
   isFlatObjectSchema,
-  schemaToFlatFields,
-  type FlatFieldType,
   type SchemaFieldRow,
+  schemaToFlatFields,
 } from "../../../shared/lib/jsonSchema";
+import { Button, Field, Icon, IconButton, Input, Segmented, Select, Textarea } from "../../../shared/ui";
 import { parseSchemaText, schemaToText } from "../model/agents";
 import "./OutputSection.css";
 
@@ -31,7 +31,11 @@ function duplicateFieldName(rows: readonly SchemaFieldRow[]): string | null {
  * Optional JSON Schema of the final answer. Supports a visual flat-object field builder and a raw JSON Schema
  * editor with lossless round-trip. Opens in JSON mode with a notice when the schema uses advanced keywords.
  */
-export function OutputSection({ agent, onChange, onError }: {
+export function OutputSection({
+  agent,
+  onChange,
+  onError,
+}: {
   agent: { output_schema?: unknown };
   onChange: (patch: { output_schema?: Record<string, unknown> }) => void;
   onError: (message: string | null) => void;
@@ -160,7 +164,9 @@ export function OutputSection({ agent, onChange, onError }: {
                       onChange={(e) => updateRow(f.id, { type: e.target.value as FlatFieldType })}
                     >
                       {FLAT_FIELD_TYPES.map((ft) => (
-                        <option key={ft} value={ft}>{ft}</option>
+                        <option key={ft} value={ft}>
+                          {ft}
+                        </option>
                       ))}
                     </Select>
                     <Input
@@ -189,19 +195,31 @@ export function OutputSection({ agent, onChange, onError }: {
               })}
             </ul>
           )}
-          {error && <span className="field-error" role="alert">{error}</span>}
+          {error && (
+            <span className="field-error" role="alert">
+              {error}
+            </span>
+          )}
           <div>
-            <Button size="sm" icon="plus" onClick={addRow}>{t("agents.schema_add_field")}</Button>
+            <Button size="sm" icon="plus" onClick={addRow}>
+              {t("agents.schema_add_field")}
+            </Button>
           </div>
         </div>
       ) : (
         <div className="form-grid">
-          <Field
-            label={t("agents.schema_della_risposta_json_schema")} htmlFor="ag-schema" error={error ?? undefined}
-          >
+          <Field label={t("agents.schema_della_risposta_json_schema")} htmlFor="ag-schema" error={error ?? undefined}>
             <Textarea
-              id="ag-schema" rows={6} className="mono" value={text} onChange={(e) => editJson(e.target.value)} spellCheck={false}
-              placeholder={'{ "type": "object", "properties": { "esito": { "type": "string" } }, "required": ["esito"] }'} aria-invalid={!!error}
+              id="ag-schema"
+              rows={6}
+              className="mono"
+              value={text}
+              onChange={(e) => editJson(e.target.value)}
+              spellCheck={false}
+              placeholder={
+                '{ "type": "object", "properties": { "esito": { "type": "string" } }, "required": ["esito"] }'
+              }
+              aria-invalid={!!error}
             />
           </Field>
         </div>

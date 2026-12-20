@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Keyed } from "../../../shared/lib/keyedList";
 import type { InputRow, Issue } from "../model/draft";
@@ -13,9 +13,7 @@ function StatefulInputs({ initial }: { initial: Keyed<InputRow>[] }) {
 
 describe("InputsEditor ARIA associations", () => {
   it("links row key and value errors to their respective inputs via aria-describedby and aria-invalid", () => {
-    const rows: Keyed<InputRow>[] = [
-      { uid: 10, value: { key: "bad key", value: "{", json: true } },
-    ];
+    const rows: Keyed<InputRow>[] = [{ uid: 10, value: { key: "bad key", value: "{", json: true } }];
     const issues: Issue[] = [
       { scope: "inputs", step: 0, field: "key", level: "error", message: "Chiave non valida" },
       { scope: "inputs", step: 0, field: "value", level: "error", message: "JSON non valido" },
@@ -36,9 +34,7 @@ describe("InputsEditor ARIA associations", () => {
   });
 
   it("omits aria-invalid and aria-describedby when a row has no errors", () => {
-    const rows: Keyed<InputRow>[] = [
-      { uid: 20, value: { key: "folder", value: "/tmp", json: false } },
-    ];
+    const rows: Keyed<InputRow>[] = [{ uid: 20, value: { key: "folder", value: "/tmp", json: false } }];
     render(<InputsEditor rows={rows} setRows={vi.fn()} issues={[]} />);
 
     const keyInput = document.getElementById("in-20-key")!;

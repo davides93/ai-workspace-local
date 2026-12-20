@@ -110,9 +110,7 @@ describe("QueryState connection-aware behavior", () => {
       error: new ApiError(503, "workspace offline"),
     });
 
-    const { container } = renderWithProviders(
-      <QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>,
-    );
+    const { container } = renderWithProviders(<QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>);
 
     expect(screen.getByText("Waiting for workspace")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -138,9 +136,7 @@ describe("QueryState connection-aware behavior", () => {
       refetch,
     });
 
-    renderWithProviders(
-      <QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>,
-    );
+    renderWithProviders(<QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>);
 
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(screen.getByText("single endpoint failure")).toBeInTheDocument();
@@ -164,9 +160,7 @@ describe("QueryState connection-aware behavior", () => {
       data: "Cached panel content",
     });
 
-    renderWithProviders(
-      <QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>,
-    );
+    renderWithProviders(<QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>);
 
     expect(screen.getByText("Cached panel content")).toBeInTheDocument();
     expect(screen.queryByText("Waiting for workspace")).not.toBeInTheDocument();
@@ -188,9 +182,7 @@ describe("QueryState connection-aware behavior", () => {
       error: new ApiError(401, "unauthorized"),
     });
 
-    renderWithProviders(
-      <QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>,
-    );
+    renderWithProviders(<QueryState query={query}>{(data) => <div>{data}</div>}</QueryState>);
 
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(screen.queryByText("Waiting for workspace")).not.toBeInTheDocument();

@@ -1,10 +1,12 @@
 // Italian messages of "channels" (source of truth). One entry per line.
 export const channelsIt = {
   "channels.canali": "Canali",
-  "channels.parla_con_l_assistente_da": "Parla con l'assistente da Telegram, Slack o email. Risponde solo a chi hai scritto nella lista; tutti gli altri vengono ignorati.",
+  "channels.parla_con_l_assistente_da":
+    "Parla con l'assistente da Telegram, Slack o email. Risponde solo a chi hai scritto nella lista; tutti gli altri vengono ignorati.",
   "channels.aggiungi_un_canale": "Aggiungi un canale",
   "channels.nessun_canale_collegato": "Nessun canale collegato",
-  "channels.collega_telegram_slack_o_una": "Collega Telegram, Slack o una casella email per scrivere all'assistente anche quando non sei davanti al computer.",
+  "channels.collega_telegram_slack_o_una":
+    "Collega Telegram, Slack o una casella email per scrivere all'assistente anche quando non sei davanti al computer.",
   "channels.che_cosa_vuoi_collegare": "Che cosa vuoi collegare",
   "channels.crea_il_canale": "Crea il canale {label}",
   "channels.annulla": "Annulla",
@@ -29,10 +31,12 @@ export const channelsIt = {
   "channels.si_elimina": "Sì, elimina",
   "channels.elimina": "Elimina",
   "channels.dkim_spf": "DKIM / SPF",
-  "channels.la_posta_da_altri_indirizzi": "La posta da altri indirizzi, quella automatica e quella senza una firma verificata dal server viene ignorata. {pill}",
+  "channels.la_posta_da_altri_indirizzi":
+    "La posta da altri indirizzi, quella automatica e quella senza una firma verificata dal server viene ignorata. {pill}",
   "channels.server_imap": "Server IMAP",
   "channels.porta": "Porta",
-  "channels.993_e_la_porta_con": "993 è la porta con connessione cifrata. Con altre porte la connessione diventa cifrata solo se il server lo permette: la password non viaggia mai in chiaro.",
+  "channels.993_e_la_porta_con":
+    "993 è la porta con connessione cifrata. Con altre porte la connessione diventa cifrata solo se il server lo permette: la password non viaggia mai in chiaro.",
   "channels.utente": "Utente",
   "channels.password": "Password",
   "channels.gia_salvata_lascia_cosi_per": "Già salvata: lascia così per tenerla. Non viene mai mostrata.",
@@ -41,35 +45,48 @@ export const channelsIt = {
   "channels.una_o_piu_separate_da": "Una o più, separate da virgole. Vuoto vale «INBOX».",
   "channels.togli_l_account": "Togli l'account",
   "channels.account_di_posta_imap": "Account di posta (IMAP)",
-  "channels.l_assistente_legge_la_posta": "L'assistente legge la posta direttamente dal server, in sola lettura: non scrive, non invia, non cancella e non segna nulla come letto.",
-  "channels.gmail_e_microsoft_l_accesso": "Gmail e Microsoft: l'accesso con il loro login (OAuth) non c'è ancora. Serve una «password per le app», che crei nelle impostazioni di sicurezza del tuo account.",
-  "channels.nessun_account_aggiungine_uno_per": "Nessun account. Aggiungine uno per far leggere all'assistente la posta del server.",
+  "channels.l_assistente_legge_la_posta":
+    "L'assistente legge la posta direttamente dal server, in sola lettura: non scrive, non invia, non cancella e non segna nulla come letto.",
+  "channels.gmail_e_microsoft_l_accesso":
+    "Gmail e Microsoft: l'accesso con il loro login (OAuth) non c'è ancora. Serve una «password per le app», che crei nelle impostazioni di sicurezza del tuo account.",
+  "channels.nessun_account_aggiungine_uno_per":
+    "Nessun account. Aggiungine uno per far leggere all'assistente la posta del server.",
   "channels.aggiungi_un_account": "Aggiungi un account",
   "channels.salva_gli_account": "Salva gli account",
   "channels.account_di_posta_salvati": "Account di posta salvati",
   "channels.scrivi_all_assistente_da_telegram": "Scrivi all'assistente da Telegram, come a un amico.",
   "channels.apri_telegram_e_scrivi_a": "Apri Telegram e scrivi a @BotFather il comando /newbot.",
-  "channels.scegli_un_nome_e_un": "Scegli un nome e un indirizzo per il tuo bot: @BotFather ti risponde con un «token».",
+  "channels.scegli_un_nome_e_un":
+    "Scegli un nome e un indirizzo per il tuo bot: @BotFather ti risponde con un «token».",
   "channels.incolla_qui_sotto_il_token": "Incolla qui sotto il token e salva.",
-  "channels.premi_genera_il_codice_e": "Premi «Genera il codice» e scrivi al tuo bot il messaggio che compare: da quel momento il bot ti riconosce.",
+  "channels.premi_genera_il_codice_e":
+    "Premi «Genera il codice» e scrivi al tuo bot il messaggio che compare: da quel momento il bot ti riconosce.",
   "channels.token_del_bot": "Token del bot",
   "channels.chi_puo_scrivere": "Chi può scrivere",
-  "channels.il_numero_di_telegram_di": "Il numero di Telegram di chi può parlare con l'assistente. Di solito basta il codice qui sotto: aggiunge te in automatico. Chiunque altro viene ignorato.",
+  "channels.il_numero_di_telegram_di":
+    "Il numero di Telegram di chi può parlare con l'assistente. Di solito basta il codice qui sotto: aggiunge te in automatico. Chiunque altro viene ignorato.",
   "channels.numero_per_esempio_123456789": "Numero (per esempio 123456789)",
   "channels.scrivi_all_assistente_in_un": "Scrivi all'assistente in un messaggio privato o citandolo in un canale.",
   "channels.su_api_slack_com_apps": "Su api.slack.com/apps crea una nuova app «From scratch» nel tuo spazio di lavoro.",
-  "channels.in_socket_mode_attiva_socket": "In «Socket Mode» attiva Socket Mode e crea un token a livello di app con il permesso connections:write: inizia con xapp-.",
-  "channels.in_oauth_permissions_aggiungi_i": "In «OAuth & Permissions» aggiungi i permessi del bot chat:write, im:history, app_mentions:read, users:read e installa l'app: il token del bot inizia con xoxb-.",
+  "channels.in_socket_mode_attiva_socket":
+    "In «Socket Mode» attiva Socket Mode e crea un token a livello di app con il permesso connections:write: inizia con xapp-.",
+  "channels.in_oauth_permissions_aggiungi_i":
+    "In «OAuth & Permissions» aggiungi i permessi del bot chat:write, im:history, app_mentions:read, users:read e installa l'app: il token del bot inizia con xoxb-.",
   "channels.in_event_subscriptions_attiva_gli": "In «Event Subscriptions» attiva gli eventi message.im e app_mention.",
-  "channels.in_app_home_consenti_i": "In «App Home» consenti i messaggi al bot. Incolla qui i due token, scrivi chi può parlare e accendi il canale.",
+  "channels.in_app_home_consenti_i":
+    "In «App Home» consenti i messaggi al bot. Incolla qui i due token, scrivi chi può parlare e accendi il canale.",
   "channels.token_dell_app_xapp": "Token dell'app (xapp-…)",
   "channels.token_del_bot_xoxb": "Token del bot (xoxb-…)",
-  "channels.gli_identificativi_slack_delle_persone": "Gli identificativi Slack delle persone (iniziano con U o W): su Slack, profilo → «Copia ID membro». Chiunque altro viene ignorato.",
-  "channels.scrivi_un_email_all_assistente": "Scrivi un'email all'assistente e ricevi la risposta nella stessa conversazione.",
+  "channels.gli_identificativi_slack_delle_persone":
+    "Gli identificativi Slack delle persone (iniziano con U o W): su Slack, profilo → «Copia ID membro». Chiunque altro viene ignorato.",
+  "channels.scrivi_un_email_all_assistente":
+    "Scrivi un'email all'assistente e ricevi la risposta nella stessa conversazione.",
   "channels.crea_una_casella_dedicata_all": "Crea una casella dedicata all'assistente (non la tua posta personale).",
-  "channels.per_gmail_e_microsoft_serve_2": "Per Gmail e Microsoft serve una «password per le app»: l'accesso con l'account normale (OAuth) non c'è ancora.",
+  "channels.per_gmail_e_microsoft_serve_2":
+    "Per Gmail e Microsoft serve una «password per le app»: l'accesso con l'account normale (OAuth) non c'è ancora.",
   "channels.scrivi_i_server_di_posta": "Scrivi i server di posta in arrivo (IMAP) e in uscita (SMTP) e le password.",
-  "channels.scrivi_gli_indirizzi_che_possono": "Scrivi gli indirizzi che possono scrivere all'assistente: la posta di chiunque altro viene ignorata.",
+  "channels.scrivi_gli_indirizzi_che_possono":
+    "Scrivi gli indirizzi che possono scrivere all'assistente: la posta di chiunque altro viene ignorata.",
   "channels.accendi_il_canale_e_premi": "Accendi il canale e premi «Prova».",
   "channels.password_della_posta_in_arrivo": "Password della posta in arrivo",
   "channels.password_per_le_app": "password per le app",
@@ -80,16 +97,21 @@ export const channelsIt = {
   "channels.come_l_utente_imap_se": "come l'utente IMAP, se vuoto",
   "channels.indirizzo_da_cui_rispondere": "Indirizzo da cui rispondere",
   "channels.indirizzi_che_possono_scrivere": "Indirizzi che possono scrivere",
-  "channels.solo_la_posta_da_questi": "Solo la posta da questi indirizzi, e solo se il server di posta ne garantisce l'autenticità (DKIM o SPF), arriva all'assistente.",
+  "channels.solo_la_posta_da_questi":
+    "Solo la posta da questi indirizzi, e solo se il server di posta ne garantisce l'autenticità (DKIM o SPF), arriva all'assistente.",
   "channels.solo_lettura": "Solo lettura",
   "channels.chiede_conferma": "Chiede conferma",
-  "channels.l_assistente_puo_rispondere_e": "L'assistente può rispondere e consultare, ma non scrive file, non esegue comandi e non chiede nulla.",
-  "channels.l_assistente_puo_agire_ma": "L'assistente può agire, ma ogni azione delicata chiede conferma: nell'app e nel canale stesso (sì o no). Con un assistente in modalità automatica o «yolo» le conferme restano comunque attive.",
-  "channels.l_assistente_scelto_ha_la": "L'assistente scelto ha la modalità automatica: nei canali non viene mai rispettata, e chiede conferma come negli altri casi.",
+  "channels.l_assistente_puo_rispondere_e":
+    "L'assistente può rispondere e consultare, ma non scrive file, non esegue comandi e non chiede nulla.",
+  "channels.l_assistente_puo_agire_ma":
+    "L'assistente può agire, ma ogni azione delicata chiede conferma: nell'app e nel canale stesso (sì o no). Con un assistente in modalità automatica o «yolo» le conferme restano comunque attive.",
+  "channels.l_assistente_scelto_ha_la":
+    "L'assistente scelto ha la modalità automatica: nei canali non viene mai rispettata, e chiede conferma come negli altri casi.",
   "channels.spento": "Spento",
   "channels.connesso": "Connesso",
   "channels.errore": "Errore",
-  "channels.i_canali_funzionano_solo_mentre": "I canali funzionano solo mentre l'app (o il servizio sul computer) è acceso. Sul telefono non lavorano in background.",
+  "channels.i_canali_funzionano_solo_mentre":
+    "I canali funzionano solo mentre l'app (o il servizio sul computer) è acceso. Sul telefono non lavorano in background.",
   "channels.mancano_il_server_e_l": "Mancano il server e l'utente della posta in arrivo.",
   "channels.manca_il_server_della_posta": "Manca il server della posta in uscita.",
   "channels.scrivi_chi_puo_parlare_con": "Scrivi chi può parlare con l'assistente.",
@@ -99,23 +121,29 @@ export const channelsIt = {
   "channels.scrivi_il_server_per_esempio": "Scrivi il server (per esempio imap.example.com).",
   "channels.scrivi_il_nome_utente": "Scrivi il nome utente.",
   "channels.la_porta_e_un_numero": "La porta è un numero tra 1 e 65535 (di solito 993).",
-  "channels.scrivi_la_password_per_gmail": "Scrivi la password (per Gmail e Microsoft serve una «password per le app»).",
+  "channels.scrivi_la_password_per_gmail":
+    "Scrivi la password (per Gmail e Microsoft serve una «password per le app»).",
   "channels.si_sta_collegando": "Si sta collegando",
   "channels.non_disponibile": "Non disponibile",
-  "channels.accendi_il_canale": "Accendi il canale con l'interruttore in alto a destra: il bot risponde solo mentre è acceso.",
-  "channels.per_il_codice_accendi_il_canale": "Per generare il codice accendi prima il canale (l'interruttore in alto a destra): il bot risponde solo mentre è acceso.",
+  "channels.accendi_il_canale":
+    "Accendi il canale con l'interruttore in alto a destra: il bot risponde solo mentre è acceso.",
+  "channels.per_il_codice_accendi_il_canale":
+    "Per generare il codice accendi prima il canale (l'interruttore in alto a destra): il bot risponde solo mentre è acceso.",
   "channels.manca_list": "Manca: {list}.",
   "channels.per_esempio_u024be7lh": "Per esempio U024BE7LH",
   "channels.ctx_titolo": "Conversazioni collegate",
-  "channels.ctx_intro": "Collega tu, e solo tu, gli account che sono la stessa persona (per esempio il tuo Telegram e la tua email): le loro conversazioni dirette proseguono in un'unica conversazione, con la stessa cronologia. Non si collega mai niente da solo, e i gruppi e i canali pubblici non ne fanno parte.",
-  "channels.ctx_regole": "La conversazione condivisa non ha mai più libertà del canale più restrittivo. Una richiesta di permesso si decide dove è stata fatta (o nell'app), mai da un altro canale. Le conversazioni che avevi già restano separate: non vengono unite.",
+  "channels.ctx_intro":
+    "Collega tu, e solo tu, gli account che sono la stessa persona (per esempio il tuo Telegram e la tua email): le loro conversazioni dirette proseguono in un'unica conversazione, con la stessa cronologia. Non si collega mai niente da solo, e i gruppi e i canali pubblici non ne fanno parte.",
+  "channels.ctx_regole":
+    "La conversazione condivisa non ha mai più libertà del canale più restrittivo. Una richiesta di permesso si decide dove è stata fatta (o nell'app), mai da un altro canale. Le conversazioni che avevi già restano separate: non vengono unite.",
   "channels.ctx_nuovo": "Collega degli account",
   "channels.ctx_nome": "Nome della conversazione",
   "channels.ctx_nome_esempio": "Per esempio: Io, ovunque",
   "channels.ctx_account_su": "Account su {channel}",
   "channels.ctx_non_collegare": "Non collegare",
   "channels.ctx_collega": "Collega gli account",
-  "channels.ctx_servono_canali": "Per collegare degli account servono almeno due canali con qualcuno nella lista di chi può scrivere.",
+  "channels.ctx_servono_canali":
+    "Per collegare degli account servono almeno due canali con qualcuno nella lista di chi può scrivere.",
   "channels.ctx_nessuno": "Nessun account collegato: ogni conversazione resta separata.",
   "channels.ctx_scegli_due": "Scegli almeno un account da collegare.",
   "channels.ctx_apri": "Apri la conversazione",
@@ -129,12 +157,15 @@ export const channelsIt = {
   "channels.contesto_condiviso": "Condivisa",
   "channels.contesto_condiviso_titolo": "Conversazione condivisa tra più canali",
   "channels.bozze_titolo": "Bozze email",
-  "channels.bozze_intro": "Qui l'assistente prepara le email e tu le rivedi: una bozza non parte mai da sola. Vedi destinatari, oggetto, testo e allegati, e decidi se inviarla, correggerla o rifiutarla. Le risposte automatiche del canale Email sono un'altra cosa: vanno solo a chi è nella lista.",
-  "channels.bozze_attenzione": "Una bozza può avere qualunque destinatario: controlla chi la riceve e il testo, soprattutto se nasce da una mail, una pagina o un file di altri.",
+  "channels.bozze_intro":
+    "Qui l'assistente prepara le email e tu le rivedi: una bozza non parte mai da sola. Vedi destinatari, oggetto, testo e allegati, e decidi se inviarla, correggerla o rifiutarla. Le risposte automatiche del canale Email sono un'altra cosa: vanno solo a chi è nella lista.",
+  "channels.bozze_attenzione":
+    "Una bozza può avere qualunque destinatario: controlla chi la riceve e il testo, soprattutto se nasce da una mail, una pagina o un file di altri.",
   "channels.bozze_scrivi": "Scrivi una bozza",
   "channels.bozze_nessuna": "Nessuna bozza in attesa",
   "channels.bozze_nessuna_desc": "Chiedi all'assistente di scrivere o rispondere a un'email, oppure scrivine una tu.",
-  "channels.bozze_senza_canale": "Per preparare email serve un canale di tipo Email: aggiungilo qui sopra. È lui a conoscere il server di invio.",
+  "channels.bozze_senza_canale":
+    "Per preparare email serve un canale di tipo Email: aggiungilo qui sopra. È lui a conoscere il server di invio.",
   "channels.bozze_mostra_chiuse": "Mostra anche le bozze chiuse (inviate, rifiutate, annullate)",
   "channels.bozza_senza_oggetto": "(senza oggetto)",
   "channels.bozza_stato_draft": "In attesa di revisione",
@@ -159,7 +190,8 @@ export const channelsIt = {
   "channels.bozza_revisione": "Revisione {n}",
   "channels.bozza_impronta": "Impronta del contenuto: {hash}",
   "channels.bozza_duplicata": "Esiste un'altra bozza recente con lo stesso contenuto: guardala prima di inviare.",
-  "channels.bozza_avviso_assistente": "Scritta dall'assistente: controlla che destinatari e testo siano quelli che volevi.",
+  "channels.bozza_avviso_assistente":
+    "Scritta dall'assistente: controlla che destinatari e testo siano quelli che volevi.",
   "channels.bozza_modifica": "Modifica",
   "channels.bozza_invia": "Approva e invia",
   "channels.bozza_rifiuta": "Rifiuta",
@@ -167,7 +199,8 @@ export const channelsIt = {
   "channels.bozza_elimina": "Elimina dall'elenco",
   "channels.bozza_apri_chat": "Apri la conversazione",
   "channels.bozza_conferma_titolo": "Invio questa email?",
-  "channels.bozza_conferma_testo": "Parte a {to}{cc}{bcc}, con {n, plural, =0 {nessun allegato} one {# allegato} other {# allegati}}. Approvi esattamente questo contenuto, e dopo l'invio non si ritira.",
+  "channels.bozza_conferma_testo":
+    "Parte a {to}{cc}{bcc}, con {n, plural, =0 {nessun allegato} one {# allegato} other {# allegati}}. Approvi esattamente questo contenuto, e dopo l'invio non si ritira.",
   "channels.bozza_conferma_cc": ", in copia a {list}",
   "channels.bozza_conferma_ccn": ", in copia nascosta a {list}",
   "channels.bozza_conferma_invia": "Sì, invia questo contenuto",
@@ -179,7 +212,8 @@ export const channelsIt = {
   "channels.bozza_inviata_il": "Inviata il {date}",
   "channels.bozza_canale": "Invia da",
   "channels.bozza_allegato_percorso": "Aggiungi un allegato dal workspace",
-  "channels.bozza_allegato_hint": "Percorso di un file nel workspace (o in una cartella consentita), per esempio docs/preventivo.pdf. Il file viene copiato adesso: se cambia dopo, la bozza resta com'era. Valgono le regole degli strumenti di file: i dati dell'app e le credenziali non si allegano.",
+  "channels.bozza_allegato_hint":
+    "Percorso di un file nel workspace (o in una cartella consentita), per esempio docs/preventivo.pdf. Il file viene copiato adesso: se cambia dopo, la bozza resta com'era. Valgono le regole degli strumenti di file: i dati dell'app e le credenziali non si allegano.",
   "channels.bozza_aggiungi": "Aggiungi",
   "channels.bozza_rimuovi_allegato": "Rimuovi l'allegato {name}",
   "channels.bozza_salva": "Salva le modifiche",
@@ -191,7 +225,8 @@ export const channelsIt = {
   "channels.bozza_rifiutata_msg": "Bozza rifiutata: non parte",
   "channels.bozza_annullata_msg": "Bozza annullata: non parte",
   "channels.bozza_a_hint": "Indirizzi email: scrivi e premi Invio.",
-  "channels.bozza_cambiata": "La bozza è cambiata mentre decidevi: riguardala e approva di nuovo il contenuto che vedi ora.",
+  "channels.bozza_cambiata":
+    "La bozza è cambiata mentre decidevi: riguardala e approva di nuovo il contenuto che vedi ora.",
   "channels.bozza_elimina_titolo": "Elimino la bozza dall'elenco?",
   "channels.bozza_elimina_testo": "Sparisce dall'elenco con i suoi allegati. Il registro delle attività resta.",
   "channels.bozza_si_elimina": "Sì, elimina",

@@ -1,10 +1,10 @@
-import type { Result } from "axe-core";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Result } from "axe-core";
 import { describe, expect, it } from "vitest";
 import { isBlocking } from "./axe";
-import { evaluateAgainstBaseline, loadBaseline, updateBaselineEntry, type A11yBaseline } from "./baseline";
+import { type A11yBaseline, evaluateAgainstBaseline, loadBaseline, updateBaselineEntry } from "./baseline";
 
 function fakeViolation(id: string, impact: Result["impact"], nodeCount = 1): Result {
   return {

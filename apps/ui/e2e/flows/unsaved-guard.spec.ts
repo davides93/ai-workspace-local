@@ -1,7 +1,9 @@
 import { expect, openApp, test } from "../support/app";
 
 test.describe("unsaved guard", () => {
-  test("RuntimeDrawer: Escape prompts when dirty, Keep editing preserves draft, Discard and Save-and-continue close cleanly", async ({ page }) => {
+  test("RuntimeDrawer: Escape prompts when dirty, Keep editing preserves draft, Discard and Save-and-continue close cleanly", async ({
+    page,
+  }) => {
     await openApp(page, "/runtimes/llama-server", { mode: "developer" });
 
     const drawer = page.locator(".overlay-drawer [role='dialog']");
@@ -13,7 +15,9 @@ test.describe("unsaved guard", () => {
     await expect(page).toHaveURL(/#\/runtimes$/);
 
     // Re-open llama.cpp server and edit a numeric setting
-    await page.evaluate(() => { location.hash = "/runtimes/llama-server"; });
+    await page.evaluate(() => {
+      location.hash = "/runtimes/llama-server";
+    });
     await expect(drawer).toBeVisible();
     const firstNumber = drawer.locator('input[type="number"]').first();
     const original = await firstNumber.inputValue();
@@ -42,7 +46,9 @@ test.describe("unsaved guard", () => {
     await expect(page).toHaveURL(/#\/runtimes$/);
 
     // Re-open, edit, and Save and continue
-    await page.evaluate(() => { location.hash = "/runtimes/llama-server"; });
+    await page.evaluate(() => {
+      location.hash = "/runtimes/llama-server";
+    });
     await expect(drawer).toBeVisible();
     await firstNumber.fill(changed);
     await page.keyboard.press("Escape");
@@ -53,7 +59,9 @@ test.describe("unsaved guard", () => {
     await expect(page).toHaveURL(/#\/runtimes$/);
   });
 
-  test("SettingsView: search filtering preserves unsaved IMAP edits in MailAccountsEditor and prompts on route leave", async ({ page }) => {
+  test("SettingsView: search filtering preserves unsaved IMAP edits in MailAccountsEditor and prompts on route leave", async ({
+    page,
+  }) => {
     await openApp(page, "/settings", { mode: "developer" });
 
     await page.getByRole("button", { name: "Aggiungi un account" }).click();

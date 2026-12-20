@@ -4,8 +4,8 @@
 //   node scripts/i18n-apply-en.mjs translations.txt   lines "n|English" (n from the extract output)
 //   node scripts/i18n-apply-en.mjs --index            only regenerate it.ts / en.ts
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const I18N = new URL("../src/shared/i18n", import.meta.url).pathname;
 const MSG = join(I18N, "messages");
@@ -32,7 +32,6 @@ function writeEn(area, entries) {
 const arg = process.argv[2];
 if (arg && arg !== "--index") {
   const manifest = JSON.parse(readFileSync(join(process.env.I18N_SCRATCH ?? tmpdir(), "i18n-manifest.json"), "utf8"));
-  const byN = new Map(manifest.map((e) => [e.n, e]));
   const given = new Map();
   for (const line of readFileSync(arg, "utf8").split("\n")) {
     const i = line.indexOf("|");
@@ -60,7 +59,10 @@ if (arg && arg !== "--index") {
 }
 
 // index files
-const areas = readdirSync(join(MSG, "it")).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).sort();
+const areas = readdirSync(join(MSG, "it"))
+  .filter((f) => f.endsWith(".ts"))
+  .map((f) => f.slice(0, -3))
+  .sort();
 writeFileSync(
   join(I18N, "it.ts"),
   `// Italian catalog: the source of truth. Keys are typed (\`MessageKey\`); \`en.ts\` must provide every one.\n${areas.map((a) => `import { ${ident(a)}It } from "./messages/it/${a}";`).join("\n")}\n\nexport const it = {\n${areas.map((a) => `  ...${ident(a)}It,`).join("\n")}\n} as const;\n\nexport type MessageKey = keyof typeof it;\n`,

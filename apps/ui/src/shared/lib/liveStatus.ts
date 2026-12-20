@@ -49,26 +49,29 @@ export function useLiveAnnouncement(
     }
   }, []);
 
-  const announce = useCallback((text: string) => {
-    clearTimers();
-    if (!text) {
-      currentRef.current = "";
-      setMessage("");
-      return;
-    }
-    if (currentRef.current === text) {
-      currentRef.current = "";
-      setMessage("");
-      repeatTimer.current = setTimeout(() => {
-        repeatTimer.current = null;
-        currentRef.current = text;
-        setMessage(text);
-      }, 0);
-      return;
-    }
-    currentRef.current = text;
-    setMessage(text);
-  }, [clearTimers]);
+  const announce = useCallback(
+    (text: string) => {
+      clearTimers();
+      if (!text) {
+        currentRef.current = "";
+        setMessage("");
+        return;
+      }
+      if (currentRef.current === text) {
+        currentRef.current = "";
+        setMessage("");
+        repeatTimer.current = setTimeout(() => {
+          repeatTimer.current = null;
+          currentRef.current = text;
+          setMessage(text);
+        }, 0);
+        return;
+      }
+      currentRef.current = text;
+      setMessage(text);
+    },
+    [clearTimers],
+  );
 
   const clear = useCallback(() => {
     clearTimers();

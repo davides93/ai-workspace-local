@@ -40,16 +40,44 @@ export function KillSwitchDialog({ onClose }: { onClose: () => void }) {
 
   const items: { id: string; label: string; value: string; active: boolean; tone?: "warn" | "crit" | "neutral" }[] = [
     { id: "runs", label: t("shell.kill_preview_runs"), value: String(activeRuns), active: activeRuns > 0 },
-    { id: "workflows", label: t("shell.kill_preview_workflows"), value: String(activeWorkflows), active: activeWorkflows > 0 },
-    { id: "approvals", label: t("shell.kill_preview_approvals"), value: String(pendingApprovals), active: pendingApprovals > 0 },
-    { id: "training", label: t("shell.kill_preview_training"), value: String(activeTraining), active: activeTraining > 0 },
-    { id: "channels", label: t("shell.kill_preview_channels"), value: String(enabledChannels), active: enabledChannels > 0, tone: enabledChannels > 0 ? "crit" : "neutral" },
-    { id: "proactive", label: t("shell.kill_preview_proactive"), value: proactiveLabel, active: proactiveActive, tone: proactiveActive ? "warn" : "neutral" },
+    {
+      id: "workflows",
+      label: t("shell.kill_preview_workflows"),
+      value: String(activeWorkflows),
+      active: activeWorkflows > 0,
+    },
+    {
+      id: "approvals",
+      label: t("shell.kill_preview_approvals"),
+      value: String(pendingApprovals),
+      active: pendingApprovals > 0,
+    },
+    {
+      id: "training",
+      label: t("shell.kill_preview_training"),
+      value: String(activeTraining),
+      active: activeTraining > 0,
+    },
+    {
+      id: "channels",
+      label: t("shell.kill_preview_channels"),
+      value: String(enabledChannels),
+      active: enabledChannels > 0,
+      tone: enabledChannels > 0 ? "crit" : "neutral",
+    },
+    {
+      id: "proactive",
+      label: t("shell.kill_preview_proactive"),
+      value: proactiveLabel,
+      active: proactiveActive,
+      tone: proactiveActive ? "warn" : "neutral",
+    },
   ];
 
-  const warningText = enabledChannels > 0
-    ? t("shell.kill_dialog_channels_warning_count", { n: enabledChannels })
-    : t("shell.kill_dialog_channels_warning");
+  const warningText =
+    enabledChannels > 0
+      ? t("shell.kill_dialog_channels_warning_count", { n: enabledChannels })
+      : t("shell.kill_dialog_channels_warning");
 
   return (
     <DecisionDialog

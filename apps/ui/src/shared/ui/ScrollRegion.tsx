@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FocusEvent, type HTMLAttributes } from "react";
+import { type FocusEvent, type HTMLAttributes, useCallback, useEffect, useRef, useState } from "react";
 import { cx } from "../lib/cx";
 
 export interface ScrollRegionProps extends Omit<HTMLAttributes<HTMLDivElement>, "role" | "tabIndex" | "aria-label"> {
@@ -105,6 +105,23 @@ export function ScrollRegion({
 
   const active = overflows || focused;
 
+  if (dangerouslySetInnerHTML) {
+    return (
+      <div
+        {...rest}
+        ref={ref}
+        className={cx("scroll-region", className)}
+        tabIndex={active ? 0 : undefined}
+        role={active ? "region" : undefined}
+        aria-label={active ? label : undefined}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: forwards caller-sanitized HTML (such as KaTeX MathML) without children
+        dangerouslySetInnerHTML={dangerouslySetInnerHTML}
+      />
+    );
+  }
+
   return (
     <div
       {...rest}
@@ -115,7 +132,6 @@ export function ScrollRegion({
       aria-label={active ? label : undefined}
       onFocus={handleFocus}
       onBlur={handleBlur}
-      dangerouslySetInnerHTML={dangerouslySetInnerHTML}
     >
       {children}
     </div>

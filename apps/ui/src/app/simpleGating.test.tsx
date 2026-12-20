@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentsView } from "../features/agents/AgentsView";
+import { BriefingPanel } from "../features/inbox/components/BriefingPanel";
+import { CatalogCard } from "../features/models/components/CatalogCard";
+import { RuntimeChips } from "../features/models/components/common";
+import { UseInProfileDialog } from "../features/models/components/UseInProfileDialog";
+import { ModelsView } from "../features/models/ModelsView";
+import { SettingsView } from "../features/settings/SettingsView";
 import { MockTransport } from "../shared/api/mock";
 import { setLanguageSetting } from "../shared/i18n";
 import { setStoredUiMode } from "../shared/lib/uiMode";
 import { renderApp, renderIn, screen, waitFor } from "../test-utils/render";
-import { BriefingPanel } from "../features/inbox/components/BriefingPanel";
-import { CatalogCard } from "../features/models/components/CatalogCard";
-import { UseInProfileDialog } from "../features/models/components/UseInProfileDialog";
-import { RuntimeChips } from "../features/models/components/common";
-import { SettingsView } from "../features/settings/SettingsView";
-import { AgentsView } from "../features/agents/AgentsView";
-import { ModelsView } from "../features/models/ModelsView";
 import { RouteProvider } from "./router";
 
 function makeApi(mode: "simple" | "developer") {
@@ -34,7 +34,9 @@ describe("Simple mode route interstitials", () => {
     const api = makeApi("simple");
     const { user } = await renderApp({ route: "/inbox", mode: "simple", api });
 
-    await expect(screen.findByRole("heading", { name: "«Proposte» è nella vista Sviluppatore", level: 1 })).resolves.toBeInTheDocument();
+    await expect(
+      screen.findByRole("heading", { name: "«Proposte» è nella vista Sviluppatore", level: 1 }),
+    ).resolves.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Torna alla Panoramica" })).toHaveAttribute("href", "#/");
     const switchBtn = screen.getByRole("button", { name: "Passa alla vista Sviluppatore" });
 
@@ -89,7 +91,9 @@ describe("Models controls never link to blocked /runtimes in Simple mode", () =>
     };
     renderIn(<UseInProfileDialog model={noRuntimeModel} onClose={() => undefined} />, api);
 
-    await expect(screen.findByRole("button", { name: "Apri i runtime nella vista Sviluppatore" })).resolves.toBeInTheDocument();
+    await expect(
+      screen.findByRole("button", { name: "Apri i runtime nella vista Sviluppatore" }),
+    ).resolves.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Apri i runtime" })).not.toBeInTheDocument();
   });
 
@@ -97,12 +101,28 @@ describe("Models controls never link to blocked /runtimes in Simple mode", () =>
     location.hash = "#/models/explore";
     const api = makeApi("simple");
     const runtimes = await api.runtimes();
-    const target = { ...runtimes[0], id: "llama-server", name: "llama.cpp", install_auto: true, status: "installable" as const };
+    const target = {
+      ...runtimes[0],
+      id: "llama-server",
+      name: "llama.cpp",
+      install_auto: true,
+      status: "installable" as const,
+    };
     api.runtimes = async () => [target];
-    api.installRuntime = async () => ({ id: "inst_1", runtime_id: target.id, state: "running", step: 0, steps: 3, log: [] });
+    api.installRuntime = async () => ({
+      id: "inst_1",
+      runtime_id: target.id,
+      state: "running",
+      step: 0,
+      steps: 3,
+      log: [],
+    });
 
     const { user } = renderIn(
-      <RuntimeChips runtimes={[{ id: "llama-server", name: "llama.cpp", available: false, reason: "non installato" }]} explain />,
+      <RuntimeChips
+        runtimes={[{ id: "llama-server", name: "llama.cpp", available: false, reason: "non installato" }]}
+        explain
+      />,
       api,
     );
 

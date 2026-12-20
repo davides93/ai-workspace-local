@@ -1,25 +1,33 @@
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
-import { useUpdateStatus } from "../../settings/updateApi";
-import { useSystem } from "../../../shared/query/system";
-import { AccessibleText, Button, EmptyState, Icon, IconButton, LiveStatus, QueryState, Select } from "../../../shared/ui";
-import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
-import { useReflect } from "../../learning/api";
+import { t, t as tr } from "../../../shared/i18n";
+import { errorMessage } from "../../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { toast } from "../../../shared/lib/toast";
+import { useSystem } from "../../../shared/query/system";
+import {
+  AccessibleText,
+  Button,
+  EmptyState,
+  Icon,
+  IconButton,
+  LiveStatus,
+  QueryState,
+  Select,
+} from "../../../shared/ui";
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
+import { useReflect } from "../../learning/api";
+import { useUpdateStatus } from "../../settings/updateApi";
 import { teamAgentId } from "../../teams/model/teams";
-import { groupSessions } from "../model/sessions";
 import { useImportSessions } from "../api";
-import { errorMessage } from "../../../shared/lib/errors";
-import { toast } from "../../../shared/lib/toast";
+import { groupSessions } from "../model/sessions";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { SessionItem } from "./SessionItem";
-
-import { t as tr, t } from "../../../shared/i18n";
 export interface NewSessionInput {
   agent_id: string;
   isolation: "none" | "worktree";
@@ -32,9 +40,26 @@ export interface NewSessionInput {
  * grouped chats, and a compact footer with Menu and the update trigger.
  */
 export const SessionList = memo(function SessionList({
-  sessions, agents, teams = [], defaultAgent, simple = false, activeId, creating,
-  query, onQueryChange, showArchived, onToggleArchived,
-  onCreate, onCreateTemporary, temporaryActive = false, onSelect, onPin, onArchive, onBranch, onDeleted, onClose,
+  sessions,
+  agents,
+  teams = [],
+  defaultAgent,
+  simple = false,
+  activeId,
+  creating,
+  query,
+  onQueryChange,
+  showArchived,
+  onToggleArchived,
+  onCreate,
+  onCreateTemporary,
+  temporaryActive = false,
+  onSelect,
+  onPin,
+  onArchive,
+  onBranch,
+  onDeleted,
+  onClose,
 }: {
   sessions: UseQueryResult<Session[]>;
   agents: AgentProfile[];
@@ -72,9 +97,12 @@ export const SessionList = memo(function SessionList({
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
   const openProposals = useOpenProposalCount();
-  const proposalCountLabel = openProposals > 0
-    ? (openProposals === 1 ? t("inbox.1_proposta_in_attesa") : t("inbox.proposte_in_attesa", { n: openProposals }))
-    : null;
+  const proposalCountLabel =
+    openProposals > 0
+      ? openProposals === 1
+        ? t("inbox.1_proposta_in_attesa")
+        : t("inbox.proposte_in_attesa", { n: openProposals })
+      : null;
   const menuLabel = proposalCountLabel ? `${t("shell.menu")} · ${proposalCountLabel}` : t("shell.menu");
 
   // The agents arrive after the first render: preselect the default once they are known.
@@ -95,7 +123,9 @@ export const SessionList = memo(function SessionList({
   const [filtered, setFiltered] = useState(false);
   const hasFiltered = filtered || query !== initialQueryRef.current;
   const filterStatus = hasFiltered
-    ? (shown.length === 0 ? tr("chat.nessun_risultato") : t("ui.risultati_trovati", { n: shown.length }))
+    ? shown.length === 0
+      ? tr("chat.nessun_risultato")
+      : t("ui.risultati_trovati", { n: shown.length })
     : null;
   const live = useLiveAnnouncement(filterStatus, {
     enabled: !sessions.isPending && !sessions.isFetching && sessions.data !== undefined,
@@ -128,23 +158,28 @@ export const SessionList = memo(function SessionList({
       toast(t("chat.importazione_solo_json"), "crit");
       return;
     }
-    void file.text().then((content) => {
-      importSessions.mutate(
-        { content, agent_id: (simple ? defaultAgent : agent) || undefined },
-        {
-          onSuccess: (rep) => {
-            if (rep.imported > 0 && rep.failed === 0) {
-              toast(t("chat.importazione_completata", { n: rep.imported, format: rep.format }));
-            } else if (rep.imported > 0) {
-              toast(t("chat.importazione_con_errori", { imported: rep.imported, failed: rep.failed, format: rep.format }));
-            } else {
-              toast(t("chat.importazione_nessuna_chat", { failed: rep.failed }), "crit");
-            }
+    void file
+      .text()
+      .then((content) => {
+        importSessions.mutate(
+          { content, agent_id: (simple ? defaultAgent : agent) || undefined },
+          {
+            onSuccess: (rep) => {
+              if (rep.imported > 0 && rep.failed === 0) {
+                toast(t("chat.importazione_completata", { n: rep.imported, format: rep.format }));
+              } else if (rep.imported > 0) {
+                toast(
+                  t("chat.importazione_con_errori", { imported: rep.imported, failed: rep.failed, format: rep.format }),
+                );
+              } else {
+                toast(t("chat.importazione_nessuna_chat", { failed: rep.failed }), "crit");
+              }
+            },
+            onError: (err) => toast(errorMessage(err), "crit"),
           },
-          onError: (err) => toast(errorMessage(err), "crit"),
-        },
-      );
-    }).catch((err) => toast(errorMessage(err), "crit"));
+        );
+      })
+      .catch((err) => toast(errorMessage(err), "crit"));
   };
 
   return (
@@ -165,7 +200,9 @@ export const SessionList = memo(function SessionList({
         <div className="ws-sessions-brand">
           <h2 className="sr-only">{tr("chat.sessioni")}</h2>
           <div className="brand">
-            <div className="brand-mark"><Icon name="bolt" size={18} /></div>
+            <div className="brand-mark">
+              <Icon name="bolt" size={18} />
+            </div>
             <div className="brand-text">
               <div className="brand-name">{t("shell.ai_workspace")}</div>
               <div className="brand-sub">{t("shell.locale", { p: system?.version ?? "…" })}</div>
@@ -180,7 +217,9 @@ export const SessionList = memo(function SessionList({
           >
             {tr("chat.archiviate")}
           </button>
-          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+          {onClose && (
+            <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />
+          )}
         </div>
       ) : (
         <div className="ws-sessions-head">
@@ -199,25 +238,62 @@ export const SessionList = memo(function SessionList({
           >
             {tr("chat.archiviate")}
           </button>
-          {onClose && <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />}
+          {onClose && (
+            <IconButton aria-label={tr("chat.chiudi_l_elenco_delle_sessioni")} icon="close" onClick={onClose} />
+          )}
         </div>
       )}
 
       <div className="ws-new">
         <div className="ws-new-row">
-          {!simple && <Select aria-label={tr("chat.agente_della_nuova_sessione")} value={agent} onChange={(e) => setAgent(e.target.value)} disabled={agents.length === 0}>
-            {teams.length > 0 ? (
-              <>
-                <optgroup label={tr("chat.agenti")}>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>
-                <optgroup label={tr("chat.team")}>{teams.map((t) => <option key={t.id} value={teamAgentId(t.id)}>{t.name}</option>)}</optgroup>
-              </>
-            ) : agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </Select>}
+          {!simple && (
+            <Select
+              aria-label={tr("chat.agente_della_nuova_sessione")}
+              value={agent}
+              onChange={(e) => setAgent(e.target.value)}
+              disabled={agents.length === 0}
+            >
+              {teams.length > 0 ? (
+                <>
+                  <optgroup label={tr("chat.agenti")}>
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={tr("chat.team")}>
+                    {teams.map((t) => (
+                      <option key={t.id} value={teamAgentId(t.id)}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </>
+              ) : (
+                agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))
+              )}
+            </Select>
+          )}
           <Button
-            variant="primary" icon="plus" pending={creating} disabled={!(simple ? defaultAgent : agent)}
-            onClick={() => onCreate(simple ? { agent_id: defaultAgent, isolation: "none" } : { agent_id: agent, isolation: isolated ? "worktree" : "none" })}
+            variant="primary"
+            icon="plus"
+            pending={creating}
+            disabled={!(simple ? defaultAgent : agent)}
+            onClick={() =>
+              onCreate(
+                simple
+                  ? { agent_id: defaultAgent, isolation: "none" }
+                  : { agent_id: agent, isolation: isolated ? "worktree" : "none" },
+              )
+            }
           >
-            {tr("chat.nuova")}</Button>
+            {tr("chat.nuova")}
+          </Button>
           {onCreateTemporary && (
             <Button
               variant="ghost"
@@ -235,7 +311,8 @@ export const SessionList = memo(function SessionList({
         {!simple && (
           <label className="ws-check" title={tr("chat.l_agente_lavora_su_un")}>
             <input type="checkbox" checked={isolated} onChange={(e) => setIsolated(e.target.checked)} />
-            <Icon name="branch" size={14} /> {" "}{t("chat.isola_in_un_worktree_git")}</label>
+            <Icon name="branch" size={14} /> {t("chat.isola_in_un_worktree_git")}
+          </label>
         )}
       </div>
 
@@ -263,7 +340,10 @@ export const SessionList = memo(function SessionList({
           <button
             type="button"
             className="ws-search-kbd"
-            onClick={() => { onClose?.(); openPalette(); }}
+            onClick={() => {
+              onClose?.();
+              openPalette();
+            }}
             title={t("shell.cerca_e_comandi_ctrl_k")}
             aria-label={t("shell.cerca_nome_accessibile")}
           >
@@ -277,7 +357,14 @@ export const SessionList = memo(function SessionList({
         <QueryState
           query={sessions}
           isEmpty={(l) => l.length === 0 && !query.trim()}
-          empty={<EmptyState className="ws-sessions-empty" icon="chat" title={tr("chat.nessuna_sessione")} description={simple ? tr("chat.crea_la_prima_sessione_per") : tr("chat.scegli_un_agente_qui_sopra")} />}
+          empty={
+            <EmptyState
+              className="ws-sessions-empty"
+              icon="chat"
+              title={tr("chat.nessuna_sessione")}
+              description={simple ? tr("chat.crea_la_prima_sessione_per") : tr("chat.scegli_un_agente_qui_sopra")}
+            />
+          }
         >
           {() =>
             groups.length === 0 ? (
@@ -286,13 +373,19 @@ export const SessionList = memo(function SessionList({
                 icon="search"
                 title={tr("chat.nessun_risultato")}
                 description={<>{t("chat.nessuna_sessione_contiene", { query })}</>}
-                action={<Button size="sm" onClick={() => onQueryChange("")}>{tr("chat.azzera_la_ricerca")}</Button>}
+                action={
+                  <Button size="sm" onClick={() => onQueryChange("")}>
+                    {tr("chat.azzera_la_ricerca")}
+                  </Button>
+                }
               />
             ) : (
               <nav aria-label={tr("chat.elenco_delle_sessioni")}>
                 {groups.map((g) => (
                   <section key={g.id} aria-labelledby={`ws-group-${g.id}`}>
-                    <h3 id={`ws-group-${g.id}`} className="ws-group">{g.label}</h3>
+                    <h3 id={`ws-group-${g.id}`} className="ws-group">
+                      {g.label}
+                    </h3>
                     <ul className="ws-sessionlist">
                       {g.entries.map(({ session: s, nested }) => (
                         <SessionItem
@@ -328,12 +421,20 @@ export const SessionList = memo(function SessionList({
               type="button"
               className="ws-foot-btn"
               aria-haspopup="dialog"
-              onClick={() => { onClose?.(); openMenu(); }}
+              onClick={() => {
+                onClose?.();
+                openMenu();
+              }}
               title={menuLabel}
             >
               <Icon name="more" size={16} />
               <span>{t("shell.menu")}</span>
-              {proposalCountLabel && <>{" "}<span className="sr-only">{proposalCountLabel}</span></>}
+              {proposalCountLabel && (
+                <>
+                  {" "}
+                  <span className="sr-only">{proposalCountLabel}</span>
+                </>
+              )}
             </button>
             <InboxBadge decorative />
           </div>

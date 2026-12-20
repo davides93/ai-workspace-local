@@ -51,22 +51,33 @@ const BLOCK_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/;
 const DQ = /"(?:\\[\s\S]|[^"\\\n])*"?/;
 const SQ = /'(?:\\[\s\S]|[^'\\\n])*'?/;
 const DQ_MULTI = /"(?:\\[\s\S]|[^"\\])*"?/;
-const NUM = /(?<![\w$.])(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)n?(?![\w$])/;
+const NUM =
+  /(?<![\w$.])(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)n?(?![\w$])/;
 const LINE_START = "(?<![^\\n])";
 
-const JS_KW = "break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return super switch this throw try typeof var void while with yield async await static get set as";
+const JS_KW =
+  "break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return super switch this throw try typeof var void while with yield async await static get set as";
 const TS_KW = `${JS_KW} interface type enum implements namespace declare abstract readonly is keyof infer satisfies public private protected override module`;
 
 function js(ts: boolean): Grammar {
   return {
     rules: [
-      r("com", LINE_COMMENT("//")), r("com", BLOCK_COMMENT),
-      r("str", DQ), r("str", SQ), r("str", /`(?:\\[\s\S]|[^`\\])*`?/),
-      r("num", NUM), r("attr", /@[A-Za-z_]\w*/), r("fn", /(?<=\bfunction\*?[ \t]+)[A-Za-z_$][\w$]*/),
+      r("com", LINE_COMMENT("//")),
+      r("com", BLOCK_COMMENT),
+      r("str", DQ),
+      r("str", SQ),
+      r("str", /`(?:\\[\s\S]|[^`\\])*`?/),
+      r("num", NUM),
+      r("attr", /@[A-Za-z_]\w*/),
+      r("fn", /(?<=\bfunction\*?[ \t]+)[A-Za-z_$][\w$]*/),
     ],
     kw: set(ts ? TS_KW : JS_KW),
     lit: set("true false null undefined NaN Infinity"),
-    ty: set(ts ? "string number boolean any unknown never object bigint symbol Array Promise Record Partial Map Set Date Error" : "Array Promise Map Set Date Error Object String Number Boolean Symbol"),
+    ty: set(
+      ts
+        ? "string number boolean any unknown never object bigint symbol Array Promise Record Partial Map Set Date Error"
+        : "Array Promise Map Set Date Error Object String Number Boolean Symbol",
+    ),
     calls: true,
     caps: true,
   };
@@ -74,8 +85,10 @@ function js(ts: boolean): Grammar {
 
 const JSON_GRAMMAR: Grammar = {
   rules: [
-    r("com", LINE_COMMENT("//")), r("com", BLOCK_COMMENT),
-    r("attr", /"(?:\\[\s\S]|[^"\\\n])*"(?=[ \t]*:)/), r("str", DQ),
+    r("com", LINE_COMMENT("//")),
+    r("com", BLOCK_COMMENT),
+    r("attr", /"(?:\\[\s\S]|[^"\\\n])*"(?=[ \t]*:)/),
+    r("str", DQ),
     r("num", /(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])/),
   ],
   lit: set("true false null"),
@@ -87,10 +100,14 @@ const PYTHON: Grammar = {
     r("com", LINE_COMMENT("#")),
     r("str", new RegExp(`${PY_PREFIX}(?:"""[\\s\\S]*?(?:"""|$)|'''[\\s\\S]*?(?:'''|$))`)),
     r("str", new RegExp(`${PY_PREFIX}(?:"(?:\\\\.|[^"\\\\\\n])*"?|'(?:\\\\.|[^'\\\\\\n])*'?)`)),
-    r("num", NUM), r("attr", new RegExp(`${LINE_START}[ \\t]*@[\\w.]+`)),
-    r("fn", /(?<=\bdef[ \t]+)[A-Za-z_]\w*/), r("ty", /(?<=\bclass[ \t]+)[A-Za-z_]\w*/),
+    r("num", NUM),
+    r("attr", new RegExp(`${LINE_START}[ \\t]*@[\\w.]+`)),
+    r("fn", /(?<=\bdef[ \t]+)[A-Za-z_]\w*/),
+    r("ty", /(?<=\bclass[ \t]+)[A-Za-z_]\w*/),
   ],
-  kw: set("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case"),
+  kw: set(
+    "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case",
+  ),
   lit: set("True False None"),
   ty: set("int str float bool list dict set tuple bytes object type"),
   fn: set("print len range open isinstance super self cls"),
@@ -101,28 +118,43 @@ const PYTHON: Grammar = {
 const SHELL: Grammar = {
   rules: [
     r("com", /(?<![^\s;|&(])#[^\n]*/),
-    r("str", DQ_MULTI), r("str", /'[^']*'?/),
+    r("str", DQ_MULTI),
+    r("str", /'[^']*'?/),
     r("attr", /\$(?:\{[^}\n]*\}?|\([^)\n]*\)?|[A-Za-z_]\w*|[0-9@#?$!*-])/),
     r("lit", /(?<![\w-])--?[A-Za-z][\w-]*/),
     r("num", NUM),
   ],
   word: /[A-Za-z_][\w.-]*/y,
   kw: set("if then else elif fi for while until do done case esac in function select time"),
-  fn: set("cd echo export source alias unset exit return set eval exec test read printf pwd ls cat grep sed awk curl wget git npm npx cargo sudo mkdir rm cp mv chmod chown kill docker"),
+  fn: set(
+    "cd echo export source alias unset exit return set eval exec test read printf pwd ls cat grep sed awk curl wget git npm npx cargo sudo mkdir rm cp mv chmod chown kill docker",
+  ),
 };
 
 const RUST: Grammar = {
   rules: [
-    r("com", LINE_COMMENT("//")), r("com", BLOCK_COMMENT),
+    r("com", LINE_COMMENT("//")),
+    r("com", BLOCK_COMMENT),
     r("attr", /#!?\[[^\]\n]*\]?/),
-    r("str", /b?r#+"[\s\S]*?(?:"#+|$)/), r("str", /b?r"[^"]*"?/), r("str", new RegExp(`b?${DQ_MULTI.source}`)),
-    r("str", /b?'(?:\\.|[^\\'\n])'/), r("attr", /'[A-Za-z_]\w*/),
-    r("num", /(?<![\w.])(?:0x[\da-fA-F_]+|0b[01_]+|0o[0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?:[iuf](?:8|16|32|64|128|size))?(?![\w])/),
-    r("fn", /[A-Za-z_]\w*!(?=[([{])/), r("fn", /(?<=\bfn[ \t]+)[A-Za-z_]\w*/),
+    r("str", /b?r#+"[\s\S]*?(?:"#+|$)/),
+    r("str", /b?r"[^"]*"?/),
+    r("str", new RegExp(`b?${DQ_MULTI.source}`)),
+    r("str", /b?'(?:\\.|[^\\'\n])'/),
+    r("attr", /'[A-Za-z_]\w*/),
+    r(
+      "num",
+      /(?<![\w.])(?:0x[\da-fA-F_]+|0b[01_]+|0o[0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?:[iuf](?:8|16|32|64|128|size))?(?![\w])/,
+    ),
+    r("fn", /[A-Za-z_]\w*!(?=[([{])/),
+    r("fn", /(?<=\bfn[ \t]+)[A-Za-z_]\w*/),
   ],
-  kw: set("as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self static struct super trait type union unsafe use where while"),
+  kw: set(
+    "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self static struct super trait type union unsafe use where while",
+  ),
   lit: set("true false"),
-  ty: set("i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Result Box Self Some None Ok Err"),
+  ty: set(
+    "i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Result Box Self Some None Ok Err",
+  ),
   calls: true,
   caps: true,
 };
@@ -130,7 +162,11 @@ const RUST: Grammar = {
 function clike(kw: string, ty: string, lit: string, extra: Rule[] = []): Grammar {
   return {
     rules: [r("com", LINE_COMMENT("//")), r("com", BLOCK_COMMENT), ...extra, r("str", DQ), r("str", SQ), r("num", NUM)],
-    kw: set(kw), ty: set(ty), lit: set(lit), calls: true, caps: true,
+    kw: set(kw),
+    ty: set(ty),
+    lit: set(lit),
+    calls: true,
+    caps: true,
   };
 }
 const C = clike(
@@ -160,12 +196,17 @@ const CSHARP = clike(
 
 const CSS: Grammar = {
   rules: [
-    r("com", BLOCK_COMMENT), r("str", DQ), r("str", SQ),
-    r("kw", /@[\w-]+/), r("kw", /!important\b/),
+    r("com", BLOCK_COMMENT),
+    r("str", DQ),
+    r("str", SQ),
+    r("kw", /@[\w-]+/),
+    r("kw", /!important\b/),
     r("num", /#[\da-fA-F]{3,8}\b/),
     r("num", /(?<![\w#-])-?(?:\d+\.?\d*|\.\d+)(?:%|[a-zA-Z]+)?/),
-    r("attr", /--[\w-]+/), r("attr", /(?<![\w-])[\w-]+(?=[ \t]*:[ \t\n])/),
-    r("ty", /[.#][A-Za-z_-][\w-]*/), r("lit", /::?[A-Za-z-]+/),
+    r("attr", /--[\w-]+/),
+    r("attr", /(?<![\w-])[\w-]+(?=[ \t]*:[ \t\n])/),
+    r("ty", /[.#][A-Za-z_-][\w-]*/),
+    r("lit", /::?[A-Za-z-]+/),
     r("fn", /(?<![A-Za-z-])[A-Za-z-]+(?=\()/),
   ],
 };
@@ -194,19 +235,33 @@ const HTML: Grammar = {
 };
 
 const SQL: Grammar = {
-  rules: [r("com", LINE_COMMENT("--")), r("com", BLOCK_COMMENT), r("str", /'(?:''|[^'])*'?/), r("attr", /"[^"\n]*"?/), r("attr", /`[^`\n]*`?/), r("num", NUM)],
-  kw: set("select insert update delete from where join left right inner outer full cross on as and or not in is like between group by order having limit offset union all distinct create table alter drop index view primary key foreign references default values set into returning with case when then else end exists asc desc add column constraint unique check begin commit rollback"),
+  rules: [
+    r("com", LINE_COMMENT("--")),
+    r("com", BLOCK_COMMENT),
+    r("str", /'(?:''|[^'])*'?/),
+    r("attr", /"[^"\n]*"?/),
+    r("attr", /`[^`\n]*`?/),
+    r("num", NUM),
+  ],
+  kw: set(
+    "select insert update delete from where join left right inner outer full cross on as and or not in is like between group by order having limit offset union all distinct create table alter drop index view primary key foreign references default values set into returning with case when then else end exists asc desc add column constraint unique check begin commit rollback",
+  ),
   lit: set("null true false"),
-  ty: set("int integer bigint smallint text varchar char boolean bool date time timestamp numeric decimal float real serial uuid json jsonb blob"),
+  ty: set(
+    "int integer bigint smallint text varchar char boolean bool date time timestamp numeric decimal float real serial uuid json jsonb blob",
+  ),
   ci: true,
   calls: "tight",
 };
 
 const YAML: Grammar = {
   rules: [
-    r("com", /(?<![^\s])#[^\n]*/), r("str", DQ), r("str", SQ),
+    r("com", /(?<![^\s])#[^\n]*/),
+    r("str", DQ),
+    r("str", SQ),
     r("attr", /(?<![\w.@/-])[\w.@/-]+(?=[ \t]*:(?:[ \t]|\n|$))/),
-    r("ty", /[&*][\w-]+/), r("num", NUM),
+    r("ty", /[&*][\w-]+/),
+    r("num", NUM),
   ],
   lit: set("true false null yes no on off ~ True False Null"),
 };
@@ -214,17 +269,24 @@ const YAML: Grammar = {
 const TOML: Grammar = {
   rules: [
     r("com", /#[^\n]*/),
-    r("str", /"""[\s\S]*?(?:"""|$)/), r("str", /'''[\s\S]*?(?:'''|$)/), r("str", DQ), r("str", /'[^'\n]*'?/),
+    r("str", /"""[\s\S]*?(?:"""|$)/),
+    r("str", /'''[\s\S]*?(?:'''|$)/),
+    r("str", DQ),
+    r("str", /'[^'\n]*'?/),
     r("ty", new RegExp(`${LINE_START}\\[\\[?[^\\]\\n]*\\]?\\]?`)),
     r("attr", /(?<![\w.-])[\w.-]+(?=[ \t]*=)/),
-    r("num", /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?/), r("num", NUM),
+    r("num", /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?/),
+    r("num", NUM),
   ],
   lit: set("true false inf nan"),
 };
 
 const DIFF: Grammar = {
   rules: [
-    r("com", new RegExp(`${LINE_START}(?:diff |index |\\+\\+\\+ |--- |new file|deleted file|similarity|rename )[^\\n]*`)),
+    r(
+      "com",
+      new RegExp(`${LINE_START}(?:diff |index |\\+\\+\\+ |--- |new file|deleted file|similarity|rename )[^\\n]*`),
+    ),
     r("kw", new RegExp(`${LINE_START}@@[^\\n]*`)),
     r("ins", new RegExp(`${LINE_START}\\+[^\\n]*`)),
     r("del", new RegExp(`${LINE_START}-[^\\n]*`)),
@@ -234,19 +296,31 @@ const DIFF: Grammar = {
 };
 
 const MERMAID: Grammar = {
-  rules: [
-    r("com", LINE_COMMENT("%%")),
-    r("str", DQ),
-    r("str", SQ),
-    r("num", NUM),
-  ],
-  kw: set("graph flowchart sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram journey gantt pie quadrantChart requirementDiagram gitGraph mindmap timeline sankey-beta xychart-beta block-beta subgraph end participant actor activate deactivate note over left right loop alt else opt par and critical option break rect autonumber class classDef style linkStyle click direction state title section dateFormat axisFormat"),
+  rules: [r("com", LINE_COMMENT("%%")), r("str", DQ), r("str", SQ), r("num", NUM)],
+  kw: set(
+    "graph flowchart sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram journey gantt pie quadrantChart requirementDiagram gitGraph mindmap timeline sankey-beta xychart-beta block-beta subgraph end participant actor activate deactivate note over left right loop alt else opt par and critical option break rect autonumber class classDef style linkStyle click direction state title section dateFormat axisFormat",
+  ),
   lit: set("TD TB BT RL LR"),
 };
 
 const GRAMMAR_TABLE: Record<GrammarId, Grammar> = {
-  js: js(false), ts: js(true), json: JSON_GRAMMAR, python: PYTHON, shell: SHELL, rust: RUST, c: C, java: JAVA, go: GO, csharp: CSHARP,
-  css: CSS, html: HTML, sql: SQL, yaml: YAML, toml: TOML, diff: DIFF, mermaid: MERMAID,
+  js: js(false),
+  ts: js(true),
+  json: JSON_GRAMMAR,
+  python: PYTHON,
+  shell: SHELL,
+  rust: RUST,
+  c: C,
+  java: JAVA,
+  go: GO,
+  csharp: CSHARP,
+  css: CSS,
+  html: HTML,
+  sql: SQL,
+  yaml: YAML,
+  toml: TOML,
+  diff: DIFF,
+  mermaid: MERMAID,
 };
 
 const WORD = /[\p{L}_$][\p{L}\p{N}_$]*/uy;

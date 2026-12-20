@@ -1,7 +1,20 @@
 import type { UpdateChannel, UpdateStatus } from "../../../shared/api/types";
 
 import { t } from "../../../shared/i18n";
-export const CHANNEL_LABEL: Record<UpdateChannel, string> = { get stable() { return t("settings.produzione"); }, get rc() { return t("settings.release_candidate"); }, get beta() { return t("settings.beta"); }, get alpha() { return t("settings.alpha"); } };
+export const CHANNEL_LABEL: Record<UpdateChannel, string> = {
+  get stable() {
+    return t("settings.produzione");
+  },
+  get rc() {
+    return t("settings.release_candidate");
+  },
+  get beta() {
+    return t("settings.beta");
+  },
+  get alpha() {
+    return t("settings.alpha");
+  },
+};
 
 /** The next thing the user can do about an update. */
 export type UpdateStep = "none" | "download" | "downloading" | "install" | "manual";

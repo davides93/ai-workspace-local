@@ -16,7 +16,11 @@ export function serverOrigin(server: string, pageHref: string): string | null {
 export const tokenKey = (origin: string) => `aiw.token:${origin}`;
 
 /** Token stored for `origin`. The legacy unscoped key only counts for the page's own origin. */
-export function storedToken(storage: Pick<Storage, "getItem"> | null, origin: string | null, pageOrigin: string): string | null {
+export function storedToken(
+  storage: Pick<Storage, "getItem"> | null,
+  origin: string | null,
+  pageOrigin: string,
+): string | null {
   if (!storage || !origin) return null;
   try {
     return storage.getItem(tokenKey(origin)) ?? (origin === pageOrigin ? storage.getItem("aiw.token") : null);

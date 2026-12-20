@@ -1,6 +1,5 @@
-import { Icon } from "../../shared/ui";
-
 import { t } from "../../shared/i18n";
+import { Icon } from "../../shared/ui";
 /** Emergency stop trigger. Opens the shared confirmation modal from the rail, MoreSheet, or palette. */
 export function KillSwitch({ variant = "rail", onTrigger }: { variant?: "rail" | "sheet"; onTrigger: () => void }) {
   return (

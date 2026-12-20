@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MockTransport } from "../../../shared/api/mock";
-import { securityIt as itMessages } from "../../../shared/i18n/messages/it/security";
 import { securityEn as enMessages } from "../../../shared/i18n/messages/en/security";
+import { securityIt as itMessages } from "../../../shared/i18n/messages/it/security";
 
 describe("secrets at rest: the demo and the words", () => {
   it("the demo transport answers with counts and words only", async () => {

@@ -1,16 +1,15 @@
+import { t } from "../../../shared/i18n";
 import { Drawer, Icon, Pill } from "../../../shared/ui";
 import type { KbCitation } from "../model/items";
-import { t } from "../../../shared/i18n";
 
 /**
  * Passage preview drawer opened when clicking an inline `[N]` citation pill or a source chip.
  * Displays the document name, collection, part number, optional score, and exact retrieved excerpt.
  */
 export function CitationDrawer({ citation, onClose }: { citation: KbCitation; onClose: () => void }) {
-  const subtitle = [
-    citation.collection_name,
-    t("chat.citation_part", { part: citation.part }),
-  ].filter(Boolean).join(" · ");
+  const subtitle = [citation.collection_name, t("chat.citation_part", { part: citation.part })]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <Drawer title={citation.document_name} subtitle={subtitle} onClose={onClose}>

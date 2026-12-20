@@ -2,7 +2,8 @@
 export const teachIt = {
   "teach.chat_con_l_insegnante": "Chat con l'Insegnante",
   "teach.insegna": "Insegna",
-  "teach.racconta_all_assistente_cosa_deve": "Racconta all'assistente cosa deve ricordare: lo scrive e lo trovi qui accanto.",
+  "teach.racconta_all_assistente_cosa_deve":
+    "Racconta all'assistente cosa deve ricordare: lo scrive e lo trovi qui accanto.",
   "teach.non_riesco_ad_aprire_la": "Non riesco ad aprire la conversazione",
   "teach.cosa_so": "Cosa so",
   "teach.testo_del_ricordo": "Testo del ricordo",
@@ -19,7 +20,8 @@ export const teachIt = {
   "teach.non_sono_riuscito_a_esportare": "Non sono riuscito a esportare: {p}",
   "teach.esporta": "Esporta",
   "teach.cancella_tutto": "Cancella tutto",
-  "teach.resta_tutto_su_questo_dispositivo": "Resta tutto su questo dispositivo. Puoi correggere, fissare o dimenticare ogni cosa.",
+  "teach.resta_tutto_su_questo_dispositivo":
+    "Resta tutto su questo dispositivo. Puoi correggere, fissare o dimenticare ogni cosa.",
   "teach.cerca_tra_i_ricordi": "Cerca tra i ricordi",
   "teach.per_esempio_caffe": "Per esempio: caffè",
   "teach.non_riesco_a_leggere_i": "Non riesco a leggere i ricordi",
@@ -28,12 +30,15 @@ export const teachIt = {
   "teach.prova_con_un_altra_parola": "Prova con un'altra parola.",
   "teach.cancella_la_ricerca": "Cancella la ricerca",
   "teach.non_so_ancora_nulla": "Non so ancora nulla",
-  "teach.racconta_qualcosa_nella_chat_quello": "Racconta qualcosa nella chat: quello che mi dici qui lo ricordo anche nelle altre conversazioni.",
+  "teach.racconta_qualcosa_nella_chat_quello":
+    "Racconta qualcosa nella chat: quello che mi dici qui lo ricordo anche nelle altre conversazioni.",
   "teach.dimenticato": "Dimenticato: «{p}»",
   "teach.cancellare_tutti_i_ricordi": "Cancellare tutti i ricordi?",
-  "teach.l_assistente_dimentichera_tutto_quello": "L'assistente dimenticherà tutto quello che sa di te{p}. Questa azione non si può annullare: se vuoi tenerne una copia, usa prima «Esporta».",
+  "teach.l_assistente_dimentichera_tutto_quello":
+    "L'assistente dimenticherà tutto quello che sa di te{p}. Questa azione non si può annullare: se vuoi tenerne una copia, usa prima «Esporta».",
   "teach.cosa_devo_ricordare": "Cosa devo ricordare?",
-  "teach.scrivimi_cose_su_di_te": "Scrivimi cose su di te, su come preferisci lavorare o da non dimenticare. Le ricordo anche nelle altre conversazioni.",
+  "teach.scrivimi_cose_su_di_te":
+    "Scrivimi cose su di te, su come preferisci lavorare o da non dimenticare. Le ricordo anche nelle altre conversazioni.",
   "teach.frasi_di_esempio": "Frasi di esempio",
   "teach.scrivi_cosa_devo_ricordare": "Scrivi cosa devo ricordare…",
   "teach.carico_la_conversazione": "Carico la conversazione…",

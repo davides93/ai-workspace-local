@@ -1,18 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { ApprovalRequest } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
-import type { ApprovalRequest } from "../../shared/api/types";
 
-import { t } from "../../shared/i18n";
 const APPROVALS_POLL_MS = 3_000;
 
 /** Pending confirmations of agents, sub-agents and unattended workflows. */
 export function useApprovals() {
   const api = useApi();
   const live = useWorkspaceEventsConnected();
-  return useQuery({ queryKey: qk.approvals(), queryFn: () => api.approvals(), refetchInterval: live ? false : APPROVALS_POLL_MS });
+  return useQuery({
+    queryKey: qk.approvals(),
+    queryFn: () => api.approvals(),
+    refetchInterval: live ? false : APPROVALS_POLL_MS,
+  });
 }
 
 export function useRespondApproval(opts: { silent?: boolean } = {}) {

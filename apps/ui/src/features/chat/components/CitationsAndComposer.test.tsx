@@ -1,15 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { useState, type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiProvider } from "../../../shared/api/context";
 import { MockTransport } from "../../../shared/api/mock";
 import type { KbCollection } from "../../../shared/api/types";
 import { Markdown } from "../../../shared/ui/Markdown";
+import type { Item, KbCitation } from "../model/items";
 import { CitationDrawer } from "./CitationDrawer";
 import { Composer } from "./Composer";
 import { ItemView } from "./ItemView";
-import type { Item, KbCitation } from "../model/items";
 
 const sampleCitations: KbCitation[] = [
   {
@@ -92,7 +92,9 @@ describe("ItemView citations and CitationDrawer", () => {
       citations: sampleCitations,
     };
 
-    render(withApi(<ItemView it={item} onRespond={() => {}} onAction={() => {}} busy={false} onSelectCitation={onSelect} />));
+    render(
+      withApi(<ItemView it={item} onRespond={() => {}} onAction={() => {}} busy={false} onSelectCitation={onSelect} />),
+    );
 
     // Inline pill [1] + Sources strip button both open citation 1
     const cite1Buttons = screen.getAllByRole("button", { name: /contratto-2026\.pdf/i });
@@ -131,37 +133,56 @@ describe("ItemView citations and CitationDrawer", () => {
   });
 });
 
+function ComposerHarness({ collections }: { collections: KbCollection[] }) {
+  const [value, setValue] = useState("");
+  const [selected, setSelected] = useState<KbCollection[]>([]);
+  return (
+    <Composer
+      value={value}
+      onChange={setValue}
+      onSend={() => {}}
+      onStop={() => {}}
+      running={false}
+      disabled={false}
+      placeholder="Scrivi…"
+      focusKey={null}
+      knowledge={{
+        collections,
+        selected,
+        onToggle: (col) =>
+          setSelected((prev) =>
+            prev.some((c) => c.id === col.id) ? prev.filter((c) => c.id !== col.id) : [...prev, col],
+          ),
+        onRemove: (id) => setSelected((prev) => prev.filter((c) => c.id !== id)),
+      }}
+    />
+  );
+}
+
 describe("Composer # collection scoping", () => {
   const collections: KbCollection[] = [
-    { id: "col-contratti", name: "Contratti", description: "Contratti attivi", documents: 4, chunks: 24, embedded_chunks: 24, created_at: "2026-12-16T10:00:00Z" },
-    { id: "col-manuali", name: "Manuali", description: "Procedure interne", documents: 2, chunks: 11, embedded_chunks: 11, created_at: "2026-12-16T10:00:00Z" },
+    {
+      id: "col-contratti",
+      name: "Contratti",
+      description: "Contratti attivi",
+      documents: 4,
+      chunks: 24,
+      embedded_chunks: 24,
+      created_at: "2026-12-16T10:00:00Z",
+    },
+    {
+      id: "col-manuali",
+      name: "Manuali",
+      description: "Procedure interne",
+      documents: 2,
+      chunks: 11,
+      embedded_chunks: 11,
+      created_at: "2026-12-16T10:00:00Z",
+    },
   ];
 
-  function Harness() {
-    const [value, setValue] = useState("");
-    const [selected, setSelected] = useState<KbCollection[]>([]);
-    return (
-      <Composer
-        value={value}
-        onChange={setValue}
-        onSend={() => {}}
-        onStop={() => {}}
-        running={false}
-        disabled={false}
-        placeholder="Scrivi…"
-        focusKey={null}
-        knowledge={{
-          collections,
-          selected,
-          onToggle: (col) => setSelected((prev) => (prev.some((c) => c.id === col.id) ? prev.filter((c) => c.id !== col.id) : [...prev, col])),
-          onRemove: (id) => setSelected((prev) => prev.filter((c) => c.id !== id)),
-        }}
-      />
-    );
-  }
-
   it("opens the collection picker on #, filters, selects with Enter, strips #query, and removes chips", () => {
-    render(<Harness />);
+    render(<ComposerHarness collections={collections} />);
     const textarea = screen.getByRole("textbox", { name: "Messaggio" }) as HTMLTextAreaElement;
 
     // Typing #con triggers the popover filtered to Contratti

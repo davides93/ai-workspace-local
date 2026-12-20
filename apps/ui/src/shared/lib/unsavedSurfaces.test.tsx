@@ -1,5 +1,18 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ProfileDialog } from "../../features/agents/components/ProfileDialog";
+import { McpServerDrawer } from "../../features/capabilities/components/McpServerDrawer";
+import { ChannelCard } from "../../features/channels/components/ChannelCard";
+import { DraftEditor } from "../../features/channels/components/DraftEditor";
+import { MailAccountsEditor } from "../../features/channels/components/MailAccountsEditor";
+import { SuiteDetail } from "../../features/evals/components/SuiteDetail";
+import { RemoteAgentsPanel } from "../../features/integrations/components/RemoteAgentsPanel";
+import { ProviderAuthDialog } from "../../features/models/components/ProviderAuthDialog";
+import { RuntimeDrawer } from "../../features/runtimes/components/RuntimeDrawer";
+import { SettingsView } from "../../features/settings/SettingsView";
+import { renderIn } from "../../test-utils/render";
+import { MockTransport } from "../api/mock";
+import { applyMockUiMode } from "../api/mock/scenario";
 import type {
   AgentProfile,
   ChannelInfo,
@@ -12,20 +25,7 @@ import type {
   RemoteAgent,
   RuntimeInfo,
 } from "../api/types";
-import { MockTransport } from "../api/mock";
-import { applyMockUiMode } from "../api/mock/scenario";
-import { renderIn } from "../../test-utils/render";
 import { navGate } from "./navGate";
-import { SuiteDetail } from "../../features/evals/components/SuiteDetail";
-import { ChannelCard } from "../../features/channels/components/ChannelCard";
-import { DraftEditor } from "../../features/channels/components/DraftEditor";
-import { MailAccountsEditor } from "../../features/channels/components/MailAccountsEditor";
-import { SettingsView } from "../../features/settings/SettingsView";
-import { RuntimeDrawer } from "../../features/runtimes/components/RuntimeDrawer";
-import { McpServerDrawer } from "../../features/capabilities/components/McpServerDrawer";
-import { ProfileDialog } from "../../features/agents/components/ProfileDialog";
-import { ProviderAuthDialog } from "../../features/models/components/ProviderAuthDialog";
-import { RemoteAgentsPanel } from "../../features/integrations/components/RemoteAgentsPanel";
 
 function expectBeforeUnload(expected: boolean) {
   const ev = new Event("beforeunload", { cancelable: true });
@@ -235,7 +235,10 @@ describe("unsaved guard across all nine editors and overlays", () => {
     const onDone = vi.fn();
 
     // Clean close
-    const { unmount } = renderIn(<DraftEditor draft={sampleDraft} channels={[sampleEmailChannel]} onDone={onDone} />, api);
+    const { unmount } = renderIn(
+      <DraftEditor draft={sampleDraft} channels={[sampleEmailChannel]} onDone={onDone} />,
+      api,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Chiudi senza salvare" }));
     expect(onDone).toHaveBeenCalledTimes(1);
     unmount();
@@ -281,7 +284,9 @@ describe("unsaved guard across all nine editors and overlays", () => {
 
     // Clicking "Mostra sezione" clears search and draft is still intact
     fireEvent.click(screen.getByRole("button", { name: "Mostra sezione" }));
-    await waitFor(() => expect((screen.getByLabelText("Server IMAP") as HTMLInputElement).value).toBe("imap.azienda.it"));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Server IMAP") as HTMLInputElement).value).toBe("imap.azienda.it"),
+    );
 
     // Leaving route while dirty prompts
     expect(triggerHashNav("#/chat")).toBe(false);
@@ -308,7 +313,12 @@ describe("unsaved guard across all nine editors and overlays", () => {
 
     // Clean close
     const { unmount } = renderIn(
-      <RuntimeDrawer runtime={sampleRuntime} models={[sampleModel]} deviceAccels={new Set(["cpu"])} onClose={onClose} />,
+      <RuntimeDrawer
+        runtime={sampleRuntime}
+        models={[sampleModel]}
+        deviceAccels={new Set(["cpu"])}
+        onClose={onClose}
+      />,
       api,
     );
     fireEvent.keyDown(document, { key: "Escape" });
@@ -318,7 +328,12 @@ describe("unsaved guard across all nine editors and overlays", () => {
     // Dirty close via Escape, backdrop, Cancel
     onClose.mockClear();
     renderIn(
-      <RuntimeDrawer runtime={sampleRuntime} models={[sampleModel]} deviceAccels={new Set(["cpu"])} onClose={onClose} />,
+      <RuntimeDrawer
+        runtime={sampleRuntime}
+        models={[sampleModel]}
+        deviceAccels={new Set(["cpu"])}
+        onClose={onClose}
+      />,
       api,
     );
     const ctxInput = screen.getByLabelText(/Context window/i);
@@ -361,9 +376,7 @@ describe("unsaved guard across all nine editors and overlays", () => {
 
     // Dirty with invalid empty command -> Save and continue disabled
     onClose.mockClear();
-    renderIn(
-      <McpServerDrawer server={sampleMcpServer} others={[]} saving={false} onSave={onSave} onClose={onClose} />,
-    );
+    renderIn(<McpServerDrawer server={sampleMcpServer} others={[]} saving={false} onSave={onSave} onClose={onClose} />);
     const cmdInput = screen.getByLabelText("Comando");
     fireEvent.change(cmdInput, { target: { value: "" } });
     expectBeforeUnload(true);

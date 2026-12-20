@@ -1,11 +1,23 @@
 import { ApiError } from "../http";
-import { RUN_ERROR_MESSAGE, type ChatExportFile, type ChatExportFormat, type ChatImportFailure, type ChatImportReport, type ChatMessage, type Session } from "../types";
+import {
+  type ChatExportFile,
+  type ChatExportFormat,
+  type ChatImportFailure,
+  type ChatImportReport,
+  type ChatMessage,
+  RUN_ERROR_MESSAGE,
+  type Session,
+} from "../types";
 
 const PORTABLE_SCHEMA = "aiw.chat_export.v1";
 const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 
 function slugify(title: string): string {
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
   return slug || "chat";
 }
 
@@ -63,7 +75,8 @@ export function mockExportSession(session: Session, messages: ChatMessage[], for
     lines.push("");
     for (const m of visible) {
       lines.push(`## ${roleLabel(m.role)}${m.created_at ? ` · ${m.created_at}` : ""}`, "");
-      if (m.reasoning?.trim()) lines.push("<details>", "<summary>Reasoning</summary>", "", m.reasoning.trim(), "", "</details>", "");
+      if (m.reasoning?.trim())
+        lines.push("<details>", "<summary>Reasoning</summary>", "", m.reasoning.trim(), "", "</details>", "");
       if (m.content.trim()) lines.push(m.content.trim(), "");
     }
     return {
@@ -187,7 +200,10 @@ export function mockImportSessions(
   const failures: ChatImportFailure[] = [];
 
   const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-  const isAiw = isObj(root) && (root.schema === PORTABLE_SCHEMA || (Array.isArray(root.sessions) && root.sessions.every((s) => isObj(s) && "title" in s && "messages" in s)));
+  const isAiw =
+    isObj(root) &&
+    (root.schema === PORTABLE_SCHEMA ||
+      (Array.isArray(root.sessions) && root.sessions.every((s) => isObj(s) && "title" in s && "messages" in s)));
 
   if (isAiw) {
     const arr = (root as Record<string, unknown>).sessions;
@@ -226,7 +242,8 @@ export function mockImportSessions(
         created_at: unixToIso(m.created_at) ?? nowIso,
       }));
       const parentId = typeof rec.parent_id === "string" ? sidMap.get(rec.parent_id) : undefined;
-      const forkMsgId = parentId && typeof rec.fork_message_id === "string" ? midMap.get(rec.fork_message_id) : undefined;
+      const forkMsgId =
+        parentId && typeof rec.fork_message_id === "string" ? midMap.get(rec.fork_message_id) : undefined;
       const s: Session = {
         id: newSid,
         title: String(rec.title).trim() || "Imported chat",
@@ -251,10 +268,19 @@ export function mockImportSessions(
   if (items.length === 0) throw new ApiError(400, "il file JSON non contiene alcuna conversazione");
 
   const isChatGpt = items.some((x) => isObj(x) && isObj(x.mapping));
-  const isOpenWebUi = items.some((x) => isObj(x) && ((isObj(x.chat) && ("history" in x.chat || "messages" in x.chat)) || (isObj(x.history) && "messages" in x.history) || (Array.isArray(x.messages) && ("title" in x || "timestamp" in x || "id" in x))));
+  const isOpenWebUi = items.some(
+    (x) =>
+      isObj(x) &&
+      ((isObj(x.chat) && ("history" in x.chat || "messages" in x.chat)) ||
+        (isObj(x.history) && "messages" in x.history) ||
+        (Array.isArray(x.messages) && ("title" in x || "timestamp" in x || "id" in x))),
+  );
 
   if (!isChatGpt && !isOpenWebUi) {
-    throw new ApiError(400, "schema JSON non riconosciuto: supportati export portabili AI Workspace, ChatGPT (conversations.json) e Open WebUI");
+    throw new ApiError(
+      400,
+      "schema JSON non riconosciuto: supportati export portabili AI Workspace, ChatGPT (conversations.json) e Open WebUI",
+    );
   }
 
   if (isChatGpt) {
@@ -283,7 +309,10 @@ export function mockImportSessions(
           seen.add(cur);
           order.push(cur);
           const ch = mapping[cur]?.children;
-          cur = Array.isArray(ch) && ch.length > 0 && typeof ch[ch.length - 1] === "string" ? String(ch[ch.length - 1]) : null;
+          cur =
+            Array.isArray(ch) && ch.length > 0 && typeof ch[ch.length - 1] === "string"
+              ? String(ch[ch.length - 1])
+              : null;
         }
       }
       const msgs: ChatMessage[] = [];
@@ -300,7 +329,8 @@ export function mockImportSessions(
       const updatedAt = unixToIso(item.update_time) ?? msgs[msgs.length - 1]?.created_at ?? createdAt;
       const s: Session = {
         id: nid("ses"),
-        title: (typeof item.title === "string" && item.title.trim()) || msgs[0]?.content.slice(0, 60) || "Imported chat",
+        title:
+          (typeof item.title === "string" && item.title.trim()) || msgs[0]?.content.slice(0, 60) || "Imported chat",
         agent_id: agentId,
         created_at: createdAt,
         updated_at: updatedAt,
@@ -322,7 +352,10 @@ export function mockImportSessions(
     const rawList: Record<string, unknown>[] = [];
     if (isObj(chatObj.history) && isObj(chatObj.history.messages)) {
       const map = chatObj.history.messages as Record<string, Record<string, unknown>>;
-      const curId = typeof chatObj.history.currentId === "string" && map[chatObj.history.currentId] ? chatObj.history.currentId : null;
+      const curId =
+        typeof chatObj.history.currentId === "string" && map[chatObj.history.currentId]
+          ? chatObj.history.currentId
+          : null;
       if (curId) {
         let cur: string | null = curId;
         const seen = new Set<string>();
@@ -353,7 +386,11 @@ export function mockImportSessions(
 
     const createdAt = unixToIso(item.created_at ?? chatObj.timestamp) ?? msgs[0]?.created_at ?? nowIso;
     const updatedAt = unixToIso(item.updated_at) ?? msgs[msgs.length - 1]?.created_at ?? createdAt;
-    const title = (typeof item.title === "string" && item.title.trim()) || (typeof chatObj.title === "string" && chatObj.title.trim()) || msgs[0]?.content.slice(0, 60) || "Imported chat";
+    const title =
+      (typeof item.title === "string" && item.title.trim()) ||
+      (typeof chatObj.title === "string" && chatObj.title.trim()) ||
+      msgs[0]?.content.slice(0, 60) ||
+      "Imported chat";
     const s: Session = {
       id: nid("ses"),
       title,

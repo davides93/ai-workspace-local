@@ -1,5 +1,5 @@
-import { Button, Icon } from "../../../shared/ui";
 import { t as tr } from "../../../shared/i18n";
+import { Button, Icon } from "../../../shared/ui";
 import type { StreamStatus } from "../useConversation";
 
 /**
@@ -27,8 +27,12 @@ export function StreamStatusBanner({
         {tr(disconnected ? "chat.stream_disconnected" : "chat.stream_reconnecting")}
       </span>
       <div className="ws-stream-bar-actions">
-        <Button size="sm" variant="default" onClick={onRetry}>{tr("chat.stream_retry")}</Button>
-        <Button size="sm" variant="ghost" onClick={onReload}>{tr("chat.stream_reload")}</Button>
+        <Button size="sm" variant="default" onClick={onRetry}>
+          {tr("chat.stream_retry")}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onReload}>
+          {tr("chat.stream_reload")}
+        </Button>
       </div>
     </div>
   );

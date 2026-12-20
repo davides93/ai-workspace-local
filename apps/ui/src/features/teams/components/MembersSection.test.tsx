@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { TeamDef } from "../../../shared/api/types";
 import type { AgentOption, TeamIssue } from "../model/teams";
@@ -8,7 +8,9 @@ import { MembersSection } from "./MembersSection";
 
 function StatefulMembers({ initial }: { initial: TeamDef }) {
   const [team, setTeam] = useState(initial);
-  return <MembersSection team={team} options={options} issues={[]} onChange={(p) => setTeam((t) => ({ ...t, ...p }))} />;
+  return (
+    <MembersSection team={team} options={options} issues={[]} onChange={(p) => setTeam((t) => ({ ...t, ...p }))} />
+  );
 }
 
 const options: AgentOption[] = [
@@ -46,10 +48,10 @@ describe("MembersSection ARIA associations", () => {
   });
 
   it("links only tm-members-hint on tm-add when there is no members error, and inherits FieldContext on aggregator", () => {
-    const issues: TeamIssue[] = [
-      { field: "aggregator", level: "error", message: "Aggregatore non valido" },
-    ];
-    render(<MembersSection team={baseTeam({ strategy: "parallel" })} options={options} issues={issues} onChange={vi.fn()} />);
+    const issues: TeamIssue[] = [{ field: "aggregator", level: "error", message: "Aggregatore non valido" }];
+    render(
+      <MembersSection team={baseTeam({ strategy: "parallel" })} options={options} issues={issues} onChange={vi.fn()} />,
+    );
 
     const add = document.getElementById("tm-add")!;
     expect(add).not.toHaveAttribute("aria-invalid");

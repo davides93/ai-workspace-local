@@ -1,5 +1,5 @@
-import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Link, useHash } from "../../app/router";
 import { sessionForRun } from "../../shared/lib/runIndex";
 import { qk } from "../../shared/query/keys";
@@ -36,7 +36,9 @@ export function AskCenter() {
       <div className="ask-banner-text">
         {q.length > 0 && <b>{t("ask.banner_domande", { n: q.length })}</b>}
         {s.length > 0 && <b>{t("ask.banner_segreti", { n: s.length })}</b>}
-        <span>{target ? t("ask.banner_altra_sessione", { title: title ?? target }) : t("ask.banner_sessione_sconosciuta")}</span>
+        <span>
+          {target ? t("ask.banner_altra_sessione", { title: title ?? target }) : t("ask.banner_sessione_sconosciuta")}
+        </span>
       </div>
       <Link to={target ? `/chat/${encodeURIComponent(target)}` : "/chat"} className="ask-banner-link">
         {target ? t("ask.apri_la_sessione") : t("ask.apri_la_chat")} <Icon name="forward" size={12} />

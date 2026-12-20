@@ -1,5 +1,5 @@
-import { StrictMode, useRef, useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog, Drawer, Sheet } from "./Dialog";
 import { ModalShell, useModal } from "./modal";
@@ -9,8 +9,152 @@ function mockRects() {
     if (this.hasAttribute("hidden") || this.closest("[hidden]")) {
       return [] as unknown as DOMRectList;
     }
-    return [{ width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100, x: 0, y: 0, toJSON: () => ({}) }] as unknown as DOMRectList;
+    return [
+      { width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100, x: 0, y: 0, toJSON: () => ({}) },
+    ] as unknown as DOMRectList;
   });
+}
+
+function NavModal() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Apri
+      </button>
+      {open && (
+        <Dialog title="Navigazione" onClose={() => setOpen(false)}>
+          <button type="button" onClick={() => setOpen(false)}>
+            Chiudi
+          </button>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function NoRestoreDemo() {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [shellOpen, setShellOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setSheetOpen(true)}>
+        Apri sheet
+      </button>
+      <button type="button" onClick={() => setShellOpen(true)}>
+        Apri shell
+      </button>
+      {sheetOpen && (
+        <Sheet title="Sheet senza restore" onClose={() => setSheetOpen(false)} restoreFocus={false}>
+          <button type="button" onClick={() => setSheetOpen(false)}>
+            Fatto
+          </button>
+        </Sheet>
+      )}
+      {shellOpen && (
+        <ModalShell
+          variant="palette"
+          title="Palette senza restore"
+          onClose={() => setShellOpen(false)}
+          restoreFocus={false}
+        >
+          <button type="button" onClick={() => setShellOpen(false)}>
+            Fatto
+          </button>
+        </ModalShell>
+      )}
+    </>
+  );
+}
+
+function Demo() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Apri
+      </button>
+      {open && (
+        <Dialog title="Conferma" onClose={() => setOpen(false)}>
+          <button type="button" onClick={() => setOpen(false)}>
+            OK
+          </button>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function StackedDemo() {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setSheetOpen(true)}>
+        Opzioni
+      </button>
+      {sheetOpen && (
+        <Sheet title="Opzioni conversazione" onClose={() => setSheetOpen(false)}>
+          <button type="button" onClick={() => setDialogOpen(true)}>
+            Elimina chat
+          </button>
+        </Sheet>
+      )}
+      {dialogOpen && (
+        <Dialog title="Elimina conversazione" onClose={() => setDialogOpen(false)}>
+          <button type="button" onClick={() => setDialogOpen(false)}>
+            Conferma
+          </button>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function OutOfOrderDemo() {
+  const [first, setFirst] = useState(true);
+  const [second, setSecond] = useState(true);
+  return (
+    <StrictMode>
+      <button type="button" onClick={() => setFirst(false)}>
+        Chiudi primo
+      </button>
+      <button type="button" onClick={() => setSecond(false)}>
+        Chiudi secondo
+      </button>
+      {first && (
+        <Sheet title="Primo" onClose={() => setFirst(false)}>
+          <p>1</p>
+        </Sheet>
+      )}
+      {second && (
+        <Dialog title="Secondo" onClose={() => setSecond(false)}>
+          <p>2</p>
+        </Dialog>
+      )}
+    </StrictMode>
+  );
+}
+
+function InlineModal({
+  enabled,
+  escapeCloses,
+  onClose,
+}: {
+  enabled: boolean;
+  escapeCloses: boolean;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useModal(ref, onClose, { enabled, autoFocus: false, escapeCloses, isolateBackground: false });
+  return (
+    <>
+      <button type="button">Esterno</button>
+      <div ref={ref} tabIndex={-1} data-own-keys="">
+        <button type="button">Azione</button>
+      </div>
+    </>
+  );
 }
 
 describe("ModalShell and useModal", () => {
@@ -62,20 +206,6 @@ describe("ModalShell and useModal", () => {
   });
 
   it("sets inert and aria-hidden on #root while a modal is open and restores both before returning focus", () => {
-    function Demo() {
-      const [open, setOpen] = useState(false);
-      return (
-        <>
-          <button type="button" onClick={() => setOpen(true)}>Apri</button>
-          {open && (
-            <Dialog title="Conferma" onClose={() => setOpen(false)}>
-              <button type="button" onClick={() => setOpen(false)}>OK</button>
-            </Dialog>
-          )}
-        </>
-      );
-    }
-
     render(<Demo />, { container: rootEl });
     const opener = screen.getByRole("button", { name: "Apri" });
     opener.focus();
@@ -94,26 +224,6 @@ describe("ModalShell and useModal", () => {
   });
 
   it("isolates lower stacked overlays when a child modal opens and restores parent before focus return", () => {
-    function StackedDemo() {
-      const [sheetOpen, setSheetOpen] = useState(false);
-      const [dialogOpen, setDialogOpen] = useState(false);
-      return (
-        <>
-          <button type="button" onClick={() => setSheetOpen(true)}>Opzioni</button>
-          {sheetOpen && (
-            <Sheet title="Opzioni conversazione" onClose={() => setSheetOpen(false)}>
-              <button type="button" onClick={() => setDialogOpen(true)}>Elimina chat</button>
-            </Sheet>
-          )}
-          {dialogOpen && (
-            <Dialog title="Elimina conversazione" onClose={() => setDialogOpen(false)}>
-              <button type="button" onClick={() => setDialogOpen(false)}>Conferma</button>
-            </Dialog>
-          )}
-        </>
-      );
-    }
-
     render(<StackedDemo />, { container: rootEl });
     const openSheetBtn = screen.getByRole("button", { name: "Opzioni" });
     openSheetBtn.focus();
@@ -154,19 +264,6 @@ describe("ModalShell and useModal", () => {
   });
 
   it("cleans up #root isolation deterministically under React StrictMode and out-of-order unmounts", () => {
-    function OutOfOrderDemo() {
-      const [first, setFirst] = useState(true);
-      const [second, setSecond] = useState(true);
-      return (
-        <StrictMode>
-          <button type="button" onClick={() => setFirst(false)}>Chiudi primo</button>
-          <button type="button" onClick={() => setSecond(false)}>Chiudi secondo</button>
-          {first && <Sheet title="Primo" onClose={() => setFirst(false)}><p>1</p></Sheet>}
-          {second && <Dialog title="Secondo" onClose={() => setSecond(false)}><p>2</p></Dialog>}
-        </StrictMode>
-      );
-    }
-
     render(<OutOfOrderDemo />, { container: rootEl });
     expect(rootEl.inert).toBe(true);
     expect(rootEl).toHaveAttribute("aria-hidden", "true");
@@ -187,7 +284,9 @@ describe("ModalShell and useModal", () => {
     const onClose = vi.fn();
     render(
       <ModalShell variant="drawer" title="Browser" onClose={onClose}>
-        <div tabIndex={0} data-own-keys="" data-testid="viewer">Remote</div>
+        <div tabIndex={0} data-own-keys="" data-testid="viewer">
+          Remote
+        </div>
         <button type="button">Chiudi</button>
       </ModalShell>,
       { container: rootEl },
@@ -206,26 +305,16 @@ describe("ModalShell and useModal", () => {
 
   it("respects enabled, autoFocus, escapeCloses, and isolateBackground options", () => {
     const onClose = vi.fn();
-    function InlineModal({ enabled, escapeCloses }: { enabled: boolean; escapeCloses: boolean }) {
-      const ref = useRef<HTMLDivElement>(null);
-      useModal(ref, onClose, { enabled, autoFocus: false, escapeCloses, isolateBackground: false });
-      return (
-        <>
-          <button type="button">Esterno</button>
-          <div ref={ref} tabIndex={-1} data-own-keys="">
-            <button type="button">Azione</button>
-          </div>
-        </>
-      );
-    }
 
-    const { rerender } = render(<InlineModal enabled={false} escapeCloses={true} />, { container: rootEl });
+    const { rerender } = render(<InlineModal enabled={false} escapeCloses={true} onClose={onClose} />, {
+      container: rootEl,
+    });
     const outside = screen.getByRole("button", { name: "Esterno" });
     outside.focus();
     expect(document.activeElement).toBe(outside);
     expect(rootEl.inert).toBeFalsy();
 
-    rerender(<InlineModal enabled={true} escapeCloses={false} />);
+    rerender(<InlineModal enabled={true} escapeCloses={false} onClose={onClose} />);
     expect(document.activeElement).toBe(outside);
     expect(rootEl.inert).toBe(false);
 
@@ -234,26 +323,12 @@ describe("ModalShell and useModal", () => {
     fireEvent.keyDown(insideBtn, { key: "Escape", bubbles: true });
     expect(onClose).not.toHaveBeenCalled();
 
-    rerender(<InlineModal enabled={true} escapeCloses={true} />);
+    rerender(<InlineModal enabled={true} escapeCloses={true} onClose={onClose} />);
     fireEvent.keyDown(insideBtn, { key: "Escape", bubbles: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("skips focus restoration when the normalized hash path changes while open, but restores on query or trailing-slash tweaks", () => {
-    function NavModal() {
-      const [open, setOpen] = useState(false);
-      return (
-        <>
-          <button type="button" onClick={() => setOpen(true)}>Apri</button>
-          {open && (
-            <Dialog title="Navigazione" onClose={() => setOpen(false)}>
-              <button type="button" onClick={() => setOpen(false)}>Chiudi</button>
-            </Dialog>
-          )}
-        </>
-      );
-    }
-
     location.hash = "#/models";
     render(<NavModal />, { container: rootEl });
     const opener = screen.getByRole("button", { name: "Apri" });
@@ -274,27 +349,6 @@ describe("ModalShell and useModal", () => {
   });
 
   it("skips focus restoration when restoreFocus is false on ModalShell and Sheet", () => {
-    function NoRestoreDemo() {
-      const [sheetOpen, setSheetOpen] = useState(false);
-      const [shellOpen, setShellOpen] = useState(false);
-      return (
-        <>
-          <button type="button" onClick={() => setSheetOpen(true)}>Apri sheet</button>
-          <button type="button" onClick={() => setShellOpen(true)}>Apri shell</button>
-          {sheetOpen && (
-            <Sheet title="Sheet senza restore" onClose={() => setSheetOpen(false)} restoreFocus={false}>
-              <button type="button" onClick={() => setSheetOpen(false)}>Fatto</button>
-            </Sheet>
-          )}
-          {shellOpen && (
-            <ModalShell variant="palette" title="Palette senza restore" onClose={() => setShellOpen(false)} restoreFocus={false}>
-              <button type="button" onClick={() => setShellOpen(false)}>Fatto</button>
-            </ModalShell>
-          )}
-        </>
-      );
-    }
-
     location.hash = "#/";
     render(<NoRestoreDemo />, { container: rootEl });
 

@@ -1,9 +1,9 @@
 import { openMenu } from "../../../app/shell/openMenu";
-import { openCollaboratorsSheet } from "../../collaborators/openCollaboratorsSheet";
 import { t } from "../../../shared/i18n";
 import { isNotFound } from "../../../shared/lib/errors";
 import { Button, Drawer, EmptyState, Icon } from "../../../shared/ui";
 import { useChannels } from "../../channels/api";
+import { openCollaboratorsSheet } from "../../collaborators/openCollaboratorsSheet";
 import { useWorkflowRuns, useWorkflows } from "../../workflows/api";
 import { useTasks } from "../api";
 import { finishedTasks, openTasks, taskSummary } from "../model/tasks";
@@ -38,7 +38,8 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const tasksLoading = !taskList && tasks.isPending;
   const tasksError = !taskList && tasks.isError && !isNotFound(tasks.error);
 
-  const summaryText = taskSummary(taskList) ?? (doneCount > 0 ? t("inbox.task_finished_count", { n: doneCount }) : undefined);
+  const summaryText =
+    taskSummary(taskList) ?? (doneCount > 0 ? t("inbox.task_finished_count", { n: doneCount }) : undefined);
 
   const wfList = workflows.data;
   const runList = workflowRuns.data;
@@ -58,27 +59,30 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
     openCollaboratorsSheet();
   };
 
-  const tasksSummaryRow = hasTasks && summaryText ? (
-    <section className="ib-drawer-tasks" aria-label={t("inbox.task_panel_title")}>
-      <div className="ib-drawer-tasks-info">
-        <Icon name="bolt" size={14} />
-        <span className="ib-drawer-tasks-title">{t("inbox.task_panel_title")}</span>
-        <span className="muted text-xs">{summaryText}</span>
-      </div>
-      <Button size="sm" variant="ghost" onClick={openTasksSheet}>
-        {t("inbox.task_manage_link")}
-      </Button>
-    </section>
-  ) : undefined;
+  const tasksSummaryRow =
+    hasTasks && summaryText ? (
+      <section className="ib-drawer-tasks" aria-label={t("inbox.task_panel_title")}>
+        <div className="ib-drawer-tasks-info">
+          <Icon name="bolt" size={14} />
+          <span className="ib-drawer-tasks-title">{t("inbox.task_panel_title")}</span>
+          <span className="muted text-xs">{summaryText}</span>
+        </div>
+        <Button size="sm" variant="ghost" onClick={openTasksSheet}>
+          {t("inbox.task_manage_link")}
+        </Button>
+      </section>
+    ) : undefined;
 
   return (
     <Drawer
       title={t("inbox.dal_tuo_assistente")}
-      actions={!off && !killed ? (
-        <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>
-          {t("inbox.controlla_adesso")}
-        </Button>
-      ) : undefined}
+      actions={
+        !off && !killed ? (
+          <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>
+            {t("inbox.controlla_adesso")}
+          </Button>
+        ) : undefined
+      }
       onClose={onClose}
     >
       <div className="ib-drawer">
@@ -91,7 +95,13 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           }
         />
 
-        {killed && <ProactiveHaltedBanner disabled={resuming} hasDisabledChannels={hasDisabledChannels} onResume={() => resume(level)} />}
+        {killed && (
+          <ProactiveHaltedBanner
+            disabled={resuming}
+            hasDisabledChannels={hasDisabledChannels}
+            onResume={() => resume(level)}
+          />
+        )}
 
         <ProposalSections
           proposals={proposals}
@@ -105,12 +115,16 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
             <EmptyState
               icon="check"
               title={t("inbox.nessuna_proposta_per_ora")}
-              description={off ? t("inbox.proactive_drawer_off_description") : t("inbox.quando_l_assistente_nota_qualcosa")}
-              action={off ? (
-                <Button size="sm" variant="primary" onClick={openSettings}>
-                  {t("inbox.proactive_open_menu")}
-                </Button>
-              ) : undefined}
+              description={
+                off ? t("inbox.proactive_drawer_off_description") : t("inbox.quando_l_assistente_nota_qualcosa")
+              }
+              action={
+                off ? (
+                  <Button size="sm" variant="primary" onClick={openSettings}>
+                    {t("inbox.proactive_open_menu")}
+                  </Button>
+                ) : undefined
+              }
             />
           }
           middleSlot={

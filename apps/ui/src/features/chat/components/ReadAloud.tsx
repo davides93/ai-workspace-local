@@ -1,7 +1,6 @@
+import { t } from "../../../shared/i18n";
 import { IconButton } from "../../../shared/ui";
 import { useReader } from "../useReader";
-
-import { t } from "../../../shared/i18n";
 /**
  * Reads a reply aloud (the engine's neural voice, else the system's); the same button stops it,
  * and so does Esc. Only one reply speaks at a time.

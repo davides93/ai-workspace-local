@@ -11,8 +11,24 @@ export interface SimpleAction {
 }
 
 export const SIMPLE_ACTIONS: SimpleAction[] = [
-  { id: "new-chat", get title() { return t("home.nuova_chat"); }, get hint() { return t("home.inizia_una_conversazione_2"); } },
-  { id: "download-model", get title() { return t("home.scarica_un_modello"); }, get hint() { return t("home.scegline_uno_dal_catalogo"); } },
+  {
+    id: "new-chat",
+    get title() {
+      return t("home.nuova_chat");
+    },
+    get hint() {
+      return t("home.inizia_una_conversazione_2");
+    },
+  },
+  {
+    id: "download-model",
+    get title() {
+      return t("home.scarica_un_modello");
+    },
+    get hint() {
+      return t("home.scegline_uno_dal_catalogo");
+    },
+  },
 ];
 
 /** Human name of the model the default profile uses ("Il tuo assistente"); undefined when none is chosen or it is not on disk. */
@@ -34,6 +50,16 @@ export interface SimpleSections {
 }
 
 /** Which blocks of the simple Panoramica appear; empty ones stay out of the way. */
-export function simpleSections(opts: { modelName?: string; approvals: number; sessions: number; lessons: number }): SimpleSections {
-  return { assistant: !!opts.modelName, approvals: opts.approvals > 0, recent: opts.sessions > 0, lessons: opts.lessons > 0 };
+export function simpleSections(opts: {
+  modelName?: string;
+  approvals: number;
+  sessions: number;
+  lessons: number;
+}): SimpleSections {
+  return {
+    assistant: !!opts.modelName,
+    approvals: opts.approvals > 0,
+    recent: opts.sessions > 0,
+    lessons: opts.lessons > 0,
+  };
 }

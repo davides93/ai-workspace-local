@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
-import { Button, Field, Icon, Input, LiveStatus, Meter } from "../../../shared/ui";
+import { type DragEvent, useEffect, useRef, useState } from "react";
+import type { KbJob } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
-import type { KbJob } from "../../../shared/api/types";
+import { Button, Field, Icon, Input, LiveStatus, Meter } from "../../../shared/ui";
 import { useAddFiles, useAddPath, useCancelJob, useReindex } from "../api";
 import { isRunning, jobPercent, jobProgressText, jobSummary } from "../model/kb";
 
-import { t } from "../../../shared/i18n";
 interface Props {
   collectionId: string;
   jobs: KbJob[];
@@ -77,33 +77,92 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
       <LiveStatus message={live.message} />
       <div
         className={`kb-drop${dragging ? " is-dragging" : ""}`}
-        onDragOver={(e) => { if (carriesFiles(e)) { e.preventDefault(); setDragging(true); } }}
-        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+        onDragOver={(e) => {
+          if (carriesFiles(e)) {
+            e.preventDefault();
+            setDragging(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        }}
         onDrop={onDrop}
       >
         <Icon name="file" size={20} />
         <p>{t("documents.trascina_qui_i_file_oppure")}</p>
         <p className="faint text-xs">{t("documents.testo_markdown_codice_e_pdf")}</p>
-        <input ref={picker} type="file" multiple hidden tabIndex={-1} aria-hidden="true" data-testid="kb-picker" onChange={(e) => { send(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-        <Button icon="plus" disabled={add.isPending} onClick={() => picker.current?.click()}>{add.isPending ? t("documents.invio_in_corso") : t("documents.scegli_file")}</Button>
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          tabIndex={-1}
+          aria-hidden="true"
+          data-testid="kb-picker"
+          onChange={(e) => {
+            send(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }}
+        />
+        <Button icon="plus" disabled={add.isPending} onClick={() => picker.current?.click()}>
+          {add.isPending ? t("documents.invio_in_corso") : t("documents.scegli_file")}
+        </Button>
       </div>
-      {add.isError && <p className="kb-error text-sm" role="alert">{errorMessage(add.error)}</p>}
+      {add.isError && (
+        <p className="kb-error text-sm" role="alert">
+          {errorMessage(add.error)}
+        </p>
+      )}
       {notes.length > 0 && (
         <ul className="kb-notes text-sm" aria-label={t("documents.file_lasciati_fuori")}>
-          {notes.map((n) => <li key={n}>{n}</li>)}
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
         </ul>
       )}
 
       {developer && (
-        <form className="kb-path" onSubmit={(e) => { e.preventDefault(); if (path.trim()) addPath.mutate({ collectionId, path }, { onSuccess: () => setPath("") }); }}>
-          <Field label={t("documents.aggiungi_una_cartella_o_un")} htmlFor="kb-path" hint={t("documents.percorso_assoluto_ad_esempio_home")} error={addPath.isError ? errorMessage(addPath.error) : undefined}>
-            <Input id="kb-path" mono value={path} placeholder={t("documents.esempio_cartella")} onChange={(e) => setPath(e.target.value)} />
+        <form
+          className="kb-path"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (path.trim()) addPath.mutate({ collectionId, path }, { onSuccess: () => setPath("") });
+          }}
+        >
+          <Field
+            label={t("documents.aggiungi_una_cartella_o_un")}
+            htmlFor="kb-path"
+            hint={t("documents.percorso_assoluto_ad_esempio_home")}
+            error={addPath.isError ? errorMessage(addPath.error) : undefined}
+          >
+            <Input
+              id="kb-path"
+              mono
+              value={path}
+              placeholder={t("documents.esempio_cartella")}
+              onChange={(e) => setPath(e.target.value)}
+            />
           </Field>
           <div className="kb-path-actions">
-            <Button type="submit" icon="file" pending={addPath.isPending} disabled={!path.trim()}>{t("documents.aggiungi_cartella")}</Button>
-            <Button type="button" variant="ghost" icon="refresh" pending={reindex.isPending} disabled={running} onClick={() => reindex.mutate(collectionId)}>{t("documents.reindicizza")}</Button>
+            <Button type="submit" icon="file" pending={addPath.isPending} disabled={!path.trim()}>
+              {t("documents.aggiungi_cartella")}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              icon="refresh"
+              pending={reindex.isPending}
+              disabled={running}
+              onClick={() => reindex.mutate(collectionId)}
+            >
+              {t("documents.reindicizza")}
+            </Button>
           </div>
-          {reindex.isError && <p className="kb-error text-sm" role="alert">{errorMessage(reindex.error)}</p>}
+          {reindex.isError && (
+            <p className="kb-error text-sm" role="alert">
+              {errorMessage(reindex.error)}
+            </p>
+          )}
         </form>
       )}
 
@@ -117,7 +176,9 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
                     <b>{t("documents.in_corso")}</b>
                     <span className="faint text-sm">{jobProgressText(j)}</span>
                     <span className="grow" />
-                    <Button size="sm" variant="ghost" onClick={() => cancel.mutate(j.id)}>{t("documents.interrompi")}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => cancel.mutate(j.id)}>
+                      {t("documents.interrompi")}
+                    </Button>
                   </div>
                   <Meter value={jobPercent(j)} max={100} label={t("documents.avanzamento")} />
                 </>
@@ -126,8 +187,14 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
                   <p className="text-sm">{jobSummary(j)}</p>
                   {j.skipped.length > 0 && (
                     <ul className="kb-notes text-xs">
-                      {j.skipped.map((s) => <li key={`${s.name}|${s.reason}`}><b>{s.name}</b>: {s.reason}</li>)}
-                      {j.skipped_total > j.skipped.length && <li>{t("documents.e_altri", { p: j.skipped_total - j.skipped.length })}</li>}
+                      {j.skipped.map((s) => (
+                        <li key={`${s.name}|${s.reason}`}>
+                          <b>{s.name}</b>: {s.reason}
+                        </li>
+                      ))}
+                      {j.skipped_total > j.skipped.length && (
+                        <li>{t("documents.e_altri", { p: j.skipped_total - j.skipped.length })}</li>
+                      )}
                     </ul>
                   )}
                 </>

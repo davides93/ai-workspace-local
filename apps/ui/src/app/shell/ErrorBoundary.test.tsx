@@ -27,7 +27,9 @@ describe("ErrorBoundary", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveClass("boot");
-    expect(screen.getByRole("heading", { level: 1, name: "Something went wrong in the workspace" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Something went wrong in the workspace" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("overlay crash")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
@@ -39,6 +41,7 @@ describe("ErrorBoundary", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     let shouldThrow = true;
+    // biome-ignore lint/correctness/noComponentHookFactories: test-local component declared inside the test body
     function FlakyView() {
       if (shouldThrow) throw new Error("route crash");
       return <div>Route recovered</div>;

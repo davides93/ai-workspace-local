@@ -2,15 +2,22 @@
 // before saving. Pure, so it can be tested without a DOM.
 
 import type { AgentProfile, BudgetLimits } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { validateJsonSchema } from "../../../shared/lib/jsonSchema";
 import { slugify as slug, uniqueSlug } from "../../../shared/lib/slug";
 import { isAutoProfile } from "../../models/model/adviser";
 import { normalizeRoles } from "./roles";
 import { ALL, normalizeTools } from "./tools";
-
-import { t as tr, t } from "../../../shared/i18n";
 /** Seeded on first run by crates/aiw-engine/src/defaults.rs `agents()`; the backend refuses to delete them (409). */
-export const BUILTIN_AGENT_IDS: readonly string[] = ["operator", "coder", "browser", "desktop", "planner", "teacher", "assistant"];
+export const BUILTIN_AGENT_IDS: readonly string[] = [
+  "operator",
+  "coder",
+  "browser",
+  "desktop",
+  "planner",
+  "teacher",
+  "assistant",
+];
 
 export const isBuiltinAgent = (id: string): boolean => BUILTIN_AGENT_IDS.includes(id);
 
@@ -51,10 +58,21 @@ export function copyName(name: string, existing: readonly string[]): string {
 }
 
 export function duplicateAgent(src: AgentProfile, existing: readonly AgentProfile[]): AgentProfile {
-  return { ...structuredClone(src), id: "", name: copyName(src.name, existing.map((a) => a.name)) };
+  return {
+    ...structuredClone(src),
+    id: "",
+    name: copyName(
+      src.name,
+      existing.map((a) => a.name),
+    ),
+  };
 }
 
-export const BUDGET_KEYS = ["max_tokens", "max_turns", "max_seconds"] as const satisfies readonly (keyof BudgetLimits)[];
+export const BUDGET_KEYS = [
+  "max_tokens",
+  "max_turns",
+  "max_seconds",
+] as const satisfies readonly (keyof BudgetLimits)[];
 
 /** The budget without empty limits (NaN, undefined); `undefined` when none is left. Values are kept as typed so that the checks can flag them. */
 export function cleanBudget(b: BudgetLimits | undefined): BudgetLimits | undefined {
@@ -96,7 +114,10 @@ export function withKnowledge(a: AgentProfile, collectionId: string, on: boolean
 
 /** The id a new agent is saved under: from its name, unique among `existing`. */
 export function idForNew(name: string, existing: readonly AgentProfile[]): string {
-  return uniqueId(slugify(name), existing.map((a) => a.id));
+  return uniqueId(
+    slugify(name),
+    existing.map((a) => a.id),
+  );
 }
 
 /**
@@ -111,16 +132,19 @@ export function parseSchemaText(text: string): { value?: Record<string, unknown>
   } catch (e) {
     return { error: t("agents.json_non_valido", { message: (e as Error).message }) };
   }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return { error: t("agents.schema_object", { example: "{\"type\": \"object\"}" }) };
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    return { error: t("agents.schema_object", { example: '{"type": "object"}' }) };
   const schemaErr = validateJsonSchema(v);
   if (schemaErr) return { error: schemaErr };
   return { value: v as Record<string, unknown> };
 }
 
 /** The text shown in the field for a stored schema. */
-export const schemaToText = (schema: unknown): string => (schema === undefined || schema === null ? "" : JSON.stringify(schema, null, 2));
+export const schemaToText = (schema: unknown): string =>
+  schema === undefined || schema === null ? "" : JSON.stringify(schema, null, 2);
 
-export type AgentField = "name" | "inference_profile" | "max_turns" | "system_prompt" | "tools" | "mode" | "sandbox" | "budget";
+export type AgentField =
+  "name" | "inference_profile" | "max_turns" | "system_prompt" | "tools" | "mode" | "sandbox" | "budget";
 
 export interface AgentIssue {
   field: AgentField;
@@ -157,13 +181,18 @@ export function validateAgent(a: AgentProfile, ctx: AgentContext): AgentIssue[] 
     issues.push({ field: "name", level: "warn", message: tr("agents.esiste_gia_un_altro_agente") });
   }
   const profilesLoaded = ctx.profilesLoaded ?? ctx.profileIds.length > 0;
-  if (!a.inference_profile) issues.push({ field: "inference_profile", level: "error", message: tr("agents.scegli_un_profilo_di_inferenza") });
+  if (!a.inference_profile)
+    issues.push({ field: "inference_profile", level: "error", message: tr("agents.scegli_un_profilo_di_inferenza") });
   // `auto:<task>` is not a stored profile: the adviser resolves it when a run starts.
   else if (profilesLoaded && !isAutoProfile(a.inference_profile) && !ctx.profileIds.includes(a.inference_profile)) {
     issues.push({ field: "inference_profile", level: "error", message: tr("agents.il_profilo_scelto_non_esiste") });
   }
   if (!Number.isFinite(a.max_turns) || a.max_turns < 1 || a.max_turns > MAX_TURNS_LIMIT) {
-    issues.push({ field: "max_turns", level: "error", message: tr("agents.i_turni_massimi_vanno_da", { max: MAX_TURNS_LIMIT }) });
+    issues.push({
+      field: "max_turns",
+      level: "error",
+      message: tr("agents.i_turni_massimi_vanno_da", { max: MAX_TURNS_LIMIT }),
+    });
   }
   for (const k of BUDGET_KEYS) {
     const v = a.budget?.[k];
@@ -174,7 +203,11 @@ export function validateAgent(a: AgentProfile, ctx: AgentContext): AgentIssue[] 
   }
   const unknown = ctx.knownTools ? unknownTools(a.tools, ctx.knownTools) : [];
   if (unknown.length > 0) {
-    issues.push({ field: "tools", level: "error", message: tr("agents.strumenti_sconosciuti_usa_oppure_i", { names: unknown.join(", ") }) });
+    issues.push({
+      field: "tools",
+      level: "error",
+      message: tr("agents.strumenti_sconosciuti_usa_oppure_i", { names: unknown.join(", ") }),
+    });
   }
   if (a.system_prompt.length > LONG_PROMPT_CHARS) {
     issues.push({ field: "system_prompt", level: "warn", message: tr("agents.un_prompt_molto_lungo_riduce") });
@@ -183,7 +216,8 @@ export function validateAgent(a: AgentProfile, ctx: AgentContext): AgentIssue[] 
     issues.push({ field: "tools", level: "warn", message: tr("agents.senza_tool_l_agente_puo") });
   }
   if (a.mode === "yolo") issues.push({ field: "mode", level: "warn", message: tr("agents.senza_freni_l_agente_non") });
-  if (a.sandbox === "off") issues.push({ field: "sandbox", level: "warn", message: tr("agents.senza_contenimento_i_comandi_agiscono") });
+  if (a.sandbox === "off")
+    issues.push({ field: "sandbox", level: "warn", message: tr("agents.senza_contenimento_i_comandi_agiscono") });
   return issues;
 }
 
@@ -193,4 +227,5 @@ export const hasErrors = (issues: readonly AgentIssue[]): boolean => issues.some
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 3);
 
 /** Agents whose inference profile is `profileId`. */
-export const agentsUsingProfile = (agents: readonly AgentProfile[], profileId: string): AgentProfile[] => agents.filter((a) => a.inference_profile === profileId);
+export const agentsUsingProfile = (agents: readonly AgentProfile[], profileId: string): AgentProfile[] =>
+  agents.filter((a) => a.inference_profile === profileId);

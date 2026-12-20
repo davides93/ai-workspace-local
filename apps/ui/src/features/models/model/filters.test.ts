@@ -6,7 +6,13 @@ import { catalogEntry, local } from "./testdata";
 
 describe("fit and origin", () => {
   it("ranks fits from best to worst and puts the unknown last", () => {
-    expect(["no", "great", "tight", "ok", ""].sort((a, b) => fitRank(a) - fitRank(b))).toEqual(["great", "ok", "tight", "no", ""]);
+    expect(["no", "great", "tight", "ok", ""].sort((a, b) => fitRank(a) - fitRank(b))).toEqual([
+      "great",
+      "ok",
+      "tight",
+      "no",
+      "",
+    ]);
     expect(isFit("tight")).toBe(true);
     expect(isFit("")).toBe(false);
   });
@@ -40,12 +46,22 @@ describe("installed models", () => {
     local({ id: "a", name: "Qwen3 4B", origin: "aiw", quant: "Q4_K_M", size_bytes: 3_000 }),
     local({ id: "ollama:llama3.2:3b", name: "Llama 3.2 3B", origin: "ollama", removable: false, size_bytes: 2_000 }),
     local({ id: "c", name: "Phi-4 mini", origin: "manual", format: "onnx", size_bytes: 500 }),
-    local({ id: "hf-cache:Qwen/Qwen3-8B-GGUF/x.gguf", name: "Qwen3 8B", origin: "hf-cache", removable: false, size_bytes: 4_000, arch: "qwen3" }),
+    local({
+      id: "hf-cache:Qwen/Qwen3-8B-GGUF/x.gguf",
+      name: "Qwen3 8B",
+      origin: "hf-cache",
+      removable: false,
+      size_bytes: 4_000,
+      arch: "qwen3",
+    }),
   ];
 
   it("filters by text, origin and format together", () => {
     expect(filterInstalled(list, { q: "", origin: "", format: "" })).toHaveLength(4);
-    expect(filterInstalled(list, { q: "qwen", origin: "", format: "" }).map((m) => m.id)).toEqual(["a", "hf-cache:Qwen/Qwen3-8B-GGUF/x.gguf"]);
+    expect(filterInstalled(list, { q: "qwen", origin: "", format: "" }).map((m) => m.id)).toEqual([
+      "a",
+      "hf-cache:Qwen/Qwen3-8B-GGUF/x.gguf",
+    ]);
     expect(filterInstalled(list, { q: "", origin: "ollama", format: "" }).map((m) => m.name)).toEqual(["Llama 3.2 3B"]);
     expect(filterInstalled(list, { q: "", origin: "", format: "onnx" }).map((m) => m.id)).toEqual(["c"]);
     expect(filterInstalled(list, { q: "qwen", origin: "aiw", format: "gguf" }).map((m) => m.id)).toEqual(["a"]);
@@ -75,7 +91,13 @@ describe("catalog", () => {
   ];
 
   it("puts what fits best first and keeps the curated order inside a tier", () => {
-    expect(filterCatalog(list, { q: "", fitOnly: false }).map((c) => c.id)).toEqual(["great-1", "great-2", "ok", "tight", "no"]);
+    expect(filterCatalog(list, { q: "", fitOnly: false }).map((c) => c.id)).toEqual([
+      "great-1",
+      "great-2",
+      "ok",
+      "tight",
+      "no",
+    ]);
   });
 
   it("hides what does not fit on request and searches name, tags and capabilities", () => {

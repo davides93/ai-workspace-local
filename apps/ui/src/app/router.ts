@@ -1,4 +1,13 @@
-import { createContext, createElement, useContext, useEffect, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type ReactNode } from "react";
+import {
+  type AnchorHTMLAttributes,
+  createContext,
+  createElement,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import { navGate } from "../shared/lib/navGate";
 
 // Hash router written in-house (no dependency). Locations look like `#/models/discover?provider=hf&q=qwen`.
@@ -193,7 +202,10 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
 }
 
 /** Updates the query string of the current path keeping the rest (filters, search). Empty values are removed. */
-export function setQuery(patch: Record<string, string | undefined>, opts: { replace?: boolean } = { replace: true }): void {
+export function setQuery(
+  patch: Record<string, string | undefined>,
+  opts: { replace?: boolean } = { replace: true },
+): void {
   const { path, query } = parseHash(location.hash);
   const next: Query = { ...query };
   for (const [k, v] of Object.entries(patch)) {
@@ -205,7 +217,11 @@ export function setQuery(patch: Record<string, string | undefined>, opts: { repl
 }
 
 /** Anchor to an in-app path; it is a plain `<a href="#/…">` so it works with middle click and without JS handlers. */
-export function Link({ to, children, ...rest }: { to: string; children?: ReactNode } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {
+export function Link({
+  to,
+  children,
+  ...rest
+}: { to: string; children?: ReactNode } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {
   const href = to.startsWith("#") ? to : `#${to.startsWith("/") ? to : `/${to}`}`;
   return createElement("a", { href, ...rest }, children);
 }

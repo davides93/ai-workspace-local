@@ -10,7 +10,9 @@ function read(): [string, string][] {
   try {
     const raw = sessionStorage.getItem(KEY);
     const v: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(v) ? v.filter((e): e is [string, string] => Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") : [];
+    return Array.isArray(v)
+      ? v.filter((e): e is [string, string] => Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string")
+      : [];
   } catch {
     return [];
   }
@@ -33,7 +35,8 @@ export function rememberRun(runId: string, sessionId: string): void {
 }
 
 /** Session of a run, when this tab has seen it. */
-export const sessionForRun = (runId: string | null | undefined): string | undefined => (runId ? runs.get(runId) : undefined);
+export const sessionForRun = (runId: string | null | undefined): string | undefined =>
+  runId ? runs.get(runId) : undefined;
 
 /** Where to open the conversation of a run, when known. */
 export const chatPathForRun = (runId: string | null | undefined): string | undefined => {

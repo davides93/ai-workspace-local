@@ -42,7 +42,10 @@ describe("summarizeTrigger", () => {
   });
 
   it("has no next start when disabled, and says so for scheduled kinds only", () => {
-    expect(summarizeTrigger({ kind: "cron", expr: "0 8 * * *" }, { enabled: false, now })).toEqual({ label: "Ogni giorno alle 08:00", note: "Disattivato: non parte da solo" });
+    expect(summarizeTrigger({ kind: "cron", expr: "0 8 * * *" }, { enabled: false, now })).toEqual({
+      label: "Ogni giorno alle 08:00",
+      note: "Disattivato: non parte da solo",
+    });
     expect(summarizeTrigger({ kind: "manual" }, { enabled: false, now }).note).toBeUndefined();
     expect(summarizeTrigger({ kind: "webhook" }, { enabled: false, now }).note).toBeUndefined();
   });

@@ -1,12 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { catalogSize, catalogState, catalogTags, findCatalogJob, isWholeRepo, platformNote, systemNote, systemRuntime } from "./catalog";
+import {
+  catalogSize,
+  catalogState,
+  catalogTags,
+  findCatalogJob,
+  isWholeRepo,
+  platformNote,
+  systemNote,
+  systemRuntime,
+} from "./catalog";
 import { catalogEntry, job } from "./testdata";
 
 const mlx = catalogEntry({
-  id: "qwen3-4b-mlx", name: "Qwen3 4B (MLX)", format: "mlx", quant: "4bit", size_bytes: 2_300_000_000,
-  source: { kind: "hf", repo: "mlx-community/Qwen3-4B-4bit", file: "" }, fit: "no",
+  id: "qwen3-4b-mlx",
+  name: "Qwen3 4B (MLX)",
+  format: "mlx",
+  quant: "4bit",
+  size_bytes: 2_300_000_000,
+  source: { kind: "hf", repo: "mlx-community/Qwen3-4B-4bit", file: "" },
+  fit: "no",
 });
-const system = catalogEntry({ id: "apple-fm-system", format: "system", quant: "2-bit QAT", size_bytes: 0, source: { kind: "system", runtime: "apple-fm" }, downloadable: false });
+const system = catalogEntry({
+  id: "apple-fm-system",
+  format: "system",
+  quant: "2-bit QAT",
+  size_bytes: 0,
+  source: { kind: "system", runtime: "apple-fm" },
+  downloadable: false,
+});
 
 describe("catalog entries", () => {
   it("recognizes the MLX entry as a whole repository", () => {
@@ -56,7 +77,11 @@ describe("catalogState", () => {
 
 describe("findCatalogJob", () => {
   it("ties a download to its entry through the catalog id kept as model_id", () => {
-    const jobs = [job({ id: "a", model_id: "qwen3-4b", status: "done" }), job({ id: "b", model_id: "qwen3-4b", status: "running" }), job({ id: "c", model_id: "other", status: "running" })];
+    const jobs = [
+      job({ id: "a", model_id: "qwen3-4b", status: "done" }),
+      job({ id: "b", model_id: "qwen3-4b", status: "running" }),
+      job({ id: "c", model_id: "other", status: "running" }),
+    ];
     expect(findCatalogJob(jobs, { id: "qwen3-4b" })?.id).toBe("b");
     expect(findCatalogJob(jobs, { id: "none" })).toBeUndefined();
   });

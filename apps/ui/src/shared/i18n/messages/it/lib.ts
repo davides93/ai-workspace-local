@@ -1,6 +1,7 @@
 // Italian messages of "lib" (source of truth). One entry per line.
 export const libIt = {
-  "lib.kill_switch_attivato_per_run": "Kill switch attivato: attività del workspace fermata, canali collegati disattivati e automazione proattiva interrotta",
+  "lib.kill_switch_attivato_per_run":
+    "Kill switch attivato: attività del workspace fermata, canali collegati disattivati e automazione proattiva interrotta",
   "lib.kill_summary": "Kill switch attivato: {items}; automazione proattiva fermata.",
   "lib.kill_summary_idle": "Kill switch attivato: nessuna attività in corso; automazione proattiva fermata.",
   "lib.kill_count_runs": "{n, plural, one {# run} other {# run}}",
@@ -22,16 +23,20 @@ export const libIt = {
   "lib.consente_lettura_e_rete_nega": "Consente lettura e rete; nega scritture, comandi e azioni su mouse e tastiera.",
   "lib.chiedi": "Chiedi",
   "lib.chiede_conferma_per_ogni_modifica": "Chiede conferma per ogni modifica, comando o azione sul computer.",
-  "lib.legge_e_naviga_da_solo": "Legge e naviga da solo; prima di scrivere file, eseguire comandi o usare mouse e tastiera chiede il tuo consenso.",
+  "lib.legge_e_naviga_da_solo":
+    "Legge e naviga da solo; prima di scrivere file, eseguire comandi o usare mouse e tastiera chiede il tuo consenso.",
   "lib.modifica": "Modifica",
   "lib.modifica_i_file_da_solo": "Modifica i file da solo, chiede per i comandi.",
-  "lib.lettura_rete_e_scrittura_di": "Lettura, rete e scrittura di file senza conferma; i comandi e le azioni su mouse e tastiera chiedono il consenso.",
+  "lib.lettura_rete_e_scrittura_di":
+    "Lettura, rete e scrittura di file senza conferma; i comandi e le azioni su mouse e tastiera chiedono il consenso.",
   "lib.auto": "Auto",
   "lib.esegue_anche_i_comandi_ma": "Esegue anche i comandi, ma dentro la sandbox.",
-  "lib.chiede_solo_per_mouse_e": "Chiede solo per mouse e tastiera e, se il sistema non ha una sandbox, per ogni comando.",
+  "lib.chiede_solo_per_mouse_e":
+    "Chiede solo per mouse e tastiera e, se il sistema non ha una sandbox, per ogni comando.",
   "lib.senza_freni": "Senza freni",
   "lib.nessuna_conferma_sconsigliato": "Nessuna conferma: sconsigliato.",
-  "lib.consente_tutto_comprese_le_azioni": "Consente tutto, comprese le azioni distruttive. Le regole di rifiuto della policy restano valide.",
+  "lib.consente_tutto_comprese_le_azioni":
+    "Consente tutto, comprese le azioni distruttive. Le regole di rifiuto della policy restano valide.",
   "lib.sola_lettura": "Sola lettura",
   "lib.i_comandi_leggono_ma_non": "I comandi leggono ma non scrivono; i tool di file non modificano nulla.",
   "lib.scrittura_nel_workspace": "Scrittura nel workspace",

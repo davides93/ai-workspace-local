@@ -9,13 +9,16 @@ import { expect, openApp, test } from "../support/app";
 const FOCUS_RING_PX = 4;
 
 async function scrollPad(page: Page, selector: string) {
-  return page.locator(selector).first().evaluate((el) => {
-    const cs = getComputedStyle(el);
-    return {
-      top: parseFloat(cs.scrollPaddingTop) || 0,
-      bottom: parseFloat(cs.scrollPaddingBottom) || 0,
-    };
-  });
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        top: parseFloat(cs.scrollPaddingTop) || 0,
+        bottom: parseFloat(cs.scrollPaddingBottom) || 0,
+      };
+    });
 }
 
 async function activeNotObscuredByBar(page: Page, barSelector: string, position: "top" | "bottom") {
@@ -31,20 +34,37 @@ async function activeNotObscuredByBar(page: Page, barSelector: string, position:
       if (pos === "bottom") {
         // For tall multi-line textareas, Chromium scrolls the active caret/top into view rather than the bottom edge.
         const isTallTextarea = active.tagName.toLowerCase() === "textarea" && elRect.height > 80;
-        const ok = isTallTextarea
-          ? elRect.top + 24 <= barRect.top
-          : elRect.bottom + ring <= barRect.top + 1;
-        return { ok, skipped: false, tag: active.tagName.toLowerCase(), elTop: elRect.top, elBottom: elRect.bottom, barTop: barRect.top, barHeight: barRect.height };
+        const ok = isTallTextarea ? elRect.top + 24 <= barRect.top : elRect.bottom + ring <= barRect.top + 1;
+        return {
+          ok,
+          skipped: false,
+          tag: active.tagName.toLowerCase(),
+          elTop: elRect.top,
+          elBottom: elRect.bottom,
+          barTop: barRect.top,
+          barHeight: barRect.height,
+        };
       }
       const ok = elRect.top - ring >= barRect.bottom - 1;
-      return { ok, skipped: false, tag: active.tagName.toLowerCase(), elTop: elRect.top, barBottom: barRect.bottom, barHeight: barRect.height };
+      return {
+        ok,
+        skipped: false,
+        tag: active.tagName.toLowerCase(),
+        elTop: elRect.top,
+        barBottom: barRect.bottom,
+        barHeight: barRect.height,
+      };
     },
     { sel: barSelector, pos: position, ring: FOCUS_RING_PX },
   );
 }
 
 async function dirtyCurrentEditor(page: Page) {
-  const input = page.locator(".page .md-detail input[type='text'], .page .md-detail input:not([type]), .page input[type='text'], .page input:not([type])").first();
+  const input = page
+    .locator(
+      ".page .md-detail input[type='text'], .page .md-detail input:not([type]), .page input[type='text'], .page input:not([type])",
+    )
+    .first();
   if (await input.count()) {
     const val = await input.inputValue();
     await input.fill(`${val}x`);
@@ -68,7 +88,9 @@ async function discardCurrentEditor(page: Page) {
 }
 
 test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
-  test("editors hide idle .savebar when clean, reserve bottom scroll-padding when dirty, and keep focused controls above .savebar on desktop", async ({ page }) => {
+  test("editors hide idle .savebar when clean, reserve bottom scroll-padding when dirty, and keep focused controls above .savebar on desktop", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 700 });
 
     // Verify all five editors hide idle .savebar when clean and reuse .page:has(.savebar) when dirty.
@@ -90,7 +112,9 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
       await expect(page.locator(".savebar.dirty"), `${name}: .savebar.dirty visible after edit`).toBeVisible();
       const pad = await scrollPad(page, ".page");
       const barHeight = await page.locator(".savebar.dirty").evaluate((el) => el.getBoundingClientRect().height);
-      expect(pad.bottom, `${name}: scroll-padding-bottom >= .savebar height + focus ring`).toBeGreaterThanOrEqual(barHeight + FOCUS_RING_PX);
+      expect(pad.bottom, `${name}: scroll-padding-bottom >= .savebar height + focus ring`).toBeGreaterThanOrEqual(
+        barHeight + FOCUS_RING_PX,
+      );
 
       // When scrolled partway, sticky .savebar sits flush with .page bottom so content cannot peek underneath.
       const bottomGap = await page.evaluate(() => {
@@ -111,8 +135,12 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
     await openApp(page, "/agents", { mode: "developer" });
     await dirtyCurrentEditor(page);
     await expect(page.locator(".savebar.dirty")).toBeVisible();
-    await page.locator(".page").evaluate((el) => { el.scrollTop = 0; });
-    const firstInput = page.locator(".page .md-detail input, .page .md-detail textarea, .page .md-detail select").first();
+    await page.locator(".page").evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    const firstInput = page
+      .locator(".page .md-detail input, .page .md-detail textarea, .page .md-detail select")
+      .first();
     await firstInput.focus();
     for (let i = 0; i < 25; i++) {
       await page.keyboard.press("Tab");
@@ -138,7 +166,7 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
     // Dirty state: toggle or edit a control so .savebar.dirty becomes visible.
     const toggleOrSelect = page.locator(".page select, .page button[role='switch'], .page input").first();
     await toggleOrSelect.click();
-    if (await page.locator(".savebar.dirty").count() === 0) {
+    if ((await page.locator(".savebar.dirty").count()) === 0) {
       // Fallback: pick another option on a select or type in an input.
       const sel = page.locator(".page select").first();
       if (await sel.count()) {
@@ -151,7 +179,9 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
     await expect(page.locator(".savebar.dirty")).toBeVisible();
     const dirtyPad = await scrollPad(page, ".page");
     const barHeight = await page.locator(".savebar.dirty").evaluate((el) => el.getBoundingClientRect().height);
-    expect(dirtyPad.bottom, "mobile dirty scroll-padding-bottom covers stacked .savebar").toBeGreaterThanOrEqual(barHeight + FOCUS_RING_PX);
+    expect(dirtyPad.bottom, "mobile dirty scroll-padding-bottom covers stacked .savebar").toBeGreaterThanOrEqual(
+      barHeight + FOCUS_RING_PX,
+    );
   });
 
   test("SettingsView reserves top scroll-padding for .set-bar on desktop and resets on mobile", async ({ page }) => {
@@ -164,7 +194,9 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
       const cs = getComputedStyle(el);
       return el.getBoundingClientRect().height + (parseFloat(cs.top) || 0);
     });
-    expect(desktopPad.top, "desktop scroll-padding-top clears sticky .set-bar + top offset").toBeGreaterThanOrEqual(barClear + FOCUS_RING_PX);
+    expect(desktopPad.top, "desktop scroll-padding-top clears sticky .set-bar + top offset").toBeGreaterThanOrEqual(
+      barClear + FOCUS_RING_PX,
+    );
 
     // Scroll down and Shift+Tab upward through settings controls: focused control stays below .set-bar.
     const controls = page.locator(".set-row input, .set-row select, .set-row button");
@@ -194,7 +226,10 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
     expect((await scrollPad(page, ".th-panel")).bottom).toBe(0);
 
     // Trigger .th-undo by clicking the first forget icon button in MemoryPanel.
-    const forgetBtn = page.locator(".th-panel").getByRole("button", { name: /Dimentica|Forget/i }).first();
+    const forgetBtn = page
+      .locator(".th-panel")
+      .getByRole("button", { name: /Dimentica|Forget/i })
+      .first();
     await expect(forgetBtn).toBeVisible();
     await forgetBtn.click();
     await expect(page.locator(".th-undo")).toBeVisible();
@@ -229,7 +264,11 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
       return window.innerHeight - rect.top;
     });
     expect(plainWithViewBar.bottom).toBeGreaterThanOrEqual(viewBarClear + FOCUS_RING_PX);
-    await page.evaluate(() => document.querySelectorAll(".view-bar").forEach((el) => el.remove()));
+    await page.evaluate(() => {
+      document.querySelectorAll(".view-bar").forEach((el) => {
+        el.remove();
+      });
+    });
 
     // 2. Editor with active .savebar + .view-bar: clearance composes additively.
     await openApp(page, "/agents", { mode: "developer" });
@@ -246,12 +285,20 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
     });
     const savePlusView = (await scrollPad(page, ".page")).bottom;
     expect(savePlusView).toBeCloseTo(saveOnly + plainWithViewBar.bottom, 0);
-    await page.evaluate(() => document.querySelectorAll(".view-bar").forEach((el) => el.remove()));
+    await page.evaluate(() => {
+      document.querySelectorAll(".view-bar").forEach((el) => {
+        el.remove();
+      });
+    });
     await discardCurrentEditor(page);
 
     // 3. TeachView with .th-undo + .view-bar: clearance composes additively.
     await openApp(page, "/teach", { mode: "developer" });
-    await page.locator(".th-panel").getByRole("button", { name: /Dimentica|Forget/i }).first().click();
+    await page
+      .locator(".th-panel")
+      .getByRole("button", { name: /Dimentica|Forget/i })
+      .first()
+      .click();
     await expect(page.locator(".th-undo")).toBeVisible();
     const undoOnly = (await scrollPad(page, ".th-panel")).bottom;
     await page.evaluate(() => {
@@ -278,9 +325,13 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
     const zoomedPad = (await scrollPad(page, ".page")).bottom;
     const zoomedBarH = await page.locator(".savebar").evaluate((el) => el.getBoundingClientRect().height);
     expect(zoomedPad).toBeCloseTo(basePad * 2, 0);
-    expect(zoomedPad, "200% text zoom scroll-padding still clears .savebar").toBeGreaterThanOrEqual(zoomedBarH + FOCUS_RING_PX);
+    expect(zoomedPad, "200% text zoom scroll-padding still clears .savebar").toBeGreaterThanOrEqual(
+      zoomedBarH + FOCUS_RING_PX,
+    );
 
-    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "";
+    });
     await discardCurrentEditor(page);
     await openApp(page, "/settings", { mode: "developer" });
     const baseTop = (await scrollPad(page, ".page")).top;
@@ -293,6 +344,8 @@ test.describe("scroll-padding focus clearance (WCAG 2.4.11 / C43)", () => {
       return el.getBoundingClientRect().height + (parseFloat(cs.top) || 0);
     });
     expect(zoomedTop).toBeCloseTo(baseTop * 2, 0);
-    expect(zoomedTop, "200% text zoom scroll-padding-top still clears .set-bar").toBeGreaterThanOrEqual(zoomedSetBarClear + FOCUS_RING_PX);
+    expect(zoomedTop, "200% text zoom scroll-padding-top still clears .set-bar").toBeGreaterThanOrEqual(
+      zoomedSetBarClear + FOCUS_RING_PX,
+    );
   });
 });

@@ -42,10 +42,9 @@ describe("useLiveAnnouncement", () => {
 
   it("waits until enabled is true before debouncing reactive updates", () => {
     vi.useFakeTimers();
-    const { result, rerender } = renderHook(
-      ({ value, enabled }) => useLiveAnnouncement(value, { enabled }),
-      { initialProps: { value: null as string | null, enabled: false } },
-    );
+    const { result, rerender } = renderHook(({ value, enabled }) => useLiveAnnouncement(value, { enabled }), {
+      initialProps: { value: null as string | null, enabled: false },
+    });
 
     rerender({ value: "Nessun risultato", enabled: false });
     act(() => vi.advanceTimersByTime(500));

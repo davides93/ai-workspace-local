@@ -1,13 +1,14 @@
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
-import { Button, Icon, IconButton, Led, Markdown } from "../../../shared/ui";
+import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
+import type { ApprovalRequest, Feedback, TurnVersionsResponse } from "../../../shared/api/types";
+import { t, useLocale } from "../../../shared/i18n";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
+import { Button, Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import { CloudEscalationCard } from "../../approvals/components/CloudEscalationCard";
 import { QuestionCard } from "../../ask/QuestionCard";
 import { SecretPrompt } from "../../ask/SecretPrompt";
-import { A2uiSurface, type A2uiAction } from "../a2ui";
-import type { ApprovalRequest, Feedback, TurnVersionsResponse } from "../../../shared/api/types";
-import { privacyNoticeText, reasoningLabel, type Item, type KbCitation } from "../model/items";
+import { type A2uiAction, A2uiSurface } from "../a2ui";
+import { type Item, type KbCitation, privacyNoticeText, reasoningLabel } from "../model/items";
 import { attachmentsNotice, describeRunError, errorDetail } from "../model/runNotice";
 import { MessageAttachments } from "./Attachments";
 import { MessageActions } from "./MessageActions";
@@ -15,7 +16,6 @@ import { RunNote } from "./RunNote";
 import { SubagentCard } from "./SubagentCard";
 import { ToolCard } from "./ToolCard";
 
-import { t, useLocale } from "../../../shared/i18n";
 interface Props {
   it: Item;
   /** The open session: where the attachments of a message are read from. */
@@ -45,16 +45,42 @@ interface Props {
 
 const noop = () => {};
 
-const contextText = (ctx: Record<string, unknown>) => Object.entries(ctx).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join("  ");
+const contextText = (ctx: Record<string, unknown>) =>
+  Object.entries(ctx)
+    .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join("  ");
 
 /**
  * One row of the conversation. Memoized: the reducer keeps the identity of rows that did not
  * change, so while one message streams every other row is skipped.
  */
-export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, onBranch, onSelectCitation, onEdit, onRegenerate, versions, onSwitchVersion, cold }: Props) {
+export const ItemView = memo(function ItemView({
+  it,
+  sessionId,
+  onRespond,
+  onAction,
+  busy,
+  respondingId,
+  rateable,
+  rating,
+  ratePending,
+  onRate,
+  onClear,
+  onBranch,
+  onSelectCitation,
+  onEdit,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
+  cold,
+}: Props) {
   switch (it.kind) {
     case "surface":
-      return <div className="ws-msg ws-assistant"><A2uiSurface surface={it.surface} onAction={onAction} disabled={busy} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <A2uiSurface surface={it.surface} onAction={onAction} disabled={busy} />
+        </div>
+      );
     case "action":
       return (
         <div className="ws-msg ws-user">
@@ -89,7 +115,10 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       return (
         <div className="ws-msg ws-assistant">
           <details className="ws-reasoning" open={it.streaming || undefined}>
-            <summary>{it.streaming && <Led tone="run" small decorative />}{reasoningLabel(it)}</summary>
+            <summary>
+              {it.streaming && <Led tone="run" small decorative />}
+              {reasoningLabel(it)}
+            </summary>
             <div className="ws-reasoning-text">{it.text}</div>
           </details>
         </div>
@@ -97,7 +126,11 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
     case "tool":
       // The surface itself is shown; keep the card only when the call did not produce one.
       if (it.name === "render_ui" && it.status === "done") return null;
-      return <div className="ws-msg ws-assistant"><ToolCard tool={it} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <ToolCard tool={it} />
+        </div>
+      );
     case "approval": {
       const Card = it.req.tool === "cloud_escalation" ? CloudEscalationCard : ApprovalCard;
       return (
@@ -114,17 +147,36 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       );
     }
     case "question":
-      return <div className="ws-msg ws-assistant"><QuestionCard it={it} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <QuestionCard it={it} />
+        </div>
+      );
     case "secret":
-      return <div className="ws-msg ws-assistant"><SecretPrompt it={it} /></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <SecretPrompt it={it} />
+        </div>
+      );
     case "subagent":
       return (
         <div className="ws-msg ws-assistant">
-          <SubagentCard it={it} renderItem={(row) => <ItemView it={row} onRespond={onRespond} onAction={onAction} busy respondingId={null} />} />
+          <SubagentCard
+            it={it}
+            renderItem={(row) => (
+              <ItemView it={row} onRespond={onRespond} onAction={onAction} busy respondingId={null} />
+            )}
+          />
         </div>
       );
     case "model":
-      return <div className="ws-msg ws-assistant"><span className="ws-modelchip" title={it.title}><Icon name="chip" size={12} /> {it.label}</span></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <span className="ws-modelchip" title={it.title}>
+            <Icon name="chip" size={12} /> {it.label}
+          </span>
+        </div>
+      );
     case "route":
       return <RouteRow it={it} />;
     case "cloud_notice": {
@@ -141,22 +193,38 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
       );
     }
     case "note":
-      return <div className="ws-msg ws-assistant"><div className="ws-loopnote"><Icon name="refresh" size={14} /> {it.text}</div></div>;
+      return (
+        <div className="ws-msg ws-assistant">
+          <div className="ws-loopnote">
+            <Icon name="refresh" size={14} /> {it.text}
+          </div>
+        </div>
+      );
     case "privacy":
       return (
         <div className="ws-msg ws-assistant">
           <div className="ws-privacy-notice" role="status">
             <Icon name="shield" size={14} />
             <b>{t("chat.privacy_notice_title")}</b>
-            <span className="ws-privacy-sep" aria-hidden="true">·</span>
+            <span className="ws-privacy-sep" aria-hidden="true">
+              ·
+            </span>
             <span>{privacyNoticeText(it.notice)}</span>
           </div>
         </div>
       );
     case "warning":
-      return <NoticeRow><WarningNote /></NoticeRow>;
+      return (
+        <NoticeRow>
+          <WarningNote />
+        </NoticeRow>
+      );
     case "error":
-      return <NoticeRow><ErrorNote it={it} busy={busy} /></NoticeRow>;
+      return (
+        <NoticeRow>
+          <ErrorNote it={it} busy={busy} />
+        </NoticeRow>
+      );
   }
 });
 
@@ -246,15 +314,20 @@ function UserMessageRow({
             <div className="ws-msg-tools ws-msg-tools-user">
               {canEditUser && (
                 <IconButton
-                  icon="edit" size={14} disabled={busy}
-                  aria-label={t("chat.modifica_messaggio")} title={t("chat.modifica_messaggio")}
+                  icon="edit"
+                  size={14}
+                  disabled={busy}
+                  aria-label={t("chat.modifica_messaggio")}
+                  title={t("chat.modifica_messaggio")}
                   onClick={startEdit}
                 />
               )}
               {canBranchUser && (
                 <IconButton
-                  icon="branch" size={14}
-                  aria-label={t("chat.branch_da_qui")} title={t("chat.branch_da_qui")}
+                  icon="branch"
+                  size={14}
+                  aria-label={t("chat.branch_da_qui")}
+                  title={t("chat.branch_da_qui")}
                   onClick={() => onBranch(it.id)}
                 />
               )}
@@ -270,7 +343,19 @@ const NoticeRow = ({ children }: { children: ReactNode }) => <div className="ws-
 
 /** Assistant text reply with optional inline `[N]` citation pills and compact Sources strip. */
 function AssistantTextRow({
-  it, cold, busy, rateable, rating, ratePending, onRate, onClear, onBranch, onSelectCitation, onRegenerate, versions, onSwitchVersion,
+  it,
+  cold,
+  busy,
+  rateable,
+  rating,
+  ratePending,
+  onRate,
+  onClear,
+  onBranch,
+  onSelectCitation,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
 }: {
   it: Extract<Item, { kind: "text" }>;
   cold?: boolean;
@@ -300,7 +385,9 @@ function AssistantTextRow({
     (index: number) => {
       const c = byIndex?.get(index);
       if (!c) return null;
-      const hint = [c.document_name, c.collection_name, t("chat.citation_part", { part: c.part })].filter(Boolean).join(" · ");
+      const hint = [c.document_name, c.collection_name, t("chat.citation_part", { part: c.part })]
+        .filter(Boolean)
+        .join(" · ");
       return (
         <button
           type="button"
@@ -350,9 +437,15 @@ function AssistantTextRow({
       )}
       {!it.streaming && it.text && (
         <MessageActions
-          messageId={it.id} text={it.text} stats={it.stats} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
+          messageId={it.id}
+          text={it.text}
+          stats={it.stats}
+          rateable={!!rateable && !!onRate && !!onClear}
+          rating={rating}
+          pending={ratePending}
           busy={busy}
-          onRate={onRate ?? noop} onClear={onClear ?? noop}
+          onRate={onRate ?? noop}
+          onClear={onClear ?? noop}
           onBranch={onBranch && persisted ? onBranch : undefined}
           onRegenerate={onRegenerate && persisted ? onRegenerate : undefined}
           versions={persisted ? versions : undefined}
@@ -371,7 +464,14 @@ function WarningNote() {
 /** How a run ended badly (its actions depend on the interface mode). */
 function ErrorNote({ it, busy }: { it: Extract<Item, { kind: "error" }>; busy?: boolean }) {
   useLocale();
-  return <RunNote live={!it.stored} busy={busy} info={describeRunError(it.code, useStoredUiMode() === "simple")} message={errorDetail(it.code, it.message, it.params)} />;
+  return (
+    <RunNote
+      live={!it.stored}
+      busy={busy}
+      info={describeRunError(it.code, useStoredUiMode() === "simple")}
+      message={errorDetail(it.code, it.message, it.params)}
+    />
+  );
 }
 
 /** Which runtime the router chose and why: details for Developer mode, nothing in Simple mode. */
@@ -381,8 +481,16 @@ function RouteRow({ it }: { it: Extract<Item, { kind: "route" }> }) {
   return (
     <div className="ws-msg ws-assistant">
       <details className="ws-routeinfo">
-        <summary><span className="ws-modelchip"><Icon name="chip" size={12} /> {it.label}</span></summary>
-        <ul>{it.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+        <summary>
+          <span className="ws-modelchip">
+            <Icon name="chip" size={12} /> {it.label}
+          </span>
+        </summary>
+        <ul>
+          {it.lines.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ul>
       </details>
     </div>
   );

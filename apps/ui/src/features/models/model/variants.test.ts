@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { fileCountLabel, findJob, groupVariants, sharedRuntimes, sortVariants, splitRuntimes, summarizeFiles, visibleVariants } from "./variants";
 import { job, rt, variant } from "./testdata";
+import {
+  fileCountLabel,
+  findJob,
+  groupVariants,
+  sharedRuntimes,
+  sortVariants,
+  splitRuntimes,
+  summarizeFiles,
+  visibleVariants,
+} from "./variants";
 
 const GB = 1024 ** 3;
 
@@ -78,9 +87,14 @@ describe("files and runtimes", () => {
   });
 
   it("says the runtimes once only when every variant has exactly the same ones", () => {
-    const same = [variant({ id: "a", runtimes: [rt("x"), rt("y", false, "da installare")] }), variant({ id: "b", runtimes: [rt("y", false, "da installare"), rt("x")] })];
+    const same = [
+      variant({ id: "a", runtimes: [rt("x"), rt("y", false, "da installare")] }),
+      variant({ id: "b", runtimes: [rt("y", false, "da installare"), rt("x")] }),
+    ];
     expect(sharedRuntimes(same)?.map((r) => r.id)).toEqual(["x", "y"]);
-    expect(sharedRuntimes([variant({ id: "a", runtimes: [rt("x")] }), variant({ id: "b", runtimes: [rt("x", false)] })])).toBeNull();
+    expect(
+      sharedRuntimes([variant({ id: "a", runtimes: [rt("x")] }), variant({ id: "b", runtimes: [rt("x", false)] })]),
+    ).toBeNull();
     expect(sharedRuntimes([variant()])).toBeNull();
     expect(sharedRuntimes([])).toBeNull();
   });

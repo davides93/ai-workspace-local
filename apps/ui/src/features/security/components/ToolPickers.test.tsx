@@ -7,9 +7,34 @@ import { HooksEditor } from "./HooksEditor";
 import { RuleList } from "./RuleList";
 
 const mockTools: ToolInfo[] = [
-  { name: "shell", description: "Run shell commands", source: "builtin", risk: "exec", enabled: true, available: true, parameters: {} },
-  { name: "read_file", description: "Read a file", source: "builtin", risk: "read", enabled: true, available: true, parameters: {} },
-  { name: "mcp_github_list", description: "List GitHub issues", source: "mcp", server: "github", risk: "read", enabled: true, available: true, parameters: {} },
+  {
+    name: "shell",
+    description: "Run shell commands",
+    source: "builtin",
+    risk: "exec",
+    enabled: true,
+    available: true,
+    parameters: {},
+  },
+  {
+    name: "read_file",
+    description: "Read a file",
+    source: "builtin",
+    risk: "read",
+    enabled: true,
+    available: true,
+    parameters: {},
+  },
+  {
+    name: "mcp_github_list",
+    description: "List GitHub issues",
+    source: "mcp",
+    server: "github",
+    risk: "read",
+    enabled: true,
+    available: true,
+    parameters: {},
+  },
 ];
 
 vi.mock("../api", () => ({

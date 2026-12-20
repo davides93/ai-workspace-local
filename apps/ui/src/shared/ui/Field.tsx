@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, type ComponentPropsWithRef, type ReactNode } from "react";
+import { type ComponentPropsWithRef, createContext, type ReactNode, useContext, useId } from "react";
 import { cx } from "../lib/cx";
 
 export interface FieldIds {
@@ -49,11 +49,7 @@ export interface FieldErrorProps {
 export function FieldError({ id, message, tone = "error", className }: FieldErrorProps) {
   const reactId = useId();
   const resolvedId = id ?? reactId;
-  const items = Array.isArray(message)
-    ? message.filter((m): m is string => Boolean(m))
-    : message
-      ? [message]
-      : [];
+  const items = Array.isArray(message) ? message.filter((m): m is string => Boolean(m)) : message ? [message] : [];
   if (items.length === 0) return null;
 
   const role = tone === "warn" ? "status" : "alert";
@@ -127,7 +123,11 @@ export function FieldGroup({
     >
       <legend className={cx("field-label", legendClassName)}>{legend}</legend>
       {children}
-      {hasHint && <span id={hintId} className="hint">{hint}</span>}
+      {hasHint && (
+        <span id={hintId} className="hint">
+          {hint}
+        </span>
+      )}
       {hasError && <FieldError id={inlineErrorId} message={error} tone={errorTone} />}
     </fieldset>
   );
@@ -182,14 +182,20 @@ export function Field({
   const isRequired = Boolean(required);
 
   return (
-    <FieldContext.Provider value={{ controlId, labelId, hintId, errorId, describedBy, invalid: isInvalid, required: isRequired }}>
+    <FieldContext.Provider
+      value={{ controlId, labelId, hintId, errorId, describedBy, invalid: isInvalid, required: isRequired }}
+    >
       <div className={cx("field", className)}>
         <label id={labelId} htmlFor={controlId} className={cx(labelHidden && "sr-only")}>
           {label}
           {isRequired && <span aria-hidden="true"> *</span>}
         </label>
         {children}
-        {hasHint && <span id={hintId} className="hint">{hint}</span>}
+        {hasHint && (
+          <span id={hintId} className="hint">
+            {hint}
+          </span>
+        )}
         {hasError && <FieldError id={inlineErrorId} message={error} />}
       </div>
     </FieldContext.Provider>

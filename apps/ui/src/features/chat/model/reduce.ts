@@ -1,12 +1,45 @@
 import { formatRouteExclusion } from "../../../shared/api/errors";
 import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
-import { applyA2ui, type A2uiMessage } from "../a2ui";
-import { asQuestionOutcome, asSecretOutcome, parseQuestion, parseQuestionResult, parseSecret, parseSecretResult, QUESTION_EVENT, QUESTION_RESOLVED_EVENT, SECRET_EVENT, SECRET_RESOLVED_EVENT, SECRET_TOOL, toAnswer, toolOfQuestion } from "../../ask/model";
-import { ATTACHMENTS_EVENT, CHECK, checkText, CITATIONS_EVENT, FORMAT_CHECK, formatCheckText, HANDOFF, MESSAGE_STATS_EVENT, modelLabel, PRIVACY_EVENT, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type MessageStats, type PrivacyNotice, type ToolImage } from "./items";
+import { t, t as tr } from "../../../shared/i18n";
+import {
+  asQuestionOutcome,
+  asSecretOutcome,
+  parseQuestion,
+  parseQuestionResult,
+  parseSecret,
+  parseSecretResult,
+  QUESTION_EVENT,
+  QUESTION_RESOLVED_EVENT,
+  SECRET_EVENT,
+  SECRET_RESOLVED_EVENT,
+  SECRET_TOOL,
+  toAnswer,
+  toolOfQuestion,
+} from "../../ask/model";
+import { type A2uiMessage, applyA2ui } from "../a2ui";
 import { latestTurnCitations, parseCitationsEvent } from "./citations";
+import {
+  ATTACHMENTS_EVENT,
+  CHECK,
+  CITATIONS_EVENT,
+  checkText,
+  FORMAT_CHECK,
+  formatCheckText,
+  HANDOFF,
+  type Item,
+  MESSAGE_STATS_EVENT,
+  type MessageStats,
+  modelLabel,
+  PRIVACY_EVENT,
+  type PrivacyNotice,
+  readsExternalContent,
+  rolesNoteText,
+  SELF_CHECK,
+  selfCheckText,
+  type ToolImage,
+} from "./items";
 import { resultStatus } from "./tools";
 
-import { t, t as tr } from "../../../shared/i18n";
 type Of<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 
 /** Index of the row of `kind` with this id, searching from the end (the live rows are the last ones). */
@@ -146,7 +179,13 @@ function applyEvent(state: ReduceState, e: AgEvent): void {
     case "TEXT_MESSAGE_CONTENT":
       if (indexOf(state.items, "text", e.messageId) < 0) {
         const citations = latestTurnCitations(state.items);
-        append(state, { kind: "text", id: e.messageId, text: e.delta, streaming: true, ...(citations ? { citations } : {}) });
+        append(state, {
+          kind: "text",
+          id: e.messageId,
+          text: e.delta,
+          streaming: true,
+          ...(citations ? { citations } : {}),
+        });
       } else {
         updateInState(state, "text", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
       }
@@ -164,14 +203,26 @@ function applyEvent(state: ReduceState, e: AgEvent): void {
       updateInState(state, "reasoning", e.messageId, (it) => ({ ...it, streaming: false, endedAt: e.timestamp }));
       return;
     case "TOOL_CALL_START":
-      append(state, { kind: "tool", id: e.toolCallId, name: e.toolCallName, args: "", status: "running", startedAt: e.timestamp });
+      append(state, {
+        kind: "tool",
+        id: e.toolCallId,
+        name: e.toolCallName,
+        args: "",
+        status: "running",
+        startedAt: e.timestamp,
+      });
       return;
     case "TOOL_CALL_ARGS":
       updateInState(state, "tool", e.toolCallId, (it) => ({ ...it, args: it.args + e.delta }));
       return;
     case "TOOL_CALL_RESULT":
       if (!closeAskInState(state, e.toolCallId, e.content)) {
-        updateInState(state, "tool", e.toolCallId, (it) => ({ ...it, result: e.content, status: resultStatus(e.content), endedAt: e.timestamp }));
+        updateInState(state, "tool", e.toolCallId, (it) => ({
+          ...it,
+          result: e.content,
+          status: resultStatus(e.content),
+          endedAt: e.timestamp,
+        }));
       }
       return;
     case "SUBAGENT_STARTED":
@@ -188,7 +239,13 @@ function applyEvent(state: ReduceState, e: AgEvent): void {
       return;
     case "RUN_ERROR":
       settleInState(state);
-      append(state, { kind: "error", id: `err-${state.items.length}`, message: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+      append(state, {
+        kind: "error",
+        id: `err-${state.items.length}`,
+        message: e.message,
+        code: e.code,
+        ...(e.params ? { params: e.params } : {}),
+      });
       return;
     default:
       return;
@@ -222,7 +279,13 @@ interface RuntimeEvent {
   escalation_reason?: string | null;
   reason?: string;
   alternatives?: { name?: string; runtime?: string; reason?: string }[];
-  excluded?: { name?: string; runtime?: string; reason?: string; reason_code?: string; reason_params?: Record<string, unknown> }[];
+  excluded?: {
+    name?: string;
+    runtime?: string;
+    reason?: string;
+    reason_code?: string;
+    reason_params?: Record<string, unknown>;
+  }[];
   fallback?: { from?: string; note?: string } | null;
 }
 
@@ -236,10 +299,11 @@ function runtimeRows(length: number, value: unknown): Item[] {
     lines: routeLines(v),
   };
   if (v.escalated) {
-    const reason = (typeof v.escalation_reason === "string" && v.escalation_reason.trim())
-      || (typeof v.fallback?.note === "string" && v.fallback.note.trim())
-      || (typeof v.reason === "string" && v.reason.trim())
-      || undefined;
+    const reason =
+      (typeof v.escalation_reason === "string" && v.escalation_reason.trim()) ||
+      (typeof v.fallback?.note === "string" && v.fallback.note.trim()) ||
+      (typeof v.reason === "string" && v.reason.trim()) ||
+      undefined;
     const notice: Item = {
       kind: "cloud_notice",
       id: `cn-${length}`,
@@ -265,9 +329,16 @@ export function reduceRuntime(items: Item[], value: unknown): Item[] {
 }
 
 function routeLines(v: RuntimeEvent): string[] {
-  const lines = [v.reason ? tr("chat.perche", { reason: v.reason }) : "", v.model ? tr(v.context ? "chat.model_with_context" : "chat.model_line", { model: v.model, context: v.context ?? "" }) : ""];
-  for (const a of v.alternatives ?? []) lines.push(tr("chat.alternativa", { name: a.name ?? a.runtime ?? "", reason: a.reason ?? "" }));
-  for (const x of v.excluded ?? []) lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: formatRouteExclusion(x) }));
+  const lines = [
+    v.reason ? tr("chat.perche", { reason: v.reason }) : "",
+    v.model
+      ? tr(v.context ? "chat.model_with_context" : "chat.model_line", { model: v.model, context: v.context ?? "" })
+      : "",
+  ];
+  for (const a of v.alternatives ?? [])
+    lines.push(tr("chat.alternativa", { name: a.name ?? a.runtime ?? "", reason: a.reason ?? "" }));
+  for (const x of v.excluded ?? [])
+    lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: formatRouteExclusion(x) }));
   return lines.filter((l) => l !== "");
 }
 
@@ -332,7 +403,11 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
       return;
     }
     case SELF_CHECK:
-      append(state, { kind: "note", id: `sc-${items.length}`, text: selfCheckText((value as { failed?: string[] }).failed ?? []) });
+      append(state, {
+        kind: "note",
+        id: `sc-${items.length}`,
+        text: selfCheckText((value as { failed?: string[] }).failed ?? []),
+      });
       return;
     case "aiw.model": {
       const v = value as { role?: string | null; model?: string; runtime?: string };
@@ -346,7 +421,12 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
           break;
         }
       }
-      append(state, { kind: "model", id: `md-${items.length}`, label, title: [v.runtime, v.model].filter(Boolean).join(" · ") });
+      append(state, {
+        kind: "model",
+        id: `md-${items.length}`,
+        label,
+        title: [v.runtime, v.model].filter(Boolean).join(" · "),
+      });
       return;
     }
     case "aiw.runtime":
@@ -363,21 +443,34 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
       return;
     }
     case FORMAT_CHECK:
-      append(state, { kind: "note", id: `fc-${items.length}`, text: formatCheckText((value as { errors?: string[] }).errors ?? []) });
+      append(state, {
+        kind: "note",
+        id: `fc-${items.length}`,
+        text: formatCheckText((value as { errors?: string[] }).errors ?? []),
+      });
       return;
     case HANDOFF: {
       const v = value as { to?: string; to_name?: string };
-      append(state, { kind: "note", id: `ho-${items.length}`, text: tr("chat.la_conversazione_passa_a", { name: v.to_name ?? v.to ?? tr("chat.un_altro_agente") }) });
+      append(state, {
+        kind: "note",
+        id: `ho-${items.length}`,
+        text: tr("chat.la_conversazione_passa_a", { name: v.to_name ?? v.to ?? tr("chat.un_altro_agente") }),
+      });
       return;
     }
     case "aiw.budget_exceeded": {
       const reason = (value as { reason?: string }).reason;
-      append(state, { kind: "note", id: `bx-${items.length}`, text: tr(reason ? "chat.budget_exhausted_reason" : "chat.budget_del_run_esaurito_l", { reason: reason ?? "" }) });
+      append(state, {
+        kind: "note",
+        id: `bx-${items.length}`,
+        text: tr(reason ? "chat.budget_exhausted_reason" : "chat.budget_del_run_esaurito_l", { reason: reason ?? "" }),
+      });
       return;
     }
     case ATTACHMENTS_EVENT: {
       const warning = (value as { warning?: unknown } | null)?.warning;
-      if (typeof warning === "string" && warning) append(state, { kind: "warning", id: `aw-${items.length}`, text: warning });
+      if (typeof warning === "string" && warning)
+        append(state, { kind: "warning", id: `aw-${items.length}`, text: warning });
       return;
     }
     case PRIVACY_EVENT: {
@@ -396,13 +489,22 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
       append(state, { kind: "note", id: `fe-${items.length}`, text: tr("chat.la_risposta_non_rispetta_lo") });
       return;
     case "aiw.approval_request":
-      append(state, { kind: "approval", req: value as ApprovalRequest, ...(readsExternalContent(items) ? { afterExternal: true } : {}) });
+      append(state, {
+        kind: "approval",
+        req: value as ApprovalRequest,
+        ...(readsExternalContent(items) ? { afterExternal: true } : {}),
+      });
       return;
     case QUESTION_EVENT: {
       const q = parseQuestion(value);
       // The same question again (the events of a run replayed on re-attach): the row is already there.
       if (!q || items.some((x) => x.kind === "question" && x.id === q.id)) return;
-      openAskInState(state, toolOfQuestion(q), (callId) => ({ kind: "question", id: q.id, ...(callId ? { callId } : {}), q }));
+      openAskInState(state, toolOfQuestion(q), (callId) => ({
+        kind: "question",
+        id: q.id,
+        ...(callId ? { callId } : {}),
+        q,
+      }));
       return;
     }
     case QUESTION_RESOLVED_EVENT: {
@@ -410,7 +512,11 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
       for (let i = 0; i < items.length; i++) {
         const x = items[i];
         if (x.kind === "question" && x.id === v.id && x.outcome === undefined) {
-          replaceAt(state, i, { ...x, outcome: asQuestionOutcome(v.outcome) ?? "cancelled", answer: toAnswer(v.answer) });
+          replaceAt(state, i, {
+            ...x,
+            outcome: asQuestionOutcome(v.outcome) ?? "cancelled",
+            answer: toAnswer(v.answer),
+          });
         }
       }
       return;
@@ -418,7 +524,12 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case SECRET_EVENT: {
       const req = parseSecret(value);
       if (!req || items.some((x) => x.kind === "secret" && x.id === req.id)) return;
-      openAskInState(state, SECRET_TOOL, (callId) => ({ kind: "secret", id: req.id, ...(callId ? { callId } : {}), req }));
+      openAskInState(state, SECRET_TOOL, (callId) => ({
+        kind: "secret",
+        id: req.id,
+        ...(callId ? { callId } : {}),
+        req,
+      }));
       return;
     }
     case SECRET_RESOLVED_EVENT: {

@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { reduceRuntime } from "./reduce";
 import type { Item } from "./items";
+import { reduceRuntime } from "./reduce";
 
 const first = {
-  requested: "auto", runtime: "llama-server", name: "llama.cpp server", model: "qwen", context: 8192,
+  requested: "auto",
+  runtime: "llama-server",
+  name: "llama.cpp server",
+  model: "qwen",
+  context: 8192,
   reason: "tutto il modello su CUDA; già in esecuzione; contesto 8192",
   alternatives: [{ runtime: "ollama", name: "Ollama", reason: "sulla CPU (alternativa)" }],
-  excluded: [{ runtime: "vllm", name: "vLLM", reason: "non installato" }], fallback: null,
+  excluded: [{ runtime: "vllm", name: "vLLM", reason: "non installato" }],
+  fallback: null,
 };
 
 describe("aiw.runtime", () => {
@@ -25,7 +30,12 @@ describe("aiw.runtime", () => {
   });
 
   it("a fallback is a note for everybody, with the plain sentence", () => {
-    const items = reduceRuntime(reduceRuntime([], first), { ...first, runtime: "llama-embedded", name: "motore interno", fallback: { from: "llama-server", note: "llama-server non è partito: uso motore interno" } });
+    const items = reduceRuntime(reduceRuntime([], first), {
+      ...first,
+      runtime: "llama-embedded",
+      name: "motore interno",
+      fallback: { from: "llama-server", note: "llama-server non è partito: uso motore interno" },
+    });
     expect(items.map((i) => i.kind)).toEqual(["route", "note", "route"]);
     expect((items[1] as Extract<Item, { kind: "note" }>).text).toBe("llama-server non è partito: uso motore interno.");
     expect((items[2] as Extract<Item, { kind: "route" }>).label).toBe("Runtime: motore interno");

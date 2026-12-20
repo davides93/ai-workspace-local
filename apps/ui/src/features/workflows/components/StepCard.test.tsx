@@ -19,9 +19,7 @@ describe("StepCard and ConditionFields accessibility", () => {
       { id: "dup", kind: "approval", message: "Proceed?" },
       { id: "dup", kind: "approval", message: "Proceed again?" },
     ];
-    const issues: Issue[] = [
-      { scope: "steps", step: 1, field: "id", level: "error", message: "ID duplicato: dup" },
-    ];
+    const issues: Issue[] = [{ scope: "steps", step: 1, field: "id", level: "error", message: "ID duplicato: dup" }];
 
     render(
       <ol>

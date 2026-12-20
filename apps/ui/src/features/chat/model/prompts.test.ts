@@ -1,17 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { detectSlashCommand, extractPromptVariables, renderPromptTemplate, replaceSlashToken, slugifyPromptTitle } from "./prompts";
+import {
+  detectSlashCommand,
+  extractPromptVariables,
+  renderPromptTemplate,
+  replaceSlashToken,
+  slugifyPromptTitle,
+} from "./prompts";
 
 describe("prompt template helpers", () => {
   it("extracts unique {{variable}} placeholders in order", () => {
-    expect(extractPromptVariables("Summarize {{folder}} in a {{tone}} tone for {{folder}}.")).toEqual(["folder", "tone"]);
+    expect(extractPromptVariables("Summarize {{folder}} in a {{tone}} tone for {{folder}}.")).toEqual([
+      "folder",
+      "tone",
+    ]);
     expect(extractPromptVariables("Plain prompt without variables")).toEqual([]);
     expect(extractPromptVariables("Check {{ topic }} and {{target_audience}}")).toEqual(["topic", "target_audience"]);
   });
 
   it("renders template variables cleanly", () => {
-    expect(renderPromptTemplate("Review {{folder}} in a {{tone}} tone.", { folder: "~/Downloads", tone: "concise" })).toBe(
-      "Review ~/Downloads in a concise tone.",
-    );
+    expect(
+      renderPromptTemplate("Review {{folder}} in a {{tone}} tone.", { folder: "~/Downloads", tone: "concise" }),
+    ).toBe("Review ~/Downloads in a concise tone.");
   });
 
   it("detects slash commands at start of input or after whitespace", () => {

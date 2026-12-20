@@ -20,11 +20,14 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.rilevamento": "Detecting…",
   "shell.ram": "{accel} · RAM {mem}",
   "shell.questa_pagina_non_si_e": "This page didn't load",
-  "shell.interrompe_run_addestramenti_runtime_gestiti": "Stops runs, workflows, training jobs, pending approvals, connected channels, proactive automation, managed runtimes and the browser",
-  "shell.kill_switch_interrompi_run_e": "Kill switch: stop all workspace activity, connected channels and proactive automation",
+  "shell.interrompe_run_addestramenti_runtime_gestiti":
+    "Stops runs, workflows, training jobs, pending approvals, connected channels, proactive automation, managed runtimes and the browser",
+  "shell.kill_switch_interrompi_run_e":
+    "Kill switch: stop all workspace activity, connected channels and proactive automation",
   "shell.kill_switch": "Kill switch",
   "shell.kill_dialog_title": "Engage kill switch?",
-  "shell.kill_dialog_lead": "Immediately stops all workspace activity: active runs, workflows, training jobs, pending approvals and prompts, managed runtimes, controlled browser, proactive automation and connected channels.",
+  "shell.kill_dialog_lead":
+    "Immediately stops all workspace activity: active runs, workflows, training jobs, pending approvals and prompts, managed runtimes, controlled browser, proactive automation and connected channels.",
   "shell.kill_dialog_confirm": "Stop everything",
   "shell.kill_dialog_preview_label": "What will stop right now",
   "shell.kill_preview_runs": "Active runs",
@@ -36,8 +39,10 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.kill_preview_proactive_active": "Active (will halt)",
   "shell.kill_preview_proactive_halted": "Already halted",
   "shell.kill_preview_proactive_off": "Off",
-  "shell.kill_dialog_channels_warning": "Enabled channels will be turned off persistently until you re-enable them manually in Channels. Proactive automation will stay halted until you resume it.",
-  "shell.kill_dialog_channels_warning_count": "{n, plural, one {# enabled channel will be turned off persistently until you re-enable it manually in Channels.} other {# enabled channels will be turned off persistently until you re-enable them manually in Channels.}} Proactive automation will stay halted until you resume it.",
+  "shell.kill_dialog_channels_warning":
+    "Enabled channels will be turned off persistently until you re-enable them manually in Channels. Proactive automation will stay halted until you resume it.",
+  "shell.kill_dialog_channels_warning_count":
+    "{n, plural, one {# enabled channel will be turned off persistently until you re-enable it manually in Channels.} other {# enabled channels will be turned off persistently until you re-enable them manually in Channels.}} Proactive automation will stay halted until you resume it.",
   "shell.altre_sezioni": "More sections",
   "shell.cerca_e_comandi_2": "Search and commands…",
   "shell.modalita_dell_interfaccia": "Interface mode",
@@ -84,7 +89,8 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.demo_text": "sample data; run {cmd} or open the desktop app to use your own runtimes and models",
   "shell.connection_lost_text": "the data shown may be out of date.",
   "shell.more": "More",
-  "shell.pair_help": "On the device that runs AI Workspace open {devices} and enter the 6-digit code here. The code changes every 10 minutes.",
+  "shell.pair_help":
+    "On the device that runs AI Workspace open {devices} and enter the 6-digit code here. The code changes every 10 minutes.",
   "shell.backend_unreachable_demo": "Backend unreachable: demo mode",
   "shell.menu": "More",
   "shell.aggiornamento_disponibile_titolo": "Update available",
@@ -99,16 +105,22 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.routing_hybrid_auto": "Automatic",
   "shell.routing_hint_local_only": "Use on-device models only for replies.",
   "shell.routing_hint_hybrid_ask": "Try local first and ask your confirmation before sending to a cloud model.",
-  "shell.routing_hint_hybrid_auto": "Try local first and escalate automatically to the configured cloud model when needed.",
+  "shell.routing_hint_hybrid_auto":
+    "Try local first and escalate automatically to the configured cloud model when needed.",
   "shell.routing_strict_offline_reason": "Strict offline mode is on. Turn it off above to allow cloud routing.",
-  "shell.routing_privacy_blocked_reason": "Global privacy settings block cloud models, so cloud escalation is disabled.",
-  "shell.routing_workspace_restricted": "The effective mode restricts routing to “{mode}”: looser options are disabled.",
-  "shell.routing_privacy_locked": "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
-  "shell.routing_remote_unconfigured": "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
+  "shell.routing_privacy_blocked_reason":
+    "Global privacy settings block cloud models, so cloud escalation is disabled.",
+  "shell.routing_workspace_restricted":
+    "The effective mode restricts routing to “{mode}”: looser options are disabled.",
+  "shell.routing_privacy_locked":
+    "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
+  "shell.routing_remote_unconfigured":
+    "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
   "shell.cmd_new_temporary_session": "New temporary chat",
   "shell.cmd_new_temporary_session_kw": "temporary ephemeral incognito private scratchpad",
   "shell.developer_route_title": "“{section}” is in the Developer view",
-  "shell.developer_route_desc": "This section belongs to the Developer view. You can switch to Developer view to open it now, or return to Home.",
+  "shell.developer_route_desc":
+    "This section belongs to the Developer view. You can switch to Developer view to open it now, or return to Home.",
   "shell.switch_to_developer_view": "Switch to Developer view",
   "shell.return_to_home": "Return to Home",
   "shell.workspace_offline": "Workspace offline",

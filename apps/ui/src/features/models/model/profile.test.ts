@@ -3,7 +3,9 @@ import { applyModelToProfile, newProfileFor, pickRuntime, profilesUsingModel, ru
 import { local, profile, rt } from "./testdata";
 
 describe("runtimes for a model", () => {
-  const m = local({ runtime_compat: [rt("a", false, "da installare"), rt("b"), rt("c", false, "solo macOS"), rt("d")] });
+  const m = local({
+    runtime_compat: [rt("a", false, "da installare"), rt("b"), rt("c", false, "solo macOS"), rt("d")],
+  });
 
   it("lists the available runtimes first", () => {
     expect(runtimeOptions(m).map((r) => r.id)).toEqual(["b", "d", "a", "c"]);
@@ -27,7 +29,11 @@ describe("runtimes for a model", () => {
 
 describe("profiles", () => {
   it("finds the profiles that run a model", () => {
-    const list = [profile({ id: "a", model: "m1" }), profile({ id: "b", model: "m2" }), profile({ id: "c", model: "m1" })];
+    const list = [
+      profile({ id: "a", model: "m1" }),
+      profile({ id: "b", model: "m2" }),
+      profile({ id: "c", model: "m1" }),
+    ];
     expect(profilesUsingModel(list, "m1").map((p) => p.id)).toEqual(["a", "c"]);
     expect(profilesUsingModel(list, "zz")).toEqual([]);
   });
@@ -41,15 +47,22 @@ describe("profiles", () => {
 
   it("brings a context larger than the model's window back to it", () => {
     const p = profile({ params: { context: 65536, temperature: 0.2 } });
-    expect(applyModelToProfile(p, { id: "m2", context_length: 32768 }, "r").params).toEqual({ context: 32768, temperature: 0.2 });
+    expect(applyModelToProfile(p, { id: "m2", context_length: 32768 }, "r").params).toEqual({
+      context: 32768,
+      temperature: 0.2,
+    });
     expect(applyModelToProfile(p, { id: "m2" }, "r").params.context).toBe(65536);
   });
 
   it("builds a new profile with moderate defaults inside the model's window", () => {
-    const p = newProfileFor({ id: "m9", name: "Gemma 4", context_length: 131072 }, "llama-server", "  Mio profilo ", ["mio-profilo"]);
+    const p = newProfileFor({ id: "m9", name: "Gemma 4", context_length: 131072 }, "llama-server", "  Mio profilo ", [
+      "mio-profilo",
+    ]);
     expect(p).toMatchObject({ id: "mio-profilo-2", name: "Mio profilo", runtime_id: "llama-server", model: "m9" });
     expect(p.params.context).toBe(32768);
     expect(newProfileFor({ id: "m", name: "Piccolo", context_length: 4096 }, "r", "x", []).params.context).toBe(4096);
-    expect(newProfileFor({ id: "m", name: "Senza", context_length: undefined }, "r", "x", []).params.context).toBe(8192);
+    expect(newProfileFor({ id: "m", name: "Senza", context_length: undefined }, "r", "x", []).params.context).toBe(
+      8192,
+    );
   });
 });

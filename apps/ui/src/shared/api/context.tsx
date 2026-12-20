@@ -1,10 +1,10 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 import type { Transport } from "./transport";
 
 const ApiContext = createContext<Transport | null>(null);
 
 /** Gives the whole tree the transport picked at boot. */
-export function ApiProvider({ api, children }: { api: Transport; children: ReactNode }) {
+export function ApiProvider({ api, children }: { api: Transport; children?: ReactNode }) {
   return <ApiContext.Provider value={api}>{children}</ApiContext.Provider>;
 }
 

@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { SavedPrompt } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { Button, EmptyState, Icon, SkeletonLines } from "../../../shared/ui";
 import { SimpleFirstRunPanel } from "../../home/components/SimpleFirstRun";
 import { useSimpleFirstRun } from "../../home/useSimpleFirstRun";
@@ -7,8 +8,6 @@ import { useProactiveStatus } from "../../inbox/api";
 import { useSetProactiveLevel } from "../../inbox/useSetProactiveLevel";
 import { useConfig } from "../../settings/api";
 import { ChatEmpty } from "./ChatEmpty";
-
-import { t } from "../../../shared/i18n";
 
 const PROACTIVE_OPTIN_KEY = "aiw.simple.proactive_optin";
 
@@ -113,7 +112,11 @@ export function SimpleEmpty({
     return (
       <div className="ws-firstrun">
         <SimpleFirstRunPanel
-          state={first.state} models={first.models} runtimes={first.runtimes} profile={first.profile} device={first.device}
+          state={first.state}
+          models={first.models}
+          runtimes={first.runtimes}
+          profile={first.profile}
+          device={first.device}
           followsAdviser={first.followsAdviser}
         />
       </div>
@@ -137,5 +140,12 @@ export function SimpleEmpty({
 
 /** The plain empty state of a chat with no session, for when the first-run data cannot be read (the button creates the first session). */
 export function NoSessionState({ action }: { action: ReactNode }) {
-  return <EmptyState icon="chat" title={t("chat.nessuna_sessione")} description={t("chat.crea_la_prima_sessione_per")} action={action} />;
+  return (
+    <EmptyState
+      icon="chat"
+      title={t("chat.nessuna_sessione")}
+      description={t("chat.crea_la_prima_sessione_per")}
+      action={action}
+    />
+  );
 }

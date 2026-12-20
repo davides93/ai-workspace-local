@@ -17,7 +17,10 @@ function read(): Theme {
   }
 }
 
-const media = () => (typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null);
+const media = () =>
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
 
 /** "system" becomes the OS preference; the stylesheet only knows `light` (base) and `dark` (one block). */
 export function resolveTheme(theme: Theme, prefersDark: boolean): "light" | "dark" {

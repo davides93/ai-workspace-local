@@ -33,12 +33,18 @@ const EVAL_ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
 /** Default grader template for each of the six grader kinds. */
 export function blankGrader(kind: EvalGraderKind): EvalGraderSpec {
   switch (kind) {
-    case "file_exists": return { kind: "file_exists", path: "" };
-    case "file_contains": return { kind: "file_contains", path: "", pattern: "" };
-    case "output_matches": return { kind: "output_matches", pattern: "" };
-    case "json_schema": return { kind: "json_schema", schema: { type: "object", properties: {} } };
-    case "command": return { kind: "command", run: "", expect_exit: 0 };
-    case "judge": return { kind: "judge", criteria: "" };
+    case "file_exists":
+      return { kind: "file_exists", path: "" };
+    case "file_contains":
+      return { kind: "file_contains", path: "", pattern: "" };
+    case "output_matches":
+      return { kind: "output_matches", pattern: "" };
+    case "json_schema":
+      return { kind: "json_schema", schema: { type: "object", properties: {} } };
+    case "command":
+      return { kind: "command", run: "", expect_exit: 0 };
+    case "judge":
+      return { kind: "judge", criteria: "" };
   }
 }
 
@@ -58,7 +64,9 @@ export function blankSuite(id = "nuova-suite"): EvalSuite {
   return {
     id,
     name: t("evals.blank_suite_name"),
-    tasks: [{ id: "primo-task", prompt: t("evals.blank_suite_prompt"), graders: [{ kind: "file_exists", path: "note.md" }] }],
+    tasks: [
+      { id: "primo-task", prompt: t("evals.blank_suite_prompt"), graders: [{ kind: "file_exists", path: "note.md" }] },
+    ],
   };
 }
 
@@ -167,7 +175,10 @@ export function validateSuite(suite: EvalSuite, ctx: EvalValidationContext = {})
     if (task.profile && hasProfiles && !ctx.profiles!.includes(task.profile)) {
       add(`${tp}.profile`, t("evals.v_profile_unknown", { profile: task.profile }));
     }
-    if (task.timeout_s !== undefined && (!Number.isInteger(task.timeout_s) || task.timeout_s < 1 || task.timeout_s > MAX_EVAL_TIMEOUT_S)) {
+    if (
+      task.timeout_s !== undefined &&
+      (!Number.isInteger(task.timeout_s) || task.timeout_s < 1 || task.timeout_s > MAX_EVAL_TIMEOUT_S)
+    ) {
       add(`${tp}.timeout_s`, t("evals.v_timeout_range", { max: MAX_EVAL_TIMEOUT_S }));
     }
     if (task.files && typeof task.files === "object") {
@@ -228,7 +239,13 @@ export function validateSuite(suite: EvalSuite, ctx: EvalValidationContext = {})
           if (g.expect_exit !== undefined && (typeof g.expect_exit !== "number" || !Number.isInteger(g.expect_exit))) {
             add(`${gp}.expect_exit`, t("evals.v_grader_exit"));
           }
-          if (g.timeout_s !== undefined && (typeof g.timeout_s !== "number" || !Number.isInteger(g.timeout_s) || g.timeout_s < 1 || g.timeout_s > MAX_EVAL_TIMEOUT_S)) {
+          if (
+            g.timeout_s !== undefined &&
+            (typeof g.timeout_s !== "number" ||
+              !Number.isInteger(g.timeout_s) ||
+              g.timeout_s < 1 ||
+              g.timeout_s > MAX_EVAL_TIMEOUT_S)
+          ) {
             add(`${gp}.timeout_s`, t("evals.v_timeout_range", { max: MAX_EVAL_TIMEOUT_S }));
           }
           break;
@@ -239,7 +256,10 @@ export function validateSuite(suite: EvalSuite, ctx: EvalValidationContext = {})
           if (typeof g.profile === "string" && g.profile && hasProfiles && !ctx.profiles!.includes(g.profile)) {
             add(`${gp}.profile`, t("evals.v_profile_unknown", { profile: g.profile }));
           }
-          if (g.threshold !== undefined && (typeof g.threshold !== "number" || !Number.isFinite(g.threshold) || g.threshold < 0 || g.threshold > 1)) {
+          if (
+            g.threshold !== undefined &&
+            (typeof g.threshold !== "number" || !Number.isFinite(g.threshold) || g.threshold < 0 || g.threshold > 1)
+          ) {
             add(`${gp}.threshold`, t("evals.v_grader_threshold"));
           }
           break;
@@ -271,12 +291,24 @@ export function taskRows(report: Pick<EvalReport, "tasks">): TaskRow[] {
     const n = results.length;
     const passed = results.filter((r) => r.passed).length;
     const mean = (f: (r: EvalTaskResult) => number) => results.reduce((s, r) => s + f(r), 0) / n;
-    return { task_id, attempts: n, passed, pass_rate: passed / n, score: mean((r) => r.score), avg_tokens: mean((r) => r.tokens), avg_duration_ms: mean((r) => r.duration_ms), results };
+    return {
+      task_id,
+      attempts: n,
+      passed,
+      pass_rate: passed / n,
+      score: mean((r) => r.score),
+      avg_tokens: mean((r) => r.tokens),
+      avg_duration_ms: mean((r) => r.duration_ms),
+      results,
+    };
   });
 }
 
 /** How far along a running report is: attempts done out of the total (tasks × repeat). */
-export function progress(report: Pick<EvalReport, "tasks" | "repeat">, suite: Pick<EvalSuite, "tasks"> | undefined): { done: number; total: number | null } {
+export function progress(
+  report: Pick<EvalReport, "tasks" | "repeat">,
+  suite: Pick<EvalSuite, "tasks"> | undefined,
+): { done: number; total: number | null } {
   return { done: report.tasks.length, total: suite ? suite.tasks.length * report.repeat : null };
 }
 

@@ -1,12 +1,11 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, type KeyboardEvent, useState } from "react";
 import { useApi } from "../../shared/api/context";
+import { t, tNode } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { Button, Field, Icon, Input, Panel } from "../../shared/ui";
-
-import { t, tNode } from "../../shared/i18n";
 /** Shown when this browser talks to another device's AIW over the LAN without a token. */
 export function PairingScreen() {
   const api = useApi();
@@ -51,7 +50,10 @@ export function PairingScreen() {
     <div className="page page-center">
       <Panel className="pairing-card">
         <form className="stack" onSubmit={onSubmit} noValidate>
-          <div className="row"><Icon name="link" size={22} /><h1>{t("pairing.accoppia_questo_dispositivo")}</h1></div>
+          <div className="row">
+            <Icon name="link" size={22} />
+            <h1>{t("pairing.accoppia_questo_dispositivo")}</h1>
+          </div>
           <Field
             label={t("pairing.codice_di_pairing")}
             htmlFor="pair-code"
@@ -73,7 +75,9 @@ export function PairingScreen() {
               onKeyDown={onKeyDown}
             />
           </Field>
-          <Button type="submit" variant="primary" disabled={pending || !valid}>{t("pairing.accoppia")}</Button>
+          <Button type="submit" variant="primary" disabled={pending || !valid}>
+            {t("pairing.accoppia")}
+          </Button>
         </form>
       </Panel>
     </div>

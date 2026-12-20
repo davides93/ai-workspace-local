@@ -1,12 +1,22 @@
 import { useState } from "react";
-import { Button, Pill, Select } from "../../../shared/ui";
-import { useReader } from "../../chat/useReader";
-import { useVoiceStatus } from "../../chat/api";
-import { engineLine, languageName, nextPicks, pickerLanguages, SAMPLE, savedPick, voicesFor } from "../model/voicePicker";
-
 import { t } from "../../../shared/i18n";
+import { Button, Pill, Select } from "../../../shared/ui";
+import { useVoiceStatus } from "../../chat/api";
+import { useReader } from "../../chat/useReader";
+import {
+  engineLine,
+  languageName,
+  nextPicks,
+  pickerLanguages,
+  SAMPLE,
+  savedPick,
+  voicesFor,
+} from "../model/voicePicker";
 /** «Voce» section: what reads the replies aloud and a voice for each language, with a button to listen to it. */
-export function VoiceBlock({ picks, onPick }: {
+export function VoiceBlock({
+  picks,
+  onPick,
+}: {
   /** The current value of `voice.tts.voice`. */
   picks: unknown;
   /** Writes `voice.tts.voice` (`null` removes it). */
@@ -40,15 +50,32 @@ export function VoiceBlock({ picks, onPick }: {
           const id = `set-voice-${lang}`;
           return (
             <li key={lang} className="set-voice-row">
-              <label htmlFor={id} className="set-title">{languageName(lang)}</label>
+              <label htmlFor={id} className="set-title">
+                {languageName(lang)}
+              </label>
               <Select
-                id={id} value={savedPick(picks, lang) ?? ""} disabled={voices.length === 0}
+                id={id}
+                value={savedPick(picks, lang) ?? ""}
+                disabled={voices.length === 0}
                 onChange={(e) => onPick(nextPicks(picks, lang, e.target.value))}
               >
-                <option value="">{voices.length ? `Automatica (${voices.find((v) => v.id === tts.picks[lang])?.name ?? voices[0].name})` : t("settings.nessuna_voce_neurale")}</option>
-                {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                <option value="">
+                  {voices.length
+                    ? `Automatica (${voices.find((v) => v.id === tts.picks[lang])?.name ?? voices[0].name})`
+                    : t("settings.nessuna_voce_neurale")}
+                </option>
+                {voices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
               </Select>
-              <Button size="sm" icon={testing === lang && speaking ? "stop" : "play"} onClick={() => void test(lang)} disabled={testing !== null && testing !== lang}>
+              <Button
+                size="sm"
+                icon={testing === lang && speaking ? "stop" : "play"}
+                onClick={() => void test(lang)}
+                disabled={testing !== null && testing !== lang}
+              >
                 {testing === lang ? t("settings.ferma") : t("settings.prova")}
               </Button>
             </li>

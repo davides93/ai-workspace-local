@@ -21,13 +21,7 @@ export interface LiveStatusProps {
  */
 export function LiveStatus({ message, children, visible = false, className, id }: LiveStatusProps) {
   return (
-    <div
-      id={id}
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      className={cx(!visible && "sr-only", className)}
-    >
+    <div id={id} role="status" aria-live="polite" aria-atomic="true" className={cx(!visible && "sr-only", className)}>
       {children ?? message ?? ""}
     </div>
   );

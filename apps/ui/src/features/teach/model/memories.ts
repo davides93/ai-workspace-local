@@ -1,6 +1,6 @@
 import type { Memory, MemoryKind, MemoryPatch, Session } from "../../../shared/api/types";
 
-import { t as tr, tList } from "../../../shared/i18n";
+import { tList, t as tr } from "../../../shared/i18n";
 // Pure logic of the "Insegna" page: how memories are grouped and named, how the cached lists follow an
 // action before the answer arrives, the export file and which session is the teaching one.
 
@@ -12,18 +12,32 @@ export const KIND_ORDER: readonly MemoryKind[] = ["about_you", "preference", "ho
 
 /** Group names, as the person reads them. */
 export const KIND_LABEL: Record<MemoryKind, string> = {
-  get about_you() { return tr("teach.su_di_te"); },
-  get preference() { return tr("teach.preferenze"); },
-  get how_to_work() { return tr("teach.come_lavorare"); },
-  get fact() { return tr("teach.fatti"); },
-  get reminder() { return tr("teach.promemoria"); },
+  get about_you() {
+    return tr("teach.su_di_te");
+  },
+  get preference() {
+    return tr("teach.preferenze");
+  },
+  get how_to_work() {
+    return tr("teach.come_lavorare");
+  },
+  get fact() {
+    return tr("teach.fatti");
+  },
+  get reminder() {
+    return tr("teach.promemoria");
+  },
 };
 
 /** Name of a kind; a kind this version does not know (a newer engine) is shown with the plain "Fatti". */
 export const kindLabel = (kind: string): string => KIND_LABEL[kind as MemoryKind] ?? KIND_LABEL.fact;
 
 /** Three sentences that show what the page is for; a tap sends one. */
-export const EXAMPLES: readonly string[] = tList(["teach.mi_chiamo_giulia_e_preferisco", "teach.rispondi_sempre_in_modo_breve", "teach.ricordami_di_rinnovare_l_abbonamento"]);
+export const EXAMPLES: readonly string[] = tList([
+  "teach.mi_chiamo_giulia_e_preferisco",
+  "teach.rispondi_sempre_in_modo_breve",
+  "teach.ricordami_di_rinnovare_l_abbonamento",
+]);
 
 export interface MemoryGroup {
   kind: MemoryKind;
@@ -80,7 +94,9 @@ export function patched(list: readonly Memory[], id: string, patch: MemoryPatch)
 
 /** A forgotten memory leaves the lists that show active and proposed ones; `keep` is for the one that lists everything. */
 export function forgotten(list: readonly Memory[], id: string, keep = false): Memory[] {
-  return keep ? list.map((m) => (m.id === id ? { ...m, status: "forgotten" as const } : m)) : list.filter((m) => m.id !== id);
+  return keep
+    ? list.map((m) => (m.id === id ? { ...m, status: "forgotten" as const } : m))
+    : list.filter((m) => m.id !== id);
 }
 
 /** A memory brought back (or approved) is in use again. */
@@ -134,5 +150,7 @@ export function exportJson(list: readonly Memory[]): string {
 
 /** The one persistent "Insegna" session: the most recently used session of the teacher agent. */
 export function teachSession(sessions: readonly Session[] | undefined): Session | undefined {
-  return (sessions ?? []).filter((s) => s.agent_id === TEACHER_ID).sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id))[0];
+  return (sessions ?? [])
+    .filter((s) => s.agent_id === TEACHER_ID)
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id))[0];
 }

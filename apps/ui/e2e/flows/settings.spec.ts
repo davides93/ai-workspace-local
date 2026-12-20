@@ -10,16 +10,22 @@ test.describe("settings", () => {
 
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
-    await expect(page.getByRole("group", { name: "Language" }).getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("group", { name: "Language" }).getByRole("button", { name: "English" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Home" })).toBeVisible();
   });
 
-  test("interface mode: simple shows 5 sections and shows interstitial on developer-only routes; switching to developer and back works", async ({ page }) => {
+  test("interface mode: simple shows 5 sections and shows interstitial on developer-only routes; switching to developer and back works", async ({
+    page,
+  }) => {
     // Simple mode: 5 sections in the rail; Developer-only routes show an interstitial.
     await openApp(page, "/chat");
     const nav = page.getByRole("navigation", { name: "Sezioni" });
     await expect(nav.locator("a.nav-item")).toHaveCount(5);
-    await page.evaluate(() => { location.hash = "/evals"; });
+    await page.evaluate(() => {
+      location.hash = "/evals";
+    });
     await expect(page).toHaveURL(/#\/evals$/);
     await expect(page.getByRole("heading", { name: /è nella vista Sviluppatore$/, level: 1 })).toBeVisible();
     await page.getByRole("link", { name: "Torna alla Panoramica" }).click();

@@ -3,14 +3,17 @@ import type { channelsIt } from "../it/channels";
 
 export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.canali": "Channels",
-  "channels.parla_con_l_assistente_da": "Talk to the assistant from Telegram, Slack or email. It only replies to people on your list; everyone else is ignored.",
+  "channels.parla_con_l_assistente_da":
+    "Talk to the assistant from Telegram, Slack or email. It only replies to people on your list; everyone else is ignored.",
   "channels.aggiungi_un_canale": "Add a channel",
   "channels.nessun_canale_collegato": "No channels connected",
-  "channels.collega_telegram_slack_o_una": "Connect Telegram, Slack or an email inbox to message the assistant even when you're away from your computer.",
+  "channels.collega_telegram_slack_o_una":
+    "Connect Telegram, Slack or an email inbox to message the assistant even when you're away from your computer.",
   "channels.che_cosa_vuoi_collegare": "What do you want to connect?",
   "channels.crea_il_canale": "Create the {label} channel",
   "channels.annulla": "Cancel",
-  "channels.il_canale_nasce_spento_non": "The channel is created turned off: it won't connect to anything until you turn it on.",
+  "channels.il_canale_nasce_spento_non":
+    "The channel is created turned off: it won't connect to anything until you turn it on.",
   "channels.canale_salvato": "Channel saved",
   "channels.canale": "Channel {name}",
   "channels.canale_acceso": "Channel {name} turned on",
@@ -31,10 +34,12 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.si_elimina": "Yes, delete",
   "channels.elimina": "Delete",
   "channels.dkim_spf": "DKIM / SPF",
-  "channels.la_posta_da_altri_indirizzi": "Mail from other addresses, automated mail and mail without a signature verified by the server is ignored. {pill}",
+  "channels.la_posta_da_altri_indirizzi":
+    "Mail from other addresses, automated mail and mail without a signature verified by the server is ignored. {pill}",
   "channels.server_imap": "IMAP server",
   "channels.porta": "Port",
-  "channels.993_e_la_porta_con": "993 is the port for encrypted connections. On other ports the connection is encrypted only if the server supports it: the password is never sent in clear text.",
+  "channels.993_e_la_porta_con":
+    "993 is the port for encrypted connections. On other ports the connection is encrypted only if the server supports it: the password is never sent in clear text.",
   "channels.utente": "User",
   "channels.password": "Password",
   "channels.gia_salvata_lascia_cosi_per": "Already saved: leave as is to keep it. It's never shown.",
@@ -43,8 +48,10 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.una_o_piu_separate_da": "One or more, separated by commas. Empty defaults to “INBOX”.",
   "channels.togli_l_account": "Remove the account",
   "channels.account_di_posta_imap": "Email accounts (IMAP)",
-  "channels.l_assistente_legge_la_posta": "The assistant reads mail straight from the server, read-only: it doesn't write, send, delete or mark anything as read.",
-  "channels.gmail_e_microsoft_l_accesso": "Gmail and Microsoft: signing in with their own login (OAuth) isn't available yet. You need an “app password”, which you create in your account's security settings.",
+  "channels.l_assistente_legge_la_posta":
+    "The assistant reads mail straight from the server, read-only: it doesn't write, send, delete or mark anything as read.",
+  "channels.gmail_e_microsoft_l_accesso":
+    "Gmail and Microsoft: signing in with their own login (OAuth) isn't available yet. You need an “app password”, which you create in your account's security settings.",
   "channels.nessun_account_aggiungine_uno_per": "No accounts. Add one to let the assistant read the server's mail.",
   "channels.aggiungi_un_account": "Add an account",
   "channels.salva_gli_account": "Save the accounts",
@@ -53,25 +60,34 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.apri_telegram_e_scrivi_a": "Open Telegram and send @BotFather the /newbot command.",
   "channels.scegli_un_nome_e_un": "Pick a name and a username for your bot: @BotFather replies with a “token”.",
   "channels.incolla_qui_sotto_il_token": "Paste the token below and save.",
-  "channels.premi_genera_il_codice_e": "Press “Generate code” and send your bot the message that appears: from then on the bot recognizes you.",
+  "channels.premi_genera_il_codice_e":
+    "Press “Generate code” and send your bot the message that appears: from then on the bot recognizes you.",
   "channels.token_del_bot": "Bot token",
   "channels.chi_puo_scrivere": "Who can write",
-  "channels.il_numero_di_telegram_di": "The Telegram ID of whoever can talk to the assistant. The code below is usually enough: it adds you automatically. Anyone else is ignored.",
+  "channels.il_numero_di_telegram_di":
+    "The Telegram ID of whoever can talk to the assistant. The code below is usually enough: it adds you automatically. Anyone else is ignored.",
   "channels.numero_per_esempio_123456789": "ID (for example 123456789)",
   "channels.scrivi_all_assistente_in_un": "Message the assistant privately or by mentioning it in a channel.",
   "channels.su_api_slack_com_apps": "At api.slack.com/apps, create a new app “From scratch” in your workspace.",
-  "channels.in_socket_mode_attiva_socket": "Under “Socket Mode”, turn on Socket Mode and create an app-level token with the connections:write scope: it starts with xapp-.",
-  "channels.in_oauth_permissions_aggiungi_i": "Under “OAuth & Permissions”, add the bot scopes chat:write, im:history, app_mentions:read and users:read, then install the app: the bot token starts with xoxb-.",
-  "channels.in_event_subscriptions_attiva_gli": "Under “Event Subscriptions”, turn on the message.im and app_mention events.",
-  "channels.in_app_home_consenti_i": "Under “App Home”, allow messages to the bot. Paste both tokens here, enter who can talk to the assistant, and turn the channel on.",
+  "channels.in_socket_mode_attiva_socket":
+    "Under “Socket Mode”, turn on Socket Mode and create an app-level token with the connections:write scope: it starts with xapp-.",
+  "channels.in_oauth_permissions_aggiungi_i":
+    "Under “OAuth & Permissions”, add the bot scopes chat:write, im:history, app_mentions:read and users:read, then install the app: the bot token starts with xoxb-.",
+  "channels.in_event_subscriptions_attiva_gli":
+    "Under “Event Subscriptions”, turn on the message.im and app_mention events.",
+  "channels.in_app_home_consenti_i":
+    "Under “App Home”, allow messages to the bot. Paste both tokens here, enter who can talk to the assistant, and turn the channel on.",
   "channels.token_dell_app_xapp": "App token (xapp-…)",
   "channels.token_del_bot_xoxb": "Bot token (xoxb-…)",
-  "channels.gli_identificativi_slack_delle_persone": "The Slack IDs of the people (they start with U or W): in Slack, profile → “Copy member ID”. Anyone else is ignored.",
+  "channels.gli_identificativi_slack_delle_persone":
+    "The Slack IDs of the people (they start with U or W): in Slack, profile → “Copy member ID”. Anyone else is ignored.",
   "channels.scrivi_un_email_all_assistente": "Email the assistant and get the reply in the same conversation.",
   "channels.crea_una_casella_dedicata_all": "Create a mailbox just for the assistant (not your personal email).",
-  "channels.per_gmail_e_microsoft_serve_2": "Gmail and Microsoft need an “app password”: signing in with your regular account (OAuth) isn't supported yet.",
+  "channels.per_gmail_e_microsoft_serve_2":
+    "Gmail and Microsoft need an “app password”: signing in with your regular account (OAuth) isn't supported yet.",
   "channels.scrivi_i_server_di_posta": "Enter the incoming (IMAP) and outgoing (SMTP) mail servers and the passwords.",
-  "channels.scrivi_gli_indirizzi_che_possono": "Enter the addresses allowed to write to the assistant: mail from anyone else is ignored.",
+  "channels.scrivi_gli_indirizzi_che_possono":
+    "Enter the addresses allowed to write to the assistant: mail from anyone else is ignored.",
   "channels.accendi_il_canale_e_premi": "Turn the channel on and press “Test”.",
   "channels.password_della_posta_in_arrivo": "Incoming mail password",
   "channels.password_per_le_app": "app password",
@@ -82,16 +98,21 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.come_l_utente_imap_se": "same as the IMAP user, if empty",
   "channels.indirizzo_da_cui_rispondere": "From address",
   "channels.indirizzi_che_possono_scrivere": "Allowed addresses",
-  "channels.solo_la_posta_da_questi": "Only mail from these addresses reaches the assistant, and only if the mail server vouches for it (DKIM or SPF).",
+  "channels.solo_la_posta_da_questi":
+    "Only mail from these addresses reaches the assistant, and only if the mail server vouches for it (DKIM or SPF).",
   "channels.solo_lettura": "Read-only",
   "channels.chiede_conferma": "Asks for approval",
-  "channels.l_assistente_puo_rispondere_e": "The assistant can reply and look things up, but it doesn't write files, run commands or ask for anything.",
-  "channels.l_assistente_puo_agire_ma": "The assistant can act, but every sensitive action asks for approval: in the app and in the channel itself (yes or no). Approvals stay on even for an assistant in automatic or “yolo” mode.",
-  "channels.l_assistente_scelto_ha_la": "The chosen assistant is in automatic mode, which channels never honor: it asks for approval as in the other cases.",
+  "channels.l_assistente_puo_rispondere_e":
+    "The assistant can reply and look things up, but it doesn't write files, run commands or ask for anything.",
+  "channels.l_assistente_puo_agire_ma":
+    "The assistant can act, but every sensitive action asks for approval: in the app and in the channel itself (yes or no). Approvals stay on even for an assistant in automatic or “yolo” mode.",
+  "channels.l_assistente_scelto_ha_la":
+    "The chosen assistant is in automatic mode, which channels never honor: it asks for approval as in the other cases.",
   "channels.spento": "Off",
   "channels.connesso": "Connected",
   "channels.errore": "Error",
-  "channels.i_canali_funzionano_solo_mentre": "Channels only work while the app (or the service on your computer) is running. They don't work in the background on a phone.",
+  "channels.i_canali_funzionano_solo_mentre":
+    "Channels only work while the app (or the service on your computer) is running. They don't work in the background on a phone.",
   "channels.mancano_il_server_e_l": "The incoming mail server and user are missing.",
   "channels.manca_il_server_della_posta": "The outgoing mail server is missing.",
   "channels.scrivi_chi_puo_parlare_con": "Enter who can talk to the assistant.",
@@ -104,26 +125,32 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.scrivi_la_password_per_gmail": "Enter the password (Gmail and Microsoft need an “app password”).",
   "channels.si_sta_collegando": "Connecting…",
   "channels.non_disponibile": "Not available",
-  "channels.accendi_il_canale": "Turn the channel on with the switch at the top right: the bot only answers while it's on.",
-  "channels.per_il_codice_accendi_il_canale": "To generate the code, turn the channel on first (the switch at the top right): the bot only answers while it's on.",
+  "channels.accendi_il_canale":
+    "Turn the channel on with the switch at the top right: the bot only answers while it's on.",
+  "channels.per_il_codice_accendi_il_canale":
+    "To generate the code, turn the channel on first (the switch at the top right): the bot only answers while it's on.",
   "channels.manca_list": "Missing: {list}.",
   "channels.per_esempio_u024be7lh": "For example U024BE7LH",
   "channels.ctx_titolo": "Linked conversations",
-  "channels.ctx_intro": "You, and only you, link the accounts that are the same person (for example your Telegram and your email): their direct conversations go on as a single conversation, with the same history. Nothing is ever linked by itself, and groups and public channels are not part of it.",
-  "channels.ctx_regole": "The shared conversation is never freer than its most restricted channel. A permission request is decided where it was asked (or in the app), never from another channel. The conversations you already had stay separate: they are not merged.",
+  "channels.ctx_intro":
+    "You, and only you, link the accounts that are the same person (for example your Telegram and your email): their direct conversations go on as a single conversation, with the same history. Nothing is ever linked by itself, and groups and public channels are not part of it.",
+  "channels.ctx_regole":
+    "The shared conversation is never freer than its most restricted channel. A permission request is decided where it was asked (or in the app), never from another channel. The conversations you already had stay separate: they are not merged.",
   "channels.ctx_nuovo": "Link accounts",
   "channels.ctx_nome": "Name of the conversation",
   "channels.ctx_nome_esempio": "For example: Me, anywhere",
   "channels.ctx_account_su": "Account on {channel}",
   "channels.ctx_non_collegare": "Do not link",
   "channels.ctx_collega": "Link the accounts",
-  "channels.ctx_servono_canali": "To link accounts you need at least two channels with someone on their list of who may write.",
+  "channels.ctx_servono_canali":
+    "To link accounts you need at least two channels with someone on their list of who may write.",
   "channels.ctx_nessuno": "No account is linked: every conversation stays separate.",
   "channels.ctx_scegli_due": "Pick at least one account to link.",
   "channels.ctx_apri": "Open the conversation",
   "channels.ctx_scollega": "Unlink",
   "channels.ctx_si_scollega": "Yes, unlink",
-  "channels.ctx_scollega_nota": "The history stays in the chat; every account goes back to the conversation of its own channel.",
+  "channels.ctx_scollega_nota":
+    "The history stays in the chat; every account goes back to the conversation of its own channel.",
   "channels.ctx_problema": "Not taking part: {problem}",
   "channels.ctx_collegati": "Accounts linked",
   "channels.ctx_scollegati": "Accounts unlinked",
@@ -131,12 +158,15 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.contesto_condiviso": "Shared",
   "channels.contesto_condiviso_titolo": "Conversation shared between several channels",
   "channels.bozze_titolo": "Email drafts",
-  "channels.bozze_intro": "Here the assistant prepares emails and you review them: a draft never leaves by itself. You see recipients, subject, text and attachments, and decide whether to send it, correct it or refuse it. The automatic replies of the Email channel are another thing: they only go to people on the list.",
-  "channels.bozze_attenzione": "A draft can have any recipient: check who gets it and the text, above all if it comes from a mail, a page or a file written by others.",
+  "channels.bozze_intro":
+    "Here the assistant prepares emails and you review them: a draft never leaves by itself. You see recipients, subject, text and attachments, and decide whether to send it, correct it or refuse it. The automatic replies of the Email channel are another thing: they only go to people on the list.",
+  "channels.bozze_attenzione":
+    "A draft can have any recipient: check who gets it and the text, above all if it comes from a mail, a page or a file written by others.",
   "channels.bozze_scrivi": "Write a draft",
   "channels.bozze_nessuna": "No draft waiting",
   "channels.bozze_nessuna_desc": "Ask the assistant to write or answer an email, or write one yourself.",
-  "channels.bozze_senza_canale": "To prepare emails you need a channel of type Email: add it above. It is the one that knows the sending server.",
+  "channels.bozze_senza_canale":
+    "To prepare emails you need a channel of type Email: add it above. It is the one that knows the sending server.",
   "channels.bozze_mostra_chiuse": "Also show closed drafts (sent, refused, cancelled)",
   "channels.bozza_senza_oggetto": "(no subject)",
   "channels.bozza_stato_draft": "Waiting for review",
@@ -169,7 +199,8 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.bozza_elimina": "Remove from the list",
   "channels.bozza_apri_chat": "Open the conversation",
   "channels.bozza_conferma_titolo": "Send this email?",
-  "channels.bozza_conferma_testo": "It goes to {to}{cc}{bcc}, with {n, plural, =0 {no attachment} one {# attachment} other {# attachments}}. You approve exactly this content, and it cannot be taken back after sending.",
+  "channels.bozza_conferma_testo":
+    "It goes to {to}{cc}{bcc}, with {n, plural, =0 {no attachment} one {# attachment} other {# attachments}}. You approve exactly this content, and it cannot be taken back after sending.",
   "channels.bozza_conferma_cc": ", copied to {list}",
   "channels.bozza_conferma_ccn": ", hidden copy to {list}",
   "channels.bozza_conferma_invia": "Yes, send this content",
@@ -181,7 +212,8 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.bozza_inviata_il": "Sent on {date}",
   "channels.bozza_canale": "Send from",
   "channels.bozza_allegato_percorso": "Add an attachment from the workspace",
-  "channels.bozza_allegato_hint": "Path of a file in the workspace (or in an allowed folder), for example docs/quote.pdf. The file is copied now: if it changes later the draft stays as it was. The rules of the file tools apply: the app's data and credentials cannot be attached.",
+  "channels.bozza_allegato_hint":
+    "Path of a file in the workspace (or in an allowed folder), for example docs/quote.pdf. The file is copied now: if it changes later the draft stays as it was. The rules of the file tools apply: the app's data and credentials cannot be attached.",
   "channels.bozza_aggiungi": "Add",
   "channels.bozza_rimuovi_allegato": "Remove the attachment {name}",
   "channels.bozza_salva": "Save changes",
@@ -193,12 +225,13 @@ export const channelsEn: Record<keyof typeof channelsIt, string> = {
   "channels.bozza_rifiutata_msg": "Draft refused: it does not go out",
   "channels.bozza_annullata_msg": "Draft cancelled: it does not go out",
   "channels.bozza_a_hint": "Email addresses: type and press Enter.",
-  "channels.bozza_cambiata": "The draft changed while you were deciding: look at it again and approve the content you see now.",
+  "channels.bozza_cambiata":
+    "The draft changed while you were deciding: look at it again and approve the content you see now.",
   "channels.bozza_elimina_titolo": "Remove the draft from the list?",
   "channels.bozza_elimina_testo": "It disappears from the list with its attachments. The activity log stays.",
   "channels.bozza_si_elimina": "Yes, remove",
-  "channels.il_canale": "channel \"{name}\"",
-  "channels.la_bozza_nome": "draft \"{name}\"",
+  "channels.il_canale": 'channel "{name}"',
+  "channels.la_bozza_nome": 'draft "{name}"',
   "channels.la_nuova_bozza": "the new email draft",
   "channels.gli_account_di_posta": "mail accounts (IMAP)",
 };

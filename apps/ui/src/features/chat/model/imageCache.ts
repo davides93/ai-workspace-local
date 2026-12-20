@@ -41,7 +41,10 @@ export function rememberSessionImages(sessionId: string, list: unknown): void {
 }
 
 /** Lookup of the images remembered for a session, by tool call id. */
-export const imagesFor = (sessionId: string) => (toolCallId: string): ToolImage[] | undefined => sessions.get(sessionId)?.get(toolCallId);
+export const imagesFor =
+  (sessionId: string) =>
+  (toolCallId: string): ToolImage[] | undefined =>
+    sessions.get(sessionId)?.get(toolCallId);
 
 export function forgetSessionImages(sessionId: string): void {
   total -= sizes.get(sessionId) ?? 0;

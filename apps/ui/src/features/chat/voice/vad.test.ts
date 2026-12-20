@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Vad, rms } from "./vad";
+import { rms, Vad } from "./vad";
 
 const FRAME = 100; // ms per frame in these tests
 const run = (vad: Vad, energies: number[]) => energies.map((e) => vad.push(e, FRAME));

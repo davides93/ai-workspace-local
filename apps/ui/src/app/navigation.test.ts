@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { groupLabel, hasNavigation, navGroups, routeLabel, visibleRoutes, visibleTabRoutes } from "./navigation";
-import { GROUPS, ROUTES, routeById } from "./routes";
 import { resolveRoute } from "./router";
+import { GROUPS, ROUTES, routeById } from "./routes";
 
 const ids = (rs: { id: string }[]) => rs.map((r) => r.id);
 

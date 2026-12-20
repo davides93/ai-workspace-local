@@ -13,8 +13,12 @@ describe("errors", () => {
   });
   it("maps timeout and abort errors to the localized timeout message", () => {
     expect(errorMessage(new RequestTimeoutError())).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
-    expect(errorMessage(new DOMException("The operation was aborted.", "AbortError"))).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
-    expect(errorMessage(new DOMException("The operation timed out.", "TimeoutError"))).toBe("La richiesta ha impiegato troppo tempo. Riprova.");
+    expect(errorMessage(new DOMException("The operation was aborted.", "AbortError"))).toBe(
+      "La richiesta ha impiegato troppo tempo. Riprova.",
+    );
+    expect(errorMessage(new DOMException("The operation timed out.", "TimeoutError"))).toBe(
+      "La richiesta ha impiegato troppo tempo. Riprova.",
+    );
   });
   it("tells a 404 (gone) and a 401 (pairing) apart", () => {
     expect(isNotFound(new ApiError(404, "x"))).toBe(true);

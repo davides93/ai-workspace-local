@@ -1,8 +1,8 @@
 // A2UI v0.9 protocol: surfaces, JSON Pointer data model, expression evaluation.
 // Pure functions only (no React) so they can be unit tested.
-import { currentLocaleTag } from "../../../shared/lib/format";
 
 import { t as tr } from "../../../shared/i18n";
+import { currentLocaleTag } from "../../../shared/lib/format";
 /**
  * A2UI v0.9 renderer for the basic catalog (https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json).
  * Surfaces are built from server messages (createSurface → updateComponents → updateDataModel),
@@ -49,8 +49,9 @@ export interface A2uiAction {
 }
 
 // ------------------------------------------------------------------ JSON Pointer
-const unescape = (t: string) => t.replace(/~1/g, "/").replace(/~0/g, "~");
-const tokens = (ptr: string) => (ptr === "" || ptr === "/" ? [] : ptr.replace(/^\//, "").split("/").map(unescape));
+const unescapePointerToken = (t: string) => t.replace(/~1/g, "/").replace(/~0/g, "~");
+const tokens = (ptr: string) =>
+  ptr === "" || ptr === "/" ? [] : ptr.replace(/^\//, "").split("/").map(unescapePointerToken);
 
 export function getPath(data: unknown, ptr: string): unknown {
   let cur: unknown = data;
@@ -66,8 +67,15 @@ export function setPath(data: Obj, ptr: string, value: unknown): Obj {
   if (ts.length === 0) return (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Obj;
   const write = (node: unknown, i: number): unknown => {
     const key = ts[i];
-    const base: Obj | unknown[] = Array.isArray(node) ? [...node] : node && typeof node === "object" ? { ...(node as Obj) } : /^\d+$/.test(key) ? [] : {};
-    const next = i === ts.length - 1 ? value : write(Array.isArray(base) ? base[Number(key)] : (base as Obj)[key], i + 1);
+    const base: Obj | unknown[] = Array.isArray(node)
+      ? [...node]
+      : node && typeof node === "object"
+        ? { ...(node as Obj) }
+        : /^\d+$/.test(key)
+          ? []
+          : {};
+    const next =
+      i === ts.length - 1 ? value : write(Array.isArray(base) ? base[Number(key)] : (base as Obj)[key], i + 1);
     if (Array.isArray(base)) {
       if (next === undefined) base.splice(Number(key), 1);
       else base[Number(key)] = next;
@@ -97,7 +105,8 @@ function flatten(list: unknown[]): Obj[] {
     const c2: Obj = { ...c };
     for (const k of ["child", "trigger", "content"]) if (k in c2) c2[k] = take(c2[k]);
     if (Array.isArray(c2.children)) c2.children = c2.children.map(take);
-    if (Array.isArray(c2.tabs)) c2.tabs = (c2.tabs as Obj[]).map((t) => (t && typeof t === "object" ? { ...t, child: take(t.child) } : t));
+    if (Array.isArray(c2.tabs))
+      c2.tabs = (c2.tabs as Obj[]).map((t) => (t && typeof t === "object" ? { ...t, child: take(t.child) } : t));
     out.push(c2);
     nested.forEach(lift);
   };
@@ -132,16 +141,29 @@ export function renderUiToMessages(args: Obj): A2uiMessage[] {
   const surfaceId = typeof args.surfaceId === "string" && args.surfaceId ? args.surfaceId : "ui";
   const msgs: A2uiMessage[] = [
     { version: A2UI_VERSION, createSurface: { surfaceId } },
-    { version: A2UI_VERSION, updateComponents: { surfaceId, components: normaliseComponents(Array.isArray(args.components) ? args.components : []) } },
+    {
+      version: A2UI_VERSION,
+      updateComponents: {
+        surfaceId,
+        components: normaliseComponents(Array.isArray(args.components) ? args.components : []),
+      },
+    },
   ];
-  if (args.data && typeof args.data === "object") msgs.push({ version: A2UI_VERSION, updateDataModel: { surfaceId, path: "/", value: args.data } });
+  if (args.data && typeof args.data === "object")
+    msgs.push({ version: A2UI_VERSION, updateDataModel: { surfaceId, path: "/", value: args.data } });
   return msgs;
 }
 
 export function applyA2ui(prev: SurfaceState | null, msgs: A2uiMessage[]): SurfaceState | null {
   let s = prev;
   for (const m of msgs) {
-    if (m.createSurface) s = { surfaceId: m.createSurface.surfaceId, components: s?.components ?? {}, data: s?.data ?? {}, rev: (s?.rev ?? 0) + 1 };
+    if (m.createSurface)
+      s = {
+        surfaceId: m.createSurface.surfaceId,
+        components: s?.components ?? {},
+        data: s?.data ?? {},
+        rev: (s?.rev ?? 0) + 1,
+      };
     if (m.updateComponents && s) {
       const components = { ...s.components };
       for (const c of m.updateComponents.components) components[c.id] = c;
@@ -163,10 +185,17 @@ export interface Scope {
   base: string;
 }
 
-export const abs = (path: string, scope: Scope) => (path.startsWith("/") ? path : `${scope.base}/${path}`.replace(/\/+/g, "/"));
+export const abs = (path: string, scope: Scope) =>
+  path.startsWith("/") ? path : `${scope.base}/${path}`.replace(/\/+/g, "/");
 
 export function isBinding(v: unknown): v is { path: string } {
-  return !!v && typeof v === "object" && !Array.isArray(v) && typeof (v as Obj).path === "string" && Object.keys(v as Obj).length === 1;
+  return (
+    !!v &&
+    typeof v === "object" &&
+    !Array.isArray(v) &&
+    typeof (v as Obj).path === "string" &&
+    Object.keys(v as Obj).length === 1
+  );
 }
 function isCall(v: unknown): v is { call: string; args?: Obj } {
   return !!v && typeof v === "object" && !Array.isArray(v) && typeof (v as Obj).call === "string";
@@ -178,7 +207,14 @@ export function resolve(v: unknown, scope: Scope): unknown {
   return v;
 }
 
-export const str = (v: unknown) => (v === undefined || v === null ? "" : typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v));
+export const str = (v: unknown) =>
+  v === undefined || v === null
+    ? ""
+    : typeof v === "string"
+      ? v
+      : typeof v === "number" || typeof v === "boolean"
+        ? String(v)
+        : JSON.stringify(v);
 
 function callFn(name: string, rawArgs: Obj, scope: Scope): unknown {
   const a = (k: string) => resolve(rawArgs[k], scope);
@@ -203,7 +239,9 @@ function callFn(name: string, rawArgs: Obj, scope: Scope): unknown {
       const n = Number(a("value"));
       const min = a("min") as number | undefined;
       const max = a("max") as number | undefined;
-      return str(a("value")) !== "" && !Number.isNaN(n) && (min === undefined || n >= min) && (max === undefined || n <= max);
+      return (
+        str(a("value")) !== "" && !Number.isNaN(n) && (min === undefined || n >= min) && (max === undefined || n <= max)
+      );
     }
     case "email":
       return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str(a("value")));
@@ -214,14 +252,23 @@ function callFn(name: string, rawArgs: Obj, scope: Scope): unknown {
     case "not":
       return !a("value");
     case "formatString":
-      return str(a("value")).replace(/\$\{([^}]+)\}/g, (_, p: string) => str(getPath(scope.data, abs(p.trim(), scope))));
+      return str(a("value")).replace(/\$\{([^}]+)\}/g, (_, p: string) =>
+        str(getPath(scope.data, abs(p.trim(), scope))),
+      );
     case "formatNumber": {
       const d = (a("decimals") as number | undefined) ?? undefined;
-      return Number(a("value")).toLocaleString(currentLocaleTag(), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: a("grouping") !== false });
+      return Number(a("value")).toLocaleString(currentLocaleTag(), {
+        minimumFractionDigits: d,
+        maximumFractionDigits: d,
+        useGrouping: a("grouping") !== false,
+      });
     }
     case "formatCurrency":
       try {
-        return Number(a("value")).toLocaleString(currentLocaleTag(), { style: "currency", currency: str(a("currency")) || "EUR" });
+        return Number(a("value")).toLocaleString(currentLocaleTag(), {
+          style: "currency",
+          currency: str(a("currency")) || "EUR",
+        });
       } catch {
         return str(a("value"));
       }
@@ -232,7 +279,9 @@ function callFn(name: string, rawArgs: Obj, scope: Scope): unknown {
     case "pluralize": {
       const n = Number(a("value"));
       const pick = (k: string) => (rawArgs[k] !== undefined ? str(a(k)) : undefined);
-      return (n === 0 ? pick("zero") : n === 1 ? pick("one") : n === 2 ? pick("two") : undefined) ?? pick("other") ?? "";
+      return (
+        (n === 0 ? pick("zero") : n === 1 ? pick("one") : n === 2 ? pick("two") : undefined) ?? pick("other") ?? ""
+      );
     }
     default:
       return undefined;
@@ -253,7 +302,6 @@ export function failingChecks(c: A2uiComponent, scope: Scope): string[] {
   return out;
 }
 
-
 /** Compact description of an action turn for the chat history. */
 export function describeAction(text: string): { name: string; context: Obj } | null {
   if (!text.startsWith(A2UI_ACTION_PREFIX)) return null;
@@ -265,5 +313,5 @@ export function describeAction(text: string): { name: string; context: Obj } | n
   }
 }
 
-export const actionText = (a: A2uiAction) => `${A2UI_ACTION_PREFIX} ${JSON.stringify({ version: A2UI_VERSION, action: a })}`;
-
+export const actionText = (a: A2uiAction) =>
+  `${A2UI_ACTION_PREFIX} ${JSON.stringify({ version: A2UI_VERSION, action: a })}`;

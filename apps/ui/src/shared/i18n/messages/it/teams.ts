@@ -1,7 +1,8 @@
 // Italian messages of "teams" (source of truth). One entry per line.
 export const teamsIt = {
   "teams.team": "Team",
-  "teams.un_team_riunisce_piu_agenti": "Un team riunisce più agenti: un supervisore che delega, membri che lavorano in parallelo o una catena di passi. Si usa in chat come un agente.",
+  "teams.un_team_riunisce_piu_agenti":
+    "Un team riunisce più agenti: un supervisore che delega, membri che lavorano in parallelo o una catena di passi. Si usa in chat come un agente.",
   "teams.nuovo_team": "Nuovo team",
   "teams.nessun_team": "Nessun team",
   "teams.crea_il_primo_team_scegli": "Crea il primo team: scegli la strategia e gli agenti che ne fanno parte.",
@@ -10,7 +11,8 @@ export const teamsIt = {
   "teams.strategia": "Strategia",
   "teams.strategia_del_team": "Strategia del team",
   "teams.supervisore": "Supervisore",
-  "teams.il_suo_profilo_guida_il": "Il suo profilo guida il lavoro: i membri sono i suoi subagenti. Non può essere anche un membro.",
+  "teams.il_suo_profilo_guida_il":
+    "Il suo profilo guida il lavoro: i membri sono i suoi subagenti. Non può essere anche un membro.",
   "teams.scegli_l_agente": "Scegli l'agente…",
   "teams.ruolo_di": "Ruolo di {agent}",
   "teams.ruolo_che_cosa_fa_nel": "Ruolo: che cosa fa nel team",
@@ -19,7 +21,8 @@ export const teamsIt = {
   "teams.aggiungi_un_membro_2": "Aggiungi un membro…",
   "teams.si_possono_usare_anche_agenti": "Si possono usare anche agenti remoti, se registrati in Integrazioni.",
   "teams.aggregatore_facoltativo": "Aggregatore (facoltativo)",
-  "teams.un_agente_che_unisce_i": "Un agente che unisce i risultati dei membri in un'unica risposta. Senza, la risposta è l'elenco dei risultati con un'intestazione per ruolo.",
+  "teams.un_agente_che_unisce_i":
+    "Un agente che unisce i risultati dei membri in un'unica risposta. Senza, la risposta è l'elenco dei risultati con un'intestazione per ruolo.",
   "teams.aggregatore": "Aggregatore",
   "teams.nessun_aggregatore": "Nessun aggregatore",
   "teams.team_non_trovato": "Team non trovato",
@@ -53,10 +56,12 @@ export const teamsIt = {
   "teams.non_ancora_salvato": "Non ancora salvato",
   "teams.membri": "Membri",
   "teams.senza_nome_inline": "senza nome",
-  "teams.members_hint_pipeline": "I membri lavorano nell'ordine mostrato: ciascuno riceve la richiesta e il risultato del precedente.",
+  "teams.members_hint_pipeline":
+    "I membri lavorano nell'ordine mostrato: ciascuno riceve la richiesta e il risultato del precedente.",
   "teams.members_hint_roles": "Il ruolo è la descrizione che il supervisore (o l'aggregatore) vede per ciascun membro.",
-  "teams.vuoi_eliminare": "Vuoi eliminare {name}? Gli agenti che ne fanno parte restano; le sessioni create con il team non potranno più proseguire.",
-  "teams.team_salvato": "Team \"{name}\" salvato",
+  "teams.vuoi_eliminare":
+    "Vuoi eliminare {name}? Gli agenti che ne fanno parte restano; le sessioni create con il team non potranno più proseguire.",
+  "teams.team_salvato": 'Team "{name}" salvato',
   "teams.team_eliminato": "Team eliminato",
   "teams.dai_un_nome_al_team": "Dai un nome al team.",
   "teams.esiste_gia_un_altro_team": "Esiste già un altro team con questo nome.",
@@ -69,12 +74,16 @@ export const teamsIt = {
   "teams.il_supervisore_non_esiste_piu": "Il supervisore «{supervisor}» non esiste più.",
   "teams.il_supervisore_non_puo_essere": "Il supervisore non può essere anche un membro.",
   "teams.l_aggregatore_non_esiste_piu": "L'aggregatore «{aggregator}» non esiste più.",
-  "teams.i_limiti_del_budget_sono": "I limiti del budget sono numeri interi da 1 in su: lascia vuoto il campo per nessun limite.",
+  "teams.i_limiti_del_budget_sono":
+    "I limiti del budget sono numeri interi da 1 in su: lascia vuoto il campo per nessun limite.",
   "teams.strategy_supervisor": "Supervisore",
-  "teams.strategy_supervisor_hint": "Un agente scompone il lavoro e lo delega ai membri; i lavori indipendenti girano in parallelo.",
+  "teams.strategy_supervisor_hint":
+    "Un agente scompone il lavoro e lo delega ai membri; i lavori indipendenti girano in parallelo.",
   "teams.strategy_parallel": "Parallelo",
-  "teams.strategy_parallel_hint": "Tutti i membri lavorano insieme sulla stessa richiesta; un aggregatore (facoltativo) unisce i risultati.",
+  "teams.strategy_parallel_hint":
+    "Tutti i membri lavorano insieme sulla stessa richiesta; un aggregatore (facoltativo) unisce i risultati.",
   "teams.strategy_pipeline": "Catena",
-  "teams.strategy_pipeline_hint": "I membri lavorano uno dopo l'altro: ciascuno riceve la richiesta e il risultato del precedente.",
+  "teams.strategy_pipeline_hint":
+    "I membri lavorano uno dopo l'altro: ciascuno riceve la richiesta e il risultato del precedente.",
   "teams.copy_of": "Copia di {name}",
 } as const;

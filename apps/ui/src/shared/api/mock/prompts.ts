@@ -1,5 +1,5 @@
-import type { SavedPrompt, SavedPromptCreate, SavedPromptPatch } from "../types";
 import { ApiError } from "../http";
+import type { SavedPrompt, SavedPromptCreate, SavedPromptPatch } from "../types";
 import { nid, now } from "./fixtures";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;

@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { AgentProfile, InferenceProfile } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AgentProfile, InferenceProfile } from "../../shared/api/types";
-
-import { t } from "../../shared/i18n";
 export function useAgents() {
   const api = useApi();
   return useQuery({ queryKey: qk.agents(), queryFn: () => api.agents() });

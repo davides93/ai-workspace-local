@@ -27,11 +27,27 @@ export function setupView(s: ContainerStatus): SetupView {
   const params: SetupView["params"] = { name, version: engine?.version ?? "" };
   switch (s.state) {
     case "ready":
-      return { tone: "ok", title: "containers.pronto_titolo", body: "containers.pronto_testo", params: { ...params, resources: withResources(engine?.cpus, engine?.memory_mb) } };
+      return {
+        tone: "ok",
+        title: "containers.pronto_titolo",
+        body: "containers.pronto_testo",
+        params: { ...params, resources: withResources(engine?.cpus, engine?.memory_mb) },
+      };
     case "compose_missing":
-      return { tone: "todo", title: "containers.compose_titolo", body: "containers.compose_testo", link: { label: "containers.compose_link", href: DOCKER_COMPOSE_URL }, params };
+      return {
+        tone: "todo",
+        title: "containers.compose_titolo",
+        body: "containers.compose_testo",
+        link: { label: "containers.compose_link", href: DOCKER_COMPOSE_URL },
+        params,
+      };
     case "engine_stopped":
-      return { tone: "todo", title: "containers.fermo_titolo", body: s.os === "linux" ? "containers.fermo_testo_linux" : "containers.fermo_testo", params };
+      return {
+        tone: "todo",
+        title: "containers.fermo_titolo",
+        body: s.os === "linux" ? "containers.fermo_testo_linux" : "containers.fermo_testo",
+        params,
+      };
     case "unsupported":
       return { tone: "info", title: "containers.telefono_titolo", body: "containers.telefono_testo", params };
     default:
@@ -39,7 +55,10 @@ export function setupView(s: ContainerStatus): SetupView {
         tone: "todo",
         title: "containers.manca_titolo",
         body: s.os === "linux" ? "containers.manca_testo_linux" : "containers.manca_testo",
-        link: s.os === "linux" ? { label: "containers.manca_link_linux", href: DOCKER_ENGINE_URL } : { label: "containers.manca_link", href: DOCKER_DESKTOP_URL },
+        link:
+          s.os === "linux"
+            ? { label: "containers.manca_link_linux", href: DOCKER_ENGINE_URL }
+            : { label: "containers.manca_link", href: DOCKER_DESKTOP_URL },
         params,
       };
   }

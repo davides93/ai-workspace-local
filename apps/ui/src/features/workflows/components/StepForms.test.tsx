@@ -1,12 +1,22 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import {
-  ForeachFields, ParallelFields, ToolFields, WorkflowFields, type StepCatalog,
-} from "./StepForms";
+import { ForeachFields, ParallelFields, type StepCatalog, ToolFields, WorkflowFields } from "./StepForms";
 
 const catalog: StepCatalog = {
   workflows: [{ id: "sub-flow", name: "Sub Flow" }],
-  agents: [{ id: "coder", name: "Coder", description: "", inference_profile: "fast", system_prompt: "", tools: [], mode: "ask", sandbox: "off", max_turns: 10 }],
+  agents: [
+    {
+      id: "coder",
+      name: "Coder",
+      description: "",
+      inference_profile: "fast",
+      system_prompt: "",
+      tools: [],
+      mode: "ask",
+      sandbox: "off",
+      max_turns: 10,
+    },
+  ],
   teams: [{ id: "alpha", name: "Alpha", description: "", strategy: "pipeline", members: [] }],
   profiles: [{ id: "fast", name: "Fast", runtime_id: "openai", model: "gpt-4o-mini", params: {} }],
   tools: [
@@ -99,9 +109,7 @@ describe("Workflow guided StepForms", () => {
         step={{
           id: "p1",
           kind: "parallel",
-          steps: JSON.stringify([
-            { id: "b1", kind: "agent", agent: "coder", prompt: "First" },
-          ]),
+          steps: JSON.stringify([{ id: "b1", kind: "agent", agent: "coder", prompt: "First" }]),
         }}
         uid={3}
         issues={[]}

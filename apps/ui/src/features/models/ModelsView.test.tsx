@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import * as platform from "../../shared/lib/platform";
 import { ApiError } from "../../shared/api/http";
 import { MockTransport } from "../../shared/api/mock";
+import * as platform from "../../shared/lib/platform";
 import { renderApp } from "../../test-utils/render";
 
 // The Models section in Developer mode (the simple interface has no such page: any address leads to the chat).
@@ -13,7 +13,12 @@ describe("Models view", () => {
   it("opens on the models that can run here, with four peer tabs and one card per model", async () => {
     await renderApp({ route: "/models", mode: "developer" });
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["Disponibili qui", "Esplora", "Download", "Profili"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual([
+      "Disponibili qui",
+      "Esplora",
+      "Download",
+      "Profili",
+    ]);
     expect(tab(/^Disponibili qui/)).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Modelli installati" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Qwen3.5 35B-A3B Instruct", level: 3 })).toBeInTheDocument();
@@ -65,8 +70,15 @@ describe("Models view", () => {
   });
 
   it("redirects legacy discovery routes to Explore with matching source and preserved query params", async () => {
-    const first = await renderApp({ route: "/models/discover?provider=url&url=https%3A%2F%2Fexample.org%2Fmodel.gguf", mode: "developer" });
-    await waitFor(() => expect(location.hash).toBe("#/models/explore?source=providers&provider=url&url=https%3A%2F%2Fexample.org%2Fmodel.gguf"));
+    const first = await renderApp({
+      route: "/models/discover?provider=url&url=https%3A%2F%2Fexample.org%2Fmodel.gguf",
+      mode: "developer",
+    });
+    await waitFor(() =>
+      expect(location.hash).toBe(
+        "#/models/explore?source=providers&provider=url&url=https%3A%2F%2Fexample.org%2Fmodel.gguf",
+      ),
+    );
     expect(tab("Esplora")).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByDisplayValue("https://example.org/model.gguf")).toBeInTheDocument();
     first.unmount();
@@ -106,7 +118,11 @@ describe("Models view", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("heading", { name: "Qwen3 0.6B", level: 3 })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Elimina Qwen3 0.6B" }));
-    await user.click(within(await screen.findByRole("dialog", { name: "Elimina il modello" })).getByRole("button", { name: "Elimina dal disco" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Elimina il modello" })).getByRole("button", {
+        name: "Elimina dal disco",
+      }),
+    );
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Qwen3 0.6B", level: 3 })).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
   });

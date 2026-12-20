@@ -11,9 +11,14 @@ describe("Settings view", () => {
   it("is the page of the configuration, in sections, with the layer to write in", async () => {
     await renderApp({ route: "/settings", mode: "developer" });
     expect(screen.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
-    for (const name of ["Interfaccia", "Agenti", "Sicurezza e rete", "Voce", "Backup e diagnostica"]) expect(screen.getByRole("heading", { name, level: 2 })).toBeInTheDocument();
+    for (const name of ["Interfaccia", "Agenti", "Sicurezza e rete", "Voce", "Backup e diagnostica"])
+      expect(screen.getByRole("heading", { name, level: 2 })).toBeInTheDocument();
     const layers = group("Strato in cui scrivere");
-    expect(within(layers).getAllByRole("button").map((b) => b.textContent)).toEqual(["globale", "device", "workspace"]);
+    expect(
+      within(layers)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["globale", "device", "workspace"]);
   });
 
   it("the interface mode is a choice that saves at once; «Semplice» stays on Settings and reduces the rail to five sections", async () => {
@@ -25,7 +30,9 @@ describe("Settings view", () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith("global", "ui.mode", "simple"));
     expect(location.hash).toBe("#/settings");
     // Settings stays open and the rail shows the 5 simple sections.
-    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5));
+    await waitFor(() =>
+      expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5),
+    );
     expect(screen.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
   });
 
@@ -41,7 +48,9 @@ describe("Settings view", () => {
     expect(save).toHaveBeenCalledWith("global", "search.provider", "off");
     expect(save).toHaveBeenCalledWith("global", "update.auto_check", false);
     expect(save).toHaveBeenCalledWith("global", "update.auto_download", false);
-    await waitFor(() => expect(within(screen.getByTestId("privacy-panel")).getByText("Offline rigorosa: attiva")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(within(screen.getByTestId("privacy-panel")).getByText("Offline rigorosa: attiva")).toBeInTheDocument(),
+    );
   });
 
   it("cloud masking and cloud image policy segmented controls persist workspace defaults", async () => {
@@ -84,9 +93,15 @@ describe("Settings view", () => {
     expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("en");
     expect(within(group("Language")).getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" }),
+    ).toBeInTheDocument();
     // Layer selector and server-provided schema titles/descriptions switch to English.
-    expect(within(group("Layer to write to")).getAllByRole("button").map((b) => b.textContent)).toEqual(["global", "device", "workspace"]);
+    expect(
+      within(group("Layer to write to"))
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["global", "device", "workspace"]);
     expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
     // Searching by English words matches the localized schema.
     const search = screen.getByRole("searchbox");
@@ -107,11 +122,15 @@ describe("Settings view", () => {
     await user.type(field, "12{Enter}");
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save).toHaveBeenCalledWith("global", "agents.budget.max_turns", 12);
-    const reset = await screen.findByRole("button", { name: /^Ripristina Budget di turni per run.* nello strato globale$/ });
+    const reset = await screen.findByRole("button", {
+      name: /^Ripristina Budget di turni per run.* nello strato globale$/,
+    });
     expect(field).toHaveValue("12");
     await user.click(reset);
     // The button stays, off, when the layer no longer has its own value.
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Ripristina Budget di turni per run/ })).toBeDisabled());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Ripristina Budget di turni per run/ })).toBeDisabled(),
+    );
     expect(save).toHaveBeenLastCalledWith("global", "agents.budget.max_turns", null);
   });
 

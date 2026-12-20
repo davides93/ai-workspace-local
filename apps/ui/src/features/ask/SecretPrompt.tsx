@@ -1,13 +1,13 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useApi } from "../../shared/api/context";
+import type { SecretRequest } from "../../shared/api/types";
 import { cx } from "../../shared/lib/cx";
 import { errorMessage } from "../../shared/lib/errors";
 import { qk } from "../../shared/query/keys";
-import type { SecretRequest } from "../../shared/api/types";
 import { Button, Icon } from "../../shared/ui";
-import { useSecretsAtRest } from "../security/api";
 import type { SecretItem } from "../chat/model/items";
+import { useSecretsAtRest } from "../security/api";
 import { secretClosedText, secretFailure } from "./model";
 import { useAnnounce, useFocusOnOpen } from "./useAskFocus";
 import "./ask.css";
@@ -34,7 +34,8 @@ function ClosedSecret({ req, outcome }: { req: SecretRequest; outcome: NonNullab
   );
 }
 
-type Sending = { status: "idle" } | { status: "sending" } | { status: "sent" } | { status: "forbidden" } | { status: "gone" };
+type Sending =
+  { status: "idle" } | { status: "sending" } | { status: "sent" } | { status: "forbidden" } | { status: "gone" };
 
 function OpenSecret({ req }: { req: SecretRequest }) {
   const api = useApi();
@@ -69,15 +70,23 @@ function OpenSecret({ req }: { req: SecretRequest }) {
 
   const finish = (e: unknown, sent: string): void => {
     const kind = secretFailure(e);
-    if (kind === "forbidden") return setState({ status: "forbidden" });
+    if (kind === "forbidden") {
+      setState({ status: "forbidden" });
+      return;
+    }
     if (kind === "closed") {
       setState({ status: "gone" });
-      return setError(t("ask.segreto_gia_chiuso"));
+      setError(t("ask.segreto_gia_chiuso"));
+      return;
     }
     setState({ status: "idle" });
     // The message is the server's: it should never repeat the value, and if it did it would not get on the screen.
     const reason = sent ? errorMessage(e).split(sent).join("•••") : errorMessage(e);
-    setError(kind === "rejected" ? t("ask.segreto_rifiutato", { error: reason }) : t("ask.risposta_non_inviata", { error: reason }));
+    setError(
+      kind === "rejected"
+        ? t("ask.segreto_rifiutato", { error: reason })
+        : t("ask.risposta_non_inviata", { error: reason }),
+    );
   };
 
   const provide = async () => {
@@ -124,42 +133,92 @@ function OpenSecret({ req }: { req: SecretRequest }) {
   const noteId = `${uid}-n`;
   const forbidden = state.status === "forbidden";
   return (
-    <form ref={root} className="ask ask-open ask-secret" aria-labelledby={titleId} aria-busy={state.status === "sending" || undefined} onSubmit={onSubmit} noValidate>
-      <p className="sr-only" role="status">{said}</p>
-      <span className="ask-eyebrow" aria-hidden="true">{t("ask.segreto_richiesto")}</span>
+    <form
+      ref={root}
+      className="ask ask-open ask-secret"
+      aria-labelledby={titleId}
+      aria-busy={state.status === "sending" || undefined}
+      onSubmit={onSubmit}
+      noValidate
+    >
+      <p className="sr-only" role="status">
+        {said}
+      </p>
+      <span className="ask-eyebrow" aria-hidden="true">
+        {t("ask.segreto_richiesto")}
+      </span>
       <header className="ask-head">
         <Icon name="lock" size={16} />
-        <strong id={titleId} className="ask-title">{req.label}</strong>
+        <strong id={titleId} className="ask-title">
+          {req.label}
+        </strong>
       </header>
       {req.reason && <p className="ask-reason">{req.reason}</p>}
       {req.destination && <p className="ask-dest">{t("ask.segreto_destinazione", { destination: req.destination })}</p>}
 
       {forbidden ? (
-        <p className="ask-message" role="alert"><b>{t("ask.segreto_dall_app_titolo")}</b> {t("ask.segreto_dall_app")}</p>
+        <p className="ask-message" role="alert">
+          <b>{t("ask.segreto_dall_app_titolo")}</b> {t("ask.segreto_dall_app")}
+        </p>
       ) : (
         <>
           <div className="ask-secret-field">
             <label htmlFor={fieldId}>{t("ask.segreto_campo", { label: req.label })}</label>
             <div className="ask-secret-row">
               <input
-                ref={field} id={fieldId} className="input mono" type={shown ? "text" : "password"} value={value} disabled={busy} data-ask-first
-                autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-describedby={noteId}
-                data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other"
+                ref={field}
+                id={fieldId}
+                className="input mono"
+                type={shown ? "text" : "password"}
+                value={value}
+                disabled={busy}
+                data-ask-first
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-describedby={noteId}
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                data-form-type="other"
                 onChange={(e) => setValue(e.target.value)}
               />
-              <Button size="sm" variant="ghost" aria-pressed={shown} disabled={busy} onClick={() => setShown((v) => !v)}>{t("ask.mostra_il_valore")}</Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={shown}
+                disabled={busy}
+                onClick={() => setShown((v) => !v)}
+              >
+                {t("ask.mostra_il_valore")}
+              </Button>
             </div>
           </div>
-          <p id={noteId} className="ask-hint-private"><Icon name="shield" size={14} /><span>{t("ask.segreto_riservato")}{kept && ` ${kept}`}</span></p>
+          <p id={noteId} className="ask-hint-private">
+            <Icon name="shield" size={14} />
+            <span>
+              {t("ask.segreto_riservato")}
+              {kept && ` ${kept}`}
+            </span>
+          </p>
         </>
       )}
 
-      {error && <p className="ask-error" role="alert">{error}</p>}
+      {error && (
+        <p className="ask-error" role="alert">
+          {error}
+        </p>
+      )}
 
       {!forbidden && (
         <div className="ask-actions">
-          <Button type="submit" variant="primary" icon="lock" disabled={busy || value === ""}>{state.status === "sending" ? t("ask.salvataggio_in_corso") : t("ask.salva")}</Button>
-          <Button variant="ghost" disabled={busy} onClick={() => void decline()}>{t("ask.non_ora")}</Button>
+          <Button type="submit" variant="primary" icon="lock" disabled={busy || value === ""}>
+            {state.status === "sending" ? t("ask.salvataggio_in_corso") : t("ask.salva")}
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => void decline()}>
+            {t("ask.non_ora")}
+          </Button>
         </div>
       )}
     </form>

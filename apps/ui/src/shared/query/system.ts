@@ -1,13 +1,12 @@
-import { useEffect } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { useApi, useOptionalApi } from "../api/context";
 import type { KillResult } from "../api/types";
+import { t } from "../i18n";
 import { isUnauthorized } from "../lib/errors";
 import { toast } from "../lib/toast";
 import { qk } from "./keys";
 import { useWorkspaceEventsConnected } from "./workspaceEvents";
-
-import { t } from "../i18n";
 /** Polling interval of the system snapshot (device, version, pairing code, peers). */
 export const SYSTEM_POLL_MS = 15_000;
 
@@ -80,9 +79,7 @@ export function formatKillSummary(result?: KillResult): string {
   if (result.channels > 0) parts.push(t("lib.kill_count_channels", { n: result.channels }));
   if (result.sidecars > 0) parts.push(t("lib.kill_count_sidecars", { n: result.sidecars }));
   if (result.browser) parts.push(t("lib.kill_count_browser"));
-  return parts.length > 0
-    ? t("lib.kill_summary", { items: parts.join(", ") })
-    : t("lib.kill_summary_idle");
+  return parts.length > 0 ? t("lib.kill_summary", { items: parts.join(", ") }) : t("lib.kill_summary_idle");
 }
 
 /** Emergency stop: runs, workflows, approvals, prompts, training, channels, proactive automation, sidecars and the controlled browser. */
@@ -105,6 +102,7 @@ export function useKill() {
       void qc.invalidateQueries({ queryKey: qk.secretRequests() });
       void qc.invalidateQueries({ queryKey: qk.browser() });
     },
-    onError: (e) => toast(t("lib.kill_switch_non_riuscito", { error: String(e instanceof Error ? e.message : e) }), "crit"),
+    onError: (e) =>
+      toast(t("lib.kill_switch_non_riuscito", { error: String(e instanceof Error ? e.message : e) }), "crit"),
   });
 }

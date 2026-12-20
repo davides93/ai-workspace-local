@@ -11,7 +11,8 @@ export const learningIt = {
   "learning.scarta": "Scarta",
   "learning.vedi_la_conversazione": "Vedi la conversazione",
   "learning.lezioni_da_rivedere": "Lezioni da rivedere",
-  "learning.nessuna_lezione_in_attesa_dopo": "Nessuna lezione in attesa. Dopo un pollice giù l'agente può proporre cosa ricordare: lo decidi tu.",
+  "learning.nessuna_lezione_in_attesa_dopo":
+    "Nessuna lezione in attesa. Dopo un pollice giù l'agente può proporre cosa ricordare: lo decidi tu.",
   "learning.vuoi_che_lo_ricordi": "Vuoi che lo ricordi?",
   "learning.conferma": "Conferma",
   "learning.ho_proposto_una_lezione_la": "Ho proposto una lezione: la trovi nella Panoramica",

@@ -1,6 +1,6 @@
 import type { WorkflowRun, WorkflowTrigger } from "../../../shared/api/types";
+import { tFields, t as tr } from "../../../shared/i18n";
 import { describeCron, nextCronRun } from "./cron";
-import { t as tr, tFields } from "../../../shared/i18n";
 
 /** The scheduler never fires an interval faster than this (`seconds.max(30)` in schedule.rs). */
 export const MIN_INTERVAL_S = 30;
@@ -20,24 +20,35 @@ export const joinInterval = (amount: number, unit: IntervalUnit): number => Math
 
 export function intervalLabel(seconds: number): string {
   const { amount, unit } = splitInterval(seconds);
-  return tr("workflows.every_interval", { amount, unit: unit === "s" ? "s" : unit === "min" ? "min" : amount === 1 ? tr("workflows.unit_hour") : "h" });
+  return tr("workflows.every_interval", {
+    amount,
+    unit: unit === "s" ? "s" : unit === "min" ? "min" : amount === 1 ? tr("workflows.unit_hour") : "h",
+  });
 }
 
 export const TRIGGER_KINDS: { kind: WorkflowTrigger["kind"]; label: string; hint: string }[] = [
   tFields({ kind: "manual" as const }, { label: "workflows.trigger_manual", hint: "workflows.trigger_manual_hint" }),
   tFields({ kind: "cron" as const }, { label: "workflows.trigger_cron", hint: "workflows.trigger_cron_hint" }),
-  tFields({ kind: "interval" as const }, { label: "workflows.trigger_interval", hint: "workflows.trigger_interval_hint" }),
+  tFields(
+    { kind: "interval" as const },
+    { label: "workflows.trigger_interval", hint: "workflows.trigger_interval_hint" },
+  ),
   tFields({ kind: "file" as const }, { label: "workflows.trigger_file", hint: "workflows.trigger_file_hint" }),
   tFields({ kind: "webhook" as const }, { label: "workflows.trigger_webhook", hint: "workflows.trigger_webhook_hint" }),
 ];
 
 export function triggerLabel(t: WorkflowTrigger): string {
   switch (t.kind) {
-    case "manual": return tr("workflows.trigger_manual");
-    case "interval": return intervalLabel(t.seconds);
-    case "cron": return describeCron(t.expr) ?? tr("workflows.cron_label", { expr: t.expr });
-    case "file": return tr("workflows.file_changed", { path: t.path });
-    case "webhook": return tr("workflows.trigger_webhook");
+    case "manual":
+      return tr("workflows.trigger_manual");
+    case "interval":
+      return intervalLabel(t.seconds);
+    case "cron":
+      return describeCron(t.expr) ?? tr("workflows.cron_label", { expr: t.expr });
+    case "file":
+      return tr("workflows.file_changed", { path: t.path });
+    case "webhook":
+      return tr("workflows.trigger_webhook");
   }
 }
 
@@ -54,7 +65,10 @@ export interface TriggerSummary {
  * an interval is only estimated from the last run, because the real timer starts with the service.
  * A disabled workflow has no next start.
  */
-export function summarizeTrigger(t: WorkflowTrigger, opts: { enabled: boolean; lastRun?: Pick<WorkflowRun, "started_at">; now?: Date }): TriggerSummary {
+export function summarizeTrigger(
+  t: WorkflowTrigger,
+  opts: { enabled: boolean; lastRun?: Pick<WorkflowRun, "started_at">; now?: Date },
+): TriggerSummary {
   const label = triggerLabel(t);
   const now = opts.now ?? new Date();
   if (!opts.enabled) {

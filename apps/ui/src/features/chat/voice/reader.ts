@@ -4,7 +4,7 @@
  * directly: the engine call, the neural playback and the system voice come in as `deps`.
  */
 import type { TtsStatus } from "../../../shared/api/types";
-import { guessLanguage, neuralFor, neuralPieces, speakPieces, type NeuralDeps } from "./neural";
+import { guessLanguage, type NeuralDeps, neuralFor, neuralPieces, speakPieces } from "./neural";
 
 export interface ReaderDeps extends NeuralDeps {
   /** Reads `text` with the preferred local system voice; resolves when done or aborted. Does nothing without a voice. */

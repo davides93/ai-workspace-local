@@ -1,6 +1,14 @@
 import { expect, openApp, test } from "../support/app";
 import { chatWith, FAKE_TOKEN, whereIs } from "../support/ask";
-import { appLinks, conversation, FAKE_KEY, goSimpleWithPalette, linksOutsideChat, messageBox, startDownloadThenGoSimple } from "../support/simple";
+import {
+  appLinks,
+  conversation,
+  FAKE_KEY,
+  goSimpleWithPalette,
+  linksOutsideChat,
+  messageBox,
+  startDownloadThenGoSimple,
+} from "../support/simple";
 
 // The simple interface is one chat: every other address leads to it, nothing in it leads to a hidden section, and what used to
 // be done in those sections is done from the chat (the assistant) or from its menu. Developer mode stays as it was.
@@ -19,7 +27,17 @@ test.describe("addresses", () => {
   }
 
   // Known Developer-only routes show the Developer-view interstitial instead of redirecting silently.
-  const devOnly = ["/runtimes/llama-server", "/security/policy", "/teach", "/documents", "/inbox", "/devices", "/evals", "tools", "runtimes"];
+  const devOnly = [
+    "/runtimes/llama-server",
+    "/security/policy",
+    "/teach",
+    "/documents",
+    "/inbox",
+    "/devices",
+    "/evals",
+    "tools",
+    "runtimes",
+  ];
   for (const address of devOnly) {
     test(`${address} shows Developer-view interstitial`, async ({ page }) => {
       await openApp(page, address);
@@ -55,20 +73,28 @@ test.describe("the mode is the configuration's, not the one kept on the device",
       w.__stored = localStorage.getItem("aiw.ui.mode");
       window.addEventListener("hashchange", () => w.__hashes.push(location.hash));
     }, stored);
-  const hashes = (page: import("@playwright/test").Page) => page.evaluate(() => (window as unknown as { __hashes: string[] }).__hashes);
+  const hashes = (page: import("@playwright/test").Page) =>
+    page.evaluate(() => (window as unknown as { __hashes: string[] }).__hashes);
 
-  test("Developer in the configuration and no mode kept on the device: #/runtimes opens and is never redirected", async ({ page }) => {
+  test("Developer in the configuration and no mode kept on the device: #/runtimes opens and is never redirected", async ({
+    page,
+  }) => {
     await recordHashes(page);
     await openApp(page, "/runtimes", { mode: "developer" });
     await expect(page.getByRole("heading", { name: "Runtime", level: 1 })).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as { __stored: string | null }).__stored), "nothing was kept on the device").toBeNull();
+    expect(
+      await page.evaluate(() => (window as unknown as { __stored: string | null }).__stored),
+      "nothing was kept on the device",
+    ).toBeNull();
     expect(await hashes(page), "the address never changed").toEqual([]);
     await expect(page).toHaveURL(/#\/runtimes$/);
     // The shell follows the configuration: the device now keeps the mode.
     await expect.poll(() => page.evaluate(() => localStorage.getItem("aiw.ui.mode"))).toBe("developer");
   });
 
-  test("Developer in the configuration and `simple` kept on the device (stale): still opens, never redirected", async ({ page }) => {
+  test("Developer in the configuration and `simple` kept on the device (stale): still opens, never redirected", async ({
+    page,
+  }) => {
     await recordHashes(page, "simple");
     await openApp(page, "/security/hooks", { mode: "developer" });
     await expect(page.getByRole("heading", { name: "Sicurezza", level: 1 })).toBeVisible();
@@ -76,7 +102,9 @@ test.describe("the mode is the configuration's, not the one kept on the device",
     await expect(page).toHaveURL(/#\/security\/hooks$/);
   });
 
-  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address shows the Developer-view interstitial", async ({ page }) => {
+  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address shows the Developer-view interstitial", async ({
+    page,
+  }) => {
     await recordHashes(page, "developer");
     await openApp(page, "/runtimes");
     await expect(page).toHaveURL(/#\/runtimes$/);
@@ -96,7 +124,27 @@ test.describe("the mode is the configuration's, not the one kept on the device",
       await expect(btn).toHaveAttribute("aria-expanded", "true");
     }
     // Every section of the rail, by its name in developer mode.
-    for (const name of ["Panoramica", "Workspace", "Proposte", "Agenti", "Insegna", "Documenti", "Canali", "Team", "Workflow", "Valutazioni", "Tool, MCP e browser", "Integrazioni", "Modelli", "Runtime", "Dispositivi", "Addestramento", "Sicurezza", "Attività", "Impostazioni"]) {
+    for (const name of [
+      "Panoramica",
+      "Workspace",
+      "Proposte",
+      "Agenti",
+      "Insegna",
+      "Documenti",
+      "Canali",
+      "Team",
+      "Workflow",
+      "Valutazioni",
+      "Tool, MCP e browser",
+      "Integrazioni",
+      "Modelli",
+      "Runtime",
+      "Dispositivi",
+      "Addestramento",
+      "Sicurezza",
+      "Attività",
+      "Impostazioni",
+    ]) {
       // A badge (the count of proposals) can follow the name.
       await expect(nav.getByRole("link", { name: new RegExp(`^${name}`) }), name).toBeVisible();
     }
@@ -107,7 +155,9 @@ test.describe("the mode is the configuration's, not the one kept on the device",
 });
 
 test.describe("nothing leads to a hidden section", () => {
-  test("the conversation, the menu, the palette and the notes of a failed session link to the chat only", async ({ page }) => {
+  test("the conversation, the menu, the palette and the notes of a failed session link to the chat only", async ({
+    page,
+  }) => {
     await openApp(page, "/chat/ses_bug");
     await expect(conversation(page).getByText("Errore del runtime", { exact: true })).toBeVisible();
     expect(linksOutsideChat(await appLinks(page))).toEqual([]);
@@ -122,7 +172,9 @@ test.describe("nothing leads to a hidden section", () => {
     expect(linksOutsideChat(await appLinks(page)), "palette").toEqual([]);
   });
 
-  test("the desktop rail shows the 5 simple sections with pinned kill switch and the sidebar footer hosts the menu", async ({ page }) => {
+  test("the desktop rail shows the 5 simple sections with pinned kill switch and the sidebar footer hosts the menu", async ({
+    page,
+  }) => {
     await openApp(page, "/chat");
     const nav = page.getByRole("navigation", { name: "Sezioni" });
     await expect(nav.locator("a.nav-item")).toHaveCount(5);
@@ -176,10 +228,16 @@ test.describe("notes of the conversation", () => {
     await expect(open).toBeFocused();
   });
 
-  test("«Rifletti» from the list: the toast sends to the conversation, not to the Panoramica that is not there", async ({ page }) => {
+  test("«Rifletti» from the list: the toast sends to the conversation, not to the Panoramica that is not there", async ({
+    page,
+  }) => {
     await openApp(page, "/chat/ses_pdf");
     const sessions = page.getByRole("navigation", { name: "Elenco delle sessioni" });
-    await sessions.getByRole("listitem").filter({ hasText: "Riordino PDF in Downloads" }).getByRole("button", { name: "Rifletti su questa conversazione" }).click();
+    await sessions
+      .getByRole("listitem")
+      .filter({ hasText: "Riordino PDF in Downloads" })
+      .getByRole("button", { name: "Rifletti su questa conversazione" })
+      .click();
     const toast = page.getByRole("status").filter({ hasText: "Ho proposto una lezione" });
     await expect(toast).toHaveText("Ho proposto una lezione: la trovi nella conversazione, con «Vuoi che lo ricordi?»");
     await expect(toast).not.toContainText("Panoramica");
@@ -190,8 +248,14 @@ test.describe("notes of the conversation", () => {
   test("«Rifletti» in Sviluppatore: the toast still points to the Panoramica", async ({ page }) => {
     await openApp(page, "/chat/ses_pdf", { mode: "developer" });
     const sessions = page.getByRole("navigation", { name: "Elenco delle sessioni" });
-    await sessions.getByRole("listitem").filter({ hasText: "Riordino PDF in Downloads" }).getByRole("button", { name: "Rifletti su questa conversazione" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Ho proposto una lezione" })).toHaveText("Ho proposto una lezione: la trovi nella Panoramica");
+    await sessions
+      .getByRole("listitem")
+      .filter({ hasText: "Riordino PDF in Downloads" })
+      .getByRole("button", { name: "Rifletti su questa conversazione" })
+      .click();
+    await expect(page.getByRole("status").filter({ hasText: "Ho proposto una lezione" })).toHaveText(
+      "Ho proposto una lezione: la trovi nella Panoramica",
+    );
   });
 
   test("the session is the Assistente's: no agent in the header, the model as text", async ({ page }) => {
@@ -220,7 +284,9 @@ test.describe("the assistant from the chat", () => {
     await expect(page.getByRole("navigation", { name: "Sezioni" }).locator("a.nav-item")).toHaveCount(5);
   });
 
-  test("a new session is the Assistente's and the scripted requests work from it: the question, and the protected field for a token", async ({ page }) => {
+  test("a new session is the Assistente's and the scripted requests work from it: the question, and the protected field for a token", async ({
+    page,
+  }) => {
     // «Nuova» in the sessions list: no agent is chosen, the session is the Assistente's.
     await chatWith(page, "Scarica un modello");
     const list = page.getByRole("navigation", { name: "Elenco delle sessioni" });
@@ -252,7 +318,10 @@ test.describe("the assistant from the chat", () => {
     expect(await whereIs(page, [FAKE_TOKEN])).toEqual([]);
   });
 
-  for (const size of [{ name: "1440", width: 1440, height: 900 }, { name: "390", width: 390, height: 844 }]) {
+  for (const size of [
+    { name: "1440", width: 1440, height: 900 },
+    { name: "390", width: 390, height: 844 },
+  ]) {
     test(`${size.name}: the simple interface has no run panel and leads to the chat only`, async ({ page }) => {
       await page.setViewportSize({ width: size.width, height: size.height });
       await openApp(page, "/chat/ses_pdf");
@@ -273,7 +342,9 @@ test.describe("the assistant from the chat", () => {
 });
 
 test.describe("email drafts of the assistant", () => {
-  test("a strip above the message box opens the drafts to review, which are the same cards as in Canali, and sends nothing by itself", async ({ page }) => {
+  test("a strip above the message box opens the drafts to review, which are the same cards as in Canali, and sends nothing by itself", async ({
+    page,
+  }) => {
     await openApp(page, "/chat", { scenario: "mail" });
     await page.getByRole("button", { name: "Nuova", exact: true }).click();
     const strip = page.getByRole("region", { name: "Bozze di posta da rivedere" });
@@ -334,10 +405,17 @@ test.describe("a secret typed in the message box", () => {
     await expect(conversation(page).getByText(`Ecco la chiave ${FAKE_KEY}`)).toBeVisible();
   });
 
-  for (const session of [{ id: "ses_pdf", agent: "Operatore" }, { id: "ses_bug", agent: "Coder" }]) {
-    test(`in a session of the ${session.agent}, which cannot ask for the protected field: the warning stays, the button does not come`, async ({ page }) => {
+  for (const session of [
+    { id: "ses_pdf", agent: "Operatore" },
+    { id: "ses_bug", agent: "Coder" },
+  ]) {
+    test(`in a session of the ${session.agent}, which cannot ask for the protected field: the warning stays, the button does not come`, async ({
+      page,
+    }) => {
       await openApp(page, `/chat/${session.id}`);
-      await expect(page.getByRole("list", { name: "Come lavora questa sessione" }).getByText(session.agent)).toBeVisible();
+      await expect(
+        page.getByRole("list", { name: "Come lavora questa sessione" }).getByText(session.agent),
+      ).toBeVisible();
       const box = messageBox(page);
       const warning = page.getByRole("status").filter({ hasText: "Sembra una chiave o un token" });
       await box.fill(`Usa questa chiave ${FAKE_KEY} per il servizio`);
@@ -349,7 +427,9 @@ test.describe("a secret typed in the message box", () => {
     });
   }
 
-  test("developer mode also warns without blocking sending, and omits the protected-field button when the agent cannot request one", async ({ page }) => {
+  test("developer mode also warns without blocking sending, and omits the protected-field button when the agent cannot request one", async ({
+    page,
+  }) => {
     await openApp(page, "/chat/ses_pdf", { mode: "developer" });
     const box = messageBox(page);
     const warning = page.getByRole("status").filter({ hasText: "Sembra una chiave o un token" });
@@ -372,7 +452,9 @@ test.describe("a secret typed in the message box", () => {
 });
 
 test.describe("downloads", () => {
-  test("a download going on shows in a strip above the message box, with its progress, and the strip goes away when it is done", async ({ page }) => {
+  test("a download going on shows in a strip above the message box, with its progress, and the strip goes away when it is done", async ({
+    page,
+  }) => {
     await openApp(page, "/models/explore", { mode: "developer" });
     await startDownloadThenGoSimple(page);
     const strip = page.getByRole("region", { name: "Download in corso" });
@@ -397,12 +479,17 @@ test.describe("downloads", () => {
 });
 
 test.describe("update notice", () => {
-  test("in the rail it opens the updater in a dialog (the settings page is not there); in developer mode it is a link to the settings", async ({ page }) => {
+  test("in the rail it opens the updater in a dialog (the settings page is not there); in developer mode it is a link to the settings", async ({
+    page,
+  }) => {
     // The demo finds a new version when asked to check; the notice is in the rail as soon as there is one.
     await openApp(page, "/settings", { mode: "developer" });
     await page.locator(".upd").getByRole("button", { name: "Controlla ora" }).click();
     const rail = page.getByRole("navigation", { name: "Sezioni" });
-    await expect(rail.getByRole("link", { name: /^Aggiornamento .*disponibile/ })).toHaveAttribute("href", "#/settings");
+    await expect(rail.getByRole("link", { name: /^Aggiornamento .*disponibile/ })).toHaveAttribute(
+      "href",
+      "#/settings",
+    );
 
     await goSimpleWithPalette(page);
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
@@ -421,7 +508,9 @@ test.describe("update notice", () => {
 });
 
 test.describe("proactive assistant in simple chat", () => {
-  test("shows the ambient strip and rail badge, opens the slide-over drawer, and keeps every link inside /chat", async ({ page }) => {
+  test("shows the ambient strip and rail badge, opens the slide-over drawer, and keeps every link inside /chat", async ({
+    page,
+  }) => {
     await openApp(page, "/chat/ses_pdf");
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
     await expect(sidebar.getByRole("button", { name: "Altro 2 proposte in attesa", exact: true })).toBeVisible();
@@ -455,7 +544,9 @@ test.describe("proactive assistant in simple chat", () => {
     await expect(drawer.locator("article.ib-card")).toHaveCount(0);
     await expect(drawer.getByRole("region", { name: "Lavori in background" })).toBeVisible();
     await expect(drawer.getByRole("region", { name: "Fatte" })).toBeVisible();
-    await expect(drawer.getByRole("region", { name: "Fatte" }).getByRole("link", { name: "Apri la chat" }).first()).toBeVisible();
+    await expect(
+      drawer.getByRole("region", { name: "Fatte" }).getByRole("link", { name: "Apri la chat" }).first(),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
     await expect(strip).toContainText("1 lavoro in corso");
@@ -470,7 +561,9 @@ test.describe("proactive assistant in simple chat", () => {
     await expect(menuWrap.locator(".nav-badge")).toHaveText("2");
   });
 
-  test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({ page }) => {
+  test("MoreSheet toggles proactive level, recovers from Kill Switch, and empty chat offers one-click opt-in when off", async ({
+    page,
+  }) => {
     await openApp(page, "/chat/ses_pdf");
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
     await sidebar.getByRole("button", { name: "Altro" }).click();

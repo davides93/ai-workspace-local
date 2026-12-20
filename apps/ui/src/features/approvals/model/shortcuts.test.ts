@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { APPROVAL_SHORTCUT_ALLOW, APPROVAL_SHORTCUT_DENY, approvalShortcut, moveSelection, pendingLabel } from "./shortcuts";
+import {
+  APPROVAL_SHORTCUT_ALLOW,
+  APPROVAL_SHORTCUT_DENY,
+  approvalShortcut,
+  moveSelection,
+  pendingLabel,
+} from "./shortcuts";
 
-const key = (k: string, extra: Partial<Parameters<typeof approvalShortcut>[0]> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...extra });
+const key = (k: string, extra: Partial<Parameters<typeof approvalShortcut>[0]> = {}) => ({
+  key: k,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  ...extra,
+});
 
 describe("approval shortcuts", () => {
   it("maps Alt+Shift+A to allow and Alt+Shift+N to deny, in either case", () => {
@@ -9,12 +22,20 @@ describe("approval shortcuts", () => {
     expect(approvalShortcut(key("A", { altKey: true, shiftKey: true }), { count: 1, typing: false })).toBe("allow");
     expect(approvalShortcut(key("n", { altKey: true, shiftKey: true }), { count: 1, typing: false })).toBe("deny");
     expect(approvalShortcut(key("N", { altKey: true, shiftKey: true }), { count: 2, typing: false })).toBe("deny");
-    expect(approvalShortcut(key("A", { code: "KeyA", altKey: true, shiftKey: true }), { count: 1, typing: false })).toBe("allow");
-    expect(approvalShortcut(key("N", { code: "KeyN", altKey: true, shiftKey: true }), { count: 1, typing: false })).toBe("deny");
+    expect(
+      approvalShortcut(key("A", { code: "KeyA", altKey: true, shiftKey: true }), { count: 1, typing: false }),
+    ).toBe("allow");
+    expect(
+      approvalShortcut(key("N", { code: "KeyN", altKey: true, shiftKey: true }), { count: 1, typing: false }),
+    ).toBe("deny");
   });
   it("matches macOS Option+Shift composed keys via e.code", () => {
-    expect(approvalShortcut(key("Å", { code: "KeyA", altKey: true, shiftKey: true }), { count: 1, typing: false })).toBe("allow");
-    expect(approvalShortcut(key("ˆ", { code: "KeyN", altKey: true, shiftKey: true }), { count: 1, typing: false })).toBe("deny");
+    expect(
+      approvalShortcut(key("Å", { code: "KeyA", altKey: true, shiftKey: true }), { count: 1, typing: false }),
+    ).toBe("allow");
+    expect(
+      approvalShortcut(key("ˆ", { code: "KeyN", altKey: true, shiftKey: true }), { count: 1, typing: false }),
+    ).toBe("deny");
   });
   it("ignores unmodified letters, wrong modifiers, typing, or already handled events", () => {
     expect(approvalShortcut(key("a"), { count: 1, typing: false })).toBeNull();
@@ -25,11 +46,30 @@ describe("approval shortcuts", () => {
     expect(approvalShortcut(key("A", { shiftKey: true }), { count: 1, typing: false })).toBeNull();
     expect(approvalShortcut(key("a", { ctrlKey: true }), { count: 1, typing: false })).toBeNull();
     expect(approvalShortcut(key("n", { metaKey: true }), { count: 1, typing: false })).toBeNull();
-    expect(approvalShortcut(key("A", { code: "KeyA", ctrlKey: true, altKey: true, shiftKey: true }), { count: 1, typing: false })).toBeNull();
-    expect(approvalShortcut(key("N", { code: "KeyN", metaKey: true, altKey: true, shiftKey: true }), { count: 1, typing: false })).toBeNull();
-    expect(approvalShortcut(key("A", { code: "KeyA", altKey: true, shiftKey: true }), { count: 1, typing: true })).toBeNull();
-    expect(approvalShortcut(key("A", { code: "KeyA", altKey: true, shiftKey: true, defaultPrevented: true }), { count: 1, typing: false })).toBeNull();
-    expect(approvalShortcut(key("x", { code: "KeyX", altKey: true, shiftKey: true }), { count: 1, typing: false })).toBeNull();
+    expect(
+      approvalShortcut(key("A", { code: "KeyA", ctrlKey: true, altKey: true, shiftKey: true }), {
+        count: 1,
+        typing: false,
+      }),
+    ).toBeNull();
+    expect(
+      approvalShortcut(key("N", { code: "KeyN", metaKey: true, altKey: true, shiftKey: true }), {
+        count: 1,
+        typing: false,
+      }),
+    ).toBeNull();
+    expect(
+      approvalShortcut(key("A", { code: "KeyA", altKey: true, shiftKey: true }), { count: 1, typing: true }),
+    ).toBeNull();
+    expect(
+      approvalShortcut(key("A", { code: "KeyA", altKey: true, shiftKey: true, defaultPrevented: true }), {
+        count: 1,
+        typing: false,
+      }),
+    ).toBeNull();
+    expect(
+      approvalShortcut(key("x", { code: "KeyX", altKey: true, shiftKey: true }), { count: 1, typing: false }),
+    ).toBeNull();
   });
   it("uses the arrows only when unmodified and there is something to move to", () => {
     expect(approvalShortcut(key("ArrowDown"), { count: 1, typing: false })).toBeNull();

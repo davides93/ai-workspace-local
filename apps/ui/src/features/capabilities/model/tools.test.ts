@@ -1,16 +1,44 @@
 import { describe, expect, it } from "vitest";
 import type { ToolInfo } from "../../../shared/api/types";
-import { capabilityStatus, countEnabled, groupState, groupTools, isInternalTool, matchesTool, serverTools, shortToolName, switchableTools, toolCategory } from "./tools";
+import {
+  capabilityStatus,
+  countEnabled,
+  groupState,
+  groupTools,
+  isInternalTool,
+  matchesTool,
+  serverTools,
+  shortToolName,
+  switchableTools,
+  toolCategory,
+} from "./tools";
 
 const tool = (name: string, over: Partial<ToolInfo> = {}): ToolInfo => ({
-  name, description: `descrizione di ${name}`, source: "builtin", risk: "read", enabled: true, available: true, parameters: {}, ...over,
+  name,
+  description: `descrizione di ${name}`,
+  source: "builtin",
+  risk: "read",
+  enabled: true,
+  available: true,
+  parameters: {},
+  ...over,
 });
-const mcp = (server: string, name: string, over: Partial<ToolInfo> = {}) => tool(`mcp__${server}__${name}`, { source: "mcp", server, risk: "network", ...over });
+const mcp = (server: string, name: string, over: Partial<ToolInfo> = {}) =>
+  tool(`mcp__${server}__${name}`, { source: "mcp", server, risk: "network", ...over });
 
 const ALL: ToolInfo[] = [
-  tool("read_file"), tool("write_file", { risk: "write" }), tool("shell", { risk: "exec" }), tool("web_fetch", { risk: "network" }),
-  tool("browser_navigate", { risk: "network" }), tool("browser_click", { risk: "computer" }), tool("computer_click", { risk: "computer" }),
-  tool("todo", { source: "internal" }), tool("code", { source: "internal" }), tool("mystery"), mcp("github", "list_issues"), mcp("filesystem", "search_files", { enabled: false }),
+  tool("read_file"),
+  tool("write_file", { risk: "write" }),
+  tool("shell", { risk: "exec" }),
+  tool("web_fetch", { risk: "network" }),
+  tool("browser_navigate", { risk: "network" }),
+  tool("browser_click", { risk: "computer" }),
+  tool("computer_click", { risk: "computer" }),
+  tool("todo", { source: "internal" }),
+  tool("code", { source: "internal" }),
+  tool("mystery"),
+  mcp("github", "list_issues"),
+  mcp("filesystem", "search_files", { enabled: false }),
 ];
 
 describe("toolCategory", () => {
@@ -49,7 +77,17 @@ describe("shortToolName", () => {
 
 describe("groupTools", () => {
   it("orders built-in groups first and MCP servers by name", () => {
-    expect(groupTools(ALL).map((g) => g.id)).toEqual(["files", "shell", "web", "browser", "computer", "internal", "other", "mcp:filesystem", "mcp:github"]);
+    expect(groupTools(ALL).map((g) => g.id)).toEqual([
+      "files",
+      "shell",
+      "web",
+      "browser",
+      "computer",
+      "internal",
+      "other",
+      "mcp:filesystem",
+      "mcp:github",
+    ]);
     expect(groupTools(ALL).find((g) => g.id === "internal")?.title).toBe("Interni");
     expect(groupTools(ALL).find((g) => g.id === "mcp:github")?.title).toBe("MCP · github");
   });
@@ -96,11 +134,17 @@ describe("capabilityStatus", () => {
     expect(capabilityStatus([])).toEqual({ status: "absent" });
   });
   it("is unavailable with the reason when no tool can run", () => {
-    const off = [tool("computer_click", { available: false, unavailable_reason: "build senza computer-use" }), tool("computer_key", { available: false })];
+    const off = [
+      tool("computer_click", { available: false, unavailable_reason: "build senza computer-use" }),
+      tool("computer_key", { available: false }),
+    ];
     expect(capabilityStatus(off)).toEqual({ status: "unavailable", reason: "build senza computer-use" });
   });
   it("is partial when some are unavailable or switched off, off when all are", () => {
-    expect(capabilityStatus([tool("a"), tool("b", { available: false, unavailable_reason: "x" })])).toEqual({ status: "partial", reason: "x" });
+    expect(capabilityStatus([tool("a"), tool("b", { available: false, unavailable_reason: "x" })])).toEqual({
+      status: "partial",
+      reason: "x",
+    });
     expect(capabilityStatus([tool("a"), tool("b", { enabled: false })]).status).toBe("partial");
     expect(capabilityStatus([tool("a", { enabled: false }), tool("b", { enabled: false })]).status).toBe("off");
   });

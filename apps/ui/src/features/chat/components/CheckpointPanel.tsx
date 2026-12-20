@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import type { CheckpointInfo } from "../../../shared/api/types";
+import { t, tNode } from "../../../shared/i18n";
 import { qk } from "../../../shared/query/keys";
 import { Button, Dialog } from "../../../shared/ui";
-import type { CheckpointInfo } from "../../../shared/api/types";
 import { useCheckpoints, useRewind } from "../api";
-
-import { t, tNode } from "../../../shared/i18n";
 /** Files a run changed or created, with the way back: put the originals back and delete what the run created. */
 export function CheckpointPanel({ sessionId, running }: { sessionId: string; running: boolean }) {
   const qc = useQueryClient();
@@ -29,8 +28,13 @@ export function CheckpointPanel({ sessionId, running }: { sessionId: string; run
         {items.map((c) => (
           <li key={c.run_id}>
             <span className="mono">{c.run_id}</span>
-            <span className="faint text-sm"> {t("chat.da_ripristinare_da_eliminare", { length: c.restore.length, length2: c.delete.length })}</span>
-            <Button size="sm" disabled={running} onClick={() => setTarget(c)}>{t("chat.ripristina_i_file")}</Button>
+            <span className="faint text-sm">
+              {" "}
+              {t("chat.da_ripristinare_da_eliminare", { length: c.restore.length, length2: c.delete.length })}
+            </span>
+            <Button size="sm" disabled={running} onClick={() => setTarget(c)}>
+              {t("chat.ripristina_i_file")}
+            </Button>
           </li>
         ))}
       </ul>
@@ -46,7 +50,11 @@ function FileList({ title, files }: { title: string; files: string[] }) {
     <>
       <h4 className="text-sm">{title}</h4>
       <ul className="ws-changed" aria-label={title}>
-        {files.map((f) => <li key={f}><span className="mono">{f}</span></li>)}
+        {files.map((f) => (
+          <li key={f}>
+            <span className="mono">{f}</span>
+          </li>
+        ))}
       </ul>
     </>
   );
@@ -62,8 +70,14 @@ function RewindDialog({ sessionId, info, onClose }: { sessionId: string; info: C
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose} data-autofocus>{t("chat.annulla")}</Button>
-          <Button variant="danger" disabled={rewind.isPending} onClick={() => rewind.mutate(info.run_id, { onSuccess: onClose })}>
+          <Button onClick={onClose} data-autofocus>
+            {t("chat.annulla")}
+          </Button>
+          <Button
+            variant="danger"
+            disabled={rewind.isPending}
+            onClick={() => rewind.mutate(info.run_id, { onSuccess: onClose })}
+          >
             {rewind.isPending ? t("chat.ripristino") : t("chat.ripristina")}
           </Button>
         </>

@@ -2,24 +2,70 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../../shared/api/http";
 import type { BrowserState } from "../../shared/api/types";
 import {
-  clickInput, clipDialogMessage, connectionText, controlsFor, dialogShape, fractionIn, frameAlt, frameDelay, hidesAfterAction, hidesBrowser, keyAction, MAX_DIALOG_CHARS, normalizeState, notes, pageLine,
-  scrollInput, shortStatus, showsBrowser, splitText, statePollInterval, statusPhrase, wheelPixels, type KeyLike,
+  clickInput,
+  clipDialogMessage,
+  connectionText,
+  controlsFor,
+  dialogShape,
+  fractionIn,
+  frameAlt,
+  frameDelay,
+  hidesAfterAction,
+  hidesBrowser,
+  type KeyLike,
+  keyAction,
+  MAX_DIALOG_CHARS,
+  normalizeState,
+  notes,
+  pageLine,
+  scrollInput,
+  shortStatus,
+  showsBrowser,
+  splitText,
+  statePollInterval,
+  statusPhrase,
+  wheelPixels,
 } from "./model";
 
 const state = (s: Partial<BrowserState> = {}): BrowserState => ({
-  running: true, headless: false, mode: "agent", agent_busy: false, stale: false, handover: null,
-  page: { title: "Accedi", host: "example.com", secure: true }, dialog: null, focus: null, ...s,
+  running: true,
+  headless: false,
+  mode: "agent",
+  agent_busy: false,
+  stale: false,
+  handover: null,
+  page: { title: "Accedi", host: "example.com", secure: true },
+  dialog: null,
+  focus: null,
+  ...s,
 });
 const handover = { question_id: "ask_1", run_id: "run_1", reason: "Accedi" };
 
 describe("normalizeState", () => {
   it("keeps a state of the contract as it is", () => {
-    const full = state({ mode: "human", agent_busy: true, stale: true, handover, dialog: { kind: "prompt", message: "Nome?", default_text: "x" }, focus: "campo password «Chiave»" });
+    const full = state({
+      mode: "human",
+      agent_busy: true,
+      stale: true,
+      handover,
+      dialog: { kind: "prompt", message: "Nome?", default_text: "x" },
+      focus: "campo password «Chiave»",
+    });
     expect(normalizeState(JSON.parse(JSON.stringify(full)))).toEqual(full);
   });
   it("gives the quiet value to what is missing or wrong: the agent drives, nothing waits", () => {
-    expect(normalizeState({ running: true, mode: "robot", handover: { run_id: "r" }, page: "x", dialog: 3, focus: "" })).toEqual({
-      running: true, headless: false, mode: "agent", agent_busy: false, stale: false, handover: null, page: null, dialog: null, focus: null,
+    expect(
+      normalizeState({ running: true, mode: "robot", handover: { run_id: "r" }, page: "x", dialog: 3, focus: "" }),
+    ).toEqual({
+      running: true,
+      headless: false,
+      mode: "agent",
+      agent_busy: false,
+      stale: false,
+      handover: null,
+      page: null,
+      dialog: null,
+      focus: null,
     });
   });
   it("is null for what is not a state", () => {
@@ -31,11 +77,26 @@ describe("what hides the browser", () => {
   it("403 (a paired device) and 404 (an older backend) hide it; nothing else does", () => {
     expect(hidesBrowser(new ApiError(403, "no"))).toBe(true);
     expect(hidesBrowser(new ApiError(404, "no"))).toBe(true);
-    for (const e of [new ApiError(409, "x"), new ApiError(500, "x"), new ApiError(401, "x"), new TypeError("Failed to fetch"), new Error("403"), null]) expect(hidesBrowser(e)).toBe(false);
+    for (const e of [
+      new ApiError(409, "x"),
+      new ApiError(500, "x"),
+      new ApiError(401, "x"),
+      new TypeError("Failed to fetch"),
+      new Error("403"),
+      null,
+    ])
+      expect(hidesBrowser(e)).toBe(false);
   });
   it("a failed ACTION hides the browser only with a 403: a 404 or 409 there (the window was answered elsewhere, not your turn) leaves it, with its message", () => {
     expect(hidesAfterAction(new ApiError(403, "no"))).toBe(true);
-    for (const e of [new ApiError(404, "nessuna finestra"), new ApiError(409, "prima prendi il controllo"), new ApiError(400, "x"), new ApiError(500, "x"), new TypeError("Failed to fetch"), null]) {
+    for (const e of [
+      new ApiError(404, "nessuna finestra"),
+      new ApiError(409, "prima prendi il controllo"),
+      new ApiError(400, "x"),
+      new ApiError(500, "x"),
+      new TypeError("Failed to fetch"),
+      null,
+    ]) {
       expect(hidesAfterAction(e), String(e)).toBe(false);
     }
     // A read still hides it with a 404 (an older backend has no such route).
@@ -82,22 +143,51 @@ describe("what the state says", () => {
 
 describe("what each state allows", () => {
   it("while the agent drives: pause and take", () => {
-    expect(controlsFor(state())).toEqual({ canPause: true, canResume: false, canTake: true, canGiveBack: false, canType: false, canAnswerDialog: false });
+    expect(controlsFor(state())).toEqual({
+      canPause: true,
+      canResume: false,
+      canTake: true,
+      canGiveBack: false,
+      canType: false,
+      canAnswerDialog: false,
+    });
   });
   it("while paused: resume and take", () => {
-    expect(controlsFor(state({ mode: "paused" }))).toEqual({ canPause: false, canResume: true, canTake: true, canGiveBack: false, canType: false, canAnswerDialog: false });
+    expect(controlsFor(state({ mode: "paused" }))).toEqual({
+      canPause: false,
+      canResume: true,
+      canTake: true,
+      canGiveBack: false,
+      canType: false,
+      canAnswerDialog: false,
+    });
   });
   it("while the person drives: give back and type; no pause (the agent waits already)", () => {
-    expect(controlsFor(state({ mode: "human" }))).toEqual({ canPause: false, canResume: false, canTake: false, canGiveBack: true, canType: true, canAnswerDialog: false });
+    expect(controlsFor(state({ mode: "human" }))).toEqual({
+      canPause: false,
+      canResume: false,
+      canTake: false,
+      canGiveBack: true,
+      canType: true,
+      canAnswerDialog: false,
+    });
   });
   it("typing waits for an action of the agent still running, and for a window of the site, which is answered instead", () => {
     expect(controlsFor(state({ mode: "human", agent_busy: true })).canType).toBe(false);
-    const dialog = controlsFor(state({ mode: "human", dialog: { kind: "confirm", message: "Uscire?", default_text: "" } }));
+    const dialog = controlsFor(
+      state({ mode: "human", dialog: { kind: "confirm", message: "Uscire?", default_text: "" } }),
+    );
     expect(dialog.canType).toBe(false);
     expect(dialog.canAnswerDialog).toBe(true);
     // The engine refuses the answer (409) while an action of the agent is still running, like an input: the buttons wait too.
-    expect(controlsFor(state({ mode: "human", agent_busy: true, dialog: { kind: "confirm", message: "x", default_text: "" } })).canAnswerDialog).toBe(false);
-    expect(controlsFor(state({ dialog: { kind: "confirm", message: "x", default_text: "" } })).canAnswerDialog).toBe(false);
+    expect(
+      controlsFor(
+        state({ mode: "human", agent_busy: true, dialog: { kind: "confirm", message: "x", default_text: "" } }),
+      ).canAnswerDialog,
+    ).toBe(false);
+    expect(controlsFor(state({ dialog: { kind: "confirm", message: "x", default_text: "" } })).canAnswerDialog).toBe(
+      false,
+    );
   });
   it("without a browser nothing is allowed", () => {
     expect(Object.values(controlsFor(state({ running: false, mode: "human" }))).every((v) => v === false)).toBe(true);
@@ -109,12 +199,19 @@ describe("what each state allows", () => {
     expect(ids(state({ mode: "human", agent_busy: true }))).toEqual(["busy", "headless"]);
     expect(ids(state({ stale: true }))).toEqual(["stale", "readonly", "headless"]);
     expect(ids(state({ mode: "human", stale: true }))).toEqual(["headless"]);
-    expect(ids(state({ mode: "human", dialog: { kind: "confirm", message: "x", default_text: "" } }))).toEqual(["window", "headless"]);
+    expect(ids(state({ mode: "human", dialog: { kind: "confirm", message: "x", default_text: "" } }))).toEqual([
+      "window",
+      "headless",
+    ]);
     // Busy and a window: «busy» says why the answer waits; «window» would point at a button that is off.
-    expect(ids(state({ mode: "human", agent_busy: true, dialog: { kind: "confirm", message: "x", default_text: "" } }))).toEqual(["busy", "headless"]);
+    expect(
+      ids(state({ mode: "human", agent_busy: true, dialog: { kind: "confirm", message: "x", default_text: "" } })),
+    ).toEqual(["busy", "headless"]);
     expect(ids(state({ dialog: { kind: "confirm", message: "x", default_text: "" } }))).toEqual(["window", "headless"]);
     expect(ids(state({ running: false }))).toEqual([]);
-    expect(notes(state()).find((n) => n.id === "headless")?.text).toBe("Puoi anche usare la finestra del browser sul computer.");
+    expect(notes(state()).find((n) => n.id === "headless")?.text).toBe(
+      "Puoi anche usare la finestra del browser sul computer.",
+    );
     expect(notes(state({ headless: true })).find((n) => n.id === "headless")?.text).toContain("l'unico modo");
   });
 });
@@ -134,18 +231,44 @@ describe("the window of the site", () => {
   });
 });
 
-const key = (k: string, mods: Partial<KeyLike> = {}): KeyLike => ({ key: k, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...mods });
+const key = (k: string, mods: Partial<KeyLike> = {}): KeyLike => ({
+  key: k,
+  shiftKey: false,
+  ctrlKey: false,
+  altKey: false,
+  metaKey: false,
+  ...mods,
+});
 
 describe("keys of the viewer", () => {
   it("named keys go to the page, with Shift for the arrows (selecting text)", () => {
-    for (const k of ["Enter", "Backspace", "Escape", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Delete", "Home", "End", "PageUp", "PageDown"]) {
+    for (const k of [
+      "Enter",
+      "Backspace",
+      "Escape",
+      "ArrowLeft",
+      "ArrowUp",
+      "ArrowRight",
+      "ArrowDown",
+      "Delete",
+      "Home",
+      "End",
+      "PageUp",
+      "PageDown",
+    ]) {
       expect(keyAction(key(k))).toEqual({ action: "send", input: { type: "key", key: k, shift: false } });
     }
-    expect(keyAction(key("ArrowRight", { shiftKey: true }))).toEqual({ action: "send", input: { type: "key", key: "ArrowRight", shift: true } });
+    expect(keyAction(key("ArrowRight", { shiftKey: true }))).toEqual({
+      action: "send",
+      input: { type: "key", key: "ArrowRight", shift: true },
+    });
   });
   it("one printable character goes to the page, as it is typed (capital, space, symbol, emoji)", () => {
     expect(keyAction(key("a"))).toEqual({ action: "send", input: { type: "key", key: "a", shift: false } });
-    expect(keyAction(key("A", { shiftKey: true }))).toEqual({ action: "send", input: { type: "key", key: "A", shift: true } });
+    expect(keyAction(key("A", { shiftKey: true }))).toEqual({
+      action: "send",
+      input: { type: "key", key: "A", shift: true },
+    });
     expect(keyAction(key(" "))).toEqual({ action: "send", input: { type: "key", key: " ", shift: false } });
     expect(keyAction(key("€"))).toMatchObject({ action: "send" });
     expect(keyAction(key("😀"))).toMatchObject({ action: "send", input: { key: "😀" } });
@@ -167,7 +290,8 @@ describe("keys of the viewer", () => {
     expect(keyAction(key("#", { altKey: true }))).toMatchObject({ action: "send", input: { key: "#" } });
   });
   it("what is not a key of text stays with the browser (function keys, dead keys, input methods)", () => {
-    for (const k of ["F5", "Shift", "Control", "CapsLock", "Dead", "Unidentified", "Process", "ContextMenu"]) expect(keyAction(key(k))).toEqual({ action: "pass" });
+    for (const k of ["F5", "Shift", "Control", "CapsLock", "Dead", "Unidentified", "Process", "ContextMenu"])
+      expect(keyAction(key(k))).toEqual({ action: "pass" });
     expect(keyAction(key("a", { isComposing: true }))).toEqual({ action: "pass" });
     expect(keyAction(key("Enter", { isComposing: true }))).toEqual({ action: "pass" });
   });
@@ -187,7 +311,13 @@ describe("clicks and wheel on the frame", () => {
     expect(fractionIn({ ...box, height: Number.NaN }, 10, 10)).toBeNull();
   });
   it("the click carries the left button and the count of the browser's click (a double click is two, the second counts 2)", () => {
-    expect(clickInput(box, { clientX: 300, clientY: 150 })).toEqual({ type: "click", x: 0.5, y: 0.5, button: "left", count: 1 });
+    expect(clickInput(box, { clientX: 300, clientY: 150 })).toEqual({
+      type: "click",
+      x: 0.5,
+      y: 0.5,
+      button: "left",
+      count: 1,
+    });
     expect(clickInput(box, { clientX: 300, clientY: 150, detail: 2 })).toMatchObject({ count: 2 });
     expect(clickInput(box, { clientX: 300, clientY: 150, detail: 9 })).toMatchObject({ count: 3 });
     expect(clickInput(box, { clientX: 300, clientY: 150, detail: 0 })).toMatchObject({ count: 1 });
@@ -229,7 +359,8 @@ describe("splitText", () => {
 });
 
 describe("how often to look at the page", () => {
-  const f = (o: Partial<Parameters<typeof frameDelay>[0]> = {}) => frameDelay({ running: true, mode: "agent", agentBusy: false, hidden: false, dialog: false, ...o });
+  const f = (o: Partial<Parameters<typeof frameDelay>[0]> = {}) =>
+    frameDelay({ running: true, mode: "agent", agentBusy: false, hidden: false, dialog: false, ...o });
   it("about twice a second while the person drives, slower while the agent works or waits", () => {
     expect(f({ mode: "human" })).toBe(500);
     expect(f({ mode: "agent", agentBusy: true })).toBe(1500);

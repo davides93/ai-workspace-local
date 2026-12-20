@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
 import { setStoredUiMode } from "../../shared/lib/uiMode";
@@ -12,8 +12,24 @@ function mockRects() {
     if (this.hasAttribute("hidden") || this.closest("[hidden]")) {
       return [] as unknown as DOMRectList;
     }
-    return [{ width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100, x: 0, y: 0, toJSON: () => ({}) }] as unknown as DOMRectList;
+    return [
+      { width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100, x: 0, y: 0, toJSON: () => ({}) },
+    ] as unknown as DOMRectList;
   });
+}
+
+function PrivacySheetHost() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        Privacy: Solo locale
+      </button>
+      {open && (
+        <MoreSheet onKill={() => {}} focusSection="privacy" onClose={() => setOpen(false)} onOpenPalette={() => {}} />
+      )}
+    </>
+  );
 }
 
 describe("MoreSheet privacy focus management", () => {
@@ -30,25 +46,7 @@ describe("MoreSheet privacy focus management", () => {
     const scrollSpy = vi.fn();
     Element.prototype.scrollIntoView = scrollSpy;
 
-    function Host() {
-      const [open, setOpen] = useState(false);
-      return (
-        <>
-          <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-            Privacy: Solo locale
-          </button>
-          {open && (
-            <MoreSheet onKill={() => {}}
-              focusSection="privacy"
-              onClose={() => setOpen(false)}
-              onOpenPalette={() => {}}
-            />
-          )}
-        </>
-      );
-    }
-
-    const { user } = renderIn(<Host />);
+    const { user } = renderIn(<PrivacySheetHost />);
     const opener = screen.getByRole("button", { name: "Privacy: Solo locale" });
     opener.focus();
     await user.click(opener);
@@ -78,9 +76,7 @@ describe("MoreSheet privacy focus management", () => {
     const scrollSpy = vi.fn();
     Element.prototype.scrollIntoView = scrollSpy;
 
-    const { rerender } = renderIn(
-      <MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />,
-    );
+    const { rerender } = renderIn(<MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />);
 
     const dialog = await screen.findByRole("dialog");
     const closeBtn = within(dialog).getByRole("button", { name: "Chiudi" });
@@ -101,7 +97,12 @@ describe("MoreSheet privacy focus management", () => {
     vi.spyOn(api, "config").mockReturnValue(new Promise(() => {}));
 
     renderIn(
-      <MoreSheet onKill={() => {}} focusSection={"privacy" as MenuSection} onClose={() => {}} onOpenPalette={() => {}} />,
+      <MoreSheet
+        onKill={() => {}}
+        focusSection={"privacy" as MenuSection}
+        onClose={() => {}}
+        onOpenPalette={() => {}}
+      />,
       api,
     );
 

@@ -1,16 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "../../../shared/api/context";
+import type { Memory } from "../../../shared/api/types";
+import { t as tr } from "../../../shared/i18n";
 import { downloadFile } from "../../../shared/lib/download";
 import { errorMessage } from "../../../shared/lib/errors";
 import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { toast } from "../../../shared/lib/toast";
-import { Button, DecisionDialog, EmptyState, ErrorState, Field, Icon, Input, LiveStatus, Pill, SkeletonLines } from "../../../shared/ui";
-import type { Memory } from "../../../shared/api/types";
-import { useApproveMemory, useDeleteAllMemories, useForgetMemory, useMemories, useRejectMemory, useRestoreMemory, useUpdateMemory } from "../api";
+import {
+  Button,
+  DecisionDialog,
+  EmptyState,
+  ErrorState,
+  Field,
+  Icon,
+  Input,
+  LiveStatus,
+  Pill,
+  SkeletonLines,
+} from "../../../shared/ui";
+import {
+  useApproveMemory,
+  useDeleteAllMemories,
+  useForgetMemory,
+  useMemories,
+  useRejectMemory,
+  useRestoreMemory,
+  useUpdateMemory,
+} from "../api";
 import { exportFileName, exportJson, splitMemories } from "../model/memories";
 import { MemoryItem } from "./MemoryItem";
 
-import { t as tr } from "../../../shared/i18n";
 /** How long "Dimenticato… Annulla" stays on screen. */
 const UNDO_MS = 8000;
 
@@ -44,7 +63,9 @@ export function MemoryPanel() {
   const searching = q !== "";
   const totalMatches = known + proposed.length;
   const filterStatus = filtered
-    ? (totalMatches === 0 ? tr("teach.nessun_ricordo_corrisponde") : tr("ui.risultati_trovati", { n: totalMatches }))
+    ? totalMatches === 0
+      ? tr("teach.nessun_ricordo_corrisponde")
+      : tr("ui.risultati_trovati", { n: totalMatches })
     : null;
   const live = useLiveAnnouncement(filterStatus, {
     enabled: !memories.isPending && !memories.isFetching && memories.data !== undefined && q === search.trim(),
@@ -74,7 +95,10 @@ export function MemoryPanel() {
       setExporting(false);
     }
   };
-  const busyId = (id: string) => (update.isPending && update.variables?.id === id) || (approve.isPending && approve.variables?.id === id) || (reject.isPending && reject.variables === id);
+  const busyId = (id: string) =>
+    (update.isPending && update.variables?.id === id) ||
+    (approve.isPending && approve.variables?.id === id) ||
+    (reject.isPending && reject.variables === id);
 
   return (
     <div className="th-mems">
@@ -82,8 +106,24 @@ export function MemoryPanel() {
         <h2>{tr("teach.cosa_so")}</h2>
         {memories.data && <Pill tone={known ? "info" : "neutral"}>{known}</Pill>}
         <span className="grow" />
-        <Button size="sm" variant="ghost" icon="download" disabled={exporting || !memories.data?.length} onClick={() => void onExport()}>{tr("teach.esporta")}</Button>
-        <Button size="sm" variant="ghost" icon="trash" disabled={!memories.data?.length} onClick={() => setConfirmAll(true)}>{tr("teach.cancella_tutto")}</Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="download"
+          disabled={exporting || !memories.data?.length}
+          onClick={() => void onExport()}
+        >
+          {tr("teach.esporta")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="trash"
+          disabled={!memories.data?.length}
+          onClick={() => setConfirmAll(true)}
+        >
+          {tr("teach.cancella_tutto")}
+        </Button>
       </header>
       <p className="faint text-sm">{tr("teach.resta_tutto_su_questo_dispositivo")}</p>
 
@@ -102,52 +142,120 @@ export function MemoryPanel() {
       <LiveStatus message={live.message} />
 
       {memories.isPending && <SkeletonLines lines={4} />}
-      {memories.isError && !memories.data && <ErrorState title={tr("teach.non_riesco_a_leggere_i")} error={memories.error} onRetry={() => void memories.refetch()} />}
+      {memories.isError && !memories.data && (
+        <ErrorState
+          title={tr("teach.non_riesco_a_leggere_i")}
+          error={memories.error}
+          onRetry={() => void memories.refetch()}
+        />
+      )}
 
       {memories.data && proposed.length > 0 && (
         <section className="th-group proposals" aria-label={tr("teach.da_confermare")}>
-          <h3><Icon name="alert" size={14} /> {tr("teach.da_confermare")} <Pill tone="warn">{proposed.length}</Pill></h3>
+          <h3>
+            <Icon name="alert" size={14} /> {tr("teach.da_confermare")} <Pill tone="warn">{proposed.length}</Pill>
+          </h3>
           <ul>
             {proposed.map((m) => (
-              <MemoryItem key={m.id} memory={m} busy={busyId(m.id)} onSave={(patch) => update.mutate({ id: m.id, patch })} onForget={() => onForget(m)}
-                onApprove={() => approve.mutate(m)} onReject={() => reject.mutate(m.id)} />
+              <MemoryItem
+                key={m.id}
+                memory={m}
+                busy={busyId(m.id)}
+                onSave={(patch) => update.mutate({ id: m.id, patch })}
+                onForget={() => onForget(m)}
+                onApprove={() => approve.mutate(m)}
+                onReject={() => reject.mutate(m.id)}
+              />
             ))}
           </ul>
         </section>
       )}
 
-      {memories.data && groups.map((g) => (
-        <section key={g.kind} className="th-group" aria-label={g.label}>
-          <h3>{g.label} <span className="faint text-xs">{g.items.length}</span></h3>
-          <ul>
-            {g.items.map((m) => (
-              <MemoryItem key={m.id} memory={m} busy={busyId(m.id)} onSave={(patch) => update.mutate({ id: m.id, patch })} onForget={() => onForget(m)}
-                onApprove={() => approve.mutate(m)} onReject={() => reject.mutate(m.id)} />
-            ))}
-          </ul>
-        </section>
-      ))}
+      {memories.data &&
+        groups.map((g) => (
+          <section key={g.kind} className="th-group" aria-label={g.label}>
+            <h3>
+              {g.label} <span className="faint text-xs">{g.items.length}</span>
+            </h3>
+            <ul>
+              {g.items.map((m) => (
+                <MemoryItem
+                  key={m.id}
+                  memory={m}
+                  busy={busyId(m.id)}
+                  onSave={(patch) => update.mutate({ id: m.id, patch })}
+                  onForget={() => onForget(m)}
+                  onApprove={() => approve.mutate(m)}
+                  onReject={() => reject.mutate(m.id)}
+                />
+              ))}
+            </ul>
+          </section>
+        ))}
 
-      {memories.data && known === 0 && proposed.length === 0 && (
-        searching
-          ? <EmptyState icon="search" title={tr("teach.nessun_ricordo_corrisponde")} description={tr("teach.prova_con_un_altra_parola")} action={<Button onClick={() => { setFiltered(true); setSearch(""); }}>{tr("teach.cancella_la_ricerca")}</Button>} />
-          : <EmptyState icon="bulb" title={tr("teach.non_so_ancora_nulla")} description={tr("teach.racconta_qualcosa_nella_chat_quello")} />
-      )}
+      {memories.data &&
+        known === 0 &&
+        proposed.length === 0 &&
+        (searching ? (
+          <EmptyState
+            icon="search"
+            title={tr("teach.nessun_ricordo_corrisponde")}
+            description={tr("teach.prova_con_un_altra_parola")}
+            action={
+              <Button
+                onClick={() => {
+                  setFiltered(true);
+                  setSearch("");
+                }}
+              >
+                {tr("teach.cancella_la_ricerca")}
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon="bulb"
+            title={tr("teach.non_so_ancora_nulla")}
+            description={tr("teach.racconta_qualcosa_nella_chat_quello")}
+          />
+        ))}
 
       {undo && (
         <div className="th-undo" role="status">
-          <span>{tr("teach.dimenticato", { p: undo.text.length > 48 ? `${undo.text.slice(0, 48)}…` : undo.text })}</span>
-          <Button size="sm" onClick={onUndo}>{tr("teach.annulla")}</Button>
+          <span>
+            {tr("teach.dimenticato", { p: undo.text.length > 48 ? `${undo.text.slice(0, 48)}…` : undo.text })}
+          </span>
+          <Button size="sm" onClick={onUndo}>
+            {tr("teach.annulla")}
+          </Button>
         </div>
       )}
 
       {confirmAll && (
         <DecisionDialog
-          title={tr("teach.cancellare_tutti_i_ricordi")} confirmLabel={tr("teach.cancella_tutto")} icon="trash" pending={deleteAll.isPending} error={deleteAll.error}
-          onCancel={() => { setConfirmAll(false); deleteAll.reset(); }}
-          onConfirm={() => deleteAll.mutate(undefined, { onSuccess: () => { setConfirmAll(false); setUndo(null); } })}
+          title={tr("teach.cancellare_tutti_i_ricordi")}
+          confirmLabel={tr("teach.cancella_tutto")}
+          icon="trash"
+          pending={deleteAll.isPending}
+          error={deleteAll.error}
+          onCancel={() => {
+            setConfirmAll(false);
+            deleteAll.reset();
+          }}
+          onConfirm={() =>
+            deleteAll.mutate(undefined, {
+              onSuccess: () => {
+                setConfirmAll(false);
+                setUndo(null);
+              },
+            })
+          }
         >
-          <p>{tr("teach.l_assistente_dimentichera_tutto_quello", { p: known ? ` (${known} ${known === 1 ? "ricordo" : "ricordi"})` : "" })}</p>
+          <p>
+            {tr("teach.l_assistente_dimentichera_tutto_quello", {
+              p: known ? ` (${known} ${known === 1 ? "ricordo" : "ricordi"})` : "",
+            })}
+          </p>
         </DecisionDialog>
       )}
     </div>

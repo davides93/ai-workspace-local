@@ -1,12 +1,7 @@
-import { Segmented } from "../../../shared/ui";
 import { t } from "../../../shared/i18n";
+import { Segmented } from "../../../shared/ui";
 import { useSetConfig } from "../api";
-import {
-  cloudImagePolicy,
-  cloudMaskingMode,
-  type CloudImagePolicy,
-  type CloudMaskingMode,
-} from "../model/privacy";
+import { type CloudImagePolicy, type CloudMaskingMode, cloudImagePolicy, cloudMaskingMode } from "../model/privacy";
 
 /**
  * Shared segmented controls for workspace-wide cloud masking and cloud image handling defaults.

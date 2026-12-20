@@ -72,18 +72,20 @@ export function isMaskingActiveForRuntime(runtime: RuntimeInfo | undefined, eff:
 export function cloudPrivacySummary(eff: Effective): string {
   const mask = cloudMaskingMode(eff);
   const img = cloudImagePolicy(eff);
-  const maskLabel = mask === "strict"
-    ? t("settings.privacy_masking_strict")
-    : mask === "off"
-      ? t("settings.privacy_masking_off")
-      : t("settings.privacy_masking_mask");
-  const imgLabel = img === "strip"
-    ? t("settings.privacy_images_strip")
-    : img === "allow"
-      ? t("settings.privacy_images_allow")
-      : img === "block"
-        ? t("settings.privacy_images_block")
-        : t("settings.privacy_images_ask");
+  const maskLabel =
+    mask === "strict"
+      ? t("settings.privacy_masking_strict")
+      : mask === "off"
+        ? t("settings.privacy_masking_off")
+        : t("settings.privacy_masking_mask");
+  const imgLabel =
+    img === "strip"
+      ? t("settings.privacy_images_strip")
+      : img === "allow"
+        ? t("settings.privacy_images_allow")
+        : img === "block"
+          ? t("settings.privacy_images_block")
+          : t("settings.privacy_images_ask");
   return t("chat.composer_privacy_summary", { mask: maskLabel, images: imgLabel });
 }
 
@@ -96,7 +98,10 @@ export function configuredRemoteRuntimes(runtimes?: readonly RuntimeInfo[]): Run
   return runtimes.filter((r) => {
     const ep = (r.endpoint || (typeof r.settings?.base_url === "string" ? r.settings.base_url : "")).trim();
     if (r.kind === "remote") {
-      return (r.status === "running" || r.status === "available" || r.status === "starting" || Boolean(ep)) && (!ep || !isLoopbackEndpoint(ep));
+      return (
+        (r.status === "running" || r.status === "available" || r.status === "starting" || Boolean(ep)) &&
+        (!ep || !isLoopbackEndpoint(ep))
+      );
     }
     if (r.kind === "sidecar") {
       return Boolean(ep) && !isLoopbackEndpoint(ep);
@@ -109,11 +114,11 @@ export function configuredRemoteRuntimes(runtimes?: readonly RuntimeInfo[]): Run
 export function isLocalOnly(eff: Effective): boolean {
   if (!eff) return false;
   return (
-    eff["privacy.allow_cloud_models"] === false
-    && eff["search.provider"] === "off"
-    && eff["update.auto_check"] === false
-    && eff["update.auto_download"] !== true
-    && !readsTheWeb(eff)
+    eff["privacy.allow_cloud_models"] === false &&
+    eff["search.provider"] === "off" &&
+    eff["update.auto_check"] === false &&
+    eff["update.auto_download"] !== true &&
+    !readsTheWeb(eff)
   );
 }
 
@@ -125,27 +130,35 @@ export function localOnlyWrites(on: boolean, eff: Effective): Array<readonly [st
   return writes;
 }
 
-export interface PrivacyLine { id: string; text: string; leaves: boolean }
+export interface PrivacyLine {
+  id: string;
+  text: string;
+  leaves: boolean;
+}
 
 /** One line per thing that can leave the device, as the configuration stands. `leaves` says whether something is sent out. */
 export function privacyLines(eff: Effective, runtimes?: readonly RuntimeInfo[]): PrivacyLine[] {
   const allowCloud = eff?.["privacy.allow_cloud_models"] !== false;
   const remote = configuredRemoteRuntimes(runtimes);
-  const data: PrivacyLine = allowCloud && remote.length > 0
-    ? { id: "data", text: t("settings.privacy_dati_cloud", { runtimes: remote.map((r) => r.name || r.id).join(", ") }), leaves: true }
-    : { id: "data", text: t("settings.privacy_dati_locali"), leaves: false };
+  const data: PrivacyLine =
+    allowCloud && remote.length > 0
+      ? {
+          id: "data",
+          text: t("settings.privacy_dati_cloud", { runtimes: remote.map((r) => r.name || r.id).join(", ") }),
+          leaves: true,
+        }
+      : { id: "data", text: t("settings.privacy_dati_locali"), leaves: false };
   const provider = String(eff?.["search.provider"] ?? "auto");
-  const search: PrivacyLine = provider === "off"
-    ? { id: "search", text: t("settings.privacy_ricerca_spenta"), leaves: false }
-    : { id: "search", text: t("settings.privacy_ricerca_attiva"), leaves: true };
-  const updates: PrivacyLine = eff?.["update.auto_check"] === false
-    ? { id: "updates", text: t("settings.privacy_aggiornamenti_spenti"), leaves: false }
-    : { id: "updates", text: t("settings.privacy_aggiornamenti_attivi"), leaves: true };
+  const search: PrivacyLine =
+    provider === "off"
+      ? { id: "search", text: t("settings.privacy_ricerca_spenta"), leaves: false }
+      : { id: "search", text: t("settings.privacy_ricerca_attiva"), leaves: true };
+  const updates: PrivacyLine =
+    eff?.["update.auto_check"] === false
+      ? { id: "updates", text: t("settings.privacy_aggiornamenti_spenti"), leaves: false }
+      : { id: "updates", text: t("settings.privacy_aggiornamenti_attivi"), leaves: true };
   const web: PrivacyLine = readsTheWeb(eff)
     ? { id: "proactive", text: t("settings.privacy_proattivo_web"), leaves: true }
     : { id: "proactive", text: t("settings.privacy_proattivo_locale"), leaves: false };
-  return [
-    data,
-    search, updates, web,
-  ];
+  return [data, search, updates, web];
 }

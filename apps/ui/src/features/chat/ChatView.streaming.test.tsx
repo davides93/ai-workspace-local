@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { memo, type ComponentProps } from "react";
+import { type ComponentProps, memo } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
 import type { AgEvent } from "../../shared/api/types";

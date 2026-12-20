@@ -1,8 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { t } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { Button, ErrorState, Icon } from "../../shared/ui";
-
-import { t } from "../../shared/i18n";
 
 type ErrorBoundaryProps = {
   children: ReactNode;
@@ -19,7 +18,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknow
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.error(this.props.scope === "app" ? "Errore nel workspace" : "Errore nella vista", error, info.componentStack);
+    console.error(
+      this.props.scope === "app" ? "Errore nel workspace" : "Errore nella vista",
+      error,
+      info.componentStack,
+    );
   }
 
   render() {
@@ -31,7 +34,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknow
           <h1>{t("shell.errore_inatteso_workspace")}</h1>
           <p className="muted">{errorMessage(this.state.error)}</p>
           <div className="row">
-            <Button variant="primary" icon="refresh" onClick={() => (this.props.onReload ? this.props.onReload() : window.location.reload())}>
+            <Button
+              variant="primary"
+              icon="refresh"
+              onClick={() => (this.props.onReload ? this.props.onReload() : window.location.reload())}
+            >
               {t("shell.ricarica")}
             </Button>
           </div>
@@ -40,7 +47,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknow
     }
     return (
       <div className="page">
-        <ErrorState headingLevel={1} title={t("shell.questa_pagina_non_si_e")} error={this.state.error} onRetry={() => this.setState({ error: null })} />
+        <ErrorState
+          headingLevel={1}
+          title={t("shell.questa_pagina_non_si_e")}
+          error={this.state.error}
+          onRetry={() => this.setState({ error: null })}
+        />
       </div>
     );
   }

@@ -1,16 +1,37 @@
-import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { KbCollection } from "../../../shared/api/types";
-import { Composer } from "./Composer";
 import type { VoiceController } from "../useVoice";
+import { Composer } from "./Composer";
 
 // Dictation in the simple interface is a labelled button; in the developer interface it stays the bare microphone icon.
-const voice = { supported: true, available: true, dictation: "off", level: 0, status: undefined, toggleDictation: vi.fn(), toggleConvo: vi.fn(), convo: "off" } as unknown as VoiceController;
-const mount = (simple: boolean) => render(
-  <Composer value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false} placeholder="" focusKey={null} voice={voice} simple={simple} />,
-);
+const voice = {
+  supported: true,
+  available: true,
+  dictation: "off",
+  level: 0,
+  status: undefined,
+  toggleDictation: vi.fn(),
+  toggleConvo: vi.fn(),
+  convo: "off",
+} as unknown as VoiceController;
+const mount = (simple: boolean) =>
+  render(
+    <Composer
+      value=""
+      onChange={() => {}}
+      onSend={() => {}}
+      onStop={() => {}}
+      running={false}
+      disabled={false}
+      placeholder=""
+      focusKey={null}
+      voice={voice}
+      simple={simple}
+    />,
+  );
 
 describe("Composer dictation", () => {
   it("shows a «Detta» button in the simple interface", () => {
@@ -27,9 +48,19 @@ describe("Composer dictation", () => {
     const onOpenPrivacy = vi.fn();
     render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
-        placeholder="" focusKey={null} voice={voice} simple
-        routing="cloud" cloudMasked localOnly={false}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        voice={voice}
+        simple
+        routing="cloud"
+        cloudMasked
+        localOnly={false}
         modelLabel="llama-server · qwen3.5-35b-a3b-q4_k_m"
         privacySummary="Privacy: Maschera · Immagini: Chiedi"
         onOpenPrivacy={onOpenPrivacy}
@@ -46,9 +77,18 @@ describe("Composer dictation", () => {
   it("keeps routing badge and modelLabel in developer mode", () => {
     render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
-        placeholder="" focusKey={null} voice={voice} simple={false}
-        routing="cloud" cloudMasked
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        voice={voice}
+        simple={false}
+        routing="cloud"
+        cloudMasked
         modelLabel="llama-server · qwen3.5-35b-a3b-q4_k_m"
       />,
     );
@@ -62,16 +102,33 @@ describe("Composer active run parallel action", () => {
     const onBranchSend = vi.fn();
     const { rerender } = render(
       <Composer
-        value="Testo" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
-        running={false} disabled={false} placeholder="Scrivi…" focusKey={null} simple
+        value="Testo"
+        onChange={() => {}}
+        onSend={() => {}}
+        onBranchSend={onBranchSend}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
+        simple
       />,
     );
     expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
 
     rerender(
       <Composer
-        value="Testo" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
-        running={true} waitingPrompt={true} disabled={false} placeholder="Scrivi…" focusKey={null} simple
+        value="Testo"
+        onChange={() => {}}
+        onSend={() => {}}
+        onBranchSend={onBranchSend}
+        onStop={() => {}}
+        running={true}
+        waitingPrompt={true}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
+        simple
       />,
     );
     expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
@@ -81,8 +138,15 @@ describe("Composer active run parallel action", () => {
     const onBranchSend = vi.fn();
     const { rerender } = render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
-        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onBranchSend={onBranchSend}
+        onStop={() => {}}
+        running={true}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
       />,
     );
     expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
@@ -91,8 +155,15 @@ describe("Composer active run parallel action", () => {
 
     rerender(
       <Composer
-        value="Quante fatture ci sono?" onChange={() => {}} onSend={() => {}} onBranchSend={onBranchSend} onStop={() => {}}
-        running={true} disabled={false} placeholder="Scrivi…" focusKey={null}
+        value="Quante fatture ci sono?"
+        onChange={() => {}}
+        onSend={() => {}}
+        onBranchSend={onBranchSend}
+        onStop={() => {}}
+        running={true}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
       />,
     );
     const btn = screen.getByRole("button", { name: "Chiedi in un nuovo branch" });
@@ -106,9 +177,33 @@ describe("Composer active run parallel action", () => {
 });
 
 const sampleCollections: KbCollection[] = [
-  { id: "col_1", name: "Casa", description: "", created_at: "2026-01-01T00:00:00Z", documents: 3, chunks: 12, embedded_chunks: 12 },
-  { id: "col_2", name: "Lavoro", description: "", created_at: "2026-01-02T00:00:00Z", documents: 5, chunks: 20, embedded_chunks: 20 },
-  { id: "col_3", name: "Viaggi", description: "", created_at: "2026-01-03T00:00:00Z", documents: 1, chunks: 4, embedded_chunks: 4 },
+  {
+    id: "col_1",
+    name: "Casa",
+    description: "",
+    created_at: "2026-01-01T00:00:00Z",
+    documents: 3,
+    chunks: 12,
+    embedded_chunks: 12,
+  },
+  {
+    id: "col_2",
+    name: "Lavoro",
+    description: "",
+    created_at: "2026-01-02T00:00:00Z",
+    documents: 5,
+    chunks: 20,
+    embedded_chunks: 20,
+  },
+  {
+    id: "col_3",
+    name: "Viaggi",
+    description: "",
+    created_at: "2026-01-03T00:00:00Z",
+    documents: 1,
+    chunks: 4,
+    embedded_chunks: 4,
+  },
 ];
 
 function KnowledgeHarness({
@@ -143,7 +238,9 @@ function KnowledgeHarness({
           selected,
           onToggle: (col) => {
             onToggle(col);
-            setSelected((prev) => (prev.some((s) => s.id === col.id) ? prev.filter((s) => s.id !== col.id) : [...prev, col]));
+            setSelected((prev) =>
+              prev.some((s) => s.id === col.id) ? prev.filter((s) => s.id !== col.id) : [...prev, col],
+            );
           },
           onRemove: (id) => setSelected((prev) => prev.filter((s) => s.id !== id)),
           onManage,
@@ -309,8 +406,15 @@ describe("Composer web search toggle", () => {
     const onChange = vi.fn();
     const { rerender } = render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
-        placeholder="" focusKey={null} simple
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple
         webSearch={{ value: "auto", onChange }}
       />,
     );
@@ -322,8 +426,15 @@ describe("Composer web search toggle", () => {
 
     rerender(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
-        placeholder="" focusKey={null} simple
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple
         webSearch={{ value: "on", onChange }}
       />,
     );
@@ -336,8 +447,15 @@ describe("Composer web search toggle", () => {
     const onChange = vi.fn();
     render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
-        placeholder="" focusKey={null} simple={false}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple={false}
         webSearch={{ value: "auto", onChange }}
       />,
     );
@@ -352,8 +470,15 @@ describe("Composer web search toggle", () => {
     const onChange = vi.fn();
     render(
       <Composer
-        value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} running={false} disabled={false}
-        placeholder="" focusKey={null} simple
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple
         webSearch={{ value: "on", onChange, disabled: true, disabledReason: "Ricerca web disattivata in Solo locale" }}
       />,
     );

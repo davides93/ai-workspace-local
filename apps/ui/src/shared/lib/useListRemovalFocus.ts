@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 
 /**
  * Restores keyboard focus after a row is removed from an editable list (WCAG 2.2 SC 2.4.3).
@@ -11,7 +11,9 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 export function useListRemovalFocus<
   TList extends HTMLElement = HTMLElement,
   TFallback extends HTMLElement = HTMLElement,
->(count: number): {
+>(
+  count: number,
+): {
   listRef: RefObject<TList | null>;
   fallbackRef: RefObject<TFallback | null>;
   markRemoved: (index: number) => void;

@@ -13,7 +13,8 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.h_archive_error": "Could not load or update the harness store.",
   "settings.h_local": "Local only",
   "settings.h_day": "day",
-  "settings.h_review": "Routines prepare proposals for review. Routing applies across the selected layer. In hybrid mode chat can ask to use the cloud.",
+  "settings.h_review":
+    "Routines prepare proposals for review. Routing applies across the selected layer. In hybrid mode chat can ask to use the cloud.",
   "settings.h_hybrid": "Hybrid with confirmation",
   "settings.h_enable": "Enable proposals",
   "settings.h_pause": "Pause routines",
@@ -21,13 +22,17 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.h_restricted": "Privacy settings block remote models.",
   "settings.h_count": "Proposals created · {count}",
   "settings.impostazioni": "Settings",
-  "settings.configurazione_a_strati_default_globale": "Layered configuration: default → global → device → workspace. For each value you can see which layer wins.",
+  "settings.configurazione_a_strati_default_globale":
+    "Layered configuration: default → global → device → workspace. For each value you can see which layer wins.",
   "settings.tema": "Theme",
-  "settings.la_configurazione_indica_il_tema": "The configuration ({p}) sets the “{p2}” theme, but this device uses “{p3}”.",
+  "settings.la_configurazione_indica_il_tema":
+    "The configuration ({p}) sets the “{p2}” theme, but this device uses “{p3}”.",
   "settings.usa_la_configurazione": "Use the configuration",
   "settings.modalita_dell_interfaccia": "Interface mode",
-  "settings.semplice_mostra_solo_panoramica_chat": "Simple shows only Home, Chat, Assistants, Models and Settings. The other sections (runtimes, profiles, security, evaluations, training…) are in the Developer view.",
-  "settings.la_vista_sviluppatore_mostra_tutte": "The Developer view shows every section: runtimes, profiles, security, evaluations, training… Simple reduces them to Home, Chat, Assistants, Models and Settings.",
+  "settings.semplice_mostra_solo_panoramica_chat":
+    "Simple shows only Home, Chat, Assistants, Models and Settings. The other sections (runtimes, profiles, security, evaluations, training…) are in the Developer view.",
+  "settings.la_vista_sviluppatore_mostra_tutte":
+    "The Developer view shows every section: runtimes, profiles, security, evaluations, training… Simple reduces them to Home, Chat, Assistants, Models and Settings.",
   "settings.cerca_un_impostazione": "Search for a setting",
   "settings.nome_chiave_o_descrizione": "Name, key or description",
   "settings.nessuna_impostazione_corrisponde": "No matching settings",
@@ -38,7 +43,8 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.notifiche": "Notifications",
   "settings.attiva_le_notifiche": "Turn on notifications",
   "settings.controlla_adesso": "Check now",
-  "settings.su_iphone_e_ios_a": "On iPhone, iOS decides when the app can run in the background, which may be less often than you'd expect. For a check at an exact time, use a Shortcuts automation:",
+  "settings.su_iphone_e_ios_a":
+    "On iPhone, iOS decides when the app can run in the background, which may be less often than you'd expect. For a check at an exact time, use a Shortcuts automation:",
   "settings.strato_di_destinazione": "Target layer",
   "settings.scrivi_nello_strato": "Write to the layer",
   "settings.strato_in_cui_scrivere": "Layer to write to",
@@ -91,19 +97,25 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.nessuna_voce_neurale": "No neural voice",
   "settings.ferma": "Stop",
   "settings.prova": "Try",
-  "settings.prova_legge_una_frase_con": "“Try” reads a sentence aloud with the chosen voice; if the neural engine isn't available, it uses the system voice.",
+  "settings.prova_legge_una_frase_con":
+    "“Try” reads a sentence aloud with the chosen voice; if the neural engine isn't available, it uses the system voice.",
   "settings.backup_titolo": "Backup and diagnostics",
   "settings.backup_hint": "A copy of the data folder and a report for getting help.",
-  "settings.backup_cosa_contiene": "The backup contains the database, settings, skills, workflows and attachments in a single archive with a verifiable manifest.",
-  "settings.backup_cosa_esclude": "Left out by default: TLS keys and certificates, device and app tokens, secrets and credentials, model files (they can be downloaded again), cache and logs.",
+  "settings.backup_cosa_contiene":
+    "The backup contains the database, settings, skills, workflows and attachments in a single archive with a verifiable manifest.",
+  "settings.backup_cosa_esclude":
+    "Left out by default: TLS keys and certificates, device and app tokens, secrets and credentials, model files (they can be downloaded again), cache and logs.",
   "settings.backup_includi_segreti": "Include secrets (sensitive archive)",
-  "settings.backup_segreti_avviso": "With secrets included, the archive is as sensitive as the data folder: keep it safe and don't share it.",
+  "settings.backup_segreti_avviso":
+    "With secrets included, the archive is as sensitive as the data folder: keep it safe and don't share it.",
   "settings.backup_crea": "Create and download the backup",
   "settings.backup_creato": "Backup created: {p}",
   "settings.backup_sensibile": "sensitive",
   "settings.backup_ripristino_titolo": "How to restore",
-  "settings.backup_ripristino_testo": "You can't restore from here: quit AI Workspace Local and the daemon, then run “aiw backup inspect <file>” in a terminal to check it and “aiw backup restore <file>” to restore it. A safety copy is made automatically first.",
-  "settings.diagnostica_descrizione": "The report includes the version, system, hardware, runtimes, settings with secrets masked and database counts. It never includes chats, documents or mail.",
+  "settings.backup_ripristino_testo":
+    "You can't restore from here: quit AI Workspace Local and the daemon, then run “aiw backup inspect <file>” in a terminal to check it and “aiw backup restore <file>” to restore it. A safety copy is made automatically first.",
+  "settings.diagnostica_descrizione":
+    "The report includes the version, system, hardware, runtimes, settings with secrets masked and database counts. It never includes chats, documents or mail.",
   "settings.diagnostica_scarica": "Download diagnostics",
   "settings.diagnostica_scaricata": "Diagnostics downloaded",
   "settings.ripristinato_nello_strato": "“{title}” reset in the {layer} layer",
@@ -122,23 +134,30 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.update_available": "Version {version} is available",
   "settings.sei_aggiornato": "You're up to date",
   "settings.voce_neurale": "Neural voice",
-  "settings.le_notifiche_sono_attive_ti": "Notifications are on: I'll let you know when there's a new suggestion or your morning summary is ready.",
-  "settings.le_notifiche_sono_spente_per": "Notifications are off for this app. Turn them back on in the phone's settings.",
-  "settings.senza_notifiche_non_posso_avvisarti": "Without notifications I can't alert you: you'll only see suggestions when you open the app.",
+  "settings.le_notifiche_sono_attive_ti":
+    "Notifications are on: I'll let you know when there's a new suggestion or your morning summary is ready.",
+  "settings.le_notifiche_sono_spente_per":
+    "Notifications are off for this app. Turn them back on in the phone's settings.",
+  "settings.senza_notifiche_non_posso_avvisarti":
+    "Without notifications I can't alert you: you'll only see suggestions when you open the app.",
   "settings.le_notifiche_non_sono_disponibili": "Notifications aren't available on this device.",
   "settings.l_assistente_e_spento_in": "The assistant is off: it does nothing in the background.",
-  "settings.i_controlli_in_background_non": "Background checks aren't scheduled yet: opening the app sets them up automatically.",
+  "settings.i_controlli_in_background_non":
+    "Background checks aren't scheduled yet: opening the app sets them up automatically.",
   "settings.i_controlli_in_background_sono": "Background checks are scheduled: the system decides when to start them.",
-  "settings.apri_l_app_comandi_e": "Open the Shortcuts app and go to “Automation”, then tap + and choose “Time of Day”.",
+  "settings.apri_l_app_comandi_e":
+    "Open the Shortcuts app and go to “Automation”, then tap + and choose “Time of Day”.",
   "settings.scegli_l_orario_per_esempio": "Pick the time (for example 8:00), “Daily” and “Run Immediately”.",
-  "settings.come_azione_cerca_ai_workspace": "As the action, search for AI Workspace and choose “Today's summary” (or “Check now”).",
+  "settings.come_azione_cerca_ai_workspace":
+    "As the action, search for AI Workspace and choose “Today's summary” (or “Check now”).",
   "settings.vale_per_tutti_i_workspace": "applies to all of this user's workspaces",
   "settings.vale_solo_su_questo_dispositivo": "applies only to this device",
   "settings.vale_solo_per_la_cartella": "applies only to the open working folder",
   "settings.interfaccia": "Interface",
   "settings.modalita_tema_e_lingua": "Mode, theme and language.",
   "settings.programma": "App",
-  "settings.cosa_fa_l_app_quando": "What the app does when you close the window, when you log in to your computer and for alerts (desktop app only).",
+  "settings.cosa_fa_l_app_quando":
+    "What the app does when you close the window, when you log in to your computer and for alerts (desktop app only).",
   "settings.agenti": "Agents",
   "settings.agente_predefinito_subagenti_budget_dei": "Default agent, subagents, run budget and context handling.",
   "settings.sicurezza_e_rete": "Security and network",
@@ -148,30 +167,41 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.cartelle": "Folders",
   "settings.dove_stanno_i_modelli_e": "Where the models live and where the agents work.",
   "settings.memoria": "Memory",
-  "settings.cio_che_l_assistente_ricorda": "What the assistant remembers about you stays on this device; you manage it from the Teach section.",
+  "settings.cio_che_l_assistente_ricorda":
+    "What the assistant remembers about you stays on this device; you manage it from the Teach section.",
   "settings.apprendimento": "Learning",
-  "settings.lezioni_che_gli_agenti_propongono": "Lessons agents propose after a conversation and prompt optimization: nothing changes without your approval.",
+  "settings.lezioni_che_gli_agenti_propongono":
+    "Lessons agents propose after a conversation and prompt optimization: nothing changes without your approval.",
   "settings.assistente_proattivo": "Proactive assistant",
-  "settings.spento_finche_non_lo_accendi": "Off until you turn it on. It occasionally checks what's new and leaves you suggestions in the Suggestions section: it never does anything on its own.",
+  "settings.spento_finche_non_lo_accendi":
+    "Off until you turn it on. It occasionally checks what's new and leaves you suggestions in the Suggestions section: it never does anything on its own.",
   "settings.calendario_e_posta": "Calendar and mail",
   "settings.sola_lettura_e_i_dati": "Read-only, and the data stays on this device: it doesn't write, send or delete.",
   "settings.ricerca_web": "Web search",
-  "settings.il_testo_cercato_viene_inviato": "The search text is sent to the chosen engine. SearXNG can run on this computer, so searches never leave your network.",
+  "settings.il_testo_cercato_viene_inviato":
+    "The search text is sent to the chosen engine. SearXNG can run on this computer, so searches never leave your network.",
   "settings.voce": "Voice",
-  "settings.dettatura_e_conversazione_a_voce": "Dictation and spoken conversation: language, transcription engine and the voice that reads the answers.",
+  "settings.dettatura_e_conversazione_a_voce":
+    "Dictation and spoken conversation: language, transcription engine and the voice that reads the answers.",
   "settings.canale_e_aggiornamenti": "Channel and updates",
-  "settings.quale_canale_seguire_produzione_beta": "Which channel to follow (production, beta, alpha) and whether to check for and download updates automatically.",
+  "settings.quale_canale_seguire_produzione_beta":
+    "Which channel to follow (production, beta, alpha) and whether to check for and download updates automatically.",
   "settings.telemetria": "Telemetry",
   "settings.esportazione_di_tracce_e_metriche": "Export of traces and metrics.",
   "settings.altro": "Other",
   "settings.e_la_stessa_scelta_del": "It's the same choice as the selector at the top: changing one changes the other.",
-  "settings.un_dominio_per_etichetta_es": "One domain per tag (e.g. docs.rs). Leave empty to allow all public sites. Affects web_fetch and the controlled browser.",
-  "settings.rende_il_server_raggiungibile_dagli": "Makes the server reachable from the other devices on the network; from outside, the pairing token is always required.",
+  "settings.un_dominio_per_etichetta_es":
+    "One domain per tag (e.g. docs.rs). Leave empty to allow all public sites. Affects web_fetch and the controlled browser.",
+  "settings.rende_il_server_raggiungibile_dagli":
+    "Makes the server reachable from the other devices on the network; from outside, the pairing token is always required.",
   "settings.porta_del_server_api": "API server port.",
   "settings.cartella_in_cui_si_scaricano": "Folder where models are downloaded. Leave empty to use the default.",
-  "settings.cartella_su_cui_lavorano_gli": "Folder the agents work in. Changing it also moves the workspace layer file.",
-  "settings.indirizzo_otlp_per_esempio_http": "OTLP address (for example http://localhost:4318). Leave empty to turn it off.",
-  "settings.quanti_subagenti_possono_lavorare_insieme": "How many subagents can work together when the agent delegates more than one in the same turn.",
+  "settings.cartella_su_cui_lavorano_gli":
+    "Folder the agents work in. Changing it also moves the workspace layer file.",
+  "settings.indirizzo_otlp_per_esempio_http":
+    "OTLP address (for example http://localhost:4318). Leave empty to turn it off.",
+  "settings.quanti_subagenti_possono_lavorare_insieme":
+    "How many subagents can work together when the agent delegates more than one in the same turn.",
   "settings.limite_per_tutti_gli_agenti": "Limit for all agents that don't have their own. 0 = no limit.",
   "settings.quota_di_contesto_occupato_oltre": "Share of used context above which the conversation is compacted.",
   "settings.non_e_un_numero": "Not a number",
@@ -210,8 +240,10 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.si_usano_le_voci_del": "The operating system's voices are used",
   "settings.installer_avviato": "Installer started",
   "settings.cartelle_consentite_titolo": "Allowed folders",
-  "settings.cartelle_consentite_hint": "Folders on your Mac where the agents can read and write, besides the working folder.",
-  "settings.cartelle_spiegazione": "The App Store version runs in a “sandbox”: the agents only see the app's own folder ({workspace}). To let them look at, say, Downloads or Documents, choose the folders below using the macOS folder picker. Only you can add them: the agents can't widen their own permissions. The permissions persist after a restart, and you can remove them at any time.",
+  "settings.cartelle_consentite_hint":
+    "Folders on your Mac where the agents can read and write, besides the working folder.",
+  "settings.cartelle_spiegazione":
+    "The App Store version runs in a “sandbox”: the agents only see the app's own folder ({workspace}). To let them look at, say, Downloads or Documents, choose the folders below using the macOS folder picker. Only you can add them: the agents can't widen their own permissions. The permissions persist after a restart, and you can remove them at any time.",
   "settings.cartelle_vuote": "No allowed folders: the agents only work in the app's own folder.",
   "settings.cartelle_aggiungi": "Add folders…",
   "settings.cartelle_togli": "Remove",
@@ -222,11 +254,14 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.cartelle_aggiunte": "{n, plural, one {# folder added} other {# folders added}}",
   "settings.cartella_tolta": "Folder removed: {name}",
   "settings.cartelle_rifiutate": "Not added:",
-  "settings.cartelle_nota_file": "The agents can read, create, edit and move files in these folders, but can't delete them: restoring a run only puts back the working folder. System folders, the entire home folder and the app's data can't be allowed.",
-  "settings.cartelle_solo_app": "Folders are added and removed from the app on this Mac, not from a browser or another device.",
+  "settings.cartelle_nota_file":
+    "The agents can read, create, edit and move files in these folders, but can't delete them: restoring a run only puts back the working folder. System folders, the entire home folder and the app's data can't be allowed.",
+  "settings.cartelle_solo_app":
+    "Folders are added and removed from the app on this Mac, not from a browser or another device.",
   "settings.privacy_e_controllo": "Privacy and control",
   "settings.privacy_solo_locale": "Strict offline mode",
-  "settings.privacy_solo_locale_dettaglio": "Blocks cloud models, web search, automatic updates, and proactive web reading.",
+  "settings.privacy_solo_locale_dettaglio":
+    "Blocks cloud models, web search, automatic updates, and proactive web reading.",
   "settings.privacy_solo_locale_attivo": "Strict offline: on",
   "settings.privacy_solo_locale_spento": "Strict offline: off",
   "settings.privacy_cosa_esce": "What can leave this device",
@@ -238,18 +273,21 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.privacy_aggiornamenti_attivi": "Updates: checked on their own on GitHub, at start and every 6 hours.",
   "settings.privacy_proattivo_web": "Proactive assistant: may read the web, read-only.",
   "settings.privacy_proattivo_locale": "Proactive assistant: does not read the web.",
-  "settings.privacy_non_blocca": "It does not block: model downloads when you ask, the agent's browser, channels and the MCP servers you connected.",
+  "settings.privacy_non_blocca":
+    "It does not block: model downloads when you ask, the agent's browser, channels and the MCP servers you connected.",
   "settings.layer_default": "default",
   "settings.layer_global": "global",
   "settings.layer_device": "device",
   "settings.layer_workspace": "workspace",
   "settings.privacy_cloud_masking": "Cloud masking",
-  "settings.privacy_cloud_masking_hint": "Default for remote models and non-loopback servers: Mask hides secrets and personal data in text; Strict redacts secrets irreversibly and blocks remote embeddings and images unless a runtime overrides it; Off skips text masking without disabling image policy.",
+  "settings.privacy_cloud_masking_hint":
+    "Default for remote models and non-loopback servers: Mask hides secrets and personal data in text; Strict redacts secrets irreversibly and blocks remote embeddings and images unless a runtime overrides it; Off skips text masking without disabling image policy.",
   "settings.privacy_masking_mask": "Mask",
   "settings.privacy_masking_strict": "Strict",
   "settings.privacy_masking_off": "Off",
   "settings.privacy_cloud_images": "Cloud images",
-  "settings.privacy_cloud_images_hint": "Independent policy for image attachments sent to remote or non-loopback runtimes, enforced even with text masking off; Strict masking blocks images unless a runtime overrides it.",
+  "settings.privacy_cloud_images_hint":
+    "Independent policy for image attachments sent to remote or non-loopback runtimes, enforced even with text masking off; Strict masking blocks images unless a runtime overrides it.",
   "settings.privacy_images_ask": "Ask",
   "settings.privacy_images_strip": "Strip",
   "settings.privacy_images_allow": "Allow",
@@ -258,10 +296,12 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.cerca_placeholder_simple": "Name or description",
   "settings.salvato_semplice": "“{title}” saved",
   "settings.ripristinato_semplice": "“{title}” reset",
-  "settings.modifiche_non_salvate_nascoste_posta": "You have unsaved changes in mail accounts (section hidden by search).",
+  "settings.modifiche_non_salvate_nascoste_posta":
+    "You have unsaved changes in mail accounts (section hidden by search).",
   "settings.mostra_sezione": "Show section",
   "settings.chat_portabili_titolo": "Portable chat export and import",
-  "settings.chat_portabili_descrizione": "Export all your conversations into one portable JSON file (without secrets or credentials) or import chat history from AI Workspace, ChatGPT, or Open WebUI.",
+  "settings.chat_portabili_descrizione":
+    "Export all your conversations into one portable JSON file (without secrets or credentials) or import chat history from AI Workspace, ChatGPT, or Open WebUI.",
   "settings.chat_includi_archiviate": "Include archived chats",
   "settings.chat_esporta_tutte": "Export All Chats",
   "settings.chat_esportate": "{n, plural, one {Exported # chat to {file}} other {Exported # chats to {file}}}",

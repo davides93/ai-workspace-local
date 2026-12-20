@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { AuditEntry } from "../../../shared/api/types";
-import { ALL, auditExport, decisionInfo, emptyFilters, facets, filterAudit, isFiltering, newestFirst, paginate } from "./filter";
+import {
+  ALL,
+  auditExport,
+  decisionInfo,
+  emptyFilters,
+  facets,
+  filterAudit,
+  isFiltering,
+  newestFirst,
+  paginate,
+} from "./filter";
 
-const row = (id: string, p: Partial<AuditEntry> = {}): AuditEntry => ({ id, ts: `2026-11-02T10:0${id}:00Z`, actor: "agent", action: "tool", detail: "", ...p });
+const row = (id: string, p: Partial<AuditEntry> = {}): AuditEntry => ({
+  id,
+  ts: `2026-11-02T10:0${id}:00Z`,
+  actor: "agent",
+  action: "tool",
+  detail: "",
+  ...p,
+});
 const rows: AuditEntry[] = [
   row("1", { tool: "shell", decision: "approved", detail: "mkdir -p 2024 && mv *.pdf", run_id: "run_a" }),
   row("2", { tool: "read_file", decision: "allow", detail: "fatture/2025-03.pdf", run_id: "run_a" }),
@@ -41,11 +58,17 @@ describe("filterAudit", () => {
 
 describe("facets", () => {
   it("lists the decisions in a sensible order, the tools alphabetically, and tells about entries without decision", () => {
-    expect(facets(rows)).toEqual({ decisions: ["allow", "approved", "deny"], tools: ["read_file", "shell", "write_file"], hasUndecided: true });
+    expect(facets(rows)).toEqual({
+      decisions: ["allow", "approved", "deny"],
+      tools: ["read_file", "shell", "write_file"],
+      hasUndecided: true,
+    });
     expect(facets([rows[0]]).hasUndecided).toBe(false);
   });
   it("keeps an unknown decision after the known ones", () => {
-    expect(facets([row("1", { decision: "boh" as AuditEntry["decision"] }), row("2", { decision: "deny" })]).decisions).toEqual(["deny", "boh"]);
+    expect(
+      facets([row("1", { decision: "boh" as AuditEntry["decision"] }), row("2", { decision: "deny" })]).decisions,
+    ).toEqual(["deny", "boh"]);
   });
 });
 

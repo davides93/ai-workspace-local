@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../api/types";
 import { defaultAgentId, newSessionAgentId, SIMPLE_AGENT_ID, simpleAgentId } from "./agents";
 
-const agent = (id: string): AgentProfile => ({ id, name: id, description: "", inference_profile: "auto:agent", system_prompt: "", tools: [], mode: "ask", sandbox: "workspace-write", max_turns: 10 });
+const agent = (id: string): AgentProfile => ({
+  id,
+  name: id,
+  description: "",
+  inference_profile: "auto:agent",
+  system_prompt: "",
+  tools: [],
+  mode: "ask",
+  sandbox: "workspace-write",
+  max_turns: 10,
+});
 const server = [agent("operator"), agent("coder"), agent("assistant")];
 const older = [agent("operator"), agent("coder")];
 

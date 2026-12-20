@@ -29,7 +29,13 @@ describe("OutputSection", () => {
   it("blocks switching from JSON to Visual on invalid JSON or invalid schema type", () => {
     const onChange = vi.fn();
     const onError = vi.fn();
-    render(<OutputSection agent={{ output_schema: { type: "object", properties: { ok: { type: "boolean" } } } }} onChange={onChange} onError={onError} />);
+    render(
+      <OutputSection
+        agent={{ output_schema: { type: "object", properties: { ok: { type: "boolean" } } } }}
+        onChange={onChange}
+        onError={onError}
+      />,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "JSON" }));
     const textarea = document.getElementById("ag-schema") as HTMLTextAreaElement;

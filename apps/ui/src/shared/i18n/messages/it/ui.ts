@@ -27,7 +27,8 @@ export const uiIt = {
   "ui.scarta": "Scarta",
   "ui.salva_e_continua": "Salva e continua",
   "ui.hai_modifiche_non_salvate_per": "Hai modifiche non salvate per {subject}. Se esci ora andranno perse.",
-  "ui.non_si_possono_salvare_cosi": "Non si possono salvare così come sono: correggi prima gli errori indicati nel modulo.",
+  "ui.non_si_possono_salvare_cosi":
+    "Non si possono salvare così come sono: correggi prima gli errori indicati nel modulo.",
   "ui.riprova": "Riprova",
   "ui.caricamento": "Caricamento",
   "ui.cambia_il_valore": "Cambia il valore {number}",

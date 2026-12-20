@@ -3,19 +3,23 @@ import type { workflowsIt } from "../it/workflows";
 
 export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.workflow": "Workflow",
-  "workflows.task_operativi_ripetibili_trigger_passi": "Repeatable operational tasks: triggers, steps with tools or agents, human approvals.",
+  "workflows.task_operativi_ripetibili_trigger_passi":
+    "Repeatable operational tasks: triggers, steps with tools or agents, human approvals.",
   "workflows.nuovo_workflow": "New workflow",
   "workflows.nessun_workflow": "No workflows",
-  "workflows.un_workflow_concatena_passi_tool": "A workflow chains steps (tools, agents, approvals). It starts manually, on a schedule, when a file changes, or from a webhook.",
+  "workflows.un_workflow_concatena_passi_tool":
+    "A workflow chains steps (tools, agents, approvals). It starts manually, on a schedule, when a file changes, or from a webhook.",
   "workflows.workflow_salvato": "Workflow saved",
   "workflows.workflow_eliminato": "Workflow deleted",
   "workflows.workflow_avviato": "Workflow started",
-  "workflows.modifica_la_definizione_completa_applica": "Edit the full definition. “Apply to the form” checks it and updates the form; then save as usual.",
+  "workflows.modifica_la_definizione_completa_applica":
+    "Edit the full definition. “Apply to the form” checks it and updates the form; then save as usual.",
   "workflows.definizione_del_workflow_json": "Workflow definition (JSON)",
   "workflows.applicato_controlla_il_modulo_e": "Applied: check the form and save.",
   "workflows.applica_al_modulo": "Apply to the form",
   "workflows.ripristina_dal_modulo": "Restore from the form",
-  "workflows.il_segreto_di_un_webhook": "A webhook's secret is hidden and can't be changed from here: the backend generates it. The backend also reads YAML files in {span}.",
+  "workflows.il_segreto_di_un_webhook":
+    "A webhook's secret is hidden and can't be changed from here: the backend generates it. The backend also reads YAML files in {span}.",
   "workflows.generale": "General",
   "workflows.nome": "Name",
   "workflows.digest_mattutino_dei_download": "Morning downloads digest",
@@ -28,7 +32,8 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.si_eseguono_nell_ordine_dell": "They run in the order listed.",
   "workflows.controlli_e_anteprima": "Checks and preview",
   "workflows.aggiornati_mentre_scrivi": "Updated as you type.",
-  "workflows.nessun_input_aggiungine_uno_per": "No inputs. Add one to make the workflow reusable (a folder, an address…).",
+  "workflows.nessun_input_aggiungine_uno_per":
+    "No inputs. Add one to make the workflow reusable (a folder, an address…).",
   "workflows.input_del_workflow": "Workflow inputs",
   "workflows.nome_dell_input": "Name of input {number}",
   "workflows.cartella": "folder",
@@ -58,7 +63,8 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.risultato": "Result",
   "workflows.saltato_nessuna_condizione_lo_ha": "Skipped: no condition chose it.",
   "workflows.nessuna_esecuzione": "No runs",
-  "workflows.quando_il_workflow_parte_manualmente": "Once the workflow starts, manually or from a trigger, you'll see the status of each step, the result, and any errors here.",
+  "workflows.quando_il_workflow_parte_manualmente":
+    "Once the workflow starts, manually or from a trigger, you'll see the status of each step, the result, and any errors here.",
   "workflows.esegui_ora": "Run now",
   "workflows.running": "Running…",
   "workflows.esecuzioni_del_workflow": "Workflow runs",
@@ -67,7 +73,8 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.tipo_del_passo": "Type of step {number}",
   "workflows.il_passo_2": "step {number} ({id})",
   "workflows.nessun_passo": "No steps",
-  "workflows.un_workflow_e_una_sequenza": "A workflow is a sequence of steps: call a tool, hand a task to an agent, ask for approval or choose a branch.",
+  "workflows.un_workflow_e_una_sequenza":
+    "A workflow is a sequence of steps: call a tool, hand a task to an agent, ask for approval or choose a branch.",
   "workflows.passi_del_workflow": "Workflow steps",
   "workflows.aggiungi_un_passo": "Add a step",
   "workflows.aggiungi_un_passo_2": "Add a step:",
@@ -81,7 +88,8 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.scegli_un_agente": "Choose an agent…",
   "workflows.non_esiste": "{agent} (doesn't exist)",
   "workflows.compito": "Task",
-  "workflows.descrivi_cosa_deve_fare_l": "Describe what the agent should do. You can reference the results of previous steps.",
+  "workflows.descrivi_cosa_deve_fare_l":
+    "Describe what the agent should do. You can reference the results of previous steps.",
   "workflows.team": "Team",
   "workflows.scegli_un_team": "Choose a team…",
   "workflows.non_esiste_2": "{team} (doesn't exist)",
@@ -93,7 +101,8 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.prompt": "Prompt",
   "workflows.una_sola_richiesta_al_modello": "A single request to the model, without tools.",
   "workflows.elenco_da_scorrere": "List to iterate over",
-  "workflows.un_array_json_anche_in": "A JSON array (it can be inside a ```json block) or text with one item per line; up to 200 items.",
+  "workflows.un_array_json_anche_in":
+    "A JSON array (it can be inside a ```json block) or text with one item per line; up to 200 items.",
   "workflows.voci_alla_volta": "Items at a time",
   "workflows.passo_da_ripetere_json": "Step to repeat (JSON)",
   "workflows.passi_da_eseguire_insieme_json": "Steps to run in parallel (JSON)",
@@ -102,7 +111,8 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.scegli_un_workflow": "Choose a workflow…",
   "workflows.non_esiste_4": "{workflow} (doesn't exist)",
   "workflows.input_json": "Inputs (JSON)",
-  "workflows.un_oggetto_json_i_valori": "A JSON object; values can use placeholders. The result is the output of the started workflow's last step.",
+  "workflows.un_oggetto_json_i_valori":
+    "A JSON object; values can use placeholders. The result is the output of the started workflow's last step.",
   "workflows.domanda_per_te": "Question for you",
   "workflows.sposto_i_file_come_proposto": "Should I move the files as proposed?",
   "workflows.attendi_al_massimo_s": "Maximum wait (s)",
@@ -112,10 +122,12 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.approva_e_prosegui": "Approve and continue",
   "workflows.aggiungi_altri_passi_per_sceglierli": "Add more steps to choose from here.",
   "workflows.espressione": "Expression",
-  "workflows.forme_ammesse_oppure_un_valore": "Accepted forms: {code}, {code2}, {code3}, {code4}, or a value (empty, “0”, “no”, and “false” count as false). Placeholders are replaced first.",
+  "workflows.forme_ammesse_oppure_un_valore":
+    "Accepted forms: {code}, {code2}, {code3}, {code4}, or a value (empty, “0”, “no”, and “false” count as false). Placeholders are replaced first.",
   "workflows.se_vero_esegui": "If true, run",
   "workflows.altrimenti_esegui": "Otherwise, run",
-  "workflows.i_passi_non_scelti_vengono": "Steps not chosen are skipped. A chosen step must come after the condition, or it never runs.",
+  "workflows.i_passi_non_scelti_vengono":
+    "Steps not chosen are skipped. A chosen step must come after the condition, or it never runs.",
   "workflows.tentativi_limite_di_tempo_ed": "Retries, time limit and errors",
   "workflows.nuovi_tentativi": "Retries",
   "workflows.attesa_tra_i_tentativi_s": "Wait between retries (s)",
@@ -128,9 +140,11 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.l_indirizzo_compare_dopo_il": "The address appears after the first save.",
   "workflows.segreto": "Secret",
   "workflows.mostralo_solo_a_chi_deve": "Share it only with whoever needs to call the workflow.",
-  "workflows.segreto_salvato_nascosto": "Secret already saved and hidden for security: it is shown only once on creation or rotation.",
+  "workflows.segreto_salvato_nascosto":
+    "Secret already saved and hidden for security: it is shown only once on creation or rotation.",
   "workflows.il_segreto_viene_generato_dal": "The secret is generated by the backend on save.",
-  "workflows.invia_il_segreto_nell_header": "Send the secret in the {span} header or sign the body with {span2} (HMAC-SHA256, like GitHub). The received JSON becomes the workflow's inputs; the workflow must be enabled.",
+  "workflows.invia_il_segreto_nell_header":
+    "Send the secret in the {span} header or sign the body with {span2} (HMAC-SHA256, like GitHub). The received JSON becomes the workflow's inputs; the workflow must be enabled.",
   "workflows.esempio": "Example",
   "workflows.quando_parte": "When it starts",
   "workflows.espressione_cron": "Cron expression",
@@ -138,14 +152,16 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.pianificazione_personalizzata": "Custom schedule",
   "workflows.il_workflow_e_disattivato_quindi": "— the workflow is disabled, so it doesn't start by itself",
   "workflows.nessuna_esecuzione_prevista": "— no run scheduled",
-  "workflows.l_orario_e_quello_del": "The time is that of the computer running the service. If you set both day of month and day of week, both must match.",
+  "workflows.l_orario_e_quello_del":
+    "The time is that of the computer running the service. If you set both day of month and day of week, both must match.",
   "workflows.ogni": "Every",
   "workflows.unita": "Unit",
   "workflows.ultima_esecuzione": "Last run: {time}.",
   "workflows.file_o_cartella": "File or folder",
   "workflows.parte_quando_la_data_di": "Starts when the modification date changes. You can use ~ for the home folder.",
   "workflows.workflow_non_trovato": "Workflow not found",
-  "workflows.questo_workflow_non_esiste_piu": "This workflow no longer exists. Pick one from the list or create a new one.",
+  "workflows.questo_workflow_non_esiste_piu":
+    "This workflow no longer exists. Pick one from the list or create a new one.",
   "workflows.torna_ai_workflow": "Back to workflows",
   "workflows.senza_nome": "Unnamed",
   "workflows.disattiva_il_workflow": "Turn off the workflow",
@@ -177,7 +193,8 @@ export const workflowsEn: Record<keyof typeof workflowsIt, string> = {
   "workflows.l_intervallo_e_al_contrario": "{label}: the range {range} is backwards",
   "workflows.dai_un_nome_al_workflow": "Give the workflow a name.",
   "workflows.indica_un_intervallo_maggiore_di": "Enter an interval greater than zero.",
-  "workflows.il_servizio_non_esegue_piu": "The service doesn't run more often than every {seconds} seconds, so the interval will be raised to {seconds} s.",
+  "workflows.il_servizio_non_esegue_piu":
+    "The service doesn't run more often than every {seconds} seconds, so the interval will be raised to {seconds} s.",
   "workflows.indica_il_file_o_la": "Enter the file or folder to watch.",
   "workflows.usa_solo_lettere_cifre_e": "“{key}”: use only letters, digits, “_” and “-”.",
   "workflows.l_input_e_ripetuto": "The input “{key}” appears more than once.",

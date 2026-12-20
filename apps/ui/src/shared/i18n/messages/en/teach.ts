@@ -4,7 +4,8 @@ import type { teachIt } from "../it/teach";
 export const teachEn: Record<keyof typeof teachIt, string> = {
   "teach.chat_con_l_insegnante": "Chat with the Teacher",
   "teach.insegna": "Teach",
-  "teach.racconta_all_assistente_cosa_deve": "Tell the assistant what to remember: it writes it down and you'll find it right next to this.",
+  "teach.racconta_all_assistente_cosa_deve":
+    "Tell the assistant what to remember: it writes it down and you'll find it right next to this.",
   "teach.non_riesco_ad_aprire_la": "I couldn't open the conversation",
   "teach.cosa_so": "What I know",
   "teach.testo_del_ricordo": "Memory text",
@@ -21,7 +22,8 @@ export const teachEn: Record<keyof typeof teachIt, string> = {
   "teach.non_sono_riuscito_a_esportare": "I couldn't export: {p}",
   "teach.esporta": "Export",
   "teach.cancella_tutto": "Delete everything",
-  "teach.resta_tutto_su_questo_dispositivo": "Everything stays on this device. You can correct, pin or forget anything.",
+  "teach.resta_tutto_su_questo_dispositivo":
+    "Everything stays on this device. You can correct, pin or forget anything.",
   "teach.cerca_tra_i_ricordi": "Search memories",
   "teach.per_esempio_caffe": "For example: coffee",
   "teach.non_riesco_a_leggere_i": "I couldn't read the memories",
@@ -30,12 +32,15 @@ export const teachEn: Record<keyof typeof teachIt, string> = {
   "teach.prova_con_un_altra_parola": "Try another word.",
   "teach.cancella_la_ricerca": "Clear search",
   "teach.non_so_ancora_nulla": "I don't know anything yet",
-  "teach.racconta_qualcosa_nella_chat_quello": "Tell me something in the chat: whatever you tell me here, I'll remember in your other conversations too.",
+  "teach.racconta_qualcosa_nella_chat_quello":
+    "Tell me something in the chat: whatever you tell me here, I'll remember in your other conversations too.",
   "teach.dimenticato": "Forgotten: “{p}”",
   "teach.cancellare_tutti_i_ricordi": "Delete all memories?",
-  "teach.l_assistente_dimentichera_tutto_quello": "The assistant will forget everything it knows about you{p}. This cannot be undone: if you want to keep a copy, use “Export” first.",
+  "teach.l_assistente_dimentichera_tutto_quello":
+    "The assistant will forget everything it knows about you{p}. This cannot be undone: if you want to keep a copy, use “Export” first.",
   "teach.cosa_devo_ricordare": "What should I remember?",
-  "teach.scrivimi_cose_su_di_te": "Tell me about yourself, how you prefer to work, or anything you don't want me to forget. I'll remember it in your other conversations too.",
+  "teach.scrivimi_cose_su_di_te":
+    "Tell me about yourself, how you prefer to work, or anything you don't want me to forget. I'll remember it in your other conversations too.",
   "teach.frasi_di_esempio": "Example sentences",
   "teach.scrivi_cosa_devo_ricordare": "Write what I should remember…",
   "teach.carico_la_conversazione": "Loading the conversation…",

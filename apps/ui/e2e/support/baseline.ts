@@ -1,7 +1,17 @@
-import type { Result } from "axe-core";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Result } from "axe-core";
 import { formatViolations } from "./axe";
 
 export type RuleCounts = Record<string, number>;
@@ -114,8 +124,7 @@ export function evaluateAgainstBaseline(
   }
   if (stale.length > 0) {
     const lines = stale.map(
-      ({ ruleId, allowed, actual }) =>
-        `  - ${ruleId}: baseline allows ${allowed} node(s), but only ${actual} found`,
+      ({ ruleId, allowed, actual }) => `  - ${ruleId}: baseline allows ${allowed} node(s), but only ${actual} found`,
     );
     parts.push(
       `Stale accessibility baseline entries on ${label} (violations were fixed!):\n${lines.join("\n")}\nRun with UPDATE_A11Y_BASELINE=1 to ratchet apps/ui/e2e/a11y/baseline.json down.`,
@@ -166,11 +175,7 @@ function withFileLock<T>(lockPath: string, fn: () => T): T {
   }
 }
 
-export function updateBaselineEntry(
-  key: BaselineKey,
-  violations: Result[],
-  filePath = DEFAULT_BASELINE_PATH,
-): void {
+export function updateBaselineEntry(key: BaselineKey, violations: Result[], filePath = DEFAULT_BASELINE_PATH): void {
   mkdirSync(path.dirname(filePath), { recursive: true });
   const lockPath = `${filePath}.lock`;
   withFileLock(lockPath, () => {

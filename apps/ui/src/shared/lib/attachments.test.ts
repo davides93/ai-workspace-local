@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addWithLimits, guessKind, humanSize, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, pastedName } from "./attachments";
+import { addWithLimits, guessKind, humanSize, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, pastedName } from "./attachments";
 
 describe("humanSize", () => {
   it("speaks in bytes, KB and MB with a decimal comma", () => {
@@ -34,7 +34,10 @@ describe("pastedName", () => {
 describe("addWithLimits", () => {
   const f = (name: string, size: number) => ({ name, size });
   it("keeps what fits and explains the rest in Italian", () => {
-    const r = addWithLimits([f("a.txt", 10)], [f("b.txt", 20), f("grande.bin", MAX_ATTACHMENT_BYTES + 1), f("vuoto.txt", 0)]);
+    const r = addWithLimits(
+      [f("a.txt", 10)],
+      [f("b.txt", 20), f("grande.bin", MAX_ATTACHMENT_BYTES + 1), f("vuoto.txt", 0)],
+    );
     expect(r.files.map((x) => x.name)).toEqual(["a.txt", "b.txt"]);
     expect(r.errors).toHaveLength(2);
     expect(r.errors[0]).toContain("«grande.bin» è troppo grande");

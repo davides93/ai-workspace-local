@@ -1,13 +1,13 @@
 import { useCallback, useRef, useState } from "react";
 import { useApi } from "../../shared/api/context";
-import { useHotkey } from "../../shared/lib/useHotkey";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
+import { useHotkey } from "../../shared/lib/useHotkey";
 import { useVoiceStatus } from "./api";
 import { playSpeech } from "./voice/playback";
-import { readAloud, type ReaderDeps } from "./voice/reader";
+import { type ReaderDeps, readAloud } from "./voice/reader";
 import { speak as speakSystem, voiceFor } from "./voice/tts";
 
-import { t } from "../../shared/i18n";
 // One reading at a time in the whole app: starting another stops the one that speaks.
 let active: AbortController | null = null;
 

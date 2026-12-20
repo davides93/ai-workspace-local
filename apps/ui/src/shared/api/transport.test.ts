@@ -58,7 +58,10 @@ describe("createTransport", () => {
   it("ignores ?demo=1 in production and uses HttpTransport", async () => {
     import.meta.env.DEV = false;
     stubBrowser("?demo=1");
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ mode: "local" }), { status: 200 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ mode: "local" }), { status: 200 })),
+    );
 
     const transport = await createTransport();
 
@@ -69,7 +72,10 @@ describe("createTransport", () => {
   it("returns HttpTransport on 401 so LAN pairing can proceed in both dev and production", async () => {
     for (const dev of [true, false]) {
       import.meta.env.DEV = dev;
-      vi.stubGlobal("fetch", vi.fn(async () => new Response("Unauthorized", { status: 401 })));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("Unauthorized", { status: 401 })),
+      );
 
       const transport = await createTransport();
 
@@ -80,9 +86,12 @@ describe("createTransport", () => {
 
   it("falls back to MockTransport with notice when backend is unreachable in development", async () => {
     import.meta.env.DEV = true;
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw new TypeError("Failed to fetch");
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
 
     const transport = await createTransport();
 
@@ -94,9 +103,12 @@ describe("createTransport", () => {
   it("rethrows unreachable-backend errors in production so BootError can render", async () => {
     import.meta.env.DEV = false;
     const networkError = new TypeError("Failed to fetch");
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw networkError;
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw networkError;
+      }),
+    );
 
     await expect(createTransport()).rejects.toThrow(networkError);
   });
@@ -119,7 +131,11 @@ describe("createBootTransport", () => {
   it("invokes GET /api/system once, runs GET /api/config in parallel, and returns both payloads on 200", async () => {
     import.meta.env.DEV = false;
     const systemPayload = { version: "0.5.0", mode: "daemon" };
-    const configPayload = { effective: { "ui.mode": "developer" }, layers: [], schema: { type: "object", properties: {} } };
+    const configPayload = {
+      effective: { "ui.mode": "developer" },
+      layers: [],
+      schema: { type: "object", properties: {} },
+    };
 
     let resolveSystem!: (r: Response) => void;
     let resolveConfig!: (r: Response) => void;
@@ -165,11 +181,14 @@ describe("createBootTransport", () => {
   it("discards GET /api/config failure and still resolves with initialSystem on 200", async () => {
     import.meta.env.DEV = false;
     const systemPayload = { version: "0.5.0", mode: "daemon" };
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.endsWith("/api/system")) return new Response(JSON.stringify(systemPayload), { status: 200 });
-      return new Response("Internal Server Error", { status: 500 });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/api/system")) return new Response(JSON.stringify(systemPayload), { status: 200 });
+        return new Response("Internal Server Error", { status: 500 });
+      }),
+    );
 
     const boot = await createBootTransport();
     expect(boot.api.kind).toBe("http");
@@ -180,7 +199,10 @@ describe("createBootTransport", () => {
   it("returns HttpTransport without seeded data on 401 so pairing proceeds", async () => {
     for (const dev of [true, false]) {
       import.meta.env.DEV = dev;
-      vi.stubGlobal("fetch", vi.fn(async () => new Response("Unauthorized", { status: 401 })));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("Unauthorized", { status: 401 })),
+      );
 
       const boot = await createBootTransport();
       expect(boot.api.kind).toBe("http");
@@ -192,9 +214,12 @@ describe("createBootTransport", () => {
 
   it("falls back to MockTransport without seeded data on network failure in development", async () => {
     import.meta.env.DEV = true;
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw new TypeError("Failed to fetch");
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
 
     const boot = await createBootTransport();
     expect(boot.api.kind).toBe("mock");
@@ -206,9 +231,12 @@ describe("createBootTransport", () => {
   it("rethrows network failure in production", async () => {
     import.meta.env.DEV = false;
     const networkError = new TypeError("Failed to fetch");
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw networkError;
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw networkError;
+      }),
+    );
 
     await expect(createBootTransport()).rejects.toThrow(networkError);
   });

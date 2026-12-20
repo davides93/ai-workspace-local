@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserDialog } from "../../shared/api/types";
 import { ModalShell } from "../../shared/ui";
@@ -10,8 +10,93 @@ function mockRects() {
     if (this.hasAttribute("hidden") || this.closest("[hidden]")) {
       return [] as unknown as DOMRectList;
     }
-    return [{ width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100, x: 0, y: 0, toJSON: () => ({}) }] as unknown as DOMRectList;
+    return [
+      { width: 100, height: 24, top: 0, left: 0, bottom: 24, right: 100, x: 0, y: 0, toJSON: () => ({}) },
+    ] as unknown as DOMRectList;
   });
+}
+
+function FocusTrapHarness({
+  confirmDialog,
+  onAnswer,
+}: {
+  confirmDialog: BrowserDialog;
+  onAnswer: (accept: boolean, text?: string) => void;
+}) {
+  const [dialog, setDialog] = useState<BrowserDialog | null>(null);
+  return (
+    <div className="bl">
+      <div className="bl-actions">
+        <button type="button" onClick={() => setDialog(confirmDialog)}>
+          Apri conferma
+        </button>
+      </div>
+      {dialog && (
+        <SiteDialog
+          dialog={dialog}
+          canAnswer={true}
+          onAnswer={(accept, text) => {
+            onAnswer(accept, text);
+            setDialog(null);
+          }}
+        />
+      )}
+      <div className="bl-viewer" tabIndex={dialog ? undefined : 0} data-testid="viewer" />
+    </div>
+  );
+}
+
+function ComposerTriggerHarness({
+  confirmDialog,
+  canAnswer,
+  onAnswer,
+}: {
+  confirmDialog: BrowserDialog;
+  canAnswer: boolean;
+  onAnswer: (accept: boolean, text?: string) => void;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <div>
+      <textarea id="composer" aria-label="Messaggio" />
+      <button type="button" onClick={() => setShow(true)}>
+        Trigger
+      </button>
+      <div className="bl">
+        {show && <SiteDialog dialog={confirmDialog} canAnswer={canAnswer} onAnswer={onAnswer} />}
+      </div>
+    </div>
+  );
+}
+
+function ComposerOpenHarness({
+  confirmDialog,
+  open,
+  canAnswer,
+  onAnswer,
+}: {
+  confirmDialog: BrowserDialog;
+  open: boolean;
+  canAnswer: boolean;
+  onAnswer: (accept: boolean, text?: string) => void;
+}) {
+  return (
+    <div>
+      <textarea id="composer" aria-label="Messaggio" />
+      <div className="bl">
+        {open && <SiteDialog dialog={confirmDialog} canAnswer={canAnswer} onAnswer={onAnswer} />}
+      </div>
+    </div>
+  );
+}
+
+function DetachedOpenerHarness({ confirmDialog, open }: { confirmDialog: BrowserDialog; open: boolean }) {
+  return (
+    <div className="bl">
+      {open && <SiteDialog dialog={confirmDialog} canAnswer={true} onAnswer={() => {}} />}
+      <div className="bl-viewer" tabIndex={open ? undefined : 0} data-testid="viewer" />
+    </div>
+  );
 }
 
 describe("SiteDialog", () => {
@@ -23,29 +108,7 @@ describe("SiteDialog", () => {
     const onAnswer = vi.fn();
     const confirmDialog: BrowserDialog = { kind: "confirm", message: "Vuoi uscire?", default_text: "" };
 
-    function Harness() {
-      const [dialog, setDialog] = useState<BrowserDialog | null>(null);
-      return (
-        <div className="bl">
-          <div className="bl-actions">
-            <button type="button" onClick={() => setDialog(confirmDialog)}>Apri conferma</button>
-          </div>
-          {dialog && (
-            <SiteDialog
-              dialog={dialog}
-              canAnswer={true}
-              onAnswer={(accept, text) => {
-                onAnswer(accept, text);
-                setDialog(null);
-              }}
-            />
-          )}
-          <div className="bl-viewer" tabIndex={dialog ? undefined : 0} data-testid="viewer" />
-        </div>
-      );
-    }
-
-    render(<Harness />);
+    render(<FocusTrapHarness confirmDialog={confirmDialog} onAnswer={onAnswer} />);
     const trigger = screen.getByRole("button", { name: "Apri conferma" });
     trigger.focus();
     fireEvent.click(trigger);
@@ -94,20 +157,7 @@ describe("SiteDialog", () => {
     const onAnswer = vi.fn();
     const confirmDialog: BrowserDialog = { kind: "confirm", message: "Confermi?", default_text: "" };
 
-    function Harness({ canAnswer }: { canAnswer: boolean }) {
-      const [show, setShow] = useState(false);
-      return (
-        <div>
-          <textarea id="composer" aria-label="Messaggio" />
-          <button type="button" onClick={() => setShow(true)}>Trigger</button>
-          <div className="bl">
-            {show && <SiteDialog dialog={confirmDialog} canAnswer={canAnswer} onAnswer={onAnswer} />}
-          </div>
-        </div>
-      );
-    }
-
-    render(<Harness canAnswer={true} />);
+    render(<ComposerTriggerHarness confirmDialog={confirmDialog} canAnswer={true} onAnswer={onAnswer} />);
     const composer = screen.getByRole("textbox", { name: "Messaggio" });
     composer.focus();
     expect(document.activeElement).toBe(composer);
@@ -124,22 +174,13 @@ describe("SiteDialog", () => {
     const onAnswer = vi.fn();
     const confirmDialog: BrowserDialog = { kind: "confirm", message: "Confermi?", default_text: "" };
 
-    function Harness({ open, canAnswer }: { open: boolean; canAnswer: boolean }) {
-      return (
-        <div>
-          <textarea id="composer" aria-label="Messaggio" />
-          <div className="bl">
-            {open && <SiteDialog dialog={confirmDialog} canAnswer={canAnswer} onAnswer={onAnswer} />}
-          </div>
-        </div>
-      );
-    }
-
-    const { rerender } = render(<Harness open={false} canAnswer={true} />);
+    const { rerender } = render(
+      <ComposerOpenHarness confirmDialog={confirmDialog} open={false} canAnswer={true} onAnswer={onAnswer} />,
+    );
     const composer = screen.getByRole("textbox", { name: "Messaggio" });
     composer.focus();
 
-    rerender(<Harness open={true} canAnswer={true} />);
+    rerender(<ComposerOpenHarness confirmDialog={confirmDialog} open={true} canAnswer={true} onAnswer={onAnswer} />);
     expect(document.activeElement).toBe(composer);
 
     // Tab and Escape while still in composer are not hijacked by SiteDialog.
@@ -148,27 +189,18 @@ describe("SiteDialog", () => {
     expect(document.activeElement).toBe(composer);
 
     // Closing SiteDialog remotely while composer is focused keeps composer focused.
-    rerender(<Harness open={false} canAnswer={true} />);
+    rerender(<ComposerOpenHarness confirmDialog={confirmDialog} open={false} canAnswer={true} onAnswer={onAnswer} />);
     expect(document.activeElement).toBe(composer);
   });
 
   it("restores focus to the browser viewer when the opener was detached or blurred during dialog mount", () => {
     const confirmDialog: BrowserDialog = { kind: "confirm", message: "Confermi?", default_text: "" };
 
-    function Harness({ open }: { open: boolean }) {
-      return (
-        <div className="bl">
-          {open && <SiteDialog dialog={confirmDialog} canAnswer={true} onAnswer={() => {}} />}
-          <div className="bl-viewer" tabIndex={open ? undefined : 0} data-testid="viewer" />
-        </div>
-      );
-    }
-
     // Document body has focus when SiteDialog mounts (mirrors Viewer losing tabIndex on dialog open).
-    const { rerender } = render(<Harness open={true} />);
+    const { rerender } = render(<DetachedOpenerHarness confirmDialog={confirmDialog} open={true} />);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "OK" }));
 
-    rerender(<Harness open={false} />);
+    rerender(<DetachedOpenerHarness confirmDialog={confirmDialog} open={false} />);
     expect(document.activeElement).toBe(screen.getByTestId("viewer"));
   });
 });

@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { navGate } from "./navGate";
-import { useUnsavedGuard, type UnsavedGuard } from "./useUnsavedGuard";
 import { UnsavedChangesDialog } from "../ui/UnsavedChangesDialog";
+import { navGate } from "./navGate";
+import { type UnsavedGuard, useUnsavedGuard } from "./useUnsavedGuard";
 
 function Harness({
   dirty,
@@ -19,14 +19,7 @@ function Harness({
 }) {
   const guard = useUnsavedGuard(dirty, { onDiscard });
   onGuard(guard);
-  return (
-    <UnsavedChangesDialog
-      guard={guard}
-      subject="test form"
-      onSave={onSave}
-      canSave={canSave}
-    />
-  );
+  return <UnsavedChangesDialog guard={guard} subject="test form" onSave={onSave} canSave={canSave} />;
 }
 
 describe("useUnsavedGuard", () => {
@@ -37,7 +30,14 @@ describe("useUnsavedGuard", () => {
 
   it("runs guardAction immediately and does not register beforeunload when clean", () => {
     let guard!: UnsavedGuard;
-    render(<Harness dirty={false} onGuard={(g) => { guard = g; }} />);
+    render(
+      <Harness
+        dirty={false}
+        onGuard={(g) => {
+          guard = g;
+        }}
+      />,
+    );
 
     const action = vi.fn();
     act(() => guard.guardAction(action));
@@ -54,7 +54,16 @@ describe("useUnsavedGuard", () => {
     let guard!: UnsavedGuard;
     const onDiscard = vi.fn();
     const onSave = vi.fn(async () => true);
-    render(<Harness dirty={true} onDiscard={onDiscard} onSave={onSave} onGuard={(g) => { guard = g; }} />);
+    render(
+      <Harness
+        dirty={true}
+        onDiscard={onDiscard}
+        onSave={onSave}
+        onGuard={(g) => {
+          guard = g;
+        }}
+      />,
+    );
 
     // beforeunload is active while dirty
     const ev = new Event("beforeunload", { cancelable: true });
@@ -92,7 +101,15 @@ describe("useUnsavedGuard", () => {
   it("keeps the form open when Save and continue fails", async () => {
     let guard!: UnsavedGuard;
     const onSave = vi.fn(async () => false);
-    render(<Harness dirty={true} onSave={onSave} onGuard={(g) => { guard = g; }} />);
+    render(
+      <Harness
+        dirty={true}
+        onSave={onSave}
+        onGuard={(g) => {
+          guard = g;
+        }}
+      />,
+    );
 
     const close = vi.fn();
     act(() => guard.guardAction(close));
@@ -105,7 +122,14 @@ describe("useUnsavedGuard", () => {
 
   it("allows a confirmed action that triggers hash navigation without re-blocking", () => {
     let guard!: UnsavedGuard;
-    render(<Harness dirty={true} onGuard={(g) => { guard = g; }} />);
+    render(
+      <Harness
+        dirty={true}
+        onGuard={(g) => {
+          guard = g;
+        }}
+      />,
+    );
 
     const closeViaNav = () => {
       location.hash = "#/runtimes";
@@ -122,7 +146,15 @@ describe("useUnsavedGuard", () => {
   it("blocks hash navigation via navGate when dirty and completes it on proceed", async () => {
     let guard!: UnsavedGuard;
     const onSave = vi.fn(async () => true);
-    render(<Harness dirty={true} onSave={onSave} onGuard={(g) => { guard = g; }} />);
+    render(
+      <Harness
+        dirty={true}
+        onSave={onSave}
+        onGuard={(g) => {
+          guard = g;
+        }}
+      />,
+    );
 
     act(() => {
       location.hash = "#/other";

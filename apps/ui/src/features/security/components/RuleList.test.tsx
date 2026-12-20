@@ -1,9 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Keyed } from "../../../shared/lib/keyedList";
 import type { PolicyRule } from "../../../shared/api/types";
-import { checkRules } from "../model/policy";
+import type { Keyed } from "../../../shared/lib/keyedList";
 import { globProblem } from "../model/glob";
+import { checkRules } from "../model/policy";
 import { RuleList } from "./RuleList";
 
 describe("RuleList accessibility", () => {
@@ -13,7 +13,10 @@ describe("RuleList accessibility", () => {
       { uid: 2, value: { tool: "shell", pattern: "git status*", action: "allow" } },
       { uid: 3, value: { tool: "shell", pattern: "git status*", action: "allow" } },
     ];
-    const issues = checkRules(rows.map((r) => r.value), globProblem);
+    const issues = checkRules(
+      rows.map((r) => r.value),
+      globProblem,
+    );
 
     render(
       <RuleList

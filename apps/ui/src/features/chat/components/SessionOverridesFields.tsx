@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentProfile, InferenceOverrides, InferenceProfile, Session, SessionPatchInput } from "../../../shared/api/types";
-import { errorMessage } from "../../../shared/lib/errors";
+import type {
+  AgentProfile,
+  InferenceOverrides,
+  InferenceProfile,
+  Session,
+  SessionPatchInput,
+} from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { errorMessage } from "../../../shared/lib/errors";
 import {
   MAX_SYSTEM_PROMPT_CHARS,
   TEMP_MAX,
@@ -22,10 +28,10 @@ function numStr(v?: number): string {
 
 function sameOverrides(a?: InferenceOverrides, b?: InferenceOverrides): boolean {
   return (
-    a?.temperature === b?.temperature
-    && a?.top_p === b?.top_p
-    && a?.max_tokens === b?.max_tokens
-    && a?.context === b?.context
+    a?.temperature === b?.temperature &&
+    a?.top_p === b?.top_p &&
+    a?.max_tokens === b?.max_tokens &&
+    a?.context === b?.context
   );
 }
 
@@ -74,9 +80,12 @@ export function SessionOverridesFields({
     setServerError(null);
   }, [session.id, serverTemp, serverTopP, serverMaxTokens, serverContext, serverSystemPrompt]);
 
-  useEffect(() => () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
 
   const commitOverrides = (next: {
     tempText: string;
@@ -151,9 +160,8 @@ export function SessionOverridesFields({
   };
 
   const parsedTemp = validateTemperature(tempText);
-  const sliderTemp = parsedTemp.ok && parsedTemp.value !== undefined
-    ? parsedTemp.value
-    : (profile?.params.temperature ?? 0.7);
+  const sliderTemp =
+    parsedTemp.ok && parsedTemp.value !== undefined ? parsedTemp.value : (profile?.params.temperature ?? 0.7);
   const sliderPct = Math.max(0, Math.min(100, (sliderTemp / TEMP_MAX) * 100));
 
   const tempPlaceholder = profile?.params.temperature !== undefined ? String(profile.params.temperature) : "0.7";
@@ -167,7 +175,9 @@ export function SessionOverridesFields({
   return (
     <div className="ws-ctrl-fields">
       <div className="ws-ctrl-field">
-        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-temp`}>{t("chat.temperatura")}</label>
+        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-temp`}>
+          {t("chat.temperatura")}
+        </label>
         <div className="ws-ctrl-slider-row">
           <input
             id={`${idPrefix}-temp-range`}
@@ -221,12 +231,18 @@ export function SessionOverridesFields({
             }}
           />
         </div>
-        {errors.temperature && <span className="field-error" role="alert">{errors.temperature}</span>}
+        {errors.temperature && (
+          <span className="field-error" role="alert">
+            {errors.temperature}
+          </span>
+        )}
       </div>
 
       <div className="ws-ctrl-grid">
         <div className="ws-ctrl-field">
-          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-top-p`}>{t("chat.top_p")}</label>
+          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-top-p`}>
+            {t("chat.top_p")}
+          </label>
           <input
             id={`${idPrefix}-top-p`}
             aria-invalid={errors.top_p ? true : undefined}
@@ -256,11 +272,17 @@ export function SessionOverridesFields({
               }
             }}
           />
-          {errors.top_p && <span className="field-error" role="alert">{errors.top_p}</span>}
+          {errors.top_p && (
+            <span className="field-error" role="alert">
+              {errors.top_p}
+            </span>
+          )}
         </div>
 
         <div className="ws-ctrl-field">
-          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-max-tokens`}>{t("chat.max_token")}</label>
+          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-max-tokens`}>
+            {t("chat.max_token")}
+          </label>
           <input
             id={`${idPrefix}-max-tokens`}
             aria-invalid={errors.max_tokens ? true : undefined}
@@ -289,12 +311,18 @@ export function SessionOverridesFields({
               }
             }}
           />
-          {errors.max_tokens && <span className="field-error" role="alert">{errors.max_tokens}</span>}
+          {errors.max_tokens && (
+            <span className="field-error" role="alert">
+              {errors.max_tokens}
+            </span>
+          )}
         </div>
       </div>
 
       <div className="ws-ctrl-field">
-        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-context`}>{t("chat.lunghezza_contesto")}</label>
+        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-context`}>
+          {t("chat.lunghezza_contesto")}
+        </label>
         <input
           id={`${idPrefix}-context`}
           aria-invalid={errors.context ? true : undefined}
@@ -323,11 +351,17 @@ export function SessionOverridesFields({
             }
           }}
         />
-        {errors.context && <span className="field-error" role="alert">{errors.context}</span>}
+        {errors.context && (
+          <span className="field-error" role="alert">
+            {errors.context}
+          </span>
+        )}
       </div>
 
       <div className="ws-ctrl-field">
-        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-system-prompt`}>{t("chat.prompt_di_sistema")}</label>
+        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-system-prompt`}>
+          {t("chat.prompt_di_sistema")}
+        </label>
         <textarea
           id={`${idPrefix}-system-prompt`}
           aria-invalid={errors.system_prompt ? true : undefined}
@@ -345,11 +379,19 @@ export function SessionOverridesFields({
           }}
           onBlur={() => commitSystemPrompt(systemPromptText)}
         />
-        {errors.system_prompt && <span className="field-error" role="alert">{errors.system_prompt}</span>}
+        {errors.system_prompt && (
+          <span className="field-error" role="alert">
+            {errors.system_prompt}
+          </span>
+        )}
       </div>
 
       {running && <span className="faint text-xs">{t("chat.controlli_bloccati_in_esecuzione")}</span>}
-      {serverError && <span className="field-error" role="alert">{serverError}</span>}
+      {serverError && (
+        <span className="field-error" role="alert">
+          {serverError}
+        </span>
+      )}
     </div>
   );
 }

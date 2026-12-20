@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { Led, StatusPill, type LedTone } from "./index";
+import { Led, type LedTone, StatusPill } from "./index";
 
 afterEach(cleanup);
 

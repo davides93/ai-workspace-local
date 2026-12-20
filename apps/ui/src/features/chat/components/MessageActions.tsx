@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { MAX_FEEDBACK_NOTE_CHARS, type Feedback, type TurnVersionsResponse } from "../../../shared/api/types";
+import { type Feedback, MAX_FEEDBACK_NOTE_CHARS, type TurnVersionsResponse } from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
 import { formatNumber } from "../../../shared/lib/format";
 import { Button, Field, IconButton, Textarea } from "../../../shared/ui";
@@ -7,8 +8,6 @@ import { ratingChange } from "../model/feedback";
 import type { MessageStats } from "../model/items";
 import { CopyMessage } from "./CopyMessage";
 import { ReadAloud } from "./ReadAloud";
-
-import { t, t as tr } from "../../../shared/i18n";
 
 const formatTokens = (n: number) => (n >= 1000 ? `${formatNumber(n / 1000, 1)}k` : String(n));
 const formatTtft = (ms: number) => (ms >= 1000 ? `${formatNumber(ms / 1000, 2)} s` : `${Math.round(ms)} ms`);
@@ -38,7 +37,21 @@ interface Props {
  * versions, branch from it and, when it is the final answer of a turn, rate it. The row floats under
  * the reply and shows on hover or focus, except when the reply is rated or has multiple versions.
  */
-export function MessageActions({ messageId, text, stats, rateable, rating, pending, busy, onRate, onClear, onBranch, onRegenerate, versions, onSwitchVersion }: Props) {
+export function MessageActions({
+  messageId,
+  text,
+  stats,
+  rateable,
+  rating,
+  pending,
+  busy,
+  onRate,
+  onClear,
+  onBranch,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
+}: Props) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const noteId = useId();
@@ -84,26 +97,38 @@ export function MessageActions({ messageId, text, stats, rateable, rating, pendi
 
   const tooLong = [...draft].length > MAX_FEEDBACK_NOTE_CHARS;
   const hasVersions = !!versions && versions.total > 1;
-  const prevVersion = hasVersions && versions.active_index > 1 ? versions.versions[versions.active_index - 2] : undefined;
-  const nextVersion = hasVersions && versions.active_index < versions.total ? versions.versions[versions.active_index] : undefined;
+  const prevVersion =
+    hasVersions && versions.active_index > 1 ? versions.versions[versions.active_index - 2] : undefined;
+  const nextVersion =
+    hasVersions && versions.active_index < versions.total ? versions.versions[versions.active_index] : undefined;
 
   const statItems: { key: string; text: string; title: string; reason?: boolean }[] = [];
   if (stats) {
     if (stats.tokens_per_s !== undefined && stats.tokens_per_s > 0) {
-      statItems.push({ key: "tps", text: `${formatNumber(stats.tokens_per_s, 1)} tok/s`, title: t("chat.stat_speed_hint") });
+      statItems.push({
+        key: "tps",
+        text: `${formatNumber(stats.tokens_per_s, 1)} tok/s`,
+        title: t("chat.stat_speed_hint"),
+      });
     }
     if (stats.ttft_ms !== undefined && stats.ttft_ms >= 0) {
       statItems.push({ key: "ttft", text: `TTFT ${formatTtft(stats.ttft_ms)}`, title: t("chat.stat_ttft_hint") });
     }
     if (stats.completion_tokens !== undefined && stats.completion_tokens > 0) {
       const outText = formatTokens(stats.completion_tokens);
-      const tokenTitle = stats.prompt_tokens !== undefined && stats.prompt_tokens > 0
-        ? tr("chat.stat_tokens_with_prompt_hint", { out: stats.completion_tokens, prompt: stats.prompt_tokens })
-        : t("chat.stat_tokens_hint");
+      const tokenTitle =
+        stats.prompt_tokens !== undefined && stats.prompt_tokens > 0
+          ? tr("chat.stat_tokens_with_prompt_hint", { out: stats.completion_tokens, prompt: stats.prompt_tokens })
+          : t("chat.stat_tokens_hint");
       statItems.push({ key: "tok", text: `${outText} tok`, title: tokenTitle });
     }
     if (stats.finish_reason) {
-      statItems.push({ key: "fr", text: stats.finish_reason, title: tr("chat.stat_stop_reason_hint", { reason: stats.finish_reason }), reason: true });
+      statItems.push({
+        key: "fr",
+        text: stats.finish_reason,
+        title: tr("chat.stat_stop_reason_hint", { reason: stats.finish_reason }),
+        reason: true,
+      });
     }
   }
 
@@ -123,25 +148,36 @@ export function MessageActions({ messageId, text, stats, rateable, rating, pendi
         <ReadAloud text={text} />
         {onRegenerate && (
           <IconButton
-            icon="refresh" size={15} disabled={busy}
+            icon="refresh"
+            size={15}
+            disabled={busy}
             className={cx("ws-regen-btn", hasVersions && "has-versions")}
-            aria-label={t("chat.rigenera_risposta")} title={t("chat.rigenera_risposta")}
+            aria-label={t("chat.rigenera_risposta")}
+            title={t("chat.rigenera_risposta")}
             onClick={() => onRegenerate(messageId)}
           />
         )}
         {hasVersions && onSwitchVersion && (
           <div className="ws-version-switcher" role="group" aria-label={`${versions.active_index} / ${versions.total}`}>
             <button
-              type="button" className="ws-ver-btn" disabled={busy || !prevVersion}
-              aria-label={t("chat.versione_precedente")} title={t("chat.versione_precedente")}
+              type="button"
+              className="ws-ver-btn"
+              disabled={busy || !prevVersion}
+              aria-label={t("chat.versione_precedente")}
+              title={t("chat.versione_precedente")}
               onClick={() => prevVersion && onSwitchVersion(messageId, prevVersion.id)}
             >
               &lt;
             </button>
-            <span className="ws-ver-count">{versions.active_index} / {versions.total}</span>
+            <span className="ws-ver-count">
+              {versions.active_index} / {versions.total}
+            </span>
             <button
-              type="button" className="ws-ver-btn" disabled={busy || !nextVersion}
-              aria-label={t("chat.versione_successiva")} title={t("chat.versione_successiva")}
+              type="button"
+              className="ws-ver-btn"
+              disabled={busy || !nextVersion}
+              aria-label={t("chat.versione_successiva")}
+              title={t("chat.versione_successiva")}
               onClick={() => nextVersion && onSwitchVersion(messageId, nextVersion.id)}
             >
               &gt;
@@ -150,29 +186,45 @@ export function MessageActions({ messageId, text, stats, rateable, rating, pendi
         )}
         {onBranch && (
           <IconButton
-            icon="branch" size={15}
-            aria-label={t("chat.branch_da_qui")} title={t("chat.branch_da_qui")}
+            icon="branch"
+            size={15}
+            aria-label={t("chat.branch_da_qui")}
+            title={t("chat.branch_da_qui")}
             onClick={() => onBranch(messageId)}
           />
         )}
         {rateable && (
           <>
             <IconButton
-              icon="thumbup" size={15} disabled={pending} aria-pressed={value === 1}
-              aria-label={t("chat.risposta_utile")} title={value === 1 ? t("chat.valutata_utile_tocca_per_togliere") : t("chat.risposta_utile")}
-              className={cx("ws-rate", value === 1 && "on")} onClick={() => click(1)}
+              icon="thumbup"
+              size={15}
+              disabled={pending}
+              aria-pressed={value === 1}
+              aria-label={t("chat.risposta_utile")}
+              title={value === 1 ? t("chat.valutata_utile_tocca_per_togliere") : t("chat.risposta_utile")}
+              className={cx("ws-rate", value === 1 && "on")}
+              onClick={() => click(1)}
             />
             <IconButton
               ref={thumbDownRef}
-              icon="thumbdown" size={15} disabled={pending} aria-pressed={value === -1}
-              aria-label={t("chat.risposta_da_migliorare")} title={value === -1 ? t("chat.valutata_da_migliorare_tocca_per") : t("chat.risposta_da_migliorare")}
-              className={cx("ws-rate", value === -1 && "on")} onClick={() => click(-1)}
+              icon="thumbdown"
+              size={15}
+              disabled={pending}
+              aria-pressed={value === -1}
+              aria-label={t("chat.risposta_da_migliorare")}
+              title={value === -1 ? t("chat.valutata_da_migliorare_tocca_per") : t("chat.risposta_da_migliorare")}
+              className={cx("ws-rate", value === -1 && "on")}
+              onClick={() => click(-1)}
             />
             {value === -1 && (
               <IconButton
                 ref={noteTriggerRef}
-                icon="edit" size={15} aria-expanded={noteOpen} aria-controls={noteId}
-                aria-label={rating?.note ? t("chat.modifica_la_nota") : t("chat.aggiungi_una_nota")} title={rating?.note ? t("chat.modifica_la_nota") : t("chat.aggiungi_una_nota")}
+                icon="edit"
+                size={15}
+                aria-expanded={noteOpen}
+                aria-controls={noteId}
+                aria-label={rating?.note ? t("chat.modifica_la_nota") : t("chat.aggiungi_una_nota")}
+                title={rating?.note ? t("chat.modifica_la_nota") : t("chat.aggiungi_una_nota")}
                 onClick={openNote}
               />
             )}
@@ -181,7 +233,8 @@ export function MessageActions({ messageId, text, stats, rateable, rating, pendi
       </div>
       {showNote && (
         <form
-          id={noteId} className="ws-rate-note"
+          id={noteId}
+          className="ws-rate-note"
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
@@ -197,14 +250,19 @@ export function MessageActions({ messageId, text, stats, rateable, rating, pendi
           }}
         >
           <Field
-            label={t("chat.cosa_non_ha_funzionato_facoltativo")} htmlFor={`${noteId}-t`}
+            label={t("chat.cosa_non_ha_funzionato_facoltativo")}
+            htmlFor={`${noteId}-t`}
             error={tooLong ? tr("chat.la_nota_supera_i_caratteri", { max: MAX_FEEDBACK_NOTE_CHARS }) : undefined}
           >
             <Textarea id={`${noteId}-t`} rows={2} value={draft} autoFocus onChange={(e) => setDraft(e.target.value)} />
           </Field>
           <div className="ws-rate-note-actions">
-            <Button size="sm" variant="primary" type="submit" disabled={tooLong || pending}>{t("chat.salva_nota")}</Button>
-            <Button size="sm" variant="ghost" onClick={() => closeNote(true)}>{t("chat.chiudi")}</Button>
+            <Button size="sm" variant="primary" type="submit" disabled={tooLong || pending}>
+              {t("chat.salva_nota")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => closeNote(true)}>
+              {t("chat.chiudi")}
+            </Button>
           </div>
         </form>
       )}

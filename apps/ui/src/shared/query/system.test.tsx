@@ -30,21 +30,26 @@ describe("useConnection", () => {
     const origSessions = api.sessions.bind(api);
     let offline = true;
 
-    const systemSpy = vi.spyOn(api, "system").mockImplementation(() => (
-      offline ? Promise.reject(new ApiError(503, "workspace offline")) : origSystem()
-    ));
-    const sessionsSpy = vi.spyOn(api, "sessions").mockImplementation(() => (
-      offline ? Promise.reject(new ApiError(503, "workspace offline")) : origSessions()
-    ));
+    const systemSpy = vi
+      .spyOn(api, "system")
+      .mockImplementation(() => (offline ? Promise.reject(new ApiError(503, "workspace offline")) : origSystem()));
+    const sessionsSpy = vi
+      .spyOn(api, "sessions")
+      .mockImplementation(() => (offline ? Promise.reject(new ApiError(503, "workspace offline")) : origSessions()));
 
+    // biome-ignore lint/correctness/noComponentHookFactories: test-local component declared inside the test body
     function Harness() {
       const conn = useConnection();
       const sessions = useQuery({ queryKey: ["test", "sessions"], queryFn: () => api.sessions() });
       return (
         <div>
           <span data-testid="lost">{String(conn.lost)}</span>
-          <span data-testid="sessions">{sessions.isError ? "error" : sessions.data ? `ok:${sessions.data.length}` : "pending"}</span>
-          <button type="button" onClick={conn.retry}>Retry</button>
+          <span data-testid="sessions">
+            {sessions.isError ? "error" : sessions.data ? `ok:${sessions.data.length}` : "pending"}
+          </span>
+          <button type="button" onClick={conn.retry}>
+            Retry
+          </button>
         </div>
       );
     }
@@ -84,26 +89,30 @@ describe("useConnection", () => {
     const origRuntimes = api.runtimes.bind(api);
     let offline = true;
 
-    vi.spyOn(api, "system").mockImplementation(() => (
-      offline ? Promise.reject(new ApiError(503, "workspace offline")) : origSystem()
-    ));
-    const runtimesSpy = vi.spyOn(api, "runtimes").mockImplementation(() => (
-      offline ? Promise.reject(new ApiError(503, "workspace offline")) : origRuntimes()
-    ));
+    vi.spyOn(api, "system").mockImplementation(() =>
+      offline ? Promise.reject(new ApiError(503, "workspace offline")) : origSystem(),
+    );
+    const runtimesSpy = vi
+      .spyOn(api, "runtimes")
+      .mockImplementation(() => (offline ? Promise.reject(new ApiError(503, "workspace offline")) : origRuntimes()));
 
     // Mount two consumers of useConnection to verify recovery is deduplicated per QueryClient.
+    // biome-ignore lint/correctness/noComponentHookFactories: test-local component declared inside the test body
     function SecondaryConsumer() {
       const { lost } = useConnection();
       return <span data-testid="secondary-lost">{String(lost)}</span>;
     }
 
+    // biome-ignore lint/correctness/noComponentHookFactories: test-local component declared inside the test body
     function Harness() {
       const { lost } = useConnection();
       const runtimes = useQuery({ queryKey: ["test", "runtimes"], queryFn: () => api.runtimes() });
       return (
         <div>
           <span data-testid="lost">{String(lost)}</span>
-          <span data-testid="runtimes">{runtimes.isError ? "error" : runtimes.data ? `ok:${runtimes.data.length}` : "pending"}</span>
+          <span data-testid="runtimes">
+            {runtimes.isError ? "error" : runtimes.data ? `ok:${runtimes.data.length}` : "pending"}
+          </span>
           <SecondaryConsumer />
         </div>
       );
@@ -137,6 +146,7 @@ describe("useConnection", () => {
     const api = new MockTransport();
     vi.spyOn(api, "system").mockRejectedValue(new ApiError(401, "pairing required"));
 
+    // biome-ignore lint/correctness/noComponentHookFactories: test-local component declared inside the test body
     function Harness() {
       const conn = useConnection();
       return (
@@ -162,7 +172,11 @@ describe("useConnection", () => {
 
 function KillTrigger() {
   const kill = useKill();
-  return <button type="button" onClick={() => kill.mutate()}>Trigger</button>;
+  return (
+    <button type="button" onClick={() => kill.mutate()}>
+      Trigger
+    </button>
+  );
 }
 
 describe("formatKillSummary", () => {

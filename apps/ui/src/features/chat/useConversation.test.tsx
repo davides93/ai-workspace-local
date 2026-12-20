@@ -7,6 +7,20 @@ import { useConversation } from "./useConversation";
 
 type ConvValue = ReturnType<typeof useConversation>;
 
+function Harness({
+  sessionId,
+  onEvent,
+  onCommit,
+}: {
+  sessionId: string | null;
+  onEvent?: (e: AgEvent) => void;
+  onCommit: (value: ConvValue) => void;
+}) {
+  const value = useConversation(sessionId, onEvent ? { onEvent } : undefined);
+  onCommit(value);
+  return null;
+}
+
 function createControllableTransport() {
   const api = new MockTransport();
   let listener: ((e: AgEvent) => void) | null = null;
@@ -71,13 +85,17 @@ describe("useConversation RAF delta batching", () => {
     let latest!: ConvValue;
     let commits = 0;
 
-    function Harness({ sessionId }: { sessionId: string | null }) {
-      latest = useConversation(sessionId, { onEvent: (e) => seenEvents.push(e) });
-      commits++;
-      return null;
-    }
-
-    renderIn(<Harness sessionId="ses_1" />, api);
+    renderIn(
+      <Harness
+        sessionId="ses_1"
+        onEvent={(e) => seenEvents.push(e)}
+        onCommit={(v) => {
+          latest = v;
+          commits++;
+        }}
+      />,
+      api,
+    );
     await waitFor(() => expect(latest.running).toBe(true));
 
     act(() => {
@@ -130,12 +148,11 @@ describe("useConversation RAF delta batching", () => {
     const { api, emit, setActiveRun } = createControllableTransport();
     let latest!: ConvValue;
 
-    function Harness({ sessionId }: { sessionId: string | null }) {
-      latest = useConversation(sessionId);
-      return null;
-    }
+    const onCommit = (v: ConvValue) => {
+      latest = v;
+    };
 
-    const { rerender, unmount } = renderIn(<Harness sessionId="ses_1" />, api);
+    const { rerender, unmount } = renderIn(<Harness sessionId="ses_1" onCommit={onCommit} />, api);
     await waitFor(() => expect(latest.running).toBe(true));
 
     act(() => {
@@ -146,14 +163,14 @@ describe("useConversation RAF delta batching", () => {
 
     // Switch session before RAF fires: pending RAF must be cancelled and discarded.
     setActiveRun(null);
-    rerender(<Harness sessionId="ses_2" />);
+    rerender(<Harness sessionId="ses_2" onCommit={onCommit} />);
     await waitFor(() => expect(latest.readySessionId).toBe("ses_2"));
     expect(rafQueue).toHaveLength(0);
     expect(latest.items).toEqual([]);
 
     // Re-open ses_1 with an active run, queue a delta, and unmount before RAF fires.
     setActiveRun("run_stream_1");
-    rerender(<Harness sessionId="ses_1" />);
+    rerender(<Harness sessionId="ses_1" onCommit={onCommit} />);
     await waitFor(() => expect(latest.running).toBe(true));
 
     act(() => {

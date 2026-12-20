@@ -23,7 +23,9 @@ describe("codePreview helpers", () => {
     expect(strict).not.toContain("script-src");
 
     const withScripts = buildPreviewCsp(true);
-    expect(withScripts).toBe("default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'unsafe-inline'");
+    expect(withScripts).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'unsafe-inline'",
+    );
   });
 
   it("sets sandbox empty by default and allow-scripts without allow-same-origin when enabled", () => {
@@ -34,11 +36,21 @@ describe("codePreview helpers", () => {
 
   it("wraps HTML fragments with CSP meta tag and injects CSP into full HTML documents", () => {
     const frag = buildSrcdoc("<h1>Hello</h1>", "html", false);
-    expect(frag).toContain('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:">');
+    expect(frag).toContain(
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:\">",
+    );
     expect(frag).toContain("<h1>Hello</h1>");
 
-    const fullDoc = buildSrcdoc("<!doctype html><html><head><title>T</title></head><body>Hi</body></html>", "html", true);
-    expect(fullDoc.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; script-src \'unsafe-inline\'">')).toBe(true);
+    const fullDoc = buildSrcdoc(
+      "<!doctype html><html><head><title>T</title></head><body>Hi</body></html>",
+      "html",
+      true,
+    );
+    expect(
+      fullDoc.startsWith(
+        "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'unsafe-inline'\">",
+      ),
+    ).toBe(true);
     expect(fullDoc.match(/<!doctype/gi)).toHaveLength(1);
     expect(fullDoc).toContain("<title>T</title>");
 

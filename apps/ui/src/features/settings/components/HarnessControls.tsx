@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { HarnessVersions } from "./HarnessVersions";
+import type { ConfigView } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { Button, Pill } from "../../../shared/ui";
 import { useProactiveTick } from "../../inbox/api";
-import type { ConfigView } from "../../../shared/api/types";
 import type { WritableLayer } from "../model/config";
+import { HarnessVersions } from "./HarnessVersions";
 
 interface Props {
   view: ConfigView;
@@ -28,23 +28,42 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
     <div className="panel set-bg" id="harness">
       <h3 className="set-bg-title">Harness 2 · {t("settings.assistente_proattivo")}</h3>
       <p className="set-bg-line">
-        <Pill tone={local || restricted ? "ok" : "info"}>{local || restricted ? t("settings.h_local") : String(mode)}</Pill>
-        <span>{String(values["proactive.agent"] ?? "operator")} · {String(values["proactive.interval_minutes"] ?? 30)} min · {String(values["proactive.daily_budget_minutes"] ?? 15)} min/{t("settings.h_day")}</span>
+        <Pill tone={local || restricted ? "ok" : "info"}>
+          {local || restricted ? t("settings.h_local") : String(mode)}
+        </Pill>
+        <span>
+          {String(values["proactive.agent"] ?? "operator")} · {String(values["proactive.interval_minutes"] ?? 30)} min ·{" "}
+          {String(values["proactive.daily_budget_minutes"] ?? 15)} min/{t("settings.h_day")}
+        </span>
       </p>
       <p className="set-hint">{t("settings.h_review")}</p>
       <div className="set-bg-actions">
-        <Button disabled={busy || local} onClick={() => commit("routing.mode", "Harness 2", "local_only")}>{t("settings.h_local")}</Button>
-        <Button disabled={busy || restricted || layer === "workspace" || mode === "hybrid_ask"} onClick={() => commit("routing.mode", "Harness 2", "hybrid_ask")}>{t("settings.h_hybrid")}</Button>
-        <Button disabled={busy} onClick={() => commit("proactive.level", "Harness 2", level === "off" ? "propose" : "off")}>
+        <Button disabled={busy || local} onClick={() => commit("routing.mode", "Harness 2", "local_only")}>
+          {t("settings.h_local")}
+        </Button>
+        <Button
+          disabled={busy || restricted || layer === "workspace" || mode === "hybrid_ask"}
+          onClick={() => commit("routing.mode", "Harness 2", "hybrid_ask")}
+        >
+          {t("settings.h_hybrid")}
+        </Button>
+        <Button
+          disabled={busy}
+          onClick={() => commit("proactive.level", "Harness 2", level === "off" ? "propose" : "off")}
+        >
           {level === "off" ? t("settings.h_enable") : t("settings.h_pause")}
         </Button>
-        <Button variant="primary" disabled={busy || level === "off"} onClick={() => tick.mutate()}>{t("settings.h_check")}</Button>
+        <Button variant="primary" disabled={busy || level === "off"} onClick={() => tick.mutate()}>
+          {t("settings.h_check")}
+        </Button>
       </div>
       {restricted && <p className="set-hint">{t("settings.h_restricted")}</p>}
-      {result && <p role="status" className="set-bg-line">
-        {result.reason ?? result.model_skipped ?? t("settings.h_count", { count: result.proposals.length })}
-        {result.delegated_to && <Pill>{result.delegated_to}</Pill>}
-      </p>}
+      {result && (
+        <p role="status" className="set-bg-line">
+          {result.reason ?? result.model_skipped ?? t("settings.h_count", { count: result.proposals.length })}
+          {result.delegated_to && <Pill>{result.delegated_to}</Pill>}
+        </p>
+      )}
       <details onToggle={(event) => setVersionsOpen(event.currentTarget.open)}>
         <summary>{t("settings.h_versions")}</summary>
         {versionsOpen && <HarnessVersions />}

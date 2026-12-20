@@ -26,9 +26,11 @@ export const askEn: Record<keyof typeof askIt, string> = {
   "ask.segreto_richiesto": "A private value is needed",
   "ask.segreto_testo": "The assistant asks for: {label}",
   "ask.segreto_destinazione": "It will be saved to: {destination}",
-  "ask.segreto_riservato": "It stays between you and the destination: the assistant never sees it, and it doesn't end up in the conversation.",
+  "ask.segreto_riservato":
+    "It stays between you and the destination: the assistant never sees it, and it doesn't end up in the conversation.",
   "ask.segreto_cifrato": "On this computer it's encrypted, with a key held in the system keychain.",
-  "ask.segreto_in_chiaro": "On this computer it's stored without encryption: the system keychain isn't available (or encryption is switched off). See Security → Access.",
+  "ask.segreto_in_chiaro":
+    "On this computer it's stored without encryption: the system keychain isn't available (or encryption is switched off). See Security → Access.",
   "ask.segreto_campo": "Value for “{label}”",
   "ask.mostra_il_valore": "Show the value",
   "ask.salva": "Save",
@@ -42,12 +44,15 @@ export const askEn: Record<keyof typeof askIt, string> = {
   "ask.segreto_scaduto": "Time ran out: {label} wasn't provided.",
   "ask.segreto_annullato": "Request canceled: {label} wasn't provided.",
   "ask.segreto_non_mostrato": "Request not shown: {label} must be entered from the app.",
-  "ask.banner_domande": "{n, plural, one {The assistant has a question waiting} other {The assistant has # questions waiting}}",
-  "ask.banner_segreti": "{n, plural, one {The assistant asks for a private value} other {The assistant asks for # private values}}",
+  "ask.banner_domande":
+    "{n, plural, one {The assistant has a question waiting} other {The assistant has # questions waiting}}",
+  "ask.banner_segreti":
+    "{n, plural, one {The assistant asks for a private value} other {The assistant asks for # private values}}",
   "ask.banner_altra_sessione": "Answer in the chat “{title}”.",
   "ask.banner_sessione_sconosciuta": "Open the chat to answer.",
   "ask.apri_la_sessione": "Open the chat",
   "ask.apri_la_chat": "Open the chat",
   "ask.dopo_contenuti_esterni": "This request came after reading external content.",
-  "ask.dopo_contenuti_esterni_hint": "Something the assistant read may have suggested it: allow it only if it's really what you wanted.",
+  "ask.dopo_contenuti_esterni_hint":
+    "Something the assistant read may have suggested it: allow it only if it's really what you wanted.",
 };

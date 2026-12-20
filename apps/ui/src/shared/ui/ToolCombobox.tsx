@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ComponentPropsWithRef, type KeyboardEvent } from "react";
+import { type ComponentPropsWithRef, type KeyboardEvent, useId, useMemo, useState } from "react";
 import type { ToolInfo } from "../api/types";
 import { t } from "../i18n";
 import { cx } from "../lib/cx";
@@ -40,17 +40,12 @@ export function ToolCombobox({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
 
-  const sorted = useMemo(
-    () => [...tools].sort((a, b) => a.name.localeCompare(b.name)),
-    [tools],
-  );
+  const sorted = useMemo(() => [...tools].sort((a, b) => a.name.localeCompare(b.name)), [tools]);
 
   const matches = useMemo(() => {
     const q = value.trim().toLowerCase();
     if (!q) return sorted;
-    return sorted.filter(
-      (item) => item.name.toLowerCase().includes(q) || item.description.toLowerCase().includes(q),
-    );
+    return sorted.filter((item) => item.name.toLowerCase().includes(q) || item.description.toLowerCase().includes(q));
   }, [sorted, value]);
 
   const activeIndex = matches.length === 0 ? -1 : Math.min(active, matches.length - 1);
@@ -124,7 +119,9 @@ export function ToolCombobox({
       {showList && (
         <ul id={listId} className="tool-combo-list" role="listbox" aria-label={t("ui.tool_suggestions")}>
           {matches.length === 0 ? (
-            <li className="tool-combo-empty" role="presentation">{t("ui.tool_no_matches")}</li>
+            <li className="tool-combo-empty" role="presentation">
+              {t("ui.tool_no_matches")}
+            </li>
           ) : (
             matches.map((item, idx) => (
               <li

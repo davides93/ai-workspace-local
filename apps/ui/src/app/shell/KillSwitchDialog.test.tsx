@@ -8,8 +8,22 @@ describe("KillSwitchDialog", () => {
   it("focuses cancel by default, previews active subsystem counts, warns about persistent channels, and cancels without calling kill", async () => {
     const api = new MockTransport();
     vi.spyOn(api, "sessions").mockResolvedValue([
-      { id: "ses_1", title: "Active chat", agent_id: "operator", created_at: "2026-12-17T00:00:00Z", updated_at: "2026-12-17T00:00:00Z", last_status: "running" },
-      { id: "ses_2", title: "Done chat", agent_id: "operator", created_at: "2026-12-17T00:00:00Z", updated_at: "2026-12-17T00:00:00Z", last_status: "succeeded" },
+      {
+        id: "ses_1",
+        title: "Active chat",
+        agent_id: "operator",
+        created_at: "2026-12-17T00:00:00Z",
+        updated_at: "2026-12-17T00:00:00Z",
+        last_status: "running",
+      },
+      {
+        id: "ses_2",
+        title: "Done chat",
+        agent_id: "operator",
+        created_at: "2026-12-17T00:00:00Z",
+        updated_at: "2026-12-17T00:00:00Z",
+        last_status: "succeeded",
+      },
     ]);
     vi.spyOn(api, "approvals").mockResolvedValue([
       { id: "apv_1", run_id: "run_1", tool: "shell", args: {}, reason: "Run cmd", risk: "medium" },
@@ -44,7 +58,9 @@ describe("KillSwitchDialog", () => {
       expect(within(preview).getByText("Run attivi").closest("li")).toHaveTextContent("1");
       expect(within(preview).getByText("Conferme in attesa").closest("li")).toHaveTextContent("1");
       expect(within(preview).getByText("Canali attivi").closest("li")).toHaveTextContent("1");
-      expect(within(preview).getByText("Automazione proattiva").closest("li")).toHaveTextContent("Attiva (verrà fermata)");
+      expect(within(preview).getByText("Automazione proattiva").closest("li")).toHaveTextContent(
+        "Attiva (verrà fermata)",
+      );
     });
 
     expect(within(dialog).getByRole("note")).toHaveTextContent(/1 canale attivo verrà spento in modo persistente/);

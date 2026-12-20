@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
+import { ensureNamespaces, getLocale, t } from "../../shared/i18n";
 import { Dialog, SkeletonLines } from "../../shared/ui";
 
-import { ensureNamespaces, getLocale, t } from "../../shared/i18n";
 // The updater panel lives with the settings; load it only when someone opens the notice.
 const UpdatePanel = lazy(() =>
   Promise.all([

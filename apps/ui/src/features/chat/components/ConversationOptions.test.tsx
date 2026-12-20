@@ -74,9 +74,10 @@ describe("ConversationOptions", () => {
     let resolveRename!: (session: Session) => void;
     const api = new MockTransport();
     api.renameSession = vi.fn(
-      () => new Promise<Session>((resolve) => {
-        resolveRename = resolve;
-      }),
+      () =>
+        new Promise<Session>((resolve) => {
+          resolveRename = resolve;
+        }),
     );
 
     const { user } = renderIn(

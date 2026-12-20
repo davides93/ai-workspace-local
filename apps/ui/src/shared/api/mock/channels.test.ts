@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MockTransport } from "./index";
 import { SECRET_MASK } from "../types";
+import { MockTransport } from "./index";
 
 describe("channels in the demo", () => {
   it("creates a channel off, never shows its secrets and enables it only when it is ready", async () => {
@@ -49,13 +49,17 @@ describe("channels in the demo", () => {
 describe("IMAP accounts in the demo", () => {
   it("keeps the password and shows it masked; the mask keeps it", async () => {
     const t = new MockTransport();
-    const saved = await t.setMailAccounts([{ id: "Casa", host: "imap.example.com", port: 993, username: "mario", password: "pw", folders: [] }]);
+    const saved = await t.setMailAccounts([
+      { id: "Casa", host: "imap.example.com", port: 993, username: "mario", password: "pw", folders: [] },
+    ]);
     expect(saved[0]).toMatchObject({ id: "casa", password: SECRET_MASK, folders: ["INBOX"] });
     const again = await t.setMailAccounts([{ ...saved[0], host: "altro.example.com" }]);
     expect(again[0].password).toBe(SECRET_MASK);
     expect((await t.testMailAccount(again[0])).ok).toBe(true);
     expect((await t.testMailAccount({ ...again[0], password: "" })).detail).toMatch(/password per le app/);
-    await expect(t.setMailAccounts([{ id: "", host: "", port: 993, username: "x", password: "p", folders: [] }])).rejects.toMatchObject({ status: 400 });
+    await expect(
+      t.setMailAccounts([{ id: "", host: "", port: 993, username: "x", password: "p", folders: [] }]),
+    ).rejects.toMatchObject({ status: 400 });
     expect(await t.setMailAccounts([])).toEqual([]);
   });
 });

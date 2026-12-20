@@ -32,11 +32,17 @@ async function fakeMicrophone(page: Page, tone: boolean) {
       }
     }
     Object.defineProperty(window, "AudioContext", { value: FakeAudioContext, configurable: true });
-    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => ({ getTracks: () => [{ stop() {} }] }), configurable: true });
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => ({ getTracks: () => [{ stop() {} }] }),
+      configurable: true,
+    });
   }, tone);
 }
 
-const run = (page: Page) => page.getByRole("region", { name: "Lavori in background" }).getByRole("article", { name: "Archiviare le fatture di ottobre" });
+const run = (page: Page) =>
+  page
+    .getByRole("region", { name: "Lavori in background" })
+    .getByRole("article", { name: "Archiviare le fatture di ottobre" });
 
 test("the dictated words go in the box to be read, and are sent with the voice mark", async ({ page }) => {
   await fakeMicrophone(page, true);
@@ -55,7 +61,9 @@ test("the dictated words go in the box to be read, and are sent with the voice m
   await expect(card.getByText("Controlla il testo detto prima di inviarlo.")).toBeVisible();
   await expect(given.getByText("a voce")).toHaveCount(0);
   await card.getByRole("button", { name: "Invia", exact: true }).click();
-  const sent = given.getByRole("listitem").filter({ hasText: "Prima questo. Quali file ho modificato oggi nel workspace?" });
+  const sent = given
+    .getByRole("listitem")
+    .filter({ hasText: "Prima questo. Quali file ho modificato oggi nel workspace?" });
   await expect(sent.getByText("a voce", { exact: true })).toBeVisible();
   await expect(say).toHaveValue("");
   await expect(card.getByRole("button", { name: "Detta l'istruzione" })).toBeEnabled();
@@ -106,7 +114,10 @@ test("a text typed by hand goes without the voice mark", async ({ page }) => {
   const card = run(page);
   await card.getByRole("textbox", { name: "Istruzione" }).fill("Scritto a mano.");
   await card.getByRole("button", { name: "Invia", exact: true }).click();
-  const sent = card.getByRole("list", { name: "Istruzioni date" }).getByRole("listitem").filter({ hasText: "Scritto a mano." });
+  const sent = card
+    .getByRole("list", { name: "Istruzioni date" })
+    .getByRole("listitem")
+    .filter({ hasText: "Scritto a mano." });
   await expect(sent).toBeVisible();
   await expect(sent.getByText("a voce")).toHaveCount(0);
 });

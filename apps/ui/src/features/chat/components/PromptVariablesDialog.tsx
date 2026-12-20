@@ -6,8 +6,7 @@ import { Button, Dialog, Field, Input } from "../../../shared/ui";
 import { extractPromptVariables, renderPromptTemplate } from "../model/prompts";
 
 export type PendingPromptFill =
-  | { kind: "saved"; prompt: SavedPrompt; variables: string[] }
-  | { kind: "mcp"; mcp: McpPromptInfo };
+  { kind: "saved"; prompt: SavedPrompt; variables: string[] } | { kind: "mcp"; mcp: McpPromptInfo };
 
 /**
  * Compact modal dialog to fill `{{variable}}` placeholders (or MCP prompt arguments) before inserting
@@ -30,7 +29,11 @@ export function PromptVariablesDialog({
   const fields =
     target.kind === "saved"
       ? target.variables.map((name) => ({ name, required: true, description: undefined as string | undefined }))
-      : target.mcp.arguments.map((a) => ({ name: a.name, required: a.required, description: a.description || undefined }));
+      : target.mcp.arguments.map((a) => ({
+          name: a.name,
+          required: a.required,
+          description: a.description || undefined,
+        }));
 
   const title =
     target.kind === "saved"

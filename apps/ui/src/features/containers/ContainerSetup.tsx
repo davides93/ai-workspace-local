@@ -1,6 +1,6 @@
-import { Button, Icon, Sheet, SkeletonLines } from "../../shared/ui";
-import { errorMessage } from "../../shared/lib/errors";
 import { t } from "../../shared/i18n";
+import { errorMessage } from "../../shared/lib/errors";
+import { Button, Icon, Sheet, SkeletonLines } from "../../shared/ui";
 import { useContainers } from "./api";
 import { setupView } from "./model";
 
@@ -32,13 +32,17 @@ export function ContainerSetup({ onClose }: { onClose: () => void }) {
             <p>{t(view.body, view.params)}</p>
             {view.link && (
               <p>
-                <a href={view.link.href} target="_blank" rel="noreferrer">{t(view.link.label)}</a>
+                <a href={view.link.href} target="_blank" rel="noreferrer">
+                  {t(view.link.label)}
+                </a>
               </p>
             )}
             {view.tone === "todo" && <p className="muted text-sm">{t("containers.controllo_automatico")}</p>}
             {view.tone !== "info" && (
               <div className="row">
-                <Button disabled={q.isFetching} onClick={() => void q.refetch()}>{t("containers.controlla_ancora")}</Button>
+                <Button disabled={q.isFetching} onClick={() => void q.refetch()}>
+                  {t("containers.controlla_ancora")}
+                </Button>
               </div>
             )}
           </div>

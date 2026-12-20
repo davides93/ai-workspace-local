@@ -18,6 +18,9 @@ export const useChatActions = (): ChatActions | null => useContext(ChatActionsCo
 
 /** Runs a note's action with the chat's actions. */
 export const runNoticeAction = (a: NoticeAction, actions: ChatActions): void => {
-  if (a.kind === "retry") return actions.retryRun();
+  if (a.kind === "retry") {
+    actions.retryRun();
+    return;
+  }
   actions.askAssistant(a.text);
 };

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgEvent } from "./types";
 import type { RunStreamStatus } from "./transport";
+import type { AgEvent } from "./types";
 
 const { invokeMock, listenMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -82,7 +82,11 @@ describe("TauriTransport.subscribeRun", () => {
 
   it("does not emit callbacks or deliver events after unsubscribe", async () => {
     let rejectReplay!: (err: unknown) => void;
-    invokeMock.mockReturnValue(new Promise((_res, rej) => { rejectReplay = rej; }));
+    invokeMock.mockReturnValue(
+      new Promise((_res, rej) => {
+        rejectReplay = rej;
+      }),
+    );
 
     const onEvent = vi.fn();
     const onError = vi.fn();

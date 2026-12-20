@@ -1,14 +1,47 @@
 import { describe, expect, it } from "vitest";
 import type { LocalModel, RuntimeInfo, SettingsSchema } from "../../../shared/api/types";
-import { apiLabel, compatibleModels, defaultSettings, filterRuntimes, groupByKind, installProgress, logTail, matchesRuntime, runtimeCounts, settingsDirty } from "./runtimes";
+import {
+  apiLabel,
+  compatibleModels,
+  defaultSettings,
+  filterRuntimes,
+  groupByKind,
+  installProgress,
+  logTail,
+  matchesRuntime,
+  runtimeCounts,
+  settingsDirty,
+} from "./runtimes";
 
 const rt = (id: string, over: Partial<RuntimeInfo> = {}): RuntimeInfo => ({
-  id, name: id, kind: "sidecar", description: `runtime ${id}`, platforms: ["linux"], accelerators: ["cpu"], formats: ["gguf"], api: "openai",
-  capabilities: ["chat"], status: "available", loaded_models: [], settings_schema: { type: "object", properties: {} }, settings: {}, ...over,
+  id,
+  name: id,
+  kind: "sidecar",
+  description: `runtime ${id}`,
+  platforms: ["linux"],
+  accelerators: ["cpu"],
+  formats: ["gguf"],
+  api: "openai",
+  capabilities: ["chat"],
+  status: "available",
+  loaded_models: [],
+  settings_schema: { type: "object", properties: {} },
+  settings: {},
+  ...over,
 });
 const model = (id: string, compat: [string, boolean][], over: Partial<LocalModel> = {}): LocalModel => ({
-  id, name: id, format: "gguf", size_bytes: 1, capabilities: [], runtimes: compat.map(([c]) => c), origin: "aiw", removable: true,
-  runtime_compat: compat.map(([c, available]) => ({ id: c, name: c, available, reason: "" })), fit: "great", fit_detail: "", ...over,
+  id,
+  name: id,
+  format: "gguf",
+  size_bytes: 1,
+  capabilities: [],
+  runtimes: compat.map(([c]) => c),
+  origin: "aiw",
+  removable: true,
+  runtime_compat: compat.map(([c, available]) => ({ id: c, name: c, available, reason: "" })),
+  fit: "great",
+  fit_detail: "",
+  ...over,
 });
 
 const LIST = [
@@ -49,7 +82,14 @@ describe("runtimeCounts", () => {
 describe("compatibleModels", () => {
   const models = [
     model("tight-one", [["llama-server", true]], { fit: "tight", name: "B" }),
-    model("great-one", [["llama-server", true], ["ollama", false]], { fit: "great", name: "A" }),
+    model(
+      "great-one",
+      [
+        ["llama-server", true],
+        ["ollama", false],
+      ],
+      { fit: "great", name: "A" },
+    ),
     model("not-here", [["llama-server", false]]),
     model("onnx", [["foundry", true]]),
     model("legacy", [], { runtimes: ["llama-server"], runtime_compat: [], fit: "" }),
@@ -64,7 +104,12 @@ describe("compatibleModels", () => {
 describe("settings", () => {
   const schema: SettingsSchema = {
     type: "object",
-    properties: { ctx: { type: "integer", default: 8192 }, flash: { type: "boolean", default: true }, extra: { type: "array", default: [] }, name: { type: "string" } },
+    properties: {
+      ctx: { type: "integer", default: 8192 },
+      flash: { type: "boolean", default: true },
+      extra: { type: "array", default: [] },
+      name: { type: "string" },
+    },
   };
   it("collects the defaults of the schema", () => {
     expect(defaultSettings(schema)).toEqual({ ctx: 8192, flash: true, extra: [] });

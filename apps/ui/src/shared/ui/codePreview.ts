@@ -26,12 +26,7 @@ export function previewKindFor(lang: string | undefined): PreviewKind | undefine
  * the user explicitly opts in to running scripts.
  */
 export function buildPreviewCsp(allowScripts: boolean): string {
-  const directives = [
-    "default-src 'none'",
-    "style-src 'unsafe-inline'",
-    "img-src data: blob:",
-    "font-src data:",
-  ];
+  const directives = ["default-src 'none'", "style-src 'unsafe-inline'", "img-src data: blob:", "font-src data:"];
   if (allowScripts) {
     directives.push("script-src 'unsafe-inline'");
   }

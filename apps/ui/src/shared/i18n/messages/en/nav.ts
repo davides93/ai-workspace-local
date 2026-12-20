@@ -18,7 +18,8 @@ export const navEn: Record<keyof typeof navIt, string> = {
   "nav.documents_keywords": "documents, files, pdf, collections, knowledge, rag, search my files, knowledge base",
   "nav.channels": "Channels",
   "nav.channels_simple": "Telegram and email",
-  "nav.channels_keywords": "channels, telegram, slack, email, mail, bot, messages, write to the assistant, from outside",
+  "nav.channels_keywords":
+    "channels, telegram, slack, email, mail, bot, messages, write to the assistant, from outside",
   "nav.teams": "Teams",
   "nav.teams_keywords": "team, supervisor, multi-agent, parallel, chain",
   "nav.workflows": "Workflows",

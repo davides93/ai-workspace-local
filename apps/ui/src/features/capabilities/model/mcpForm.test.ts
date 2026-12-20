@@ -1,25 +1,63 @@
 import { describe, expect, it } from "vitest";
-import { emptyRow } from "../../../shared/lib/kvRows";
 import type { McpServer } from "../../../shared/api/types";
-import { draftFromServer, draftToPayload, emptyDraft, isSecretKey, normalizeName, serverTarget, splitCommandLine, validateDraft } from "./mcpForm";
+import { emptyRow } from "../../../shared/lib/kvRows";
+import {
+  draftFromServer,
+  draftToPayload,
+  emptyDraft,
+  isSecretKey,
+  normalizeName,
+  serverTarget,
+  splitCommandLine,
+  validateDraft,
+} from "./mcpForm";
 
 const stdio: McpServer = {
-  id: "m1", name: "filesystem", transport: "stdio", command: "npx", args: ["-y", "server-fs", "~/My Documents"],
-  env: { LOG: "debug" }, enabled: true, status: "connected", tools: [],
+  id: "m1",
+  name: "filesystem",
+  transport: "stdio",
+  command: "npx",
+  args: ["-y", "server-fs", "~/My Documents"],
+  env: { LOG: "debug" },
+  enabled: true,
+  status: "connected",
+  tools: [],
 };
 const http: McpServer = {
-  id: "m2", name: "github", transport: "http", url: "http://127.0.0.1:8931/mcp",
-  headers: { Authorization: "Bearer abc" }, enabled: false, status: "unreachable", tools: [], error: "connessione rifiutata",
+  id: "m2",
+  name: "github",
+  transport: "http",
+  url: "http://127.0.0.1:8931/mcp",
+  headers: { Authorization: "Bearer abc" },
+  enabled: false,
+  status: "unreachable",
+  tools: [],
+  error: "connessione rifiutata",
 };
 
 describe("draft <-> payload", () => {
   it("round-trips a stdio server without losing spaces inside an argument", () => {
     const payload = draftToPayload(draftFromServer(stdio));
-    expect(payload).toEqual({ id: "m1", name: "filesystem", enabled: true, transport: "stdio", command: "npx", args: ["-y", "server-fs", "~/My Documents"], env: { LOG: "debug" }, sandbox: "off", sandbox_network: true });
+    expect(payload).toEqual({
+      id: "m1",
+      name: "filesystem",
+      enabled: true,
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "server-fs", "~/My Documents"],
+      env: { LOG: "debug" },
+      sandbox: "off",
+      sandbox_network: true,
+    });
   });
   it("round-trips an http server and keeps the enabled flag", () => {
     expect(draftToPayload(draftFromServer(http))).toEqual({
-      id: "m2", name: "github", enabled: false, transport: "http", url: "http://127.0.0.1:8931/mcp", headers: { Authorization: "Bearer abc" },
+      id: "m2",
+      name: "github",
+      enabled: false,
+      transport: "http",
+      url: "http://127.0.0.1:8931/mcp",
+      headers: { Authorization: "Bearer abc" },
     });
   });
   it("sends only the fields of the chosen transport", () => {
@@ -31,15 +69,32 @@ describe("draft <-> payload", () => {
     expect(p).not.toHaveProperty("env");
   });
   it("sends the mask of an untouched secret back as it came, and what the user typed otherwise", () => {
-    const masked: McpServer = { ...http, headers: { Authorization: "••••••", Accept: "application/json" }, env: undefined };
+    const masked: McpServer = {
+      ...http,
+      headers: { Authorization: "••••••", Accept: "application/json" },
+      env: undefined,
+    };
     const d = draftFromServer(masked);
     expect(draftToPayload(d)).toMatchObject({ headers: { Authorization: "••••••", Accept: "application/json" } });
-    const changed = { ...d, headers: d.headers.map((r) => (r.key === "Authorization" ? { ...r, value: "Bearer nuovo" } : r)) };
-    expect(draftToPayload(changed)).toMatchObject({ headers: { Authorization: "Bearer nuovo", Accept: "application/json" } });
+    const changed = {
+      ...d,
+      headers: d.headers.map((r) => (r.key === "Authorization" ? { ...r, value: "Bearer nuovo" } : r)),
+    };
+    expect(draftToPayload(changed)).toMatchObject({
+      headers: { Authorization: "Bearer nuovo", Accept: "application/json" },
+    });
   });
   it("omits empty env and headers, and the id of a new server", () => {
     const p = draftToPayload({ ...emptyDraft(), name: "a b", command: "node", env: [emptyRow("", "x")] });
-    expect(p).toEqual({ name: "a_b", enabled: true, transport: "stdio", command: "node", args: [], sandbox: "workspace-write", sandbox_network: true });
+    expect(p).toEqual({
+      name: "a_b",
+      enabled: true,
+      transport: "stdio",
+      command: "node",
+      args: [],
+      sandbox: "workspace-write",
+      sandbox_network: true,
+    });
   });
 });
 
@@ -47,8 +102,12 @@ describe("sampling and OAuth client id", () => {
   it("sends the sampling choice only once it was set, and the client id only when filled", () => {
     expect(draftToPayload(draftFromServer(http))).not.toHaveProperty("sampling");
     expect(draftToPayload({ ...draftFromServer(http), sampling: true })).toMatchObject({ sampling: true });
-    expect(draftToPayload({ ...draftFromServer({ ...http, sampling: true }), sampling: false })).toMatchObject({ sampling: false });
-    expect(draftToPayload({ ...draftFromServer(http), oauthClientId: " abc " })).toMatchObject({ oauth_client_id: "abc" });
+    expect(draftToPayload({ ...draftFromServer({ ...http, sampling: true }), sampling: false })).toMatchObject({
+      sampling: false,
+    });
+    expect(draftToPayload({ ...draftFromServer(http), oauthClientId: " abc " })).toMatchObject({
+      oauth_client_id: "abc",
+    });
     expect(draftToPayload(draftFromServer(http))).not.toHaveProperty("oauth_client_id");
     expect(draftFromServer({ ...http, oauth_client_id: "x" }).oauthClientId).toBe("x");
   });
@@ -74,7 +133,13 @@ describe("validateDraft", () => {
   });
   it("flags repeated variables and headers (headers ignore case)", () => {
     expect(validateDraft({ ...ok, env: [emptyRow("A", "1"), emptyRow("A", "2")] }, []).env).toMatch(/A/);
-    const h = { ...emptyDraft(), name: "gh", transport: "http" as const, url: "http://x.test", headers: [emptyRow("Authorization", "a"), emptyRow("authorization", "b")] };
+    const h = {
+      ...emptyDraft(),
+      name: "gh",
+      transport: "http" as const,
+      url: "http://x.test",
+      headers: [emptyRow("Authorization", "a"), emptyRow("authorization", "b")],
+    };
     expect(validateDraft(h, []).headers).toMatch(/authorization/);
   });
 });
@@ -97,14 +162,29 @@ describe("masked secrets", () => {
 
 describe("isSecretKey", () => {
   it("masks credentials by name (the backend's list: auth, cookie, token, key, secret, password, passwd, credential, signature)", () => {
-    for (const k of ["Authorization", "authorization", "X-Api-Key", "GITHUB_TOKEN", "OPENAI_API_KEY", "client_secret", "DB_PASSWORD", "Cookie", "x-signature", " Set-Cookie "]) expect(isSecretKey(k)).toBe(true);
+    for (const k of [
+      "Authorization",
+      "authorization",
+      "X-Api-Key",
+      "GITHUB_TOKEN",
+      "OPENAI_API_KEY",
+      "client_secret",
+      "DB_PASSWORD",
+      "Cookie",
+      "x-signature",
+      " Set-Cookie ",
+    ])
+      expect(isSecretKey(k)).toBe(true);
     for (const k of ["LOG_LEVEL", "Content-Type", "PATH", "Accept"]) expect(isSecretKey(k)).toBe(false);
   });
 });
 
 describe("splitCommandLine", () => {
   it("offers to split a whole command line, keeping quoted arguments together", () => {
-    expect(splitCommandLine({ command: 'npx -y "my pkg"', args: ["x"] })).toEqual({ command: "npx", args: ["-y", "my pkg", "x"] });
+    expect(splitCommandLine({ command: 'npx -y "my pkg"', args: ["x"] })).toEqual({
+      command: "npx",
+      args: ["-y", "my pkg", "x"],
+    });
   });
   it("leaves a plain command alone", () => {
     expect(splitCommandLine({ command: "npx", args: [] })).toBeNull();
@@ -127,7 +207,10 @@ describe("isolation of a stdio server", () => {
   it("defaults a new server to workspace-write with the network on, when the system can isolate", () => {
     const d = emptyDraft(true);
     expect([d.sandbox, d.sandboxNetwork]).toEqual(["workspace-write", true]);
-    expect(draftToPayload({ ...d, name: "a", command: "x" })).toMatchObject({ sandbox: "workspace-write", sandbox_network: true });
+    expect(draftToPayload({ ...d, name: "a", command: "x" })).toMatchObject({
+      sandbox: "workspace-write",
+      sandbox_network: true,
+    });
   });
   it("falls back to off where isolation is not available", () => {
     expect(emptyDraft(false).sandbox).toBe("off");

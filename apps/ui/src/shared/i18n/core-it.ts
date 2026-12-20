@@ -31,7 +31,8 @@ export const coreIt: Partial<Record<MessageKey, string>> = {
   "collab.open": "Lavori in background",
   "containers.voce_menu": "Un computer per i tuoi agenti",
   "settings.privacy_solo_locale": "Modalità offline rigorosa",
-  "settings.privacy_solo_locale_dettaglio": "Blocca i modelli cloud, la ricerca sul web, gli aggiornamenti automatici e la lettura del web dell'assistente proattivo.",
+  "settings.privacy_solo_locale_dettaglio":
+    "Blocca i modelli cloud, la ricerca sul web, gli aggiornamenti automatici e la lettura del web dell'assistente proattivo.",
   "settings.privacy_cosa_esce": "Cosa può uscire da questo dispositivo",
   "settings.privacy_e_controllo": "Privacy e controllo",
   "inbox.1_proposta_in_attesa": "1 proposta in attesa",
@@ -40,7 +41,8 @@ export const coreIt: Partial<Record<MessageKey, string>> = {
   "browser.ask_allow": "Consenti per 10 minuti",
   "browser.ask_deny": "Non ora",
   "browser.ask_body": "«{device}» chiede di vedere il browser dell'agente.",
-  "browser.ask_hint": "Vedrà solo le immagini, per 10 minuti, e non potrà toccare nulla. La richiesta scade tra {left}.",
+  "browser.ask_hint":
+    "Vedrà solo le immagini, per 10 minuti, e non potrà toccare nulla. La richiesta scade tra {left}.",
   "browser.viewing_now": "Ti stanno guardando il browser: {devices}",
   "browser.viewing_stop": "Basta",
   "devices.il_codice_e_di_6": "Il codice è di 6 cifre",
@@ -56,7 +58,8 @@ export const coreIt: Partial<Record<MessageKey, string>> = {
   "chat.privacy_image_consent_title": "Privacy cloud · Immagine in attesa",
   "chat.privacy_image_allowed": "Immagine consentita una volta",
   "chat.privacy_image_kept_stripped": "Immagine rimossa",
-  "chat.privacy_image_consent_body": "{n, plural, one {# immagine allegata è stata fermata dalla politica per le immagini cloud prima di inviarla a {target}.} other {# immagini allegate sono state fermate dalla politica per le immagini cloud prima di inviarla a {target}.}}",
+  "chat.privacy_image_consent_body":
+    "{n, plural, one {# immagine allegata è stata fermata dalla politica per le immagini cloud prima di inviarla a {target}.} other {# immagini allegate sono state fermate dalla politica per le immagini cloud prima di inviarla a {target}.}}",
   "chat.privacy_allow_image_once": "Consenti immagine una volta",
   "chat.privacy_keep_stripped": "Mantieni rimossa",
   "browser.handover_chiuso_non_finito": "Non hai completato il passaggio nel browser.",

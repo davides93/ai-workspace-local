@@ -46,8 +46,14 @@ export function useFeedback(sessionId: string | null, items: Item[], running: bo
   }, [sessionId, items, running]);
   const latest = useRef({ set, del });
   latest.current = { set, del };
-  const onRate = useCallback((messageId: string, rating: 1 | -1, note?: string) => latest.current.set.mutate({ messageId, rating, note }), []);
+  const onRate = useCallback(
+    (messageId: string, rating: 1 | -1, note?: string) => latest.current.set.mutate({ messageId, rating, note }),
+    [],
+  );
   const onClear = useCallback((messageId: string) => latest.current.del.mutate(messageId), []);
-  const pendingId = set.isPending ? set.variables?.messageId ?? null : del.isPending ? del.variables ?? null : null;
-  return useMemo(() => ({ ratings, rateable, pendingId, onRate, onClear }), [ratings, rateable, pendingId, onRate, onClear]);
+  const pendingId = set.isPending ? (set.variables?.messageId ?? null) : del.isPending ? (del.variables ?? null) : null;
+  return useMemo(
+    () => ({ ratings, rateable, pendingId, onRate, onClear }),
+    [ratings, rateable, pendingId, onRate, onClear],
+  );
 }

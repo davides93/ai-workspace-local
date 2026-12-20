@@ -1,33 +1,46 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { ApiProvider } from "../../shared/api/context";
 import { MockTransport } from "../../shared/api/mock";
 import type { BrowserState, Question } from "../../shared/api/types";
 import { qk } from "../../shared/query/keys";
 import { BrowserLive } from "./BrowserLive";
-import { HandoverCard } from "./HandoverCard";
 import { BrowserUiContext } from "./context";
+import { HandoverCard } from "./HandoverCard";
 
 // The markup of the live view (the project has no DOM test environment: this checks the structure and the attributes the keyboard and
 // screen-reader behaviour stand on; the behaviour itself — keys, clicks, frames — is in the end-to-end and accessibility tests).
 const state = (s: Partial<BrowserState> = {}): BrowserState => ({
-  running: true, headless: false, mode: "agent", agent_busy: false, stale: false, handover: null,
-  page: { title: "Accedi · Fornitori", host: "fornitori.example.com", secure: true }, dialog: null, focus: null, ...s,
+  running: true,
+  headless: false,
+  mode: "agent",
+  agent_busy: false,
+  stale: false,
+  handover: null,
+  page: { title: "Accedi · Fornitori", host: "fornitori.example.com", secure: true },
+  dialog: null,
+  focus: null,
+  ...s,
 });
 
 const render = (el: ReactElement, seed?: BrowserState | null) => {
   const client = new QueryClient();
   if (seed !== undefined) client.setQueryData(qk.browser(), seed);
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ApiProvider, { api: new MockTransport(), children: el })));
+  return renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(ApiProvider, { api: new MockTransport() }, el)),
+  );
 };
-const live = (s: Partial<BrowserState> = {}, variant: "panel" | "card" = "panel", hideGiveBack = false) => render(createElement(BrowserLive, { state: state(s), variant, hideGiveBack }));
+const live = (s: Partial<BrowserState> = {}, variant: "panel" | "card" = "panel", hideGiveBack = false) =>
+  render(createElement(BrowserLive, { state: state(s), variant, hideGiveBack }));
 
 describe("BrowserLive markup", () => {
   it("says who drives the browser in a polite status line, and where the person is", () => {
     const html = live();
-    expect(html).toMatch(/<p[^>]*class="bl-status is-agent"[^>]*role="status"[^>]*>L&#x27;agente sta usando il browser<\/p>/);
+    expect(html).toMatch(
+      /<p[^>]*class="bl-status is-agent"[^>]*role="status"[^>]*>L&#x27;agente sta usando il browser<\/p>/,
+    );
     expect(html).toContain("fornitori.example.com · Accedi · Fornitori");
     expect(html).toContain("Connessione sicura (https)");
     expect(live({ mode: "paused" })).toContain(">Agente in pausa<");
@@ -58,23 +71,31 @@ describe("BrowserLive markup", () => {
     expect(html).toContain('aria-label="Pagina del browser, fornitori.example.com · Accedi · Fornitori"');
     expect(html).toMatch(/aria-describedby="[^"]+-h"/);
     expect(html).toContain("Tab e Maiusc+Tab escono dalla vista");
-    for (const name of [">Tab<", ">Maiusc+Tab<", ">Invio<", ">Cancella<", ">Invia<", "Restituisci all&#x27;agente"]) expect(html).toContain(name);
+    for (const name of [">Tab<", ">Maiusc+Tab<", ">Invio<", ">Cancella<", ">Invia<", "Restituisci all&#x27;agente"])
+      expect(html).toContain(name);
     expect(html).toMatch(/<label[^>]*for="[^"]+-t"[^>]*>Scrivi nella pagina<\/label>/);
     expect(html).toContain("va solo alla pagina del sito: l&#x27;assistente non lo vede e non viene salvato");
     // The text is masked until shown, and no password manager is invited.
-    expect(html).toMatch(/<input[^>]*type="password"[^>]*autoComplete="off"|<input[^>]*autoComplete="off"[^>]*type="password"|<input[^>]*type="password"/);
+    expect(html).toMatch(
+      /<input[^>]*type="password"[^>]*autoComplete="off"|<input[^>]*autoComplete="off"[^>]*type="password"|<input[^>]*type="password"/,
+    );
     expect(html).toContain("Mostra il testo");
     // The toggle says its state in its name; a button that also changed `aria-pressed` would say it twice, and wrongly.
     expect(html).not.toContain("aria-pressed");
     // The control that has the focus in the page is said in a live region.
-    expect(html).toMatch(/<p[^>]*class="bl-focus"[^>]*role="status"[^>]*aria-live="polite"[^>]*>Nella pagina è selezionato: campo password «Chiave»<\/p>/);
+    expect(html).toMatch(
+      /<p[^>]*class="bl-focus"[^>]*role="status"[^>]*aria-live="polite"[^>]*>Nella pagina è selezionato: campo password «Chiave»<\/p>/,
+    );
   });
 
   it("an action of the agent still running turns the typing off and says why", () => {
     const html = live({ mode: "human", agent_busy: true });
     expect(html).not.toContain('role="application"');
     expect(html).toContain("L&#x27;agente sta finendo un&#x27;azione");
-    expect(html.match(/<button[^>]*disabled=""[^>]*>(?:<svg.*?<\/svg>)?(?:Tab|Maiusc\+Tab|Invio|Cancella)<\/button>/g)?.length).toBe(4);
+    expect(
+      html.match(/<button[^>]*disabled=""[^>]*>(?:<svg.*?<\/svg>)?(?:Tab|Maiusc\+Tab|Invio|Cancella)<\/button>/g)
+        ?.length,
+    ).toBe(4);
   });
 
   it("in the card the button that gives the browser back is not repeated: the card has its own", () => {
@@ -122,17 +143,36 @@ describe("BrowserLive markup", () => {
 
 describe("HandoverCard markup", () => {
   const q: Question = {
-    id: "ask_h", run_id: "run_1", kind: "handover", title: "Serve il tuo intervento nel browser", message: "Accedi a fornitori.example.com", options: [], multiple: false, allow_other: false,
-    fields: [], confirm_label: "Ho finito: restituisci il controllo", deny_label: "Non posso ora", expires_at: null,
+    id: "ask_h",
+    run_id: "run_1",
+    kind: "handover",
+    title: "Serve il tuo intervento nel browser",
+    message: "Accedi a fornitori.example.com",
+    options: [],
+    multiple: false,
+    allow_other: false,
+    fields: [],
+    confirm_label: "Ho finito: restituisci il controllo",
+    deny_label: "Non posso ora",
+    expires_at: null,
   };
   const card = (seed?: BrowserState | null, panelOpen = false) =>
-    render(createElement(BrowserUiContext.Provider, { value: { panelOpen, openPanel: () => {} } }, createElement(HandoverCard, { q })), seed);
+    render(
+      createElement(
+        BrowserUiContext.Provider,
+        { value: { panelOpen, openPanel: () => {} } },
+        createElement(HandoverCard, { q }),
+      ),
+      seed,
+    );
 
   it("is a group named by its title, with the request, the view and the two buttons; the focus goes to the text, not to a control", () => {
     const html = card(state({ mode: "human" }));
     expect(html).toMatch(/<div[^>]*role="group"[^>]*aria-labelledby="[^"]+"/);
     expect(html).toContain("Serve il tuo intervento nel browser");
-    expect(html).toMatch(/<p[^>]*class="ask-message"[^>]*tabindex="-1"[^>]*data-ask-first[^>]*>Accedi a fornitori.example.com<\/p>/);
+    expect(html).toMatch(
+      /<p[^>]*class="ask-message"[^>]*tabindex="-1"[^>]*data-ask-first[^>]*>Accedi a fornitori.example.com<\/p>/,
+    );
     expect(html).toContain("Ho finito: restituisci il controllo");
     expect(html).toContain("Non posso ora");
     expect(html).toContain('role="application"');
@@ -169,7 +209,12 @@ describe("HandoverCard markup", () => {
   });
 
   it("uses the interface's own words for the title and the buttons, not the engine's (always Italian), whatever the engine sends", () => {
-    const html = render(createElement(HandoverCard, { q: { ...q, title: "Titolo del motore", confirm_label: "Fatto", deny_label: "Niente" } }), state());
+    const html = render(
+      createElement(HandoverCard, {
+        q: { ...q, title: "Titolo del motore", confirm_label: "Fatto", deny_label: "Niente" },
+      }),
+      state(),
+    );
     expect(html).toContain("Serve il tuo intervento nel browser");
     expect(html).toContain("Ho finito: restituisci il controllo");
     expect(html).toContain("Non posso ora");

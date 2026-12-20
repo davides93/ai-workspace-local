@@ -1,12 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type {
+  AttachmentUpload,
+  BranchSessionInput,
+  ChatImportRequest,
+  Feedback,
+  PolicyMode,
+  RoutingMode,
+  SavedPrompt,
+  SavedPromptCreate,
+  SavedPromptPatch,
+  Session,
+  SessionPatchInput,
+  SessionsQuery,
+  ThinkingMode,
+  WebSearchMode,
+} from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, ChatImportRequest, Feedback, PolicyMode, RoutingMode, Session, SessionPatchInput, SessionsQuery, ThinkingMode, WebSearchMode, SavedPrompt, SavedPromptCreate, SavedPromptPatch } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
-
-import { t } from "../../shared/i18n";
 export function useSessions(query?: SessionsQuery) {
   const api = useApi();
   return useQuery({
@@ -30,7 +44,8 @@ export function useCreateSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) => api.createSession(input),
+    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) =>
+      api.createSession(input),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       if (s.ephemeral) return;
@@ -75,7 +90,9 @@ export function useSetSessionProfile() {
     mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
-      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, profile: s.profile } : x)));
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? { ...x, ...s, profile: s.profile } : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -135,7 +152,9 @@ export function useSetSessionMode() {
     mutationFn: (v: { id: string; mode: PolicyMode | null }) => api.setSessionMode(v.id, v.mode),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
-      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, mode: s.mode } : x)));
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? { ...x, ...s, mode: s.mode } : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -149,7 +168,9 @@ export function useSetSessionRoutingMode() {
     mutationFn: (v: { id: string; routingMode: RoutingMode | null }) => api.setSessionRoutingMode(v.id, v.routingMode),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
-      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s, routing_mode: s.routing_mode } : x)));
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? { ...x, ...s, routing_mode: s.routing_mode } : x)),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -162,9 +183,7 @@ export function usePatchSession() {
   return useMutation({
     mutationFn: (v: { id: string; patch: SessionPatchInput }) => api.patchSession(v.id, v.patch),
     onSuccess: (s) => {
-      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
-        list?.map((x) => (x.id === s.id ? s : x)),
-      );
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -211,7 +230,8 @@ export function useSetFeedback(sessionId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { messageId: string; rating: 1 | -1; note?: string }) => api.setFeedback(sessionId!, v.messageId, v.rating, v.note),
+    mutationFn: (v: { messageId: string; rating: 1 | -1; note?: string }) =>
+      api.setFeedback(sessionId!, v.messageId, v.rating, v.note),
     onSuccess: (f) => qc.setQueryData<Feedback[]>(qk.sessions.feedback(f.session_id), (list) => withRating(list, f)),
   });
 }
@@ -222,7 +242,8 @@ export function useDeleteFeedback(sessionId: string | null) {
   return useMutation({
     // Already gone (404 on the message or the session) is what was asked for.
     mutationFn: (messageId: string) => ignoreNotFound(api.deleteFeedback(sessionId!, messageId)),
-    onSuccess: (_r, messageId) => qc.setQueryData<Feedback[]>(qk.sessions.feedback(sessionId ?? ""), (list) => withoutRating(list, messageId)),
+    onSuccess: (_r, messageId) =>
+      qc.setQueryData<Feedback[]>(qk.sessions.feedback(sessionId ?? ""), (list) => withoutRating(list, messageId)),
   });
 }
 
@@ -240,7 +261,15 @@ export function useStartRun() {
       webSearch?: WebSearchMode;
     }) =>
       v.webSearch !== undefined
-        ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections?.length ? v.knowledgeCollections : undefined, v.webSearch)
+        ? api.startRun(
+            v.sessionId,
+            v.input,
+            v.kind,
+            v.thinking,
+            v.attachments,
+            v.knowledgeCollections?.length ? v.knowledgeCollections : undefined,
+            v.webSearch,
+          )
         : v.knowledgeCollections?.length
           ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections)
           : api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
@@ -301,7 +330,11 @@ export function useRewind(sessionId: string) {
   return useMutation({
     mutationFn: (runId: string) => api.rewindRun(runId),
     onSuccess: (r) => {
-      toast(r.failed.length > 0 ? t("chat.ripristino_incompleto_file_non_ripristinati", { count: r.failed.length }) : t("chat.file_ripristinati_eliminati", { restored: r.restored.length, deleted: r.deleted.length }));
+      toast(
+        r.failed.length > 0
+          ? t("chat.ripristino_incompleto_file_non_ripristinati", { count: r.failed.length })
+          : t("chat.file_ripristinati_eliminati", { restored: r.restored.length, deleted: r.deleted.length }),
+      );
       void qc.invalidateQueries({ queryKey: qk.sessions.checkpoints(sessionId) });
       void qc.invalidateQueries({ queryKey: qk.sessions.worktree(sessionId) });
     },
@@ -359,7 +392,10 @@ export function useCreatePrompt() {
   return useMutation({
     mutationFn: (input: SavedPromptCreate) => api.createPrompt(input),
     onSuccess: (created) => {
-      qc.setQueryData<SavedPrompt[]>(qk.prompts(), (list) => [created, ...(list ?? []).filter((p) => p.id !== created.id)]);
+      qc.setQueryData<SavedPrompt[]>(qk.prompts(), (list) => [
+        created,
+        ...(list ?? []).filter((p) => p.id !== created.id),
+      ]);
       void qc.invalidateQueries({ queryKey: qk.prompts() });
     },
   });

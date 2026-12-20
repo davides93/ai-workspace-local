@@ -1,5 +1,5 @@
 import { Link, navigate, useParams } from "../../app/router";
-import { Button, EmptyState, Page, PageHeader, TabPanel, Tabs, type TabItem } from "../../shared/ui";
+import { Button, EmptyState, Page, PageHeader, type TabItem, TabPanel, Tabs } from "../../shared/ui";
 import { useWorkflowRuns, useWorkflows } from "../workflows/api";
 import { useOpenProposalCount, useTasks } from "./api";
 import { AutomationSafetyBar } from "./components/AutomationSafetyBar";
@@ -32,22 +32,21 @@ export function InboxView() {
   const wfList = workflows.data ?? [];
   const runList = runs.data ?? [];
   const pausedRuns = runList.filter((r) => r.status === "paused");
-  const scheduled = wfList.filter(
-    (w) => w.enabled && (w.trigger.kind === "cron" || w.trigger.kind === "interval"),
-  );
+  const scheduled = wfList.filter((w) => w.enabled && (w.trigger.kind === "cron" || w.trigger.kind === "interval"));
   const pausedWfIds = new Set(pausedRuns.map((r) => r.workflow_id));
   const upcoming = scheduled.filter((w) => !pausedWfIds.has(w.id));
   const routineParts: string[] = [];
   if (pausedRuns.length > 0) routineParts.push(t("inbox.routines_paused_count", { n: pausedRuns.length }));
   if (upcoming.length > 0) routineParts.push(t("inbox.routines_scheduled_count", { n: upcoming.length }));
 
-  const workflowsLink = routineParts.length > 0 ? (
-    <p className="ib-workflows-link text-xs muted">
-      <span>{routineParts.join(" · ")}</span>
-      <span aria-hidden="true"> · </span>
-      <Link to="/workflows">{t("inbox.routines_manage_link")}</Link>
-    </p>
-  ) : undefined;
+  const workflowsLink =
+    routineParts.length > 0 ? (
+      <p className="ib-workflows-link text-xs muted">
+        <span>{routineParts.join(" · ")}</span>
+        <span aria-hidden="true"> · </span>
+        <Link to="/workflows">{t("inbox.routines_manage_link")}</Link>
+      </p>
+    ) : undefined;
 
   const tabs: TabItem<InboxTab>[] = [
     { id: "suggestions", label: t("inbox.proposte"), count: openProposalCount },
@@ -57,9 +56,16 @@ export function InboxView() {
   return (
     <Page className="ib">
       <PageHeader
-        eyebrow={t("nav.group_work")} title={t("inbox.proposte")}
+        eyebrow={t("nav.group_work")}
+        title={t("inbox.proposte")}
         subtitle={t("inbox.cose_che_l_assistente_ha")}
-        actions={!off && <Button size="sm" icon="refresh" pending={isTicking} onClick={tick}>{t("inbox.controlla_adesso")}</Button>}
+        actions={
+          !off && (
+            <Button size="sm" icon="refresh" pending={isTicking} onClick={tick}>
+              {t("inbox.controlla_adesso")}
+            </Button>
+          )
+        }
       />
       <Tabs
         tabs={tabs}
@@ -89,7 +95,9 @@ export function InboxView() {
                 <EmptyState
                   icon="check"
                   title={t("inbox.nessuna_proposta_per_ora")}
-                  description={off ? t("inbox.accendi_l_assistente_proattivo_dalle") : t("inbox.quando_l_assistente_nota_qualcosa")}
+                  description={
+                    off ? t("inbox.accendi_l_assistente_proattivo_dalle") : t("inbox.quando_l_assistente_nota_qualcosa")
+                  }
                 />
               }
             />

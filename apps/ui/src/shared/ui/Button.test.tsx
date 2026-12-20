@@ -7,7 +7,11 @@ afterEach(cleanup);
 
 describe("Button pending state", () => {
   it("sets disabled, aria-busy, pending class, and renders the spinner when pending is true", () => {
-    render(<Button variant="primary" icon="play" pending>Esegui ora</Button>);
+    render(
+      <Button variant="primary" icon="play" pending>
+        Esegui ora
+      </Button>,
+    );
     const btn = screen.getByRole("button", { name: "Esegui ora" });
     expect(btn).toBeDisabled();
     expect(btn).toHaveAttribute("aria-busy", "true");

@@ -1,22 +1,41 @@
 import { useMemo, useState } from "react";
-import {
-  Button, DecisionDialog, EmptyState, Field, Icon, Input, KeyValueEditor, Panel, RowControls, Segmented, Select, Textarea, UnsavedChangesDialog,
-} from "../../../shared/ui";
+import type { EvalGraderSpec, EvalSuite, EvalTask } from "../../../shared/api/types";
+import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { recordToRows, rowsToRecord } from "../../../shared/lib/kvRows";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
-import type { EvalGraderSpec, EvalSuite, EvalTask } from "../../../shared/api/types";
+import {
+  Button,
+  DecisionDialog,
+  EmptyState,
+  Field,
+  Icon,
+  Input,
+  KeyValueEditor,
+  Panel,
+  RowControls,
+  Segmented,
+  Select,
+  Textarea,
+  UnsavedChangesDialog,
+} from "../../../shared/ui";
 import { useAgentChoices, useProfileChoices } from "../../workflows/api";
 import { useDeleteEvalSuite, useSaveEvalSuite } from "../api";
 import {
-  blankGrader, blankSuite, blankTask, EVAL_GRADER_KINDS, MAX_EVAL_TIMEOUT_S, parseSuiteText, suiteText, validateSuite,
-  type EvalGraderKind, type EvalIssue,
+  blankGrader,
+  blankSuite,
+  blankTask,
+  EVAL_GRADER_KINDS,
+  type EvalGraderKind,
+  type EvalIssue,
+  MAX_EVAL_TIMEOUT_S,
+  parseSuiteText,
+  suiteText,
+  validateSuite,
 } from "../model/evals";
 import { OptimizeDialog } from "./OptimizeDialog";
 import { RunDialog } from "./RunDialog";
-
-import { t as tr, tNode as trNode, t } from "../../../shared/i18n";
 
 export const NEW_SUITE = "new";
 type EditorMode = "visual" | "json";
@@ -79,11 +98,23 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
     () => (parsed.suite ? validateSuite(parsed.suite, validationCtx) : []),
     [parsed.suite, validationCtx],
   );
-  const reset = () => { setText(initial); setSchemaBuffers({}); setLocalError(undefined); save.reset(); };
+  const reset = () => {
+    setText(initial);
+    setSchemaBuffers({});
+    setLocalError(undefined);
+    save.reset();
+  };
   const guard = useUnsavedGuard(dirty, { onDiscard: reset });
 
   if (!isNew && !saved) {
-    return <EmptyState icon="check" headingLevel={isPhone ? 1 : 3} title={tr("evals.suite_non_trovata")} description={tr("evals.potrebbe_essere_stata_eliminata_da")} />;
+    return (
+      <EmptyState
+        icon="check"
+        headingLevel={isPhone ? 1 : 3}
+        title={tr("evals.suite_non_trovata")}
+        description={tr("evals.potrebbe_essere_stata_eliminata_da")}
+      />
+    );
   }
 
   const shown = parsed.suite ?? saved;
@@ -163,12 +194,36 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
     <div className="stack stack-lg ev-detail">
       <Panel
         headingLevel={isPhone ? 1 : 2}
-        title={saved?.name ?? tr("evals.nuova_suite")} icon="check"
+        title={saved?.name ?? tr("evals.nuova_suite")}
+        icon="check"
         actions={
           <>
-            {saved && <Button variant="primary" icon="play" onClick={() => setRunning(true)} disabled={dirty} title={dirty ? t("evals.salva_le_modifiche_prima_di") : undefined}>{tr("evals.esegui_2")}</Button>}
-            {saved && <Button icon="sparkle" onClick={() => setOptimizing(true)} disabled={dirty} title={dirty ? t("evals.salva_le_modifiche_prima_di_2") : t("evals.prova_varianti_del_prompt_di")}>{tr("evals.ottimizza_il_prompt")}</Button>}
-            {saved && <Button variant="ghost" icon="trash" onClick={() => setDeleting(true)}>{tr("evals.elimina")}</Button>}
+            {saved && (
+              <Button
+                variant="primary"
+                icon="play"
+                onClick={() => setRunning(true)}
+                disabled={dirty}
+                title={dirty ? t("evals.salva_le_modifiche_prima_di") : undefined}
+              >
+                {tr("evals.esegui_2")}
+              </Button>
+            )}
+            {saved && (
+              <Button
+                icon="sparkle"
+                onClick={() => setOptimizing(true)}
+                disabled={dirty}
+                title={dirty ? t("evals.salva_le_modifiche_prima_di_2") : t("evals.prova_varianti_del_prompt_di")}
+              >
+                {tr("evals.ottimizza_il_prompt")}
+              </Button>
+            )}
+            {saved && (
+              <Button variant="ghost" icon="trash" onClick={() => setDeleting(true)}>
+                {tr("evals.elimina")}
+              </Button>
+            )}
           </>
         }
       >
@@ -177,7 +232,9 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
           {(shown?.tasks ?? []).map((task, idx) => (
             <li key={`${task.id}-${idx}`}>
               <b className="mono text-sm">{task.id}</b>
-              <span className="faint text-xs">{Array.isArray(task.graders) ? task.graders.map((g) => g.kind).join(", ") : ""}</span>
+              <span className="faint text-xs">
+                {Array.isArray(task.graders) ? task.graders.map((g) => g.kind).join(", ") : ""}
+              </span>
             </li>
           ))}
         </ol>
@@ -203,61 +260,87 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
             <div className="ev-meta-grid">
               <Field label={tr("evals.id_suite")} htmlFor="ev-suite-id" error={issueAt(issues, "id")}>
                 <Input
-                  id="ev-suite-id" mono value={parsed.suite.id ?? ""}
+                  id="ev-suite-id"
+                  mono
+                  value={parsed.suite.id ?? ""}
                   onChange={(e) => updateSuite((s) => ({ ...s, id: e.target.value }))}
                 />
               </Field>
               <Field label={tr("evals.nome_suite")} htmlFor="ev-suite-name" error={issueAt(issues, "name")}>
                 <Input
-                  id="ev-suite-name" value={parsed.suite.name ?? ""}
+                  id="ev-suite-name"
+                  value={parsed.suite.name ?? ""}
                   onChange={(e) => updateSuite((s) => ({ ...s, name: e.target.value }))}
                 />
               </Field>
               <Field label={tr("evals.agente_predefinito")} htmlFor="ev-suite-agent" error={issueAt(issues, "agent")}>
                 <Select
-                  id="ev-suite-agent" value={parsed.suite.agent ?? ""}
-                  onChange={(e) => updateSuite((s) => {
-                    const next = { ...s };
-                    if (e.target.value) next.agent = e.target.value;
-                    else delete next.agent;
-                    return next;
-                  })}
+                  id="ev-suite-agent"
+                  value={parsed.suite.agent ?? ""}
+                  onChange={(e) =>
+                    updateSuite((s) => {
+                      const next = { ...s };
+                      if (e.target.value) next.agent = e.target.value;
+                      else delete next.agent;
+                      return next;
+                    })
+                  }
                 >
                   <option value="">{tr("evals.nessuno_predefinito")}</option>
                   {parsed.suite.agent && !agentList.some((a) => a.id === parsed.suite?.agent) && (
                     <option value={parsed.suite.agent}>{tr("evals.not_found_item", { id: parsed.suite.agent })}</option>
                   )}
-                  {agentList.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  {agentList.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
                 </Select>
               </Field>
-              <Field label={tr("evals.profilo_predefinito")} htmlFor="ev-suite-profile" error={issueAt(issues, "profile")}>
+              <Field
+                label={tr("evals.profilo_predefinito")}
+                htmlFor="ev-suite-profile"
+                error={issueAt(issues, "profile")}
+              >
                 <Select
-                  id="ev-suite-profile" value={parsed.suite.profile ?? ""}
-                  onChange={(e) => updateSuite((s) => {
-                    const next = { ...s };
-                    if (e.target.value) next.profile = e.target.value;
-                    else delete next.profile;
-                    return next;
-                  })}
+                  id="ev-suite-profile"
+                  value={parsed.suite.profile ?? ""}
+                  onChange={(e) =>
+                    updateSuite((s) => {
+                      const next = { ...s };
+                      if (e.target.value) next.profile = e.target.value;
+                      else delete next.profile;
+                      return next;
+                    })
+                  }
                 >
                   <option value="">{tr("evals.nessun_profilo")}</option>
                   {parsed.suite.profile && !profileList.some((p) => p.id === parsed.suite?.profile) && (
-                    <option value={parsed.suite.profile}>{tr("evals.not_found_item", { id: parsed.suite.profile })}</option>
+                    <option value={parsed.suite.profile}>
+                      {tr("evals.not_found_item", { id: parsed.suite.profile })}
+                    </option>
                   )}
-                  {profileList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {profileList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
                 </Select>
               </Field>
             </div>
 
             <Field label={tr("evals.descrizione")} htmlFor="ev-suite-desc">
               <Input
-                id="ev-suite-desc" value={parsed.suite.description ?? ""}
-                onChange={(e) => updateSuite((s) => {
-                  const next = { ...s };
-                  if (e.target.value.trim()) next.description = e.target.value;
-                  else delete next.description;
-                  return next;
-                })}
+                id="ev-suite-desc"
+                value={parsed.suite.description ?? ""}
+                onChange={(e) =>
+                  updateSuite((s) => {
+                    const next = { ...s };
+                    if (e.target.value.trim()) next.description = e.target.value;
+                    else delete next.description;
+                    return next;
+                  })
+                }
               />
             </Field>
 
@@ -265,16 +348,23 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
               <div className="row row-between">
                 <b className="text-sm">{tr("evals.task")}</b>
                 <Button
-                  size="sm" icon="plus"
-                  onClick={() => updateSuite((s) => ({
-                    ...s,
-                    tasks: [...(s.tasks ?? []), blankTask((s.tasks ?? []).map((x) => x.id))],
-                  }))}
+                  size="sm"
+                  icon="plus"
+                  onClick={() =>
+                    updateSuite((s) => ({
+                      ...s,
+                      tasks: [...(s.tasks ?? []), blankTask((s.tasks ?? []).map((x) => x.id))],
+                    }))
+                  }
                 >
                   {tr("evals.aggiungi_task")}
                 </Button>
               </div>
-              {issueAt(issues, "tasks") && <span className="field-error" role="alert">{issueAt(issues, "tasks")}</span>}
+              {issueAt(issues, "tasks") && (
+                <span className="field-error" role="alert">
+                  {issueAt(issues, "tasks")}
+                </span>
+              )}
 
               <ol className="ev-editor-tasks">
                 {(parsed.suite.tasks ?? []).map((task, ti) => {
@@ -284,68 +374,114 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
                   return (
                     <li key={ti} className="ev-editor-task">
                       <div className="ev-editor-task-head">
-                        <Field label={tr("evals.task_id")} htmlFor={`ev-t-${ti}-id`} error={issueAt(issues, `${tp}.id`)}>
+                        <Field
+                          label={tr("evals.task_id")}
+                          htmlFor={`ev-t-${ti}-id`}
+                          error={issueAt(issues, `${tp}.id`)}
+                        >
                           <Input
-                            id={`ev-t-${ti}-id`} mono value={task.id ?? ""}
+                            id={`ev-t-${ti}-id`}
+                            mono
+                            value={task.id ?? ""}
                             onChange={(e) => updateTask(ti, (cur) => ({ ...cur, id: e.target.value }))}
                           />
                         </Field>
-                        <Field label={tr("evals.agente")} htmlFor={`ev-t-${ti}-agent`} error={issueAt(issues, `${tp}.agent`)}>
+                        <Field
+                          label={tr("evals.agente")}
+                          htmlFor={`ev-t-${ti}-agent`}
+                          error={issueAt(issues, `${tp}.agent`)}
+                        >
                           <Select
-                            id={`ev-t-${ti}-agent`} value={task.agent ?? ""}
-                            onChange={(e) => updateTask(ti, (cur) => {
-                              const next = { ...cur };
-                              if (e.target.value) next.agent = e.target.value;
-                              else delete next.agent;
-                              return next;
-                            })}
+                            id={`ev-t-${ti}-agent`}
+                            value={task.agent ?? ""}
+                            onChange={(e) =>
+                              updateTask(ti, (cur) => {
+                                const next = { ...cur };
+                                if (e.target.value) next.agent = e.target.value;
+                                else delete next.agent;
+                                return next;
+                              })
+                            }
                           >
                             <option value="">{tr("evals.quello_della_suite")}</option>
                             {task.agent && !agentList.some((a) => a.id === task.agent) && (
                               <option value={task.agent}>{tr("evals.not_found_item", { id: task.agent })}</option>
                             )}
-                            {agentList.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                            {agentList.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
                           </Select>
                         </Field>
-                        <Field label={tr("evals.profilo_di_inferenza")} htmlFor={`ev-t-${ti}-profile`} error={issueAt(issues, `${tp}.profile`)}>
+                        <Field
+                          label={tr("evals.profilo_di_inferenza")}
+                          htmlFor={`ev-t-${ti}-profile`}
+                          error={issueAt(issues, `${tp}.profile`)}
+                        >
                           <Select
-                            id={`ev-t-${ti}-profile`} value={task.profile ?? ""}
-                            onChange={(e) => updateTask(ti, (cur) => {
-                              const next = { ...cur };
-                              if (e.target.value) next.profile = e.target.value;
-                              else delete next.profile;
-                              return next;
-                            })}
+                            id={`ev-t-${ti}-profile`}
+                            value={task.profile ?? ""}
+                            onChange={(e) =>
+                              updateTask(ti, (cur) => {
+                                const next = { ...cur };
+                                if (e.target.value) next.profile = e.target.value;
+                                else delete next.profile;
+                                return next;
+                              })
+                            }
                           >
                             <option value="">{tr("evals.quello_della_suite")}</option>
                             {task.profile && !profileList.some((p) => p.id === task.profile) && (
                               <option value={task.profile}>{tr("evals.not_found_item", { id: task.profile })}</option>
                             )}
-                            {profileList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            {profileList.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
                           </Select>
                         </Field>
-                        <Field label={tr("evals.timeout_s")} htmlFor={`ev-t-${ti}-timeout`} error={issueAt(issues, `${tp}.timeout_s`)}>
+                        <Field
+                          label={tr("evals.timeout_s")}
+                          htmlFor={`ev-t-${ti}-timeout`}
+                          error={issueAt(issues, `${tp}.timeout_s`)}
+                        >
                           <Input
-                            id={`ev-t-${ti}-timeout`} type="number" min={1} max={MAX_EVAL_TIMEOUT_S}
-                            value={task.timeout_s ?? ""} placeholder="300"
-                            onChange={(e) => updateTask(ti, (cur) => {
-                              const next = { ...cur };
-                              if (e.target.value.trim() === "") delete next.timeout_s;
-                              else next.timeout_s = Number(e.target.value);
-                              return next;
-                            })}
+                            id={`ev-t-${ti}-timeout`}
+                            type="number"
+                            min={1}
+                            max={MAX_EVAL_TIMEOUT_S}
+                            value={task.timeout_s ?? ""}
+                            placeholder="300"
+                            onChange={(e) =>
+                              updateTask(ti, (cur) => {
+                                const next = { ...cur };
+                                if (e.target.value.trim() === "") delete next.timeout_s;
+                                else next.timeout_s = Number(e.target.value);
+                                return next;
+                              })
+                            }
                           />
                         </Field>
                         <RowControls
-                          index={ti} count={parsed.suite!.tasks.length} noun={tr("evals.il_task", { n: ti + 1 })}
+                          index={ti}
+                          count={parsed.suite!.tasks.length}
+                          noun={tr("evals.il_task", { n: ti + 1 })}
                           onMove={(d) => updateSuite((s) => ({ ...s, tasks: moveItem(s.tasks, ti, d) }))}
                           onRemove={() => updateSuite((s) => ({ ...s, tasks: s.tasks.filter((_, idx) => idx !== ti) }))}
                         />
                       </div>
 
-                      <Field label={tr("evals.task_prompt")} htmlFor={`ev-t-${ti}-prompt`} error={issueAt(issues, `${tp}.prompt`)}>
+                      <Field
+                        label={tr("evals.task_prompt")}
+                        htmlFor={`ev-t-${ti}-prompt`}
+                        error={issueAt(issues, `${tp}.prompt`)}
+                      >
                         <Textarea
-                          id={`ev-t-${ti}-prompt`} rows={3} value={task.prompt ?? ""}
+                          id={`ev-t-${ti}-prompt`}
+                          rows={3}
+                          value={task.prompt ?? ""}
                           onChange={(e) => updateTask(ti, (cur) => ({ ...cur, prompt: e.target.value }))}
                         />
                       </Field>
@@ -362,28 +498,44 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
                           valuePlaceholder="…"
                           addLabel={tr("evals.aggiungi_file")}
                           emptyText={tr("evals.nessun_file_di_partenza")}
-                          onChange={(rows) => updateTask(ti, (cur) => {
-                            const rec = rowsToRecord(rows);
-                            const next = { ...cur };
-                            if (Object.keys(rec).length > 0) next.files = rec;
-                            else delete next.files;
-                            return next;
-                          })}
+                          onChange={(rows) =>
+                            updateTask(ti, (cur) => {
+                              const rec = rowsToRecord(rows);
+                              const next = { ...cur };
+                              if (Object.keys(rec).length > 0) next.files = rec;
+                              else delete next.files;
+                              return next;
+                            })
+                          }
                         />
-                        {issueAt(issues, `${tp}.files`) && <span className="field-error" role="alert">{issueAt(issues, `${tp}.files`)}</span>}
+                        {issueAt(issues, `${tp}.files`) && (
+                          <span className="field-error" role="alert">
+                            {issueAt(issues, `${tp}.files`)}
+                          </span>
+                        )}
                       </div>
 
                       <div className="stack">
                         <div className="row row-between">
                           <span className="field-label">{tr("evals.grader")}</span>
                           <Button
-                            size="sm" icon="plus"
-                            onClick={() => updateTask(ti, (cur) => ({ ...cur, graders: [...(cur.graders ?? []), blankGrader("file_exists")] }))}
+                            size="sm"
+                            icon="plus"
+                            onClick={() =>
+                              updateTask(ti, (cur) => ({
+                                ...cur,
+                                graders: [...(cur.graders ?? []), blankGrader("file_exists")],
+                              }))
+                            }
                           >
                             {tr("evals.aggiungi_grader")}
                           </Button>
                         </div>
-                        {issueAt(issues, `${tp}.graders`) && <span className="field-error" role="alert">{issueAt(issues, `${tp}.graders`)}</span>}
+                        {issueAt(issues, `${tp}.graders`) && (
+                          <span className="field-error" role="alert">
+                            {issueAt(issues, `${tp}.graders`)}
+                          </span>
+                        )}
 
                         <ol className="ev-editor-graders">
                           {graders.map((g, gi) => {
@@ -395,9 +547,14 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
                             return (
                               <li key={gi} className="ev-editor-grader">
                                 <div className="ev-editor-grader-head">
-                                  <Field label={tr("evals.tipo_grader")} htmlFor={`ev-g-${ti}-${gi}-kind`} error={issueAt(issues, `${gp}.kind`)}>
+                                  <Field
+                                    label={tr("evals.tipo_grader")}
+                                    htmlFor={`ev-g-${ti}-${gi}-kind`}
+                                    error={issueAt(issues, `${gp}.kind`)}
+                                  >
                                     <Select
-                                      id={`ev-g-${ti}-${gi}-kind`} value={kind}
+                                      id={`ev-g-${ti}-${gi}-kind`}
+                                      value={kind}
                                       onChange={(e) => {
                                         const nextKind = e.target.value as EvalGraderKind;
                                         setSchemaBuffers((prev) => {
@@ -410,52 +567,95 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
                                     >
                                       {!isKnownKind && <option value={kind}>{kind}</option>}
                                       {EVAL_GRADER_KINDS.map((k) => (
-                                        <option key={k} value={k}>{tr(GRADER_LABEL_KEYS[k])}</option>
+                                        <option key={k} value={k}>
+                                          {tr(GRADER_LABEL_KEYS[k])}
+                                        </option>
                                       ))}
                                     </Select>
                                   </Field>
                                   <RowControls
-                                    index={gi} count={graders.length} noun={tr("evals.il_grader", { n: gi + 1 })}
-                                    onMove={(d) => updateTask(ti, (cur) => ({ ...cur, graders: moveItem(cur.graders, gi, d) }))}
-                                    onRemove={() => updateTask(ti, (cur) => ({ ...cur, graders: cur.graders.filter((_, idx) => idx !== gi) }))}
+                                    index={gi}
+                                    count={graders.length}
+                                    noun={tr("evals.il_grader", { n: gi + 1 })}
+                                    onMove={(d) =>
+                                      updateTask(ti, (cur) => ({ ...cur, graders: moveItem(cur.graders, gi, d) }))
+                                    }
+                                    onRemove={() =>
+                                      updateTask(ti, (cur) => ({
+                                        ...cur,
+                                        graders: cur.graders.filter((_, idx) => idx !== gi),
+                                      }))
+                                    }
                                   />
                                 </div>
 
                                 {kind === "file_exists" && (
-                                  <Field label={tr("evals.grader_path")} htmlFor={`ev-g-${ti}-${gi}-path`} error={issueAt(issues, `${gp}.path`)}>
+                                  <Field
+                                    label={tr("evals.grader_path")}
+                                    htmlFor={`ev-g-${ti}-${gi}-path`}
+                                    error={issueAt(issues, `${gp}.path`)}
+                                  >
                                     <Input
-                                      id={`ev-g-${ti}-${gi}-path`} mono placeholder="note.md"
+                                      id={`ev-g-${ti}-${gi}-path`}
+                                      mono
+                                      placeholder="note.md"
                                       value={typeof g.path === "string" ? g.path : ""}
-                                      onChange={(e) => updateGrader(ti, gi, (cur) => ({ ...cur, path: e.target.value }))}
+                                      onChange={(e) =>
+                                        updateGrader(ti, gi, (cur) => ({ ...cur, path: e.target.value }))
+                                      }
                                     />
                                   </Field>
                                 )}
 
                                 {kind === "file_contains" && (
                                   <div className="ev-grader-grid">
-                                    <Field label={tr("evals.grader_path")} htmlFor={`ev-g-${ti}-${gi}-path`} error={issueAt(issues, `${gp}.path`)}>
+                                    <Field
+                                      label={tr("evals.grader_path")}
+                                      htmlFor={`ev-g-${ti}-${gi}-path`}
+                                      error={issueAt(issues, `${gp}.path`)}
+                                    >
                                       <Input
-                                        id={`ev-g-${ti}-${gi}-path`} mono placeholder="note.md"
+                                        id={`ev-g-${ti}-${gi}-path`}
+                                        mono
+                                        placeholder="note.md"
                                         value={typeof g.path === "string" ? g.path : ""}
-                                        onChange={(e) => updateGrader(ti, gi, (cur) => ({ ...cur, path: e.target.value }))}
+                                        onChange={(e) =>
+                                          updateGrader(ti, gi, (cur) => ({ ...cur, path: e.target.value }))
+                                        }
                                       />
                                     </Field>
-                                    <Field label={tr("evals.grader_pattern")} htmlFor={`ev-g-${ti}-${gi}-pat`} error={issueAt(issues, `${gp}.pattern`)}>
+                                    <Field
+                                      label={tr("evals.grader_pattern")}
+                                      htmlFor={`ev-g-${ti}-${gi}-pat`}
+                                      error={issueAt(issues, `${gp}.pattern`)}
+                                    >
                                       <Input
-                                        id={`ev-g-${ti}-${gi}-pat`} mono placeholder="hello|ciao"
+                                        id={`ev-g-${ti}-${gi}-pat`}
+                                        mono
+                                        placeholder="hello|ciao"
                                         value={typeof g.pattern === "string" ? g.pattern : ""}
-                                        onChange={(e) => updateGrader(ti, gi, (cur) => ({ ...cur, pattern: e.target.value }))}
+                                        onChange={(e) =>
+                                          updateGrader(ti, gi, (cur) => ({ ...cur, pattern: e.target.value }))
+                                        }
                                       />
                                     </Field>
                                   </div>
                                 )}
 
                                 {kind === "output_matches" && (
-                                  <Field label={tr("evals.grader_pattern")} htmlFor={`ev-g-${ti}-${gi}-pat`} error={issueAt(issues, `${gp}.pattern`)}>
+                                  <Field
+                                    label={tr("evals.grader_pattern")}
+                                    htmlFor={`ev-g-${ti}-${gi}-pat`}
+                                    error={issueAt(issues, `${gp}.pattern`)}
+                                  >
                                     <Input
-                                      id={`ev-g-${ti}-${gi}-pat`} mono placeholder="^ok$"
+                                      id={`ev-g-${ti}-${gi}-pat`}
+                                      mono
+                                      placeholder="^ok$"
                                       value={typeof g.pattern === "string" ? g.pattern : ""}
-                                      onChange={(e) => updateGrader(ti, gi, (cur) => ({ ...cur, pattern: e.target.value }))}
+                                      onChange={(e) =>
+                                        updateGrader(ti, gi, (cur) => ({ ...cur, pattern: e.target.value }))
+                                      }
                                     />
                                   </Field>
                                 )}
@@ -467,7 +667,10 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
                                     error={buf?.error ?? issueAt(issues, `${gp}.schema`)}
                                   >
                                     <Textarea
-                                      id={`ev-g-${ti}-${gi}-schema`} rows={4} className="mono" spellCheck={false}
+                                      id={`ev-g-${ti}-${gi}-schema`}
+                                      rows={4}
+                                      className="mono"
+                                      spellCheck={false}
                                       value={buf ? buf.raw : JSON.stringify(g.schema ?? {}, null, 2)}
                                       onChange={(e) => {
                                         const raw = e.target.value;
@@ -478,7 +681,12 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
                                         } catch (err) {
                                           setSchemaBuffers((prev) => ({
                                             ...prev,
-                                            [bufKey]: { raw, error: tr("evals.json_invalid", { error: err instanceof Error ? err.message : String(err) }) },
+                                            [bufKey]: {
+                                              raw,
+                                              error: tr("evals.json_invalid", {
+                                                error: err instanceof Error ? err.message : String(err),
+                                              }),
+                                            },
                                           }));
                                         }
                                       }}
@@ -488,30 +696,58 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
 
                                 {kind === "command" && (
                                   <div className="ev-grader-grid">
-                                    <Field label={tr("evals.grader_run")} htmlFor={`ev-g-${ti}-${gi}-run`} error={issueAt(issues, `${gp}.run`)}>
+                                    <Field
+                                      label={tr("evals.grader_run")}
+                                      htmlFor={`ev-g-${ti}-${gi}-run`}
+                                      error={issueAt(issues, `${gp}.run`)}
+                                    >
                                       <Input
-                                        id={`ev-g-${ti}-${gi}-run`} mono placeholder="npm test"
+                                        id={`ev-g-${ti}-${gi}-run`}
+                                        mono
+                                        placeholder="npm test"
                                         value={typeof g.run === "string" ? g.run : ""}
-                                        onChange={(e) => updateGrader(ti, gi, (cur) => ({ ...cur, run: e.target.value }))}
+                                        onChange={(e) =>
+                                          updateGrader(ti, gi, (cur) => ({ ...cur, run: e.target.value }))
+                                        }
                                       />
                                     </Field>
-                                    <Field label={tr("evals.grader_expect_exit")} htmlFor={`ev-g-${ti}-${gi}-exit`} error={issueAt(issues, `${gp}.expect_exit`)}>
+                                    <Field
+                                      label={tr("evals.grader_expect_exit")}
+                                      htmlFor={`ev-g-${ti}-${gi}-exit`}
+                                      error={issueAt(issues, `${gp}.expect_exit`)}
+                                    >
                                       <Input
-                                        id={`ev-g-${ti}-${gi}-exit`} type="number"
+                                        id={`ev-g-${ti}-${gi}-exit`}
+                                        type="number"
                                         value={typeof g.expect_exit === "number" ? g.expect_exit : 0}
-                                        onChange={(e) => updateGrader(ti, gi, (cur) => ({ ...cur, expect_exit: Number(e.target.value) }))}
+                                        onChange={(e) =>
+                                          updateGrader(ti, gi, (cur) => ({
+                                            ...cur,
+                                            expect_exit: Number(e.target.value),
+                                          }))
+                                        }
                                       />
                                     </Field>
-                                    <Field label={tr("evals.timeout_s")} htmlFor={`ev-g-${ti}-${gi}-to`} error={issueAt(issues, `${gp}.timeout_s`)}>
+                                    <Field
+                                      label={tr("evals.timeout_s")}
+                                      htmlFor={`ev-g-${ti}-${gi}-to`}
+                                      error={issueAt(issues, `${gp}.timeout_s`)}
+                                    >
                                       <Input
-                                        id={`ev-g-${ti}-${gi}-to`} type="number" min={1} max={MAX_EVAL_TIMEOUT_S}
-                                        value={typeof g.timeout_s === "number" ? g.timeout_s : ""} placeholder="30"
-                                        onChange={(e) => updateGrader(ti, gi, (cur) => {
-                                          const next = { ...cur };
-                                          if (e.target.value.trim() === "") delete next.timeout_s;
-                                          else next.timeout_s = Number(e.target.value);
-                                          return next;
-                                        })}
+                                        id={`ev-g-${ti}-${gi}-to`}
+                                        type="number"
+                                        min={1}
+                                        max={MAX_EVAL_TIMEOUT_S}
+                                        value={typeof g.timeout_s === "number" ? g.timeout_s : ""}
+                                        placeholder="30"
+                                        onChange={(e) =>
+                                          updateGrader(ti, gi, (cur) => {
+                                            const next = { ...cur };
+                                            if (e.target.value.trim() === "") delete next.timeout_s;
+                                            else next.timeout_s = Number(e.target.value);
+                                            return next;
+                                          })
+                                        }
                                       />
                                     </Field>
                                   </div>
@@ -519,41 +755,74 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
 
                                 {kind === "judge" && (
                                   <div className="stack">
-                                    <Field label={tr("evals.grader_criteria")} htmlFor={`ev-g-${ti}-${gi}-crit`} error={issueAt(issues, `${gp}.criteria`)}>
+                                    <Field
+                                      label={tr("evals.grader_criteria")}
+                                      htmlFor={`ev-g-${ti}-${gi}-crit`}
+                                      error={issueAt(issues, `${gp}.criteria`)}
+                                    >
                                       <Textarea
-                                        id={`ev-g-${ti}-${gi}-crit`} rows={2}
+                                        id={`ev-g-${ti}-${gi}-crit`}
+                                        rows={2}
                                         value={typeof g.criteria === "string" ? g.criteria : ""}
-                                        onChange={(e) => updateGrader(ti, gi, (cur) => ({ ...cur, criteria: e.target.value }))}
+                                        onChange={(e) =>
+                                          updateGrader(ti, gi, (cur) => ({ ...cur, criteria: e.target.value }))
+                                        }
                                       />
                                     </Field>
                                     <div className="ev-grader-grid">
-                                      <Field label={tr("evals.grader_judge_profile")} htmlFor={`ev-g-${ti}-${gi}-prof`} error={issueAt(issues, `${gp}.profile`)}>
+                                      <Field
+                                        label={tr("evals.grader_judge_profile")}
+                                        htmlFor={`ev-g-${ti}-${gi}-prof`}
+                                        error={issueAt(issues, `${gp}.profile`)}
+                                      >
                                         <Select
-                                          id={`ev-g-${ti}-${gi}-prof`} value={typeof g.profile === "string" ? g.profile : ""}
-                                          onChange={(e) => updateGrader(ti, gi, (cur) => {
-                                            const next = { ...cur };
-                                            if (e.target.value) next.profile = e.target.value;
-                                            else delete next.profile;
-                                            return next;
-                                          })}
+                                          id={`ev-g-${ti}-${gi}-prof`}
+                                          value={typeof g.profile === "string" ? g.profile : ""}
+                                          onChange={(e) =>
+                                            updateGrader(ti, gi, (cur) => {
+                                              const next = { ...cur };
+                                              if (e.target.value) next.profile = e.target.value;
+                                              else delete next.profile;
+                                              return next;
+                                            })
+                                          }
                                         >
                                           <option value="">{tr("evals.nessun_profilo")}</option>
-                                          {typeof g.profile === "string" && g.profile && !profileList.some((p) => p.id === g.profile) && (
-                                            <option value={g.profile}>{tr("evals.not_found_item", { id: g.profile })}</option>
-                                          )}
-                                          {profileList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                          {typeof g.profile === "string" &&
+                                            g.profile &&
+                                            !profileList.some((p) => p.id === g.profile) && (
+                                              <option value={g.profile}>
+                                                {tr("evals.not_found_item", { id: g.profile })}
+                                              </option>
+                                            )}
+                                          {profileList.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                              {p.name}
+                                            </option>
+                                          ))}
                                         </Select>
                                       </Field>
-                                      <Field label={tr("evals.grader_threshold")} htmlFor={`ev-g-${ti}-${gi}-thr`} error={issueAt(issues, `${gp}.threshold`)}>
+                                      <Field
+                                        label={tr("evals.grader_threshold")}
+                                        htmlFor={`ev-g-${ti}-${gi}-thr`}
+                                        error={issueAt(issues, `${gp}.threshold`)}
+                                      >
                                         <Input
-                                          id={`ev-g-${ti}-${gi}-thr`} type="number" min={0} max={1} step={0.05}
-                                          value={typeof g.threshold === "number" ? g.threshold : ""} placeholder="0.7"
-                                          onChange={(e) => updateGrader(ti, gi, (cur) => {
-                                            const next = { ...cur };
-                                            if (e.target.value.trim() === "") delete next.threshold;
-                                            else next.threshold = Number(e.target.value);
-                                            return next;
-                                          })}
+                                          id={`ev-g-${ti}-${gi}-thr`}
+                                          type="number"
+                                          min={0}
+                                          max={1}
+                                          step={0.05}
+                                          value={typeof g.threshold === "number" ? g.threshold : ""}
+                                          placeholder="0.7"
+                                          onChange={(e) =>
+                                            updateGrader(ti, gi, (cur) => {
+                                              const next = { ...cur };
+                                              if (e.target.value.trim() === "") delete next.threshold;
+                                              else next.threshold = Number(e.target.value);
+                                              return next;
+                                            })
+                                          }
                                         />
                                       </Field>
                                     </div>
@@ -569,22 +838,41 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
                 })}
               </ol>
             </div>
-            {error && <p className="field-error" role="alert">{error}</p>}
+            {error && (
+              <p className="field-error" role="alert">
+                {error}
+              </p>
+            )}
           </div>
         ) : (
-          <Field
-            label={tr("evals.suite")} htmlFor="ev-json" error={error}
-            hint={tr("evals.id_nome_task_con_prompt")}
-          >
+          <Field label={tr("evals.suite")} htmlFor="ev-json" error={error} hint={tr("evals.id_nome_task_con_prompt")}>
             <Textarea
-              id="ev-json" className="mono ev-json" rows={18} spellCheck={false} value={text}
-              onChange={(e) => { setText(e.target.value); setLocalError(undefined); save.reset(); }}
+              id="ev-json"
+              className="mono ev-json"
+              rows={18}
+              spellCheck={false}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setLocalError(undefined);
+                save.reset();
+              }}
             />
           </Field>
         )}
-        <p className="faint text-xs row"><Icon name="shield" size={13} /> {trNode("evals.i_grader_eseguono_comandi_con", { code: <code>{tr("evals.command")}</code>, code2: <code>~/.aiw/evals</code> })}</p>
+        <p className="faint text-xs row">
+          <Icon name="shield" size={13} />{" "}
+          {trNode("evals.i_grader_eseguono_comandi_con", {
+            code: <code>{tr("evals.command")}</code>,
+            code2: <code>~/.aiw/evals</code>,
+          })}
+        </p>
         <div className="row ev-actions">
-          <Button variant="primary" onClick={() => void submit()} disabled={save.isPending || hasSchemaBufferError || (!dirty && !isNew)}>
+          <Button
+            variant="primary"
+            onClick={() => void submit()}
+            disabled={save.isPending || hasSchemaBufferError || (!dirty && !isNew)}
+          >
             {save.isPending ? tr("evals.salvataggio") : isNew ? tr("evals.crea_suite") : tr("evals.salva")}
           </Button>
           <Button variant="ghost" onClick={reset} disabled={!dirty || save.isPending}>
@@ -597,11 +885,25 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
       {optimizing && saved && <OptimizeDialog suite={saved} onClose={() => setOptimizing(false)} />}
       {deleting && saved && (
         <DecisionDialog
-          title={t("evals.eliminare", { name: saved.name })} confirmLabel={t("evals.elimina")} pending={remove.isPending} error={remove.error}
-          onCancel={() => { setDeleting(false); remove.reset(); }}
-          onConfirm={() => remove.mutate(saved.id, { onSuccess: () => { setDeleting(false); guard.go("/evals/suites", { replace: true }); } })}
+          title={t("evals.eliminare", { name: saved.name })}
+          confirmLabel={t("evals.elimina")}
+          pending={remove.isPending}
+          error={remove.error}
+          onCancel={() => {
+            setDeleting(false);
+            remove.reset();
+          }}
+          onConfirm={() =>
+            remove.mutate(saved.id, {
+              onSuccess: () => {
+                setDeleting(false);
+                guard.go("/evals/suites", { replace: true });
+              },
+            })
+          }
         >
-          {tr("evals.la_suite_sparisce_i_report")}</DecisionDialog>
+          {tr("evals.la_suite_sparisce_i_report")}
+        </DecisionDialog>
       )}
       <UnsavedChangesDialog
         guard={guard}

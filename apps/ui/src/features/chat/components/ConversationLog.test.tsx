@@ -1,13 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Item } from "../model/items";
 import { renderIn } from "../../../test-utils/render";
+import type { Item } from "../model/items";
 import { ConversationLog } from "./ConversationLog";
 
 // Which replies are marked cold (chat.css skips their layout) depends on the conversation as it was when it opened, not on how long
 // it is now: a row that turned cold while the reader was at the end would change height above the screen and the view would
 // stop following the end.
-const items = (n: number, from = 0): Item[] => Array.from({ length: n }, (_, i): Item => ({ kind: "text", id: `a${from + i}`, text: `risposta ${from + i}`, streaming: false }));
-const props = { state: { status: "ready" as const }, onRetry: vi.fn(), busy: false, onRespond: vi.fn(), onAction: vi.fn(), notice: null, empty: <p>vuota</p> };
+const items = (n: number, from = 0): Item[] =>
+  Array.from(
+    { length: n },
+    (_, i): Item => ({ kind: "text", id: `a${from + i}`, text: `risposta ${from + i}`, streaming: false }),
+  );
+const props = {
+  state: { status: "ready" as const },
+  onRetry: vi.fn(),
+  busy: false,
+  onRespond: vi.fn(),
+  onAction: vi.fn(),
+  notice: null,
+  empty: <p>vuota</p>,
+};
 const cold = (c: HTMLElement) => [...c.querySelectorAll(".ws-bubble")].map((b) => b.hasAttribute("data-cold"));
 
 describe("ConversationLog: rows far from the end", () => {

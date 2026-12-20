@@ -28,9 +28,42 @@ import {
 
 const ROOT = process.env.I18N_SCAN_ROOT ?? new URL("../src", import.meta.url).pathname;
 const TEXT_ATTRS = new Set([
-  "aria-label", "aria-description", "aria-placeholder", "placeholder", "title", "alt", "label", "description", "hint", "helper",
-  "empty", "emptyText", "tooltip", "caption", "heading", "subtitle", "eyebrow", "text", "message", "confirmLabel", "cancelLabel",
-  "submitLabel", "legend", "summary", "error", "note", "sub", "badge", "actionLabel", "okLabel", "addLabel", "saveLabel", "valuePlaceholder", "blocker", "subject", "noun",
+  "aria-label",
+  "aria-description",
+  "aria-placeholder",
+  "placeholder",
+  "title",
+  "alt",
+  "label",
+  "description",
+  "hint",
+  "helper",
+  "empty",
+  "emptyText",
+  "tooltip",
+  "caption",
+  "heading",
+  "subtitle",
+  "eyebrow",
+  "text",
+  "message",
+  "confirmLabel",
+  "cancelLabel",
+  "submitLabel",
+  "legend",
+  "summary",
+  "error",
+  "note",
+  "sub",
+  "badge",
+  "actionLabel",
+  "okLabel",
+  "addLabel",
+  "saveLabel",
+  "valuePlaceholder",
+  "blocker",
+  "subject",
+  "noun",
 ]);
 
 const letters = /\p{L}/u;
@@ -90,7 +123,8 @@ const rows = [...byArea.entries()].sort((a, b) => b[1] - a[1]);
 if (process.argv.includes("--json")) {
   console.log(JSON.stringify({ total: hits.length, byArea: Object.fromEntries(rows) }, null, 2));
 } else {
-  if (process.argv.includes("--list")) for (const h of hits) console.log(`${h.file}:${h.line}  [${h.kind}] ${h.text.slice(0, 90)}`);
+  if (process.argv.includes("--list"))
+    for (const h of hits) console.log(`${h.file}:${h.line}  [${h.kind}] ${h.text.slice(0, 90)}`);
   console.log("\nJSX literals still outside the catalogs:");
   for (const [a, n] of rows) console.log(`  ${String(n).padStart(5)}  ${a}`);
   console.log(`  ${String(hits.length).padStart(5)}  TOTAL (${files.length} .tsx files scanned)`);

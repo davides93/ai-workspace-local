@@ -27,7 +27,9 @@ test.describe("linked conversations and email drafts", () => {
     await expect(page.getByText("Condivisa").first()).toBeVisible();
   });
 
-  test("accounts are linked on purpose, one per channel, and each account in one conversation only", async ({ page }) => {
+  test("accounts are linked on purpose, one per channel, and each account in one conversation only", async ({
+    page,
+  }) => {
     // Both accounts are already in «Mario, ovunque»: the form offers them greyed out and refuses a second link.
     await page.getByRole("button", { name: "Collega degli account" }).click();
     const form = page.getByRole("form", { name: "Collega degli account" });
@@ -51,7 +53,9 @@ test.describe("linked conversations and email drafts", () => {
     await expect(page.getByRole("article", { name: "Io, ovunque" })).toBeVisible();
   });
 
-  test("the draft is shown whole: sender, recipients with the hidden copy, text, attachment and fingerprint", async ({ page }) => {
+  test("the draft is shown whole: sender, recipients with the hidden copy, text, attachment and fingerprint", async ({
+    page,
+  }) => {
     const d = draft(page, /Preventivo per il cantiere/);
     await expect(d).toContainText("In attesa di revisione");
     await expect(d).toContainText("Scritta dall'assistente");
@@ -76,26 +80,38 @@ test.describe("linked conversations and email drafts", () => {
     const d = draft(page, /Preventivo per il cantiere/);
     await d.getByRole("button", { name: "Approva e invia" }).click();
     const dialog = page.getByRole("dialog", { name: "Invio questa email?" });
-    await expect(dialog).toContainText("anna@cliente.it, in copia a capo@esempio.it, in copia nascosta a archivio@esempio.it");
+    await expect(dialog).toContainText(
+      "anna@cliente.it, in copia a capo@esempio.it, in copia nascosta a archivio@esempio.it",
+    );
     await expect(dialog).toContainText("1 allegato");
     // «Non ancora» closes it and nothing went.
     await dialog.getByRole("button", { name: "Non ancora" }).click();
     await expect(dialog).toBeHidden();
     await expect(d).toContainText("In attesa di revisione");
     await d.getByRole("button", { name: "Approva e invia" }).click();
-    await page.getByRole("dialog", { name: "Invio questa email?" }).getByRole("button", { name: "Sì, invia questo contenuto" }).click();
+    await page
+      .getByRole("dialog", { name: "Invio questa email?" })
+      .getByRole("button", { name: "Sì, invia questo contenuto" })
+      .click();
     await expect(draft(page, /Preventivo per il cantiere/)).toHaveCount(0);
     await page.getByRole("switch", { name: /Mostra anche le bozze chiuse/ }).click();
     await expect(draft(page, /Preventivo per il cantiere/)).toContainText("Inviata");
   });
 
-  test("a draft that changes under the open confirmation closes it: the old approval does not cover the new text", async ({ page }) => {
+  test("a draft that changes under the open confirmation closes it: the old approval does not cover the new text", async ({
+    page,
+  }) => {
     const d = draft(page, /Preventivo per il cantiere/);
     await d.getByRole("button", { name: "Approva e invia" }).click();
     const dialog = page.getByRole("dialog", { name: "Invio questa email?" });
     await expect(dialog).toBeVisible();
     // The assistant revises the draft while the owner is deciding (the list is asked again every few seconds).
-    await page.evaluate(() => (globalThis as unknown as { __aiwDemo: { reviseDraft(s: string, b: string): void } }).__aiwDemo.reviseDraft("Preventivo per il cantiere", "Testo cambiato dall'assistente"));
+    await page.evaluate(() =>
+      (globalThis as unknown as { __aiwDemo: { reviseDraft(s: string, b: string): void } }).__aiwDemo.reviseDraft(
+        "Preventivo per il cantiere",
+        "Testo cambiato dall'assistente",
+      ),
+    );
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     const after = draft(page, /Preventivo per il cantiere/);
     await expect(after.getByRole("alert")).toContainText("La bozza è cambiata mentre decidevi");
@@ -104,7 +120,10 @@ test.describe("linked conversations and email drafts", () => {
     await expect(after).toContainText("In attesa di revisione");
     // Nothing went; approving again sends the content that is on the card now.
     await after.getByRole("button", { name: "Approva e invia" }).click();
-    await page.getByRole("dialog", { name: "Invio questa email?" }).getByRole("button", { name: "Sì, invia questo contenuto" }).click();
+    await page
+      .getByRole("dialog", { name: "Invio questa email?" })
+      .getByRole("button", { name: "Sì, invia questo contenuto" })
+      .click();
     await expect(draft(page, /Preventivo per il cantiere/)).toHaveCount(0);
     await page.getByRole("switch", { name: /Mostra anche le bozze chiuse/ }).click();
     await expect(draft(page, /Preventivo per il cantiere/)).toContainText("Testo cambiato dall'assistente");
@@ -130,7 +149,9 @@ test.describe("linked conversations and email drafts", () => {
     await expect(draft(page, /Preventivo per il cantiere/)).toContainText("In attesa di revisione");
   });
 
-  test("editing makes a new revision: the fingerprint changes, and an attachment is added from the workspace only", async ({ page }) => {
+  test("editing makes a new revision: the fingerprint changes, and an attachment is added from the workspace only", async ({
+    page,
+  }) => {
     const d = draft(page, /Preventivo per il cantiere/);
     const before = await d.getByText(/Impronta del contenuto/).innerText();
     await d.getByRole("button", { name: "Modifica" }).click();
@@ -144,7 +165,11 @@ test.describe("linked conversations and email drafts", () => {
     await form.getByRole("button", { name: "Salva le modifiche" }).click();
     await expect(draft(page, /Preventivo per il cantiere/)).toContainText("Testo corretto.");
     await expect(draft(page, /Preventivo per il cantiere/)).toContainText("Revisione 2");
-    expect(await draft(page, /Preventivo per il cantiere/).getByText(/Impronta del contenuto/).innerText()).not.toBe(before);
+    expect(
+      await draft(page, /Preventivo per il cantiere/)
+        .getByText(/Impronta del contenuto/)
+        .innerText(),
+    ).not.toBe(before);
   });
 
   test("the owner writes a draft by hand and finds it waiting for review", async ({ page }) => {
@@ -161,7 +186,9 @@ test.describe("linked conversations and email drafts", () => {
     await expect(d).toContainText("In attesa di revisione");
   });
 
-  test("everything can be done with the keyboard: the confirmation takes the focus and Esc gives it back", async ({ page }) => {
+  test("everything can be done with the keyboard: the confirmation takes the focus and Esc gives it back", async ({
+    page,
+  }) => {
     const d = draft(page, /Preventivo per il cantiere/);
     const approve = d.getByRole("button", { name: "Approva e invia" });
     await approve.focus();

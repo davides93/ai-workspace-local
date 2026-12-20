@@ -8,7 +8,10 @@ export interface HotkeySpec {
 }
 
 /** Does this keyboard event match the spec? Pure, so it can be tested. */
-export function matchesHotkey(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">, spec: HotkeySpec): boolean {
+export function matchesHotkey(
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">,
+  spec: HotkeySpec,
+): boolean {
   if (e.key.toLowerCase() !== spec.key.toLowerCase()) return false;
   if (!!spec.mod !== (e.ctrlKey || e.metaKey)) return false;
   if (!!spec.shift !== e.shiftKey) return false;

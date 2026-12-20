@@ -1,6 +1,18 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "../support/app";
-import { browserButton, clickFrame, frameImage, handoverCard, log, openBrowserSession, openHandover, panel, signInThroughViewer, statusLine, viewer } from "../support/browser";
+import {
+  browserButton,
+  clickFrame,
+  frameImage,
+  handoverCard,
+  log,
+  openBrowserSession,
+  openHandover,
+  panel,
+  signInThroughViewer,
+  statusLine,
+  viewer,
+} from "../support/browser";
 import { expectNoBlockingViolations, expectNoPlaceholderLeaks } from "../support/scan";
 
 // The live view of the browser, scanned with axe-core in every state it has (the panel with the agent driving, with the person driving, with
@@ -14,7 +26,9 @@ const SIZES = [
 /** The picture is there (axe reads the page around it, but a half-loaded frame would change the layout under the scan). */
 async function frameLoaded(scope: Locator) {
   await expect(frameImage(scope)).toBeVisible();
-  await expect.poll(() => frameImage(scope).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  await expect
+    .poll(() => frameImage(scope).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
+    .toBe(true);
 }
 
 for (const size of SIZES) {
@@ -22,7 +36,9 @@ for (const size of SIZES) {
     test.describe(`${size.name} · ${theme}`, () => {
       test.use({ viewport: size.viewport, colorScheme: theme });
 
-      test("the «Browser» button, and the panel while the agent drives, paused and giving the picture a text alternative", async ({ page }, info) => {
+      test("the «Browser» button, and the panel while the agent drives, paused and giving the picture a text alternative", async ({
+        page,
+      }, info) => {
         await openBrowserSession(page, { theme });
         await expectNoBlockingViolations(page, info);
         await browserButton(page).click();
@@ -36,7 +52,9 @@ for (const size of SIZES) {
         await expectNoBlockingViolations(page, info);
       });
 
-      test("the panel while the person drives: the viewer, the keys, the field, the live region of the focus, the notice", async ({ page }, info) => {
+      test("the panel while the person drives: the viewer, the keys, the field, the live region of the focus, the notice", async ({
+        page,
+      }, info) => {
         // The request for help puts the sign-in page in front, which is a page with fields (the quotes page has none to put the focus on).
         await openHandover(page, { theme });
         await browserButton(page).click();
@@ -55,7 +73,9 @@ for (const size of SIZES) {
         await expectNoPlaceholderLeaks(page);
       });
 
-      test("the panel with a window of the site waiting for an answer (a confirmation), and then a closed request in the conversation", async ({ page }, info) => {
+      test("the panel with a window of the site waiting for an answer (a confirmation), and then a closed request in the conversation", async ({
+        page,
+      }, info) => {
         await openHandover(page, { theme });
         await browserButton(page).click();
         const view = panel(page);
@@ -101,7 +121,9 @@ for (const size of SIZES) {
         await expectNoBlockingViolations(page, info);
       });
 
-      test("the card next to the open panel (it points to it instead of showing a second view)", async ({ page }, info) => {
+      test("the card next to the open panel (it points to it instead of showing a second view)", async ({
+        page,
+      }, info) => {
         await openHandover(page, { theme });
         await browserButton(page).click();
         await expect(panel(page)).toBeVisible();
@@ -114,7 +136,9 @@ for (const size of SIZES) {
 
       test("the card on a device that may not see the browser", async ({ page }, info) => {
         await openHandover(page, { theme, query: "scope=device" });
-        await expect(handoverCard(page).getByText("Da questo dispositivo non posso mostrarti il browser.", { exact: false })).toBeVisible();
+        await expect(
+          handoverCard(page).getByText("Da questo dispositivo non posso mostrarti il browser.", { exact: false }),
+        ).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });
@@ -125,7 +149,9 @@ for (const size of SIZES) {
 test.describe("390 · the phone", () => {
   test.use({ viewport: SIZES[0].viewport });
 
-  test("the sheet fills the screen, nothing scrolls sideways, every control of the view is at least 44 px high, and the button keeps its name", async ({ page }) => {
+  test("the sheet fills the screen, nothing scrolls sideways, every control of the view is at least 44 px high, and the button keeps its name", async ({
+    page,
+  }) => {
     await openHandover(page);
     // The header has no word on the button (it is tight) but the name is whole.
     await expect(browserButton(page)).toHaveAccessibleName("Browser: serve il tuo intervento");
@@ -135,7 +161,9 @@ test.describe("390 · the phone", () => {
     const box = await view.boundingBox();
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(389);
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(843);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+    ).toBe(true);
     expect(await view.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     const controls = view.locator(".bl .btn, .bl .input");
     const n = await controls.count();
@@ -146,7 +174,9 @@ test.describe("390 · the phone", () => {
     }
   });
 
-  test("the card: the viewer and its controls fit the width, and its buttons are at least 44 px high", async ({ page }) => {
+  test("the card: the viewer and its controls fit the width, and its buttons are at least 44 px high", async ({
+    page,
+  }) => {
     await openHandover(page);
     const card = handoverCard(page);
     await frameLoaded(card);
@@ -172,7 +202,10 @@ test.describe("English", () => {
         await frameLoaded(handoverCard(page));
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
-        await page.locator("header.ws-head").getByRole("button", { name: /^Browser: your help is needed$/ }).click();
+        await page
+          .locator("header.ws-head")
+          .getByRole("button", { name: /^Browser: your help is needed$/ })
+          .click();
         const view = panel(page);
         await frameLoaded(view);
         await expect(view.getByRole("button", { name: "Give back to the agent" })).toBeVisible();

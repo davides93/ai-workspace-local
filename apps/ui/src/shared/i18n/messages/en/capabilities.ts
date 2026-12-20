@@ -14,14 +14,17 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.browser_controllato": "Controlled browser",
   "capabilities.computer_use": "Computer use",
   "capabilities.quando_chiedono_conferma": "When they ask for approval",
-  "capabilities.dipende_dalla_modalita_di_approvazione": "It depends on the agent's approval mode; the policy rules take precedence.",
+  "capabilities.dipende_dalla_modalita_di_approvazione":
+    "It depends on the agent's approval mode; the policy rules take precedence.",
   "capabilities.agenti": "Agents",
   "capabilities.sicurezza": "Security",
-  "capabilities.consenti_sempre_per_la_sessione": "“Allow for this session” skips the prompt until the chat ends. The kill switch closes the controlled browser and stops the runs. Modes and rules are changed in {link} and {link2}.",
+  "capabilities.consenti_sempre_per_la_sessione":
+    "“Allow for this session” skips the prompt until the chat ends. The kill switch closes the controlled browser and stops the runs. Modes and rules are changed in {link} and {link2}.",
   "capabilities.ultime_catture": "Latest captures",
   "capabilities.gli_screenshot_prodotti_da_browser": "The screenshots produced by browser and computer use.",
   "capabilities.le_catture_appaiono_nella_chat": "Captures appear in the chat",
-  "capabilities.mentre_un_run_usa_browser": "While a run uses browser_screenshot or computer_screenshot, the image appears in the tool card, under the message line. This page doesn't keep a history of captures.",
+  "capabilities.mentre_un_run_usa_browser":
+    "While a run uses browser_screenshot or computer_screenshot, the image appears in the tool card, under the message line. This page doesn't keep a history of captures.",
   "capabilities.apri_il_workspace": "Open the chat",
   "capabilities.server_mcp_2": "MCP server {name}",
   "capabilities.http": "HTTP",
@@ -37,7 +40,8 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.consenti_ed_esegui": "Allow and run",
   "capabilities.isolamento_di": "Isolation for {name}",
   "capabilities.gira_senza_isolamento_con_l": "Runs without isolation, with the app's environment and permissions.",
-  "capabilities.gira_senza_isolamento_su_questo": "Runs without isolation. Isolating MCP servers isn't available on this system.",
+  "capabilities.gira_senza_isolamento_su_questo":
+    "Runs without isolation. Isolating MCP servers isn't available on this system.",
   "capabilities.isola": "Isolate",
   "capabilities.connessione_di": "Connection for {name}",
   "capabilities.cosa_offre_il_server": "What the server offers",
@@ -61,46 +65,62 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.nome": "Name",
   "capabilities.senza_spazi_gli_spazi_diventano": "No spaces: spaces become “_”.",
   "capabilities.filesystem": "filesystem",
-  "capabilities.rinominare_cambia_il_prefisso_dei": "Renaming changes the tool prefix (mcp__{p}__…): agents and policy rules that reference them must be updated.",
+  "capabilities.rinominare_cambia_il_prefisso_dei":
+    "Renaming changes the tool prefix (mcp__{p}__…): agents and policy rules that reference them must be updated.",
   "capabilities.trasporto": "Transport",
-  "capabilities.un_server_stdio_e_un": "A stdio server is a process started on your computer: only start commands you trust. The first time a new or modified command runs, we ask for your approval.",
+  "capabilities.un_server_stdio_e_un":
+    "A stdio server is a process started on your computer: only start commands you trust. The first time a new or modified command runs, we ask for your approval.",
   "capabilities.isolamento": "Isolation",
-  "capabilities.isolato_il_server_non_vede": "When isolated, the server can't see the app's data folder or the credentials folders, and doesn't inherit the app's environment variables (it only gets the ones you enter below). “No isolation” lets it run with your permissions.",
-  "capabilities.su_questo_sistema_windows_l": "On this system (Windows), MCP servers can't be isolated: the server runs with your permissions.",
+  "capabilities.isolato_il_server_non_vede":
+    "When isolated, the server can't see the app's data folder or the credentials folders, and doesn't inherit the app's environment variables (it only gets the ones you enter below). “No isolation” lets it run with your permissions.",
+  "capabilities.su_questo_sistema_windows_l":
+    "On this system (Windows), MCP servers can't be isolated: the server runs with your permissions.",
   "capabilities.consenti_la_rete_al_server": "Allow the server to access the network",
-  "capabilities.molti_server_ne_hanno_bisogno": "Many servers need it to talk to a service. Turn it off for one that only works on local files.",
+  "capabilities.molti_server_ne_hanno_bisogno":
+    "Many servers need it to talk to a service. Turn it off for one that only works on local files.",
   "capabilities.comando": "Command",
   "capabilities.il_programma_da_avviare_senza": "The program to start, without arguments.",
   "capabilities.npx": "npx",
-  "capabilities.il_comando_contiene_spazi_se": "The command contains spaces. If it's a full command line, split it: the parameters go in the arguments.",
+  "capabilities.il_comando_contiene_spazi_se":
+    "The command contains spaces. If it's a full command line, split it: the parameters go in the arguments.",
   "capabilities.dividi": "Split",
   "capabilities.argomenti": "Arguments",
-  "capabilities.y_modelcontextprotocol_server_filesystem_mie": "-y @modelcontextprotocol/server-filesystem \"~/My Folders\"",
+  "capabilities.y_modelcontextprotocol_server_filesystem_mie":
+    '-y @modelcontextprotocol/server-filesystem "~/My Folders"',
   "capabilities.variabili_d_ambiente": "Environment variables",
-  "capabilities.i_valori_di_chiavi_token": "The values of keys, tokens and passwords are hidden: the ones already saved stay unchanged until you change them.",
+  "capabilities.i_valori_di_chiavi_token":
+    "The values of keys, tokens and passwords are hidden: the ones already saved stay unchanged until you change them.",
   "capabilities.aggiungi_variabile": "Add variable",
   "capabilities.nessuna_variabile_oltre_a_quelle": "No variables besides the app's.",
   "capabilities.indirizzo": "Address",
   "capabilities.endpoint_mcp_in_streamable_http": "MCP endpoint over streamable HTTP.",
   "capabilities.header_http": "HTTP headers",
-  "capabilities.authorization_e_gli_header_che": "Authorization and headers that contain tokens or keys are hidden: the ones already saved stay unchanged until you change them.",
+  "capabilities.authorization_e_gli_header_che":
+    "Authorization and headers that contain tokens or keys are hidden: the ones already saved stay unchanged until you change them.",
   "capabilities.bearer": "Bearer …",
   "capabilities.aggiungi_header": "Add header",
   "capabilities.nessun_header_aggiuntivo": "No additional headers.",
   "capabilities.client_id_oauth_facoltativo": "OAuth client ID (optional)",
-  "capabilities.serve_solo_se_il_server": "Only needed if the authorization server doesn't allow automatic registration. To sign in, use “Sign in” on the server's card.",
+  "capabilities.serve_solo_se_il_server":
+    "Only needed if the authorization server doesn't allow automatic registration. To sign in, use “Sign in” on the server's card.",
   "capabilities.consenti_al_server_di_usare": "Allow the server to use the model",
-  "capabilities.campionamento_mcp_il_server_puo": "MCP sampling: the server can ask the model of the current run for answers. It uses tokens from your budget (with a cap per run) and the text it sends is untrusted. Leave it off if you don't need it.",
-  "capabilities.un_server_che_non_controlli": "A server you don't control can use your model (and your compute time) for its own purposes this way. Every request is recorded in the activity log.",
+  "capabilities.campionamento_mcp_il_server_puo":
+    "MCP sampling: the server can ask the model of the current run for answers. It uses tokens from your budget (with a cap per run) and the text it sends is untrusted. Leave it off if you don't need it.",
+  "capabilities.un_server_che_non_controlli":
+    "A server you don't control can use your model (and your compute time) for its own purposes this way. Every request is recorded in the activity log.",
   "capabilities.collega_il_server": "Connect the server",
-  "capabilities.un_server_disattivato_resta_configurato": "A server that's turned off stays configured but isn't connected.",
+  "capabilities.un_server_disattivato_resta_configurato":
+    "A server that's turned off stays configured but isn't connected.",
   "capabilities.stdio_o_streamable_http_i": "stdio or streamable HTTP; their tools become {code}.",
   "capabilities.aggiungi_server": "Add server",
   "capabilities.un_server_stdio_e_un_2": "A stdio server is a process on your computer.",
-  "capabilities.i_nuovi_server_partono_isolati": "New servers start isolated (they can only write to the workspace and can't see the app's data folder or your credentials); the “not isolated” ones run with your permissions.",
-  "capabilities.su_questo_sistema_l_isolamento": "On this system isolation isn't available: servers run with your permissions.",
+  "capabilities.i_nuovi_server_partono_isolati":
+    "New servers start isolated (they can only write to the workspace and can't see the app's data folder or your credentials); the “not isolated” ones run with your permissions.",
+  "capabilities.su_questo_sistema_l_isolamento":
+    "On this system isolation isn't available: servers run with your permissions.",
   "capabilities.nessun_server_mcp": "No MCP servers",
-  "capabilities.un_server_mcp_aggiunge_tool": "An MCP server adds tools for agents: files, GitHub, databases, browser. For example, npx -y @modelcontextprotocol/server-filesystem.",
+  "capabilities.un_server_mcp_aggiunge_tool":
+    "An MCP server adds tools for agents: files, GitHub, databases, browser. For example, npx -y @modelcontextprotocol/server-filesystem.",
   "capabilities.aggiungi_il_primo_server": "Add your first server",
   "capabilities.rimuovi_il_server_mcp": "Remove the MCP server",
   "capabilities.rimuovi_2": "Remove",
@@ -108,7 +128,8 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.interno": "Built-in",
   "capabilities.attiva": "Turn on {name}",
   "capabilities.nessun_tool_disponibile": "No tools available",
-  "capabilities.il_workspace_non_ha_ancora": "The workspace hasn't registered any tools yet: restart the server or add an MCP server.",
+  "capabilities.il_workspace_non_ha_ancora":
+    "The workspace hasn't registered any tools yet: restart the server or add an MCP server.",
   "capabilities.cerca": "Search",
   "capabilities.nome_descrizione_o_server": "Name, description or server",
   "capabilities.rischio": "Risk",
@@ -163,12 +184,18 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.negato": "denied",
   "capabilities.lettura_e_rete_snapshot_screenshot": "Read and network (snapshot, screenshot, navigation)",
   "capabilities.computer_use_clic_digitazione_tasti": "Computer use (click, typing, keys, scroll)",
-  "capabilities.avvia_un_profilo_dedicato_di": "Launches a dedicated profile of Chrome, Edge or Chromium already installed on the computer and controls it through the Chrome DevTools Protocol (CDP).",
-  "capabilities.lo_snapshot_e_testo_con": "The snapshot is text with numbered elements: it also works with models without vision. The screenshot is for models with vision.",
-  "capabilities.i_siti_raggiungibili_si_limitano": "You can limit the reachable sites with “Allowed domains” in Settings; empty means all public sites.",
-  "capabilities.cattura_lo_schermo_principale_e": "Captures the main screen and sends simulated clicks, text and keystrokes to the active window.",
-  "capabilities.le_coordinate_si_riferiscono_all": "Coordinates refer to the last screenshot, scaled to 1280 px wide at most.",
-  "capabilities.disponibile_solo_nelle_build_desktop": "Available only in desktop builds with the computer use feature; the others list the tools as unavailable.",
+  "capabilities.avvia_un_profilo_dedicato_di":
+    "Launches a dedicated profile of Chrome, Edge or Chromium already installed on the computer and controls it through the Chrome DevTools Protocol (CDP).",
+  "capabilities.lo_snapshot_e_testo_con":
+    "The snapshot is text with numbered elements: it also works with models without vision. The screenshot is for models with vision.",
+  "capabilities.i_siti_raggiungibili_si_limitano":
+    "You can limit the reachable sites with “Allowed domains” in Settings; empty means all public sites.",
+  "capabilities.cattura_lo_schermo_principale_e":
+    "Captures the main screen and sends simulated clicks, text and keystrokes to the active window.",
+  "capabilities.le_coordinate_si_riferiscono_all":
+    "Coordinates refer to the last screenshot, scaled to 1280 px wide at most.",
+  "capabilities.disponibile_solo_nelle_build_desktop":
+    "Available only in desktop builds with the computer use feature; the others list the tools as unavailable.",
   "capabilities.stdio_comando_locale": "stdio (local command)",
   "capabilities.http_server_remoto": "HTTP (remote server)",
   "capabilities.variabile": "Variable",
@@ -178,7 +205,8 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.nessun_isolamento": "No isolation",
   "capabilities.sola_lettura": "Read-only",
   "capabilities.scrittura_nel_workspace": "Workspace write",
-  "capabilities.il_valore_di_e_nascosto": "The value of {names} is hidden and can't be carried over to a different name: type it again (“{mask}” is reserved for secrets that are already saved).",
+  "capabilities.il_valore_di_e_nascosto":
+    "The value of {names} is hidden and can't be carried over to a different name: type it again (“{mask}” is reserved for secrets that are already saved).",
   "capabilities.esiste_gia_un_server_con": "A server with this name already exists",
   "capabilities.variabile_ripetuta": "Duplicate variable: {names}",
   "capabilities.serve_l_indirizzo_del_server": "Enter the server address",
@@ -203,15 +231,20 @@ export const capabilitiesEn: Record<keyof typeof capabilitiesIt, string> = {
   "capabilities.chrome_o_edge_dedicato_via": "Dedicated Chrome or Edge, via CDP",
   "capabilities.schermo_mouse_e_tastiera": "Screen, mouse and keyboard",
   "capabilities.interni": "Internal",
-  "capabilities.del_ciclo_dell_agente_piano": "Part of the agent loop: plan, subagents, skills, interfaces and code. Always on; they can't be turned off.",
+  "capabilities.del_ciclo_dell_agente_piano":
+    "Part of the agent loop: plan, subagents, skills, interfaces and code. Always on; they can't be turned off.",
   "capabilities.altri_tool": "Other tools",
   "capabilities.no_tools_registered": "No {prefix} tools registered by this backend.",
-  "capabilities.runs_command": "This server runs the command {command} on this computer. It won't start until you allow it.",
-  "capabilities.args_hint": "Press Enter to add an argument (also when pasting a line). Quotes keep spaces together: \"~/My Folders\".",
-  "capabilities.confirm_before_start": "Before a new or changed command starts, we ask for your approval. Only add commands you trust; the tools they expose remain subject to approval based on risk.",
-  "capabilities.confirm_remove": "Remove {name}? The server is disconnected and its {count, plural, one {# tool} other {# tools}} will no longer be available to agents. You can add it again.",
+  "capabilities.runs_command":
+    "This server runs the command {command} on this computer. It won't start until you allow it.",
+  "capabilities.args_hint":
+    'Press Enter to add an argument (also when pasting a line). Quotes keep spaces together: "~/My Folders".',
+  "capabilities.confirm_before_start":
+    "Before a new or changed command starts, we ask for your approval. Only add commands you trust; the tools they expose remain subject to approval based on risk.",
+  "capabilities.confirm_remove":
+    "Remove {name}? The server is disconnected and its {count, plural, one {# tool} other {# tools}} will no longer be available to agents. You can add it again.",
   "capabilities.need_name": "Enter a name",
   "capabilities.need_command": "Enter the command to start",
-  "capabilities.il_server_mcp": "MCP server \"{name}\"",
+  "capabilities.il_server_mcp": 'MCP server "{name}"',
   "capabilities.il_nuovo_server_mcp": "the new MCP server",
 };

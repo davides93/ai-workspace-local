@@ -3,18 +3,149 @@ import { isUiMode } from "../lib/uiMode";
 import { HttpTransport } from "./http";
 import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
-  AgEvent, AgentProfile, BrowserViewRequests, BrowserViewStatus, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ChatExportFile, ChatExportFormat, ChatImportReport, ChatImportRequest, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
-  Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
-  BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
-  ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  CommandAnalysis, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, SavedPromptPatch, SavedPromptCreate, SavedPrompt, Question, QuestionReply, SecretReply, SecretRequest, RunOverrides, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
-  WorkflowDef, WorkflowRun, ApprovalRequest, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
-  AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
-  BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
-  ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
-  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, WebSearchMode, BackupFile, BackupInspect, TurnVersionsResponse,
-  WorkspaceEvent, HarnessSummary,
+  AdapterInfo,
+  AgEvent,
+  AgentProfile,
+  ApiTokenCreate,
+  ApiTokenCreated,
+  ApiTokenInfo,
+  ApprovalRequest,
+  AttachmentData,
+  AttachmentUpload,
+  AuditEntry,
+  BackgroundRequest,
+  BackgroundStatus,
+  BackgroundSummary,
+  BackgroundTask,
+  BackupFile,
+  BackupInspect,
+  BranchSessionInput,
+  BrowserControlAction,
+  BrowserDialogReply,
+  BrowserFrame,
+  BrowserInput,
+  BrowserState,
+  BrowserViewRequests,
+  BrowserViewStatus,
+  CatalogModel,
+  ChannelCreate,
+  ChannelInfo,
+  ChannelPairing,
+  ChannelPatch,
+  ChannelStatus,
+  ChannelTestResult,
+  ChatExportFile,
+  ChatExportFormat,
+  ChatImportReport,
+  ChatImportRequest,
+  ChatMessage,
+  CheckpointInfo,
+  CommandAnalysis,
+  ConfigView,
+  ContainerStatus,
+  ContextCreate,
+  ContextInfo,
+  ContextPatch,
+  DatasetInfo,
+  DatasetSpec,
+  DownloadProgress,
+  DraftStatus,
+  EmailDraft,
+  EmailDraftCreate,
+  EmailDraftPatch,
+  EmailDraftSend,
+  EvalComparison,
+  EvalReport,
+  EvalRunRequest,
+  EvalSuite,
+  Feedback,
+  FoldersAdded,
+  FoldersInfo,
+  HarnessSummary,
+  HookConfig,
+  InferenceProfile,
+  InstallJob,
+  InstallPlan,
+  KbAddResult,
+  KbCollection,
+  KbCollectionCreate,
+  KbCollectionPatch,
+  KbDocument,
+  KbSearchBody,
+  KbSearchResult,
+  KbStatus,
+  KillResult,
+  Lesson,
+  LessonStatus,
+  LocalModel,
+  MailAccount,
+  MailAccountTest,
+  McpElicitation,
+  McpElicitationAnswer,
+  McpPromptInfo,
+  McpPromptResult,
+  McpServer,
+  Memory,
+  MemoryCreate,
+  MemoryPatch,
+  MemoryQuery,
+  MeshState,
+  ModelProviderInfo,
+  ModelSearchParams,
+  OptimizeRequest,
+  PeerDevice,
+  PolicyMode,
+  PolicyRule,
+  ProactiveStatus,
+  PromptOptimization,
+  Proposal,
+  ProposalQuery,
+  PullRequest,
+  Question,
+  QuestionReply,
+  Recommendations,
+  RemoteAgent,
+  RemoteModelDetail,
+  RewindResult,
+  RouteDecision,
+  RoutingMode,
+  RoutingStats,
+  RunOverrides,
+  RuntimeInfo,
+  SavedPrompt,
+  SavedPromptCreate,
+  SavedPromptPatch,
+  SearchPage,
+  SecretReply,
+  SecretRequest,
+  SecretsAtRest,
+  Session,
+  SessionImage,
+  SessionPatchInput,
+  SessionsQuery,
+  SpeakRequest,
+  Speech,
+  SystemInfo,
+  TaskCreate,
+  TaskQuery,
+  TaskResume,
+  TeamDef,
+  ThinkingMode,
+  TickResult,
+  TlsStatus,
+  ToolInfo,
+  TrainDoctor,
+  TrainJob,
+  TrainJobRequest,
+  Transcript,
+  TurnVersionsResponse,
+  UpdateStatus,
+  VoiceStatus,
+  WebSearchMode,
+  WorkflowDef,
+  WorkflowRun,
+  WorkspaceEvent,
+  WorktreeStatus,
 } from "./types";
 
 export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
@@ -141,7 +272,12 @@ export interface Transport {
 
   sessions(query?: SessionsQuery): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
-  createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }): Promise<Session>;
+  createSession(input: {
+    agent_id: string;
+    title?: string;
+    isolation?: "none" | "worktree";
+    temporary?: boolean;
+  }): Promise<Session>;
   /** Promotes an in-memory temporary session into persistent SQLite history. */
   saveSession(id: string): Promise<Session>;
   renameSession(id: string, title: string): Promise<Session>;
@@ -169,7 +305,12 @@ export interface Transport {
   rewindRun(runId: string): Promise<RewindResult>;
   messages(sessionId: string): Promise<ChatMessage[]>;
   /** Edits a persisted user message in place, snapshots the replaced tail, truncates later rows, and starts a new run. */
-  editMessage(sessionId: string, messageId: string, content: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  editMessage(
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+  ): Promise<{ run_id: string }>;
   /** Snapshots the target assistant turn, truncates from that turn onward, and re-runs the preceding user prompt. */
   regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
   /** Clears trailing run errors and incomplete output and restarts the last user prompt in place. */
@@ -305,7 +446,10 @@ export interface Transport {
    * Subscribes to workspace-level topic invalidation events (`GET /api/events` over SSE or
    * `aiw://workspace-event` in Tauri). `onStatus` reports whether the push channel is currently connected.
    */
-  subscribeWorkspaceEvents?(onEvent: (event: WorkspaceEvent) => void, onStatus?: (connected: boolean) => void): () => void;
+  subscribeWorkspaceEvents?(
+    onEvent: (event: WorkspaceEvent) => void,
+    onStatus?: (connected: boolean) => void,
+  ): () => void;
   activeRun(sessionId: string): Promise<string | null>;
   /** The screenshots tools took in a session's runs (oldest first), to show them again after a reload. 404 when the session is gone. */
   sessionImages(sessionId: string): Promise<SessionImage[]>;
@@ -352,7 +496,11 @@ export interface Transport {
   workflows(): Promise<WorkflowDef[]>;
   saveWorkflow(w: WorkflowDef): Promise<WorkflowDef>;
   deleteWorkflow(id: string): Promise<void>;
-  runWorkflow(id: string, inputs?: Record<string, unknown>, opts?: { confirm_kill_switch?: boolean }): Promise<WorkflowRun>;
+  runWorkflow(
+    id: string,
+    inputs?: Record<string, unknown>,
+    opts?: { confirm_kill_switch?: boolean },
+  ): Promise<WorkflowRun>;
   workflowRuns(): Promise<WorkflowRun[]>;
   resumeWorkflowRun(id: string, opts?: { force?: boolean }): Promise<WorkflowRun>;
   cancelWorkflowRun(id: string): Promise<WorkflowRun>;
@@ -470,9 +618,14 @@ export interface BootTransport {
  */
 export async function createBootTransport(): Promise<BootTransport> {
   const params = new URLSearchParams(location.search);
-  if ((typeof __AIW_FORCE_MOCK__ !== "undefined" && __AIW_FORCE_MOCK__) || (import.meta.env.DEV && params.get("demo") === "1")) {
+  if (
+    (typeof __AIW_FORCE_MOCK__ !== "undefined" && __AIW_FORCE_MOCK__) ||
+    (import.meta.env.DEV && params.get("demo") === "1")
+  ) {
     const { MockTransport } = await import("./mock");
-    const { applyMockScenario, applyMockUiMode, isMockScenario, transportForScenario } = await import("./mock/scenario");
+    const { applyMockScenario, applyMockUiMode, isMockScenario, transportForScenario } = await import(
+      "./mock/scenario"
+    );
     // `?scenario=first-run`: a demo that starts empty (used by the end-to-end tests).
     const scenario = params.get("scenario");
     const named = isMockScenario(scenario) ? scenario : null;

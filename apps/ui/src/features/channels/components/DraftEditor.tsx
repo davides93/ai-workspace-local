@@ -1,13 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { errorMessage } from "../../../shared/lib/errors";
-import { toast } from "../../../shared/lib/toast";
-import { formatBytes } from "../../../shared/lib/format";
-import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { ChannelInfo, EmailDraft } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
+import { errorMessage } from "../../../shared/lib/errors";
+import { formatBytes } from "../../../shared/lib/format";
+import { toast } from "../../../shared/lib/toast";
+import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import { Button, Field, IconButton, Input, Select, TagInput, Textarea, UnsavedChangesDialog } from "../../../shared/ui";
 import { useCreateDraft, useUpdateDraft } from "../api";
-
-import { t } from "../../../shared/i18n";
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -16,7 +15,15 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, 
  * copied when the draft is saved, so what is shown afterwards is what goes. A saved change is a new revision with a new
  * fingerprint: the approval is always of what is on screen after saving.
  */
-export function DraftEditor({ draft, channels, onDone }: { draft?: EmailDraft; channels: ChannelInfo[]; onDone: () => void }) {
+export function DraftEditor({
+  draft,
+  channels,
+  onDone,
+}: {
+  draft?: EmailDraft;
+  channels: ChannelInfo[];
+  onDone: () => void;
+}) {
   const create = useCreateDraft();
   const update = useUpdateDraft();
   const [initialChannelId] = useState(draft?.channel_id ?? channels[0]?.id ?? "");
@@ -60,7 +67,15 @@ export function DraftEditor({ draft, channels, onDone }: { draft?: EmailDraft; c
     setError(null);
     try {
       if (!draft) {
-        await create.mutateAsync({ channel_id: channelId || undefined, to, cc, bcc, subject, body, attachments: added });
+        await create.mutateAsync({
+          channel_id: channelId || undefined,
+          to,
+          cc,
+          bcc,
+          subject,
+          body,
+          attachments: added,
+        });
       } else {
         await update.mutateAsync({
           id: draft.id,
@@ -87,22 +102,58 @@ export function DraftEditor({ draft, channels, onDone }: { draft?: EmailDraft; c
   };
 
   return (
-    <form className="draft-edit" ref={form} onSubmit={(e) => { e.preventDefault(); void save(); }} aria-label={draft ? t("channels.bozza_modifica") : t("channels.bozza_nuova")}>
+    <form
+      className="draft-edit"
+      ref={form}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+      aria-label={draft ? t("channels.bozza_modifica") : t("channels.bozza_nuova")}
+    >
       {channels.length > 1 && (
         <Field label={t("channels.bozza_canale")} htmlFor={`${uid}-ch`}>
           <Select id={`${uid}-ch`} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-            {channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {channels.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
           </Select>
         </Field>
       )}
       <Field label={t("channels.bozza_a")} htmlFor={`${uid}-to`} hint={t("channels.bozza_a_hint")}>
-        <TagInput id={`${uid}-to`} label={t("channels.bozza_a")} value={to} onChange={setTo} unique mono={false} placeholder="nome@example.com" />
+        <TagInput
+          id={`${uid}-to`}
+          label={t("channels.bozza_a")}
+          value={to}
+          onChange={setTo}
+          unique
+          mono={false}
+          placeholder="nome@example.com"
+        />
       </Field>
       <Field label={t("channels.bozza_cc")} htmlFor={`${uid}-cc`}>
-        <TagInput id={`${uid}-cc`} label={t("channels.bozza_cc")} value={cc} onChange={setCc} unique mono={false} placeholder="nome@example.com" />
+        <TagInput
+          id={`${uid}-cc`}
+          label={t("channels.bozza_cc")}
+          value={cc}
+          onChange={setCc}
+          unique
+          mono={false}
+          placeholder="nome@example.com"
+        />
       </Field>
       <Field label={t("channels.bozza_ccn")} htmlFor={`${uid}-bcc`}>
-        <TagInput id={`${uid}-bcc`} label={t("channels.bozza_ccn")} value={bcc} onChange={setBcc} unique mono={false} placeholder="nome@example.com" />
+        <TagInput
+          id={`${uid}-bcc`}
+          label={t("channels.bozza_ccn")}
+          value={bcc}
+          onChange={setBcc}
+          unique
+          mono={false}
+          placeholder="nome@example.com"
+        />
       </Field>
       <Field label={t("channels.bozza_oggetto")} htmlFor={`${uid}-subject`}>
         <Input id={`${uid}-subject`} value={subject} maxLength={300} onChange={(e) => setSubject(e.target.value)} />
@@ -112,36 +163,80 @@ export function DraftEditor({ draft, channels, onDone }: { draft?: EmailDraft; c
       </Field>
       <div className="field">
         <span className="chn-label">{t("channels.bozza_allegati")}</span>
-        {kept.length === 0 && added.length === 0 && <span className="faint text-sm">{t("channels.bozza_nessun_allegato")}</span>}
+        {kept.length === 0 && added.length === 0 && (
+          <span className="faint text-sm">{t("channels.bozza_nessun_allegato")}</span>
+        )}
         <ul className="draft-files">
           {kept.map((a) => (
             <li key={a.sha256}>
-              <span className="grow"><strong>{a.name}</strong> · {formatBytes(a.size)}</span>
-              <IconButton icon="trash" size={15} aria-label={t("channels.bozza_rimuovi_allegato", { name: a.name })} onClick={() => setRemoved([...removed, a.sha256])} />
+              <span className="grow">
+                <strong>{a.name}</strong> · {formatBytes(a.size)}
+              </span>
+              <IconButton
+                icon="trash"
+                size={15}
+                aria-label={t("channels.bozza_rimuovi_allegato", { name: a.name })}
+                onClick={() => setRemoved([...removed, a.sha256])}
+              />
             </li>
           ))}
           {added.map((p) => (
             <li key={p}>
-              <span className="grow"><strong className="mono">{p}</strong></span>
-              <IconButton icon="trash" size={15} aria-label={t("channels.bozza_rimuovi_allegato", { name: p })} onClick={() => setAdded(added.filter((x) => x !== p))} />
+              <span className="grow">
+                <strong className="mono">{p}</strong>
+              </span>
+              <IconButton
+                icon="trash"
+                size={15}
+                aria-label={t("channels.bozza_rimuovi_allegato", { name: p })}
+                onClick={() => setAdded(added.filter((x) => x !== p))}
+              />
             </li>
           ))}
         </ul>
         <div className="row">
-          <Input aria-label={t("channels.bozza_allegato_percorso")} aria-describedby={`${uid}-path-hint`} mono value={path} placeholder="docs/preventivo.pdf" onChange={(e) => setPath(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addPath(); } }} />
-          <Button disabled={!path.trim()} onClick={addPath}>{t("channels.bozza_aggiungi")}</Button>
+          <Input
+            aria-label={t("channels.bozza_allegato_percorso")}
+            aria-describedby={`${uid}-path-hint`}
+            mono
+            value={path}
+            placeholder="docs/preventivo.pdf"
+            onChange={(e) => setPath(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addPath();
+              }
+            }}
+          />
+          <Button disabled={!path.trim()} onClick={addPath}>
+            {t("channels.bozza_aggiungi")}
+          </Button>
         </div>
-        <span id={`${uid}-path-hint`} className="hint">{t("channels.bozza_allegato_hint")}</span>
+        <span id={`${uid}-path-hint`} className="hint">
+          {t("channels.bozza_allegato_hint")}
+        </span>
       </div>
-      {error && <p className="chn-error" role="alert">{error}</p>}
+      {error && (
+        <p className="chn-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="row">
-        <Button variant="primary" type="submit" disabled={busy}>{draft ? t("channels.bozza_salva") : t("channels.bozza_crea")}</Button>
-        <Button variant="ghost" onClick={() => guard.guardAction(onDone)}>{t("channels.bozza_chiudi")}</Button>
+        <Button variant="primary" type="submit" disabled={busy}>
+          {draft ? t("channels.bozza_salva") : t("channels.bozza_crea")}
+        </Button>
+        <Button variant="ghost" onClick={() => guard.guardAction(onDone)}>
+          {t("channels.bozza_chiudi")}
+        </Button>
       </div>
       <UnsavedChangesDialog
         guard={guard}
-        subject={draft ? t("channels.la_bozza_nome", { name: draft.subject.trim() || t("channels.bozza_senza_oggetto") }) : t("channels.la_nuova_bozza")}
+        subject={
+          draft
+            ? t("channels.la_bozza_nome", { name: draft.subject.trim() || t("channels.bozza_senza_oggetto") })
+            : t("channels.la_nuova_bozza")
+        }
         onSave={() => save({ closeAfter: false })}
         saving={busy}
       />

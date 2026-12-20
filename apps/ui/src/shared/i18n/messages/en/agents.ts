@@ -3,12 +3,14 @@ import type { agentsIt } from "../it/agents";
 
 export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.agenti": "Agents",
-  "agents.un_agente_unisce_un_profilo": "An agent combines an inference profile, a set of tools and an approval policy.",
+  "agents.un_agente_unisce_un_profilo":
+    "An agent combines an inference profile, a set of tools and an approval policy.",
   "agents.nuovo_agente": "New agent",
   "agents.agenti_e_profili": "Agents and profiles",
   "agents.profili_di_inferenza": "Inference profiles",
   "agents.nessun_agente": "No agents",
-  "agents.crea_il_primo_agente_scegli": "Create your first agent: choose an inference profile, its tools and the approval mode.",
+  "agents.crea_il_primo_agente_scegli":
+    "Create your first agent: choose an inference profile, its tools and the approval mode.",
   "agents.agente_non_trovato": "Agent not found",
   "agents.questo_agente_non_esiste_piu": "This agent no longer exists. Choose one from the list or create a new one.",
   "agents.torna_agli_agenti": "Back to agents",
@@ -48,7 +50,8 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.agente_integrato_si_puo_modificare": "Built-in agent: it can be edited but not deleted",
   "agents.nessuna_descrizione": "No description",
   "agents.nessun_agente_corrisponde": "No agents match.",
-  "agents.facoltativo_quando_un_limite_si": "Optional. When a limit runs out, the run ends with a warning instead of failing. An empty field uses the value from Settings (or no limit).",
+  "agents.facoltativo_quando_un_limite_si":
+    "Optional. When a limit runs out, the run ends with a warning instead of failing. An empty field uses the value from Settings (or no limit).",
   "agents.nessun_limite": "no limit",
   "agents.nome": "Name",
   "agents.revisore_di_codice": "Code reviewer",
@@ -56,10 +59,12 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.si_ricava_dal_nome_al": "It's derived from the name the first time you save.",
   "agents.lo_usano_workflow_e_sessioni": "Workflows and chats use it, so it doesn't change.",
   "agents.descrizione": "Description",
-  "agents.compare_nell_elenco_e_come": "It appears in the list and serves as a reminder for other agents that can delegate a task to it.",
+  "agents.compare_nell_elenco_e_come":
+    "It appears in the list and serves as a reminder for other agents that can delegate a task to it.",
   "agents.che_cosa_sa_fare_in": "What it can do, in one line",
   "agents.istruzioni_di_sistema": "System instructions",
-  "agents.si_aggiungono_ad_agents_md": "They are added to the workspace's AGENTS.md and to the list of available skills.",
+  "agents.si_aggiungono_ad_agents_md":
+    "They are added to the workspace's AGENTS.md and to the list of available skills.",
   "agents.sei_un_spiega_ruolo_tono": "You are a… Describe the role, tone and working rules.",
   "agents.caratteri_circa_token": "{p} characters · about {p2} tokens",
   "agents.non_c_e_ancora_nessuna": "There are no collections yet. Create one in {link}.",
@@ -78,7 +83,8 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.scarichi_i_modelli_in": "· download models in",
   "agents.modelli": "Models",
   "agents.schema_della_risposta_json_schema": "Answer schema (JSON Schema)",
-  "agents.facoltativo_se_lo_imposti_la": "Optional. If you set it, the agent's final answer must be JSON that conforms to it (type, properties, required, items, enum, additionalProperties, minItems, maxItems); if it doesn't, the agent gets one attempt to fix it.",
+  "agents.facoltativo_se_lo_imposti_la":
+    "Optional. If you set it, the agent's final answer must be JSON that conforms to it (type, properties, required, items, enum, additionalProperties, minItems, maxItems); if it doesn't, the agent gets one attempt to fix it.",
   "agents.nuovo_profilo_di_inferenza": "New inference profile",
   "agents.modifica": "Edit “{name}”",
   "agents.annulla": "Cancel",
@@ -97,7 +103,8 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.questo_valore_si_corregge_nella": "{message} You can correct this value in the Developer view (Settings).",
   "agents.runtime_e_parametri_avanzati": "Runtime and advanced parameters",
   "agents.runtime_2": "Runtime",
-  "agents.alla_partenza_aiw_sceglie_il": "At start, AIW chooses the runtime and, if it fails to start, tries the next one",
+  "agents.alla_partenza_aiw_sceglie_il":
+    "At start, AIW chooses the runtime and, if it fails to start, tries the next one",
   "agents.scegli_un_runtime": "Choose a runtime…",
   "agents.automatico_lo_sceglie_aiw": "Automatic (AIW chooses)",
   "agents.non_registrato": "{runtime_id} (not registered)",
@@ -106,7 +113,8 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.id_del_modello": "model ID",
   "agents.dall_elenco": "From the list",
   "agents.altro_scrivi_l_id": "Other… (type the ID)",
-  "agents.consenti_un_dispositivo_accoppiato_o": "Allow a paired device or a remote server (the conversation leaves this device)",
+  "agents.consenti_un_dispositivo_accoppiato_o":
+    "Allow a paired device or a remote server (the conversation leaves this device)",
   "agents.parametri_di_generazione": "Generation parameters",
   "agents.temperatura": "Temperature",
   "agents.0_prevedibile_2_molto_creativo": "0 = predictable, 2 = very creative",
@@ -133,15 +141,19 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.modifica_il_profilo": "Edit the profile {name}",
   "agents.elimina_il_profilo": "Delete the profile {name}",
   "agents.elimina_2": "Delete {name}",
-  "agents.runtime_modello_e_parametri_riutilizzabili": "Runtime, model and parameters that agents and workflows can reuse.",
+  "agents.runtime_modello_e_parametri_riutilizzabili":
+    "Runtime, model and parameters that agents and workflows can reuse.",
   "agents.nuovo_profilo": "New profile",
   "agents.nessun_profilo": "No profiles",
   "agents.un_profilo_dice_quale_modello": "A profile defines which model to use and with which parameters.",
-  "agents.scegli_un_modello_disponibile_in": "Choose a model available in {link}. A profile used by an agent can't be deleted.",
+  "agents.scegli_un_modello_disponibile_in":
+    "Choose a model available in {link}. A profile used by an agent can't be deleted.",
   "agents.elimina_il_profilo_2": "Delete the profile",
-  "agents.se_un_workflow_lo_usa_2": "If a workflow still uses it in an LLM step, the deletion is refused and you'll see which ones.",
+  "agents.se_un_workflow_lo_usa_2":
+    "If a workflow still uses it in an LLM step, the deletion is refused and you'll see which ones.",
   "agents.come_usare_i_modelli": "How to use the models",
-  "agents.un_secondo_modello_si_carica": "A second model is loaded only if it fits in memory together with the first; if the engine can only hold one model at a time, the run uses just one and records this in its events.",
+  "agents.un_secondo_modello_si_carica":
+    "A second model is loaded only if it fits in memory together with the first; if the engine can only hold one model at a time, the run uses just one and records this in its events.",
   "agents.scegli_un_modello_il_runtime": "Choose a model: the runtime is decided when a conversation starts.",
   "agents.controllo_i_runtime": "Checking the runtimes…",
   "agents.non_riesco_a_stimare_la": "I can't estimate the choice right now: the runtime will be decided at start.",
@@ -150,7 +162,8 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.nessun_runtime_puo_eseguire_questo": "No runtime can run this model on this device.",
   "agents.alternative": "Alternatives ({length})",
   "agents.esclusi": "Excluded ({length})",
-  "agents.facoltativo_elenca_i_profili_tra": "Optional. Lists the profiles the agent can choose from for each new run. A thumbs up (or a passed evaluation task) counts as 1, a thumbs down (or a failed task) counts as 0. The router is turned on from Settings → {span}; when it's off, the agent always uses the profile chosen in “Model”.",
+  "agents.facoltativo_elenca_i_profili_tra":
+    "Optional. Lists the profiles the agent can choose from for each new run. A thumbs up (or a passed evaluation task) counts as 1, a thumbs down (or a failed task) counts as 0. The router is turned on from Settings → {span}; when it's off, the agent always uses the profile chosen in “Model”.",
   "agents.profili_candidati": "Candidate profiles",
   "agents.cosa_ha_imparato_finora": "What it has learned so far",
   "agents.router_attivo": "router on",
@@ -160,22 +173,26 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.profilo": "Profile",
   "agents.valutazioni": "Ratings",
   "agents.reward_media": "Average reward",
-  "agents.le_statistiche_riguardano_l_agente": "The statistics are for the saved agent: profiles you've just checked appear after you save.",
+  "agents.le_statistiche_riguardano_l_agente":
+    "The statistics are for the saved agent: profiles you've just checked appear after you save.",
   "agents.modalita_di_approvazione": "Approval mode",
   "agents.sandbox_dei_comandi": "Command sandbox",
   "agents.turni_massimi": "Maximum turns",
-  "agents.dopo_questo_numero_di_giri": "The run stops after this many rounds between the agent and the model (1–{MAX_TURNS_LIMIT}).",
+  "agents.dopo_questo_numero_di_giri":
+    "The run stops after this many rounds between the agent and the model (1–{MAX_TURNS_LIMIT}).",
   "agents.disattivato": "off",
   "agents.non_disponibile": "not available",
   "agents.tutti": "All",
   "agents.tutti_i_tool": "All tools",
   "agents.anche_quelli_aggiunti_in_futuro": "({code}) also covers tools added in the future, MCP tools included",
-  "agents.con_tutti_i_tool_l": "With “All tools”, the agent uses the regular active tools. Turn the switch off to pick specific ones: the list starts with all of them selected, so nothing is lost.",
+  "agents.con_tutti_i_tool_l":
+    "With “All tools”, the agent uses the regular active tools. Turn the switch off to pick specific ones: the list starts with all of them selected, so nothing is lost.",
   "agents.consenti_addestramento": "Allow training",
   "agents.dataset_approvati_job_e_valutazione": "Approved datasets, jobs and evaluation.",
   "agents.consenti_addestramento_2": "Allow training {span}",
   "agents.consenti_codice_nella_pagina": "Allow code on the page",
-  "agents.il_browser_esegue_javascript_scritto": "The browser runs JavaScript written by the agent, with the page's session and cookies.",
+  "agents.il_browser_esegue_javascript_scritto":
+    "The browser runs JavaScript written by the agent, with the page's session and cookies.",
   "agents.consenti_codice_nella_pagina_2": "Allow code on the page {span}",
   "agents.cerca_un_tool": "Search for a tool",
   "agents.cerca_per_nome_descrizione_o": "Search by name, description or group…",
@@ -183,7 +200,8 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.nessun_risultato_per": "No results for “{query}”.",
   "agents.tool_non_piu_disponibili": "Tools no longer available",
   "agents.non_piu_nel_catalogo": "No longer in the catalog",
-  "agents.un_server_mcp_assente_non": "— a missing MCP server (it doesn't block saving) or a renamed or non-existent tool (the backend rejects it: remove it from the list).",
+  "agents.un_server_mcp_assente_non":
+    "— a missing MCP server (it doesn't block saving) or a renamed or non-existent tool (the backend rejects it: remove it from the list).",
   "agents.rimuovi_dall_elenco": "Remove {n} from the list",
   "agents.un_tool_selezionato_non_potra": "A selected tool can't be used",
   "agents.tool_selezionati_non_potranno_essere": "{length} selected tools can't be used",
@@ -201,12 +219,15 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.scegli_un_profilo_di_inferenza": "Choose an inference profile.",
   "agents.il_profilo_scelto_non_esiste": "The chosen profile no longer exists: pick another one.",
   "agents.i_turni_massimi_vanno_da": "Maximum turns must be between 1 and {max}.",
-  "agents.i_limiti_del_budget_sono": "Budget limits must be whole numbers, 1 or higher. Leave a field empty for no limit.",
-  "agents.strumenti_sconosciuti_usa_oppure_i": "Unknown tools: {names} (use “*” or the names listed under Tools). Remove them from the list to save.",
+  "agents.i_limiti_del_budget_sono":
+    "Budget limits must be whole numbers, 1 or higher. Leave a field empty for no limit.",
+  "agents.strumenti_sconosciuti_usa_oppure_i":
+    "Unknown tools: {names} (use “*” or the names listed under Tools). Remove them from the list to save.",
   "agents.un_prompt_molto_lungo_riduce": "A very long prompt reduces the context space available for the conversation.",
   "agents.senza_tool_l_agente_puo": "Without tools, the agent can only answer in text.",
   "agents.senza_freni_l_agente_non": "No brakes: the agent never asks for approval.",
-  "agents.senza_contenimento_i_comandi_agiscono": "Without containment, commands run with your privileges, even outside the workspace.",
+  "agents.senza_contenimento_i_comandi_agiscono":
+    "Without containment, commands run with your privileges, even outside the workspace.",
   "agents.dai_un_nome_al_profilo": "Give the profile a name.",
   "agents.scegli_il_runtime": "Choose the runtime.",
   "agents.scegli_il_modello": "Choose the model.",
@@ -214,9 +235,11 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.top_p_va_da_0": "Top-p must be between 0 (exclusive) and 1.",
   "agents.il_contesto_minimo_e_512": "The minimum context is 512 tokens.",
   "agents.indica_almeno_1_token_di": "Enter at least 1 token for the answer.",
-  "agents.la_risposta_massima_e_pari": "The maximum answer length is equal to or greater than the context: there's no room left for the conversation.",
+  "agents.la_risposta_massima_e_pari":
+    "The maximum answer length is equal to or greater than the context: there's no room left for the conversation.",
   "agents.indica_almeno_1_token_di_2": "Enter at least 1 token for reasoning.",
-  "agents.gli_adapter_si_caricano_all": "Adapters are loaded when a specific runtime starts: choose a specific runtime instead of “Automatic”.",
+  "agents.gli_adapter_si_caricano_all":
+    "Adapters are loaded when a specific runtime starts: choose a specific runtime instead of “Automatic”.",
   "agents.non_carica_adapter_lora_da": "{name} doesn't load LoRA adapters from a profile.",
   "agents.la_scala_dell_adapter_deve": "The adapter scale must be a number greater than 0.",
   "agents.il_modello_non_e_compatibile": "The model isn't compatible with the runtime: {why}",
@@ -234,19 +257,25 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.json_non_valido": "Invalid JSON: {message}",
   "agents.questo_runtime_non_apre_il": "This runtime can't read the model's format.",
   "agents.pianifica": "Plan",
-  "agents.il_primo_passo_e_quello": "The first step and the one after an error: the most capable model, with reasoning on.",
+  "agents.il_primo_passo_e_quello":
+    "The first step and the one after an error: the most capable model, with reasoning on.",
   "agents.come_l_agente": "Same as the agent",
   "agents.esegue": "Act",
-  "agents.i_passi_che_proseguono_dopo": "The steps that continue after a successful result: this can be a faster model, without reasoning.",
+  "agents.i_passi_che_proseguono_dopo":
+    "The steps that continue after a successful result: this can be a faster model, without reasoning.",
   "agents.verifica": "Check",
-  "agents.un_controllo_finale_prima_di": "A final check before finishing, only if the agent changed something. At most one extra round.",
+  "agents.un_controllo_finale_prima_di":
+    "A final check before finishing, only if the agent changed something. At most one extra round.",
   "agents.nessuna_verifica": "No check",
   "agents.riassume": "Summarize",
-  "agents.accorcia_la_conversazione_quando_diventa": "Shortens the conversation when it gets long: the smallest model you have.",
+  "agents.accorcia_la_conversazione_quando_diventa":
+    "Shortens the conversation when it gets long: the smallest model you have.",
   "agents.automatico": "Automatic",
-  "agents.decide_l_app_in_base": "The app decides based on your device: on a small computer it uses a single model, on a large one it can use two that fit in memory together.",
+  "agents.decide_l_app_in_base":
+    "The app decides based on your device: on a small computer it uses a single model, on a large one it can use two that fit in memory together.",
   "agents.un_solo_modello": "A single model",
-  "agents.tutto_il_lavoro_lo_fa": "All the work is done by the model chosen under “Model”. That's how it has always worked.",
+  "agents.tutto_il_lavoro_lo_fa":
+    "All the work is done by the model chosen under “Model”. That's how it has always worked.",
   "agents.scegli_tu_un_profilo_per": "You choose a profile for each role; those left empty use the agent's model.",
   "agents.ruoli_automatici": "Automatic roles",
   "agents.ruoli_personalizzati": "Custom roles ({n})",
@@ -256,18 +285,25 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.un_buon_equilibrio_tra_precisione": "A good balance between precision and variety.",
   "agents.creativo": "Creative",
   "agents.piu_varieta_e_idee_insolite": "More variety and unusual ideas.",
-  "agents.pubblica_e_aggiorna_il_piano": "Publishes and updates the work plan: the list of steps you see in the run panel.",
+  "agents.pubblica_e_aggiorna_il_piano":
+    "Publishes and updates the work plan: the list of steps you see in the run panel.",
   "agents.delega_un_sotto_compito_a": "Delegates a sub-task to another agent, with a separate context.",
   "agents.carica_le_istruzioni_di_una": "Loads the instructions of a skill listed in the system prompt.",
-  "agents.mostra_un_interfaccia_interattiva_a2ui": "Shows an interactive interface (A2UI) in the chat: forms, choices, summaries.",
-  "agents.orchestra_piu_tool_con_uno": "Orchestrates several tools with one script, in a single step. Each call the script makes goes through policy, approvals and hooks, just like a direct call.",
-  "agents.passa_la_conversazione_a_un": "Hands the conversation over to another agent: your run ends and the other agent carries on from your summary.",
-  "agents.legge_e_scrive_lo_stato": "Reads and writes the state shared between the agents of a team: only useful inside a team.",
-  "agents.salva_un_ricordo_a_lungo": "Saves a long-term memory: right away if you asked for it, as a suggestion to confirm if the agent inferred it.",
+  "agents.mostra_un_interfaccia_interattiva_a2ui":
+    "Shows an interactive interface (A2UI) in the chat: forms, choices, summaries.",
+  "agents.orchestra_piu_tool_con_uno":
+    "Orchestrates several tools with one script, in a single step. Each call the script makes goes through policy, approvals and hooks, just like a direct call.",
+  "agents.passa_la_conversazione_a_un":
+    "Hands the conversation over to another agent: your run ends and the other agent carries on from your summary.",
+  "agents.legge_e_scrive_lo_stato":
+    "Reads and writes the state shared between the agents of a team: only useful inside a team.",
+  "agents.salva_un_ricordo_a_lungo":
+    "Saves a long-term memory: right away if you asked for it, as a suggestion to confirm if the agent inferred it.",
   "agents.cerca_tra_i_ricordi_per": "Searches memories by keywords and by meaning.",
   "agents.corregge_un_ricordo_esistente": "Corrects an existing memory.",
   "agents.dimentica_un_ricordo_puoi_sempre": "Forgets a memory: you can always restore it.",
-  "agents.cerca_nei_tuoi_documenti_le": "Searches your documents (the collections on the Documents page) by keywords and by meaning.",
+  "agents.cerca_nei_tuoi_documenti_le":
+    "Searches your documents (the collections on the Documents page) by keywords and by meaning.",
   "agents.shell": "Shell",
   "agents.browser": "Browser",
   "agents.interni": "Internal",
@@ -289,9 +325,11 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.subtitle_simple": "Choose how each assistant introduces itself, which model it uses, and how it helps you.",
   "agents.nuovo_assistente": "New assistant",
   "agents.scarichi_i_modelli_in_semplice": "Download models in",
-  "agents.schema_advanced_notice": "This schema uses advanced JSON Schema constructs (such as oneOf, anyOf, $defs, or nested objects): visual editing applies to flat object schemas only.",
+  "agents.schema_advanced_notice":
+    "This schema uses advanced JSON Schema constructs (such as oneOf, anyOf, $defs, or nested objects): visual editing applies to flat object schemas only.",
   "agents.schema_fields_label": "Response fields",
-  "agents.schema_empty": "No fields defined: the agent replies in plain text. Add a field to require a structured JSON response.",
+  "agents.schema_empty":
+    "No fields defined: the agent replies in plain text. Add a field to require a structured JSON response.",
   "agents.schema_field_name": "Field {n} name",
   "agents.schema_field_name_ph": "status",
   "agents.schema_field_type": "Field {n} type",
@@ -302,6 +340,6 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.schema_add_field": "Add field",
   "agents.schema_duplicate_field": "Duplicate field: “{name}”.",
   "agents.schema_fix_json_first": "Fix the JSON errors first before switching to visual mode.",
-  "agents.il_profilo": "profile \"{name}\"",
+  "agents.il_profilo": 'profile "{name}"',
   "agents.il_nuovo_profilo": "the new profile",
 };

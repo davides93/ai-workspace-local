@@ -1,7 +1,6 @@
 import type { BrowserDialog, BrowserInput, BrowserMode, BrowserPage, BrowserState } from "../../shared/api/types";
-import { isForbidden, isNotFound } from "../../shared/lib/errors";
-
 import { t } from "../../shared/i18n";
+import { isForbidden, isNotFound } from "../../shared/lib/errors";
 
 // The decisions of the live view of the browser, apart from the screen: what each state says, which controls it allows, how a key or a
 // click of the person becomes a request, and when to ask the engine again. All pure, so that the unit tests can say what the screen does.
@@ -24,14 +23,30 @@ const text = (v: unknown, fallback = ""): string => (typeof v === "string" ? v :
 export function normalizeState(v: unknown): BrowserState | null {
   if (!isRecord(v)) return null;
   const mode = MODES.includes(v.mode as BrowserMode) ? (v.mode as BrowserMode) : "agent";
-  const page = isRecord(v.page) ? { title: text(v.page.title), host: text(v.page.host), secure: v.page.secure === true } : null;
-  const dialog = isRecord(v.dialog) ? { kind: text(v.dialog.kind, "confirm"), message: text(v.dialog.message), default_text: text(v.dialog.default_text) } : null;
-  const handover = isRecord(v.handover) && typeof v.handover.question_id === "string"
-    ? { question_id: v.handover.question_id, run_id: text(v.handover.run_id), reason: text(v.handover.reason) }
+  const page = isRecord(v.page)
+    ? { title: text(v.page.title), host: text(v.page.host), secure: v.page.secure === true }
     : null;
+  const dialog = isRecord(v.dialog)
+    ? {
+        kind: text(v.dialog.kind, "confirm"),
+        message: text(v.dialog.message),
+        default_text: text(v.dialog.default_text),
+      }
+    : null;
+  const handover =
+    isRecord(v.handover) && typeof v.handover.question_id === "string"
+      ? { question_id: v.handover.question_id, run_id: text(v.handover.run_id), reason: text(v.handover.reason) }
+      : null;
   return {
-    running: v.running === true, headless: v.headless === true, mode, agent_busy: v.agent_busy === true, stale: v.stale === true,
-    handover, page, dialog, focus: typeof v.focus === "string" && v.focus !== "" ? v.focus : null,
+    running: v.running === true,
+    headless: v.headless === true,
+    mode,
+    agent_busy: v.agent_busy === true,
+    stale: v.stale === true,
+    handover,
+    page,
+    dialog,
+    focus: typeof v.focus === "string" && v.focus !== "" ? v.focus : null,
   };
 }
 
@@ -53,7 +68,8 @@ export const statePollInterval = (data: BrowserState | null | undefined, live = 
   live || data === null ? false : STATE_POLL_MS;
 
 /** The button of the chat header and the panel exist while a browser runs or the agent asks for help. */
-export const showsBrowser = (s: BrowserState | null | undefined): s is BrowserState => !!s && (s.running || s.handover !== null);
+export const showsBrowser = (s: BrowserState | null | undefined): s is BrowserState =>
+  !!s && (s.running || s.handover !== null);
 
 // ---------------------------------------------------------------- what the state says
 
@@ -61,9 +77,12 @@ export const showsBrowser = (s: BrowserState | null | undefined): s is BrowserSt
 export function statusPhrase(s: Pick<BrowserState, "running" | "mode">): string {
   if (!s.running) return t("browser.non_aperto");
   switch (s.mode) {
-    case "paused": return t("browser.stato_pausa");
-    case "human": return t("browser.stato_utente");
-    default: return t("browser.stato_agente");
+    case "paused":
+      return t("browser.stato_pausa");
+    case "human":
+      return t("browser.stato_utente");
+    default:
+      return t("browser.stato_agente");
   }
 }
 
@@ -71,9 +90,12 @@ export function statusPhrase(s: Pick<BrowserState, "running" | "mode">): string 
 export function shortStatus(s: Pick<BrowserState, "mode" | "handover">): string {
   if (s.handover) return t("browser.stato_breve_serve");
   switch (s.mode) {
-    case "paused": return t("browser.stato_breve_pausa");
-    case "human": return t("browser.stato_breve_utente");
-    default: return t("browser.stato_breve_agente");
+    case "paused":
+      return t("browser.stato_breve_pausa");
+    case "human":
+      return t("browser.stato_breve_utente");
+    default:
+      return t("browser.stato_breve_agente");
   }
 }
 
@@ -86,7 +108,9 @@ export function pageLine(p: BrowserPage | null): string {
 /** The text alternative of the frame: the title and the host, like the sighted person reads them in the bar. */
 export function frameAlt(p: BrowserPage | null): string {
   if (!p) return t("browser.alt_nessuna");
-  return p.title.trim() ? t("browser.alt_pagina", { title: p.title.trim(), host: p.host }) : t("browser.alt_pagina_senza_titolo", { host: p.host });
+  return p.title.trim()
+    ? t("browser.alt_pagina", { title: p.title.trim(), host: p.host })
+    : t("browser.alt_pagina_senza_titolo", { host: p.host });
 }
 
 export const connectionText = (secure: boolean): string => (secure ? t("browser.sicura") : t("browser.non_sicura"));
@@ -103,7 +127,11 @@ export function notes(s: BrowserState): Note[] {
   const out: Note[] = [];
   if (s.mode === "human" && s.agent_busy) out.push({ id: "busy", text: t("browser.nota_occupato") });
   // While the agent still runs an action the window cannot be answered yet: «busy» says so, and «window» would send the person to a button that is off.
-  if (s.dialog && !(s.mode === "human" && s.agent_busy)) out.push({ id: "window", text: s.mode === "human" ? t("browser.nota_finestra_blocca") : t("browser.nota_finestra_agente") });
+  if (s.dialog && !(s.mode === "human" && s.agent_busy))
+    out.push({
+      id: "window",
+      text: s.mode === "human" ? t("browser.nota_finestra_blocca") : t("browser.nota_finestra_agente"),
+    });
   if (s.stale && s.mode !== "human") out.push({ id: "stale", text: t("browser.nota_stale") });
   if (s.mode !== "human" && !s.dialog) out.push({ id: "readonly", text: t("browser.nota_sola_lettura") });
   out.push({ id: "headless", text: s.headless ? t("browser.nota_senza_finestra") : t("browser.nota_con_finestra") });
@@ -125,7 +153,14 @@ export interface Controls {
 
 /** The controls each state allows. Pausing is the agent's: once the person drives, the agent already waits. */
 export function controlsFor(s: BrowserState): Controls {
-  const none: Controls = { canPause: false, canResume: false, canTake: false, canGiveBack: false, canType: false, canAnswerDialog: false };
+  const none: Controls = {
+    canPause: false,
+    canResume: false,
+    canTake: false,
+    canGiveBack: false,
+    canType: false,
+    canAnswerDialog: false,
+  };
   if (!s.running) return none;
   const human = s.mode === "human";
   return {
@@ -143,10 +178,14 @@ export function controlsFor(s: BrowserState): Controls {
 /** What a window of the site needs: a field for a `prompt`, a way out for everything but an `alert`. */
 export function dialogShape(d: Pick<BrowserDialog, "kind">): { field: boolean; cancel: boolean; title: string } {
   switch (d.kind) {
-    case "prompt": return { field: true, cancel: true, title: t("browser.finestra_prompt") };
-    case "alert": return { field: false, cancel: false, title: t("browser.finestra_avviso") };
-    case "confirm": return { field: false, cancel: true, title: t("browser.finestra_conferma") };
-    default: return { field: false, cancel: true, title: t("browser.finestra_altro") };
+    case "prompt":
+      return { field: true, cancel: true, title: t("browser.finestra_prompt") };
+    case "alert":
+      return { field: false, cancel: false, title: t("browser.finestra_avviso") };
+    case "confirm":
+      return { field: false, cancel: true, title: t("browser.finestra_conferma") };
+    default:
+      return { field: false, cancel: true, title: t("browser.finestra_altro") };
   }
 }
 
@@ -159,7 +198,20 @@ export const clipDialogMessage = (m: string): string => {
 // ---------------------------------------------------------------- keys, clicks, text
 
 /** The keys the engine accepts besides one printable character. Tab is not here: the viewer lets it leave (see `keyAction`). */
-export const NAMED_KEYS = ["Enter", "Backspace", "Escape", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Delete", "Home", "End", "PageUp", "PageDown"] as const;
+export const NAMED_KEYS = [
+  "Enter",
+  "Backspace",
+  "Escape",
+  "ArrowLeft",
+  "ArrowUp",
+  "ArrowRight",
+  "ArrowDown",
+  "Delete",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+] as const;
 /** Sent only by the buttons of the panel. */
 export type ButtonKey = "Tab" | "Enter" | "Backspace";
 
@@ -249,7 +301,13 @@ export function splitText(value: string, max = MAX_TEXT_CHARS): string[] {
  * a frame then, so the last one stays and nothing asks until the window is gone). About two a second while the person drives (they see
  * what they type); slower while the agent works or waits, when little changes under their eyes.
  */
-export function frameDelay(o: { running: boolean; mode: BrowserMode; agentBusy: boolean; hidden: boolean; dialog: boolean }): number | null {
+export function frameDelay(o: {
+  running: boolean;
+  mode: BrowserMode;
+  agentBusy: boolean;
+  hidden: boolean;
+  dialog: boolean;
+}): number | null {
   if (!o.running || o.hidden || o.dialog) return null;
   if (o.mode === "human" && !o.agentBusy) return 500;
   return o.mode === "agent" && o.agentBusy ? 1_500 : 1_000;

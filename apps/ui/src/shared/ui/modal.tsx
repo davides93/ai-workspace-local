@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { parseHash } from "../../app/router";
 
@@ -28,7 +28,9 @@ interface ModalEntry {
 const stack: ModalEntry[] = [];
 
 function focusables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.hasAttribute("hidden") && el.getClientRects().length > 0);
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => !el.hasAttribute("hidden") && el.getClientRects().length > 0,
+  );
 }
 
 function setIsolated(el: HTMLElement, isolated: boolean): void {
@@ -61,9 +63,7 @@ function syncIsolation(): void {
   for (let i = 0; i < stack.length; i++) {
     const entry = stack[i];
     const shouldIsolate =
-      i < topIsolatingIndex &&
-      !entry.container.contains(top.el) &&
-      !top.container.contains(entry.el);
+      i < topIsolatingIndex && !entry.container.contains(top.el) && !top.container.contains(entry.el);
     setIsolated(entry.container, shouldIsolate);
   }
 }
@@ -141,9 +141,8 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
     }
     syncIsolation();
 
-    const shouldAutoFocus = typeof autoFocusRef.current === "function"
-      ? autoFocusRef.current(opener)
-      : autoFocusRef.current;
+    const shouldAutoFocus =
+      typeof autoFocusRef.current === "function" ? autoFocusRef.current(opener) : autoFocusRef.current;
     if (shouldAutoFocus && descendantIdx < 0) {
       const first = el.querySelector<HTMLElement>("[data-autofocus]") ?? focusables(el)[0] ?? el;
       first.focus({ preventScroll: true });
@@ -214,7 +213,14 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
 }
 
 /** Backdrop + positioned surface rendered in a portal; the base of every overlay. */
-export function ModalShell({ variant, title, onClose, children, className, restoreFocus }: {
+export function ModalShell({
+  variant,
+  title,
+  onClose,
+  children,
+  className,
+  restoreFocus,
+}: {
   variant: "dialog" | "drawer" | "sheet" | "palette";
   /** Accessible name of the dialog. */
   title: string;

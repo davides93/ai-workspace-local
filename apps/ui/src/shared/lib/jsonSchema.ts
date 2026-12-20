@@ -165,14 +165,17 @@ export function schemaToFlatFields(schema: Record<string, unknown> | undefined):
     for (const [name, raw] of Object.entries(properties)) {
       if (!isPlainObject(raw)) continue;
       const { type, description, ...extra } = raw;
-      const fieldType: FlatFieldType = typeof type === "string" && FLAT_TYPE_SET.has(type) ? (type as FlatFieldType) : "string";
-      fields.push(emptySchemaField({
-        name,
-        type: fieldType,
-        required: reqSet.has(name),
-        description: typeof description === "string" ? description : "",
-        ...(Object.keys(extra).length > 0 ? { extra } : {}),
-      }));
+      const fieldType: FlatFieldType =
+        typeof type === "string" && FLAT_TYPE_SET.has(type) ? (type as FlatFieldType) : "string";
+      fields.push(
+        emptySchemaField({
+          name,
+          type: fieldType,
+          required: reqSet.has(name),
+          description: typeof description === "string" ? description : "",
+          ...(Object.keys(extra).length > 0 ? { extra } : {}),
+        }),
+      );
     }
   }
   return { fields, extraRoot };

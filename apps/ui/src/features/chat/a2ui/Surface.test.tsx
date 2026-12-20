@@ -1,8 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { type A2uiComponent, applyA2ui, normaliseComponents, type Obj, type SurfaceState } from "./protocol";
 import { A2uiSurface } from "./Surface";
-import { applyA2ui, normaliseComponents, type A2uiComponent, type Obj, type SurfaceState } from "./protocol";
 
 function makeSurface(surfaceId: string, components: A2uiComponent[], data: Obj = {}): SurfaceState {
   const s = applyA2ui(null, [
@@ -98,7 +98,12 @@ describe("A2uiSurface accessibility", () => {
       },
       {
         name: "Image",
-        trigger: { id: "trig", component: "Image", url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=", description: "Chart thumbnail" } as A2uiComponent,
+        trigger: {
+          id: "trig",
+          component: "Image",
+          url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+          description: "Chart thumbnail",
+        } as A2uiComponent,
         extra: [] as A2uiComponent[],
         accessibleName: /Chart thumbnail/i,
       },
@@ -108,44 +113,47 @@ describe("A2uiSurface accessibility", () => {
         extra: [] as A2uiComponent[],
         accessibleName: /info/i,
       },
-    ])("wraps non-Button $name trigger in a native button, opens with Enter/Space, and restores focus on Escape", async ({ trigger, extra, accessibleName }) => {
-      const user = userEvent.setup();
-      const surface = makeSurface("modal-non-btn", [
-        { id: "root", component: "Modal", trigger: "trig", content: "body" },
-        trigger,
-        ...extra,
-        { id: "body", component: "Text", text: "Modal content" },
-      ]);
+    ])(
+      "wraps non-Button $name trigger in a native button, opens with Enter/Space, and restores focus on Escape",
+      async ({ trigger, extra, accessibleName }) => {
+        const user = userEvent.setup();
+        const surface = makeSurface("modal-non-btn", [
+          { id: "root", component: "Modal", trigger: "trig", content: "body" },
+          trigger,
+          ...extra,
+          { id: "body", component: "Text", text: "Modal content" },
+        ]);
 
-      render(<A2uiSurface surface={surface} onAction={vi.fn()} />);
+        render(<A2uiSurface surface={surface} onAction={vi.fn()} />);
 
-      const triggerButton = screen.getByRole("button", { name: accessibleName });
-      expect(triggerButton.tagName).toBe("BUTTON");
-      expect(triggerButton).toHaveAttribute("type", "button");
-      expect(triggerButton.querySelector("button")).toBeNull();
+        const triggerButton = screen.getByRole("button", { name: accessibleName });
+        expect(triggerButton.tagName).toBe("BUTTON");
+        expect(triggerButton).toHaveAttribute("type", "button");
+        expect(triggerButton.querySelector("button")).toBeNull();
 
-      // Open with Enter
-      triggerButton.focus();
-      expect(triggerButton).toHaveFocus();
-      await user.keyboard("{Enter}");
-      const dialog = screen.getByRole("dialog");
-      expect(dialog).toHaveAttribute("aria-modal", "true");
-      expect(within(dialog).getByText("Modal content")).toBeInTheDocument();
+        // Open with Enter
+        triggerButton.focus();
+        expect(triggerButton).toHaveFocus();
+        await user.keyboard("{Enter}");
+        const dialog = screen.getByRole("dialog");
+        expect(dialog).toHaveAttribute("aria-modal", "true");
+        expect(within(dialog).getByText("Modal content")).toBeInTheDocument();
 
-      // Close with Escape and restore focus to trigger
-      await user.keyboard("{Escape}");
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      expect(triggerButton).toHaveFocus();
+        // Close with Escape and restore focus to trigger
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(triggerButton).toHaveFocus();
 
-      // Open with Space
-      await user.keyboard(" ");
-      expect(screen.getByRole("dialog")).toBeInTheDocument();
+        // Open with Space
+        await user.keyboard(" ");
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
 
-      // Close with Escape again
-      await user.keyboard("{Escape}");
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      expect(triggerButton).toHaveFocus();
-    });
+        // Close with Escape again
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(triggerButton).toHaveFocus();
+      },
+    );
 
     it("keeps direct Button triggers unwrapped (no nested buttons) and restores focus on Escape", async () => {
       const user = userEvent.setup();
@@ -284,9 +292,7 @@ describe("A2uiSurface accessibility", () => {
             component: "CheckBox",
             label: "Accept terms",
             value: { path: "/agree" },
-            checks: [
-              { condition: { path: "/agree" }, message: "You must accept the terms" },
-            ],
+            checks: [{ condition: { path: "/agree" }, message: "You must accept the terms" }],
           },
         ],
         { agree: false },
@@ -328,7 +334,10 @@ describe("A2uiSurface accessibility", () => {
               { label: "Engineering", value: "eng" },
             ],
             checks: [
-              { condition: { call: "required", args: { value: { path: "/topics" } } }, message: "Select at least one topic" },
+              {
+                condition: { call: "required", args: { value: { path: "/topics" } } },
+                message: "Select at least one topic",
+              },
             ],
           },
         ],

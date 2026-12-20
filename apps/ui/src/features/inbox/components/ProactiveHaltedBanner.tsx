@@ -21,9 +21,7 @@ export function ProactiveHaltedBanner({
       <div className="ib-halted-body">
         <b>{t("inbox.proactive_halted_title")}</b>
         <span className="text-xs muted">{t("inbox.proactive_halted_hint")}</span>
-        {hasDisabledChannels && (
-          <span className="text-xs muted">{t("inbox.proactive_halted_channels_hint")}</span>
-        )}
+        {hasDisabledChannels && <span className="text-xs muted">{t("inbox.proactive_halted_channels_hint")}</span>}
       </div>
       <Button size="sm" variant="primary" disabled={disabled} onClick={onResume}>
         {t("inbox.proactive_resume")}

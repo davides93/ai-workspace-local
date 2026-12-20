@@ -9,7 +9,8 @@ const paths = {
   device: "M3 5h14v9H3zM7 17h6M10 14v3",
   tool: "M13 3a4 4 0 0 0-3.6 5.6L4 14l2 2 5.4-5.4A4 4 0 0 0 17 7l-2.5 2.5-2-2L15 5a4 4 0 0 0-2-2z",
   activity: "M3 10h3l2-5 4 10 2-5h3",
-  settings: "M10 7a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4",
+  settings:
+    "M10 7a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4",
   plus: "M10 4v12M4 10h12",
   send: "M4 10l12-6-5 13-2-5z",
   stop: "M6 6h8v8H6z",
@@ -57,8 +58,9 @@ const paths = {
   wave: "M3 9v2M6 6.5v7M9 4v12M12 7v6M15 5.5v9M17.5 9v2",
   thumbup: "M4 9h3v8H4zM7 9l3-6c1.4 0 2 1 2 2v3h4a1 1 0 0 1 1 1.2l-1 6A1.5 1.5 0 0 1 14.5 17H7",
   thumbdown: "M4 11h3V3H4zM7 11l3 6c1.4 0 2-1 2-2v-3h4a1 1 0 0 0 1-1.2l-1-6A1.5 1.5 0 0 0 14.5 3H7",
-  cloud:"M6 15a4 4 0 0 1-.5-8 5 5 0 0 1 9.5 1A3.5 3.5 0 0 1 14.5 15z",
-  cloudOff: "M2.5 2.5l15 15M4.8 4.8A5.8 5.8 0 0 0 7.5 15.8h7.1a3.75 3.75 0 0 0 1.1-.16M17.9 13.75A3.75 3.75 0 0 0 14.6 8.3h-1.5A5.84 5.84 0 0 0 8.3 4.2",
+  cloud: "M6 15a4 4 0 0 1-.5-8 5 5 0 0 1 9.5 1A3.5 3.5 0 0 1 14.5 15z",
+  cloudOff:
+    "M2.5 2.5l15 15M4.8 4.8A5.8 5.8 0 0 0 7.5 15.8h7.1a3.75 3.75 0 0 0 1.1-.16M17.9 13.75A3.75 3.75 0 0 0 14.6 8.3h-1.5A5.84 5.84 0 0 0 8.3 4.2",
   clock: "M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM10 6.5V10l2.5 1.5",
   pin: "M7 3h6l-1 5 2.5 2.5V12h-4v5l-.5 1-.5-1v-5h-4v-1.5L8 8z",
   book: "M4 16.5v-12A2 2 0 0 1 6 2.5h10v15H6a2 2 0 0 0-2 2zM6 14.5h10",
@@ -68,10 +70,29 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
-export function Icon({ name, size = 18, className }: { name: IconName | (string & {}); size?: number; className?: string }) {
+export function Icon({
+  name,
+  size = 18,
+  className,
+}: {
+  name: IconName | (string & {});
+  size?: number;
+  className?: string;
+}) {
   const d = (paths as Record<string, string>)[name] ?? paths.more;
   return (
-    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
       <path d={d} />
     </svg>
   );

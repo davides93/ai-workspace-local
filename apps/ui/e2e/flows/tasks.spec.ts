@@ -6,14 +6,17 @@ import { expect, openApp, test } from "../support/app";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Lavori in background" });
 const card = (page: Page, title: string) => panel(page).getByRole("article", { name: title });
-const openInbox = (page: Page, scenario?: "first-run") => openApp(page, "/inbox/tasks", { mode: "developer", scenario });
+const openInbox = (page: Page, scenario?: "first-run") =>
+  openApp(page, "/inbox/tasks", { mode: "developer", scenario });
 
 const RUN = "Archiviare le fatture di ottobre";
 const QUIET = "Confrontare le offerte dei fornitori";
 const BUDGET = "Prenotare la sala riunioni per giovedì";
 const RESTART = "Sistemare il test del parser GGUF";
 
-test("a task at work: pause, tell it something, resume, allow one confirmation and deny the next, cancel", async ({ page }) => {
+test("a task at work: pause, tell it something, resume, allow one confirmation and deny the next, cancel", async ({
+  page,
+}) => {
   await openInbox(page);
   const run = card(page, RUN);
   // The hidden live region (read by screen readers) says nothing about the page itself, only about what changes.
@@ -23,7 +26,12 @@ test("a task at work: pause, tell it something, resume, allow one confirmation a
   await expect(run.getByText("3 passi · 4 min · ultimo strumento list_dir")).toBeVisible();
   await expect(run.getByText("Ho trovato 4 file che sembrano fatture")).toBeVisible();
   const given = run.getByRole("list", { name: "Istruzioni date" });
-  await expect(given.getByRole("listitem").filter({ hasText: "Metti le fatture di Rossi Srl" }).getByText("Letta", { exact: true })).toBeVisible();
+  await expect(
+    given
+      .getByRole("listitem")
+      .filter({ hasText: "Metti le fatture di Rossi Srl" })
+      .getByText("Letta", { exact: true }),
+  ).toBeVisible();
 
   // 1. Pause: it finishes the step it is on, then stops.
   await run.getByRole("button", { name: "Pausa", exact: true }).click();
@@ -51,7 +59,9 @@ test("a task at work: pause, tell it something, resume, allow one confirmation a
   await expect(run.getByText("Aspetta una conferma", { exact: true })).toBeVisible();
   await expect(said).toContainText(`«${RUN}» aspetta la tua conferma per shell.`);
   await expect(ask.getByRole("article", { name: "shell" })).toBeVisible();
-  await expect(ask.getByText("Il comando sposta 2 file dalla cartella Scaricati a Documenti/Fatture/Rossi.")).toBeVisible();
+  await expect(
+    ask.getByText("Il comando sposta 2 file dalla cartella Scaricati a Documenti/Fatture/Rossi."),
+  ).toBeVisible();
   // Nothing here lasts for the whole session: each request is decided on its own.
   await expect(ask.getByRole("button", { name: /per la sessione/ })).toHaveCount(0);
   await ask.getByRole("button", { name: "Consenti", exact: true }).click();
@@ -92,14 +102,23 @@ test("a task at work: pause, tell it something, resume, allow one confirmation a
   await expect(finished.getByRole("button", { name: "Invia", exact: true })).toBeDisabled();
 });
 
-test("quiet hours: a plain resume is refused with the engine's sentence, resuming anyway goes ahead", async ({ page }) => {
+test("quiet hours: a plain resume is refused with the engine's sentence, resuming anyway goes ahead", async ({
+  page,
+}) => {
   await openInbox(page);
   const quiet = card(page, QUIET);
-  await expect(quiet.getByText("È il tuo orario di silenzio (fino alle 07:00): riparte da solo quando finisce.")).toBeVisible();
+  await expect(
+    quiet.getByText("È il tuo orario di silenzio (fino alle 07:00): riparte da solo quando finisce."),
+  ).toBeVisible();
   await expect(quiet.getByText("In pausa", { exact: true })).toBeVisible();
   await quiet.getByRole("button", { name: "Riprendi", exact: true }).click();
   // The sentence of the 409 is in a toast, and stays in the card where the decision is taken.
-  await expect(page.locator(".toasts").getByRole("alert").filter({ hasText: "Se vuoi che continui adesso usa «Riprendi comunque»" })).toBeVisible();
+  await expect(
+    page
+      .locator(".toasts")
+      .getByRole("alert")
+      .filter({ hasText: "Se vuoi che continui adesso usa «Riprendi comunque»" }),
+  ).toBeVisible();
   await expect(quiet.getByRole("alert").filter({ hasText: "È ancora l'orario di silenzio" })).toBeVisible();
   await expect(quiet.locator(".tk-refusal")).toContainText("È ancora l'orario di silenzio");
   await expect(quiet.getByText("In pausa", { exact: true })).toBeVisible();
@@ -122,8 +141,12 @@ test("after a restart nothing starts by itself; a spent budget needs more time",
   await expect(budget.getByText("Ha usato tutto il tempo che gli avevi dato", { exact: false })).toBeVisible();
   await expect(budget.getByRole("button", { name: "Riprendi", exact: true })).toHaveCount(0);
   await expect(budget.getByRole("button", { name: "Riprendi comunque" })).toHaveCount(0);
-  await expect(budget.getByRole("list", { name: "Istruzioni date" }).getByText("Bloccata", { exact: true })).toBeVisible();
-  await expect(budget.getByText("cancellare una prenotazione esistente non rientra in questo lavoro", { exact: false })).toBeVisible();
+  await expect(
+    budget.getByRole("list", { name: "Istruzioni date" }).getByText("Bloccata", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    budget.getByText("cancellare una prenotazione esistente non rientra in questo lavoro", { exact: false }),
+  ).toBeVisible();
   await budget.getByRole("button", { name: "Aggiungi 10 minuti" }).click();
   await expect(budget.getByText("In corso", { exact: true })).toBeVisible();
 });

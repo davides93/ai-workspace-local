@@ -5,7 +5,12 @@ import { digitsOf, groupCode, isPaired, normAddress, slug, validatePair } from "
 
 const GB = 1024;
 const acc = (kind: Accelerator["kind"], memory_mb?: number): Accelerator => ({ kind, name: kind, memory_mb });
-const dev = (os: DeviceProfile["os"], arch: string, ramGb: number, accelerators: Accelerator[]) => ({ os, arch, memory_mb: ramGb * GB, accelerators });
+const dev = (os: DeviceProfile["os"], arch: string, ramGb: number, accelerators: Accelerator[]) => ({
+  os,
+  arch,
+  memory_mb: ramGb * GB,
+  accelerators,
+});
 
 // The same cases as the Rust tests of `aiw_hw::model_budget_mb`.
 describe("modelBudgetMb", () => {
@@ -31,7 +36,9 @@ describe("modelBudgetMb", () => {
 
 describe("vramMb", () => {
   it("ignores the CPU and takes the largest accelerator", () => {
-    expect(vramMb({ accelerators: [acc("cpu", 99999), acc("cuda", 8000), acc("vulkan", 12000), acc("npu")] })).toBe(12000);
+    expect(vramMb({ accelerators: [acc("cpu", 99999), acc("cuda", 8000), acc("vulkan", 12000), acc("npu")] })).toBe(
+      12000,
+    );
     expect(vramMb({ accelerators: [] })).toBe(0);
   });
 });

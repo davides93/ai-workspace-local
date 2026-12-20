@@ -112,10 +112,18 @@ const subscribe = (l: () => void) => {
 
 /** The active language; the component re-renders when it changes. */
 export function useLocale(): Locale {
-  return useSyncExternalStore(subscribe, () => current, () => "it");
+  return useSyncExternalStore(
+    subscribe,
+    () => current,
+    () => "it",
+  );
 }
 
 /** The stored setting (`auto`, `it`, `en`); the component re-renders when it changes. */
 export function useLanguageSetting(): LanguageSetting {
-  return useSyncExternalStore(subscribe, () => setting, () => DEFAULT_LANGUAGE);
+  return useSyncExternalStore(
+    subscribe,
+    () => setting,
+    () => DEFAULT_LANGUAGE,
+  );
 }

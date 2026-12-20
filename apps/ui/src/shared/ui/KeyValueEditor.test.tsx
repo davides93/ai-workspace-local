@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import type { KvRow } from "../lib/kvRows";
 import { KeyValueEditor } from "./KeyValueEditor";
@@ -40,12 +40,7 @@ describe("KeyValueEditor focus management", () => {
 
   it("still focuses the value input when clicking Cambia on a masked secret row", async () => {
     const user = userEvent.setup();
-    render(
-      <StatefulKv
-        mask="***"
-        initial={[{ id: "s1", key: "API_KEY", value: "***", kept: "API_KEY" }]}
-      />,
-    );
+    render(<StatefulKv mask="***" initial={[{ id: "s1", key: "API_KEY", value: "***", kept: "API_KEY" }]} />);
 
     await user.click(screen.getByRole("button", { name: /Cambia il valore/i }));
     expect(document.activeElement).toBe(document.getElementById("env-v0"));

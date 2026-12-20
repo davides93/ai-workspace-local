@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useAgents } from "../../agents/api";
 import { useApi } from "../../../shared/api/context";
 import { t } from "../../../shared/i18n";
 import { Button } from "../../../shared/ui";
+import { useAgents } from "../../agents/api";
 
 const harnessesKey = ["harnesses"] as const;
 
@@ -34,14 +34,23 @@ export function HarnessVersions() {
       {save.isError && <p role="alert">{t("settings.h_archive_error")}</p>}
       {list.data?.map((harness) => (
         <fieldset key={harness.id} disabled={save.isPending}>
-          <legend>{agents.data?.find((agent) => agent.id === harness.agent_id)?.name ?? harness.domain ?? harness.agent_id ?? harness.id}</legend>
-          <p role="status">{harness.active === null ? t("settings.h_no_active") : t("settings.h_active", { version: harness.active })}</p>
+          <legend>
+            {agents.data?.find((agent) => agent.id === harness.agent_id)?.name ??
+              harness.domain ??
+              harness.agent_id ??
+              harness.id}
+          </legend>
+          <p role="status">
+            {harness.active === null ? t("settings.h_no_active") : t("settings.h_active", { version: harness.active })}
+          </p>
           <div className="set-bg-actions">
-            {harness.versions.filter((version) => version !== harness.active).map((version) => (
-              <Button key={version} onClick={() => save.mutate({ id: harness.id, version, active: harness.active })}>
-                {t("settings.h_activate", { version })}
-              </Button>
-            ))}
+            {harness.versions
+              .filter((version) => version !== harness.active)
+              .map((version) => (
+                <Button key={version} onClick={() => save.mutate({ id: harness.id, version, active: harness.active })}>
+                  {t("settings.h_activate", { version })}
+                </Button>
+              ))}
           </div>
         </fieldset>
       ))}
@@ -50,10 +59,16 @@ export function HarnessVersions() {
           <label>
             {t("settings.h_agent")}{" "}
             <select value={selected} onChange={(event) => setAgentId(event.target.value)} disabled={save.isPending}>
-              {possible.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+              {possible.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
             </select>
           </label>
-          <Button disabled={save.isPending} onClick={() => save.mutate({ agentId: selected })}>{t("settings.h_import")}</Button>
+          <Button disabled={save.isPending} onClick={() => save.mutate({ agentId: selected })}>
+            {t("settings.h_import")}
+          </Button>
         </div>
       )}
     </div>

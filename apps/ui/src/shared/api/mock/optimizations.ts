@@ -19,37 +19,94 @@ export function unifiedDiff(from: string, to: string): string {
   const removed = a.slice(head, a.length - tail);
   const added = b.slice(head, b.length - tail);
   const start = head - ctxBefore.length + 1;
-  return [
-    "--- attuale", "+++ variante",
-    `@@ -${start},${ctxBefore.length + removed.length + ctxAfter.length} +${start},${ctxBefore.length + added.length + ctxAfter.length} @@`,
-    ...ctxBefore.map((l) => ` ${l}`), ...removed.map((l) => `-${l}`), ...added.map((l) => `+${l}`), ...ctxAfter.map((l) => ` ${l}`),
-  ].join("\n") + "\n";
+  return (
+    [
+      "--- attuale",
+      "+++ variante",
+      `@@ -${start},${ctxBefore.length + removed.length + ctxAfter.length} +${start},${ctxBefore.length + added.length + ctxAfter.length} @@`,
+      ...ctxBefore.map((l) => ` ${l}`),
+      ...removed.map((l) => `-${l}`),
+      ...added.map((l) => `+${l}`),
+      ...ctxAfter.map((l) => ` ${l}`),
+    ].join("\n") + "\n"
+  );
 }
 
 const promptOf = (agentId: string): string => agents.find((a) => a.id === agentId)?.system_prompt ?? "";
 
-export const variant = (base: string, prompt: string, rationale: string, score: number, pass_rate: number, report_id: string): PromptVariant => ({
-  prompt, rationale, score, pass_rate, report_id, diff: unifiedDiff(base, prompt),
+export const variant = (
+  base: string,
+  prompt: string,
+  rationale: string,
+  score: number,
+  pass_rate: number,
+  report_id: string,
+): PromptVariant => ({
+  prompt,
+  rationale,
+  score,
+  pass_rate,
+  report_id,
+  diff: unifiedDiff(base, prompt),
 });
 
 export const optimizations: PromptOptimization[] = [
   {
-    id: "opt_demo_win", suite_id: "esempio", agent_id: "operator", status: "done", started_at: iso(300), finished_at: iso(270), base_prompt: promptOf("operator"),
-    baseline_score: 0.62, baseline_pass_rate: 0.33, baseline_report_id: "evr_demo_a", best: 1,
+    id: "opt_demo_win",
+    suite_id: "esempio",
+    agent_id: "operator",
+    status: "done",
+    started_at: iso(300),
+    finished_at: iso(270),
+    base_prompt: promptOf("operator"),
+    baseline_score: 0.62,
+    baseline_pass_rate: 0.33,
+    baseline_report_id: "evr_demo_a",
+    best: 1,
     variants: [
-      variant(promptOf("operator"), `${promptOf("operator")}\nControlla il risultato prima di rispondere.`, "Aggiunge una verifica finale", 0.7, 0.33, "evr_demo_b"),
-      variant(promptOf("operator"), `${promptOf("operator")}\nCrea sempre i file richiesti e cita il loro nome nella risposta.`, "Rende esplicita la richiesta dei file", 0.95, 1, "evr_demo_b"),
+      variant(
+        promptOf("operator"),
+        `${promptOf("operator")}\nControlla il risultato prima di rispondere.`,
+        "Aggiunge una verifica finale",
+        0.7,
+        0.33,
+        "evr_demo_b",
+      ),
+      variant(
+        promptOf("operator"),
+        `${promptOf("operator")}\nCrea sempre i file richiesti e cita il loro nome nella risposta.`,
+        "Rende esplicita la richiesta dei file",
+        0.95,
+        1,
+        "evr_demo_b",
+      ),
     ],
   },
   {
-    id: "opt_demo_none", suite_id: "cortesia", agent_id: "planner", status: "done", started_at: iso(2000), finished_at: iso(1970), base_prompt: promptOf("planner"),
-    baseline_score: 0.9, baseline_pass_rate: 1, baseline_report_id: "evr_demo_b",
-    variants: [variant(promptOf("planner"), `${promptOf("planner")}\nUsa un tono formale.`, "Più formale", 0.8, 1, "evr_demo_a")],
+    id: "opt_demo_none",
+    suite_id: "cortesia",
+    agent_id: "planner",
+    status: "done",
+    started_at: iso(2000),
+    finished_at: iso(1970),
+    base_prompt: promptOf("planner"),
+    baseline_score: 0.9,
+    baseline_pass_rate: 1,
+    baseline_report_id: "evr_demo_b",
+    variants: [
+      variant(promptOf("planner"), `${promptOf("planner")}\nUsa un tono formale.`, "Più formale", 0.8, 1, "evr_demo_a"),
+    ],
   },
 ];
 
 /** Scores the demo gives to the variants of a new optimization: the second one wins. */
-export const DEMO_SCORES: [number, number][] = [[0.55, 0.33], [0.9, 1], [0.6, 0.5], [0.5, 0.33], [0.45, 0.33]];
+export const DEMO_SCORES: [number, number][] = [
+  [0.55, 0.33],
+  [0.9, 1],
+  [0.6, 0.5],
+  [0.5, 0.33],
+  [0.45, 0.33],
+];
 
 /** Prompts the demo "model" writes for a new optimization. */
 export function demoPrompts(base: string, n: number): { prompt: string; rationale: string }[] {

@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalApi } from "../../../shared/api/context";
 import type { ChatExportFormat, Session } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { downloadFile } from "../../../shared/lib/download";
 import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
 import { Button, IconButton } from "../../../shared/ui";
-import { t } from "../../../shared/i18n";
 import { printChatAsPdf } from "../model/exportChat";
 
 /**
@@ -114,29 +114,30 @@ export function ExportChatMenu({
           {t("chat.esporta_chat")}
         </Button>
       )}
-      {open && createPortal(
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label={t("chat.esporta_la_sessione")}
-          className="ws-export-menu"
-          style={{ top: pos.top, left: pos.left }}
-        >
-          <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportFormat("json")}>
-            {t("chat.esporta_json")}
-          </button>
-          <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportFormat("md")}>
-            {t("chat.esporta_markdown")}
-          </button>
-          <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportFormat("txt")}>
-            {t("chat.esporta_testo")}
-          </button>
-          <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportPdf()}>
-            {t("chat.esporta_pdf")}
-          </button>
-        </div>,
-        document.body,
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label={t("chat.esporta_la_sessione")}
+            className="ws-export-menu"
+            style={{ top: pos.top, left: pos.left }}
+          >
+            <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportFormat("json")}>
+              {t("chat.esporta_json")}
+            </button>
+            <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportFormat("md")}>
+              {t("chat.esporta_markdown")}
+            </button>
+            <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportFormat("txt")}>
+              {t("chat.esporta_testo")}
+            </button>
+            <button type="button" role="menuitem" className="ws-export-item" onClick={() => void exportPdf()}>
+              {t("chat.esporta_pdf")}
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

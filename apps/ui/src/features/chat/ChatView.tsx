@@ -1,99 +1,132 @@
-import { useMcpPrompts } from "../mcp/api";
-import { McpPromptPicker } from "../mcp/McpPromptPicker";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, navigate, useParams } from "../../app/router";
-import { useUiMode } from "../../app/useUiMode";
 import { openMenu } from "../../app/shell/openMenu";
-import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
-import { newSessionAgentId } from "../../shared/lib/agents";
-import { forgetSessionRuns } from "../../shared/lib/runIndex";
-import { errorMessage } from "../../shared/lib/errors";
-import { toast } from "../../shared/lib/toast";
-import { qk } from "../../shared/query/keys";
+import { useUiMode } from "../../app/useUiMode";
 import { useApi } from "../../shared/api/context";
-import { useSystem } from "../../shared/query/system";
-import type { AgentProfile, BranchSessionInput, KbCollection, SavedPrompt, Session, SessionPatchInput, TeamDef } from "../../shared/api/types";
-import { Button, Dialog, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
+import type {
+  AgentProfile,
+  BranchSessionInput,
+  KbCollection,
+  SavedPrompt,
+  Session,
+  SessionPatchInput,
+  TeamDef,
+} from "../../shared/api/types";
+import { newSessionAgentId } from "../../shared/lib/agents";
+import { errorMessage } from "../../shared/lib/errors";
+import { profileRoleLabel } from "../../shared/lib/modelRole";
+import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
+import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
+import { forgetSessionRuns } from "../../shared/lib/runIndex";
+import { canReason } from "../../shared/lib/thinking";
+import { toast } from "../../shared/lib/toast";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../shared/lib/useUnsavedGuard";
+import { qk } from "../../shared/query/keys";
+import { useSystem } from "../../shared/query/system";
+import { Button, Dialog, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useAgents, useProfiles } from "../agents/api";
-import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
-import { useModels, useRecommend } from "../models/api";
-import { profileRoleLabel } from "../../shared/lib/modelRole";
-import { autoProfileFromAdvice } from "../models/model/adviser";
-import { canReason } from "../../shared/lib/thinking";
-import { useLessons } from "../learning/api";
-import { RememberCard } from "../learning/components/RememberCard";
-import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
-import { useTeams } from "../teams/api";
-import { teamAsAgent, teamIdOf } from "../teams/model/teams";
-import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
-import { useConfig } from "../settings/api";
-import { cloudPrivacySummary, isExternalRuntime, isLocalOnly, isMaskingActiveForRuntime } from "../settings/model/privacy";
-import { useRuntimes } from "../runtimes/api";
 import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
 import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
+import { useKbCollections } from "../documents/api";
+import { onOpenDocumentsDrawer } from "../documents/openDocumentsDrawer";
+import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
+import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
+import { useLessons } from "../learning/api";
+import { RememberCard } from "../learning/components/RememberCard";
+import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
+import { useMcpPrompts } from "../mcp/api";
+import { McpPromptPicker } from "../mcp/McpPromptPicker";
+import { useModels, useRecommend } from "../models/api";
+import { autoProfileFromAdvice } from "../models/model/adviser";
+import { useRuntimes } from "../runtimes/api";
+import { useConfig } from "../settings/api";
 import {
-  useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
-  usePatchSession, usePinSession, useSavedPrompts, useSaveSession, useSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
+  cloudPrivacySummary,
+  isExternalRuntime,
+  isLocalOnly,
+  isMaskingActiveForRuntime,
+} from "../settings/model/privacy";
+import { useTeams } from "../teams/api";
+import { teamAsAgent, teamIdOf } from "../teams/model/teams";
+import {
+  useArchiveSession,
+  useBranchSession,
+  useCreateSession,
+  useDismissTopicSuggestion,
+  usePatchSession,
+  usePinSession,
+  useSavedPrompts,
+  useSaveSession,
+  useSession,
+  useSessions,
+  useSetSessionMode,
+  useSetSessionProfile,
+  useSetSessionRoutingMode,
 } from "./api";
-import {
-  consumePendingTemporaryChat, hasTemporaryChatParam, markEphemeralSession, onOpenTemporaryChat, unmarkEphemeralSession,
-} from "./openTemporaryChat";
-import { toUploads } from "./model/pending";
-import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
-import { ChatActionsContext, type ChatActions } from "./ChatActions";
+import { type ChatActions, ChatActionsContext } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
 import { CitationDrawer } from "./components/CitationDrawer";
 import { Composer } from "./components/Composer";
-import { PromptLibraryDrawer } from "./components/PromptLibraryDrawer";
-import { PromptVariablesDialog, savedPromptFill, type PendingPromptFill } from "./components/PromptVariablesDialog";
-import type { SlashPromptItem } from "./components/SlashCommandPopover";
+import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
+import { ConversationOptions } from "./components/ConversationOptions";
 import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
-import { ProactiveStrip } from "./components/ProactiveStrip";
-import { SecretWarning } from "./components/SecretWarning";
-import { StreamStatusBanner } from "./components/StreamStatusBanner";
-import { ProactiveDrawer } from "../inbox/components/ProactiveDrawer";
-import { onOpenProactiveDrawer } from "../inbox/openProactiveDrawer";
-import { useKbCollections } from "../documents/api";
-import { onOpenDocumentsDrawer } from "../documents/openDocumentsDrawer";
-import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
-import { useAttachments } from "./useAttachments";
-import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
 import { InspectorBody } from "./components/Inspector";
-import { ConversationOptions } from "./components/ConversationOptions";
-import { SessionList, type NewSessionInput } from "./components/SessionList";
+import { ProactiveStrip } from "./components/ProactiveStrip";
+import { PromptLibraryDrawer } from "./components/PromptLibraryDrawer";
+import { type PendingPromptFill, PromptVariablesDialog, savedPromptFill } from "./components/PromptVariablesDialog";
+import { SecretWarning } from "./components/SecretWarning";
+import { type NewSessionInput, SessionList } from "./components/SessionList";
+import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
+import type { SlashPromptItem } from "./components/SlashCommandPopover";
+import { StreamStatusBanner } from "./components/StreamStatusBanner";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
-import { forgetThinkingChoice } from "./model/thinkingChoice";
-import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
 import { forgetSessionImages } from "./model/imageCache";
+import type { KbCitation } from "./model/items";
+import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
+import { toUploads } from "./model/pending";
+import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
-import type { KbCitation } from "./model/items";
+import { forgetThinkingChoice } from "./model/thinkingChoice";
+import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
+import {
+  consumePendingTemporaryChat,
+  hasTemporaryChatParam,
+  markEphemeralSession,
+  onOpenTemporaryChat,
+  unmarkEphemeralSession,
+} from "./openTemporaryChat";
+import { useAttachments } from "./useAttachments";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
-import { useThinking } from "./useThinking";
-import { useWebSearch } from "./useWebSearch";
-import { useVoice } from "./useVoice";
 import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
+import { useThinking } from "./useThinking";
+import { useVoice } from "./useVoice";
+import { useWebSearch } from "./useWebSearch";
 import "./chat.css";
 
-import { t as tr, t } from "../../shared/i18n";
+import { t, t as tr } from "../../shared/i18n";
+
 const chatPath = (id: string) => `/chat/${encodeURIComponent(id)}`;
 const EMPTY_AGENTS: AgentProfile[] = [];
 const EMPTY_TEAMS: TeamDef[] = [];
 // The lessons panel is only opened from the note about a proposed lesson, in the simple interface.
-const LessonsPanel = lazy(() => import("../learning/components/LessonsPanel").then((m) => ({ default: m.LessonsPanel })));
+const LessonsPanel = lazy(() =>
+  import("../learning/components/LessonsPanel").then((m) => ({ default: m.LessonsPanel })),
+);
 // The live view of the controlled browser (image, keyboard, controls) is only loaded when the panel is opened, or a request for help shows its card.
 const BrowserPanel = lazy(() => import("../browser/BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
 // The inline Documents drawer is only loaded when opened in Simple mode.
-const DocumentsDrawer = lazy(() => import("../documents/components/DocumentsDrawer").then((m) => ({ default: m.DocumentsDrawer })));
+const DocumentsDrawer = lazy(() =>
+  import("../documents/components/DocumentsDrawer").then((m) => ({ default: m.DocumentsDrawer })),
+);
 
 /**
  * Workspace: sessions on the left, the conversation in the middle, the run panel on the right.
@@ -121,7 +154,10 @@ export function ChatView() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
   const sessionsQuery = useMemo(
-    () => (debouncedQuery || showArchived ? { ...(debouncedQuery ? { q: debouncedQuery } : {}), ...(showArchived ? { include_archived: true } : {}) } : undefined),
+    () =>
+      debouncedQuery || showArchived
+        ? { ...(debouncedQuery ? { q: debouncedQuery } : {}), ...(showArchived ? { include_archived: true } : {}) }
+        : undefined,
     [debouncedQuery, showArchived],
   );
   const sessions = useSessions(sessionsQuery);
@@ -142,10 +178,15 @@ export function ChatView() {
   // Mobile and Mac App Store: bring back the agent's native browser after the user closes it.
   const api = useApi();
   const system = useSystem();
-  const showBrowserButton = !!api.openBrowser && (system.data?.device.os === "ios" || system.data?.device.os === "android"
-    || (system.data?.device.os === "macos" && system.data.sandboxed));
+  const showBrowserButton =
+    !!api.openBrowser &&
+    (system.data?.device.os === "ios" ||
+      system.data?.device.os === "android" ||
+      (system.data?.device.os === "macos" && system.data.sandboxed));
   const openBrowserHandler = useCallback(() => {
-    void api.openBrowser?.().catch((e: unknown) => toast(e instanceof Error ? e.message : tr("chat.non_riesco_ad_aprire_il"), "crit"));
+    void api
+      .openBrowser?.()
+      .catch((e: unknown) => toast(e instanceof Error ? e.message : tr("chat.non_riesco_ad_aprire_il"), "crit"));
   }, [api]);
   const browserButton = showBrowserButton ? openBrowserHandler : undefined;
 
@@ -153,12 +194,16 @@ export function ChatView() {
   const urlId = useParams().sessionId ?? null;
   const qc = useQueryClient();
   const list = sessions.data;
-  const inSessionList = !!(urlId && (list?.some((s) => s.id === urlId) || qc.getQueryData<Session[]>(qk.sessions.list())?.some((s) => s.id === urlId)));
+  const inSessionList = !!(
+    urlId &&
+    (list?.some((s) => s.id === urlId) || qc.getQueryData<Session[]>(qk.sessions.list())?.some((s) => s.id === urlId))
+  );
   // Temporary sessions are intentionally excluded from GET /api/sessions, so fetch them directly by ID.
   const sessionDetail = useSession(urlId && !inSessionList ? urlId : null);
   const lastActiveRef = useRef<Session | null>(null);
-  const resolvedActive = resolveOpenSession(urlId, list, qc.getQueryData<Session[]>(qk.sessions.list()), lastActiveRef.current)
-    ?? (sessionDetail.data && sessionDetail.data.id === urlId ? sessionDetail.data : null);
+  const resolvedActive =
+    resolveOpenSession(urlId, list, qc.getQueryData<Session[]>(qk.sessions.list()), lastActiveRef.current) ??
+    (sessionDetail.data && sessionDetail.data.id === urlId ? sessionDetail.data : null);
   const active = temporaryDraft && !urlId ? null : resolvedActive;
   if (active) {
     lastActiveRef.current = active;
@@ -169,16 +214,20 @@ export function ChatView() {
   const openId = active?.id ?? null;
   const isTemporary = temporaryDraft || !!active?.ephemeral;
   const draftKey = openId ?? (temporaryDraft ? "__temp__" : "__new__");
-  const noSessions = !temporaryDraft && !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
+  const noSessions =
+    !temporaryDraft && !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
   const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
   const teams = useTeams(developer || !!sessionTeamId);
   const sessionTeam = sessionTeamId ? teams.data?.find((t) => t.id === sessionTeamId) : undefined;
   const agent = useMemo(
-    () => (sessionTeamId
-      ? (sessionTeam ? teamAsAgent(sessionTeam, agents.data ?? EMPTY_AGENTS) : null)
-      : agents.data?.find((a) => a.id === active?.agent_id) ?? null),
+    () =>
+      sessionTeamId
+        ? sessionTeam
+          ? teamAsAgent(sessionTeam, agents.data ?? EMPTY_AGENTS)
+          : null
+        : (agents.data?.find((a) => a.id === active?.agent_id) ?? null),
     [sessionTeamId, sessionTeam, agents.data, active?.agent_id],
   );
   // An `auto:*` profile is not stored: show what the adviser resolves it to.
@@ -186,8 +235,9 @@ export function ChatView() {
   // The model chosen for this conversation (from its options) wins over the agent's own.
   const profileId = active?.profile ?? agent?.inference_profile;
   const profile = useMemo(
-    () => profiles.data?.find((p) => p.id === profileId)
-      ?? (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null),
+    () =>
+      profiles.data?.find((p) => p.id === profileId) ??
+      (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null),
     [profiles.data, profileId, recommend.data],
   );
   const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
@@ -232,7 +282,11 @@ export function ChatView() {
   const [webSearch, setWebSearch] = useWebSearch(openId);
   const searchProviderOff = config.data?.effective["search.provider"] === "off";
   const activeWebSearch = searchProviderOff || webSearch === "auto" ? undefined : webSearch;
-  const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined, webSearch: activeWebSearch });
+  const conv = useConversation(openId, {
+    onGone: gone,
+    thinking: reasons ? thinking : undefined,
+    webSearch: activeWebSearch,
+  });
   const feedback = useFeedback(openId, conv.items, conv.running);
   // After a thumbs down the agent may have proposed a lesson: point to it (never in temporary mode).
   const pendingLessons = useLessons("pending").data;
@@ -245,7 +299,10 @@ export function ChatView() {
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
-  const [pendingPromptFill, setPendingPromptFill] = useState<{ target: PendingPromptFill; replaceRange?: SlashTrigger } | null>(null);
+  const [pendingPromptFill, setPendingPromptFill] = useState<{
+    target: PendingPromptFill;
+    replaceRange?: SlashTrigger;
+  } | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   const [showLessons, setShowLessons] = useState(false);
   const [showProactive, setShowProactive] = useState(false);
@@ -262,7 +319,10 @@ export function ChatView() {
     return collections.filter((c) => allowed.includes(c.id));
   }, [collections, agent?.knowledge]);
   const selectedCollections = useMemo(
-    () => selectedCollectionIds.map((id) => availableCollections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
+    () =>
+      selectedCollectionIds
+        .map((id) => availableCollections.find((c) => c.id === id))
+        .filter((c): c is KbCollection => !!c),
     [selectedCollectionIds, availableCollections],
   );
   const hasDocuments = useMemo(() => collections.some((c) => c.documents > 0), [collections]);
@@ -287,7 +347,10 @@ export function ChatView() {
     // (the browser closed while the panel was open).
     requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!active || active === document.body) (document.getElementById(BROWSER_BUTTON_ID) ?? document.getElementById("composer"))?.focus({ preventScroll: true });
+      if (!active || active === document.body)
+        (document.getElementById(BROWSER_BUTTON_ID) ?? document.getElementById("composer"))?.focus({
+          preventScroll: true,
+        });
     });
   }, []);
   useEffect(() => setBrowserOpen(false), [mode]);
@@ -299,7 +362,8 @@ export function ChatView() {
   }, [browserShown, closeBrowser, mode, panel]);
   const browserUi = useMemo(() => ({ panelOpen: browserShown, openPanel: () => setBrowserOpen(true) }), [browserShown]);
   // One side panel at a time: the browser or prompt library takes the place of the run panel while open, and the run panel's button brings it back.
-  const inspectorVisible = !simple && panel.open && !(browserShown && mode === "inline") && !(promptsOpen && mode === "inline");
+  const inspectorVisible =
+    !simple && panel.open && !(browserShown && mode === "inline") && !(promptsOpen && mode === "inline");
   const toggleInspector = useCallback(() => {
     if (browserShown) {
       setBrowserOpen(false);
@@ -471,16 +535,19 @@ export function ChatView() {
     [draftKey, setInput, conv.retryRun],
   );
 
-  const evictTemporarySession = useCallback((id: string) => {
-    if (conv.running) conv.stop();
-    forgetSessionImages(id);
-    forgetSessionRuns(id);
-    setDraft(id, "");
-    forgetThinkingChoice(id);
-    unmarkEphemeralSession(id);
-    qc.removeQueries({ queryKey: qk.sessions.detail(id) });
-    void api.deleteSession(id).catch(() => {});
-  }, [api, conv, qc]);
+  const evictTemporarySession = useCallback(
+    (id: string) => {
+      if (conv.running) conv.stop();
+      forgetSessionImages(id);
+      forgetSessionRuns(id);
+      setDraft(id, "");
+      forgetThinkingChoice(id);
+      unmarkEphemeralSession(id);
+      qc.removeQueries({ queryKey: qk.sessions.detail(id) });
+      void api.deleteSession(id).catch(() => {});
+    },
+    [api, conv, qc],
+  );
 
   const hasActiveTempMessages = !!active?.ephemeral && (conv.items.length > 0 || conv.running);
   const navGuard = useUnsavedGuard(hasActiveTempMessages, {
@@ -552,23 +619,67 @@ export function ChatView() {
   }, [openId, conv.running, conv.items, conv.regenerateMessage]);
 
   const latestSendRef = useRef({
-    input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollections,
-    temporaryDraft, enterTemporaryDraft, navGuard,
+    input,
+    attachments,
+    openId,
+    defaultAgent,
+    lazySending,
+    running: conv.running,
+    hasOpenPrompt: conv.hasOpenPrompt,
+    sendConv: conv.send,
+    reasons,
+    thinking,
+    webSearch,
+    activeWebSearch,
+    api,
+    qc,
+    setInput,
+    selectedCollections,
+    temporaryDraft,
+    enterTemporaryDraft,
+    navGuard,
   });
   latestSendRef.current = {
-    input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollections,
-    temporaryDraft, enterTemporaryDraft, navGuard,
+    input,
+    attachments,
+    openId,
+    defaultAgent,
+    lazySending,
+    running: conv.running,
+    hasOpenPrompt: conv.hasOpenPrompt,
+    sendConv: conv.send,
+    reasons,
+    thinking,
+    webSearch,
+    activeWebSearch,
+    api,
+    qc,
+    setInput,
+    selectedCollections,
+    temporaryDraft,
+    enterTemporaryDraft,
+    navGuard,
   };
 
   const send = useCallback(() => {
     const {
-      input: curInput, attachments: curAttachments, openId: curOpenId, defaultAgent: curDefaultAgent,
-      lazySending: curLazySending, running: curRunning, hasOpenPrompt: curHasOpenPrompt,
-      sendConv, webSearch: curWebSearch, activeWebSearch: curActiveWebSearch, api: curApi, qc: curQc, setInput: curSetInput,
+      input: curInput,
+      attachments: curAttachments,
+      openId: curOpenId,
+      defaultAgent: curDefaultAgent,
+      lazySending: curLazySending,
+      running: curRunning,
+      hasOpenPrompt: curHasOpenPrompt,
+      sendConv,
+      webSearch: curWebSearch,
+      activeWebSearch: curActiveWebSearch,
+      api: curApi,
+      qc: curQc,
+      setInput: curSetInput,
       selectedCollections: curSelectedCollections,
-      temporaryDraft: curTemporaryDraft, enterTemporaryDraft: curEnterTemporaryDraft, navGuard: curNavGuard,
+      temporaryDraft: curTemporaryDraft,
+      enterTemporaryDraft: curEnterTemporaryDraft,
+      navGuard: curNavGuard,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
@@ -600,7 +711,10 @@ export function ChatView() {
             markEphemeralSession(s.id);
             curQc.setQueryData<Session>(qk.sessions.detail(s.id), s);
           } else {
-            curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
+            curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
+              s,
+              ...(prev ?? []).filter((x) => x.id !== s.id),
+            ]);
             void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
           }
           if (curWebSearch !== "auto") setWebSearchChoice(s.id, curWebSearch);
@@ -638,18 +752,31 @@ export function ChatView() {
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
     // A message that could not start gives its text, files, and selected collections back.
-    void sendConv(rawText, () => {
-      curSetInput(rawText);
-      curAttachments.restore(files);
-      setSelectedCollectionIds(pickedIds);
-    }, files, pickedIds);
+    void sendConv(
+      rawText,
+      () => {
+        curSetInput(rawText);
+        curAttachments.restore(files);
+        setSelectedCollectionIds(pickedIds);
+      },
+      files,
+      pickedIds,
+    );
   }, []);
 
   const sendInNewBranch = useCallback(() => {
     const {
-      input: curInput, attachments: curAttachments, openId: curOpenId, lazySending: curLazySending,
-      reasons: curReasons, thinking: curThinking, webSearch: curWebSearch, activeWebSearch: curActiveWebSearch,
-      api: curApi, qc: curQc, setInput: curSetInput,
+      input: curInput,
+      attachments: curAttachments,
+      openId: curOpenId,
+      lazySending: curLazySending,
+      reasons: curReasons,
+      thinking: curThinking,
+      webSearch: curWebSearch,
+      activeWebSearch: curActiveWebSearch,
+      api: curApi,
+      qc: curQc,
+      setInput: curSetInput,
       selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
     const rawText = curInput.trim();
@@ -675,7 +802,10 @@ export function ChatView() {
           pickedIds.length > 0 ? pickedIds : undefined,
           curActiveWebSearch,
         );
-        curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
+        curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
+          child,
+          ...(prev ?? []).filter((x) => x.id !== child.id),
+        ]);
         void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
         setSearchQuery("");
         setDebouncedQuery("");
@@ -691,7 +821,14 @@ export function ChatView() {
     })();
   }, []);
 
-  const latestSessionOpsRef = useRef({ branchSession, createSession, pinSession, archiveSession, openId, showArchived });
+  const latestSessionOpsRef = useRef({
+    branchSession,
+    createSession,
+    pinSession,
+    archiveSession,
+    openId,
+    showArchived,
+  });
   latestSessionOpsRef.current = { branchSession, createSession, pinSession, archiveSession, openId, showArchived };
 
   const branchFrom = useCallback((sessionId: string, opts?: BranchSessionInput) => {
@@ -734,14 +871,21 @@ export function ChatView() {
   }, []);
 
   const onToggleArchived = useCallback(() => setShowArchived((v) => !v), []);
-  const onPinSession = useCallback((s: Session) => latestSessionOpsRef.current.pinSession.mutate({ id: s.id, pinned: !s.pinned_at }), []);
+  const onPinSession = useCallback(
+    (s: Session) => latestSessionOpsRef.current.pinSession.mutate({ id: s.id, pinned: !s.pinned_at }),
+    [],
+  );
   const onArchiveSession = useCallback((s: Session) => {
     const nextArchived = !s.archived_at;
     latestSessionOpsRef.current.archiveSession.mutate(
       { id: s.id, archived: nextArchived },
       {
         onSuccess: () => {
-          if (nextArchived && s.id === latestSessionOpsRef.current.openId && !latestSessionOpsRef.current.showArchived) {
+          if (
+            nextArchived &&
+            s.id === latestSessionOpsRef.current.openId &&
+            !latestSessionOpsRef.current.showArchived
+          ) {
             rememberChatSession(null);
             navigate("/chat", { replace: true });
           }
@@ -776,11 +920,22 @@ export function ChatView() {
 
   const sessionList = (onClose?: () => void) => (
     <SessionList
-      sessions={sessionsProp} agents={agents.data ?? EMPTY_AGENTS} teams={teams.data ?? EMPTY_TEAMS} defaultAgent={defaultAgent} simple={simple} activeId={openId}
+      sessions={sessionsProp}
+      agents={agents.data ?? EMPTY_AGENTS}
+      teams={teams.data ?? EMPTY_TEAMS}
+      defaultAgent={defaultAgent}
+      simple={simple}
+      activeId={openId}
       creating={createSession.isPending}
-      query={searchQuery} onQueryChange={setSearchQuery}
-      showArchived={showArchived} onToggleArchived={onToggleArchived}
-      onCreate={create} onCreateTemporary={enterTemporaryDraft} temporaryActive={isTemporary} onDeleted={onDeleted} onClose={onClose}
+      query={searchQuery}
+      onQueryChange={setSearchQuery}
+      showArchived={showArchived}
+      onToggleArchived={onToggleArchived}
+      onCreate={create}
+      onCreateTemporary={enterTemporaryDraft}
+      temporaryActive={isTemporary}
+      onDeleted={onDeleted}
+      onClose={onClose}
       onPin={onPinSession}
       onArchive={onArchiveSession}
       onBranch={onBranchSession}
@@ -790,15 +945,20 @@ export function ChatView() {
 
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
-  const logState = temporaryDraft && !openId
-    ? { status: "ready" as const }
-    : listFailed
-      ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
-      : sessions.isPending || (urlId && !openId && sessionDetail.isPending) || (!!list?.length && !openId)
-        ? { status: "loading" as const }
-        : conv.history;
+  const logState =
+    temporaryDraft && !openId
+      ? { status: "ready" as const }
+      : listFailed
+        ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
+        : sessions.isPending || (urlId && !openId && sessionDetail.isPending) || (!!list?.length && !openId)
+          ? { status: "loading" as const }
+          : conv.history;
   const voice = useVoice({
-    sessionId: openId, ready: !!openId && logState.status === "ready", running: conv.running, items: conv.items, pending: conv.pending,
+    sessionId: openId,
+    ready: !!openId && logState.status === "ready",
+    running: conv.running,
+    items: conv.items,
+    pending: conv.pending,
     send: (text, onRejected) => {
       log.current?.scrollToBottom();
       void conv.send(text, onRejected);
@@ -806,14 +966,19 @@ export function ChatView() {
     insertText: (text) => setInput(input.trim() ? `${input.trimEnd()} ${text}` : text),
   });
 
-  const pick = (text: string) => { setInput(text); setFocusTick((n) => n + 1); };
+  const pick = (text: string) => {
+    setInput(text);
+    setFocusTick((n) => n + 1);
+  };
   const pickDocuments = (text: string) => {
     setInput(text);
     setFocusTick((n) => n + 1);
     setKnowledgePickerOpen(true);
   };
   const toggleCollection = useCallback((col: KbCollection) => {
-    setSelectedCollectionIds((prev) => (prev.includes(col.id) ? prev.filter((id) => id !== col.id) : [...prev, col.id]));
+    setSelectedCollectionIds((prev) =>
+      prev.includes(col.id) ? prev.filter((id) => id !== col.id) : [...prev, col.id],
+    );
   }, []);
   const removeCollection = useCallback((id: string) => {
     setSelectedCollectionIds((prev) => prev.filter((x) => x !== id));
@@ -822,7 +987,11 @@ export function ChatView() {
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
-  const routing: "local" | "cloud" | undefined = profile ? (activeRuntime && isExternalRuntime(activeRuntime) ? "cloud" : "local") : undefined;
+  const routing: "local" | "cloud" | undefined = profile
+    ? activeRuntime && isExternalRuntime(activeRuntime)
+      ? "cloud"
+      : "local"
+    : undefined;
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
   const cloudBlocked = isCloudModelsBlocked(config.data);
@@ -836,12 +1005,15 @@ export function ChatView() {
     [effectiveChatRouting, routingOverridden, cloudBlocked],
   );
   const headerTemporary = useMemo(
-    () => (isTemporary ? {
-      canSave: !!openId && !!active?.ephemeral,
-      saving: saveSession.isPending,
-      onSave: saveTemporary,
-      onClose: closeTemporary,
-    } : undefined),
+    () =>
+      isTemporary
+        ? {
+            canSave: !!openId && !!active?.ephemeral,
+            saving: saveSession.isPending,
+            onSave: saveTemporary,
+            onClose: closeTemporary,
+          }
+        : undefined,
     [isTemporary, openId, active?.ephemeral, saveSession.isPending, saveTemporary, closeTemporary],
   );
   const headerSessionsButton = useMemo(
@@ -852,7 +1024,16 @@ export function ChatView() {
   const browserAttention = !!browser && browser.handover !== null && !browserShown;
   const browserOverlay = mode !== "inline";
   const headerBrowserLive = useMemo(
-    () => (browser ? { open: browserShown, onToggle: toggleBrowser, status: browserStatus, attention: browserAttention, overlay: browserOverlay } : undefined),
+    () =>
+      browser
+        ? {
+            open: browserShown,
+            onToggle: toggleBrowser,
+            status: browserStatus,
+            attention: browserAttention,
+            overlay: browserOverlay,
+          }
+        : undefined,
     [browser, browserShown, toggleBrowser, browserStatus, browserAttention, browserOverlay],
   );
   const composerAttachments = useMemo(
@@ -869,7 +1050,16 @@ export function ChatView() {
       pickerOpen: knowledgePickerOpen,
       onPickerOpenChange: setKnowledgePickerOpen,
     }),
-    [simple, collections, selectedCollections, toggleCollection, removeCollection, openDocumentsDrawer, openDocumentsPage, knowledgePickerOpen],
+    [
+      simple,
+      collections,
+      selectedCollections,
+      toggleCollection,
+      removeCollection,
+      openDocumentsDrawer,
+      openDocumentsPage,
+      knowledgePickerOpen,
+    ],
   );
   const composerThinking = useMemo(
     () => (reasons ? { value: thinking, onChange: setThinking } : undefined),
@@ -877,13 +1067,26 @@ export function ChatView() {
   );
   const webSearchDisabledReason = tr("chat.ricerca_web_disabilitata");
   const composerWebSearch = useMemo(
-    () => ({ value: webSearch, onChange: setWebSearch, disabled: searchProviderOff, disabledReason: webSearchDisabledReason }),
+    () => ({
+      value: webSearch,
+      onChange: setWebSearch,
+      disabled: searchProviderOff,
+      disabledReason: webSearchDisabledReason,
+    }),
     [webSearch, setWebSearch, searchProviderOff, webSearchDisabledReason],
   );
   const inspector = !simple ? (
     <InspectorBody
-      runState={conv.runState} agent={agent} profile={profile} profiles={profiles.data} session={active} pending={conv.pending} running={conv.running}
-      respondingId={conv.respondingId} compactAt={compactAt} focusModelTick={focusModelTick}
+      runState={conv.runState}
+      agent={agent}
+      profile={profile}
+      profiles={profiles.data}
+      session={active}
+      pending={conv.pending}
+      running={conv.running}
+      respondingId={conv.respondingId}
+      compactAt={compactAt}
+      focusModelTick={focusModelTick}
       onPatchSession={openId ? handlePatchSession : undefined}
       onRespond={conv.respond}
     />
@@ -891,279 +1094,423 @@ export function ChatView() {
 
   return (
     <ChatActionsContext.Provider value={actions}>
-    <BrowserUiContext.Provider value={browserUi}>
-    <div className="ws">
-      <h1 className="sr-only">{tr("chat.workspace")}</h1>
-      {!compactSessions && <aside className="ws-sessions" aria-label={tr("chat.sessioni")}>{sessionList()}</aside>}
+      <BrowserUiContext.Provider value={browserUi}>
+        <div className="ws">
+          <h1 className="sr-only">{tr("chat.workspace")}</h1>
+          {!compactSessions && (
+            <aside className="ws-sessions" aria-label={tr("chat.sessioni")}>
+              {sessionList()}
+            </aside>
+          )}
 
-      <section className="ws-main" aria-label={tr("chat.workspace")}>
-        <ChatHeader
-          session={active} agent={agent} profile={profile} role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
-          routing={routing} cloudMasked={cloudMasked}
-          routingMode={headerRoutingMode}
-          usage={conv.runState.usage}
-          running={conv.running} simple={simple}
-          temporary={headerTemporary}
-          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? openOptionsDialog : undefined}
-          onOpenModelControls={!simple ? openModelControls : undefined}
-          sessionsButton={headerSessionsButton}
-          inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
-          browserLive={headerBrowserLive}
-        />
-        {isTemporary && (
-          <div className="ws-temp-banner" role="status">
-            <Icon name="clock" size={15} />
-            <span>{tr("chat.chat_temporanea_avviso")}</span>
-          </div>
-        )}
-        {noSessions ? (
-          <div className="ws-nosession">
-            {(() => {
-              const first = (
-                <NoSessionState
-                  action={<Button variant="primary" icon="plus" disabled={!defaultAgent || createSession.isPending} onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}>{tr("chat.nuova_sessione")}</Button>}
-                />
-              );
-              return simple ? (
-                <SimpleEmpty
-                  noSession
-                  onPick={pick}
-                  pinnedPrompts={pinnedPrompts}
-                  onPickPrompt={(p) => pickSavedPrompt(p)}
-                  hasDocuments={hasDocuments}
-                  onOpenDocuments={() => setShowDocuments(true)}
-                  onPickDocuments={pickDocuments}
-                  fallback={first}
-                />
-              ) : first;
-            })()}
-          </div>
-        ) : (
-          <ConversationLog
-            ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
-            onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId ?? (temporaryDraft ? "__temp__" : null)} feedback={feedback}
-            onBranch={openId && !isTemporary ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined}
-            onSelectCitation={setActiveCitation}
-            onEdit={openId && !isTemporary ? (messageId, content) => {
-              log.current?.scrollToBottom();
-              return conv.editMessage(messageId, content);
-            } : undefined}
-            onRegenerate={openId && !isTemporary ? (messageId) => {
-              log.current?.scrollToBottom();
-              void conv.regenerateMessage(messageId);
-            } : undefined}
-            versions={conv.versions}
-            onSwitchVersion={openId && !isTemporary ? (messageId, versionId) => void conv.switchVersion(messageId, versionId) : undefined}
-            footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
-            empty={isTemporary ? (
-              <div className="ws-hero ws-temp-empty">
-                <div className="ws-temp-empty-icon"><Icon name="clock" size={24} /></div>
-                <h2>{tr("chat.chat_temporanea_vuota_titolo")}</h2>
-                <p className="muted">{tr("chat.chat_temporanea_vuota_desc")}</p>
+          <section className="ws-main" aria-label={tr("chat.workspace")}>
+            <ChatHeader
+              session={active}
+              agent={agent}
+              profile={profile}
+              role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
+              routing={routing}
+              cloudMasked={cloudMasked}
+              routingMode={headerRoutingMode}
+              usage={conv.runState.usage}
+              running={conv.running}
+              simple={simple}
+              temporary={headerTemporary}
+              onOpenMenu={simple ? openMenu : undefined}
+              onOpenOptions={simple ? openOptionsDialog : undefined}
+              onOpenModelControls={!simple ? openModelControls : undefined}
+              sessionsButton={headerSessionsButton}
+              inspectorOpen={inspectorVisible}
+              onToggleInspector={toggleInspector}
+              onOpenWorktree={panel.show}
+              onOpenBrowser={browserButton}
+              browserLive={headerBrowserLive}
+            />
+            {isTemporary && (
+              <div className="ws-temp-banner" role="status">
+                <Icon name="clock" size={15} />
+                <span>{tr("chat.chat_temporanea_avviso")}</span>
               </div>
-            ) : simple
-              ? (
-                <SimpleEmpty
-                  noSession={false}
-                  onPick={pick}
-                  pinnedPrompts={pinnedPrompts}
-                  onPickPrompt={(p) => pickSavedPrompt(p)}
-                  hasDocuments={hasDocuments}
-                  onOpenDocuments={() => setShowDocuments(true)}
-                  onPickDocuments={pickDocuments}
-                />
-              )
-              : <ChatEmpty onPick={pick} pinnedPrompts={pinnedPrompts} onPickPrompt={(p) => pickSavedPrompt(p)} />}
-          />
-        )}
-        {lessonToReview && (
-          <div className="ws-note ws-lesson" role="status">
-            <Icon name="sparkle" size={18} />
-            <div className="ws-note-body">
-              <b>{tr("chat.ho_proposto_una_lezione_da")}</b>
-              <span className="ws-note-hint">{tr("chat.non_viene_scritta_finche_non", { title: lessonToReview.title })}</span>
-              {simple ? (
-                <button type="button" className="ws-note-link" aria-haspopup="dialog" onClick={() => setShowLessons(true)}>{t("chat.rivedi_la_lezione")}{" "}<Icon name="forward" size={12} /></button>
-              ) : (
-                <Link to="/" className="ws-note-link">{t("chat.rivedila_nella_panoramica")}{" "}<Icon name="forward" size={12} /></Link>
-              )}
-            </div>
-          </div>
-        )}
-        {simple && <DownloadsStrip />}
-        {simple && <DraftsStrip />}
-        {simple && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
-        {/* Shown in both Simple and Developer modes. The protected field is a tool (`aiw_secret_request`): the button that asks for it
+            )}
+            {noSessions ? (
+              <div className="ws-nosession">
+                {(() => {
+                  const first = (
+                    <NoSessionState
+                      action={
+                        <Button
+                          variant="primary"
+                          icon="plus"
+                          disabled={!defaultAgent || createSession.isPending}
+                          onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}
+                        >
+                          {tr("chat.nuova_sessione")}
+                        </Button>
+                      }
+                    />
+                  );
+                  return simple ? (
+                    <SimpleEmpty
+                      noSession
+                      onPick={pick}
+                      pinnedPrompts={pinnedPrompts}
+                      onPickPrompt={(p) => pickSavedPrompt(p)}
+                      hasDocuments={hasDocuments}
+                      onOpenDocuments={() => setShowDocuments(true)}
+                      onPickDocuments={pickDocuments}
+                      fallback={first}
+                    />
+                  ) : (
+                    first
+                  );
+                })()}
+              </div>
+            ) : (
+              <ConversationLog
+                ref={log}
+                items={conv.items}
+                state={logState}
+                onRetry={listFailed ? () => void sessions.refetch() : conv.reload}
+                busy={conv.running}
+                respondingId={conv.respondingId}
+                onRespond={conv.respond}
+                onAction={conv.sendAction}
+                notice={notice}
+                sessionKey={openId ?? (temporaryDraft ? "__temp__" : null)}
+                feedback={feedback}
+                onBranch={
+                  openId && !isTemporary ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined
+                }
+                onSelectCitation={setActiveCitation}
+                onEdit={
+                  openId && !isTemporary
+                    ? (messageId, content) => {
+                        log.current?.scrollToBottom();
+                        return conv.editMessage(messageId, content);
+                      }
+                    : undefined
+                }
+                onRegenerate={
+                  openId && !isTemporary
+                    ? (messageId) => {
+                        log.current?.scrollToBottom();
+                        void conv.regenerateMessage(messageId);
+                      }
+                    : undefined
+                }
+                versions={conv.versions}
+                onSwitchVersion={
+                  openId && !isTemporary
+                    ? (messageId, versionId) => void conv.switchVersion(messageId, versionId)
+                    : undefined
+                }
+                footer={
+                  memoryToConfirm && !conv.running ? (
+                    <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} />
+                  ) : undefined
+                }
+                empty={
+                  isTemporary ? (
+                    <div className="ws-hero ws-temp-empty">
+                      <div className="ws-temp-empty-icon">
+                        <Icon name="clock" size={24} />
+                      </div>
+                      <h2>{tr("chat.chat_temporanea_vuota_titolo")}</h2>
+                      <p className="muted">{tr("chat.chat_temporanea_vuota_desc")}</p>
+                    </div>
+                  ) : simple ? (
+                    <SimpleEmpty
+                      noSession={false}
+                      onPick={pick}
+                      pinnedPrompts={pinnedPrompts}
+                      onPickPrompt={(p) => pickSavedPrompt(p)}
+                      hasDocuments={hasDocuments}
+                      onOpenDocuments={() => setShowDocuments(true)}
+                      onPickDocuments={pickDocuments}
+                    />
+                  ) : (
+                    <ChatEmpty onPick={pick} pinnedPrompts={pinnedPrompts} onPickPrompt={(p) => pickSavedPrompt(p)} />
+                  )
+                }
+              />
+            )}
+            {lessonToReview && (
+              <div className="ws-note ws-lesson" role="status">
+                <Icon name="sparkle" size={18} />
+                <div className="ws-note-body">
+                  <b>{tr("chat.ho_proposto_una_lezione_da")}</b>
+                  <span className="ws-note-hint">
+                    {tr("chat.non_viene_scritta_finche_non", { title: lessonToReview.title })}
+                  </span>
+                  {simple ? (
+                    <button
+                      type="button"
+                      className="ws-note-link"
+                      aria-haspopup="dialog"
+                      onClick={() => setShowLessons(true)}
+                    >
+                      {t("chat.rivedi_la_lezione")} <Icon name="forward" size={12} />
+                    </button>
+                  ) : (
+                    <Link to="/" className="ws-note-link">
+                      {t("chat.rivedila_nella_panoramica")} <Icon name="forward" size={12} />
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
+            {simple && <DownloadsStrip />}
+            {simple && <DraftsStrip />}
+            {simple && <ProactiveStrip onOpenDrawer={() => setShowProactive(true)} />}
+            {/* Shown in both Simple and Developer modes. The protected field is a tool (`aiw_secret_request`): the button that asks for it
             is shown only when the agent of this session has it (an old session of the Coder or the Operatore has not, and the button
             would ask for something it cannot do); the warning is shown anyway. */}
-        <SecretWarning
-          text={input}
-          remote={routing === "cloud"}
-          maskingActive={cloudMasked}
-          onAskProtectedField={canRequestSecret(agent) ? () => { setInput(tr("chat.segreto_richiesta_testo")); setFocusTick((n) => n + 1); } : undefined}
-        />
-        {openId && active?.topic_suggestion && (
-          <div className="ws-topic-bar" role="status">
-            <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
-            <span className="ws-topic-bar-text">
-              {tr("chat.cambio_argomento_rilevato")}
-              {active.topic_suggestion.topic ? ` · ${active.topic_suggestion.topic}` : ""}
-            </span>
-            <Button
-              size="sm" variant="ghost" className="ws-topic-bar-btn"
-              disabled={branchSession.isPending}
-              onClick={() => branchFrom(openId, {
-                mode: "suffix_extract",
-                fork_message_id: active.topic_suggestion?.message_id,
-                title: active.topic_suggestion?.topic,
-                topic: active.topic_suggestion?.topic,
-              })}
-            >
-              {tr("chat.separa_thread")}
-            </Button>
-            <IconButton
-              icon="close" size={14}
-              aria-label={tr("chat.ignora_suggerimento")} title={tr("chat.ignora_suggerimento")}
-              onClick={() => dismissTopicSuggestion.mutate(openId)}
+            <SecretWarning
+              text={input}
+              remote={routing === "cloud"}
+              maskingActive={cloudMasked}
+              onAskProtectedField={
+                canRequestSecret(agent)
+                  ? () => {
+                      setInput(tr("chat.segreto_richiesta_testo"));
+                      setFocusTick((n) => n + 1);
+                    }
+                  : undefined
+              }
             />
-          </div>
-        )}
-        <StreamStatusBanner status={conv.streamStatus} onRetry={conv.retryStream} onReload={conv.reload} />
-        <Composer
-          attachments={composerAttachments}
-          knowledge={composerKnowledge}
-          value={input} onChange={setInput} onSend={send} onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined} onStop={conv.stop}
-          running={conv.running} waitingPrompt={conv.hasOpenPrompt}
-          disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending)}
-          onOpenPrompts={togglePrompts}
-          promptsOpen={promptsOpen}
-          slashPrompts={slashPrompts}
-          onSelectSlashPrompt={selectSlashPrompt}
-          onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? openPromptPicker : undefined}
-          focusKey={`${draftKey}:${focusTick}`} voice={voice} simple={simple} thinking={composerThinking}
-          webSearch={composerWebSearch}
-          routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? openPrivacyMenu : undefined}
-          modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
-          placeholder={!openId ? (temporaryDraft ? tr("chat.chat_temporanea_placeholder") : tr("chat.scrivi_per_iniziare")) : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
-        />
-        {promptPicker && mcpPrompts.data && (
-          <McpPromptPicker
-            prompts={mcpPrompts.data} onClose={() => setPromptPicker(false)}
-            onInsert={(text) => { setInput(input.trim() ? `${input.trimEnd()}\n\n${text}` : text); setFocusTick((n) => n + 1); }}
-          />
-        )}
-        {pendingPromptFill && (
-          <PromptVariablesDialog
-            target={pendingPromptFill.target}
-            onInsert={(text) => insertPromptText(text, pendingPromptFill.replaceRange)}
-            onClose={() => {
-              setPendingPromptFill(null);
-              setFocusTick((n) => n + 1);
-            }}
-          />
-        )}
-        <p className="sr-only" role="status" aria-live="polite">{announce}</p>
-      </section>
-
-      {mode === "inline" && inspectorVisible && <aside className="ws-inspector" aria-label={tr("chat.pannello_del_run")}>{inspector}</aside>}
-      {promptsOpen && (
-        <PromptLibraryDrawer
-          mode={mode}
-          prompts={savedPrompts.data ?? []}
-          draftText={input}
-          onInsert={(p) => pickSavedPrompt(p)}
-          onClose={() => setPromptsOpen(false)}
-        />
-      )}
-      {browserShown && (
-        <Suspense fallback={mode === "inline" ? <aside className="ws-browser" aria-busy="true" /> : null}>
-          <BrowserPanel mode={mode} onClose={closeBrowser} />
-        </Suspense>
-      )}
-      {mode === "drawer" && !simple && panel.open && !browserShown && <Drawer title={tr("chat.pannello_del_run")} onClose={panel.close}>{inspector}</Drawer>}
-      {mode === "sheet" && !simple && panel.open && !browserShown && <Sheet title={tr("chat.pannello_del_run")} onClose={panel.close}>{inspector}</Sheet>}
-      {compactSessions && showSessions && (
-        <ModalShell variant="drawer" title={tr("chat.sessioni")} className="ws-drawer-left" onClose={closeSessionsDrawer}>
-          {sessionList(closeSessionsDrawer)}
-        </ModalShell>
-      )}
-      {simple && showOptions && (
-        <ConversationOptions
-          session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
-          usage={conv.runState.usage} compactAt={compactAt}
-          memoryFit={memoryFitNotice(profileModel)}
-          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
-          webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}
-          voice={voice} models={profiles.data}
-          chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
-          chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
-          routing={{
-            override: active?.routing_mode,
-            workspaceDefault: workspaceRoutingDefault,
-            ceiling: routingCeiling,
-            privacyLocked: cloudBlocked,
-            onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
-          }}
-          running={conv.running}
-          onPatchSession={openId ? handlePatchSession : undefined}
-          onDeleted={onDeleted} onClose={() => setShowOptions(false)}
-        />
-      )}
-      {simple && showLessons && (
-        <Drawer title={tr("learning.lezioni_da_rivedere")} onClose={() => setShowLessons(false)}>
-          <Suspense fallback={<SkeletonLines lines={4} />}>
-            <LessonsPanel />
-          </Suspense>
-        </Drawer>
-      )}
-      {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
-      {activeCitation && <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />}
-      {simple && showDocuments && (
-        <Drawer title={tr("documents.documenti")} subtitle={tr("documents.i_file_che_l_assistente")} onClose={() => setShowDocuments(false)}>
-          <Suspense fallback={<SkeletonLines lines={4} />}>
-            <DocumentsDrawer onClose={() => setShowDocuments(false)} />
-          </Suspense>
-        </Drawer>
-      )}
-      {navGuard.pending !== null && (
-        <Dialog
-          title={tr("chat.chat_temporanea_lascia_titolo")}
-          size="sm"
-          onClose={navGuard.stay}
-          footer={(
-            <>
-              <Button variant="ghost" onClick={navGuard.stay} data-autofocus>{tr("chat.chat_temporanea_resta")}</Button>
-              <Button variant="danger" onClick={navGuard.leave}>{tr("chat.chat_temporanea_scarta_esci")}</Button>
-              {openId && active?.ephemeral && (
+            {openId && active?.topic_suggestion && (
+              <div className="ws-topic-bar" role="status">
+                <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
+                <span className="ws-topic-bar-text">
+                  {tr("chat.cambio_argomento_rilevato")}
+                  {active.topic_suggestion.topic ? ` · ${active.topic_suggestion.topic}` : ""}
+                </span>
                 <Button
-                  variant="primary"
-                  icon="download"
-                  disabled={saveSession.isPending || conv.running}
-                  onClick={() => {
-                    const target = navGuard.pending;
-                    if (!target) return;
-                    saveSession.mutate(openId, {
-                      onSuccess: (saved) => {
-                        unmarkEphemeralSession(saved.id);
-                        lastActiveRef.current = saved;
-                        toast(tr("chat.salvata_nella_cronologia"));
-                        navGuard.go(target);
-                      },
-                      onError: (e) => toast(errorMessage(e), "crit"),
-                    });
-                  }}
+                  size="sm"
+                  variant="ghost"
+                  className="ws-topic-bar-btn"
+                  disabled={branchSession.isPending}
+                  onClick={() =>
+                    branchFrom(openId, {
+                      mode: "suffix_extract",
+                      fork_message_id: active.topic_suggestion?.message_id,
+                      title: active.topic_suggestion?.topic,
+                      topic: active.topic_suggestion?.topic,
+                    })
+                  }
                 >
-                  {saveSession.isPending ? tr("chat.salvataggio_in_corso") : tr("chat.chat_temporanea_salva_esci")}
+                  {tr("chat.separa_thread")}
                 </Button>
-              )}
-            </>
+                <IconButton
+                  icon="close"
+                  size={14}
+                  aria-label={tr("chat.ignora_suggerimento")}
+                  title={tr("chat.ignora_suggerimento")}
+                  onClick={() => dismissTopicSuggestion.mutate(openId)}
+                />
+              </div>
+            )}
+            <StreamStatusBanner status={conv.streamStatus} onRetry={conv.retryStream} onReload={conv.reload} />
+            <Composer
+              attachments={composerAttachments}
+              knowledge={composerKnowledge}
+              value={input}
+              onChange={setInput}
+              onSend={send}
+              onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined}
+              onStop={conv.stop}
+              running={conv.running}
+              waitingPrompt={conv.hasOpenPrompt}
+              disabled={
+                openId
+                  ? logState.status !== "ready" || lazySending
+                  : !defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending
+              }
+              onOpenPrompts={togglePrompts}
+              promptsOpen={promptsOpen}
+              slashPrompts={slashPrompts}
+              onSelectSlashPrompt={selectSlashPrompt}
+              onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? openPromptPicker : undefined}
+              focusKey={`${draftKey}:${focusTick}`}
+              voice={voice}
+              simple={simple}
+              thinking={composerThinking}
+              webSearch={composerWebSearch}
+              routing={routing}
+              cloudMasked={cloudMasked}
+              localOnly={localOnly}
+              privacySummary={privacySummary}
+              onOpenPrivacy={simple ? openPrivacyMenu : undefined}
+              modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
+              placeholder={
+                !openId
+                  ? temporaryDraft
+                    ? tr("chat.chat_temporanea_placeholder")
+                    : tr("chat.scrivi_per_iniziare")
+                  : logState.status === "loading"
+                    ? tr("chat.carico_la_conversazione")
+                    : conv.hasOpenPrompt
+                      ? tr("chat.rispondi_o_cambia_argomento")
+                      : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })
+              }
+            />
+            {promptPicker && mcpPrompts.data && (
+              <McpPromptPicker
+                prompts={mcpPrompts.data}
+                onClose={() => setPromptPicker(false)}
+                onInsert={(text) => {
+                  setInput(input.trim() ? `${input.trimEnd()}\n\n${text}` : text);
+                  setFocusTick((n) => n + 1);
+                }}
+              />
+            )}
+            {pendingPromptFill && (
+              <PromptVariablesDialog
+                target={pendingPromptFill.target}
+                onInsert={(text) => insertPromptText(text, pendingPromptFill.replaceRange)}
+                onClose={() => {
+                  setPendingPromptFill(null);
+                  setFocusTick((n) => n + 1);
+                }}
+              />
+            )}
+            <p className="sr-only" role="status" aria-live="polite">
+              {announce}
+            </p>
+          </section>
+
+          {mode === "inline" && inspectorVisible && (
+            <aside className="ws-inspector" aria-label={tr("chat.pannello_del_run")}>
+              {inspector}
+            </aside>
           )}
-        >
-          <p className="muted">{tr("chat.chat_temporanea_lascia_testo")}</p>
-        </Dialog>
-      )}
-    </div>
-    </BrowserUiContext.Provider>
+          {promptsOpen && (
+            <PromptLibraryDrawer
+              mode={mode}
+              prompts={savedPrompts.data ?? []}
+              draftText={input}
+              onInsert={(p) => pickSavedPrompt(p)}
+              onClose={() => setPromptsOpen(false)}
+            />
+          )}
+          {browserShown && (
+            <Suspense fallback={mode === "inline" ? <aside className="ws-browser" aria-busy="true" /> : null}>
+              <BrowserPanel mode={mode} onClose={closeBrowser} />
+            </Suspense>
+          )}
+          {mode === "drawer" && !simple && panel.open && !browserShown && (
+            <Drawer title={tr("chat.pannello_del_run")} onClose={panel.close}>
+              {inspector}
+            </Drawer>
+          )}
+          {mode === "sheet" && !simple && panel.open && !browserShown && (
+            <Sheet title={tr("chat.pannello_del_run")} onClose={panel.close}>
+              {inspector}
+            </Sheet>
+          )}
+          {compactSessions && showSessions && (
+            <ModalShell
+              variant="drawer"
+              title={tr("chat.sessioni")}
+              className="ws-drawer-left"
+              onClose={closeSessionsDrawer}
+            >
+              {sessionList(closeSessionsDrawer)}
+            </ModalShell>
+          )}
+          {simple && showOptions && (
+            <ConversationOptions
+              session={active}
+              profile={profile}
+              role={profileRoleLabel(profile, models.data ?? [])}
+              agent={agent}
+              usage={conv.runState.usage}
+              compactAt={compactAt}
+              memoryFit={memoryFitNotice(profileModel)}
+              thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+              webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}
+              voice={voice}
+              models={profiles.data}
+              chosenProfile={active?.profile}
+              onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
+              chosenMode={active?.mode}
+              onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
+              routing={{
+                override: active?.routing_mode,
+                workspaceDefault: workspaceRoutingDefault,
+                ceiling: routingCeiling,
+                privacyLocked: cloudBlocked,
+                onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
+              }}
+              running={conv.running}
+              onPatchSession={openId ? handlePatchSession : undefined}
+              onDeleted={onDeleted}
+              onClose={() => setShowOptions(false)}
+            />
+          )}
+          {simple && showLessons && (
+            <Drawer title={tr("learning.lezioni_da_rivedere")} onClose={() => setShowLessons(false)}>
+              <Suspense fallback={<SkeletonLines lines={4} />}>
+                <LessonsPanel />
+              </Suspense>
+            </Drawer>
+          )}
+          {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
+          {activeCitation && <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />}
+          {simple && showDocuments && (
+            <Drawer
+              title={tr("documents.documenti")}
+              subtitle={tr("documents.i_file_che_l_assistente")}
+              onClose={() => setShowDocuments(false)}
+            >
+              <Suspense fallback={<SkeletonLines lines={4} />}>
+                <DocumentsDrawer onClose={() => setShowDocuments(false)} />
+              </Suspense>
+            </Drawer>
+          )}
+          {navGuard.pending !== null && (
+            <Dialog
+              title={tr("chat.chat_temporanea_lascia_titolo")}
+              size="sm"
+              onClose={navGuard.stay}
+              footer={
+                <>
+                  <Button variant="ghost" onClick={navGuard.stay} data-autofocus>
+                    {tr("chat.chat_temporanea_resta")}
+                  </Button>
+                  <Button variant="danger" onClick={navGuard.leave}>
+                    {tr("chat.chat_temporanea_scarta_esci")}
+                  </Button>
+                  {openId && active?.ephemeral && (
+                    <Button
+                      variant="primary"
+                      icon="download"
+                      disabled={saveSession.isPending || conv.running}
+                      onClick={() => {
+                        const target = navGuard.pending;
+                        if (!target) return;
+                        saveSession.mutate(openId, {
+                          onSuccess: (saved) => {
+                            unmarkEphemeralSession(saved.id);
+                            lastActiveRef.current = saved;
+                            toast(tr("chat.salvata_nella_cronologia"));
+                            navGuard.go(target);
+                          },
+                          onError: (e) => toast(errorMessage(e), "crit"),
+                        });
+                      }}
+                    >
+                      {saveSession.isPending ? tr("chat.salvataggio_in_corso") : tr("chat.chat_temporanea_salva_esci")}
+                    </Button>
+                  )}
+                </>
+              }
+            >
+              <p className="muted">{tr("chat.chat_temporanea_lascia_testo")}</p>
+            </Dialog>
+          )}
+        </div>
+      </BrowserUiContext.Provider>
     </ChatActionsContext.Provider>
   );
 }

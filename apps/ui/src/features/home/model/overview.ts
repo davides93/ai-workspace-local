@@ -1,8 +1,15 @@
-import type { AgentProfile, CatalogModel, Fit, InferenceProfile, LocalModel, Recommendations, RuntimeInfo } from "../../../shared/api/types";
+import type {
+  AgentProfile,
+  CatalogModel,
+  Fit,
+  InferenceProfile,
+  LocalModel,
+  Recommendations,
+  RuntimeInfo,
+} from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { catalogForChoice, isAutoProfile } from "../../models/model/adviser";
 import { applyModelToProfile, newProfileFor, pickRuntime } from "../../models/model/profile";
-
-import { t, t as tr } from "../../../shared/i18n";
 export type ChecklistId = "runtime" | "model" | "profile" | "chat";
 
 export interface ChecklistStep {
@@ -15,7 +22,8 @@ export interface ChecklistStep {
 export const isUsableRuntime = (r: RuntimeInfo): boolean => r.status === "running" || r.status === "available";
 
 /** A runtime the "Avvia" action can start: detected, not running (a failed one may be retried). */
-export const isStartableRuntime = (r: RuntimeInfo): boolean => r.status === "available" || r.status === "stopped" || r.status === "error";
+export const isStartableRuntime = (r: RuntimeInfo): boolean =>
+  r.status === "available" || r.status === "stopped" || r.status === "error";
 
 /**
  * Fallback of the first-run recommendation, for a server without the model adviser: the largest
@@ -23,7 +31,10 @@ export const isStartableRuntime = (r: RuntimeInfo): boolean => r.status === "ava
  */
 export function recommendedModel(catalog: CatalogModel[]): CatalogModel | undefined {
   const candidates = catalog.filter((c) => c.downloadable !== false && !c.installed && c.fit === "great");
-  return candidates.sort((a, b) => b.size_bytes - a.size_bytes)[0] ?? catalog.find((c) => c.downloadable !== false && !c.installed && c.fit === "ok");
+  return (
+    candidates.sort((a, b) => b.size_bytes - a.size_bytes)[0] ??
+    catalog.find((c) => c.downloadable !== false && !c.installed && c.fit === "ok")
+  );
 }
 
 /** The default agent (config `agent.default`, else the first agent). */
@@ -31,16 +42,26 @@ export const defaultAgent = (agents: AgentProfile[], defaultAgentId?: unknown): 
   agents.find((a) => a.id === defaultAgentId) ?? agents[0];
 
 /** Profile of the default agent. An `auto:*` profile is not stored: it is not in the list, and the first profile stands in. */
-export function defaultProfile(agents: AgentProfile[], profiles: InferenceProfile[], defaultAgentId?: unknown): InferenceProfile | undefined {
+export function defaultProfile(
+  agents: AgentProfile[],
+  profiles: InferenceProfile[],
+  defaultAgentId?: unknown,
+): InferenceProfile | undefined {
   const agent = defaultAgent(agents, defaultAgentId);
   return profiles.find((p) => p.id === agent?.inference_profile) ?? profiles[0];
 }
 
 /** The default agent follows the model adviser, so no profile has to be patched when a model arrives. */
-export const followsAdviser = (agents: AgentProfile[], defaultAgentId?: unknown): boolean => isAutoProfile(defaultAgent(agents, defaultAgentId)?.inference_profile);
+export const followsAdviser = (agents: AgentProfile[], defaultAgentId?: unknown): boolean =>
+  isAutoProfile(defaultAgent(agents, defaultAgentId)?.inference_profile);
 
 /** The four first-run steps, in the order they unlock each other: runtime → model → profile → first session. */
-export function checklist(opts: { runtimes: RuntimeInfo[]; models: LocalModel[]; profiles: InferenceProfile[]; sessions: number }): ChecklistStep[] {
+export function checklist(opts: {
+  runtimes: RuntimeInfo[];
+  models: LocalModel[];
+  profiles: InferenceProfile[];
+  sessions: number;
+}): ChecklistStep[] {
   return [
     { id: "runtime", label: t("home.un_runtime_disponibile"), done: opts.runtimes.some(isUsableRuntime) },
     { id: "model", label: t("home.un_modello_adatto_a_questo"), done: opts.models.length > 0 },
@@ -70,7 +91,8 @@ export function runtimeShortcut(runtimes: RuntimeInfo[], profile: InferenceProfi
 }
 
 /** Share of a download that has arrived, 0..1. */
-export const downloadFraction = (received: number, total: number): number => (total > 0 ? Math.min(1, received / total) : 0);
+export const downloadFraction = (received: number, total: number): number =>
+  total > 0 ? Math.min(1, received / total) : 0;
 
 // ---------------------------------------------------------------- simple mode
 
@@ -97,15 +119,28 @@ const FIT_RANK: Record<Fit | "", number> = { great: 3, ok: 2, tight: 1, no: -1, 
 export function bestInstalledModel(models: LocalModel[]): { model: LocalModel; runtimeId: string } | undefined {
   const tools = (m: LocalModel) => (m.capabilities.includes("tools") ? 1 : 0);
   const ranked = models
-    .filter((m) => (m.capabilities.length === 0 || m.capabilities.includes("chat")) && m.fit !== "no" && pickRuntime(m) !== null)
-    .sort((a, b) => FIT_RANK[b.fit] - FIT_RANK[a.fit] || tools(b) - tools(a) || b.size_bytes - a.size_bytes || a.id.localeCompare(b.id));
+    .filter(
+      (m) =>
+        (m.capabilities.length === 0 || m.capabilities.includes("chat")) && m.fit !== "no" && pickRuntime(m) !== null,
+    )
+    .sort(
+      (a, b) =>
+        FIT_RANK[b.fit] - FIT_RANK[a.fit] ||
+        tools(b) - tools(a) ||
+        b.size_bytes - a.size_bytes ||
+        a.id.localeCompare(b.id),
+    );
   const model = ranked[0];
   const runtimeId = model ? pickRuntime(model) : null;
   return model && runtimeId ? { model, runtimeId } : undefined;
 }
 
 /** The profile points at a model that is on disk and at a runtime that can serve requests. */
-export function isUsableProfile(profile: InferenceProfile | undefined, models: LocalModel[], runtimes: RuntimeInfo[]): boolean {
+export function isUsableProfile(
+  profile: InferenceProfile | undefined,
+  models: LocalModel[],
+  runtimes: RuntimeInfo[],
+): boolean {
   if (!profile || !profile.model) return false;
   const rt = runtimes.find((r) => r.id === profile.runtime_id);
   return !!rt && isUsableRuntime(rt) && models.some((m) => m.id === profile.model);
@@ -115,8 +150,14 @@ export function isUsableProfile(profile: InferenceProfile | undefined, models: L
  * The model to offer for the first download: the adviser's `agent` proposal when the server has one,
  * else (older server, no endpoint) the largest that fits comfortably.
  */
-export function firstRunModel(catalog: CatalogModel[], recommendation?: Recommendations | null): CatalogModel | undefined {
-  return catalogForChoice(recommendation?.agent.download, catalog) ?? (recommendation ? undefined : recommendedModel(catalog));
+export function firstRunModel(
+  catalog: CatalogModel[],
+  recommendation?: Recommendations | null,
+): CatalogModel | undefined {
+  return (
+    catalogForChoice(recommendation?.agent.download, catalog) ??
+    (recommendation ? undefined : recommendedModel(catalog))
+  );
 }
 
 export function simpleFirstRun(opts: {
@@ -147,9 +188,16 @@ export function simpleFirstRun(opts: {
 }
 
 /** The simple panel stays until a model is ready for chat and a first session exists. */
-export const simpleFirstRunPending = (state: SimpleFirstRun, sessions: number): boolean => state.kind !== "chat" || sessions === 0;
+export const simpleFirstRunPending = (state: SimpleFirstRun, sessions: number): boolean =>
+  state.kind !== "chat" || sessions === 0;
 
 /** Profile to save so the default agent talks to `model`: the existing one with the new model, or a new "default". */
-export function profileForModel(profile: InferenceProfile | undefined, model: LocalModel, runtimeId: string): InferenceProfile {
-  return profile ? applyModelToProfile(profile, model, runtimeId) : { ...newProfileFor(model, runtimeId, tr("home.predefinito"), []), id: "default" };
+export function profileForModel(
+  profile: InferenceProfile | undefined,
+  model: LocalModel,
+  runtimeId: string,
+): InferenceProfile {
+  return profile
+    ? applyModelToProfile(profile, model, runtimeId)
+    : { ...newProfileFor(model, runtimeId, tr("home.predefinito"), []), id: "default" };
 }

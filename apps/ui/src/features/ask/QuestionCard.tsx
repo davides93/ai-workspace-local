@@ -1,19 +1,33 @@
-import { lazy, Suspense, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, type KeyboardEvent, lazy, Suspense, useId, useRef, useState } from "react";
 import { useApi } from "../../shared/api/context";
+import type { Question, QuestionReply } from "../../shared/api/types";
 import { cx } from "../../shared/lib/cx";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
 import { isTypingTarget } from "../../shared/lib/keyboard";
 import { qk } from "../../shared/query/keys";
-import type { Question, QuestionReply } from "../../shared/api/types";
 import { Button, Field, Icon, Input, Select, SkeletonLines } from "../../shared/ui";
-import type { FormValues } from "../mcp/model";
 import type { QuestionItem } from "../chat/model/items";
-import { choiceCount, choiceReply, closedText, confirmReply, digitChoice, emptyChoice, formReply, initialFormValues, pickChoice, questionTitle, typeOther, type ChoiceState } from "./model";
+import type { FormValues } from "../mcp/model";
+import {
+  type ChoiceState,
+  choiceCount,
+  choiceReply,
+  closedText,
+  confirmReply,
+  digitChoice,
+  emptyChoice,
+  formReply,
+  initialFormValues,
+  pickChoice,
+  questionTitle,
+  typeOther,
+} from "./model";
 import { useAnnounce, useFocusOnOpen } from "./useAskFocus";
 import "./ask.css";
 
 import { t } from "../../shared/i18n";
+
 // The card of a request for help in the browser carries the live view: loaded only when one is asked for.
 const HandoverCard = lazy(() => import("../browser/HandoverCard").then((m) => ({ default: m.HandoverCard })));
 
@@ -25,7 +39,13 @@ export function QuestionCard({ it }: { it: QuestionItem }) {
   if (it.outcome !== undefined) return <ClosedQuestion it={it} outcome={it.outcome} />;
   if (it.q.kind === "handover") {
     return (
-      <Suspense fallback={<div className="ask ask-open" aria-busy="true"><SkeletonLines lines={3} /></div>}>
+      <Suspense
+        fallback={
+          <div className="ask ask-open" aria-busy="true">
+            <SkeletonLines lines={3} />
+          </div>
+        }
+      >
         <HandoverCard q={it.q} />
       </Suspense>
     );
@@ -123,31 +143,66 @@ function OpenQuestion({ q }: { q: Question }) {
 
   const count = choiceCount(q);
   return (
-    <form ref={root} className="ask ask-open" aria-labelledby={titleId} aria-busy={state.status === "sending" || undefined} onSubmit={onSubmit} onKeyDown={onKeyDown} noValidate>
-      <p className="sr-only" role="status">{said}</p>
-      <span className="ask-eyebrow" aria-hidden="true">{t("ask.l_assistente_ha_una_domanda")}</span>
+    <form
+      ref={root}
+      className="ask ask-open"
+      aria-labelledby={titleId}
+      aria-busy={state.status === "sending" || undefined}
+      onSubmit={onSubmit}
+      onKeyDown={onKeyDown}
+      noValidate
+    >
+      <p className="sr-only" role="status">
+        {said}
+      </p>
+      <span className="ask-eyebrow" aria-hidden="true">
+        {t("ask.l_assistente_ha_una_domanda")}
+      </span>
       <header className="ask-head">
         <Icon name="chat" size={16} />
-        <strong id={titleId} className="ask-title">{questionTitle(q)}</strong>
+        <strong id={titleId} className="ask-title">
+          {questionTitle(q)}
+        </strong>
       </header>
-      <p id={messageId} className="ask-message">{q.message}</p>
+      <p id={messageId} className="ask-message">
+        {q.message}
+      </p>
 
       {q.kind === "choice" && (
         <>
-          <div role={q.multiple ? "group" : "radiogroup"} aria-labelledby={messageId} aria-describedby={count > 1 ? hintId : undefined} className="ask-options">
+          <div
+            role={q.multiple ? "group" : "radiogroup"}
+            aria-labelledby={messageId}
+            aria-describedby={count > 1 ? hintId : undefined}
+            className="ask-options"
+          >
             {q.options.map((o, i) => {
               const on = choice.selected.includes(o.id);
               const labelId = `${uid}-o${i}`;
               return (
                 <label key={o.id} className={cx("ask-opt", on && "is-on")}>
                   <input
-                    ref={(el) => { inputs.current[i] = el; }} type={q.multiple ? "checkbox" : "radio"} name={`${uid}-c`} value={o.id} checked={on} disabled={busy}
-                    data-ask-first={i === 0 || undefined} aria-labelledby={labelId} aria-describedby={o.description ? `${labelId}-d` : undefined} aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
+                    ref={(el) => {
+                      inputs.current[i] = el;
+                    }}
+                    type={q.multiple ? "checkbox" : "radio"}
+                    name={`${uid}-c`}
+                    value={o.id}
+                    checked={on}
+                    disabled={busy}
+                    data-ask-first={i === 0 || undefined}
+                    aria-labelledby={labelId}
+                    aria-describedby={o.description ? `${labelId}-d` : undefined}
+                    aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
                     onChange={() => setChoice(pickChoice(q, choice, i))}
                   />
                   <span className="ask-opt-body">
                     <span id={labelId}>{o.label}</span>
-                    {o.description && <span id={`${labelId}-d`} className="ask-opt-desc">{o.description}</span>}
+                    {o.description && (
+                      <span id={`${labelId}-d`} className="ask-opt-desc">
+                        {o.description}
+                      </span>
+                    )}
                   </span>
                   {i < 9 && <kbd aria-hidden="true">{i + 1}</kbd>}
                 </label>
@@ -157,22 +212,39 @@ function OpenQuestion({ q }: { q: Question }) {
               <div className={cx("ask-opt ask-opt-other", choice.otherOn && "is-on")}>
                 <label className="ask-opt-pick">
                   <input
-                    ref={(el) => { inputs.current[q.options.length] = el; }} type={q.multiple ? "checkbox" : "radio"} name={`${uid}-c`} checked={choice.otherOn} disabled={busy}
-                    data-ask-first={q.options.length === 0 || undefined} aria-keyshortcuts={q.options.length < 9 ? String(q.options.length + 1) : undefined}
+                    ref={(el) => {
+                      inputs.current[q.options.length] = el;
+                    }}
+                    type={q.multiple ? "checkbox" : "radio"}
+                    name={`${uid}-c`}
+                    checked={choice.otherOn}
+                    disabled={busy}
+                    data-ask-first={q.options.length === 0 || undefined}
+                    aria-keyshortcuts={q.options.length < 9 ? String(q.options.length + 1) : undefined}
                     onChange={() => setChoice(pickChoice(q, choice, q.options.length))}
                   />
                   <span className="ask-opt-body">{t("ask.altro")}</span>
                   {q.options.length < 9 && <kbd aria-hidden="true">{q.options.length + 1}</kbd>}
                 </label>
                 <Input
-                  type="text" aria-label={t("ask.altro_testo")} autoComplete="off" disabled={busy} value={choice.otherText}
-                  onFocus={() => { if (!choice.otherOn) setChoice(pickChoice(q, choice, q.options.length)); }}
+                  type="text"
+                  aria-label={t("ask.altro_testo")}
+                  autoComplete="off"
+                  disabled={busy}
+                  value={choice.otherText}
+                  onFocus={() => {
+                    if (!choice.otherOn) setChoice(pickChoice(q, choice, q.options.length));
+                  }}
                   onChange={(e) => setChoice(typeOther(q, choice, e.target.value))}
                 />
               </div>
             )}
           </div>
-          {count > 1 && <p id={hintId} className="ask-hint">{t("ask.scorciatoia_cifre", { keys: count > 9 ? "1–9" : `1–${count}` })}</p>}
+          {count > 1 && (
+            <p id={hintId} className="ask-hint">
+              {t("ask.scorciatoia_cifre", { keys: count > 9 ? "1–9" : `1–${count}` })}
+            </p>
+          )}
         </>
       )}
 
@@ -185,7 +257,14 @@ function OpenQuestion({ q }: { q: Question }) {
             if (f.type === "boolean") {
               return (
                 <label key={f.name} className="ask-check">
-                  <input id={id} type="checkbox" checked={values[f.name] === true} disabled={busy} data-ask-first={first} onChange={(e) => setValues({ ...values, [f.name]: e.target.checked })} />
+                  <input
+                    id={id}
+                    type="checkbox"
+                    checked={values[f.name] === true}
+                    disabled={busy}
+                    data-ask-first={first}
+                    onChange={(e) => setValues({ ...values, [f.name]: e.target.checked })}
+                  />
                   <span>{f.label}</span>
                 </label>
               );
@@ -193,13 +272,30 @@ function OpenQuestion({ q }: { q: Question }) {
             return (
               <Field key={f.name} label={label} htmlFor={id}>
                 {f.type === "enum" ? (
-                  <Select id={id} value={String(values[f.name] ?? "")} disabled={busy} data-ask-first={first} aria-required={f.required || undefined} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}>
-                    {(f.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
+                  <Select
+                    id={id}
+                    value={String(values[f.name] ?? "")}
+                    disabled={busy}
+                    data-ask-first={first}
+                    aria-required={f.required || undefined}
+                    onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
+                  >
+                    {(f.options ?? []).map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
                   </Select>
                 ) : (
                   <Input
-                    id={id} value={String(values[f.name] ?? "")} placeholder={f.placeholder ?? undefined} disabled={busy} data-ask-first={first} aria-required={f.required || undefined}
-                    inputMode={f.type === "string" ? undefined : f.type === "integer" ? "numeric" : "decimal"} autoComplete="off"
+                    id={id}
+                    value={String(values[f.name] ?? "")}
+                    placeholder={f.placeholder ?? undefined}
+                    disabled={busy}
+                    data-ask-first={first}
+                    aria-required={f.required || undefined}
+                    inputMode={f.type === "string" ? undefined : f.type === "integer" ? "numeric" : "decimal"}
+                    autoComplete="off"
                     onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
                   />
                 )}
@@ -209,18 +305,36 @@ function OpenQuestion({ q }: { q: Question }) {
         </div>
       )}
 
-      {error && <p id={errorId} className="ask-error" role="alert">{error}</p>}
+      {error && (
+        <p id={errorId} className="ask-error" role="alert">
+          {error}
+        </p>
+      )}
 
       <div className="ask-actions">
         {q.kind === "confirm" ? (
           <>
-            <Button variant="primary" icon="check" disabled={busy} data-ask-first onClick={() => void send(confirmReply(true))}>{q.confirm_label?.trim() || t("ask.conferma")}</Button>
-            <Button disabled={busy} onClick={() => void send(confirmReply(false))}>{q.deny_label?.trim() || t("ask.no")}</Button>
+            <Button
+              variant="primary"
+              icon="check"
+              disabled={busy}
+              data-ask-first
+              onClick={() => void send(confirmReply(true))}
+            >
+              {q.confirm_label?.trim() || t("ask.conferma")}
+            </Button>
+            <Button disabled={busy} onClick={() => void send(confirmReply(false))}>
+              {q.deny_label?.trim() || t("ask.no")}
+            </Button>
           </>
         ) : (
-          <Button type="submit" variant="primary" icon="send" disabled={busy}>{state.status === "sending" ? t("ask.invio_in_corso") : t("ask.invia")}</Button>
+          <Button type="submit" variant="primary" icon="send" disabled={busy}>
+            {state.status === "sending" ? t("ask.invio_in_corso") : t("ask.invia")}
+          </Button>
         )}
-        <Button variant="ghost" disabled={busy} onClick={() => void send({ action: "decline" })}>{t("ask.non_ora")}</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => void send({ action: "decline" })}>
+          {t("ask.non_ora")}
+        </Button>
       </div>
     </form>
   );

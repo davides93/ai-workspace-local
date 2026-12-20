@@ -1,7 +1,6 @@
 import type { DownloadProgress, ModelVariant, RemoteFile, RuntimeCompat } from "../../../shared/api/types";
-import { isActiveJob } from "./downloads";
-
 import { t } from "../../../shared/i18n";
+import { isActiveJob } from "./downloads";
 /**
  * Recommended variant first, then the rest from the smallest to the largest download
  * (which is also the order of quality for quantizations). Never mutates its input.
@@ -35,7 +34,10 @@ export function groupVariants(variants: ModelVariant[]): VariantGroup[] {
   const groups = order.map((format) => ({ format, variants: sortVariants(by.get(format)!) }));
   return groups
     .map((g, i) => ({ g, i }))
-    .sort((a, b) => Number(b.g.variants.some((v) => v.recommended)) - Number(a.g.variants.some((v) => v.recommended)) || a.i - b.i)
+    .sort(
+      (a, b) =>
+        Number(b.g.variants.some((v) => v.recommended)) - Number(a.g.variants.some((v) => v.recommended)) || a.i - b.i,
+    )
     .map((x) => x.g);
 }
 
@@ -93,12 +95,25 @@ export function splitRuntimes(runtimes: RuntimeCompat[]): RuntimeSplit {
  */
 export function sharedRuntimes(variants: ModelVariant[]): RuntimeCompat[] | null {
   if (variants.length < 2) return null;
-  const key = (v: ModelVariant) => v.runtimes.map((r) => `${r.id}:${r.available ? 1 : 0}`).sort().join("|");
+  const key = (v: ModelVariant) =>
+    v.runtimes
+      .map((r) => `${r.id}:${r.available ? 1 : 0}`)
+      .sort()
+      .join("|");
   const first = key(variants[0]);
   return variants.every((v) => key(v) === first) ? variants[0].runtimes : null;
 }
 
 /** The active job downloading `(provider, model, variant)`, if any; the job of the recommended variant may carry an empty `variant`. */
-export function findJob(jobs: DownloadProgress[], ref: { provider: string; model: string; variant: string }): DownloadProgress | undefined {
-  return jobs.find((d) => isActiveJob(d) && d.provider === ref.provider && d.model_ref === ref.model && (d.variant === ref.variant || d.variant === ""));
+export function findJob(
+  jobs: DownloadProgress[],
+  ref: { provider: string; model: string; variant: string },
+): DownloadProgress | undefined {
+  return jobs.find(
+    (d) =>
+      isActiveJob(d) &&
+      d.provider === ref.provider &&
+      d.model_ref === ref.model &&
+      (d.variant === ref.variant || d.variant === ""),
+  );
 }

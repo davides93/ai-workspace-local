@@ -5,10 +5,10 @@ import { AutomationSafetyBar } from "../inbox/components/AutomationSafetyBar";
 import { ScheduledRoutinesPanel } from "../inbox/components/ScheduledRoutinesPanel";
 import { TasksPanel } from "../inbox/components/TasksPanel";
 import "../inbox/inbox.css";
+
+import { areNamespacesLoaded, ensureNamespaces, type I18nNamespace, t, useLocale } from "../../shared/i18n";
 import { useCreateCollaborator } from "./api";
 import { problem, remoteComputer, toTask } from "./model";
-
-import { areNamespacesLoaded, ensureNamespaces, t, useLocale, type I18nNamespace } from "../../shared/i18n";
 
 const COLLAB_SHEET_NAMESPACES: readonly I18nNamespace[] = ["collab", "inbox", "workflows"];
 /**
@@ -22,7 +22,11 @@ export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [job, setJob] = useState("");
   const [shown, setShown] = useState(false);
-  const create = useCreateCollaborator(() => { setName(""); setJob(""); setShown(false); });
+  const create = useCreateCollaborator(() => {
+    setName("");
+    setJob("");
+    setShown(false);
+  });
   const id = useId();
   const { data: system } = useSystem();
 
@@ -34,8 +38,12 @@ export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
     let alive = true;
     setNamespacesReady(false);
     void ensureNamespaces(locale, COLLAB_SHEET_NAMESPACES).then(
-      () => { if (alive) setNamespacesReady(true); },
-      () => { if (alive) setNamespacesReady(true); },
+      () => {
+        if (alive) setNamespacesReady(true);
+      },
+      () => {
+        if (alive) setNamespacesReady(true);
+      },
     );
     return () => {
       alive = false;
@@ -47,7 +55,10 @@ export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
   const remote = remoteComputer(system);
   const bad = shown ? problem({ name, job }) : undefined;
   const submit = () => {
-    if (problem({ name, job })) { setShown(true); return; }
+    if (problem({ name, job })) {
+      setShown(true);
+      return;
+    }
     create.mutate(toTask({ name, job }));
   };
   return (
@@ -55,19 +66,42 @@ export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
       <div className="stack stack-lg">
         <p className="muted">{remote ? t("collab.intro_remote", { device: remote }) : t("collab.intro")}</p>
         <AutomationSafetyBar />
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
           <Field label={t("collab.name")} htmlFor={`${id}-name`}>
-            <Input id={`${id}-name`} value={name} maxLength={60} placeholder={t("collab.name_placeholder")} onChange={(e) => setName(e.target.value)} />
+            <Input
+              id={`${id}-name`}
+              value={name}
+              maxLength={60}
+              placeholder={t("collab.name_placeholder")}
+              onChange={(e) => setName(e.target.value)}
+            />
           </Field>
           <Field
             label={t("collab.job")}
             htmlFor={`${id}-job`}
             hint={t("collab.job_hint")}
-            error={bad === "no_job" ? t("collab.err_no_job") : bad === "too_long" ? t("collab.err_too_long") : undefined}
+            error={
+              bad === "no_job" ? t("collab.err_no_job") : bad === "too_long" ? t("collab.err_too_long") : undefined
+            }
           >
-            <Textarea id={`${id}-job`} rows={4} value={job} placeholder={t("collab.job_placeholder")} aria-invalid={bad ? true : undefined} onChange={(e) => setJob(e.target.value)} />
+            <Textarea
+              id={`${id}-job`}
+              rows={4}
+              value={job}
+              placeholder={t("collab.job_placeholder")}
+              aria-invalid={bad ? true : undefined}
+              onChange={(e) => setJob(e.target.value)}
+            />
           </Field>
-          <Button type="submit" variant="primary" icon="sparkle" disabled={create.isPending}>{t("collab.start")}</Button>
+          <Button type="submit" variant="primary" icon="sparkle" disabled={create.isPending}>
+            {t("collab.start")}
+          </Button>
         </form>
         <TasksPanel onNavigate={onClose} />
         <ScheduledRoutinesPanel />

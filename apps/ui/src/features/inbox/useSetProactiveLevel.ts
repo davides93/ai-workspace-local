@@ -23,7 +23,8 @@ export function useSetProactiveLevel() {
       {
         onSuccess: () => {
           if (!isPhoneOs(os) || !changesSchedule("proactive.level")) return;
-          if (shouldAskNotifications(before, next)) bg.askNotifications.mutate(undefined, { onSettled: () => bg.configure.mutate() });
+          if (shouldAskNotifications(before, next))
+            bg.askNotifications.mutate(undefined, { onSettled: () => bg.configure.mutate() });
           else bg.configure.mutate();
         },
       },

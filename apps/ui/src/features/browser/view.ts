@@ -1,14 +1,13 @@
-import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useApi } from "../../shared/api/context";
 import type { BrowserViewRequests, BrowserViewStatus } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { errorMessage, errorStatus } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
-import { toFrame, type FrameView } from "./api";
-
-import { t } from "../../shared/i18n";
+import { type FrameView, toFrame } from "./api";
 /** The seconds a yes (or a request) has left, said in minutes for the person ("8 min", "meno di 1 min"). */
 export function minutesLeft(seconds: number): string {
   const m = Math.floor(Math.max(0, seconds) / 60);
@@ -18,7 +17,13 @@ export function minutesLeft(seconds: number): string {
 /** The phone: where its request stands, asked every 2 s while the sheet is open. */
 export function useViewStatus(enabled: boolean) {
   const api = useApi();
-  return useQuery({ queryKey: [...qk.browserView(), "status"], queryFn: () => api.browserViewStatus(), enabled, refetchInterval: enabled ? 2_000 : false, retry: false });
+  return useQuery({
+    queryKey: [...qk.browserView(), "status"],
+    queryFn: () => api.browserViewStatus(),
+    enabled,
+    refetchInterval: enabled ? 2_000 : false,
+    retry: false,
+  });
 }
 
 export function useViewRequest() {

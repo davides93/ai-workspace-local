@@ -9,7 +9,9 @@ import { hasTemporaryChatParam } from "./openTemporaryChat";
 describe("Temporary Chat transport & helpers", () => {
   it("keeps temporary sessions out of sessions(), blocks worktree and reflection, and promotes via saveSession", async () => {
     const api = new MockTransport();
-    await expect(api.createSession({ agent_id: "operator", isolation: "worktree", temporary: true })).rejects.toThrow(/worktree/i);
+    await expect(api.createSession({ agent_id: "operator", isolation: "worktree", temporary: true })).rejects.toThrow(
+      /worktree/i,
+    );
 
     const temp = await api.createSession({ agent_id: "operator", title: "Temp scratch", temporary: true });
     expect(temp.ephemeral).toBe(true);
@@ -38,7 +40,15 @@ describe("Temporary Chat transport & helpers", () => {
 
   it("exposes new-temporary-session in command palette in both Simple and Developer modes", () => {
     const agent = (id: string): AgentProfile => ({
-      id, name: id, description: "", inference_profile: "auto:agent", system_prompt: "", tools: [], mode: "ask", sandbox: "workspace-write", max_turns: 10,
+      id,
+      name: id,
+      description: "",
+      inference_profile: "auto:agent",
+      system_prompt: "",
+      tools: [],
+      mode: "ask",
+      sandbox: "workspace-write",
+      max_turns: 10,
     });
     const onTemp = vi.fn();
     const base: CommandDeps = {
@@ -85,7 +95,9 @@ describe("Temporary Chat UI flows", () => {
     await user.type(box, "Domanda riservata in memoria");
     await user.click(screen.getByRole("button", { name: "Invia" }));
 
-    await waitFor(() => expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ temporary: true, isolation: "none" })));
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ temporary: true, isolation: "none" })),
+    );
     const saveBtn = await screen.findByRole("button", { name: "Salva nella cronologia" });
     expect(saveBtn).toBeInTheDocument();
 
@@ -115,7 +127,9 @@ describe("Temporary Chat UI flows", () => {
 
     // Close temporary mode.
     await user.click(screen.getByRole("button", { name: "Chiudi chat temporanea" }));
-    await waitFor(() => expect(screen.queryByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeNull(),
+    );
 
     // Re-enter via Ctrl+Shift+' keyboard shortcut.
     fireEvent.keyDown(window, { key: "'", code: "Quote", ctrlKey: true, shiftKey: true });

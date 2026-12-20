@@ -20,7 +20,8 @@ export const runtimesEn: Record<keyof typeof runtimesIt, string> = {
   "runtimes.prova_con_un_altro_termine": "Try another search term.",
   "runtimes.mostra_tutto_il_catalogo": "Show the whole catalog",
   "runtimes.cancella_la_ricerca": "Clear search",
-  "runtimes.ogni_runtime_e_un_manifest": "Every runtime is a JSON manifest: to add one, just create a file in {code}. It shows up here with its settings.",
+  "runtimes.ogni_runtime_e_un_manifest":
+    "Every runtime is a JSON manifest: to add one, just create a file in {code}. It shows up here with its settings.",
   "runtimes.runtime_non_trovato": "Runtime not found",
   "runtimes.torna_al_catalogo": "Back to the catalog",
   "runtimes.acceleratori_e_formati": "Accelerators and formats",
@@ -57,7 +58,8 @@ export const runtimesEn: Record<keyof typeof runtimesIt, string> = {
   "runtimes.ripristina_i_predefiniti": "Restore defaults",
   "runtimes.impossibile_leggere_il_piano_di": "Couldn't read the install plan: {error}",
   "runtimes.preparo_il_piano_di_installazione": "Preparing the install plan…",
-  "runtimes.si_installa_a_mano_aiw": "{runtime_name} has to be installed manually: AIW doesn't run scripts downloaded from the internet.",
+  "runtimes.si_installa_a_mano_aiw":
+    "{runtime_name} has to be installed manually: AIW doesn't run scripts downloaded from the internet.",
   "runtimes.vai_al_sito_del_progetto": "Go to the project's website",
   "runtimes.installazione_automatica": "Automatic install",
   "runtimes.passaggi_di_installazione": "Install steps",
@@ -79,9 +81,12 @@ export const runtimesEn: Record<keyof typeof runtimesIt, string> = {
   "runtimes.impossibile_leggere_i_log": "Couldn't read the log: {error}",
   "runtimes.log_di": "{runtimeId} log",
   "runtimes.leggo_i_log": "Reading the log…",
-  "runtimes.nessun_log_il_processo_non": "No log: the process wasn't started by this app or hasn't written anything yet.",
-  "runtimes.no_runtime_with_id": "No runtime has the ID {id}. The manifest may have been removed: press Detect to refresh the list.",
-  "runtimes.no_compatible_model": "No installed model is compatible with this runtime. {link} that fits its formats ({formats}).",
+  "runtimes.nessun_log_il_processo_non":
+    "No log: the process wasn't started by this app or hasn't written anything yet.",
+  "runtimes.no_runtime_with_id":
+    "No runtime has the ID {id}. The manifest may have been removed: press Detect to refresh the list.",
+  "runtimes.no_compatible_model":
+    "No installed model is compatible with this runtime. {link} that fits its formats ({formats}).",
   "runtimes.show_advanced_settings": "Show advanced settings",
   "runtimes.rilevamento_dei_runtime_completato": "Runtime detection complete",
   "runtimes.avviato_con": "{name} started with {model}",
@@ -108,5 +113,5 @@ export const runtimesEn: Record<keyof typeof runtimesIt, string> = {
   "runtimes.acceleratori": "Accelerators",
   "runtimes.caricato_label": "Loaded",
   "runtimes.progetto": "Project",
-  "runtimes.il_runtime": "runtime \"{name}\"",
+  "runtimes.il_runtime": 'runtime "{name}"',
 };

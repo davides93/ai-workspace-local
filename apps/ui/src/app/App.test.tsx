@@ -1,13 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App } from "./App";
-import { Providers } from "./providers";
 import { ApiError } from "../shared/api/http";
-import { createBootTransport } from "../shared/api/transport";
-import { setStoredUiMode } from "../shared/lib/uiMode";
 import { MockTransport } from "../shared/api/mock";
 import { DEMO_PAIRING_CODE, transportForScenario } from "../shared/api/mock/scenario";
+import { createBootTransport } from "../shared/api/transport";
+import { setStoredUiMode } from "../shared/lib/uiMode";
 import { renderApp } from "../test-utils/render";
+import { App } from "./App";
+import { Providers } from "./providers";
 import { navigate, setQuery } from "./router";
 
 // The shell around the views: the route table, the 5-section simple interface, collapsible developer rail, palette and connection states.
@@ -18,13 +18,19 @@ describe("App shell: simple interface", () => {
       if (route === "/chat") await waitFor(() => expect(location.hash, route).toMatch(/^#\/chat(\/ses_\w+)?$/));
       else await waitFor(() => expect(location.hash, route).toBe(`#${route}`));
       const nav = screen.getByRole("navigation", { name: "Sezioni" });
-      expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Panoramica", "Chat", "Assistenti", "Modelli", "Impostazioni"]);
+      expect(
+        within(nav)
+          .getAllByRole("link")
+          .map((a) => a.textContent),
+      ).toEqual(["Panoramica", "Chat", "Assistenti", "Modelli", "Impostazioni"]);
       expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
       unmount();
     }
     for (const route of ["/evals", "/runtimes", "tools"]) {
       const { unmount } = await renderApp({ route, mode: "simple" });
-      await waitFor(() => expect(screen.getByRole("button", { name: "Passa alla vista Sviluppatore" }), route).toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Passa alla vista Sviluppatore" }), route).toBeInTheDocument(),
+      );
       expect(screen.getByRole("link", { name: "Torna alla Panoramica" })).toHaveAttribute("href", "#/");
       unmount();
     }
@@ -60,7 +66,9 @@ describe("App shell: simple interface", () => {
     await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
     // In Developer mode, Work (active route's group) and Control are expanded; Capabilities and Inference are collapsible toggles.
-    await waitFor(() => expect(within(nav).getByRole("button", { name: /^Lavoro/ })).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() =>
+      expect(within(nav).getByRole("button", { name: /^Lavoro/ })).toHaveAttribute("aria-expanded", "true"),
+    );
     expect(within(nav).getByRole("button", { name: /^Controllo/ })).toHaveAttribute("aria-expanded", "true");
     expect(within(nav).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "false");
     expect(location.hash).toMatch(/^#\/chat/);
@@ -116,13 +124,17 @@ describe("App shell: Developer interface", () => {
     expect(location.hash).toBe("#/models/explore");
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(document.title).toBe("Modelli · AI Workspace");
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" })).toHaveAttribute("aria-current", "page");
+    expect(
+      within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Modelli" }),
+    ).toHaveAttribute("aria-current", "page");
   });
 
   it("the root is the overview", async () => {
     await renderApp({ route: "/", mode: "developer" });
     expect(location.hash).toBe("#/");
-    expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Panoramica" })).toHaveAttribute("aria-current", "page");
+    expect(
+      within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("link", { name: "Panoramica" }),
+    ).toHaveAttribute("aria-current", "page");
   });
 
   it("a page that does not exist is a page, not a crash", async () => {
@@ -142,12 +154,19 @@ describe("App shell: Developer interface", () => {
     await waitFor(() => expect(location.hash).toMatch(/^#\/runtimes/));
     expect(screen.queryByRole("dialog", { name: "Cerca e comandi" })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
-    await user.type(within(await screen.findByRole("dialog", { name: "Cerca e comandi" })).getByRole("combobox"), "semplice");
+    await user.type(
+      within(await screen.findByRole("dialog", { name: "Cerca e comandi" })).getByRole("combobox"),
+      "semplice",
+    );
     await user.keyboard("{Enter}");
     // /runtimes is Developer-only, so switching to simple keeps the route with a Developer-view interstitial and shows the 5-item rail.
     await waitFor(() => expect(location.hash).toBe("#/runtimes"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Passa alla vista Sviluppatore" })).toBeInTheDocument());
-    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Passa alla vista Sviluppatore" })).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5),
+    );
   });
 
   it("the skip link puts the focus on the main area", async () => {
@@ -162,7 +181,9 @@ describe("App shell: Developer interface", () => {
     const { user } = await renderApp({ route: "/", mode: "developer", api });
 
     // 1. Clicking Kill switch in Rail opens confirmation dialog with Cancel focused.
-    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }),
+    );
     let dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
     expect(killSpy).not.toHaveBeenCalled();
     expect(within(dialog).getByRole("button", { name: "Annulla" })).toHaveFocus();
@@ -183,7 +204,9 @@ describe("App shell: Developer interface", () => {
     expect(killSpy).not.toHaveBeenCalled();
 
     // 3. Confirming fires api.kill() once.
-    await user.click(within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Sezioni" })).getByRole("button", { name: /Kill switch/ }),
+    );
     dialog = await screen.findByRole("dialog", { name: "Attivare il kill switch?" });
     await user.click(within(dialog).getByRole("button", { name: "Ferma tutto" }));
     await waitFor(() => expect(killSpy).toHaveBeenCalledTimes(1));
@@ -196,7 +219,9 @@ describe("App shell: the connection", () => {
     // The configuration cannot be read, so the mode kept on the device decides: this device is the Developer's.
     setStoredUiMode("developer");
     const { user } = await renderApp({ route: "/models", mode: "developer", api });
-    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest('[role="alert"]') as HTMLElement;
+    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
     expect(banner).not.toBeNull();
     const retry = within(banner).getByRole("button", { name: "Riprova" });
     await user.click(retry);
@@ -217,7 +242,9 @@ describe("App shell: the connection", () => {
     const api = new MockTransport();
     const system = vi.spyOn(api, "system").mockRejectedValue(new ApiError(503, "non risponde"));
     const { user } = await renderApp({ route: "/", mode: "developer", api });
-    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest('[role="alert"]') as HTMLElement;
+    const banner = (await screen.findByText("Connessione al workspace persa", {}, { timeout: 8000 })).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
     system.mockRestore();
     await user.click(within(banner).getByRole("button", { name: "Riprova" }));
     await waitFor(() => expect(screen.queryByText("Connessione al workspace persa")).toBeNull(), { timeout: 8000 });
@@ -263,7 +290,19 @@ describe("App shell: HTTP boot cache seeding", () => {
   it("triggers only one GET /api/system and one GET /api/config before HomeView renders when Providers is seeded from createBootTransport", async () => {
     import.meta.env.DEV = false;
     const mock = new MockTransport();
-    const [systemData, configData, runtimesData, modelsData, catalogData, recommendData, profilesData, agentsData, sessionsData, approvalsData, lessonsData] = await Promise.all([
+    const [
+      systemData,
+      configData,
+      runtimesData,
+      modelsData,
+      catalogData,
+      recommendData,
+      profilesData,
+      agentsData,
+      sessionsData,
+      approvalsData,
+      lessonsData,
+    ] = await Promise.all([
       mock.system(),
       mock.config(),
       mock.runtimes(),
@@ -296,20 +335,30 @@ describe("App shell: HTTP boot cache seeding", () => {
       "/api/proposals": [],
       "/api/tasks": [],
       "/api/proactive": { level: "off", running: false, pending_proposals: 0 },
-      "/api/update": { current: systemData.version, channel: "beta", configured: "auto", state: "up_to_date", received: 0, total: 0 },
+      "/api/update": {
+        current: systemData.version,
+        channel: "beta",
+        configured: "auto",
+        state: "up_to_date",
+        received: 0,
+        total: 0,
+      },
       "/api/containers": { state: "not_installed", hint: "install_docker", engines: [], os: "linux" },
       "/api/folders": { supported: false, folders: [] },
       "/api/browser/view/requests": { requests: [] },
     };
 
     const counts: Record<string, number> = {};
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const pathname = new URL(url, location.origin).pathname;
-      counts[pathname] = (counts[pathname] ?? 0) + 1;
-      const payload = pathname in responses ? responses[pathname] : [];
-      return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const pathname = new URL(url, location.origin).pathname;
+        counts[pathname] = (counts[pathname] ?? 0) + 1;
+        const payload = pathname in responses ? responses[pathname] : [];
+        return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
 
     location.hash = "#/";
     const boot = await createBootTransport();
@@ -364,7 +413,9 @@ describe("App shell: route focus, live announcer, and modal guard", () => {
     expect(announcer).toHaveTextContent("Runtime");
 
     // 3. Unknown route (404) announces not-found and focuses main#main, then in-page Link returns to Home
-    act(() => { navigate("/non-esiste"); });
+    act(() => {
+      navigate("/non-esiste");
+    });
     await waitFor(() => expect(location.hash).toBe("#/non-esiste"));
     await waitFor(() => expect(document.activeElement).toBe(main));
     expect(announcer).toHaveTextContent("Pagina non trovata");
@@ -500,7 +551,9 @@ describe("App shell: route focus, live announcer, and modal guard", () => {
     expect(announcer).toHaveTextContent("");
 
     // Query-only update via setQuery keeps focus on active control
-    act(() => { setQuery({ q: "qwen" }); });
+    act(() => {
+      setQuery({ q: "qwen" });
+    });
     await waitFor(() => expect(location.hash).toBe("#/models/explore?q=qwen"));
     expect(document.activeElement).toBe(discoverTab);
     expect(document.activeElement).not.toBe(main);

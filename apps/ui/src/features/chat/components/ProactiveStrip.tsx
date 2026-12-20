@@ -91,7 +91,11 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           <Icon name={waitingCount > 0 ? "alert" : "bulb"} size={15} />
           {parts.map((text, index) => (
             <Fragment key={index}>
-              {index > 0 && <span className="ws-proactive-sep" aria-hidden="true">·</span>}
+              {index > 0 && (
+                <span className="ws-proactive-sep" aria-hidden="true">
+                  ·
+                </span>
+              )}
               <span className={index === 0 ? "ws-proactive-main" : "ws-proactive-sub"}>{text}</span>
             </Fragment>
           ))}

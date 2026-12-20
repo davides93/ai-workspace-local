@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Button, RowControls } from "../ui";
 import { useListRemovalFocus } from "./useListRemovalFocus";
@@ -24,7 +24,9 @@ function Harness({ initial, swapFallbackOnEmpty = false }: { initial: string[]; 
   return (
     <div>
       {swapFallbackOnEmpty && items.length === 0 ? (
-        <Button ref={fallbackRef} onClick={() => setItems(["New"])}>Empty Add</Button>
+        <Button ref={fallbackRef} onClick={() => setItems(["New"])}>
+          Empty Add
+        </Button>
       ) : (
         <>
           <ol ref={listRef}>
@@ -42,11 +44,15 @@ function Harness({ initial, swapFallbackOnEmpty = false }: { initial: string[]; 
             ))}
           </ol>
           {!swapFallbackOnEmpty && (
-            <Button ref={fallbackRef} onClick={() => setItems((prev) => [...prev, `Item ${prev.length + 1}`])}>Add</Button>
+            <Button ref={fallbackRef} onClick={() => setItems((prev) => [...prev, `Item ${prev.length + 1}`])}>
+              Add
+            </Button>
           )}
         </>
       )}
-      <button type="button" onClick={() => setItems((prev) => prev.slice(0, -1))}>External shrink</button>
+      <button type="button" onClick={() => setItems((prev) => prev.slice(0, -1))}>
+        External shrink
+      </button>
     </div>
   );
 }

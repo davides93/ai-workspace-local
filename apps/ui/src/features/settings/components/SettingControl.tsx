@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { FieldSchema } from "../../../shared/api/types";
+import { t } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
-import { FieldError, Input, Select, Toggle, TagInput } from "../../../shared/ui";
+import { FieldError, Input, Select, TagInput, Toggle } from "../../../shared/ui";
 import { parseNumber } from "../model/config";
 
-import { t } from "../../../shared/i18n";
 /** Draft text of an input: follows the saved value whenever that changes (another layer, a reset, a save). */
 function useDraft(shown: string) {
   const [draft, setDraft] = useState(shown);
@@ -18,15 +18,31 @@ function useDraft(shown: string) {
 
 const text = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 
-function TextSetting({ id, field, value, onCommit }: { id: string; field: FieldSchema; value: unknown; onCommit: (v: unknown) => void }) {
+function TextSetting({
+  id,
+  field,
+  value,
+  onCommit,
+}: {
+  id: string;
+  field: FieldSchema;
+  value: unknown;
+  onCommit: (v: unknown) => void;
+}) {
   const shown = text(value);
   const [draft, setDraft] = useDraft(shown);
   const dirty = draft !== shown;
   return (
     <>
       <Input
-        id={id} mono value={draft} autoComplete={field.secret ? "new-password" : "off"} spellCheck={false} placeholder={field.placeholder}
-        type={field.secret ? "password" : "text"} onChange={(e) => setDraft(e.target.value)}
+        id={id}
+        mono
+        value={draft}
+        autoComplete={field.secret ? "new-password" : "off"}
+        spellCheck={false}
+        placeholder={field.placeholder}
+        type={field.secret ? "password" : "text"}
+        onChange={(e) => setDraft(e.target.value)}
         onBlur={() => dirty && onCommit(draft)}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
@@ -38,7 +54,17 @@ function TextSetting({ id, field, value, onCommit }: { id: string; field: FieldS
   );
 }
 
-function NumberSetting({ id, field, value, onCommit }: { id: string; field: FieldSchema; value: unknown; onCommit: (v: unknown) => void }) {
+function NumberSetting({
+  id,
+  field,
+  value,
+  onCommit,
+}: {
+  id: string;
+  field: FieldSchema;
+  value: unknown;
+  onCommit: (v: unknown) => void;
+}) {
   const shown = text(value);
   const [draft, setDraft] = useDraft(shown);
   const parsed = parseNumber(draft, field);
@@ -56,16 +82,27 @@ function NumberSetting({ id, field, value, onCommit }: { id: string; field: Fiel
       <div className="range-row">
         {ranged && (
           <input
-            type="range" aria-label={field.title} min={field.minimum} max={field.maximum} step={step}
-            value={parsed.ok ? parsed.value : field.minimum} onChange={(e) => setDraft(e.target.value)}
-            onPointerUp={(e) => commit(e.currentTarget.value)} onKeyUp={(e) => commit(e.currentTarget.value)}
+            type="range"
+            aria-label={field.title}
+            min={field.minimum}
+            max={field.maximum}
+            step={step}
+            value={parsed.ok ? parsed.value : field.minimum}
+            onChange={(e) => setDraft(e.target.value)}
+            onPointerUp={(e) => commit(e.currentTarget.value)}
+            onKeyUp={(e) => commit(e.currentTarget.value)}
           />
         )}
         <Input
-          id={id} mono className={cx("num", ranged && "input-num")} inputMode="decimal" value={draft}
+          id={id}
+          mono
+          className={cx("num", ranged && "input-num")}
+          inputMode="decimal"
+          value={draft}
           aria-invalid={showError ? true : undefined}
           aria-describedby={showError ? errorId : undefined}
-          onChange={(e) => setDraft(e.target.value)} onBlur={() => dirty && commit(draft)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => dirty && commit(draft)}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
             else if (e.key === "Escape") setDraft(shown);
@@ -78,7 +115,13 @@ function NumberSetting({ id, field, value, onCommit }: { id: string; field: Fiel
 }
 
 /** The editor of a setting, by its type. Switches, choices and lists save at once; text and numbers on Enter or when you leave the field. */
-export function SettingControl({ id, field, value, onCommit, optionLabel = String }: {
+export function SettingControl({
+  id,
+  field,
+  value,
+  onCommit,
+  optionLabel = String,
+}: {
   id: string;
   field: FieldSchema;
   value: unknown;
@@ -90,16 +133,30 @@ export function SettingControl({ id, field, value, onCommit, optionLabel = Strin
   if (field.type === "boolean") return <Toggle id={id} label={label} checked={value === true} onChange={onCommit} />;
   if (field.enum) {
     return (
-      <Select id={id} value={text(value)} onChange={(e) => onCommit(field.type === "string" ? e.target.value : Number(e.target.value))}>
-        {field.enum.map((o) => <option key={String(o)} value={String(o)}>{optionLabel(o)}</option>)}
+      <Select
+        id={id}
+        value={text(value)}
+        onChange={(e) => onCommit(field.type === "string" ? e.target.value : Number(e.target.value))}
+      >
+        {field.enum.map((o) => (
+          <option key={String(o)} value={String(o)}>
+            {optionLabel(o)}
+          </option>
+        ))}
       </Select>
     );
   }
-  if (field.type === "integer" || field.type === "number") return <NumberSetting id={id} field={field} value={value} onCommit={onCommit} />;
+  if (field.type === "integer" || field.type === "number")
+    return <NumberSetting id={id} field={field} value={value} onCommit={onCommit} />;
   if (field.type === "array") {
     return (
       <TagInput
-        id={id} label={label} value={Array.isArray(value) ? value.map(String) : []} onChange={onCommit} unique liveSplit
+        id={id}
+        label={label}
+        value={Array.isArray(value) ? value.map(String) : []}
+        onChange={onCommit}
+        unique
+        liveSplit
         placeholder={field.placeholder ?? t("settings.scrivi_un_valore_e_premi")}
       />
     );

@@ -19,13 +19,22 @@ export interface CloudEscalationDetails {
   imagePolicy?: CloudImagePolicy;
 }
 
-const PRIVACY_MODE_KEYS: Record<CloudPrivacyMode, "approvals.cloud_masking_mask" | "approvals.cloud_masking_strict" | "approvals.cloud_masking_off"> = {
+const PRIVACY_MODE_KEYS: Record<
+  CloudPrivacyMode,
+  "approvals.cloud_masking_mask" | "approvals.cloud_masking_strict" | "approvals.cloud_masking_off"
+> = {
   mask: "approvals.cloud_masking_mask",
   strict: "approvals.cloud_masking_strict",
   off: "approvals.cloud_masking_off",
 };
 
-const IMAGE_POLICY_KEYS: Record<CloudImagePolicy, "approvals.cloud_images_ask" | "approvals.cloud_images_strip" | "approvals.cloud_images_block" | "approvals.cloud_images_allow"> = {
+const IMAGE_POLICY_KEYS: Record<
+  CloudImagePolicy,
+  | "approvals.cloud_images_ask"
+  | "approvals.cloud_images_strip"
+  | "approvals.cloud_images_block"
+  | "approvals.cloud_images_allow"
+> = {
   ask: "approvals.cloud_images_ask",
   strip: "approvals.cloud_images_strip",
   block: "approvals.cloud_images_block",
@@ -90,7 +99,9 @@ export function CloudEscalationCard({
         </span>
         <div className="apv-cloud-titles">
           {!decided && <span className="apv-cloud-eyebrow">{t("approvals.cloud_eyebrow")}</span>}
-          <h3 id={`${id}-title`} className="apv-cloud-title">{t("approvals.cloud_title")}</h3>
+          <h3 id={`${id}-title`} className="apv-cloud-title">
+            {t("approvals.cloud_title")}
+          </h3>
         </div>
         {decided && (
           <Pill tone={resolved ? "ok" : "neutral"}>

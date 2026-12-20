@@ -210,7 +210,9 @@ describe("stream reconnect and active-run recovery", () => {
           firstCall = false;
           return Promise.resolve("run_a");
         }
-        return new Promise<string | null>((res) => { resolveStale = res; });
+        return new Promise<string | null>((res) => {
+          resolveStale = res;
+        });
       }
       return Promise.resolve("run_b");
     });

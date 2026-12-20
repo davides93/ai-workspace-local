@@ -1,7 +1,7 @@
-import type { ChannelInfo, ChannelKind, ContextCreate, ContextInfo, ContextMember, ContextPatch } from "../types";
 import { ApiError } from "../http";
-import { nid, now, sessions } from "./fixtures";
+import type { ChannelInfo, ChannelKind, ContextCreate, ContextInfo, ContextMember, ContextPatch } from "../types";
 import { listChannels, normaliseAllowed } from "./channels";
+import { nid, now, sessions } from "./fixtures";
 
 // Demo of the shared contexts, with the rules the engine applies (crates/aiw-engine/src/channels/context.rs):
 // the owner links accounts explicitly, one per channel, each on the list of its channel and in one context at most,
@@ -24,8 +24,10 @@ const normSender = (kind: ChannelKind, s: string) => normaliseAllowed(kind, [s])
 
 function problemOf(ch: ChannelInfo | undefined, sender: string): string | undefined {
   if (!ch) return "il canale non esiste più";
-  if (!ch.allowed.includes(normSender(ch.kind, sender))) return "non è più nella lista di chi può parlare con il canale";
-  if (ch.kind === "telegram" && !(Number(sender) > 0)) return "serve l'identificativo di una persona: quello di un gruppo non si collega";
+  if (!ch.allowed.includes(normSender(ch.kind, sender)))
+    return "non è più nella lista di chi può parlare con il canale";
+  if (ch.kind === "telegram" && !(Number(sender) > 0))
+    return "serve l'identificativo di una persona: quello di un gruppo non si collega";
   if (ch.kind === "email" && ch.settings.require_auth === false) {
     return "il controllo del mittente è spento su questo canale: un mittente falsificato leggerebbe la cronologia degli altri canali";
   }
@@ -59,13 +61,20 @@ function info(c: Stored): ContextInfo {
     session_title: session?.title ?? "",
     members_info: c.members.map((m) => {
       const ch = channels.find((x) => x.id === m.channel_id);
-      return { channel_id: m.channel_id, channel_name: ch?.name ?? "", kind: ch?.kind ?? "telegram", sender: m.sender, problem: problemOf(ch, m.sender) };
+      return {
+        channel_id: m.channel_id,
+        channel_name: ch?.name ?? "",
+        kind: ch?.kind ?? "telegram",
+        sender: m.sender,
+        problem: problemOf(ch, m.sender),
+      };
     }),
   };
 }
 
 function check(members: ContextMember[], except?: string): ContextMember[] {
-  if (members.length === 0) throw new ApiError(400, "un contesto condiviso ha bisogno di almeno un account (canale e mittente)");
+  if (members.length === 0)
+    throw new ApiError(400, "un contesto condiviso ha bisogno di almeno un account (canale e mittente)");
   if (members.length > MAX_MEMBERS) throw new ApiError(400, `al massimo ${MAX_MEMBERS} account per contesto`);
   const channels = listChannels();
   const clean: ContextMember[] = [];
@@ -73,18 +82,33 @@ function check(members: ContextMember[], except?: string): ContextMember[] {
     const ch = channels.find((x) => x.id === m.channel_id.trim());
     if (!ch) throw new ApiError(400, `il canale «${m.channel_id}» non esiste`);
     const sender = normSender(ch.kind, m.sender);
-    if (clean.some((c) => c.channel_id === ch.id)) throw new ApiError(400, `il canale «${ch.name}» compare due volte: in un contesto c'è un solo account per canale`);
-    if (!ch.allowed.includes(sender)) throw new ApiError(400, `«${sender}» non è nella lista del canale «${ch.name}»: aggiungilo prima a chi può parlare con l'assistente`);
+    if (clean.some((c) => c.channel_id === ch.id))
+      throw new ApiError(
+        400,
+        `il canale «${ch.name}» compare due volte: in un contesto c'è un solo account per canale`,
+      );
+    if (!ch.allowed.includes(sender))
+      throw new ApiError(
+        400,
+        `«${sender}» non è nella lista del canale «${ch.name}»: aggiungilo prima a chi può parlare con l'assistente`,
+      );
     const why = problemOf(ch, sender);
     if (why) throw new ApiError(400, `«${sender}» su «${ch.name}»: ${why}`);
-    const other = store.find((c) => c.id !== except && c.members.some((x) => x.channel_id === ch.id && x.sender === sender));
+    const other = store.find(
+      (c) => c.id !== except && c.members.some((x) => x.channel_id === ch.id && x.sender === sender),
+    );
     if (other) throw new ApiError(409, `«${sender}» su «${ch.name}» fa già parte del contesto «${other.name}»`);
     clean.push({ channel_id: ch.id, sender });
   }
   const first = channels.find((x) => x.id === clean[0].channel_id);
-  const diff = clean.map((m) => channels.find((x) => x.id === m.channel_id)).find((x) => x && first && x.agent_id !== first.agent_id);
+  const diff = clean
+    .map((m) => channels.find((x) => x.id === m.channel_id))
+    .find((x) => x && first && x.agent_id !== first.agent_id);
   if (first && diff) {
-    throw new ApiError(400, `i canali usano assistenti diversi («${first.name}» usa «${first.agent_id}», «${diff.name}» usa «${diff.agent_id}»): imposta lo stesso assistente su tutti, altrimenti le risposte cambierebbero da un canale all'altro`);
+    throw new ApiError(
+      400,
+      `i canali usano assistenti diversi («${first.name}» usa «${first.agent_id}», «${diff.name}» usa «${diff.agent_id}»): imposta lo stesso assistente su tutti, altrimenti le risposte cambierebbero da un canale all'altro`,
+    );
   }
   return clean;
 }
@@ -109,7 +133,14 @@ export function createContext(b: ContextCreate): ContextInfo {
   const session_id = nid("ses");
   const draft: Stored = { id: nid("ctx"), name, session_id, members, created_at: now() };
   const mode = info(draft).mode === "ask" ? "ask" : "ro";
-  sessions.unshift({ id: session_id, title: `Conversazione condivisa · ${name}`, agent_id: `channel:${mode}:${info(draft).agent_id}`, created_at: now(), updated_at: now(), channel: "shared" });
+  sessions.unshift({
+    id: session_id,
+    title: `Conversazione condivisa · ${name}`,
+    agent_id: `channel:${mode}:${info(draft).agent_id}`,
+    created_at: now(),
+    updated_at: now(),
+    channel: "shared",
+  });
   store.push(draft);
   return info(draft);
 }

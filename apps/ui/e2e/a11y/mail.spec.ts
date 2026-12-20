@@ -20,7 +20,9 @@ for (const size of SIZES) {
         await expect(page.getByRole("article", { name: /Grazie/ })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+        ).toBe(true);
       });
 
       test("the editor, the refusal and the confirmation", async ({ page }, info) => {

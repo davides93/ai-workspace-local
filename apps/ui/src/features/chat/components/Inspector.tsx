@@ -1,23 +1,41 @@
-import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
 import { Link } from "../../../app/router";
+import {
+  type AgentProfile,
+  type ApprovalRequest,
+  type InferenceProfile,
+  type PolicyMode,
+  type RunState,
+  type Session,
+  type SessionPatchInput,
+  TEAM_PREFIX,
+} from "../../../shared/api/types";
+import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
 import { Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
-import { TEAM_PREFIX, type AgentProfile, type ApprovalRequest, type InferenceProfile, type PolicyMode, type RunState, type Session, type SessionPatchInput } from "../../../shared/api/types";
 import type { ApprovalItem } from "../model/items";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import { hasSessionOverrides } from "../model/sessionOverrides";
+import { CheckpointPanel } from "./CheckpointPanel";
 import { SessionOverridesFields } from "./SessionOverridesFields";
 import { WorktreePanel } from "./WorktreePanel";
-import { CheckpointPanel } from "./CheckpointPanel";
-
-import { t as tr, t } from "../../../shared/i18n";
 
 export const INSPECTOR_MODEL_SELECT_ID = "ws-insp-model-profile";
 const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
 const tokens = (n: number) => (n >= 1000 ? `${formatNumber(n / 1000, 1)}k` : String(n));
 
-function Section({ title, aside, children, className }: { title: string; aside?: ReactNode; children: ReactNode; className?: string }) {
+function Section({
+  title,
+  aside,
+  children,
+  className,
+}: {
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <section className={className ? `ws-insp-section ${className}` : "ws-insp-section"}>
       <div className="ws-insp-head">
@@ -101,7 +119,13 @@ export const InspectorBody = memo(function InspectorBody({
       {pending.length > 0 && (
         <Section title={tr("chat.conferme_in_attesa")} aside={<Pill tone="warn">{pending.length}</Pill>}>
           {pending.map((p) => (
-            <ApprovalCard key={p.req.id} request={p.req} variant="compact" pending={respondingId === p.req.id} onRespond={(d, remember) => onRespond(p.req, d, remember)} />
+            <ApprovalCard
+              key={p.req.id}
+              request={p.req}
+              variant="compact"
+              pending={respondingId === p.req.id}
+              onRespond={(d, remember) => onRespond(p.req, d, remember)}
+            />
           ))}
         </Section>
       )}
@@ -111,22 +135,23 @@ export const InspectorBody = memo(function InspectorBody({
           <div className="ws-insp-head ws-ctrl-header">
             <div className="ws-ctrl-title-group">
               <h3>{tr("chat.controlli_sessione")}</h3>
-              {customized && <span className="ws-customized-pill" data-testid="session-customized-badge">{t("chat.personalizzato")}</span>}
+              {customized && (
+                <span className="ws-customized-pill" data-testid="session-customized-badge">
+                  {t("chat.personalizzato")}
+                </span>
+              )}
             </div>
             {customized && (
-              <button
-                type="button"
-                className="ws-reset-btn"
-                disabled={running}
-                onClick={handleReset}
-              >
+              <button type="button" className="ws-reset-btn" disabled={running} onClick={handleReset}>
                 {t("chat.ripristina_predefiniti")}
               </button>
             )}
           </div>
 
           <div className="ws-ctrl-field">
-            <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>{t("chat.profilo_modello")}</label>
+            <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>
+              {t("chat.profilo_modello")}
+            </label>
             <Select
               ref={modelSelectRef}
               id={INSPECTOR_MODEL_SELECT_ID}
@@ -140,14 +165,17 @@ export const InspectorBody = memo(function InspectorBody({
               <option value="">
                 {agentDefaultProfile
                   ? `${agentDefaultProfile.name}${agentDefaultProfile.model ? ` · ${agentDefaultProfile.model}` : ""}`
-                  : (profile ? `${profile.name}${profile.model ? ` · ${profile.model}` : ""}` : t("chat.opz_modello_default"))}
+                  : profile
+                    ? `${profile.name}${profile.model ? ` · ${profile.model}` : ""}`
+                    : t("chat.opz_modello_default")}
               </option>
               {extraProfileOption && <option value={extraProfileOption}>{extraProfileOption}</option>}
               {profiles
                 .filter((p) => p.id !== agentDefaultProfile?.id)
                 .map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}{p.model ? ` · ${p.model}` : ""}
+                    {p.name}
+                    {p.model ? ` · ${p.model}` : ""}
                   </option>
                 ))}
             </Select>
@@ -163,7 +191,9 @@ export const InspectorBody = memo(function InspectorBody({
           </div>
 
           <div className="ws-ctrl-field">
-            <label className="ws-ctrl-label" htmlFor="ws-insp-approval-mode">{t("chat.approvazione")}</label>
+            <label className="ws-ctrl-label" htmlFor="ws-insp-approval-mode">
+              {t("chat.approvazione")}
+            </label>
             <Select
               id="ws-insp-approval-mode"
               value={session.mode ?? ""}
@@ -174,10 +204,14 @@ export const InspectorBody = memo(function InspectorBody({
               }}
             >
               <option value="">
-                {agent?.mode ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})` : t("chat.opz_approvazione_default")}
+                {agent?.mode
+                  ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})`
+                  : t("chat.opz_approvazione_default")}
               </option>
               {APPROVAL_MODES.map((m) => (
-                <option key={m} value={m}>{MODE_INFO[m].label}</option>
+                <option key={m} value={m}>
+                  {MODE_INFO[m].label}
+                </option>
               ))}
             </Select>
           </div>
@@ -195,29 +229,77 @@ export const InspectorBody = memo(function InspectorBody({
 
       {session && onPatchSession && <hr className="ws-insp-divider" />}
 
-      <Section title={tr("chat.prestazioni")} aside={running ? <Pill tone="run"><Led tone="run" small decorative />{t("chat.in_esecuzione")}</Pill> : undefined}>
+      <Section
+        title={tr("chat.prestazioni")}
+        aside={
+          running ? (
+            <Pill tone="run">
+              <Led tone="run" small decorative />
+              {t("chat.in_esecuzione")}
+            </Pill>
+          ) : undefined
+        }
+      >
         <div className="ws-stats">
-          <div className="ws-stat"><b>{u?.tokens_per_s !== undefined ? formatNumber(u.tokens_per_s, 1) : "—"}</b><span>tok/s</span></div>
-          <div className="ws-stat"><b>{u ? tokens(u.prompt_tokens) : "—"}</b><span>{tr("chat.prompt")}</span></div>
-          <div className="ws-stat"><b>{u ? tokens(u.completion_tokens) : "—"}</b><span>{tr("chat.output")}</span></div>
+          <div className="ws-stat">
+            <b>{u?.tokens_per_s !== undefined ? formatNumber(u.tokens_per_s, 1) : "—"}</b>
+            <span>tok/s</span>
+          </div>
+          <div className="ws-stat">
+            <b>{u ? tokens(u.prompt_tokens) : "—"}</b>
+            <span>{tr("chat.prompt")}</span>
+          </div>
+          <div className="ws-stat">
+            <b>{u ? tokens(u.completion_tokens) : "—"}</b>
+            <span>{tr("chat.output")}</span>
+          </div>
         </div>
       </Section>
 
-      <Section title={tr("chat.contesto")} aside={<span className="mono faint text-xs num">{u?.context_used ?? 0} / {ctxMax ?? "—"}</span>}>
-        <Meter label={tr("chat.contesto_usato")} value={u?.context_used ?? 0} max={ctxMax ?? 1} tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined} />
+      <Section
+        title={tr("chat.contesto")}
+        aside={
+          <span className="mono faint text-xs num">
+            {u?.context_used ?? 0} / {ctxMax ?? "—"}
+          </span>
+        }
+      >
+        <Meter
+          label={tr("chat.contesto_usato")}
+          value={u?.context_used ?? 0}
+          max={ctxMax ?? 1}
+          tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined}
+        />
         <span className="faint text-xs">{tr("chat.compattazione_automatica_al", { p: formatPercent(compactAt) })}</span>
       </Section>
 
-      <Section title={tr("chat.piano")} aside={todos.length > 0 ? <span className="faint text-xs num">{tr("chat.di", { doneCount, length: todos.length })}</span> : undefined}>
+      <Section
+        title={tr("chat.piano")}
+        aside={
+          todos.length > 0 ? (
+            <span className="faint text-xs num">{tr("chat.di", { doneCount, length: todos.length })}</span>
+          ) : undefined
+        }
+      >
         {todos.length === 0 ? (
           <span className="faint text-sm">{tr("chat.l_agente_pubblica_qui_i")}</span>
         ) : (
           <ul className="ws-todos">
             {todos.map((todo, i) => (
               <li key={i} className={`ws-todo ${todo.status}`}>
-                {todo.status === "completed" ? <Icon name="check" size={15} /> : <Led tone={todo.status === "in_progress" ? "run" : "off"} className="ws-todo-led" decorative />}
+                {todo.status === "completed" ? (
+                  <Icon name="check" size={15} />
+                ) : (
+                  <Led tone={todo.status === "in_progress" ? "run" : "off"} className="ws-todo-led" decorative />
+                )}
                 <span>{todo.content}</span>
-                <span className="sr-only">{todo.status === "completed" ? tr("chat.completato") : todo.status === "in_progress" ? tr("chat.in_corso") : tr("chat.da_fare")}</span>
+                <span className="sr-only">
+                  {todo.status === "completed"
+                    ? tr("chat.completato")
+                    : todo.status === "in_progress"
+                      ? tr("chat.in_corso")
+                      : tr("chat.da_fare")}
+                </span>
               </li>
             ))}
           </ul>
@@ -225,8 +307,22 @@ export const InspectorBody = memo(function InspectorBody({
       </Section>
 
       {shared.length > 0 && (
-        <Section title={tr("chat.stato_condiviso")} aside={<span className="faint text-xs num">{shared.length} {shared.length === 1 ? tr("chat.chiave") : tr("chat.chiavi")}</span>}>
-          <KeyValue items={shared.map(([k, v]): [string, ReactNode] => [k, <span className="mono text-xs" title={JSON.stringify(v, null, 2)}>{typeof v === "string" ? v : JSON.stringify(v)}</span>])} />
+        <Section
+          title={tr("chat.stato_condiviso")}
+          aside={
+            <span className="faint text-xs num">
+              {shared.length} {shared.length === 1 ? tr("chat.chiave") : tr("chat.chiavi")}
+            </span>
+          }
+        >
+          <KeyValue
+            items={shared.map(([k, v]): [string, ReactNode] => [
+              k,
+              <span className="mono text-xs" title={JSON.stringify(v, null, 2)}>
+                {typeof v === "string" ? v : JSON.stringify(v)}
+              </span>,
+            ])}
+          />
         </Section>
       )}
 

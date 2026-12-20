@@ -13,7 +13,10 @@ export function parseCitationsEvent(value: unknown): { toolCallId?: string; cita
     const document_name = typeof r.document_name === "string" ? r.document_name.trim() : "";
     const text = typeof r.text === "string" ? r.text.trim() : "";
     if (!document_name || !text) continue;
-    const index = typeof r.index === "number" && Number.isFinite(r.index) && r.index >= 1 ? Math.floor(r.index) : citations.length + 1;
+    const index =
+      typeof r.index === "number" && Number.isFinite(r.index) && r.index >= 1
+        ? Math.floor(r.index)
+        : citations.length + 1;
     const part = typeof r.part === "number" && Number.isFinite(r.part) && r.part >= 1 ? Math.floor(r.part) : 1;
     const chunk_id = typeof r.chunk_id === "string" && r.chunk_id.trim() ? r.chunk_id.trim() : `cite-${index}-${part}`;
     citations.push({
@@ -53,8 +56,7 @@ export function parseKbSearchResult(content: string, argsJson?: string): KbCitat
   const normalized = content.replace(/\r\n/g, "\n");
   const headerRe = /^\[(\d+)\]\s+\[(.+?)\s+·\s+(?:parte|part)\s+(\d+)\]\s*$/gm;
   const matches: Array<{ index: number; document_name: string; part: number; start: number; bodyStart: number }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = headerRe.exec(normalized)) !== null) {
+  for (let m = headerRe.exec(normalized); m !== null; m = headerRe.exec(normalized)) {
     matches.push({
       index: Number(m[1]),
       document_name: m[2].trim(),

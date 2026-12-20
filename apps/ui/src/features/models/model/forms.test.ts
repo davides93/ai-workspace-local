@@ -22,8 +22,14 @@ describe("direct URL form", () => {
   });
 
   it("builds {url, file_name?, sha256?} leaving empty optionals out and lowercasing the hash", () => {
-    expect(buildUrlRequest({ url: " https://x.org/a.gguf ", fileName: " ", sha256: "" })).toEqual({ url: "https://x.org/a.gguf" });
-    expect(buildUrlRequest({ url: "https://x.org/a.gguf", fileName: "m.gguf", sha256: HASH.toUpperCase() })).toEqual({ url: "https://x.org/a.gguf", file_name: "m.gguf", sha256: HASH });
+    expect(buildUrlRequest({ url: " https://x.org/a.gguf ", fileName: " ", sha256: "" })).toEqual({
+      url: "https://x.org/a.gguf",
+    });
+    expect(buildUrlRequest({ url: "https://x.org/a.gguf", fileName: "m.gguf", sha256: HASH.toUpperCase() })).toEqual({
+      url: "https://x.org/a.gguf",
+      file_name: "m.gguf",
+      sha256: HASH,
+    });
   });
 });
 
@@ -31,17 +37,32 @@ describe("provider settings form", () => {
   const current = { endpoint: "https://huggingface.co" };
 
   it("an empty token box leaves the stored token alone", () => {
-    expect(authPayload({ token: "", endpoint: current.endpoint, resetEndpoint: false }, current)).toEqual({ token: undefined, endpoint: undefined });
-    expect(authPayload({ token: "   ", endpoint: current.endpoint, resetEndpoint: false }, current)).toEqual({ token: undefined, endpoint: undefined });
+    expect(authPayload({ token: "", endpoint: current.endpoint, resetEndpoint: false }, current)).toEqual({
+      token: undefined,
+      endpoint: undefined,
+    });
+    expect(authPayload({ token: "   ", endpoint: current.endpoint, resetEndpoint: false }, current)).toEqual({
+      token: undefined,
+      endpoint: undefined,
+    });
   });
 
   it("sends the new token trimmed and only the endpoint that changed", () => {
-    expect(authPayload({ token: " hf_abc ", endpoint: current.endpoint, resetEndpoint: false }, current)).toEqual({ token: "hf_abc", endpoint: undefined });
-    expect(authPayload({ token: "", endpoint: " https://hf-mirror.com ", resetEndpoint: false }, current)).toEqual({ token: undefined, endpoint: "https://hf-mirror.com" });
+    expect(authPayload({ token: " hf_abc ", endpoint: current.endpoint, resetEndpoint: false }, current)).toEqual({
+      token: "hf_abc",
+      endpoint: undefined,
+    });
+    expect(authPayload({ token: "", endpoint: " https://hf-mirror.com ", resetEndpoint: false }, current)).toEqual({
+      token: undefined,
+      endpoint: "https://hf-mirror.com",
+    });
   });
 
   it("'ripristina' sends the empty string, which restores the default", () => {
-    expect(authPayload({ token: "", endpoint: "https://hf-mirror.com", resetEndpoint: true }, current)).toEqual({ token: undefined, endpoint: "" });
+    expect(authPayload({ token: "", endpoint: "https://hf-mirror.com", resetEndpoint: true }, current)).toEqual({
+      token: undefined,
+      endpoint: "",
+    });
   });
 
   it("tells whether there is anything to save", () => {

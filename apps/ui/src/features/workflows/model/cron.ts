@@ -1,4 +1,4 @@
-import { t as tr, tFields } from "../../../shared/i18n";
+import { tFields, t as tr } from "../../../shared/i18n";
 // 5-field cron as the backend reads it (crates/aiw-workflow/src/schedule.rs): `min hour day month weekday`,
 // weekday 0 or 7 = Sunday, 1 = Monday. The backend's `cron` crate requires day-of-month AND weekday to match
 // when both are restricted (unlike Vixie cron, which accepts either). The scheduler evaluates the expression in the
@@ -40,10 +40,12 @@ const SPECS: Spec[] = [
 function value(token: string, spec: Spec): number {
   const t = token.toLowerCase();
   const named = spec.names?.indexOf(t.slice(0, 3));
-  if (spec.names && t.length >= 3 && /^[a-z]+$/.test(t) && named !== undefined && named >= 0) return named + spec.nameBase;
+  if (spec.names && t.length >= 3 && /^[a-z]+$/.test(t) && named !== undefined && named >= 0)
+    return named + spec.nameBase;
   if (!/^\d+$/.test(t)) throw new Error(tr("workflows.non_e_un_valore_valido", { token, label: spec.label }));
   const n = Number(t);
-  if (n < spec.min || n > spec.max) throw new Error(tr("workflows.e_fuori_dall_intervallo", { label: spec.label, n, min: spec.min, max: spec.max }));
+  if (n < spec.min || n > spec.max)
+    throw new Error(tr("workflows.e_fuori_dall_intervallo", { label: spec.label, n, min: spec.min, max: spec.max }));
   return n;
 }
 
@@ -55,7 +57,8 @@ function parseField(text: string, spec: Spec): Set<number> {
     if (extra !== undefined) throw new Error(tr("workflows.troppi_in", { label: spec.label, part }));
     let step = 1;
     if (stepText !== undefined) {
-      if (!/^\d+$/.test(stepText) || Number(stepText) < 1) throw new Error(tr("workflows.il_passo_non_e_valido", { label: spec.label, stepText }));
+      if (!/^\d+$/.test(stepText) || Number(stepText) < 1)
+        throw new Error(tr("workflows.il_passo_non_e_valido", { label: spec.label, stepText }));
       step = Number(stepText);
     }
     let lo: number;
@@ -130,7 +133,15 @@ export function nextCronRun(expr: string, after: Date, maxDays = 366 * 5): Date 
   return null;
 }
 
-const dayNames = (): string[] => [tr("workflows.day_sunday"), tr("workflows.day_monday"), tr("workflows.day_tuesday"), tr("workflows.day_wednesday"), tr("workflows.day_thursday"), tr("workflows.day_friday"), tr("workflows.day_saturday")];
+const dayNames = (): string[] => [
+  tr("workflows.day_sunday"),
+  tr("workflows.day_monday"),
+  tr("workflows.day_tuesday"),
+  tr("workflows.day_wednesday"),
+  tr("workflows.day_thursday"),
+  tr("workflows.day_friday"),
+  tr("workflows.day_saturday"),
+];
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Plain-language reading of the common shapes (`0 8 * * 1-5` → "Giorni feriali alle 08:00"); null for anything else. */
@@ -139,8 +150,10 @@ export function describeCron(expr: string): string | null {
   if (!r.ok) return null;
   const [m, h, d, mo, w] = r.fields.raw;
   const fixed = (s: string) => /^\d+$/.test(s);
-  if (m.startsWith("*/") && h === "*" && d === "*" && mo === "*" && w === "*" && /^\d+$/.test(m.slice(2))) return tr("workflows.cron_every_minutes", { n: m.slice(2) });
-  if (m === "0" && h.startsWith("*/") && d === "*" && mo === "*" && w === "*" && /^\d+$/.test(h.slice(2))) return tr("workflows.cron_every_hours", { n: h.slice(2) });
+  if (m.startsWith("*/") && h === "*" && d === "*" && mo === "*" && w === "*" && /^\d+$/.test(m.slice(2)))
+    return tr("workflows.cron_every_minutes", { n: m.slice(2) });
+  if (m === "0" && h.startsWith("*/") && d === "*" && mo === "*" && w === "*" && /^\d+$/.test(h.slice(2)))
+    return tr("workflows.cron_every_hours", { n: h.slice(2) });
   if (!fixed(m) || !fixed(h) || mo !== "*") return null;
   const at = tr("workflows.cron_at", { hour: pad(Number(h)), minute: pad(Number(m)) });
   const DAY_NAMES = dayNames();

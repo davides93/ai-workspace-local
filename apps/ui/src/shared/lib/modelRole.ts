@@ -18,20 +18,30 @@ export function modelRoleId(model: Pick<LocalModel, "format" | "params_b"> | und
 
 export function modelRoleLabel(id: ModelRoleId): string {
   switch (id) {
-    case "system": return t("lib.ruolo_integrato");
-    case "light": return t("lib.ruolo_leggero");
-    case "fast": return t("lib.ruolo_veloce");
-    case "smart": return t("lib.ruolo_intelligente");
+    case "system":
+      return t("lib.ruolo_integrato");
+    case "light":
+      return t("lib.ruolo_leggero");
+    case "fast":
+      return t("lib.ruolo_veloce");
+    case "smart":
+      return t("lib.ruolo_intelligente");
   }
 }
 
 /** The local model a profile uses, by its id. */
-export function modelOfProfile(profile: Pick<InferenceProfile, "model"> | null | undefined, models: LocalModel[]): LocalModel | undefined {
+export function modelOfProfile(
+  profile: Pick<InferenceProfile, "model"> | null | undefined,
+  models: LocalModel[],
+): LocalModel | undefined {
   return profile?.model ? models.find((m) => m.id === profile.model) : undefined;
 }
 
 /** Label of the role of the model a profile uses; undefined when the model is not on disk or its size is not known. */
-export function profileRoleLabel(profile: Pick<InferenceProfile, "model"> | null | undefined, models: LocalModel[]): string | undefined {
+export function profileRoleLabel(
+  profile: Pick<InferenceProfile, "model"> | null | undefined,
+  models: LocalModel[],
+): string | undefined {
   const id = modelRoleId(modelOfProfile(profile, models));
   return id ? modelRoleLabel(id) : undefined;
 }

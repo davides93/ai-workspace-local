@@ -55,7 +55,7 @@ describe("i18n-scan.mjs", () => {
         '      <p>{"Testo espressione"}</p>',
         "      <p>{`Template statico`}</p>",
         '      <input placeholder="Cerca elementi" data-testid="search" />',
-        '      <span title={`Suggerimento rapido`}>12345</span>',
+        "      <span title={`Suggerimento rapido`}>12345</span>",
         "    </section>",
         "  );",
         "}",
@@ -88,12 +88,7 @@ describe("i18n-extract.mjs", () => {
   it("supports --dry without mutating source files, catalogs, or manifest", () => {
     const srcRoot = makeTempDir("aiw-i18n-dry-src-");
     const scratch = makeTempDir("aiw-i18n-dry-scratch-");
-    const original = [
-      "export function Panel() {",
-      "  return <button>Salva adesso</button>;",
-      "}",
-      "",
-    ].join("\n");
+    const original = ["export function Panel() {", "  return <button>Salva adesso</button>;", "}", ""].join("\n");
     const target = writeFixture(srcRoot, "features/demo/Panel.tsx", original);
 
     const stdout = runNode(EXTRACT_SCRIPT, ["--dry", target], {
@@ -118,12 +113,12 @@ describe("i18n-extract.mjs", () => {
         "",
         "declare function toast(msg: string): void;",
         "",
-        "const MODULE_ITEM = { label: \"Etichetta modulo\" };",
+        'const MODULE_ITEM = { label: "Etichetta modulo" };',
         "",
         "export function Editor({ ok, items, fallback, action }: { ok: boolean; items: { count: number }; fallback?: string; action: string }) {",
         "  const notify = () => {",
         '    toast("Operazione completata");',
-        '    if (!ok) throw new Error(`Errore su ${items.count} elementi`);',
+        "    if (!ok) throw new Error(`Errore su ${items.count} elementi`);",
         "  };",
         '  const cfg = { label: ok ? "Attivo" : "Spento", hint: fallback ?? "Valore predefinito" };',
         "  return (",
@@ -131,7 +126,7 @@ describe("i18n-extract.mjs", () => {
         "      <p>Premi <kbd>Esc</kbd> per {action}</p>",
         '      <input placeholder="Cerca elementi" aria-label={ok ? "Apri menu" : "Chiudi menu"} />',
         '      <span>{ok && "Stato confermato"}</span>',
-        '      <button onClick={notify}>{cfg.label}</button>',
+        "      <button onClick={notify}>{cfg.label}</button>",
         "    </section>",
         "  );",
         "}",

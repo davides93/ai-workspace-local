@@ -1,14 +1,18 @@
-import { Suspense } from "react";
 import { render, screen } from "@testing-library/react";
+import { Suspense } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createLazyView, ROUTES } from "./routes";
 
+function SampleView() {
+  return <h1>Sample view loaded</h1>;
+}
+
+function RecoveredView() {
+  return <h1>Recovered view</h1>;
+}
+
 describe("ROUTES preload", () => {
   it("invokes the route module loader once and reuses the same load when React.lazy mounts the view", async () => {
-    function SampleView() {
-      return <h1>Sample view loaded</h1>;
-    }
-
     const load = vi.fn(async () => ({ SampleView }));
     const { View, preload } = createLazyView(load, "SampleView");
 
@@ -30,10 +34,6 @@ describe("ROUTES preload", () => {
   });
 
   it("clears the memoized promise if preload rejects so a subsequent attempt can retry", async () => {
-    function RecoveredView() {
-      return <h1>Recovered view</h1>;
-    }
-
     const load = vi
       .fn<() => Promise<{ RecoveredView: typeof RecoveredView }>>()
       .mockRejectedValueOnce(new Error("transient chunk error"))

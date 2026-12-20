@@ -1,4 +1,4 @@
-import { t, type MessageKey } from "../i18n";
+import { type MessageKey, t } from "../i18n";
 import { formatMb } from "../lib/format";
 
 export type ErrorParams = Record<string, unknown>;
@@ -90,7 +90,11 @@ export function translateApiError(code?: string, params?: ErrorParams, fallback 
  * Formats a router exclusion reason in the active UI locale using `reason_code` + `reason_params`,
  * falling back to the legacy `reason` string when no known code is present.
  */
-export function formatRouteExclusion(ex: { reason?: string; reason_code?: string; reason_params?: ErrorParams }): string {
+export function formatRouteExclusion(ex: {
+  reason?: string;
+  reason_code?: string;
+  reason_params?: ErrorParams;
+}): string {
   const code = ex.reason_code;
   const key = code ? ROUTER_EXCLUSION_KEYS[code] : undefined;
   if (!key) return ex.reason ?? "";

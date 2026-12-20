@@ -14,9 +14,9 @@
 //
 // It prints `n|Italian` lines for the entries it added; the English wording goes into
 // messages/en/<area>.ts (see scripts/i18n-apply-en.mjs, which takes `n|English` lines).
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   forEachChild,
   getJsxExpression,
@@ -65,21 +65,196 @@ const skipArg = args.find((a) => a.startsWith("--skip="));
 const skipText = skipArg ? new RegExp(skipArg.slice(7)) : null;
 const targets = args.filter((a) => !a.startsWith("--"));
 
-const SKIP_ATTRS = new Set(["className", "key", "id", "htmlFor", "to", "href", "name", "type", "role", "variant", "tone", "size", "icon", "value", "data-testid", "style", "target", "rel", "autoComplete", "inputMode", "method", "kind", "mode", "align", "dir", "viewBox", "d", "fill", "stroke", "width", "height", "idPrefix", "tag", "as", "accept", "pattern", "src", "lang", "format", "layout"]);
-const SKIP_PROPS = new Set(["id", "key", "kind", "type", "tone", "icon", "to", "href", "path", "url", "value", "method", "className", "class", "lang", "scope", "field", "route", "selector", "event", "format", "mode", "status", "state", "group", "level", "source", "origin", "category", "role"]);
-const SKIP_CALLEES = /^(t|tr|tNode|trNode|labelMap|tFields|useT|console\.\w+|describe|it|test|expect|require|cx|clsx|classNames|fetch|invoke|open|setItem|getItem|removeItem|querySelector|querySelectorAll|setAttribute|getAttribute|addEventListener|removeEventListener|URL|RegExp|Symbol|isoDate|JSON\.parse|JSON\.stringify|encodeURIComponent|decodeURIComponent|navigate|go|setQuery|splitKeywords)$/;
-const SKIP_METHODS = new Set(["includes", "startsWith", "endsWith", "indexOf", "lastIndexOf", "split", "join", "replace", "replaceAll", "match", "matchAll", "test", "localeCompare", "get", "set", "has", "add", "delete", "append", "padStart", "padEnd", "repeat", "toLowerCase", "normalize", "concat", "getItem", "setItem", "removeItem", "querySelector", "closest", "contains", "setAttribute", "getAttribute", "addEventListener", "removeEventListener", "toLocaleString", "toLocaleDateString", "toLocaleTimeString", "DateTimeFormat", "NumberFormat", "PluralRules", "ListFormat", "RelativeTimeFormat", "invalidateQueries", "setQueryData", "getQueryData", "prefetchQuery", "ensureQueryData", "open", "log", "warn", "error"]);
-const TEXT_ATTRS = new Set(["data-label", "aria-label", "aria-description", "placeholder", "title", "alt", "label", "hint", "description", "subtitle", "legend", "emptyText", "empty", "confirmLabel", "addLabel", "saveLabel", "valuePlaceholder", "blocker", "subject", "noun"]);
-const TEXT_PROPS = new Set(["label", "title", "description", "hint", "placeholder", "empty", "emptyText", "subtitle", "caption", "heading", "header", "message", "summary", "detail", "reason"]);
+const SKIP_ATTRS = new Set([
+  "className",
+  "key",
+  "id",
+  "htmlFor",
+  "to",
+  "href",
+  "name",
+  "type",
+  "role",
+  "variant",
+  "tone",
+  "size",
+  "icon",
+  "value",
+  "data-testid",
+  "style",
+  "target",
+  "rel",
+  "autoComplete",
+  "inputMode",
+  "method",
+  "kind",
+  "mode",
+  "align",
+  "dir",
+  "viewBox",
+  "d",
+  "fill",
+  "stroke",
+  "width",
+  "height",
+  "idPrefix",
+  "tag",
+  "as",
+  "accept",
+  "pattern",
+  "src",
+  "lang",
+  "format",
+  "layout",
+]);
+const SKIP_PROPS = new Set([
+  "id",
+  "key",
+  "kind",
+  "type",
+  "tone",
+  "icon",
+  "to",
+  "href",
+  "path",
+  "url",
+  "value",
+  "method",
+  "className",
+  "class",
+  "lang",
+  "scope",
+  "field",
+  "route",
+  "selector",
+  "event",
+  "format",
+  "mode",
+  "status",
+  "state",
+  "group",
+  "level",
+  "source",
+  "origin",
+  "category",
+  "role",
+]);
+const SKIP_CALLEES =
+  /^(t|tr|tNode|trNode|labelMap|tFields|useT|console\.\w+|describe|it|test|expect|require|cx|clsx|classNames|fetch|invoke|open|setItem|getItem|removeItem|querySelector|querySelectorAll|setAttribute|getAttribute|addEventListener|removeEventListener|URL|RegExp|Symbol|isoDate|JSON\.parse|JSON\.stringify|encodeURIComponent|decodeURIComponent|navigate|go|setQuery|splitKeywords)$/;
+const SKIP_METHODS = new Set([
+  "includes",
+  "startsWith",
+  "endsWith",
+  "indexOf",
+  "lastIndexOf",
+  "split",
+  "join",
+  "replace",
+  "replaceAll",
+  "match",
+  "matchAll",
+  "test",
+  "localeCompare",
+  "get",
+  "set",
+  "has",
+  "add",
+  "delete",
+  "append",
+  "padStart",
+  "padEnd",
+  "repeat",
+  "toLowerCase",
+  "normalize",
+  "concat",
+  "getItem",
+  "setItem",
+  "removeItem",
+  "querySelector",
+  "closest",
+  "contains",
+  "setAttribute",
+  "getAttribute",
+  "addEventListener",
+  "removeEventListener",
+  "toLocaleString",
+  "toLocaleDateString",
+  "toLocaleTimeString",
+  "DateTimeFormat",
+  "NumberFormat",
+  "PluralRules",
+  "ListFormat",
+  "RelativeTimeFormat",
+  "invalidateQueries",
+  "setQueryData",
+  "getQueryData",
+  "prefetchQuery",
+  "ensureQueryData",
+  "open",
+  "log",
+  "warn",
+  "error",
+]);
+const TEXT_ATTRS = new Set([
+  "data-label",
+  "aria-label",
+  "aria-description",
+  "placeholder",
+  "title",
+  "alt",
+  "label",
+  "hint",
+  "description",
+  "subtitle",
+  "legend",
+  "emptyText",
+  "empty",
+  "confirmLabel",
+  "addLabel",
+  "saveLabel",
+  "valuePlaceholder",
+  "blocker",
+  "subject",
+  "noun",
+]);
+const TEXT_PROPS = new Set([
+  "label",
+  "title",
+  "description",
+  "hint",
+  "placeholder",
+  "empty",
+  "emptyText",
+  "subtitle",
+  "caption",
+  "heading",
+  "header",
+  "message",
+  "summary",
+  "detail",
+  "reason",
+]);
 const SKIP_TAGS = new Set(["code", "kbd", "pre", "samp", "style", "script"]);
 const letters = /\p{L}/u;
 
 const files = [];
 const walk = (p) => {
-  if (statSync(p).isDirectory()) readdirSync(p).forEach((f) => walk(join(p, f)));
-  else if (/\.tsx?$/.test(p) && !/\.test\.tsx?$/.test(p) && !p.endsWith(".d.ts") && !p.includes(`${sep}i18n${sep}`) && !p.includes(`${sep}mock${sep}`)) files.push(p);
+  if (statSync(p).isDirectory())
+    readdirSync(p).forEach((f) => {
+      walk(join(p, f));
+    });
+  else if (
+    /\.tsx?$/.test(p) &&
+    !/\.test\.tsx?$/.test(p) &&
+    !p.endsWith(".d.ts") &&
+    !p.includes(`${sep}i18n${sep}`) &&
+    !p.includes(`${sep}mock${sep}`)
+  )
+    files.push(p);
 };
-targets.forEach((t) => walk(resolve(t)));
+targets.forEach((t) => {
+  walk(resolve(t));
+});
 
 function areaOf(file) {
   const rel = relative(SRC, file).split(sep);
@@ -109,7 +284,17 @@ function catalog(area) {
   return c;
 }
 const slug = (text) => {
-  const s = text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\{[^}]*\}/g, " ").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean).slice(0, 5).join("_");
+  const s = text
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\{[^}]*\}/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 5)
+    .join("_");
   return s || "text";
 };
 function keyFor(area, text) {
@@ -150,7 +335,8 @@ const containsJsx = (n) => {
   let found = false;
   (function v(x) {
     if (found) return;
-    if (isJsxElement(x) || isJsxSelfClosingElement(x) || isJsxFragment(x) || isArrowOrFunctionExpression(x)) found = true;
+    if (isJsxElement(x) || isJsxSelfClosingElement(x) || isJsxFragment(x) || isArrowOrFunctionExpression(x))
+      found = true;
     else forEachChild(x, v);
   })(n);
   return found;
@@ -167,11 +353,17 @@ for (const file of files) {
   const src = readFileSync(file, "utf8");
   const program = parseSource(src, { tsx: file.endsWith("x") });
   const area = areaOf(file);
-  const usesT = (() => { let u = false; (function v(n) { if (isIdentifier(n) && n.name === "t") u = true; forEachChild(n, v); })(program); return u; })();
+  const usesT = (() => {
+    let u = false;
+    (function v(n) {
+      if (isIdentifier(n) && n.name === "t") u = true;
+      forEachChild(n, v);
+    })(program);
+    return u;
+  })();
   const fn = usesT && !/import\s*\{[^}]*\bt as tr\b/.test(src) ? "tr" : "t";
   const edits = [];
   let usesNode = false;
-  let usesGetter = false;
   let skippedModule = 0;
 
   const paramName = (e, used) => {
@@ -241,7 +433,11 @@ for (const file of files) {
     if (!worthy(text)) return false;
     const clean = text.trim();
     if (skipText && skipText.test(clean)) return false;
-    if (/\s/.test(clean)) return !/^[\w.\/:@#~=&?%$<>,|*+-]+(\s[\w.\/:@#~=&?%$<>,|*+-]+)*$/.test(clean) || /[A-Za-zÀ-ÿ]{4,}\s+[A-Za-zÀ-ÿ]{3,}/.test(clean);
+    if (/\s/.test(clean))
+      return (
+        !/^[\w./:@#~=&?%$<>,|*+-]+(\s[\w./:@#~=&?%$<>,|*+-]+)*$/.test(clean) ||
+        /[A-Za-zÀ-ÿ]{4,}\s+[A-Za-zÀ-ÿ]{3,}/.test(clean)
+      );
     return /^[A-ZÀ-Ù][a-zà-ù]{3,}$/.test(clean);
   }
   function sweepOk(node, text, force) {
@@ -267,10 +463,15 @@ for (const file of files) {
     let text;
     if (isStaticString(node)) text = staticStringValue(node);
     else if (isTemplateExpression(node)) {
-      text = (node.quasis[0].value.cooked ?? node.quasis[0].value.raw) +
-        node.quasis.slice(1).map((q) => "x" + (q.value.cooked ?? q.value.raw)).join("");
+      text =
+        (node.quasis[0].value.cooked ?? node.quasis[0].value.raw) +
+        node.quasis
+          .slice(1)
+          .map((q) => "x" + (q.value.cooked ?? q.value.raw))
+          .join("");
     } else return false;
-    const parProp = isPropertyAssignment(node.parent) && node.parent.value === node && TEXT_PROPS.has(getText(node.parent.key, src));
+    const parProp =
+      isPropertyAssignment(node.parent) && node.parent.value === node && TEXT_PROPS.has(getText(node.parent.key, src));
     if (!sweepOk(node, text, parProp)) return false;
     if (isTemplateExpression(node) && node.expressions.some((ex) => hasWorthyString(ex))) {
       moduleLeft.push(`${relative(SRC, file)}:${getLine(node)} template with nested text`);
@@ -279,7 +480,10 @@ for (const file of files) {
     const r = convertExpr(node);
     if (r === null) return false;
     const mod = !insideFunction(node);
-    if (!mod) { replace(node, isJsxAttribute(node.parent) ? `{${r}}` : r); return true; }
+    if (!mod) {
+      replace(node, isJsxAttribute(node.parent) ? `{${r}}` : r);
+      return true;
+    }
     const par = node.parent;
     if (isPropertyAssignment(par) && par.value === node && (isIdentifier(par.key) || isStringLiteral(par.key))) {
       edits.push({ start: par.start, end: par.end, text: `get ${getText(par.key, src)}() { return ${r}; }` });
@@ -290,7 +494,9 @@ for (const file of files) {
   }
 
   function visit(node) {
-    if (sweep && trySweep(node)) { if (!insideFunction(node) && isPropertyAssignment(node.parent)) usesGetter = true; return; }
+    if (sweep && trySweep(node)) {
+      return;
+    }
     const fnScope = insideFunction(node);
     if ((isJsxElement(node) || isJsxFragment(node)) && fnScope) {
       const tag = isJsxElement(node) ? getText(node.openingElement.name, src) : "";
@@ -307,9 +513,27 @@ for (const file of files) {
         // A "simple" element inside the text (<b>word</b>, <kbd>Esc</kbd>, <Icon/>) becomes a {slot}.
         const simpleEl = (k) =>
           isJsxSelfClosingElement(k) ||
-          (isJsxElement(k) && k.children.length <= 1 && k.children.every((c) => isJsxText(c) && !/[{}]/.test(getText(c, src))) &&
-            k.openingElement.attributes.every((pr) => isJsxAttribute(pr) && (!pr.value || isStringLiteral(pr.value) || (isJsxExpression(pr.value) && getJsxExpression(pr.value) && !containsJsx(getJsxExpression(pr.value))))));
-        const ok = mid.length > 0 && mid.some(hasLetters) && mid.every((k) => isJsxText(k) || simpleEl(k) || (isJsxExpression(k) && getJsxExpression(k) && !containsJsx(getJsxExpression(k))));
+          (isJsxElement(k) &&
+            k.children.length <= 1 &&
+            k.children.every((c) => isJsxText(c) && !/[{}]/.test(getText(c, src))) &&
+            k.openingElement.attributes.every(
+              (pr) =>
+                isJsxAttribute(pr) &&
+                (!pr.value ||
+                  isStringLiteral(pr.value) ||
+                  (isJsxExpression(pr.value) &&
+                    getJsxExpression(pr.value) &&
+                    !containsJsx(getJsxExpression(pr.value)))),
+            ));
+        const ok =
+          mid.length > 0 &&
+          mid.some(hasLetters) &&
+          mid.every(
+            (k) =>
+              isJsxText(k) ||
+              simpleEl(k) ||
+              (isJsxExpression(k) && getJsxExpression(k) && !containsJsx(getJsxExpression(k))),
+          );
         if (ok) {
           let text = "";
           const params = [];
@@ -319,22 +543,42 @@ for (const file of files) {
             if (isJsxText(k)) text += jsxText(getText(k, src));
             else if (isJsxExpression(k)) {
               const ex = getJsxExpression(k);
-              if (isStaticString(ex)) { text += staticStringValue(ex); continue; }
-              if (isCallExpression(ex) && ["t", "tr"].includes(getText(ex.callee, src)) && ex.arguments.length === 1 && isStringLiteral(ex.arguments[0]) && catalog(area).entries.has(ex.arguments[0].value)) {
+              if (isStaticString(ex)) {
+                text += staticStringValue(ex);
+                continue;
+              }
+              if (
+                isCallExpression(ex) &&
+                ["t", "tr"].includes(getText(ex.callee, src)) &&
+                ex.arguments.length === 1 &&
+                isStringLiteral(ex.arguments[0]) &&
+                catalog(area).entries.has(ex.arguments[0].value)
+              ) {
                 text += catalog(area).entries.get(ex.arguments[0].value);
                 continue;
               }
               const exText = getText(ex, src);
-              if (exText.includes("\n")) { text = null; break; }
+              if (exText.includes("\n")) {
+                text = null;
+                break;
+              }
               const name = paramName(ex, used);
               params.push({ name, expr: exText });
               text += `{${name}}`;
             } else {
-              const name = paramName(isJsxElement(k) ? getText(k.openingElement.name, src).toLowerCase().replace(/[^a-z0-9]/g, "") || "el" : "el", used);
+              const name = paramName(
+                isJsxElement(k)
+                  ? getText(k.openingElement.name, src)
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]/g, "") || "el"
+                  : "el",
+                used,
+              );
               let slotSrc = getText(k, src);
               if (isJsxElement(k) && k.children.length === 1 && isJsxText(k.children[0])) {
                 const inner = jsxText(getText(k.children[0], src));
-                if (worthy(inner)) slotSrc = `${getText(k.openingElement, src)}{${call(inner, [])}}${getText(k.closingElement, src)}`;
+                if (worthy(inner))
+                  slotSrc = `${getText(k.openingElement, src)}{${call(inner, [])}}${getText(k.closingElement, src)}`;
               }
               slots.push({ name, src: slotSrc });
               text += `{${name}}`;
@@ -347,7 +591,8 @@ for (const file of files) {
             const core = text.trim();
             const mk = (c) => c;
             let expr = call(core, params);
-            if (slots.length) expr = `${fn === "tr" ? "trNode" : "tNode"}("${keyFor(area, core)}", { ${slots.map((sl) => `${sl.name}: ${sl.src}`).join(", ")} }${params.length ? `, { ${params.map((p) => (p.name === p.expr ? p.name : `${p.name}: ${p.expr}`)).join(", ")} }` : ""})`;
+            if (slots.length)
+              expr = `${fn === "tr" ? "trNode" : "tNode"}("${keyFor(area, core)}", { ${slots.map((sl) => `${sl.name}: ${sl.src}`).join(", ")} }${params.length ? `, { ${params.map((p) => (p.name === p.expr ? p.name : `${p.name}: ${p.expr}`)).join(", ")} }` : ""})`;
             edits.push({ start: mid[0].start, end: mid[mid.length - 1].end, text: `${lead}{${mk(expr)}}${trail}` });
             usesNode ||= slots.length > 0;
             return;
@@ -355,11 +600,23 @@ for (const file of files) {
         }
       }
     }
-    if (isJsxExpression(node) && getJsxExpression(node) && fnScope && node.parent && (isJsxElement(node.parent) || isJsxFragment(node.parent))) {
+    if (
+      isJsxExpression(node) &&
+      getJsxExpression(node) &&
+      fnScope &&
+      node.parent &&
+      (isJsxElement(node.parent) || isJsxFragment(node.parent))
+    ) {
       const ex = getJsxExpression(node);
       const r = convertExpr(ex);
-      if (r !== null && !isStringLiteral(ex)) { replace(ex, r); return; }
-      if (r !== null) { replace(ex, r); return; }
+      if (r !== null && !isStringLiteral(ex)) {
+        replace(ex, r);
+        return;
+      }
+      if (r !== null) {
+        replace(ex, r);
+        return;
+      }
     }
     if (isJsxAttribute(node) && node.value && fnScope) {
       const name = getText(node.name, src);
@@ -372,11 +629,20 @@ for (const file of files) {
         const ex = getJsxExpression(init);
         if (ex) {
           const r = convertExpr(ex);
-          if (r !== null) { replace(ex, r); return; }
+          if (r !== null) {
+            replace(ex, r);
+            return;
+          }
         }
       }
     }
-    if (isCallExpression(node) && fnScope && isIdentifier(node.callee) && node.callee.name === "toast" && node.arguments[0]) {
+    if (
+      isCallExpression(node) &&
+      fnScope &&
+      isIdentifier(node.callee) &&
+      node.callee.name === "toast" &&
+      node.arguments[0]
+    ) {
       const r = convertExpr(node.arguments[0]);
       if (r !== null) replace(node.arguments[0], r);
     }
@@ -387,7 +653,10 @@ for (const file of files) {
     if (isPropertyAssignment(node) && TEXT_PROPS.has(getText(node.key, src))) {
       if (fnScope) {
         const r = convertExpr(node.value);
-        if (r !== null) { replace(node.value, r); return; }
+        if (r !== null) {
+          replace(node.value, r);
+          return;
+        }
       } else if (isStringLiteral(node.value) && worthy(node.value.value)) skippedModule++;
     }
     forEachChild(node, visit);
@@ -395,7 +664,10 @@ for (const file of files) {
   visit(program);
 
   for (const m of moduleLeft) report.push(`MANUAL ${m}`);
-  if (skippedModule) report.push(`${relative(SRC, file)}: ${skippedModule} module-level literal(s) left (convert to a function by hand)`);
+  if (skippedModule)
+    report.push(
+      `${relative(SRC, file)}: ${skippedModule} module-level literal(s) left (convert to a function by hand)`,
+    );
   if (!edits.length) continue;
   // drop edits nested in others
   edits.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -408,14 +680,21 @@ for (const file of files) {
   const wanted = [fn === "tr" ? "t as tr" : "t", ...(usesNode ? [fn === "tr" ? "tNode as trNode" : "tNode"] : [])];
   const existing = out.match(/import \{([^}]*)\} from "((?:\.\.?\/)+(?:[\w./-]*\/)?(?:shared\/)?i18n)";/);
   if (existing) {
-    const have = existing[1].split(",").map((x) => x.trim()).filter(Boolean);
+    const have = existing[1]
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
     const merged = [...have, ...wanted.filter((w) => !have.includes(w))];
     out = out.replace(existing[0], `import { ${merged.join(", ")} } from "${existing[2]}";`);
   } else {
     const imports = [...out.matchAll(/^import[^;]*;\s*$/gm)];
     const at = imports.length ? imports[imports.length - 1].index + imports[imports.length - 1][0].length : 0;
     const rel = importPath.startsWith(".") ? importPath : `./${importPath}`;
-    out = out.slice(0, at) + `${at ? "\n" : ""}import { ${wanted.join(", ")} } from "${rel}";` + (at ? "" : "\n") + out.slice(at);
+    out =
+      out.slice(0, at) +
+      `${at ? "\n" : ""}import { ${wanted.join(", ")} } from "${rel}";` +
+      (at ? "" : "\n") +
+      out.slice(at);
   }
   totalEdits += clean.length;
   if (!dry) writeFileSync(file, out);
@@ -430,7 +709,10 @@ for (const [area, c] of catalogs) {
   if (!dry) {
     mkdirSync(join(MSG, "it"), { recursive: true });
     const body = [...c.entries].map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},`).join("\n");
-    writeFileSync(join(MSG, "it", `${area}.ts`), `// Italian messages of "${area}" (source of truth). One entry per line.\nexport const ${area.replace(/[^A-Za-z0-9]/g, "_")}It = {\n${body}\n} as const;\n`);
+    writeFileSync(
+      join(MSG, "it", `${area}.ts`),
+      `// Italian messages of "${area}" (source of truth). One entry per line.\nexport const ${area.replace(/[^A-Za-z0-9]/g, "_")}It = {\n${body}\n} as const;\n`,
+    );
   }
   for (const k of c.added) {
     n++;

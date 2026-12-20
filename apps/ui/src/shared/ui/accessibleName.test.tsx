@@ -13,6 +13,7 @@ vi.mock("../../app/navigation", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../../app/navigation")>();
   return { ...mod, hasNavigation: vi.fn(mod.hasNavigation) };
 });
+
 import { ChatHeader } from "../../features/chat/components/ChatHeader";
 import { SessionList } from "../../features/chat/components/SessionList";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
@@ -66,7 +67,11 @@ describe("accessible-name primitives", () => {
     expect(btn).not.toHaveAttribute("aria-label");
     expect(btn.querySelector(".sr-only")?.textContent).toBe("Ollama");
 
-    rerender(<Button disabled srSuffix="Ollama">Starting…</Button>);
+    rerender(
+      <Button disabled srSuffix="Ollama">
+        Starting…
+      </Button>,
+    );
     expect(screen.getByRole("button", { name: "Starting… Ollama" })).toBeDisabled();
   });
 
@@ -121,8 +126,7 @@ describe("accessible-name primitives", () => {
     vi.spyOn(oneApi, "proposals").mockResolvedValue([makeOpenProposal("p1")]);
     const { container: oneContainer, unmount: unmountOne } = renderIn(
       <a href="#/inbox">
-        <span>Inbox</span>{" "}
-        <InboxBadge />
+        <span>Inbox</span> <InboxBadge />
       </a>,
       oneApi,
     );
@@ -170,9 +174,7 @@ describe("accessible-name primitives", () => {
       />,
       withProposals,
     );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument());
     const sessionMenuBtn = screen.getByRole("button", { name: "Altro 2 proposte in attesa" });
     expect(sessionMenuBtn).not.toHaveAttribute("aria-label");
     expect(c1.querySelector(".ws-foot-menu-wrap .nav-badge")).toHaveAttribute("aria-hidden", "true");
@@ -358,7 +360,8 @@ describe("static ARIA guard", () => {
     expect(findProhibitedAriaLabels(`<div\n  className="box"\n  aria-label="Box"\n/>`)).toHaveLength(1);
     expect(findProhibitedAriaLabels(`<div role="generic" aria-label="Box" />`)).toHaveLength(1);
     expect(findProhibitedAriaLabels(`<div role="group" aria-label="Box" />`)).toHaveLength(0);
-    expect(findProhibitedAriaLabels(`<div {...(ok ? { role: "application", "aria-label": "Viewer" } : {})} />`)).toHaveLength(0);
+    expect(
+      findProhibitedAriaLabels(`<div {...(ok ? { role: "application", "aria-label": "Viewer" } : {})} />`),
+    ).toHaveLength(0);
   });
 });
-

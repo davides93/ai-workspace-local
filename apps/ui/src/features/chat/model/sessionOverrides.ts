@@ -50,17 +50,19 @@ export function validateSystemPrompt(raw: string): OverrideValidation<string> {
 /** Returns `true` when any sampling or context override is set. */
 export function hasInferenceOverrides(ov?: InferenceOverrides | null): boolean {
   if (!ov) return false;
-  return ov.temperature !== undefined || ov.top_p !== undefined || ov.max_tokens !== undefined || ov.context !== undefined;
+  return (
+    ov.temperature !== undefined || ov.top_p !== undefined || ov.max_tokens !== undefined || ov.context !== undefined
+  );
 }
 
 /** Returns `true` when any per-session control (profile, mode, sampling params, or system prompt) is customized. */
 export function hasSessionOverrides(session?: Session | null): boolean {
   if (!session) return false;
   return (
-    session.profile !== undefined
-    || session.mode !== undefined
-    || hasInferenceOverrides(session.inference_overrides)
-    || (session.system_prompt !== undefined && session.system_prompt.trim().length > 0)
+    session.profile !== undefined ||
+    session.mode !== undefined ||
+    hasInferenceOverrides(session.inference_overrides) ||
+    (session.system_prompt !== undefined && session.system_prompt.trim().length > 0)
   );
 }
 
@@ -68,7 +70,7 @@ export function hasSessionOverrides(session?: Session | null): boolean {
 export function hasAdvancedOverrides(session?: Session | null): boolean {
   if (!session) return false;
   return (
-    hasInferenceOverrides(session.inference_overrides)
-    || (session.system_prompt !== undefined && session.system_prompt.trim().length > 0)
+    hasInferenceOverrides(session.inference_overrides) ||
+    (session.system_prompt !== undefined && session.system_prompt.trim().length > 0)
   );
 }

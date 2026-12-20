@@ -1,7 +1,7 @@
-import { useRef, type FocusEvent, type KeyboardEvent } from "react";
+import { type FocusEvent, type KeyboardEvent, useRef } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
-import { dismissToast, pauseToast, resumeToast, useToasts, type ToastItem } from "../lib/toast";
+import { dismissToast, pauseToast, resumeToast, type ToastItem, useToasts } from "../lib/toast";
 import { IconButton } from "./Button";
 
 function ToastCard({ item }: { item: ToastItem }) {
@@ -68,14 +68,18 @@ export function ToastHost() {
   return createPortal(
     <div className="toasts">
       <div role="status" aria-live="polite" aria-atomic="true">
-        {toasts.filter((item) => !item.tone).map((item) => (
-          <ToastCard key={item.id} item={item} />
-        ))}
+        {toasts
+          .filter((item) => !item.tone)
+          .map((item) => (
+            <ToastCard key={item.id} item={item} />
+          ))}
       </div>
       <div role="alert" aria-live="assertive" aria-atomic="true">
-        {toasts.filter((item) => item.tone).map((item) => (
-          <ToastCard key={item.id} item={item} />
-        ))}
+        {toasts
+          .filter((item) => item.tone)
+          .map((item) => (
+            <ToastCard key={item.id} item={item} />
+          ))}
       </div>
     </div>,
     document.body,

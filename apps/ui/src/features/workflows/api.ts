@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { WorkflowDef, WorkflowRun } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { WorkflowDef, WorkflowRun } from "../../shared/api/types";
-
-import { t } from "../../shared/i18n";
 /** Poll interval of the workflow runs, used only while one of them is still going. */
 export const WORKFLOW_RUNS_POLL_MS = 2_000;
 
-export const isActiveRun = (r: Pick<WorkflowRun, "status">): boolean => r.status === "running" || r.status === "waiting_approval";
+export const isActiveRun = (r: Pick<WorkflowRun, "status">): boolean =>
+  r.status === "running" || r.status === "waiting_approval";
 
 export function useWorkflows() {
   const api = useApi();
@@ -88,7 +88,10 @@ export function useRunWorkflow() {
     mutationFn: (w: Pick<WorkflowDef, "id" | "inputs">) => api.runWorkflow(w.id, w.inputs),
     onSuccess: (run) => {
       toast(t("workflows.workflow_avviato"));
-      qc.setQueryData<WorkflowRun[]>(qk.workflows.runs(), (list) => [run, ...(list ?? []).filter((r) => r.id !== run.id)]);
+      qc.setQueryData<WorkflowRun[]>(qk.workflows.runs(), (list) => [
+        run,
+        ...(list ?? []).filter((r) => r.id !== run.id),
+      ]);
       void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
     },
   });
@@ -99,11 +102,15 @@ export function useResumeWorkflowRun() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; force?: boolean }) => api.resumeWorkflowRun(v.id, v.force ? { force: true } : undefined),
+    mutationFn: (v: { id: string; force?: boolean }) =>
+      api.resumeWorkflowRun(v.id, v.force ? { force: true } : undefined),
     meta: { handled: true },
     onSuccess: (run) => {
       toast(t("inbox.routines_resumed"));
-      qc.setQueryData<WorkflowRun[]>(qk.workflows.runs(), (list) => list?.map((r) => (r.id === run.id ? run : r)) ?? [run]);
+      qc.setQueryData<WorkflowRun[]>(
+        qk.workflows.runs(),
+        (list) => list?.map((r) => (r.id === run.id ? run : r)) ?? [run],
+      );
       void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
     },
     onError: (e) => toast(t("inbox.routines_err_resume", { error: errorMessage(e) }), "crit"),
@@ -119,7 +126,10 @@ export function useCancelWorkflowRun() {
     meta: { handled: true },
     onSuccess: (run) => {
       toast(t("inbox.routines_cancelled"));
-      qc.setQueryData<WorkflowRun[]>(qk.workflows.runs(), (list) => list?.map((r) => (r.id === run.id ? run : r)) ?? [run]);
+      qc.setQueryData<WorkflowRun[]>(
+        qk.workflows.runs(),
+        (list) => list?.map((r) => (r.id === run.id ? run : r)) ?? [run],
+      );
       void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
     },
     onError: (e) => toast(t("inbox.routines_err_cancel", { error: errorMessage(e) }), "crit"),

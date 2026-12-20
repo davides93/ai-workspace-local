@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forceLocale } from "../i18n";
-import { MockTransport } from "../api/mock";
-import { renderIn } from "../../test-utils/render";
 import { UpdatePanel } from "../../features/settings/components/UpdatePanel";
+import { renderIn } from "../../test-utils/render";
+import { MockTransport } from "../api/mock";
+import { forceLocale } from "../i18n";
 import { loadKatex, Markdown } from "./Markdown";
 import { ScrollRegion } from "./ScrollRegion";
 
@@ -81,7 +81,13 @@ describe("ScrollRegion", () => {
     globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
     const { container } = render(
       <ScrollRegion label="Tabella" className="md-table">
-        <table><tbody><tr><td>Wide</td></tr></tbody></table>
+        <table>
+          <tbody>
+            <tr>
+              <td>Wide</td>
+            </tr>
+          </tbody>
+        </table>
       </ScrollRegion>,
     );
 

@@ -1,5 +1,5 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentList } from "../../features/agents/components/AgentList";
@@ -10,9 +10,9 @@ import { RuntimesView } from "../../features/runtimes/RuntimesView";
 import { SettingsView } from "../../features/settings/SettingsView";
 import { MemoryPanel } from "../../features/teach/components/MemoryPanel";
 import { WorkflowList } from "../../features/workflows/components/WorkflowList";
+import { renderIn } from "../../test-utils/render";
 import { MockTransport } from "../api/mock";
 import type { AgentProfile, KbJob, Session, WorkflowDef } from "../api/types";
-import { renderIn } from "../../test-utils/render";
 import { LIVE_DEBOUNCE_MS } from "../lib/liveStatus";
 
 afterEach(() => {
@@ -50,8 +50,20 @@ const makeWorkflows = (count: number): WorkflowDef[] =>
   }));
 
 const makeSessions = (): Session[] => [
-  { id: "s1", title: "Release checklist", agent_id: "default", created_at: "2026-01-01T10:00:00Z", updated_at: "2026-01-01T10:00:00Z" },
-  { id: "s2", title: "Budget review", agent_id: "default", created_at: "2026-01-01T09:00:00Z", updated_at: "2026-01-01T09:00:00Z" },
+  {
+    id: "s1",
+    title: "Release checklist",
+    agent_id: "default",
+    created_at: "2026-01-01T10:00:00Z",
+    updated_at: "2026-01-01T10:00:00Z",
+  },
+  {
+    id: "s2",
+    title: "Budget review",
+    agent_id: "default",
+    created_at: "2026-01-01T09:00:00Z",
+    updated_at: "2026-01-01T09:00:00Z",
+  },
 ];
 
 const makeJob = (overrides: Partial<KbJob>): KbJob => ({
@@ -69,6 +81,38 @@ const makeJob = (overrides: Partial<KbJob>): KbJob => ({
   current: "doc1.md",
   ...overrides,
 });
+
+function SessionListHarness({ all }: { all: Session[] }) {
+  const [query, setQuery] = useState("");
+  const data = query.trim() ? all.filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase())) : all;
+  const sessions = {
+    data,
+    isPending: false,
+    isFetching: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  } as unknown as UseQueryResult<Session[]>;
+  return (
+    <SessionList
+      sessions={sessions}
+      agents={makeAgents(1)}
+      defaultAgent="agent-0"
+      activeId={null}
+      creating={false}
+      query={query}
+      onQueryChange={setQuery}
+      showArchived={false}
+      onToggleArchived={vi.fn()}
+      onCreate={vi.fn()}
+      onSelect={vi.fn()}
+      onPin={vi.fn()}
+      onArchive={vi.fn()}
+      onBranch={vi.fn()}
+      onDeleted={vi.fn()}
+    />
+  );
+}
 
 describe("LiveStatus announcements across search/filter views and AddDocuments", () => {
   it("AgentList stays silent on mount and announces debounced counts and empty states without moving focus", () => {
@@ -96,7 +140,13 @@ describe("LiveStatus announcements across search/filter views and AddDocuments",
   it("WorkflowList stays silent on mount and announces debounced counts and empty states without moving focus", () => {
     vi.useFakeTimers();
     const { container } = renderIn(
-      <WorkflowList workflows={makeWorkflows(8)} runs={[]} selectedId={undefined} onToggle={vi.fn()} togglingId={null} />,
+      <WorkflowList
+        workflows={makeWorkflows(8)}
+        runs={[]}
+        selectedId={undefined}
+        onToggle={vi.fn()}
+        togglingId={null}
+      />,
     );
     const status = getPoliteStatus(container);
     const input = screen.getByRole("searchbox", { name: "Cerca un workflow" });
@@ -118,39 +168,8 @@ describe("LiveStatus announcements across search/filter views and AddDocuments",
   it("SessionList stays silent on mount and announces debounced filtered counts and zero results", () => {
     vi.useFakeTimers();
     const all = makeSessions();
-    function Harness() {
-      const [query, setQuery] = useState("");
-      const data = query.trim() ? all.filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase())) : all;
-      const sessions = {
-        data,
-        isPending: false,
-        isFetching: false,
-        isError: false,
-        error: null,
-        refetch: vi.fn(),
-      } as unknown as UseQueryResult<Session[]>;
-      return (
-        <SessionList
-          sessions={sessions}
-          agents={makeAgents(1)}
-          defaultAgent="agent-0"
-          activeId={null}
-          creating={false}
-          query={query}
-          onQueryChange={setQuery}
-          showArchived={false}
-          onToggleArchived={vi.fn()}
-          onCreate={vi.fn()}
-          onSelect={vi.fn()}
-          onPin={vi.fn()}
-          onArchive={vi.fn()}
-          onBranch={vi.fn()}
-          onDeleted={vi.fn()}
-        />
-      );
-    }
 
-    const { container } = renderIn(<Harness />);
+    const { container } = renderIn(<SessionListHarness all={all} />);
     const status = getPoliteStatus(container);
     const input = screen.getByRole("searchbox", { name: "Cerca nelle sessioni" });
 
@@ -170,12 +189,31 @@ describe("LiveStatus announcements across search/filter views and AddDocuments",
 
   it("SearchBox stays silent on mount and announces hit counts and zero-result responses", async () => {
     const api = new MockTransport();
-    const kbSearch = vi.spyOn(api, "kbSearch")
+    const kbSearch = vi
+      .spyOn(api, "kbSearch")
       .mockResolvedValueOnce({
         semantic: false,
         hits: [
-          { chunk_id: "c1", document_id: "d1", document_name: "affitto.md", collection_id: "col-1", collection_name: "Casa", part: 1, text: "800 euro", score: 0.9 },
-          { chunk_id: "c2", document_id: "d1", document_name: "affitto.md", collection_id: "col-1", collection_name: "Casa", part: 2, text: "spese", score: 0.8 },
+          {
+            chunk_id: "c1",
+            document_id: "d1",
+            document_name: "affitto.md",
+            collection_id: "col-1",
+            collection_name: "Casa",
+            part: 1,
+            text: "800 euro",
+            score: 0.9,
+          },
+          {
+            chunk_id: "c2",
+            document_id: "d1",
+            document_name: "affitto.md",
+            collection_id: "col-1",
+            collection_name: "Casa",
+            part: 2,
+            text: "spese",
+            score: 0.8,
+          },
         ],
       })
       .mockResolvedValueOnce({ semantic: false, hits: [] });

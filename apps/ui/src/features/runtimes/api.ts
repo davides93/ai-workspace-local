@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
+import type { InstallJob, RuntimeInfo } from "../../shared/api/types";
+import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { InstallJob, RuntimeInfo } from "../../shared/api/types";
-
-import { t } from "../../shared/i18n";
 /** Polling of the runtime list while the runtimes view is open. */
 export const RUNTIMES_POLL_MS = 5_000;
 /** Polling of a running installation. */
@@ -43,7 +42,11 @@ export function useRuntimeAction(handled = false) {
     mutationFn: (v: { runtime: RuntimeInfo; action: "start" | "stop"; model?: string }) =>
       api.runtimeAction(v.runtime.id, v.action, v.model ? { model: v.model } : undefined),
     onSuccess: (_r, v) => {
-      toast(v.model ? t("runtimes.avviato_con", { name: v.runtime.name, model: v.model }) : t(v.action === "start" ? "runtimes.started_name" : "runtimes.stopped_name", { name: v.runtime.name }));
+      toast(
+        v.model
+          ? t("runtimes.avviato_con", { name: v.runtime.name, model: v.model })
+          : t(v.action === "start" ? "runtimes.started_name" : "runtimes.stopped_name", { name: v.runtime.name }),
+      );
       void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
     },
   });

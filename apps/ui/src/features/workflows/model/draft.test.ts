@@ -1,11 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { workflows } from "../../../shared/api/mock/fixtures";
 import type { WorkflowDef } from "../../../shared/api/types";
-import { blankWorkflow, copyOf, defFromPlain, hasErrors, keyDraft, parseArgs, parseWorkflowJson, plainFromDef, previewJson, unkeyDraft, validateDraft, type PlainDraft } from "./draft";
+import {
+  blankWorkflow,
+  copyOf,
+  defFromPlain,
+  hasErrors,
+  keyDraft,
+  type PlainDraft,
+  parseArgs,
+  parseWorkflowJson,
+  plainFromDef,
+  previewJson,
+  unkeyDraft,
+  validateDraft,
+} from "./draft";
 
 const ctx = { agents: ["operator", "planner"], profiles: ["fast-local"], tools: ["list_dir", "shell"] };
 const base = (over: Partial<PlainDraft> = {}): PlainDraft => ({
-  ...blankWorkflow("wf-x", { agent: "operator" }), name: "Prova", steps: [{ id: "a", kind: "agent", agent: "operator", prompt: "fai" }], ...over,
+  ...blankWorkflow("wf-x", { agent: "operator" }),
+  name: "Prova",
+  steps: [{ id: "a", kind: "agent", agent: "operator", prompt: "fai" }],
+  ...over,
 });
 const find = (issues: ReturnType<typeof validateDraft>, field: string) => issues.filter((i) => i.field === field);
 
@@ -19,20 +35,43 @@ describe("conversion", () => {
 
   it("keeps the retry, timeout and error options of the steps", () => {
     const def: WorkflowDef = {
-      id: "o", name: "O", enabled: false, trigger: { kind: "manual" }, inputs: {},
-      steps: [{ id: "a", kind: "llm", profile: "p", prompt: "x", retry: 2, timeout_s: 30, on_error: "continue" }, { id: "b", kind: "tool", tool: "list_dir", args: {} }],
+      id: "o",
+      name: "O",
+      enabled: false,
+      trigger: { kind: "manual" },
+      inputs: {},
+      steps: [
+        { id: "a", kind: "llm", profile: "p", prompt: "x", retry: 2, timeout_s: 30, on_error: "continue" },
+        { id: "b", kind: "tool", tool: "list_dir", args: {} },
+      ],
     };
     const plain = plainFromDef(def);
     expect(plain.steps[0]).toMatchObject({ opts: { retry: 2, timeout_s: 30, on_error: "continue" } });
     expect(plain.steps[1]).not.toHaveProperty("opts");
     expect(defFromPlain(plain)).toEqual(def);
-    expect(find(validateDraft({ ...base(), steps: [{ id: "a", kind: "llm", profile: "fast-local", prompt: "x", opts: { retry: 9 } }] }, ctx), "retry")).toHaveLength(1);
+    expect(
+      find(
+        validateDraft(
+          { ...base(), steps: [{ id: "a", kind: "llm", profile: "fast-local", prompt: "x", opts: { retry: 9 } }] },
+          ctx,
+        ),
+        "retry",
+      ),
+    ).toHaveLength(1);
   });
 
   it("keeps the time limit and default answer of an approval", () => {
     const def: WorkflowDef = {
-      id: "a", name: "A", enabled: false, trigger: { kind: "manual" }, inputs: {},
-      steps: [{ id: "ok", kind: "approval", message: "Procedo?", timeout_s: 600, default: "allow" }, { id: "no", kind: "approval", message: "E ora?", timeout_s: 30 }, { id: "plain", kind: "approval", message: "?" }],
+      id: "a",
+      name: "A",
+      enabled: false,
+      trigger: { kind: "manual" },
+      inputs: {},
+      steps: [
+        { id: "ok", kind: "approval", message: "Procedo?", timeout_s: 600, default: "allow" },
+        { id: "no", kind: "approval", message: "E ora?", timeout_s: 30 },
+        { id: "plain", kind: "approval", message: "?" },
+      ],
     };
     const plain = plainFromDef(def);
     expect(plain.steps[0]).toMatchObject({ timeout_s: 600, default: "allow" });
@@ -44,10 +83,28 @@ describe("conversion", () => {
 
   it("round-trips foreach and parallel steps with their inline steps", () => {
     const def: WorkflowDef = {
-      id: "f", name: "F", enabled: false, trigger: { kind: "manual" }, inputs: {},
+      id: "f",
+      name: "F",
+      enabled: false,
+      trigger: { kind: "manual" },
+      inputs: {},
       steps: [
-        { id: "each", kind: "foreach", items: "{{inputs.list}}", parallel: 4, retry: 1, do: { id: "one", kind: "llm", profile: "p", prompt: "{{item.name}} {{index}}", on_error: "continue" } },
-        { id: "both", kind: "parallel", steps: [{ id: "a", kind: "tool", tool: "list_dir", args: {} }, { id: "b", kind: "agent", agent: "operator", prompt: "x" }] },
+        {
+          id: "each",
+          kind: "foreach",
+          items: "{{inputs.list}}",
+          parallel: 4,
+          retry: 1,
+          do: { id: "one", kind: "llm", profile: "p", prompt: "{{item.name}} {{index}}", on_error: "continue" },
+        },
+        {
+          id: "both",
+          kind: "parallel",
+          steps: [
+            { id: "a", kind: "tool", tool: "list_dir", args: {} },
+            { id: "b", kind: "agent", agent: "operator", prompt: "x" },
+          ],
+        },
         { id: "seq", kind: "foreach", items: "uno\ndue", do: { id: "two", kind: "tool", tool: "list_dir", args: {} } },
       ],
     };
@@ -59,7 +116,13 @@ describe("conversion", () => {
   });
 
   it("checks the inline steps, the ids they use and the loop placeholders", () => {
-    const loop = (over: object) => ({ id: "each", kind: "foreach" as const, items: "a", body: '{"id": "one", "kind": "llm", "profile": "fast-local", "prompt": "{{item}} {{item.x}} {{index}}"}', ...over });
+    const loop = (over: object) => ({
+      id: "each",
+      kind: "foreach" as const,
+      items: "a",
+      body: '{"id": "one", "kind": "llm", "profile": "fast-local", "prompt": "{{item}} {{item.x}} {{index}}"}',
+      ...over,
+    });
     const run = (steps: PlainDraft["steps"]) => validateDraft({ ...base(), steps }, ctx);
     expect(run([loop({})]).filter((i) => i.level === "error")).toEqual([]);
     expect(run([loop({})]).filter((i) => i.field === "placeholder")).toEqual([]);
@@ -67,16 +130,29 @@ describe("conversion", () => {
     expect(find(run([loop({ body: '{"id": "z", "kind": "approval", "message": "?"}' })]), "body")).toHaveLength(1);
     expect(find(run([loop({ items: " " })]), "items")).toHaveLength(1);
     expect(find(run([loop({ parallel: 9 })]), "parallel")).toHaveLength(1);
-    expect(run([loop({}), { id: "one", kind: "agent", agent: "operator", prompt: "x" }]).some((i) => i.message.includes("duplicato"))).toBe(true);
+    expect(
+      run([loop({}), { id: "one", kind: "agent", agent: "operator", prompt: "x" }]).some((i) =>
+        i.message.includes("duplicato"),
+      ),
+    ).toBe(true);
     expect(find(run([{ id: "p", kind: "parallel", steps: "[]" }]), "steps")).toHaveLength(1);
     // {{item}} outside a loop is not known.
-    expect(find(run([{ id: "a", kind: "agent", agent: "operator", prompt: "{{item}}" }]), "placeholder")).toHaveLength(1);
+    expect(find(run([{ id: "a", kind: "agent", agent: "operator", prompt: "{{item}}" }]), "placeholder")).toHaveLength(
+      1,
+    );
   });
 
   it("round-trips sub-workflow steps and leaves out empty inputs", () => {
     const def: WorkflowDef = {
-      id: "p", name: "P", enabled: false, trigger: { kind: "manual" }, inputs: {},
-      steps: [{ id: "sub", kind: "workflow", workflow: "figlio", inputs: { dir: "{{inputs.folder}}", n: 2 }, timeout_s: 60 }, { id: "bare", kind: "workflow", workflow: "altro" }],
+      id: "p",
+      name: "P",
+      enabled: false,
+      trigger: { kind: "manual" },
+      inputs: {},
+      steps: [
+        { id: "sub", kind: "workflow", workflow: "figlio", inputs: { dir: "{{inputs.folder}}", n: 2 }, timeout_s: 60 },
+        { id: "bare", kind: "workflow", workflow: "altro" },
+      ],
     };
     const plain = plainFromDef(def);
     expect(plain.steps[1]).toMatchObject({ kind: "workflow", inputs: "{}" });
@@ -85,7 +161,11 @@ describe("conversion", () => {
   });
 
   it("checks the workflow a step starts", () => {
-    const run = (workflow: string, inputs = "{}") => validateDraft({ ...base(), steps: [{ id: "s", kind: "workflow", workflow, inputs }] }, { ...ctx, workflows: ["figlio", "wf-x"], selfId: "wf-x" });
+    const run = (workflow: string, inputs = "{}") =>
+      validateDraft(
+        { ...base(), steps: [{ id: "s", kind: "workflow", workflow, inputs }] },
+        { ...ctx, workflows: ["figlio", "wf-x"], selfId: "wf-x" },
+      );
     expect(run("figlio")).toEqual([]);
     expect(find(run(""), "workflow")).toHaveLength(1);
     expect(find(run("wf-x"), "workflow")[0].message).toContain("se stesso");
@@ -96,7 +176,12 @@ describe("conversion", () => {
   it("accepts the json and error placeholders of earlier steps and warns about unknown endings", () => {
     const steps: PlainDraft["steps"] = [
       { id: "a", kind: "agent", agent: "operator", prompt: "x" },
-      { id: "b", kind: "agent", agent: "operator", prompt: "{{steps.a.json.items.0.name}} {{steps.a.error}} {{steps.a.output}}" },
+      {
+        id: "b",
+        kind: "agent",
+        agent: "operator",
+        prompt: "{{steps.a.json.items.0.name}} {{steps.a.error}} {{steps.a.output}}",
+      },
       { id: "c", kind: "agent", agent: "operator", prompt: "{{steps.a.result}}" },
     ];
     const warns = find(validateDraft({ ...base(), steps }, ctx), "placeholder");
@@ -105,21 +190,39 @@ describe("conversion", () => {
   });
 
   it("keeps non-string inputs as JSON and string ones as text", () => {
-    const def: WorkflowDef = { id: "i", name: "I", enabled: false, trigger: { kind: "manual" }, inputs: { folder: "~/x", n: 3, flags: { a: true } }, steps: [] };
+    const def: WorkflowDef = {
+      id: "i",
+      name: "I",
+      enabled: false,
+      trigger: { kind: "manual" },
+      inputs: { folder: "~/x", n: 3, flags: { a: true } },
+      steps: [],
+    };
     const plain = plainFromDef(def);
-    expect(plain.inputs).toEqual([{ key: "folder", value: "~/x", json: false }, { key: "n", value: "3", json: true }, { key: "flags", value: '{"a":true}', json: true }]);
+    expect(plain.inputs).toEqual([
+      { key: "folder", value: "~/x", json: false },
+      { key: "n", value: "3", json: true },
+      { key: "flags", value: '{"a":true}', json: true },
+    ]);
     expect(defFromPlain(plain).inputs).toEqual(def.inputs);
   });
 
   it("leaves out an empty description and blank input keys, and trims the name", () => {
-    const def = defFromPlain(base({ name: "  Prova ", description: "  ", inputs: [{ key: " ", value: "x", json: false }] }));
+    const def = defFromPlain(
+      base({ name: "  Prova ", description: "  ", inputs: [{ key: " ", value: "x", json: false }] }),
+    );
     expect(def).not.toHaveProperty("description");
     expect(def.name).toBe("Prova");
     expect(def.inputs).toEqual({});
   });
 
   it("writes an empty else as no else, as the backend does", () => {
-    const d = base({ steps: [{ id: "c", kind: "condition", if: "x", then: ["a"], else: [] }, { id: "a", kind: "approval", message: "?" }] });
+    const d = base({
+      steps: [
+        { id: "c", kind: "condition", if: "x", then: ["a"], else: [] },
+        { id: "a", kind: "approval", message: "?" },
+      ],
+    });
     expect(defFromPlain(d).steps[0]).toEqual({ id: "c", kind: "condition", if: "x", then: ["a"] });
   });
 
@@ -138,7 +241,12 @@ describe("conversion", () => {
   it("copies a workflow as disabled, with a new id and name", () => {
     const src = plainFromDef(workflows[0]);
     const c = copyOf(src, "wf-2", [src.name, `Copia di ${src.name}`]);
-    expect(c).toMatchObject({ id: "wf-2", name: `Copia di ${src.name} (2)`, enabled: false, trigger: { kind: "webhook" } });
+    expect(c).toMatchObject({
+      id: "wf-2",
+      name: `Copia di ${src.name} (2)`,
+      enabled: false,
+      trigger: { kind: "webhook" },
+    });
   });
 
   it("carries the saved webhook secret to the wire and never into the form", () => {
@@ -152,7 +260,11 @@ describe("conversion", () => {
 
 describe("validateDraft", () => {
   it("accepts every demo workflow", () => {
-    const c = { agents: ["operator", "coder", "planner", "browser"], profiles: ["fast-local"], tools: ["list_dir", "shell"] };
+    const c = {
+      agents: ["operator", "coder", "planner", "browser"],
+      profiles: ["fast-local"],
+      tools: ["list_dir", "shell"],
+    };
     for (const w of workflows) expect(hasErrors(validateDraft(plainFromDef(w), c)), w.id).toBe(false);
   });
 
@@ -172,43 +284,85 @@ describe("validateDraft", () => {
 
   it("checks the ids of the steps", () => {
     const steps: PlainDraft["steps"] = [
-      { id: "a", kind: "approval", message: "?" }, { id: "a", kind: "approval", message: "?" }, { id: "b c", kind: "approval", message: "?" }, { id: "", kind: "approval", message: "?" },
+      { id: "a", kind: "approval", message: "?" },
+      { id: "a", kind: "approval", message: "?" },
+      { id: "b c", kind: "approval", message: "?" },
+      { id: "", kind: "approval", message: "?" },
     ];
     const issues = find(validateDraft(base({ steps }), ctx), "id");
-    expect(issues.map((i) => [i.step, i.level])).toEqual([[1, "error"], [2, "error"], [3, "error"]]);
+    expect(issues.map((i) => [i.step, i.level])).toEqual([
+      [1, "error"],
+      [2, "error"],
+      [3, "error"],
+    ]);
   });
 
   it("checks each kind of step", () => {
-    const issues = validateDraft(base({
-      steps: [
-        { id: "t", kind: "tool", tool: "", args: "[1]" },
-        { id: "g", kind: "agent", agent: "", prompt: "" },
-        { id: "l", kind: "llm", profile: "", prompt: " " },
-        { id: "p", kind: "approval", message: "" },
-        { id: "c", kind: "condition", if: "", then: [], else: [] },
-      ],
-    }), ctx);
-    const errors = issues.filter((i) => i.level === "error").map((i) => `${i.step}:${i.field}`).sort();
+    const issues = validateDraft(
+      base({
+        steps: [
+          { id: "t", kind: "tool", tool: "", args: "[1]" },
+          { id: "g", kind: "agent", agent: "", prompt: "" },
+          { id: "l", kind: "llm", profile: "", prompt: " " },
+          { id: "p", kind: "approval", message: "" },
+          { id: "c", kind: "condition", if: "", then: [], else: [] },
+        ],
+      }),
+      ctx,
+    );
+    const errors = issues
+      .filter((i) => i.level === "error")
+      .map((i) => `${i.step}:${i.field}`)
+      .sort();
     expect(errors).toEqual(["0:args", "0:tool", "1:agent", "1:prompt", "2:profile", "2:prompt", "3:message", "4:if"]);
   });
 
   it("checks a team step: a team and a task are needed, an unknown team only warns", () => {
     const teams = ["ricerca"];
     const issues = validateDraft(base({ steps: [{ id: "a", kind: "team", team: "", prompt: "" }] }), { ...ctx, teams });
-    expect(issues.filter((i) => i.level === "error").map((i) => i.field).sort()).toEqual(["prompt", "team"]);
-    const ghost = validateDraft(base({ steps: [{ id: "a", kind: "team", team: "ghost", prompt: "x" }] }), { ...ctx, teams });
+    expect(
+      issues
+        .filter((i) => i.level === "error")
+        .map((i) => i.field)
+        .sort(),
+    ).toEqual(["prompt", "team"]);
+    const ghost = validateDraft(base({ steps: [{ id: "a", kind: "team", team: "ghost", prompt: "x" }] }), {
+      ...ctx,
+      teams,
+    });
     expect(hasErrors(ghost)).toBe(false);
     expect(find(ghost, "team").map((i) => i.level)).toEqual(["warn"]);
     // The teams are not known yet (still loading): no warning.
-    expect(find(validateDraft(base({ steps: [{ id: "a", kind: "team", team: "ghost", prompt: "x" }] }), ctx), "team")).toHaveLength(0);
+    expect(
+      find(validateDraft(base({ steps: [{ id: "a", kind: "team", team: "ghost", prompt: "x" }] }), ctx), "team"),
+    ).toHaveLength(0);
     // A team can be the inline step of a foreach, and it is checked there too.
-    const each = (team: string): PlainDraft => base({ steps: [{ id: "f", kind: "foreach", items: "[1]", body: JSON.stringify({ id: "in", kind: "team", team, prompt: "{{item}}" }) }] });
+    const each = (team: string): PlainDraft =>
+      base({
+        steps: [
+          {
+            id: "f",
+            kind: "foreach",
+            items: "[1]",
+            body: JSON.stringify({ id: "in", kind: "team", team, prompt: "{{item}}" }),
+          },
+        ],
+      });
     expect(validateDraft(each("ricerca"), { ...ctx, teams })).toEqual([]);
     expect(find(validateDraft(each("ghost"), { ...ctx, teams }), "body").map((i) => i.level)).toEqual(["warn"]);
   });
 
   it("only warns about things that do not exist yet", () => {
-    const issues = validateDraft(base({ steps: [{ id: "t", kind: "tool", tool: "ghost", args: "{}" }, { id: "g", kind: "agent", agent: "ghost", prompt: "x" }, { id: "l", kind: "llm", profile: "ghost", prompt: "x" }] }), ctx);
+    const issues = validateDraft(
+      base({
+        steps: [
+          { id: "t", kind: "tool", tool: "ghost", args: "{}" },
+          { id: "g", kind: "agent", agent: "ghost", prompt: "x" },
+          { id: "l", kind: "llm", profile: "ghost", prompt: "x" },
+        ],
+      }),
+      ctx,
+    );
     expect(hasErrors(issues)).toBe(false);
     expect(issues.map((i) => i.field).sort()).toEqual(["agent", "profile", "tool"]);
   });
@@ -225,7 +379,12 @@ describe("validateDraft", () => {
 
   it("warns about placeholders the engine would leave empty", () => {
     const steps: PlainDraft["steps"] = [
-      { id: "a", kind: "agent", agent: "operator", prompt: "{{steps.b.output}} {{steps.nope.output}} {{inputs.folder}} {{inputs.payload}} {{now}} {{what}}" },
+      {
+        id: "a",
+        kind: "agent",
+        agent: "operator",
+        prompt: "{{steps.b.output}} {{steps.nope.output}} {{inputs.folder}} {{inputs.payload}} {{now}} {{what}}",
+      },
       { id: "b", kind: "approval", message: "ok" },
     ];
     const msgs = find(validateDraft(base({ steps }), ctx), "placeholder").map((i) => i.message);
@@ -237,13 +396,30 @@ describe("validateDraft", () => {
   });
 
   it("does not worry about undeclared inputs of a webhook workflow", () => {
-    const d = base({ trigger: { kind: "webhook" }, steps: [{ id: "a", kind: "agent", agent: "operator", prompt: "{{inputs.order_id}}" }] });
+    const d = base({
+      trigger: { kind: "webhook" },
+      steps: [{ id: "a", kind: "agent", agent: "operator", prompt: "{{inputs.order_id}}" }],
+    });
     expect(find(validateDraft(d, ctx), "placeholder")).toEqual([]);
   });
 
   it("checks the inputs", () => {
-    const issues = validateDraft(base({ inputs: [{ key: "a", value: "1", json: false }, { key: "a", value: "{", json: true }, { key: "b c", value: "", json: false }] }), ctx);
-    expect(issues.filter((i) => i.scope === "inputs").map((i) => i.step).sort()).toEqual([1, 1, 2]);
+    const issues = validateDraft(
+      base({
+        inputs: [
+          { key: "a", value: "1", json: false },
+          { key: "a", value: "{", json: true },
+          { key: "b c", value: "", json: false },
+        ],
+      }),
+      ctx,
+    );
+    expect(
+      issues
+        .filter((i) => i.scope === "inputs")
+        .map((i) => i.step)
+        .sort(),
+    ).toEqual([1, 1, 2]);
     expect(issues.filter((i) => i.scope === "inputs" && i.level === "error")).toHaveLength(3);
   });
 
@@ -261,10 +437,10 @@ describe("validateDraft", () => {
         properties: { path: { type: "string" }, limit: { type: "integer" } },
       },
     };
-    const missing = validateDraft(
-      base({ steps: [{ id: "r", kind: "tool", tool: "read_file", args: "{}" }] }),
-      { ...ctx, toolSchemas },
-    );
+    const missing = validateDraft(base({ steps: [{ id: "r", kind: "tool", tool: "read_file", args: "{}" }] }), {
+      ...ctx,
+      toolSchemas,
+    });
     expect(hasErrors(missing)).toBe(true);
     expect(find(missing, "args").some((i) => i.level === "error" && i.message.includes("path"))).toBe(true);
 
@@ -281,12 +457,14 @@ describe("validateDraft", () => {
     };
     const loopErr = validateDraft(
       base({
-        steps: [{
-          id: "f",
-          kind: "foreach",
-          items: "[1, 2]",
-          body: JSON.stringify({ id: "inner", kind: "tool", tool: "read_file", args: {} }),
-        }],
+        steps: [
+          {
+            id: "f",
+            kind: "foreach",
+            items: "[1, 2]",
+            body: JSON.stringify({ id: "inner", kind: "tool", tool: "read_file", args: {} }),
+          },
+        ],
       }),
       { ...ctx, toolSchemas },
     );
@@ -296,12 +474,19 @@ describe("validateDraft", () => {
     // Loop placeholders {{item}} and {{index}} are allowed inside foreach body
     const loopOk = validateDraft(
       base({
-        steps: [{
-          id: "f",
-          kind: "foreach",
-          items: "[1, 2]",
-          body: JSON.stringify({ id: "inner", kind: "agent", agent: "operator", prompt: "Process {{item}} at {{index}}" }),
-        }],
+        steps: [
+          {
+            id: "f",
+            kind: "foreach",
+            items: "[1, 2]",
+            body: JSON.stringify({
+              id: "inner",
+              kind: "agent",
+              agent: "operator",
+              prompt: "Process {{item}} at {{index}}",
+            }),
+          },
+        ],
       }),
       ctx,
     );
@@ -310,14 +495,16 @@ describe("validateDraft", () => {
     // Parallel branches validate missing prompts, unknown agents, and required tool args
     const parIssues = validateDraft(
       base({
-        steps: [{
-          id: "p",
-          kind: "parallel",
-          steps: JSON.stringify([
-            { id: "b1", kind: "agent", agent: "ghost", prompt: "" },
-            { id: "b2", kind: "tool", tool: "read_file", args: {} },
-          ]),
-        }],
+        steps: [
+          {
+            id: "p",
+            kind: "parallel",
+            steps: JSON.stringify([
+              { id: "b1", kind: "agent", agent: "ghost", prompt: "" },
+              { id: "b2", kind: "tool", tool: "read_file", args: {} },
+            ]),
+          },
+        ],
       }),
       { ...ctx, toolSchemas },
     );
@@ -348,11 +535,21 @@ describe("JSON view", () => {
   });
 
   const ok = (w: object, id = "w") => parseWorkflowJson(JSON.stringify(w), id);
-  const valid = { id: "w", name: "W", trigger: { kind: "manual" }, steps: [{ id: "a", kind: "approval", message: "?" }] };
+  const valid = {
+    id: "w",
+    name: "W",
+    trigger: { kind: "manual" },
+    steps: [{ id: "a", kind: "approval", message: "?" }],
+  };
 
   it("reads a valid definition into a draft", () => {
     const r = ok(valid);
-    expect(r.ok && r.draft).toMatchObject({ id: "w", name: "W", enabled: false, steps: [{ id: "a", kind: "approval" }] });
+    expect(r.ok && r.draft).toMatchObject({
+      id: "w",
+      name: "W",
+      enabled: false,
+      steps: [{ id: "a", kind: "approval" }],
+    });
   });
 
   it("round-trips what the preview shows", () => {

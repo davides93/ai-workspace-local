@@ -3,8 +3,17 @@ import type { ProactiveStatus, Proposal } from "../../../shared/api/types";
 import { badgeCount, decided, editedInstruction, latestBriefing, statusLine, waiting } from "./proposals";
 
 const p = (over: Partial<Proposal>): Proposal => ({
-  id: "p", kind: "proposal", title: "T", noticed: "N", instruction: "Fai X", source: "s", agent_id: "operator", status: "open",
-  created_at: "2026-06-10T08:00:00Z", expires_at: "2026-06-17T08:00:00Z", ...over,
+  id: "p",
+  kind: "proposal",
+  title: "T",
+  noticed: "N",
+  instruction: "Fai X",
+  source: "s",
+  agent_id: "operator",
+  status: "open",
+  created_at: "2026-06-10T08:00:00Z",
+  expires_at: "2026-06-17T08:00:00Z",
+  ...over,
 });
 
 describe("proposals", () => {
@@ -39,7 +48,13 @@ describe("proposals", () => {
   });
 
   it("says in plain words why the assistant is quiet", () => {
-    const base: ProactiveStatus = { level: "propose", budget_used_minutes: 0, budget_minutes: 15, open_proposals: 0, stopped_by_kill_switch: false };
+    const base: ProactiveStatus = {
+      level: "propose",
+      budget_used_minutes: 0,
+      budget_minutes: 15,
+      open_proposals: 0,
+      stopped_by_kill_switch: false,
+    };
     const now = Date.parse("2026-06-10T08:00:00Z");
     expect(statusLine(undefined)).toBe("");
     expect(statusLine({ ...base, level: "off" })).toMatch(/spento/);

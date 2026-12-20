@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useConfig, useSetConfig } from "../features/settings/api";
 import { winningLayer } from "../features/settings/model/config";
-import { isLanguageSetting, setLanguageSetting, t, useLanguageSetting, type LanguageSetting } from "../shared/i18n";
+import { isLanguageSetting, type LanguageSetting, setLanguageSetting, t, useLanguageSetting } from "../shared/i18n";
 
 /** Keeps a remounted App from reverting an in-flight language switch to the stale cached config value. */
 let pendingLanguageSave: LanguageSetting | null = null;
@@ -36,7 +36,12 @@ export function useLanguage(): [LanguageSetting, (next: LanguageSetting) => void
         .then(() => {
           if (seq !== seqRef.current) return;
           return setConfig
-            .mutateAsync({ layer: winner === "defaults" ? "global" : winner, key: "ui.language", value: next, title: t("common.language") })
+            .mutateAsync({
+              layer: winner === "defaults" ? "global" : winner,
+              key: "ui.language",
+              value: next,
+              title: t("common.language"),
+            })
             .catch(() => setLanguageSetting(before).catch(() => {}));
         })
         .catch(() => {})

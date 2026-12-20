@@ -192,10 +192,7 @@ export function isPropertyAccess(node) {
 }
 
 export function isElementAccess(node) {
-  return (
-    (node?.type === "MemberExpression" || node?.type === "OptionalMemberExpression") &&
-    Boolean(node.computed)
-  );
+  return (node?.type === "MemberExpression" || node?.type === "OptionalMemberExpression") && Boolean(node.computed);
 }
 
 export function isPropertyAssignment(node) {
@@ -215,7 +212,9 @@ export function isImportOrExportFrom(node) {
 }
 
 export function isTypeNode(node) {
-  return Boolean(node && typeof node.type === "string" && node.type.startsWith("TS") && !TS_VALUE_WRAPPER_TYPES.has(node.type));
+  return Boolean(
+    node && typeof node.type === "string" && node.type.startsWith("TS") && !TS_VALUE_WRAPPER_TYPES.has(node.type),
+  );
 }
 
 export function isSwitchCaseTest(parent, node) {
