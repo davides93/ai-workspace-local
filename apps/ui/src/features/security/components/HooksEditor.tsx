@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, EmptyState, Field, FieldError, Icon, Input, Panel, QueryState, Select, RowControls, SaveBar, UnsavedChangesDialog } from "../../../shared/ui";
+import { Button, EmptyState, Field, FieldError, Icon, Input, Panel, QueryState, Select, RowControls, SaveBar, ToolCombobox, UnsavedChangesDialog } from "../../../shared/ui";
 import { keyed, keyedOne, moveRow, unkeyed, type Keyed } from "../../../shared/lib/keyedList";
 import { useDraft } from "../../../shared/lib/useDraft";
 import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import type { HookConfig, HookEvent } from "../../../shared/api/types";
-import { useHooks, useSetHooks } from "../api";
+import { useHooks, useSetHooks, useToolList } from "../api";
 import { globProblem } from "../model/glob";
 import { blankHook, checkHooks, HOOK_EVENTS, hookEvent, normalizeHooks } from "../model/hooks";
 
@@ -13,6 +13,7 @@ import { t, tNode } from "../../../shared/i18n";
 /** Shell commands run on lifecycle events; exit code 2 blocks the action. */
 export function HooksEditor() {
   const hooks = useHooks();
+  const tools = useToolList();
   const save = useSetHooks();
   const [focusUid, setFocusUid] = useState<number | null>(null);
   const { draft, setDraft, dirty, reset } = useDraft<HookConfig[], Keyed<HookConfig>[]>({
@@ -85,7 +86,7 @@ export function HooksEditor() {
                         </Select>
                       </Field>
                       <Field label={t("security.filtro_sul_tool_dell_hook", { n })} htmlFor={`hook-matcher-${uid}`} error={matcherError} className="hook-matcher">
-                        <Input id={`hook-matcher-${uid}`} mono disabled={!info?.tools} placeholder={info?.tools ? t("security.tutti_shell_write") : t("security.non_si_applica")} value={info?.tools ? h.matcher ?? "" : ""} onChange={(e) => change(uid, { matcher: e.target.value })} />
+                        <ToolCombobox id={`hook-matcher-${uid}`} tools={tools.data ?? []} disabled={!info?.tools} placeholder={info?.tools ? t("security.tutti_shell_write") : t("security.non_si_applica")} value={info?.tools ? h.matcher ?? "" : ""} onChange={(matcher) => change(uid, { matcher })} />
                       </Field>
                       <Field label={t("security.timeout_in_secondi_dell_hook", { n })} htmlFor={`hook-timeout-${uid}`} error={timeoutError} className="hook-timeout">
                         <Input id={`hook-timeout-${uid}`} className="num" type="number" min={1} max={600} value={Number.isNaN(h.timeout_s) ? "" : h.timeout_s} onChange={(e) => change(uid, { timeout_s: e.target.value === "" ? Number.NaN : Number(e.target.value) })} />

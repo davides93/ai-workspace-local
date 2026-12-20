@@ -77,8 +77,8 @@ describe("buildCommands", () => {
     expect(run(buildCommands(deps({ mode: "developer" })), "new-session")).toEqual(["new:operator"]);
     expect(run(buildCommands(deps({ mode: "developer", agents: undefined })), "new-session")).toEqual(["go:/agents"]);
   });
-  it("simple: «Scarica un modello» opens the chat with the request in the message box, not the Modelli page", () => {
-    expect(run(buildCommands(deps()), "download-model")).toEqual(["ask:Scarica un modello adatto a questo computer"]);
+  it("simple: «Scarica un modello» opens /models/explore directly without switching modes", () => {
+    expect(run(buildCommands(deps()), "download-model")).toEqual(["go:/models/explore"]);
   });
   it("developer: «Scarica un modello» opens Explore", () => {
     expect(run(buildCommands(deps({ mode: "developer" })), "download-model")).toEqual(["go:/models/explore"]);
