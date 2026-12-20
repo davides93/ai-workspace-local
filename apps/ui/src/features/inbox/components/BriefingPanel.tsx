@@ -31,7 +31,7 @@ export function BriefingPanel() {
           </div>
         )}
         {working && (
-          <p className="text-sm">{working}{" · "}<Link to="/inbox">{t("inbox.task_overview_link")}</Link></p>
+          <p className="text-sm">{working}{" · "}<Link to="/inbox/tasks">{t("inbox.task_overview_link")}</Link></p>
         )}
         {open > 0 && (mode === "developer" ? (
           <Link to="/inbox" className="text-sm">{t("inbox.guarda_le_proposte")}</Link>
