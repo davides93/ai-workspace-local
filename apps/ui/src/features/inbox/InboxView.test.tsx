@@ -18,36 +18,54 @@ const makeProposal = (over: Partial<Proposal> & Pick<Proposal, "id" | "title" | 
 });
 
 describe("InboxView automation hub", () => {
-  it("shows the shared automation safety bar and scheduled routines alongside tasks", async () => {
-    await renderApp({ route: "/inbox", mode: "developer" });
+  it("opens on the Suggestions tab with counts, compact Workflows link, and no stacked task or routines panels", async () => {
+    const { user } = await renderApp({ route: "/inbox", mode: "developer" });
+    const suggestionsTab = await screen.findByRole("tab", { name: /^Proposte/ });
+    const tasksTab = screen.getByRole("tab", { name: /^Lavori in background/ });
+    expect(suggestionsTab).toHaveAttribute("aria-selected", "true");
+    expect(tasksTab).toHaveAttribute("aria-selected", "false");
+    expect(within(suggestionsTab).getByText("2")).toBeInTheDocument();
+    await waitFor(() => expect(within(tasksTab).getByText("4")).toBeInTheDocument());
+
+    // Suggestions tab shows briefing, proposals, and a single compact Workflows link — not TasksPanel, AutomationSafetyBar, or ScheduledRoutinesPanel.
+    expect(await screen.findByLabelText("Da guardare")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Sicurezza in background" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Lavori in background" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Routine programmate" })).toBeNull();
+
+    const workflowsLink = await screen.findByRole("link", { name: /Gestisci le routine programmate in Workflow/ });
+    expect(workflowsLink).toHaveAttribute("href", "#/workflows");
+
+    // Clicking the Background tasks tab updates the route to #/inbox/tasks and mounts AutomationSafetyBar and TasksPanel.
+    await user.click(tasksTab);
+    expect(location.hash).toBe("#/inbox/tasks");
     const bar = await screen.findByRole("status", { name: "Sicurezza in background" });
     expect(within(bar).getByText("Attiva")).toBeInTheDocument();
     expect(within(bar).getByText("Orario di silenzio spento")).toBeInTheDocument();
     expect(within(bar).getByText("Collegato")).toBeInTheDocument();
     expect(within(bar).getByText(/Budget giornaliero/)).toBeInTheDocument();
-
-    const routines = await screen.findByRole("region", { name: "Routine programmate" });
-    expect(within(routines).getByText("Routine programmate")).toBeInTheDocument();
-    expect(within(routines).getByText("In pausa")).toBeInTheDocument();
-    expect(within(routines).getByRole("button", { name: "Riprendi" })).toBeInTheDocument();
-    expect(within(routines).getByRole("button", { name: "Annulla" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Lavori in background" })).toBeInTheDocument();
   });
 
-  it("resumes a paused workflow run from ScheduledRoutinesPanel", async () => {
-    const { user, api } = await renderApp({ route: "/inbox", mode: "developer" });
-    const resumeSpy = vi.spyOn(api, "resumeWorkflowRun");
-    const routines = await screen.findByRole("region", { name: "Routine programmate" });
-    await user.click(within(routines).getByRole("button", { name: "Riprendi" }));
-    await waitFor(() => expect(resumeSpy).toHaveBeenCalledWith("wfr_paused_digest", undefined));
-    await waitFor(() => expect(within(routines).queryByRole("button", { name: "Riprendi" })).toBeNull());
+  it("opens the Background tasks tab directly when visiting /inbox/tasks", async () => {
+    await renderApp({ route: "/inbox/tasks", mode: "developer" });
+    const tasksTab = await screen.findByRole("tab", { name: /^Lavori in background/ });
+    expect(tasksTab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("status", { name: "Sicurezza in background" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Lavori in background" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Routine programmate" })).toBeNull();
   });
 
-  it("reflects the emergency kill switch in the safety bar with an inline Resume control that clears the halt", async () => {
+  it("reflects the emergency kill switch with a compact halted banner in Suggestions and inline Resume in Background tasks", async () => {
     const { api, unmount } = await renderApp({ route: "/inbox", mode: "developer" });
-    await screen.findByRole("status", { name: "Sicurezza in background" });
+    await screen.findByRole("tab", { name: /^Proposte/ });
     await api.kill();
     unmount();
+
     const { user } = await renderApp({ route: "/inbox", mode: "developer", api });
+    expect(await screen.findByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /^Lavori in background/ }));
     const bar = await screen.findByRole("status", { name: "Sicurezza in background" });
     expect(within(bar).getByText(/Fermata dal pulsante di emergenza/)).toBeInTheDocument();
     expect(within(bar).queryByText(/impostazioni/i)).toBeNull();

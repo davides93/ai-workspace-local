@@ -150,6 +150,25 @@ pub(crate) struct RunHandle {
     ephemeral: bool,
 }
 
+/// Removes a run handle from `Inner::runs` when dropped, ensuring early startup errors or
+/// abnormal task exits without a terminal event never leave orphaned entries behind.
+pub(crate) struct RunCleanupGuard {
+    engine: Engine,
+    run_id: String,
+}
+
+impl RunCleanupGuard {
+    pub(crate) fn new(engine: Engine, run_id: String) -> Self {
+        Self { engine, run_id }
+    }
+}
+
+impl Drop for RunCleanupGuard {
+    fn drop(&mut self) {
+        self.engine.0.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.run_id);
+    }
+}
+
 /// Where a top-level run came from and what that caller may do through the agent. Only the
 /// handlers of the server set it (a chat message, an AG-UI request); a run started any other way
 /// (channels, the proactive assistant, workflows, the MCP server, sub-agents) has none, and the
@@ -2520,11 +2539,10 @@ impl Engine {
                         entry.touch();
                     }
                 }
-            } else if self.0.store.save_events(run_id, &evs).is_ok() {
-                if let Some(h) = self.0.runs.lock().unwrap().get_mut(run_id) {
-                    h.persisted = true;
-                }
+            } else if let Err(e) = self.0.store.save_events(run_id, &evs) {
+                tracing::warn!(run_id, error = %e, "failed to persist run events before evicting run handle");
             }
+            self.0.runs.lock().unwrap().remove(run_id);
         }
     }
 
@@ -3176,6 +3194,7 @@ impl Engine {
                 },
             );
         }
+        let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
         // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
         // escalation is enabled for this session, in which case `runner.rs` needs the image parts
         // to escalate the turn to `vision_profile`.
@@ -3184,14 +3203,9 @@ impl Engine {
             self.hybrid_config(&profile, routing_policy).is_some_and(|h| h.allows_role("vision") && h.vision_profile.is_some());
         let vision = self.vision_support(&profile).unwrap_or(true) || hybrid_vision;
         // The files are written now that the run is registered (a second run on the session is
-        // refused above, and the registration keeps it out while a PDF is read).
-        let (attached, attached_files) = match self.save_attachments(session_id, files, vision).await {
-            Ok(a) => a,
-            Err(e) => {
-                self.0.runs.lock().unwrap().remove(&run_id);
-                return Err(e);
-            }
-        };
+        // refused above, and the registration keeps it out while a PDF is read); the guard drops the
+        // handle again if this fails.
+        let (attached, attached_files) = self.save_attachments(session_id, files, vision).await?;
         if is_temporary {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
@@ -3333,6 +3347,7 @@ impl Engine {
         let rid = run_id.clone();
         let (from_name, from_mode) = (run_input.agent.name.clone(), run_input.policy.mode.clone());
         tokio::spawn(async move {
+            let run_guard = run_guard;
             let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None).with_route(rid.clone(), route_plan);
             let host = if read_only_run { host.denying_approvals() } else { host };
             let host = match &task_ctx {
@@ -3363,6 +3378,9 @@ impl Engine {
                     engine.emit(&rid, AgEvent::RunError { message: e.to_string(), code: None });
                 }
             }
+            // Ensure the run handle is removed even if the runner returned without emitting a
+            // terminal event, before post-run hooks or handoffs start a follow-up run.
+            drop(run_guard);
             // A task's run has written its messages to the session at every step already: only the rest is left.
             let already = task_ctx.as_ref().map_or(0, |c| c.saved.load(std::sync::atomic::Ordering::SeqCst));
             let mut stored: Vec<ChatMessage> = out.new_messages.get(1 + already..).unwrap_or(&[]).to_vec();
