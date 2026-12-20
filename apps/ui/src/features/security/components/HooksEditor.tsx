@@ -17,14 +17,16 @@ import {
   RowControls,
   SaveBar,
   Select,
+  ToolCombobox,
   UnsavedChangesDialog,
 } from "../../../shared/ui";
-import { useHooks, useSetHooks } from "../api";
+import { useHooks, useSetHooks, useToolList } from "../api";
 import { globProblem } from "../model/glob";
 import { blankHook, checkHooks, HOOK_EVENTS, hookEvent, normalizeHooks } from "../model/hooks";
 /** Shell commands run on lifecycle events; exit code 2 blocks the action. */
 export function HooksEditor() {
   const hooks = useHooks();
+  const tools = useToolList();
   const save = useSetHooks();
   const [focusUid, setFocusUid] = useState<number | null>(null);
   const { draft, setDraft, dirty, reset } = useDraft<HookConfig[], Keyed<HookConfig>[]>({
@@ -126,13 +128,13 @@ export function HooksEditor() {
                         error={matcherError}
                         className="hook-matcher"
                       >
-                        <Input
+                        <ToolCombobox
                           id={`hook-matcher-${uid}`}
-                          mono
+                          tools={tools.data ?? []}
                           disabled={!info?.tools}
                           placeholder={info?.tools ? t("security.tutti_shell_write") : t("security.non_si_applica")}
                           value={info?.tools ? (h.matcher ?? "") : ""}
-                          onChange={(e) => change(uid, { matcher: e.target.value })}
+                          onChange={(matcher) => change(uid, { matcher })}
                         />
                       </Field>
                       <Field

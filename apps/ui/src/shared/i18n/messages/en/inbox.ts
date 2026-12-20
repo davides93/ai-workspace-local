@@ -182,6 +182,7 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
     "In Propose mode the assistant checks for updates and prepares ready suggestions. Nothing runs until you approve.",
   "inbox.proactive_optin_enable": "Enable Propose",
   "inbox.proactive_optin_dismiss": "Not now",
+  "inbox.rivedi_in_chat": "Review in chat",
   "inbox.tab_list_label": "Suggestions views",
   "inbox.routines_paused_count": "{n, plural, one {# paused routine} other {# paused routines}}",
   "inbox.routines_scheduled_count": "{n, plural, one {# scheduled routine} other {# scheduled routines}}",

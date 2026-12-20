@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodeBlock, CopyButton } from "./CodeBlock";
+import * as codePreview from "./codePreview";
 import { Markdown } from "./Markdown";
 
 afterEach(() => {
@@ -87,6 +88,112 @@ describe("Markdown code fences", () => {
     const { container } = render(<Markdown text={"```\nconst a = 1\n```"} />);
     await new Promise((r) => setTimeout(r, 30));
     expect(container.querySelector("[class^='tok-']")).toBeNull();
+  });
+
+  it("renders HTML preview in a sandboxed srcdoc iframe with opt-in scripts and never allow-same-origin", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <Markdown text={"```HTML\n<button>Hi</button><script>console.log(1)</script>\n```"} />,
+    );
+
+    // Defaults to code view with Code/Preview toggle and Download button.
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(screen.getByRole("button", { name: "Codice" })).toHaveAttribute("aria-pressed", "true");
+    const previewBtn = screen.getByRole("button", { name: "Anteprima" });
+    expect(previewBtn).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(previewBtn);
+
+    const iframe = container.querySelector("iframe") as HTMLIFrameElement;
+    expect(iframe).not.toBeNull();
+    expect(iframe.getAttribute("sandbox")).toBe("");
+    const srcdoc = iframe.getAttribute("srcdoc") ?? "";
+    expect(srcdoc).toContain("default-src 'none'");
+    expect(srcdoc).not.toContain("script-src");
+    expect(srcdoc).toContain("<button>Hi</button>");
+
+    // Opt-in to scripts adds allow-scripts and script-src 'unsafe-inline', never allow-same-origin.
+    await user.click(screen.getByRole("button", { name: /Esegui script/ }));
+    const scriptIframe = container.querySelector("iframe") as HTMLIFrameElement;
+    expect(scriptIframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(scriptIframe.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(scriptIframe.getAttribute("srcdoc")).toContain("script-src 'unsafe-inline'");
+
+    // Switching back to Code restores raw source.
+    await user.click(screen.getByRole("button", { name: "Codice" }));
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector("pre code")?.textContent).toContain("<button>Hi</button>");
+  });
+
+  it("supports SVG zoom/fit controls and local download", async () => {
+    const user = userEvent.setup();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const { container } = render(
+      <Markdown text={'```svg\n<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>\n```'} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Scarica/ }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Anteprima" }));
+    expect(container.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+    expect(screen.getByRole("button", { name: "Adatta" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Ingrandisci" }));
+    expect(screen.getByRole("button", { name: "125%" })).toBeInTheDocument();
+    expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("transform:scale(1.25)");
+
+    await user.click(screen.getByRole("button", { name: "125%" }));
+    expect(screen.getByRole("button", { name: "Adatta" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps a mermaid fence as highlighted code while streaming and lazy-loads diagram when streaming ends", async () => {
+    const renderMock = vi.fn().mockResolvedValue({ svg: '<svg data-testid="mmd-svg"><g>Diagram</g></svg>' });
+    const loadSpy = vi.spyOn(codePreview, "loadMermaid").mockResolvedValue({
+      initialize: vi.fn(),
+      render: renderMock,
+    });
+
+    const md = "```mermaid\nflowchart TD\n  A --> B\n```";
+    const { container, rerender } = render(<Markdown text={md} streaming />);
+
+    // While streaming: stays in code mode, preview button disabled, Mermaid not loaded.
+    expect(container.querySelector("pre code")?.textContent).toContain("flowchart TD");
+    expect(screen.getByRole("button", { name: "Anteprima" })).toBeDisabled();
+    expect(loadSpy).not.toHaveBeenCalled();
+
+    // Streaming stops: lazy-loads Mermaid and renders SVG inline with zoom controls and Code toggle.
+    rerender(<Markdown text={md} streaming={false} />);
+    await waitFor(() =>
+      expect(container.querySelector("iframe")?.getAttribute("srcdoc") ?? "").toContain('data-testid="mmd-svg"'),
+    );
+    // The generated SVG lives in a script-less sandboxed iframe with the strict CSP, never in the app's DOM.
+    expect(container.querySelector('[data-testid="mmd-svg"]')).toBeNull();
+    expect(container.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+    expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("Content-Security-Policy");
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    expect(renderMock).toHaveBeenCalledWith(expect.stringMatching(/^mmd-/), "flowchart TD\n  A --> B");
+    expect(screen.getByRole("button", { name: "Ingrandisci" })).toBeInTheDocument();
+
+    // User can toggle back to raw source.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Codice" }));
+    expect(container.querySelector("pre code")?.textContent).toContain("flowchart TD");
+  });
+
+  it("falls back cleanly to code view with an inline error banner on invalid Mermaid syntax", async () => {
+    vi.spyOn(codePreview, "loadMermaid").mockResolvedValue({
+      initialize: vi.fn(),
+      render: vi.fn().mockRejectedValue(new Error("Parse error on line 1")),
+    });
+
+    const md = "```mermaid\nnot valid mermaid %%%\n```";
+    const { container } = render(<Markdown text={md} streaming={false} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Parse error on line 1");
+    expect(container.querySelector("pre code")?.textContent).toBe("not valid mermaid %%%");
+    expect(screen.getByRole("button", { name: /Copia/ })).toBeInTheDocument();
   });
 });
 

@@ -135,6 +135,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
             teams: (teams.data ?? []).map((t) => t.id),
             profiles: (profiles.data ?? []).map((p) => p.id),
             tools: (tools.data ?? []).map((t) => t.name),
+            toolSchemas: Object.fromEntries((tools.data ?? []).map((t) => [t.name, t.parameters])),
             workflows: list.map((w) => w.id),
             selfId: isNew ? liveId : workflowId,
           })

@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { useUiMode } from "../../../app/useUiMode";
 import { useApi } from "../../../shared/api/context";
 import { t } from "../../../shared/i18n";
 import { downloadBase64, downloadFile } from "../../../shared/lib/download";
@@ -11,6 +12,7 @@ import { Button, Pill, Section } from "../../../shared/ui";
 /** Backup of the data folder and the exportable diagnostics. Restore is CLI-only (daemon stopped) and the panel says so. */
 export function BackupPanel() {
   const api = useApi();
+  const [uiMode] = useUiMode();
   const [withSecrets, setWithSecrets] = useState(false);
   const backup = useMutation({
     mutationFn: () => api.createBackup(withSecrets),
@@ -48,9 +50,11 @@ export function BackupPanel() {
             {t("settings.backup_crea")}
           </Button>
         </div>
-        <p className="set-hint">
-          <b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}
-        </p>
+        {uiMode === "developer" && (
+          <p className="set-hint">
+            <b>{t("settings.backup_ripristino_titolo")}.</b> {t("settings.backup_ripristino_testo")}
+          </p>
+        )}
         <p className="set-hint">{t("settings.diagnostica_descrizione")}</p>
         <div className="bkp-actions">
           <Button disabled={diag.isPending} onClick={() => diag.mutate()}>

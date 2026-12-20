@@ -10,6 +10,7 @@ export function PlaceholderInsert({
   before,
   inputKeys,
   quoted,
+  inLoop,
 }: {
   targetId: string;
   value: string;
@@ -19,6 +20,8 @@ export function PlaceholderInsert({
   inputKeys: string[];
   /** The text is JSON: the placeholder is inserted as is, the author puts the quotes. */
   quoted?: boolean;
+  /** Inside a foreach step: expose `{{item}}`, `{{item.field}}`, and `{{index}}`. */
+  inLoop?: boolean;
 }) {
   const id = useId();
   const insert = (text: string) => {
@@ -43,6 +46,19 @@ export function PlaceholderInsert({
         }}
       >
         <option value="">{t("workflows.inserisci_segnaposto")}</option>
+        {inLoop && (
+          <optgroup label={t("workflows.loop_placeholders")}>
+            <option value="{{item}}">
+              {"{{item}}"} · {t("workflows.placeholder_item")}
+            </option>
+            <option value={`{{item.${t("workflows.example_field")}}}`}>
+              {`{{item.${t("workflows.example_field")}}}`} · {t("workflows.placeholder_item_field")}
+            </option>
+            <option value="{{index}}">
+              {"{{index}}"} · {t("workflows.placeholder_index")}
+            </option>
+          </optgroup>
+        )}
         {inputKeys.length > 0 && (
           <optgroup label={t("workflows.input_del_workflow")}>
             {inputKeys.map((k) => (

@@ -97,10 +97,19 @@ export function ModelSection({
       )}
       <p className="row text-sm">
         <Icon name="info" size={14} />
-        <span className="muted">{t("agents.modifichi_i_profili_in")}</span>{" "}
-        <Link to="/models/profiles">{t("agents.profili_di_inferenza")}</Link>
-        <span className="muted">{t("agents.scarichi_i_modelli_in")}</span>{" "}
-        <Link to="/models">{t("agents.modelli")}</Link>
+        {mode === "developer" ? (
+          <>
+            <span className="muted">{t("agents.modifichi_i_profili_in")}</span>{" "}
+            <Link to="/models/profiles">{t("agents.profili_di_inferenza")}</Link>
+            <span className="muted">{t("agents.scarichi_i_modelli_in")}</span>{" "}
+            <Link to="/models">{t("agents.modelli")}</Link>
+          </>
+        ) : (
+          <>
+            <span className="muted">{t("agents.scarichi_i_modelli_in_semplice")}</span>{" "}
+            <Link to="/models">{t("agents.modelli")}</Link>
+          </>
+        )}
       </p>
     </div>
   );

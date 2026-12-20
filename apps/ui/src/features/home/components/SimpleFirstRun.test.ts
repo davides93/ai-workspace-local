@@ -18,8 +18,8 @@ const render = (el: ReactElement) =>
 
 describe("SimpleFirstRunPanel, no model of the catalog fits", () => {
   const html = render(createElement(SimpleFirstRunPanel, { state: { kind: "no-model" }, models: [], runtimes: [] }));
-  it("the sentence names the button below it: «Mostra tutte le sezioni»", () => {
-    expect(html).toContain("con «Mostra tutte le sezioni» puoi cercarne uno a mano.");
-    expect(html).toContain("Mostra tutte le sezioni</button>");
+  it("the sentence names the button below it: «Scopri modelli»", () => {
+    expect(html).toContain("con «Scopri modelli» puoi cercarne uno a mano.");
+    expect(html).toContain("Scopri modelli</button>");
   });
 });

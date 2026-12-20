@@ -135,17 +135,24 @@ function renderInline(nodes: Inline[], renderCitation?: CitationRenderer): React
 function ListItemView({
   item,
   tight,
+  streaming = false,
   renderCitation,
 }: {
   item: ListItem;
   tight: boolean;
+  streaming?: boolean;
   renderCitation?: CitationRenderer;
 }) {
   const content = item.blocks.map((b, i) =>
     tight && b.t === "p" ? (
       <Fragment key={i}>{renderInline(b.c, renderCitation)}</Fragment>
     ) : (
-      <BlockView key={i} block={b} renderCitation={renderCitation} />
+      <BlockView
+        key={i}
+        block={b}
+        streaming={streaming && i === item.blocks.length - 1}
+        renderCitation={renderCitation}
+      />
     ),
   );
   if (item.checked === undefined) return <li>{content}</li>;
@@ -165,9 +172,11 @@ function ListItemView({
 /** One top-level block. Memoized on the block object, which the parse cache keeps stable while a message streams. */
 const BlockView = memo(function BlockView({
   block,
+  streaming = false,
   renderCitation,
 }: {
   block: Block;
+  streaming?: boolean;
   renderCitation?: CitationRenderer;
 }) {
   switch (block.t) {
@@ -183,12 +192,18 @@ const BlockView = memo(function BlockView({
         renderInline(block.c, renderCitation),
       );
     case "code":
-      return <CodeBlock code={block.v} title={block.lang || undefined} lang={block.lang} />;
+      return <CodeBlock code={block.v} title={block.lang || undefined} lang={block.lang} streaming={streaming} />;
     case "math":
       return <MathView tex={block.v} display />;
     case "list": {
       const items = block.items.map((it, i) => (
-        <ListItemView key={i} item={it} tight={block.tight} renderCitation={renderCitation} />
+        <ListItemView
+          key={i}
+          item={it}
+          tight={block.tight}
+          streaming={streaming && i === block.items.length - 1}
+          renderCitation={renderCitation}
+        />
       ));
       return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;
     }
@@ -196,7 +211,12 @@ const BlockView = memo(function BlockView({
       return (
         <blockquote>
           {block.c.map((b, i) => (
-            <BlockView key={i} block={b} renderCitation={renderCitation} />
+            <BlockView
+              key={i}
+              block={b}
+              streaming={streaming && i === block.c.length - 1}
+              renderCitation={renderCitation}
+            />
           ))}
         </blockquote>
       );
@@ -252,7 +272,7 @@ export const Markdown = memo(function Markdown({
   return (
     <div className={cx("md", streaming && "is-streaming", className)}>
       {blocks.map((b, i) => (
-        <BlockView key={i} block={b} renderCitation={renderCitation} />
+        <BlockView key={i} block={b} streaming={streaming && i === blocks.length - 1} renderCitation={renderCitation} />
       ))}
     </div>
   );

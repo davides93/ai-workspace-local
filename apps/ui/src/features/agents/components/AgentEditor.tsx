@@ -148,7 +148,13 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
     <div className="stack stack-lg">
       <Panel
         headingLevel={isPhone ? 1 : 2}
-        backAction={<BackLink to="/agents" label={tr("agents.agenti")} srSuffix={tr("agents.torna_agli_agenti")} />}
+        backAction={
+          <BackLink
+            to="/agents"
+            label={uiMode === "simple" ? tr("nav.agents_simple") : tr("agents.agenti")}
+            srSuffix={tr("agents.torna_agli_agenti")}
+          />
+        }
         title={
           <span className="agent-title">
             {draft.name.trim() || (isNew ? tr("agents.nuovo_agente") : tr("agents.senza_nome"))}
@@ -202,14 +208,16 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
               <RolesSection agent={draft} profiles={profiles.data ?? []} onChange={(next) => setDraft(() => next)} />
             </FormSection>
           )}
-          <FormSection id="routing" title={tr("agents.router")} hint={tr("agents.piu_profili_scelti_da_quello")}>
-            <RoutingSection
-              agent={draft}
-              savedAgent={isNew ? undefined : saved}
-              profiles={profiles.data ?? []}
-              onChange={change}
-            />
-          </FormSection>
+          {uiMode === "developer" && (
+            <FormSection id="routing" title={tr("agents.router")} hint={tr("agents.piu_profili_scelti_da_quello")}>
+              <RoutingSection
+                agent={draft}
+                savedAgent={isNew ? undefined : saved}
+                profiles={profiles.data ?? []}
+                onChange={change}
+              />
+            </FormSection>
+          )}
           <FormSection id="tools" title={tr("agents.tool")} hint={tr("agents.cosa_puo_fare_oltre_a")}>
             <QueryState query={tools}>
               {() => (
@@ -232,19 +240,23 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
               <KnowledgeSection agent={draft} onChange={(next) => setDraft(() => next)} />
             </FormSection>
           )}
-          <FormSection id="output" title={tr("agents.risposta")} hint={tr("agents.il_formato_della_risposta_finale")}>
-            <OutputSection
-              key={`${agentId}|${from ?? ""}|${schemaKey}`}
-              agent={draft}
-              onChange={change}
-              onError={setSchemaError}
-            />
-          </FormSection>
-          <FormSection id="budget" title={tr("agents.budget")} hint={tr("agents.quanto_puo_consumare_un_run")}>
-            <BudgetSection agent={draft} issues={shown} onChange={change} />
-          </FormSection>
+          {uiMode === "developer" && (
+            <FormSection id="output" title={tr("agents.risposta")} hint={tr("agents.il_formato_della_risposta_finale")}>
+              <OutputSection
+                key={`${agentId}|${from ?? ""}|${schemaKey}`}
+                agent={draft}
+                onChange={change}
+                onError={setSchemaError}
+              />
+            </FormSection>
+          )}
+          {uiMode === "developer" && (
+            <FormSection id="budget" title={tr("agents.budget")} hint={tr("agents.quanto_puo_consumare_un_run")}>
+              <BudgetSection agent={draft} issues={shown} onChange={change} />
+            </FormSection>
+          )}
           <FormSection id="security" title={tr("agents.sicurezza")} hint={tr("agents.che_cosa_puo_fare_da")}>
-            <SecuritySection agent={draft} issues={shown} onChange={change} />
+            <SecuritySection agent={draft} issues={shown} simple={uiMode === "simple"} onChange={change} />
           </FormSection>
         </FormSections>
       </Panel>

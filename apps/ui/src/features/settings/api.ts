@@ -19,18 +19,26 @@ export function useSetConfig() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { layer: WritableLayer; key: string; value: unknown; title: string }) =>
+    mutationFn: (v: { layer: WritableLayer; key: string; value: unknown; title: string; simple?: boolean }) =>
       api.setConfig(v.layer, v.key, v.value),
     onSuccess: (view: ConfigView, v) => {
       qc.setQueryData(qk.config(), view);
       // The voice settings (language, engine, model) change what the chat's microphone uses.
       if (v.key.startsWith("voice.")) void qc.invalidateQueries({ queryKey: qk.voice() });
       if (v.key.startsWith("proactive.")) void qc.invalidateQueries({ queryKey: qk.proactive() });
-      toast(
-        v.value === null
-          ? t("settings.ripristinato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] })
-          : t("settings.salvato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }),
-      );
+      if (v.simple) {
+        toast(
+          v.value === null
+            ? t("settings.ripristinato_semplice", { title: v.title })
+            : t("settings.salvato_semplice", { title: v.title }),
+        );
+      } else {
+        toast(
+          v.value === null
+            ? t("settings.ripristinato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] })
+            : t("settings.salvato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }),
+        );
+      }
     },
   });
 }

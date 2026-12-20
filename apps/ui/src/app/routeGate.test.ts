@@ -8,10 +8,10 @@ const gate = (hash: string, mode: "simple" | "developer", configMode: ConfigMode
   routeGate({ routeId: resolveRoute(ROUTES, hash)?.route.id, mode, configMode });
 
 describe("routeGate", () => {
-  it("allows every simple: true route and redirects Developer-only routes to / once the configuration confirms simple mode", () => {
+  it("allows every simple: true route and shows an interstitial for Developer-only routes once the configuration confirms simple mode", () => {
     for (const r of ROUTES) {
       const path = r.path.replace(/\/:[A-Za-z]+\??/g, "") || "/";
-      expect(gate(`#${path}`, "simple", "simple"), r.id).toBe(r.simple ? "show" : "redirect");
+      expect(gate(`#${path}`, "simple", "simple"), r.id).toBe(r.simple ? "show" : "interstitial");
     }
     expect(SIMPLE_HOME).toBe("/");
   });
@@ -40,10 +40,10 @@ describe("routeGate", () => {
     expect(gate("#/runtimes", "developer", "developer")).toBe("show");
   });
 
-  it("does not redirect on a stale Developer value either: it waits until the shown mode follows the configuration", () => {
+  it("does not gate on a stale Developer value either: it waits until the shown mode follows the configuration", () => {
     expect(gate("#/runtimes", "developer", undefined)).toBe("show");
     expect(gate("#/runtimes", "developer", "simple")).toBe("wait");
-    expect(gate("#/runtimes", "simple", "simple")).toBe("redirect");
+    expect(gate("#/runtimes", "simple", "simple")).toBe("interstitial");
   });
 
   it("opens all 19 routes in Developer mode, with the configuration confirming it", () => {
@@ -56,12 +56,12 @@ describe("routeGate", () => {
     const cases: [string, string][] = [
       ["#chat", "show"],
       ["#agents", "show"],
-      ["#workflows", "redirect"],
-      ["#runtimes", "redirect"],
+      ["#workflows", "interstitial"],
+      ["#runtimes", "interstitial"],
       ["#models", "show"],
-      ["#devices", "redirect"],
-      ["#tools", "redirect"],
-      ["#activity", "redirect"],
+      ["#devices", "interstitial"],
+      ["#tools", "interstitial"],
+      ["#activity", "interstitial"],
       ["#preferences", "show"],
       ["#anything-else", "redirect"],
     ];
@@ -110,19 +110,19 @@ describe("configModeOf", () => {
 });
 
 describe("routeGate with a configuration that cannot be read", () => {
-  it("goes by the mode the device shows: simple allows the five simple routes and redirects disallowed ones", () => {
+  it("goes by the mode the device shows: simple allows the five simple routes, shows interstitial for known Developer routes, and redirects unknown ones", () => {
     for (const r of ROUTES) {
       const path = r.path.replace(/\/:[A-Za-z]+\??/g, "") || "/";
-      expect(gate(`#${path}`, "simple", "unreadable"), `simple ${r.id}`).toBe(r.simple ? "show" : "redirect");
+      expect(gate(`#${path}`, "simple", "unreadable"), `simple ${r.id}`).toBe(r.simple ? "show" : "interstitial");
     }
     // The chat itself (with and without a session) and Home, so there is no loop.
     expect(gate("#/chat", "simple", "unreadable")).toBe("show");
     expect(gate("#/chat/ses_1", "simple", "unreadable")).toBe("show");
     expect(gate("", "simple", "unreadable")).toBe("show");
-    // Disallowed old hashes, unknown paths, and Developer-only routes redirect to /.
+    // Unknown paths redirect to /; known Developer-only routes show an interstitial.
     expect(gate("#tools", "simple", "unreadable")).toBe("redirect");
     expect(gate("#/questa-pagina-non-esiste", "simple", "unreadable")).toBe("redirect");
-    expect(gate("#/runtimes", "simple", "unreadable")).toBe("redirect");
+    expect(gate("#/runtimes", "simple", "unreadable")).toBe("interstitial");
   });
 
   it("keeps opening the address that was asked for on a device that shows Developer mode: no change for Developer", () => {
@@ -135,8 +135,10 @@ describe("routeGate with a configuration that cannot be read", () => {
     expect(gate("#/questa-pagina-non-esiste", "developer", "unreadable")).toBe("show");
   });
 
-  it("redirects as usual once a later answer says `simple`, and keeps waiting while the pairing screen is up", () => {
-    expect(gate("#/runtimes", "simple", configModeOf({ fromConfig: "simple", status: "success" }))).toBe("redirect");
+  it("shows interstitial as usual once a later answer says `simple`, and keeps waiting while the pairing screen is up", () => {
+    expect(gate("#/runtimes", "simple", configModeOf({ fromConfig: "simple", status: "success" }))).toBe(
+      "interstitial",
+    );
     expect(
       gate(
         "#/runtimes",

@@ -1,19 +1,43 @@
-import { memo, type ReactNode, useMemo } from "react";
-import type { AgentProfile, ApprovalRequest, InferenceProfile, RunState, Session } from "../../../shared/api/types";
+import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { Link } from "../../../app/router";
+import {
+  type AgentProfile,
+  type ApprovalRequest,
+  type InferenceProfile,
+  type PolicyMode,
+  type RunState,
+  type Session,
+  type SessionPatchInput,
+  TEAM_PREFIX,
+} from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
-import { Icon, KeyValue, Led, Meter, Pill } from "../../../shared/ui";
+import { Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import type { ApprovalItem } from "../model/items";
-import { modeInfo, sandboxInfo } from "../model/labels";
+import { MODE_INFO, modeInfo } from "../model/labels";
+import { hasSessionOverrides } from "../model/sessionOverrides";
 import { CheckpointPanel } from "./CheckpointPanel";
+import { SessionOverridesFields } from "./SessionOverridesFields";
 import { WorktreePanel } from "./WorktreePanel";
 
+export const INSPECTOR_MODEL_SELECT_ID = "ws-insp-model-profile";
+const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
 const tokens = (n: number) => (n >= 1000 ? `${formatNumber(n / 1000, 1)}k` : String(n));
 
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+function Section({
+  title,
+  aside,
+  children,
+  className,
+}: {
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <section className="ws-insp-section">
+    <section className={className ? `ws-insp-section ${className}` : "ws-insp-section"}>
       <div className="ws-insp-head">
         <h3>{title}</h3>
         {aside}
@@ -24,40 +48,72 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
 }
 
 /**
- * Content of the run panel: pending confirmations first, then runtime and model, speed, context,
- * the agent's plan and the worktree. Rendered inline on desktop, in a drawer on tablets and in a
- * sheet on phones (the wrappers live in `ChatView`).
+ * Content of the run panel: pending confirmations first, then editable session controls
+ * (model profile, approval mode, sampling parameters, and system prompt), followed by
+ * read-only performance, context, plan, shared state, worktree, and checkpoints.
+ * Rendered inline on desktop, in a drawer on tablets and in a sheet on phones.
  */
 export const InspectorBody = memo(function InspectorBody({
   runState,
   agent,
   profile,
+  profiles = [],
   session,
   pending,
   running,
   respondingId,
   compactAt,
+  focusModelTick = 0,
+  onPatchSession,
   onRespond,
 }: {
   runState: RunState;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
+  profiles?: InferenceProfile[];
   session: Session | null;
   pending: ApprovalItem[];
   running: boolean;
   respondingId?: string | null;
   /** Fraction of the context window at which the backend compacts the history. */
   compactAt: number;
+  /** Incremented when the header model pill requests focus on the model selector. */
+  focusModelTick?: number;
+  onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onRespond: (r: ApprovalRequest, d: "allow" | "deny", remember?: boolean) => void;
 }) {
+  const modelSelectRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (focusModelTick > 0) {
+      requestAnimationFrame(() => {
+        modelSelectRef.current?.focus({ preventScroll: false });
+      });
+    }
+  }, [focusModelTick]);
+
   const u = runState.usage;
-  const ctxMax = u?.context_max ?? profile?.params.context;
+  const ctxMax = u?.context_max ?? session?.inference_overrides?.context ?? profile?.params.context;
   const ctxPct = u?.context_used && ctxMax ? u.context_used / ctxMax : 0;
   const todos = useMemo(() => runState.todos ?? [], [runState.todos]);
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
-  const doneCount = todos.filter((t) => t.status === "completed").length;
-  const mode = modeInfo(agent?.mode);
-  const sandbox = sandboxInfo(agent?.sandbox);
+  const doneCount = todos.filter((todo) => todo.status === "completed").length;
+
+  const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
+  const customized = hasSessionOverrides(session);
+  const agentDefaultProfile = agent ? profiles.find((p) => p.id === agent.inference_profile) : undefined;
+  const chosenProfile = session?.profile ?? "";
+  const extraProfileOption = chosenProfile && !profiles.some((p) => p.id === chosenProfile) ? chosenProfile : null;
+
+  const handleReset = () => {
+    if (!session || !onPatchSession || running) return;
+    void onPatchSession({
+      ...(isTeam ? {} : { profile: null }),
+      mode: null,
+      inference_overrides: null,
+      system_prompt: null,
+    });
+  };
+
   return (
     <div className="ws-insp">
       {pending.length > 0 && (
@@ -74,31 +130,116 @@ export const InspectorBody = memo(function InspectorBody({
         </Section>
       )}
 
+      {session && onPatchSession && (
+        <section className="ws-insp-section ws-session-controls" aria-label={tr("chat.controlli_sessione")}>
+          <div className="ws-insp-head ws-ctrl-header">
+            <div className="ws-ctrl-title-group">
+              <h3>{tr("chat.controlli_sessione")}</h3>
+              {customized && (
+                <span className="ws-customized-pill" data-testid="session-customized-badge">
+                  {t("chat.personalizzato")}
+                </span>
+              )}
+            </div>
+            {customized && (
+              <button type="button" className="ws-reset-btn" disabled={running} onClick={handleReset}>
+                {t("chat.ripristina_predefiniti")}
+              </button>
+            )}
+          </div>
+
+          <div className="ws-ctrl-field">
+            <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>
+              {t("chat.profilo_modello")}
+            </label>
+            <Select
+              ref={modelSelectRef}
+              id={INSPECTOR_MODEL_SELECT_ID}
+              value={chosenProfile}
+              disabled={isTeam || running}
+              onChange={(e) => {
+                const next = e.target.value;
+                void onPatchSession({ profile: next || null });
+              }}
+            >
+              <option value="">
+                {agentDefaultProfile
+                  ? `${agentDefaultProfile.name}${agentDefaultProfile.model ? ` · ${agentDefaultProfile.model}` : ""}`
+                  : profile
+                    ? `${profile.name}${profile.model ? ` · ${profile.model}` : ""}`
+                    : t("chat.opz_modello_default")}
+              </option>
+              {extraProfileOption && <option value={extraProfileOption}>{extraProfileOption}</option>}
+              {profiles
+                .filter((p) => p.id !== agentDefaultProfile?.id)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                    {p.model ? ` · ${p.model}` : ""}
+                  </option>
+                ))}
+            </Select>
+            {isTeam ? (
+              <p className="faint text-xs ws-ctrl-hint" role="note" data-testid="team-model-locked-note">
+                {t("chat.team_modello_bloccato")}
+              </p>
+            ) : (
+              <Link className="ws-manage-profiles-link" to="/models/profiles">
+                {t("chat.gestisci_profili")}
+              </Link>
+            )}
+          </div>
+
+          <div className="ws-ctrl-field">
+            <label className="ws-ctrl-label" htmlFor="ws-insp-approval-mode">
+              {t("chat.approvazione")}
+            </label>
+            <Select
+              id="ws-insp-approval-mode"
+              value={session.mode ?? ""}
+              disabled={running}
+              onChange={(e) => {
+                const v = e.target.value;
+                void onPatchSession({ mode: v === "" ? null : (v as PolicyMode) });
+              }}
+            >
+              <option value="">
+                {agent?.mode
+                  ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})`
+                  : t("chat.opz_approvazione_default")}
+              </option>
+              {APPROVAL_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {MODE_INFO[m].label}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <SessionOverridesFields
+            session={session}
+            profile={profile}
+            agent={agent}
+            running={running}
+            idPrefix="ws-insp"
+            onPatch={onPatchSession}
+          />
+        </section>
+      )}
+
+      {session && onPatchSession && <hr className="ws-insp-divider" />}
+
       <Section
-        title={tr("chat.run")}
+        title={tr("chat.prestazioni")}
         aside={
           running ? (
             <Pill tone="run">
               <Led tone="run" small decorative />
               {t("chat.in_esecuzione")}
             </Pill>
-          ) : (
-            <span className="faint text-xs">{tr("chat.inattivo")}</span>
-          )
+          ) : undefined
         }
       >
-        <KeyValue
-          items={[
-            [t("chat.runtime_2"), <span className="mono">{runState.runtime ?? profile?.runtime_id ?? "—"}</span>],
-            [t("chat.modello"), <span className="mono">{runState.model ?? profile?.model ?? "—"}</span>],
-            [t("chat.agente"), agent?.name ?? "—"],
-            [t("chat.approvazione"), <span title={mode.hint}>{mode.label}</span>],
-            [t("chat.sandbox"), <span title={sandbox.hint}>{sandbox.label}</span>],
-          ]}
-        />
-      </Section>
-
-      <Section title={tr("chat.prestazioni")}>
         <div className="ws-stats">
           <div className="ws-stat">
             <b>{u?.tokens_per_s !== undefined ? formatNumber(u.tokens_per_s, 1) : "—"}</b>
@@ -144,18 +285,18 @@ export const InspectorBody = memo(function InspectorBody({
           <span className="faint text-sm">{tr("chat.l_agente_pubblica_qui_i")}</span>
         ) : (
           <ul className="ws-todos">
-            {todos.map((t, i) => (
-              <li key={i} className={`ws-todo ${t.status}`}>
-                {t.status === "completed" ? (
+            {todos.map((todo, i) => (
+              <li key={i} className={`ws-todo ${todo.status}`}>
+                {todo.status === "completed" ? (
                   <Icon name="check" size={15} />
                 ) : (
-                  <Led tone={t.status === "in_progress" ? "run" : "off"} className="ws-todo-led" decorative />
+                  <Led tone={todo.status === "in_progress" ? "run" : "off"} className="ws-todo-led" decorative />
                 )}
-                <span>{t.content}</span>
+                <span>{todo.content}</span>
                 <span className="sr-only">
-                  {t.status === "completed"
+                  {todo.status === "completed"
                     ? tr("chat.completato")
-                    : t.status === "in_progress"
+                    : todo.status === "in_progress"
                       ? tr("chat.in_corso")
                       : tr("chat.da_fare")}
                 </span>

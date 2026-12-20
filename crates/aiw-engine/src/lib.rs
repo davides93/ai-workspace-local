@@ -37,6 +37,7 @@ pub mod optimize;
 pub mod pairing;
 pub mod peers;
 pub mod proactive;
+pub mod prompts;
 pub mod reward;
 mod roles;
 pub mod router;
@@ -145,6 +146,28 @@ pub(crate) struct RunHandle {
     persisted: bool,
     /// Who started the run, for the runs the server starts for a person (see [`RunOrigin`]).
     origin: Option<RunOrigin>,
+    /// Store `seq` of the in-flight user message persisted by `start_run_body`, if any.
+    user_msg_seq: Option<i64>,
+}
+
+/// How [`Engine::fork_session`] selects messages from the parent session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchMode {
+    /// Copy messages up to `fork_message_id` (or all completed messages when omitted).
+    #[default]
+    Prefix,
+    /// Extract messages from `fork_message_id` onward into the child and remove them from the parent.
+    SuffixExtract,
+}
+
+/// Options for [`Engine::fork_session`].
+#[derive(Debug, Clone, Default)]
+pub struct BranchOptions<'a> {
+    pub fork_message_id: Option<&'a str>,
+    pub title: Option<String>,
+    pub mode: BranchMode,
+    pub topic: Option<String>,
 }
 
 /// Removes a run handle from `Inner::runs` when dropped, ensuring early startup errors or
@@ -1840,6 +1863,9 @@ impl Engine {
         let mut profiles = self.0.store.list_docs_map::<String>("session_profile").unwrap_or_default();
         let mut modes = self.0.store.list_docs_map::<String>("session_mode").unwrap_or_default();
         let mut routing_modes = self.0.store.list_docs_map::<String>("session_routing_mode").unwrap_or_default();
+        let mut inference_overrides =
+            self.0.store.list_docs_map::<aiw_core::api::InferenceOverrides>("session_inference_overrides").unwrap_or_default();
+        let mut system_prompts = self.0.store.list_docs_map::<String>("session_system_prompt").unwrap_or_default();
         let mut topic_suggestions = self.0.store.list_docs_map::<TopicSuggestion>("session_topic_suggestion").unwrap_or_default();
         for s in &mut list {
             s.worktree = worktrees.remove(&s.id);
@@ -1847,6 +1873,8 @@ impl Engine {
             s.profile = profiles.remove(&s.id);
             s.mode = modes.remove(&s.id);
             s.routing_mode = routing_modes.remove(&s.id);
+            s.inference_overrides = inference_overrides.remove(&s.id);
+            s.system_prompt = system_prompts.remove(&s.id);
             s.topic_suggestion = topic_suggestions.remove(&s.id);
         }
         Ok(list)
@@ -1858,6 +1886,8 @@ impl Engine {
         s.profile = self.session_profile(id);
         s.mode = self.session_mode(id);
         s.routing_mode = self.session_routing_mode(id);
+        s.inference_overrides = self.session_inference_overrides(id);
+        s.system_prompt = self.session_system_prompt(id);
         s.topic_suggestion = self.session_topic_suggestion(id);
         Ok(s)
     }
@@ -1868,6 +1898,14 @@ impl Engine {
     /// The approval mode chosen for this conversation alone, if any.
     fn session_mode(&self, session_id: &str) -> Option<String> {
         self.0.store.get_doc::<String>("session_mode", session_id).ok().flatten()
+    }
+    /// Sampling and context overrides chosen for this conversation alone, if any.
+    fn session_inference_overrides(&self, session_id: &str) -> Option<aiw_core::api::InferenceOverrides> {
+        self.0.store.get_doc::<aiw_core::api::InferenceOverrides>("session_inference_overrides", session_id).ok().flatten()
+    }
+    /// System prompt override chosen for this conversation alone, if any.
+    fn session_system_prompt(&self, session_id: &str) -> Option<String> {
+        self.0.store.get_doc::<String>("session_system_prompt", session_id).ok().flatten()
     }
     fn session_topic_suggestion(&self, session_id: &str) -> Option<TopicSuggestion> {
         self.0.store.get_doc::<TopicSuggestion>("session_topic_suggestion", session_id).ok().flatten()
@@ -1960,6 +1998,36 @@ impl Engine {
         }
         self.session(id)
     }
+    /// Sets or clears sampling and context overrides for a single conversation.
+    /// `None` or an empty `InferenceOverrides` clears all overrides and returns to the profile defaults.
+    pub fn set_session_inference_overrides(&self, id: &str, overrides: Option<aiw_core::api::InferenceOverrides>) -> Result<Session> {
+        self.0.store.session(id)?;
+        match overrides {
+            Some(ov) if !ov.is_empty() => {
+                ov.validate().map_err(Error::Invalid)?;
+                self.0.store.put_doc("session_inference_overrides", id, &ov)?;
+            }
+            _ => {
+                self.0.store.delete_doc("session_inference_overrides", id)?;
+            }
+        }
+        self.session(id)
+    }
+    /// Sets or clears the system prompt override for a single conversation.
+    /// `None` or an empty/whitespace-only string clears the override and returns to the agent's own system prompt.
+    pub fn set_session_system_prompt(&self, id: &str, prompt: Option<&str>) -> Result<Session> {
+        self.0.store.session(id)?;
+        match prompt.filter(|p| !p.trim().is_empty()) {
+            Some(p) => {
+                aiw_core::api::validate_session_system_prompt(p).map_err(Error::Invalid)?;
+                self.0.store.put_doc("session_system_prompt", id, &p.to_string())?;
+            }
+            None => {
+                self.0.store.delete_doc("session_system_prompt", id)?;
+            }
+        }
+        self.session(id)
+    }
     pub fn create_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
         self.create_session_with(agent_id, title, None)
     }
@@ -1995,6 +2063,8 @@ impl Engine {
             profile: None,
             mode: None,
             routing_mode: None,
+            inference_overrides: None,
+            system_prompt: None,
         };
         match isolation.unwrap_or("none") {
             "none" | "" => {}
@@ -2055,26 +2125,73 @@ impl Engine {
         self.session(id)
     }
     /// Branches a thread into a linked child session, copying history up to `fork_message_id` (or all
-    /// messages currently persisted when `None`). The child gets its own session ID and run lock so it
-    /// can run concurrently even while the parent session has an active run.
+    /// completed messages currently persisted when `None`). The child gets its own session ID and run
+    /// lock so it can run concurrently even while the parent session has an active run.
     pub fn branch_session(&self, parent_id: &str, fork_message_id: Option<&str>, title: Option<String>) -> Result<Session> {
+        self.fork_session(parent_id, BranchOptions { fork_message_id, title, mode: BranchMode::Prefix, topic: None })
+    }
+    /// Unified session forking supporting `prefix` (copy history up to a fork point) and
+    /// `suffix_extract` (extract a topic-shifted suffix into a child and remove it from the parent).
+    pub fn fork_session(&self, parent_id: &str, opts: BranchOptions<'_>) -> Result<Session> {
+        let explicit_topic = opts.topic.as_deref().map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        if let Some(t) = &explicit_topic {
+            if t.chars().count() > 80 {
+                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
+            }
+        }
         let parent = self.session(parent_id)?;
-        let history = self.0.store.messages(parent_id)?;
-        let (copied, resolved_fork_id) = match fork_message_id {
-            Some(mid) => {
+        let history = self.0.store.messages_with_seq(parent_id, 0)?;
+        let (selected, resolved_fork_id, child_checkpoint, remove_from_parent_seq) = match opts.mode {
+            BranchMode::Prefix => {
+                let (sel, fork_id) = match opts.fork_message_id {
+                    Some(mid) => {
+                        let pos = history
+                            .iter()
+                            .position(|(_, m)| m.id == mid)
+                            .ok_or_else(|| Error::NotFound(format!("messaggio {mid} non trovato nella sessione {parent_id}")))?;
+                        (history[..=pos].to_vec(), Some(mid.to_string()))
+                    }
+                    None => {
+                        let in_flight_seq = {
+                            let runs = self.0.runs.lock().unwrap();
+                            runs.values().find(|h| !h.done && h.session_id.as_deref() == Some(parent_id)).and_then(|h| h.user_msg_seq)
+                        };
+                        let sel: Vec<(i64, ChatMessage)> = match in_flight_seq {
+                            Some(cutoff) => history.into_iter().filter(|(seq, _)| *seq < cutoff).collect(),
+                            None => history,
+                        };
+                        let last_id = sel.last().map(|(_, m)| m.id.clone());
+                        (sel, last_id)
+                    }
+                };
+                let fork_seq = sel.last().map(|(seq, _)| *seq).unwrap_or(0);
+                let cp = self.0.store.compaction_checkpoint(parent_id)?.and_then(|cp| {
+                    if cp.up_to_seq <= fork_seq {
+                        let remapped = sel.iter().filter(|(seq, _)| *seq <= cp.up_to_seq).count() as i64;
+                        (remapped > 0).then_some((remapped, cp.summary))
+                    } else {
+                        None
+                    }
+                });
+                (sel, fork_id, cp, None)
+            }
+            BranchMode::SuffixExtract => {
+                let mid = opts
+                    .fork_message_id
+                    .ok_or_else(|| Error::Invalid("fork_message_id è obbligatorio in modalità suffix_extract".into()))?;
                 let pos = history
                     .iter()
-                    .position(|m| m.id == mid)
+                    .position(|(_, m)| m.id == mid)
                     .ok_or_else(|| Error::NotFound(format!("messaggio {mid} non trovato nella sessione {parent_id}")))?;
-                (history[..=pos].to_vec(), Some(mid.to_string()))
-            }
-            None => {
-                let last_id = history.last().map(|m| m.id.clone());
-                (history, last_id)
+                if let Some(active_rid) = self.active_run(parent_id) {
+                    let _ = self.cancel_run(&active_rid);
+                }
+                let remove_seq = history[pos].0;
+                (history[pos..].to_vec(), Some(mid.to_string()), None, Some(remove_seq))
             }
         };
         let branch_title =
-            title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).unwrap_or_else(|| {
+            opts.title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).unwrap_or_else(|| {
                 let base = parent.title.trim();
                 if base.is_empty() || base == "Nuova sessione" {
                     "Nuovo branch".into()
@@ -2093,7 +2210,7 @@ impl Engine {
             kind: "user".into(),
             parent_id: Some(parent.id.clone()),
             fork_message_id: resolved_fork_id,
-            topic: parent.topic.clone(),
+            topic: explicit_topic.or_else(|| parent.topic.clone()),
             pinned_at: None,
             archived_at: None,
             topic_suggestion: None,
@@ -2102,8 +2219,27 @@ impl Engine {
             profile: parent.profile.clone(),
             mode: parent.mode.clone(),
             routing_mode: parent.routing_mode.clone(),
+            inference_overrides: parent.inference_overrides.clone(),
+            system_prompt: parent.system_prompt.clone(),
         };
-        self.0.store.upsert_session(&child)?;
+        let cloned_msgs: Vec<ChatMessage> = selected
+            .into_iter()
+            .map(|(_, mut m)| {
+                m.id = new_id("msg");
+                m
+            })
+            .collect();
+        self.copy_session_attachments(parent_id, &child.id, &cloned_msgs)?;
+        if let Err(e) = self.0.store.create_forked_session(
+            &child,
+            parent_id,
+            &cloned_msgs,
+            child_checkpoint.as_ref().map(|(seq, s)| (*seq, s.as_str())),
+            remove_from_parent_seq,
+        ) {
+            self.remove_attachments(&child.id);
+            return Err(e);
+        }
         if let Some(p) = &parent.profile {
             let _ = self.0.store.put_doc("session_profile", &child.id, p);
         }
@@ -2113,15 +2249,11 @@ impl Engine {
         if let Some(m) = &parent.routing_mode {
             let _ = self.0.store.put_doc("session_routing_mode", &child.id, m);
         }
-        if !copied.is_empty() {
-            let cloned_msgs: Vec<ChatMessage> = copied
-                .into_iter()
-                .map(|mut m| {
-                    m.id = new_id("msg");
-                    m
-                })
-                .collect();
-            self.0.store.append_messages(&child.id, &cloned_msgs)?;
+        if let Some(ov) = &parent.inference_overrides {
+            let _ = self.0.store.put_doc("session_inference_overrides", &child.id, ov);
+        }
+        if let Some(sp) = &parent.system_prompt {
+            let _ = self.0.store.put_doc("session_system_prompt", &child.id, sp);
         }
         // If branching was triggered while a topic suggestion was pending, clear the suggestion on the parent.
         let _ = self.0.store.delete_doc("session_topic_suggestion", parent_id);
@@ -2142,6 +2274,8 @@ impl Engine {
         let _ = self.0.store.delete_doc("session_profile", id);
         let _ = self.0.store.delete_doc("session_mode", id);
         let _ = self.0.store.delete_doc("session_routing_mode", id);
+        let _ = self.0.store.delete_doc("session_inference_overrides", id);
+        let _ = self.0.store.delete_doc("session_system_prompt", id);
         let _ = self.0.store.delete_doc("session_topic_suggestion", id);
         self.tasks_forget_session(id);
         self.0.store.delete_session(id)?;
@@ -2324,6 +2458,7 @@ impl Engine {
             None,
             None,
             vec![],
+            None,
             Some((user_seq, updated)),
         )
         .await
@@ -2371,6 +2506,7 @@ impl Engine {
             None,
             None,
             vec![],
+            None,
             Some((anchor_seq, anchor_msg)),
         )
         .await
@@ -2408,6 +2544,7 @@ impl Engine {
             None,
             None,
             vec![],
+            None,
             Some((anchor_seq, anchor_msg)),
         )
         .await
@@ -2502,6 +2639,7 @@ impl Engine {
                 done: false,
                 persisted: false,
                 origin: None,
+                user_msg_seq: None,
             },
         );
         rid
@@ -2588,6 +2726,7 @@ impl Engine {
                 done: false,
                 persisted: false,
                 origin: None,
+                user_msg_seq: None,
             });
             let seq = h.events.len() as u64;
             h.events.push(SeqEvent { seq, event: timed.clone() });
@@ -3025,7 +3164,7 @@ impl Engine {
         origin: Option<RunOrigin>,
         knowledge_collections: Vec<String>,
     ) -> Result<String> {
-        self.start_run_ctx_scoped(session_id, input, kind, thinking, web_search, uploads, origin, None, knowledge_collections).await
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, web_search, uploads, origin, None, knowledge_collections, None).await
     }
 
     /// [`Engine::start_run_from`] with what the client application says about itself for this run
@@ -3043,7 +3182,39 @@ impl Engine {
         origin: Option<RunOrigin>,
         app_context: Option<String>,
     ) -> Result<String> {
-        self.start_run_ctx_scoped(session_id, input, kind, thinking, web_search, uploads, origin, app_context, vec![]).await
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, web_search, uploads, origin, app_context, vec![], None).await
+    }
+
+    /// [`Engine::start_run_ctx`] with optional per-turn knowledge collection scoping and per-run overrides
+    /// (`inference_overrides` and `system_prompt`) that take precedence over session overrides, which in turn
+    /// take precedence over profile and agent defaults.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_run_with_overrides(
+        &self,
+        session_id: &str,
+        input: String,
+        kind: Option<&str>,
+        thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        uploads: Vec<aiw_core::api::AttachmentUpload>,
+        origin: Option<RunOrigin>,
+        app_context: Option<String>,
+        knowledge_collections: Vec<String>,
+        run_overrides: Option<aiw_core::api::RunOverrides>,
+    ) -> Result<String> {
+        self.start_run_ctx_scoped(
+            session_id,
+            input,
+            kind,
+            thinking,
+            web_search,
+            uploads,
+            origin,
+            app_context,
+            knowledge_collections,
+            run_overrides,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3058,9 +3229,13 @@ impl Engine {
         origin: Option<RunOrigin>,
         app_context: Option<String>,
         knowledge_collections: Vec<String>,
+        run_overrides: Option<aiw_core::api::RunOverrides>,
     ) -> Result<String> {
         if input.trim().is_empty() && uploads.is_empty() {
             return Err(Error::Invalid("messaggio vuoto".into()));
+        }
+        if let Some(ov) = &run_overrides {
+            ov.validate().map_err(Error::Invalid)?;
         }
         let files = if uploads.is_empty() {
             Vec::new()
@@ -3077,8 +3252,21 @@ impl Engine {
             }
             Some(other) => return Err(Error::Invalid(format!("tipo di messaggio non valido: {other}"))),
         };
-        self.start_run_inner(session_id, input, name, 0, thinking, web_search, files, origin, app_context, None, knowledge_collections)
-            .await
+        self.start_run_inner(
+            session_id,
+            input,
+            name,
+            0,
+            thinking,
+            web_search,
+            files,
+            origin,
+            app_context,
+            None,
+            knowledge_collections,
+            run_overrides,
+        )
+        .await
     }
 
     /// Most handoffs one user message can chain before the conversation stops with a note.
@@ -3100,6 +3288,7 @@ impl Engine {
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
         knowledge_collections: Vec<String>,
+        run_overrides: Option<aiw_core::api::RunOverrides>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + 'a>> {
         Box::pin(self.start_run_body(
             session_id,
@@ -3113,6 +3302,7 @@ impl Engine {
             app_context,
             task,
             knowledge_collections,
+            run_overrides,
             None,
         ))
     }
@@ -3131,6 +3321,7 @@ impl Engine {
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
         knowledge_collections: Vec<String>,
+        run_overrides: Option<aiw_core::api::RunOverrides>,
         existing_user_msg: Option<(i64, ChatMessage)>,
     ) -> Result<String> {
         let mut session = self.0.store.session(session_id)?;
@@ -3151,6 +3342,13 @@ impl Engine {
                 agent.mode = ws_ceiling;
             }
         }
+        // Apply system prompt override precedence: RunBody > Session > AgentProfile.
+        if let Some(sp) = self.session_system_prompt(session_id).filter(|s| !s.trim().is_empty()) {
+            agent.system_prompt = sp;
+        }
+        if let Some(sp) = run_overrides.as_ref().and_then(|o| o.system_prompt.as_deref()).filter(|s| !s.trim().is_empty()) {
+            agent.system_prompt = sp.to_string();
+        }
         // A background task works while nobody is watching: never freer than «ask» (nothing that writes or acts without a
         // confirmation), and with what is left of the task's own limits as the budget of this run.
         if let Some(seed) = &task {
@@ -3167,7 +3365,7 @@ impl Engine {
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
         let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image);
-        let (profile, route_plan) = match (&chosen, &routed) {
+        let (mut profile, route_plan) = match (&chosen, &routed) {
             (Some(id), _) => {
                 self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
             }
@@ -3178,6 +3376,13 @@ impl Engine {
                 .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
                 .map_err(|e| gone("il profilo", e))?,
         };
+        // Apply inference parameter override precedence: RunBody > Session > InferenceProfile.
+        if let Some(sess_ov) = self.session_inference_overrides(session_id) {
+            sess_ov.apply_to(&mut profile.params);
+        }
+        if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
+            run_ov.apply_to(&mut profile.params);
+        }
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
             return Err(Error::Invalid(format!(
@@ -3227,6 +3432,7 @@ impl Engine {
                     done: false,
                     persisted: false,
                     origin,
+                    user_msg_seq: None,
                 },
             );
         }
@@ -3292,6 +3498,9 @@ impl Engine {
             let seq = self.0.store.max_message_seq(session_id)?;
             (msg, seq)
         };
+        if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
+            h.user_msg_seq = Some(user_msg_seq);
+        }
         if let Some(t) = thinking {
             self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
         }
@@ -3569,6 +3778,7 @@ impl Engine {
                 None,
                 None,
                 vec![],
+                None,
             )
             .await
         {
@@ -4826,6 +5036,8 @@ mod tests_compaction;
 mod tests_credentials;
 #[cfg(all(test, unix))]
 mod tests_folders;
+#[cfg(test)]
+mod tests_fork;
 #[cfg(test)]
 mod tests_hardening;
 #[cfg(test)]

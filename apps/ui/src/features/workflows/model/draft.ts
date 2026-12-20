@@ -20,6 +20,7 @@ import {
   placeholders,
   STEP_ID,
   type StepDraft,
+  schemaParams,
   stepRef,
   stepTail,
   stepTexts,
@@ -82,7 +83,7 @@ export function triggerFromDraft(t: TriggerDraft, secret = ""): WorkflowTrigger 
   }
 }
 
-function stepToDraft(s: WorkflowStep): StepDraft {
+export function stepToDraft(s: WorkflowStep): StepDraft {
   const opts =
     s.kind === "tool" ||
     s.kind === "agent" ||
@@ -140,7 +141,7 @@ export function parseArgs(text: string): Record<string, unknown> | null {
   }
 }
 
-function stepFromDraft(s: StepDraft): WorkflowStep {
+export function stepFromDraft(s: StepDraft): WorkflowStep {
   const o = hasOptions(s) ? (cleanOptions(s.opts) ?? {}) : {};
   switch (s.kind) {
     case "tool":
@@ -359,10 +360,89 @@ export interface ValidationContext {
   teams?: readonly string[];
   profiles: readonly string[];
   tools: readonly string[];
+  /** Parameter JSON Schemas keyed by tool name; used to check required tool arguments. */
+  toolSchemas?: Readonly<Record<string, unknown>>;
   /** Ids of the workflows a `workflow` step can start; empty or absent = not known. */
   workflows?: readonly string[];
   /** Id of the workflow being edited: it cannot start itself. */
   selfId?: string;
+}
+
+function checkRequiredToolArgs(
+  toolName: string,
+  args: Record<string, unknown>,
+  ctx: ValidationContext,
+  reportError: (message: string) => void,
+) {
+  const schema = ctx.toolSchemas?.[toolName];
+  if (!schema) return;
+  for (const param of schemaParams(schema)) {
+    if (!param.required) continue;
+    const val = args[param.name];
+    const missing = val === undefined || val === null || (typeof val === "string" && val.trim() === "");
+    if (missing) {
+      reportError(tr("workflows.v_tool_param_missing", { param: param.name, tool: toolName }));
+    }
+  }
+}
+
+function validateInlineStep(
+  inner: WorkflowStep,
+  ctx: ValidationContext,
+  reportError: (message: string) => void,
+  reportWarn: (message: string) => void,
+) {
+  const wrap = (msg: string) => tr("workflows.v_inner_issue", { id: inner.id, message: msg });
+  switch (inner.kind) {
+    case "tool": {
+      const toolName = typeof inner.tool === "string" ? inner.tool.trim() : "";
+      if (!toolName) reportError(wrap(tr("workflows.v_pick_tool")));
+      else if (ctx.tools.length > 0 && !ctx.tools.includes(toolName))
+        reportWarn(wrap(tr("workflows.v_tool_unknown", { tool: toolName })));
+      const rawArgs = (inner as { args?: unknown }).args;
+      if (rawArgs !== undefined && !isObj(rawArgs)) {
+        reportError(wrap(tr("workflows.v_args_object", { example: '{"path": "~/Downloads"}' })));
+      } else if (toolName) {
+        checkRequiredToolArgs(toolName, (rawArgs as Record<string, unknown> | undefined) ?? {}, ctx, (m) =>
+          reportError(wrap(m)),
+        );
+      }
+      break;
+    }
+    case "agent": {
+      const agent = typeof inner.agent === "string" ? inner.agent.trim() : "";
+      const prompt = typeof inner.prompt === "string" ? inner.prompt.trim() : "";
+      if (!agent) reportError(wrap(tr("workflows.v_pick_agent")));
+      else if (ctx.agents.length > 0 && !ctx.agents.includes(agent))
+        reportWarn(wrap(tr("workflows.v_agent_missing", { agent })));
+      if (!prompt) reportError(wrap(tr("workflows.v_agent_task")));
+      break;
+    }
+    case "team": {
+      const team = typeof inner.team === "string" ? inner.team.trim() : "";
+      const prompt = typeof inner.prompt === "string" ? inner.prompt.trim() : "";
+      if (!team) reportError(wrap(tr("workflows.v_pick_team")));
+      else if (ctx.teams && ctx.teams.length > 0 && !ctx.teams.includes(team))
+        reportWarn(wrap(tr("workflows.v_team_missing", { team })));
+      if (!prompt) reportError(wrap(tr("workflows.v_team_task")));
+      break;
+    }
+    case "llm": {
+      const profile = typeof inner.profile === "string" ? inner.profile.trim() : "";
+      const prompt = typeof inner.prompt === "string" ? inner.prompt.trim() : "";
+      if (!profile) reportError(wrap(tr("workflows.v_pick_profile")));
+      else if (ctx.profiles.length > 0 && !ctx.profiles.includes(profile))
+        reportWarn(wrap(tr("workflows.v_profile_missing", { profile })));
+      if (!prompt) reportError(wrap(tr("workflows.v_write_prompt")));
+      break;
+    }
+    default:
+      break;
+  }
+  const optProb = optionsProblem(
+    optionsOf(inner as { retry?: number; retry_delay_s?: number; timeout_s?: number; on_error?: "fail" | "continue" }),
+  );
+  if (optProb) reportError(wrap(optProb.message));
 }
 
 export function validateDraft(d: PlainDraft, ctx: ValidationContext): Issue[] {
@@ -471,13 +551,15 @@ export function validateDraft(d: PlainDraft, ctx: ValidationContext): Issue[] {
     const e = (field: string, message: string) => add({ scope: "step", step: i, field, level: "error", message });
     const w = (field: string, message: string) => add({ scope: "step", step: i, field, level: "warn", message });
     switch (s.kind) {
-      case "tool":
+      case "tool": {
         if (!s.tool.trim()) e("tool", tr("workflows.v_pick_tool"));
         else if (ctx.tools.length > 0 && !ctx.tools.includes(s.tool))
           w("tool", tr("workflows.v_tool_unknown", { tool: s.tool }));
-        if (parseArgs(s.args) === null)
-          e("args", tr("workflows.v_args_object", { example: '{"path": "~/Downloads"}' }));
+        const parsedArgs = parseArgs(s.args);
+        if (parsedArgs === null) e("args", tr("workflows.v_args_object", { example: '{"path": "~/Downloads"}' }));
+        else if (s.tool.trim()) checkRequiredToolArgs(s.tool.trim(), parsedArgs, ctx, (m) => e("args", m));
         break;
+      }
       case "agent":
         if (!s.agent.trim()) e("agent", tr("workflows.v_pick_agent"));
         else if (ctx.agents.length > 0 && !ctx.agents.includes(s.agent))
@@ -505,20 +587,28 @@ export function validateDraft(d: PlainDraft, ctx: ValidationContext): Issue[] {
           e("parallel", tr("workflows.v_parallel_range", { max: FOREACH_MAX_PARALLEL }));
         const r = parseInline(s.body, false);
         if (!r.ok) e("body", r.error);
-        else if (r.steps[0].kind === "agent" && ctx.agents.length > 0 && !ctx.agents.includes(r.steps[0].agent))
-          w("body", tr("workflows.v_agent_missing", { agent: r.steps[0].agent }));
-        else if (
-          r.steps[0].kind === "team" &&
-          ctx.teams &&
-          ctx.teams.length > 0 &&
-          !ctx.teams.includes(r.steps[0].team)
-        )
-          w("body", tr("workflows.v_team_missing", { team: r.steps[0].team }));
+        else
+          validateInlineStep(
+            r.steps[0],
+            ctx,
+            (m) => e("body", m),
+            (m) => w("body", m),
+          );
         break;
       }
       case "parallel": {
         const r = parseInline(s.steps, true);
         if (!r.ok) e("steps", r.error);
+        else {
+          for (const inner of r.steps) {
+            validateInlineStep(
+              inner,
+              ctx,
+              (m) => e("steps", m),
+              (m) => w("steps", m),
+            );
+          }
+        }
         break;
       }
       case "workflow":

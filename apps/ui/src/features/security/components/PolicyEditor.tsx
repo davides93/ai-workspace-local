@@ -147,6 +147,7 @@ export function PolicyEditor() {
                 issues={issues}
                 marks={marks}
                 focusUid={focusUid}
+                tools={tools.data ?? []}
                 onChange={change}
                 onMove={(uid, d) => setDraft((r) => moveRow(r, uid, d))}
                 onRemove={(uid, i) => {

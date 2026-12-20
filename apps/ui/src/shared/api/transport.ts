@@ -106,7 +106,11 @@ import type {
   RouteDecision,
   RoutingMode,
   RoutingStats,
+  RunOverrides,
   RuntimeInfo,
+  SavedPrompt,
+  SavedPromptCreate,
+  SavedPromptPatch,
   SearchPage,
   SecretReply,
   SecretRequest,
@@ -415,6 +419,7 @@ export interface Transport {
     attachments?: AttachmentUpload[],
     knowledgeCollections?: string[],
     webSearch?: WebSearchMode,
+    overrides?: RunOverrides,
   ): Promise<{ run_id: string }>;
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
@@ -532,6 +537,11 @@ export interface Transport {
   /** The prompts of the connected servers. */
   mcpPrompts(): Promise<McpPromptInfo[]>;
   mcpPromptGet(serverId: string, name: string, args: Record<string, string>): Promise<McpPromptResult>;
+  /** Personal saved prompts persisted in SQLite. */
+  prompts(): Promise<SavedPrompt[]>;
+  createPrompt(input: SavedPromptCreate): Promise<SavedPrompt>;
+  updatePrompt(id: string, patch: SavedPromptPatch): Promise<SavedPrompt>;
+  deletePrompt(id: string): Promise<void>;
   /** Questions of MCP servers waiting for the person. */
   mcpElicitations(): Promise<McpElicitation[]>;
   respondMcpElicitation(id: string, answer: McpElicitationAnswer): Promise<void>;

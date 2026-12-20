@@ -131,9 +131,9 @@ export function SimpleFirstRunPanel({
       sentence = t("home.su_questo_dispositivo_non_c");
       action = "developer";
       break;
-    // The sentence names the button below it (it opens the catalog in the Developer view): same label, so they never drift apart.
+    // The sentence names the button below it (it opens Discover directly in Simple mode): same label, so they never drift apart.
     case "no-model":
-      sentence = t("home.nessun_modello_del_catalogo_e", { action: t("home.mostra_tutte_le_sezioni") });
+      sentence = t("home.nessun_modello_del_catalogo_e", { action: t("home.scopri_modelli") });
       action = "models";
       break;
     case "loading":
@@ -200,8 +200,8 @@ export function SimpleFirstRunPanel({
           )}
           {action === "developer" && <Button onClick={() => showAll("/")}>{t("home.mostra_tutte_le_sezioni")}</Button>}
           {action === "models" && (
-            <Button variant="primary" onClick={() => showAll("/models/explore?source=providers")}>
-              {t("home.mostra_tutte_le_sezioni")}
+            <Button variant="primary" onClick={() => navigate("/models/explore?source=providers")}>
+              {t("home.scopri_modelli")}
             </Button>
           )}
         </div>

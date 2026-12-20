@@ -17,6 +17,7 @@ import type {
   BackgroundTask,
   BackupFile,
   BackupInspect,
+  BranchSessionInput,
   BrowserControlAction,
   BrowserDialogReply,
   BrowserFrame,
@@ -102,13 +103,18 @@ import type {
   RouteDecision,
   RoutingMode,
   RoutingStats,
+  RunOverrides,
   RuntimeInfo,
+  SavedPrompt,
+  SavedPromptCreate,
+  SavedPromptPatch,
   SearchPage,
   SecretReply,
   SecretRequest,
   SecretsAtRest,
   Session,
   SessionImage,
+  SessionPatchInput,
   SpeakRequest,
   Speech,
   SystemInfo,
@@ -392,27 +398,17 @@ export class HttpTransport implements Transport {
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
   setSessionRoutingMode = (id: string, mode: RoutingMode | null) =>
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, { routing_mode: mode ?? "" });
-  patchSession = (
-    id: string,
-    patch: {
-      title?: string;
-      profile?: string | null;
-      mode?: PolicyMode | null;
-      routing_mode?: RoutingMode | null;
-      pinned?: boolean;
-      archived?: boolean;
-      topic?: string | null;
-      dismiss_topic_suggestion?: boolean;
-    },
-  ) =>
+  patchSession = (id: string, patch: SessionPatchInput) =>
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
       ...patch,
       ...(patch.profile !== undefined ? { profile: patch.profile ?? "" } : {}),
       ...(patch.mode !== undefined ? { mode: patch.mode ?? "" } : {}),
       ...(patch.routing_mode !== undefined ? { routing_mode: patch.routing_mode ?? "" } : {}),
+      ...(patch.inference_overrides !== undefined ? { inference_overrides: patch.inference_overrides } : {}),
+      ...(patch.system_prompt !== undefined ? { system_prompt: patch.system_prompt ?? "" } : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
     });
-  branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>
+  branchSession = (id: string, input: BranchSessionInput = {}) =>
     this.req<Session>("POST", `/sessions/${enc(id)}/branch`, input);
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
   mesh = () => this.req<MeshState>("GET", "/mesh");
@@ -497,6 +493,7 @@ export class HttpTransport implements Transport {
     attachments?: AttachmentUpload[],
     knowledgeCollections?: string[],
     webSearch?: WebSearchMode,
+    overrides?: RunOverrides,
   ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
@@ -505,6 +502,8 @@ export class HttpTransport implements Transport {
       ...(attachments?.length ? { attachments } : {}),
       ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
       ...(webSearch ? { web_search: webSearch } : {}),
+      ...(overrides?.inference_overrides ? { inference_overrides: overrides.inference_overrides } : {}),
+      ...(overrides?.system_prompt !== undefined ? { system_prompt: overrides.system_prompt } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);
@@ -903,6 +902,10 @@ export class HttpTransport implements Transport {
   mcpPrompts = () => this.req<McpPromptInfo[]>("GET", "/mcp/prompts");
   mcpPromptGet = (serverId: string, name: string, args: Record<string, string>) =>
     this.req<McpPromptResult>("POST", "/mcp/prompts/get", { server_id: serverId, name, arguments: args });
+  prompts = () => this.req<SavedPrompt[]>("GET", "/prompts");
+  createPrompt = (input: SavedPromptCreate) => this.req<SavedPrompt>("POST", "/prompts", input);
+  updatePrompt = (id: string, patch: SavedPromptPatch) => this.req<SavedPrompt>("PATCH", `/prompts/${enc(id)}`, patch);
+  deletePrompt = (id: string) => this.req<void>("DELETE", `/prompts/${enc(id)}`);
   mcpElicitations = () => this.req<McpElicitation[]>("GET", "/mcp/elicitations");
   respondMcpElicitation = (id: string, answer: McpElicitationAnswer) =>
     this.req<void>("POST", `/mcp/elicitations/${enc(id)}`, answer);

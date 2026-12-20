@@ -4,7 +4,15 @@ import { Link, navigate, useParams } from "../../app/router";
 import { openMenu } from "../../app/shell/openMenu";
 import { useUiMode } from "../../app/useUiMode";
 import { useApi } from "../../shared/api/context";
-import type { AgentProfile, KbCollection, Session, TeamDef } from "../../shared/api/types";
+import type {
+  AgentProfile,
+  BranchSessionInput,
+  KbCollection,
+  SavedPrompt,
+  Session,
+  SessionPatchInput,
+  TeamDef,
+} from "../../shared/api/types";
 import { newSessionAgentId } from "../../shared/lib/agents";
 import { errorMessage } from "../../shared/lib/errors";
 import { profileRoleLabel } from "../../shared/lib/modelRole";
@@ -48,7 +56,9 @@ import {
   useBranchSession,
   useCreateSession,
   useDismissTopicSuggestion,
+  usePatchSession,
   usePinSession,
+  useSavedPrompts,
   useSessions,
   useSetSessionMode,
   useSetSessionProfile,
@@ -65,9 +75,12 @@ import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
 import { InspectorBody } from "./components/Inspector";
 import { ProactiveStrip } from "./components/ProactiveStrip";
+import { PromptLibraryDrawer } from "./components/PromptLibraryDrawer";
+import { type PendingPromptFill, PromptVariablesDialog, savedPromptFill } from "./components/PromptVariablesDialog";
 import { SecretWarning } from "./components/SecretWarning";
 import { type NewSessionInput, SessionList } from "./components/SessionList";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
+import type { SlashPromptItem } from "./components/SlashCommandPopover";
 import { StreamStatusBanner } from "./components/StreamStatusBanner";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
@@ -75,6 +88,7 @@ import { forgetSessionImages } from "./model/imageCache";
 import type { KbCitation } from "./model/items";
 import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
 import { toUploads } from "./model/pending";
+import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
 import { forgetThinkingChoice } from "./model/thinkingChoice";
@@ -142,6 +156,7 @@ export function ChatView() {
   const setSessionProfile = useSetSessionProfile();
   const setSessionMode = useSetSessionMode();
   const setSessionRoutingMode = useSetSessionRoutingMode();
+  const patchSession = usePatchSession();
   const pinSession = usePinSession();
   const archiveSession = useArchiveSession();
   const branchSession = useBranchSession();
@@ -247,9 +262,15 @@ export function ChatView() {
   const memoryToConfirm = memoryPendingFor(pendingLessons, openId);
   const lessonToReview = memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
   const [input, setInput] = useDraft(draftKey);
-  // «Prompt MCP»: developer mode, and only when a connected server has prompts.
+  // Personal saved prompts (available in both Simple and Developer modes) + MCP prompts (Developer mode).
+  const savedPrompts = useSavedPrompts();
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
+  const [promptsOpen, setPromptsOpen] = useState(false);
+  const [pendingPromptFill, setPendingPromptFill] = useState<{
+    target: PendingPromptFill;
+    replaceRange?: SlashTrigger;
+  } | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   const [showLessons, setShowLessons] = useState(false);
   const [showProactive, setShowProactive] = useState(false);
@@ -276,6 +297,7 @@ export function ChatView() {
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [focusModelTick, setFocusModelTick] = useState(0);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -303,17 +325,118 @@ export function ChatView() {
   const toggleBrowser = useCallback(() => {
     if (browserShown) return closeBrowser();
     if (mode !== "inline") panel.close();
+    setPromptsOpen(false);
     setBrowserOpen(true);
   }, [browserShown, closeBrowser, mode, panel]);
   const browserUi = useMemo(() => ({ panelOpen: browserShown, openPanel: () => setBrowserOpen(true) }), [browserShown]);
-  // One side panel at a time: the browser takes the place of the run panel while it is open, and the run panel's button brings it back.
-  const inspectorVisible = !simple && panel.open && !(browserShown && mode === "inline");
+  // One side panel at a time: the browser or prompt library takes the place of the run panel while open, and the run panel's button brings it back.
+  const inspectorVisible =
+    !simple && panel.open && !(browserShown && mode === "inline") && !(promptsOpen && mode === "inline");
   const toggleInspector = useCallback(() => {
     if (browserShown) {
       setBrowserOpen(false);
       panel.show();
+    } else if (promptsOpen && mode === "inline") {
+      setPromptsOpen(false);
+      panel.show();
     } else panel.toggle();
+  }, [browserShown, promptsOpen, mode, panel]);
+  const togglePrompts = useCallback(() => {
+    setPromptsOpen((was) => {
+      const next = !was;
+      if (next && browserShown) setBrowserOpen(false);
+      return next;
+    });
+  }, [browserShown]);
+
+  const pinnedPrompts = useMemo(() => (savedPrompts.data ?? []).filter((p) => p.pinned), [savedPrompts.data]);
+
+  const slashPrompts = useMemo<SlashPromptItem[]>(() => {
+    const personal: SlashPromptItem[] = (savedPrompts.data ?? []).map((p) => ({
+      kind: "saved",
+      key: `saved:${p.id}`,
+      slug: p.slug,
+      title: p.title,
+      description: p.description,
+      varCount: extractPromptVariables(p.body).length,
+      prompt: p,
+    }));
+    if (!developer || !mcpPrompts.data?.length) return personal;
+    const mcpItems: SlashPromptItem[] = mcpPrompts.data.map((m) => ({
+      kind: "mcp",
+      key: `mcp:${m.server_id}:${m.name}`,
+      slug: m.name,
+      title: m.description || `${m.server} · ${m.name}`,
+      description: m.description,
+      varCount: m.arguments.length,
+      mcp: m,
+    }));
+    return [...personal, ...mcpItems];
+  }, [savedPrompts.data, developer, mcpPrompts.data]);
+
+  const insertPromptText = useCallback(
+    (text: string, replaceRange?: SlashTrigger) => {
+      if (replaceRange) {
+        const { nextValue, nextCursor } = replaceSlashToken(input, replaceRange, text);
+        setInput(nextValue);
+        requestAnimationFrame(() => {
+          const el = document.getElementById("composer") as HTMLTextAreaElement | null;
+          if (el) {
+            el.focus({ preventScroll: true });
+            el.setSelectionRange(nextCursor, nextCursor);
+          }
+        });
+      } else {
+        const nextValue = input.trim() ? `${input.trimEnd()}\n\n${text}` : text;
+        setInput(nextValue);
+        setFocusTick((n) => n + 1);
+      }
+    },
+    [input, setInput],
+  );
+
+  const pickSavedPrompt = useCallback(
+    (prompt: SavedPrompt, replaceRange?: SlashTrigger) => {
+      const fill = savedPromptFill(prompt);
+      if (fill) {
+        setPendingPromptFill({ target: fill, replaceRange });
+        return;
+      }
+      insertPromptText(prompt.body, replaceRange);
+    },
+    [insertPromptText],
+  );
+
+  const selectSlashPrompt = useCallback(
+    (item: SlashPromptItem, range: SlashTrigger) => {
+      if (item.kind === "saved") {
+        pickSavedPrompt(item.prompt, range);
+        return;
+      }
+      if (item.mcp.arguments.length > 0) {
+        setPendingPromptFill({ target: { kind: "mcp", mcp: item.mcp }, replaceRange: range });
+        return;
+      }
+      void api
+        .mcpPromptGet(item.mcp.server_id, item.mcp.name, {})
+        .then((res) => insertPromptText(res.text, range))
+        .catch((err) => toast(errorMessage(err)));
+    },
+    [api, insertPromptText, pickSavedPrompt],
+  );
+  const openModelControls = useCallback(() => {
+    if (browserShown) setBrowserOpen(false);
+    panel.show();
+    setFocusModelTick((n) => n + 1);
   }, [browserShown, panel]);
+  const { mutateAsync: mutateSessionPatch } = patchSession;
+  const handlePatchSession = useCallback(
+    (patch: SessionPatchInput) => {
+      if (!openId) return;
+      return mutateSessionPatch({ id: openId, patch });
+    },
+    [openId, mutateSessionPatch],
+  );
 
   // Say in a polite live region when a reply starts and ends; the log itself stays silent while it streams.
   const [announce, setAnnounce] = useState("");
@@ -586,9 +709,9 @@ export function ChatView() {
   });
   latestSessionOpsRef.current = { branchSession, createSession, pinSession, archiveSession, openId, showArchived };
 
-  const branchFrom = useCallback((sessionId: string, forkMessageId?: string, title?: string) => {
+  const branchFrom = useCallback((sessionId: string, opts?: BranchSessionInput) => {
     latestSessionOpsRef.current.branchSession.mutate(
-      { id: sessionId, fork_message_id: forkMessageId, title },
+      { id: sessionId, ...opts },
       {
         onSuccess: (child) => {
           setSearchQuery("");
@@ -816,11 +939,14 @@ export function ChatView() {
       runState={conv.runState}
       agent={agent}
       profile={profile}
+      profiles={profiles.data}
       session={active}
       pending={conv.pending}
       running={conv.running}
       respondingId={conv.respondingId}
       compactAt={compactAt}
+      focusModelTick={focusModelTick}
+      onPatchSession={openId ? handlePatchSession : undefined}
       onRespond={conv.respond}
     />
   ) : null;
@@ -849,6 +975,7 @@ export function ChatView() {
               simple={simple}
               onOpenMenu={simple ? openMenu : undefined}
               onOpenOptions={simple ? openOptionsDialog : undefined}
+              onOpenModelControls={!simple ? openModelControls : undefined}
               sessionsButton={headerSessionsButton}
               inspectorOpen={inspectorVisible}
               onToggleInspector={toggleInspector}
@@ -877,6 +1004,8 @@ export function ChatView() {
                     <SimpleEmpty
                       noSession
                       onPick={pick}
+                      pinnedPrompts={pinnedPrompts}
+                      onPickPrompt={(p) => pickSavedPrompt(p)}
                       hasDocuments={hasDocuments}
                       onOpenDocuments={() => setShowDocuments(true)}
                       onPickDocuments={pickDocuments}
@@ -900,7 +1029,7 @@ export function ChatView() {
                 notice={notice}
                 sessionKey={openId}
                 feedback={feedback}
-                onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
+                onBranch={openId ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined}
                 onSelectCitation={setActiveCitation}
                 onEdit={
                   openId
@@ -932,12 +1061,14 @@ export function ChatView() {
                     <SimpleEmpty
                       noSession={false}
                       onPick={pick}
+                      pinnedPrompts={pinnedPrompts}
+                      onPickPrompt={(p) => pickSavedPrompt(p)}
                       hasDocuments={hasDocuments}
                       onOpenDocuments={() => setShowDocuments(true)}
                       onPickDocuments={pickDocuments}
                     />
                   ) : (
-                    <ChatEmpty onPick={pick} />
+                    <ChatEmpty onPick={pick} pinnedPrompts={pinnedPrompts} onPickPrompt={(p) => pickSavedPrompt(p)} />
                   )
                 }
               />
@@ -999,7 +1130,12 @@ export function ChatView() {
                   className="ws-topic-bar-btn"
                   disabled={branchSession.isPending}
                   onClick={() =>
-                    branchFrom(openId, active.topic_suggestion?.message_id, active.topic_suggestion?.topic)
+                    branchFrom(openId, {
+                      mode: "suffix_extract",
+                      fork_message_id: active.topic_suggestion?.message_id,
+                      title: active.topic_suggestion?.topic,
+                      topic: active.topic_suggestion?.topic,
+                    })
                   }
                 >
                   {tr("chat.separa_thread")}
@@ -1029,6 +1165,10 @@ export function ChatView() {
                   ? logState.status !== "ready" || lazySending
                   : !defaultAgent || listFailed || sessions.isPending || lazySending
               }
+              onOpenPrompts={togglePrompts}
+              promptsOpen={promptsOpen}
+              slashPrompts={slashPrompts}
+              onSelectSlashPrompt={selectSlashPrompt}
               onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? openPromptPicker : undefined}
               focusKey={`${draftKey}:${focusTick}`}
               voice={voice}
@@ -1061,6 +1201,16 @@ export function ChatView() {
                 }}
               />
             )}
+            {pendingPromptFill && (
+              <PromptVariablesDialog
+                target={pendingPromptFill.target}
+                onInsert={(text) => insertPromptText(text, pendingPromptFill.replaceRange)}
+                onClose={() => {
+                  setPendingPromptFill(null);
+                  setFocusTick((n) => n + 1);
+                }}
+              />
+            )}
             <p className="sr-only" role="status" aria-live="polite">
               {announce}
             </p>
@@ -1070,6 +1220,15 @@ export function ChatView() {
             <aside className="ws-inspector" aria-label={tr("chat.pannello_del_run")}>
               {inspector}
             </aside>
+          )}
+          {promptsOpen && (
+            <PromptLibraryDrawer
+              mode={mode}
+              prompts={savedPrompts.data ?? []}
+              draftText={input}
+              onInsert={(p) => pickSavedPrompt(p)}
+              onClose={() => setPromptsOpen(false)}
+            />
           )}
           {browserShown && (
             <Suspense fallback={mode === "inline" ? <aside className="ws-browser" aria-busy="true" /> : null}>
@@ -1118,6 +1277,8 @@ export function ChatView() {
                 privacyLocked: cloudBlocked,
                 onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
               }}
+              running={conv.running}
+              onPatchSession={openId ? handlePatchSession : undefined}
               onDeleted={onDeleted}
               onClose={() => setShowOptions(false)}
             />

@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from "react";
+import type { SavedPrompt } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { Button, EmptyState, Icon, SkeletonLines } from "../../../shared/ui";
 import { SimpleFirstRunPanel } from "../../home/components/SimpleFirstRun";
@@ -66,6 +67,8 @@ function ProactiveOptIn() {
 export function SimpleEmpty({
   noSession,
   onPick,
+  pinnedPrompts,
+  onPickPrompt,
   hasDocuments,
   onOpenDocuments,
   onPickDocuments,
@@ -73,6 +76,8 @@ export function SimpleEmpty({
 }: {
   noSession: boolean;
   onPick: (text: string) => void;
+  pinnedPrompts?: SavedPrompt[];
+  onPickPrompt?: (prompt: SavedPrompt) => void;
   hasDocuments?: boolean;
   onOpenDocuments?: () => void;
   onPickDocuments?: (text: string) => void;
@@ -80,13 +85,15 @@ export function SimpleEmpty({
 }) {
   const first = useSimpleFirstRun();
   if (!first.state) {
-    if (first.failed)
+    if (first.failed) {
       return (
         <>
           {fallback ?? (
             <ChatEmpty
               simple
               onPick={onPick}
+              pinnedPrompts={pinnedPrompts}
+              onPickPrompt={onPickPrompt}
               hasDocuments={hasDocuments}
               onOpenDocuments={onOpenDocuments}
               onPickDocuments={onPickDocuments}
@@ -94,6 +101,7 @@ export function SimpleEmpty({
           )}
         </>
       );
+    }
     return (
       <div className="ws-firstrun" role="status" aria-label={t("chat.carico_la_conversazione")}>
         <SkeletonLines lines={3} />
@@ -119,6 +127,8 @@ export function SimpleEmpty({
       <ChatEmpty
         simple
         onPick={onPick}
+        pinnedPrompts={pinnedPrompts}
+        onPickPrompt={onPickPrompt}
         hasDocuments={hasDocuments}
         onOpenDocuments={onOpenDocuments}
         onPickDocuments={onPickDocuments}

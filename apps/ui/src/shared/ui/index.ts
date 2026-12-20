@@ -42,4 +42,5 @@ export { panelId, type TabItem, TabPanel, Tabs, tabId } from "./Tabs";
 export { TagInput } from "./TagInput";
 export { ToastHost } from "./Toast";
 export { Toggle } from "./Toggle";
+export { ToolCombobox, type ToolComboboxOption, type ToolComboboxProps } from "./ToolCombobox";
 export { UnsavedChangesDialog } from "./UnsavedChangesDialog";

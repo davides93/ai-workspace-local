@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { EvalReport, EvalTaskResult } from "../../../shared/api/types";
+import type { EvalReport, EvalSuite, EvalTaskResult } from "../../../shared/api/types";
 import {
+  blankGrader,
   blankSuite,
   comparableWith,
   deltaTone,
+  EVAL_GRADER_KINDS,
   parseSuiteText,
   pct,
   pointsDelta,
@@ -12,6 +14,7 @@ import {
   scoreDelta,
   suiteText,
   taskRows,
+  validateSuite,
 } from "./evals";
 
 const task = (task_id: string, passed: boolean, score = passed ? 1 : 0, tokens = 100): EvalTaskResult => ({
@@ -115,5 +118,89 @@ describe("what a report can be compared with", () => {
       report("d", [task("t", true)], { suite_id: "altra" }),
     ];
     expect(comparableWith(a, all).map((r) => r.id)).toEqual(["b"]);
+  });
+});
+
+describe("validateSuite and blankGrader", () => {
+  it("provides valid defaults for all six grader kinds", () => {
+    expect(EVAL_GRADER_KINDS).toEqual([
+      "file_exists",
+      "file_contains",
+      "output_matches",
+      "json_schema",
+      "command",
+      "judge",
+    ]);
+    for (const kind of EVAL_GRADER_KINDS) {
+      const g = blankGrader(kind);
+      expect(g.kind).toBe(kind);
+    }
+  });
+
+  it("passes a valid suite with all six grader kinds", () => {
+    const suite: EvalSuite = {
+      id: "full-suite",
+      name: "Full Suite",
+      agent: "coder",
+      profile: "fast",
+      tasks: [
+        {
+          id: "t1",
+          prompt: "Do the work",
+          files: { "src/a.txt": "hello" },
+          graders: [
+            { kind: "file_exists", path: "out.txt" },
+            { kind: "file_contains", path: "out.txt", pattern: "ok" },
+            { kind: "output_matches", pattern: "done" },
+            { kind: "json_schema", schema: { type: "object", properties: { ok: { type: "boolean" } } } },
+            { kind: "command", run: "echo ok" },
+            { kind: "judge", criteria: "Must be accurate", threshold: 0.7 },
+          ],
+        },
+      ],
+    };
+    expect(validateSuite(suite, { agents: ["coder"], profiles: ["fast"] })).toEqual([]);
+  });
+
+  it("flags invalid task IDs, duplicate IDs, empty prompts, unknown graders, missing grader fields, and unknown agent/profile", () => {
+    const suite: EvalSuite = {
+      id: "bad-suite",
+      name: "Bad Suite",
+      agent: "missing-agent",
+      profile: "missing-profile",
+      tasks: [
+        {
+          id: "bad id",
+          prompt: "  ",
+          graders: [
+            { kind: "file_exists", path: "../escape" },
+            { kind: "file_contains", path: "", pattern: "" },
+            { kind: "output_matches", pattern: "" },
+            { kind: "json_schema", schema: { type: "bogus" } },
+            { kind: "command", run: "" },
+            { kind: "judge", criteria: "", threshold: 1.5 },
+            { kind: "unknown_kind" } as unknown as EvalSuite["tasks"][number]["graders"][number],
+          ],
+        },
+        { id: "dup", prompt: "ok", graders: [{ kind: "file_exists", path: "a" }] },
+        { id: "dup", prompt: "ok", graders: [{ kind: "file_exists", path: "b" }] },
+      ],
+    };
+    const issues = validateSuite(suite, { agents: ["coder"], profiles: ["fast"] });
+    const paths = issues.map((i) => i.path);
+    expect(paths).toContain("agent");
+    expect(paths).toContain("profile");
+    expect(paths).toContain("tasks.0.id");
+    expect(paths).toContain("tasks.0.prompt");
+    expect(paths).toContain("tasks.0.graders.0.path");
+    expect(paths).toContain("tasks.0.graders.1.path");
+    expect(paths).toContain("tasks.0.graders.1.pattern");
+    expect(paths).toContain("tasks.0.graders.2.pattern");
+    expect(paths).toContain("tasks.0.graders.3.schema");
+    expect(paths).toContain("tasks.0.graders.4.run");
+    expect(paths).toContain("tasks.0.graders.5.criteria");
+    expect(paths).toContain("tasks.0.graders.5.threshold");
+    expect(paths).toContain("tasks.0.graders.6.kind");
+    expect(paths).toContain("tasks.2.id");
   });
 });

@@ -57,11 +57,16 @@ for (const size of SIZES) {
           await expectNoPlaceholderLeaks(page);
         });
       }
-      test("an address that redirects to Home", async ({ page }, info) => {
+      test("a Developer-only route shows the interstitial", async ({ page }, info) => {
         await openApp(page, "/runtimes", { theme });
-        await expect(page).toHaveURL(/#\/$/);
-        await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
+        await expect(page).toHaveURL(/#\/runtimes$/);
+        await expect(
+          page.getByRole("heading", { name: /Runtime.*è nella vista Sviluppatore/, level: 1 }),
+        ).toBeVisible();
+        await expect(page.getByRole("button", { name: "Passa alla vista Sviluppatore" })).toBeVisible();
+        await expect(page.getByRole("link", { name: "Torna alla Panoramica" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
+        await expectNoPlaceholderLeaks(page);
       });
     });
   }

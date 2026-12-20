@@ -33,14 +33,15 @@ import { VoiceBlock } from "./components/VoiceBlock";
 import { changesSchedule, isPhoneOs, shouldAskNotifications } from "./model/background";
 import {
   configTheme,
-  DEVELOPER_ONLY,
   groupSettings,
+  isSimpleSetting,
   isTheme,
   LAYER_LABEL,
   THEME_LABEL,
   THEMES,
   type WritableLayer,
   winningLayer,
+  writeLayerFor,
 } from "./model/config";
 import "./settings.css";
 
@@ -60,6 +61,7 @@ export function SettingsView() {
   // The Mac App Store build works in the app's own folder, and the person grants more folders below: the workspace setting does nothing there.
   const sandboxed = system.data?.sandboxed === true;
 
+  const simple = uiMode === "simple";
   const allGroups = useMemo(() => {
     if (!cfg.data) return [];
     return groupSettings(cfg.data.schema, "")
@@ -71,11 +73,11 @@ export function SettingsView() {
             entry.key !== "voice.tts.voice" &&
             entry.key !== "connectors.mail.imap" &&
             !(sandboxed && entry.key === "workspace.root") &&
-            (uiMode === "developer" || !DEVELOPER_ONLY.includes(entry.key)),
+            (!simple || isSimpleSetting(entry.key)),
         ),
       }))
       .filter((group) => group.entries.length > 0);
-  }, [cfg.data, sandboxed, uiMode]);
+  }, [cfg.data, sandboxed, simple]);
   const filteredGroups = useMemo(() => {
     if (!cfg.data) return [];
     if (!query.trim()) return allGroups;
@@ -88,11 +90,11 @@ export function SettingsView() {
             entry.key !== "voice.tts.voice" &&
             entry.key !== "connectors.mail.imap" &&
             !(sandboxed && entry.key === "workspace.root") &&
-            (uiMode === "developer" || !DEVELOPER_ONLY.includes(entry.key)),
+            (!simple || isSimpleSetting(entry.key)),
         ),
       }))
       .filter((group) => group.entries.length > 0);
-  }, [cfg.data, query, allGroups, sandboxed, uiMode]);
+  }, [cfg.data, query, allGroups, sandboxed, simple]);
   const matchCount = useMemo(() => filteredGroups.reduce((n, g) => n + g.entries.length, 0), [filteredGroups]);
   const filterStatus = filtered
     ? matchCount === 0
@@ -100,11 +102,11 @@ export function SettingsView() {
       : t("ui.risultati_trovati", { n: matchCount })
     : null;
   const live = useLiveAnnouncement(filterStatus, { enabled: cfg.data !== undefined });
-
   const commit = (key: string, title: string, value: unknown) => {
     const before = cfg.data?.effective["proactive.level"];
+    const targetLayer = simple ? writeLayerFor(cfg.data, key) : layer;
     setConfig.mutate(
-      { layer, key, value, title },
+      { layer: targetLayer, key, value, title, simple },
       {
         onSuccess: () => {
           if (!isPhoneOs(os) || !changesSchedule(key)) return;
@@ -129,7 +131,7 @@ export function SettingsView() {
       <PageHeader
         eyebrow={tr("nav.group_control")}
         title={tr("settings.impostazioni")}
-        subtitle={tr("settings.configurazione_a_strati_default_globale")}
+        subtitle={simple ? tr("settings.subtitle_simple") : tr("settings.configurazione_a_strati_default_globale")}
         actions={
           <Segmented
             label={tr("settings.tema")}
@@ -139,7 +141,7 @@ export function SettingsView() {
           />
         }
       />
-      {cfg.data && wanted && wanted !== theme && (
+      {!simple && cfg.data && wanted && wanted !== theme && (
         <p className="set-note text-sm">
           <Icon name="info" size={15} />
           <span>
@@ -193,12 +195,14 @@ export function SettingsView() {
           const connectorsVisible = byId.has("connectors");
           return (
             <>
-              <LayerBar view={view} layer={layer} onLayer={setLayer} />
+              {!simple && <LayerBar view={view} layer={layer} onLayer={setLayer} />}
               <Field label={tr("settings.cerca_un_impostazione")} htmlFor="set-search" className="set-search">
                 <Input
                   id="set-search"
                   type="search"
-                  placeholder={tr("settings.nome_chiave_o_descrizione")}
+                  placeholder={
+                    simple ? tr("settings.cerca_placeholder_simple") : tr("settings.nome_chiave_o_descrizione")
+                  }
                   value={query}
                   onChange={(e) => {
                     setFiltered(true);
@@ -243,14 +247,21 @@ export function SettingsView() {
                 if (!matched && section.id !== "connectors") return null;
                 const content = (
                   <Section title={section.title} hint={section.description}>
-                    {section.id === "proactive" && (
+                    {!simple && section.id === "proactive" && (
                       <HarnessControls view={view} layer={layer} pending={setConfig.isPending} commit={commit} />
                     )}
                     {matched && (
                       <div className="panel">
                         <ul className="set-list">
                           {matched.entries.map((e) => (
-                            <SettingRow key={e.key} view={view} entry={e} layer={layer} onCommit={commit} />
+                            <SettingRow
+                              key={e.key}
+                              view={view}
+                              entry={e}
+                              layer={layer}
+                              simple={simple}
+                              onCommit={commit}
+                            />
                           ))}
                         </ul>
                       </div>

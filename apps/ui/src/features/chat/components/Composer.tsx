@@ -17,8 +17,10 @@ import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } 
 import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
 import { activeHashQuery, type HashMatch, stripHashToken } from "../model/knowledge";
 import type { PendingFile } from "../model/pending";
+import { detectSlashCommand, type SlashTrigger } from "../model/prompts";
 import type { VoiceController } from "../useVoice";
 import { PendingAttachments } from "./Attachments";
+import { SlashCommandPopover, type SlashPromptItem } from "./SlashCommandPopover";
 import { VoiceBar } from "./VoiceBar";
 
 const MAX_HEIGHT = 200;
@@ -53,6 +55,10 @@ export const Composer = memo(function Composer({
   attachments,
   knowledge,
   onMcpPrompt,
+  onOpenPrompts,
+  promptsOpen = false,
+  slashPrompts,
+  onSelectSlashPrompt,
   simple,
 }: {
   value: string;
@@ -110,6 +116,14 @@ export const Composer = memo(function Composer({
   };
   /** Opens the «Prompt MCP» picker (developer mode, when a connected server has prompts). */
   onMcpPrompt?: () => void;
+  /** Opens the saved Prompt Library drawer/panel. */
+  onOpenPrompts?: () => void;
+  /** Whether the Prompt Library drawer/panel is currently open. */
+  promptsOpen?: boolean;
+  /** Saved + MCP prompt items available for `/` slash-command autocomplete. */
+  slashPrompts?: SlashPromptItem[];
+  /** Called when the user picks a slash-command suggestion. */
+  onSelectSlashPrompt?: (item: SlashPromptItem, range: SlashTrigger) => void;
   /** Simple interface: dictation is a labelled button, not a bare icon. */
   simple?: boolean;
 }) {
@@ -127,9 +141,50 @@ export const Composer = memo(function Composer({
   const wasRunning = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [cursor, setCursor] = useState(value.length);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const [activeSlashIndex, setActiveSlashIndex] = useState(0);
   const [localKbOpen, setLocalKbOpen] = useState(false);
   const [hashMatch, setHashMatch] = useState<HashMatch | null>(null);
   const [kbActiveIndex, setKbActiveIndex] = useState(0);
+
+  const slashTrigger = useMemo(() => {
+    if (disabled || !slashPrompts || slashPrompts.length === 0 || !onSelectSlashPrompt) return null;
+    return detectSlashCommand(value, cursor);
+  }, [disabled, slashPrompts, onSelectSlashPrompt, value, cursor]);
+
+  const filteredSlash = useMemo(() => {
+    if (!slashTrigger || !slashPrompts) return [];
+    const q = slashTrigger.query.toLowerCase();
+    if (!q) return slashPrompts.slice(0, 8);
+    return slashPrompts
+      .filter((item) => {
+        if (
+          item.slug.toLowerCase().includes(q) ||
+          item.title.toLowerCase().includes(q) ||
+          item.description.toLowerCase().includes(q)
+        ) {
+          return true;
+        }
+        return item.kind === "saved" && item.prompt.tags.some((tag) => tag.toLowerCase().includes(q));
+      })
+      .slice(0, 8);
+  }, [slashTrigger, slashPrompts]);
+
+  const slashOpen = !!slashTrigger && dismissedAt !== slashTrigger.start && filteredSlash.length > 0;
+
+  useEffect(() => {
+    setActiveSlashIndex(0);
+  }, [slashTrigger?.query, filteredSlash.length]);
+
+  useEffect(() => {
+    if (!slashTrigger) setDismissedAt(null);
+  }, [slashTrigger]);
+
+  const syncCursor = () => {
+    const el = ref.current;
+    if (el) setCursor(el.selectionStart ?? el.value.length);
+  };
 
   const kbOpen = !!knowledge && !disabled && (knowledge.pickerOpen ?? localKbOpen);
   const setKbOpen = (open: boolean) => {
@@ -296,6 +351,17 @@ export const Composer = memo(function Composer({
           }
         }}
       >
+        {slashOpen && slashTrigger && onSelectSlashPrompt && (
+          <SlashCommandPopover
+            items={filteredSlash}
+            activeIndex={activeSlashIndex}
+            onHover={setActiveSlashIndex}
+            onSelect={(item) => {
+              onSelectSlashPrompt(item, slashTrigger);
+              setDismissedAt(null);
+            }}
+          />
+        )}
         <div className="ws-composer-box">
           {attachments && (
             <>
@@ -369,6 +435,20 @@ export const Composer = memo(function Composer({
               }}
             />
           )}
+          {onOpenPrompts && (
+            <Button
+              variant="default"
+              size="sm"
+              icon="book"
+              className={`ws-prompts-btn${promptsOpen ? " is-on" : ""}`}
+              aria-expanded={promptsOpen}
+              title={t("chat.prompts_button_hint")}
+              disabled={disabled}
+              onClick={onOpenPrompts}
+            >
+              <span className="ws-prompts-btn-label">{t("chat.prompts_button")}</span>
+            </Button>
+          )}
           {onMcpPrompt && (
             <IconButton
               icon="plug"
@@ -418,10 +498,12 @@ export const Composer = memo(function Composer({
             disabled={disabled}
             onChange={(e) => {
               const next = e.target.value;
+              const nextCursor = e.target.selectionStart ?? next.length;
               onChange(next);
+              setCursor(nextCursor);
+              setDismissedAt(null);
               if (knowledge) {
-                const cursor = e.target.selectionStart ?? next.length;
-                const match = activeHashQuery(next, cursor);
+                const match = activeHashQuery(next, nextCursor);
                 if (match) {
                   kbOpenerRef.current = "hash";
                   setHashMatch(match);
@@ -431,9 +513,38 @@ export const Composer = memo(function Composer({
                 }
               }
             }}
+            onClick={syncCursor}
+            onKeyUp={syncCursor}
+            onSelect={syncCursor}
             onPaste={onPaste}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
+              if (slashOpen && slashTrigger && onSelectSlashPrompt) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setActiveSlashIndex((i) => (i + 1) % filteredSlash.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setActiveSlashIndex((i) => (i - 1 + filteredSlash.length) % filteredSlash.length);
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                  e.preventDefault();
+                  const chosen = filteredSlash[activeSlashIndex] ?? filteredSlash[0];
+                  if (chosen) {
+                    onSelectSlashPrompt(chosen, slashTrigger);
+                    setDismissedAt(null);
+                  }
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setDismissedAt(slashTrigger.start);
+                  return;
+                }
+              }
               if (kbOpen) {
                 if (e.key === "Escape") {
                   e.preventDefault();

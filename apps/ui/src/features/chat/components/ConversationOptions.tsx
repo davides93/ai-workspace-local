@@ -6,6 +6,7 @@ import type {
   PolicyMode,
   RoutingMode,
   Session,
+  SessionPatchInput,
   ThinkingMode,
   WebSearchMode,
 } from "../../../shared/api/types";
@@ -23,9 +24,11 @@ import { Button, Icon, IconButton, Input, Select, Sheet } from "../../../shared/
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
+import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
+import { SessionOverridesFields } from "./SessionOverridesFields";
 
 const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
 
@@ -48,6 +51,8 @@ export function ConversationOptions({
   chosenMode,
   onChooseMode,
   routing,
+  running = false,
+  onPatchSession,
   onDeleted,
   onClose,
 }: {
@@ -77,6 +82,8 @@ export function ConversationOptions({
     privacyLocked?: boolean;
     onChange: (mode: RoutingMode | null) => void;
   };
+  running?: boolean;
+  onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
 }) {
@@ -409,6 +416,38 @@ export function ConversationOptions({
               </button>
               <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
             </div>
+          )}
+          {session && onPatchSession && (
+            <details className="ws-advanced-params" data-testid="conv-advanced-params">
+              <summary className="ws-advanced-summary">
+                <span>{t("chat.parametri_avanzati")}</span>
+                {hasAdvancedOverrides(session) && (
+                  <span className="ws-customized-pill">{t("chat.personalizzato")}</span>
+                )}
+              </summary>
+              <div className="ws-advanced-body">
+                {hasAdvancedOverrides(session) && (
+                  <div className="ws-advanced-actions">
+                    <button
+                      type="button"
+                      className="ws-reset-btn"
+                      disabled={running}
+                      onClick={() => void onPatchSession({ inference_overrides: null, system_prompt: null })}
+                    >
+                      {t("chat.ripristina_predefiniti")}
+                    </button>
+                  </div>
+                )}
+                <SessionOverridesFields
+                  session={session}
+                  profile={profile}
+                  agent={agent}
+                  running={running}
+                  idPrefix="ws-opt"
+                  onPatch={onPatchSession}
+                />
+              </div>
+            </details>
           )}
         </div>
       </Sheet>

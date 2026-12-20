@@ -3,6 +3,7 @@
 
 import type { AgentProfile, BudgetLimits } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
+import { validateJsonSchema } from "../../../shared/lib/jsonSchema";
 import { slugify as slug, uniqueSlug } from "../../../shared/lib/slug";
 import { isAutoProfile } from "../../models/model/adviser";
 import { normalizeRoles } from "./roles";
@@ -133,6 +134,8 @@ export function parseSchemaText(text: string): { value?: Record<string, unknown>
   }
   if (typeof v !== "object" || v === null || Array.isArray(v))
     return { error: t("agents.schema_object", { example: '{"type": "object"}' }) };
+  const schemaErr = validateJsonSchema(v);
+  if (schemaErr) return { error: schemaErr };
   return { value: v as Record<string, unknown> };
 }
 

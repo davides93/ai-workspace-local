@@ -1,8 +1,8 @@
-import { Link } from "../../../app/router";
+import { Link, navigate } from "../../../app/router";
 import { useUiMode } from "../../../app/useUiMode";
 import { t } from "../../../shared/i18n";
 import { relTime } from "../../../shared/lib/format";
-import { Panel, Pill } from "../../../shared/ui";
+import { Button, Panel, Pill } from "../../../shared/ui";
 import { useProposals, useTasks } from "../api";
 import { badgeCount, latestBriefing } from "../model/proposals";
 import { taskSummary } from "../model/tasks";
@@ -14,7 +14,7 @@ import { taskSummary } from "../model/tasks";
 export function BriefingPanel() {
   const all = useProposals();
   const tasks = useTasks();
-  const [mode] = useUiMode();
+  const [mode, setMode] = useUiMode();
   const list = all.data ?? [];
   const briefing = latestBriefing(list);
   const open = badgeCount(list);
@@ -44,11 +44,28 @@ export function BriefingPanel() {
             <Link to="/inbox/tasks">{t("inbox.task_overview_link")}</Link>
           </p>
         )}
-        {open > 0 && (
-          <Link to="/inbox" className="text-sm">
-            {t("inbox.guarda_le_proposte")}
-          </Link>
-        )}
+        {open > 0 &&
+          (mode === "developer" ? (
+            <Link to="/inbox" className="text-sm">
+              {t("inbox.guarda_le_proposte")}
+            </Link>
+          ) : (
+            <div className="row">
+              <Link to="/chat" className="btn sm">
+                {t("inbox.rivedi_in_chat")}
+              </Link>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setMode("developer");
+                  navigate("/inbox");
+                }}
+              >
+                {t("shell.switch_to_developer_view")}
+              </Button>
+            </div>
+          ))}
       </div>
     </Panel>
   );

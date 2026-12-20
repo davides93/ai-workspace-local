@@ -3,20 +3,22 @@ import type { ConfigView, SettingsSchema } from "../../../shared/api/types";
 import {
   configTheme,
   configUiMode,
-  DEVELOPER_ONLY,
   definingLayers,
   formatValue,
   groupSettings,
   hasOwn,
   hintOf,
+  isSimpleSetting,
   optionLabel,
   overriddenBy,
   parseNumber,
+  SIMPLE_SETTINGS_ALLOWLIST,
   sectionOf,
   shortTitle,
   shownValue,
   uiModeLayer,
   winningLayer,
+  writeLayerFor,
 } from "./config";
 
 const schema: SettingsSchema = {
@@ -95,7 +97,14 @@ describe("sections", () => {
     expect(sectionOf("workspace.root").id).toBe("folders");
     expect(sectionOf("x.unknown").id).toBe("other");
     expect(sectionOf("proactive.level").title).toBe("Assistente proattivo");
-    expect(DEVELOPER_ONLY).toContain("proactive.watch_folders");
+    expect(isSimpleSetting("proactive.watch_folders")).toBe(false);
+    expect(isSimpleSetting("proactive.agent")).toBe(false);
+    expect(isSimpleSetting("server.port")).toBe(false);
+    expect(isSimpleSetting("telemetry.otlp")).toBe(false);
+    expect(isSimpleSetting("models.dir")).toBe(false);
+    expect(isSimpleSetting("workspace.root")).toBe(false);
+    expect(isSimpleSetting("policy.mode")).toBe(false);
+    expect(SIMPLE_SETTINGS_ALLOWLIST.has("memory.enabled")).toBe(true);
   });
   it("puts the calendar and mail switches in their own section, visible in the simple view too", () => {
     expect(sectionOf("connectors.mail.enabled").title).toBe("Calendario e posta");
@@ -107,13 +116,13 @@ describe("sections", () => {
       "connectors.mail.enabled",
       "connectors.mail.sources",
     ])
-      expect(DEVELOPER_ONLY).not.toContain(k);
+      expect(isSimpleSetting(k)).toBe(true);
   });
   it("puts the web search settings in their own section, visible in the simple view too", () => {
     const keys = ["search.provider", "search.searxng_url", "search.brave_api_key"];
     for (const k of keys) {
       expect(sectionOf(k)).toMatchObject({ id: "search", title: "Ricerca web" });
-      expect(DEVELOPER_ONLY).not.toContain(k);
+      expect(isSimpleSetting(k)).toBe(true);
     }
     expect(sectionOf("search.provider").description).toMatch(
       /inviato al motore scelto.*SearXNG può girare su questo computer/,
@@ -216,7 +225,7 @@ describe("values", () => {
     expect(configUiMode(view)).toBeUndefined();
     expect(configUiMode(undefined)).toBeUndefined();
   });
-  it("writes the interface mode to the layer that wins today, else to the global one", () => {
+  it("writes the interface mode and Simple-mode edits to the layer that wins today, else to the global one", () => {
     expect(uiModeLayer(undefined)).toBe("global");
     expect(uiModeLayer(view)).toBe("global");
     const inDevice = {
@@ -224,5 +233,7 @@ describe("values", () => {
       layers: view.layers.map((l) => (l.name === "device" ? { ...l, values: { "ui.mode": "developer" } } : l)),
     };
     expect(uiModeLayer(inDevice)).toBe("device");
+    expect(writeLayerFor(view, "policy.mode")).toBe("workspace");
+    expect(writeLayerFor(view, "server.port")).toBe("global");
   });
 });

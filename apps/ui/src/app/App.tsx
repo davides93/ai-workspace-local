@@ -12,7 +12,7 @@ import { rememberChatSession } from "../shared/lib/navMemory";
 import { useHotkey } from "../shared/lib/useHotkey";
 import { useConnection } from "../shared/query/system";
 import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
-import { EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
+import { Button, EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
 import { hasNavigation, routeLabel } from "./navigation";
 import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
@@ -33,7 +33,7 @@ export function App() {
   const resolved = useRoute(ROUTES);
   const { needsPairing } = useConnection();
   useWorkspaceEvents(!needsPairing);
-  const [mode, , configMode] = useUiMode();
+  const [mode, setMode, configMode] = useUiMode();
   const locale = useLocale();
   useLanguage();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -52,7 +52,7 @@ export function App() {
   const routeKey = current ?? "404";
   const prevRouteKeyRef = useRef(routeKey);
   const pendingFocusRef = useRef(false);
-  // Simple mode has one route: any other address goes to the chat, but only once the configuration confirms the mode.
+  // Simple mode allows its five sections; known Developer-only routes show an interstitial, unknown paths redirect to Home.
   const gate = routeGate({ routeId: current, mode, configMode });
   useEffect(() => {
     if (gate === "redirect") navigate(SIMPLE_HOME, { replace: true });
@@ -174,6 +174,25 @@ export function App() {
           <Suspense fallback={<PageSkeleton />}>
             {needsPairing ? (
               <PairingScreen />
+            ) : gate === "interstitial" && resolved ? (
+              <div className="page">
+                <EmptyState
+                  icon={resolved.route.icon}
+                  headingLevel={1}
+                  title={t("shell.developer_route_title", { section: routeLabel(resolved.route, "developer") })}
+                  description={t("shell.developer_route_desc")}
+                  action={
+                    <>
+                      <Button variant="primary" onClick={() => setMode("developer")}>
+                        {t("shell.switch_to_developer_view")}
+                      </Button>
+                      <Link to={SIMPLE_HOME} className="btn">
+                        {t("shell.return_to_home")}
+                      </Link>
+                    </>
+                  }
+                />
+              </div>
             ) : gate !== "show" ? (
               <PageSkeleton />
             ) : View && resolved ? (

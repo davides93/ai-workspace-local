@@ -58,8 +58,8 @@ const SIMPLE_VISITS = [
   { label: "(semplice) /agents", hash: "/agents", lands: "/agents" },
   { label: "(semplice) /models", hash: "/models", lands: "/models" },
   { label: "(semplice) /settings", hash: "/settings", lands: "/settings" },
-  { label: "(semplice) /evals → /", hash: "/evals", lands: "/" },
-  { label: "(semplice) #tools → /", hash: "tools", lands: "/" },
+  { label: "(semplice) /evals (interstitial)", hash: "/evals", lands: "/evals" },
+  { label: "(semplice) #tools (interstitial)", hash: "tools", lands: "/capabilities/tools" },
   { label: "(semplice) /questa-pagina-non-esiste → /", hash: "/questa-pagina-non-esiste", lands: "/" },
 ].filter((v) => !onlyRoute || v.hash.replace(/^\//, "").startsWith(onlyRoute.replace(/^\//, "")));
 
@@ -129,8 +129,9 @@ async function visit(page, routePath, size, theme, lang, problems, errors, simpl
 
 const started = Date.now();
 let browser;
+const executablePath = process.env.AIW_CHROMIUM || undefined;
 try {
-  browser = await chromium.launch();
+  browser = await chromium.launch(executablePath ? { executablePath } : undefined);
 } catch (e) {
   console.error(
     `Impossibile avviare Chromium: ${e.message}\nInstalla il browser con "npx playwright install chromium".`,

@@ -858,6 +858,42 @@ describe("backend fixes in the demo", () => {
     ]);
   });
 
+  it("persists, validates, branches, and clears session inference_overrides and system_prompt", async () => {
+    const api = new MockTransport();
+    const s = await api.createSession({ agent_id: "operator" });
+    await expect(api.patchSession(s.id, { inference_overrides: { temperature: 2.5 } })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.patchSession(s.id, { inference_overrides: { top_p: 1.5 } })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.patchSession(s.id, { inference_overrides: { max_tokens: 0 } })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.patchSession(s.id, { inference_overrides: { context: -1 } })).rejects.toMatchObject({
+      status: 400,
+    });
+
+    const patched = await api.patchSession(s.id, {
+      mode: "auto",
+      inference_overrides: { temperature: 0.3, top_p: 0.9, max_tokens: 4096, context: 32768 },
+      system_prompt: "Rispondi in modo conciso.",
+    });
+    expect(patched.mode).toBe("auto");
+    expect(patched.inference_overrides).toEqual({ temperature: 0.3, top_p: 0.9, max_tokens: 4096, context: 32768 });
+    expect(patched.system_prompt).toBe("Rispondi in modo conciso.");
+
+    const branch = await api.branchSession(s.id);
+    expect(branch.mode).toBe("auto");
+    expect(branch.inference_overrides).toEqual({ temperature: 0.3, top_p: 0.9, max_tokens: 4096, context: 32768 });
+    expect(branch.system_prompt).toBe("Rispondi in modo conciso.");
+
+    const reset = await api.patchSession(s.id, { mode: null, inference_overrides: null, system_prompt: null });
+    expect(reset.mode).toBeUndefined();
+    expect(reset.inference_overrides).toBeUndefined();
+    expect(reset.system_prompt).toBeUndefined();
+  });
+
   it("takes the web_search override of a run and keeps it optional", async () => {
     const api = new MockTransport();
     const s = await api.createSession({ agent_id: "operator" });

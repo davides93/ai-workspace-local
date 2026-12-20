@@ -230,8 +230,51 @@ export function sectionOf(key: string): SettingsSection {
   return SECTIONS.find((s) => s.prefixes.includes(prefix)) ?? OTHER;
 }
 
-/** Settings only the developer view shows: they are plumbing for the person who set the assistant up, not choices of an everyday user. */
-export const DEVELOPER_ONLY: readonly string[] = ["proactive.watch_folders", "proactive.agent"];
+/** Everyday settings shown in Simple mode; everything else (layers, server, telemetry, sandbox, routing, paths…) stays in Developer view. */
+export const SIMPLE_SETTINGS_ALLOWLIST: ReadonlySet<string> = new Set([
+  "ui.mode",
+  "ui.theme",
+  "ui.language",
+  "app.close_to_tray",
+  "app.notifications",
+  "app.start_at_login",
+  "memory.enabled",
+  "proactive.level",
+  "proactive.interval_minutes",
+  "proactive.briefing_time",
+  "proactive.quiet_hours",
+  "proactive.daily_budget_minutes",
+  "proactive.only_on_power",
+  "connectors.calendar.enabled",
+  "connectors.calendar.sources",
+  "connectors.mail.enabled",
+  "connectors.mail.sources",
+  "search.provider",
+  "search.searxng_url",
+  "search.brave_api_key",
+  "voice.language",
+  "voice.tts_voice",
+  "voice.tts.speed",
+  "update.auto_check",
+  "update.auto_download",
+]);
+
+/** Sections allowed in Simple mode. */
+export const SIMPLE_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
+  "ui",
+  "app",
+  "memory",
+  "proactive",
+  "connectors",
+  "search",
+  "voice",
+  "update",
+]);
+
+/** Whether a setting key is shown in Simple mode. */
+export function isSimpleSetting(key: string): boolean {
+  return SIMPLE_SETTINGS_ALLOWLIST.has(key) && SIMPLE_SETTINGS_SECTIONS.has(sectionOf(key).id);
+}
 
 export interface SettingEntry {
   key: string;
@@ -460,11 +503,19 @@ export function configUiMode(view: ConfigView | undefined): UiMode | undefined {
 }
 
 /**
+ * Layer a Simple-mode edit (or mode switch) is written to: the winning writable layer today (so the change
+ * always takes effect immediately), else the `global` layer.
+ */
+export function writeLayerFor(view: ConfigView | undefined, key: string): WritableLayer {
+  if (!view) return "global";
+  const w = winningLayer(view, key);
+  return w === "defaults" ? "global" : w;
+}
+
+/**
  * Layer a mode switch is written to: the one that wins today (so the change is visible), else the
  * global one, like the other preferences of the person rather than of a device or folder.
  */
 export function uiModeLayer(view: ConfigView | undefined): WritableLayer {
-  if (!view) return "global";
-  const w = winningLayer(view, "ui.mode");
-  return w === "defaults" ? "global" : w;
+  return writeLayerFor(view, "ui.mode");
 }

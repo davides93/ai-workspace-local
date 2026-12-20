@@ -25,6 +25,7 @@ import type {
   BackgroundTask,
   BackupFile,
   BackupInspect,
+  BranchSessionInput,
   BrowserControlAction,
   BrowserDialogReply,
   BrowserFrame,
@@ -95,6 +96,8 @@ import type {
   RoutingCandidate,
   RoutingStats,
   RunState,
+  SavedPromptCreate,
+  SavedPromptPatch,
   SearchPage,
   SecretReply,
   SecretRequest,
@@ -173,6 +176,7 @@ import { demoLesson, lessonProblem, lessons } from "./lessons";
 import { localizeMockConfigSchema, localizeMockRuntime } from "./localize";
 import * as mem from "./memories";
 import { DEMO_SCORES, demoPrompts, optimizations, variant } from "./optimizations";
+import { PromptStore } from "./prompts";
 import { PROPOSAL_KINDS, PROPOSAL_STATUSES, proactiveState, proposals } from "./proposals";
 import { mockRecommend } from "./recommend";
 import { mockRoute } from "./route";
@@ -1038,29 +1042,61 @@ export class MockTransport implements Transport {
   async setSessionProfile(id: string, profile: string | null) {
     return this.patchSession(id, { profile });
   }
-  async patchSession(
-    id: string,
-    patch: {
-      title?: string;
-      profile?: string | null;
-      pinned?: boolean;
-      archived?: boolean;
-      topic?: string | null;
-      dismiss_topic_suggestion?: boolean;
-    },
-  ) {
+  async patchSession(id: string, patch: import("../types").SessionPatchInput) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw new ApiError(404, "Sessione non trovata");
     if (patch.title !== undefined) {
       const t = patch.title.trim();
-      if (!t) throw new Error("Il titolo non può essere vuoto");
+      if (!t) throw new ApiError(400, "Il titolo non può essere vuoto");
       s.title = t;
     }
     if (patch.profile !== undefined) {
-      if (patch.profile !== null && !profiles.some((p) => p.id === patch.profile))
-        throw new Error(`Il profilo di inferenza \`${patch.profile}\` non esiste`);
-      if (patch.profile === null) delete s.profile;
-      else s.profile = patch.profile;
+      if (patch.profile !== null) {
+        if (s.agent_id.startsWith("team:"))
+          throw new ApiError(400, "Un team usa i profili dei suoi membri: il modello non si cambia da qui");
+        if (!profiles.some((p) => p.id === patch.profile))
+          throw new ApiError(400, `Il profilo di inferenza \`${patch.profile}\` non esiste`);
+        s.profile = patch.profile;
+      } else {
+        delete s.profile;
+      }
+    }
+    if (patch.mode !== undefined) {
+      if (patch.mode !== null) {
+        if (!["plan", "ask", "auto-edit", "auto", "yolo"].includes(patch.mode))
+          throw new ApiError(400, `Modalità di approvazione \`${patch.mode}\` non valida`);
+        s.mode = patch.mode;
+      } else {
+        delete s.mode;
+      }
+    }
+    if (patch.routing_mode !== undefined) {
+      await this.setSessionRoutingMode(id, patch.routing_mode);
+    }
+    if (patch.inference_overrides !== undefined) {
+      if (patch.inference_overrides === null) {
+        delete s.inference_overrides;
+      } else {
+        this.validateInferenceOverrides(patch.inference_overrides);
+        const cleaned: import("../types").InferenceOverrides = {};
+        if (patch.inference_overrides.temperature !== undefined)
+          cleaned.temperature = patch.inference_overrides.temperature;
+        if (patch.inference_overrides.top_p !== undefined) cleaned.top_p = patch.inference_overrides.top_p;
+        if (patch.inference_overrides.max_tokens !== undefined)
+          cleaned.max_tokens = patch.inference_overrides.max_tokens;
+        if (patch.inference_overrides.context !== undefined) cleaned.context = patch.inference_overrides.context;
+        if (Object.keys(cleaned).length === 0) delete s.inference_overrides;
+        else s.inference_overrides = cleaned;
+      }
+    }
+    if (patch.system_prompt !== undefined) {
+      if (patch.system_prompt === null || !patch.system_prompt.trim()) {
+        delete s.system_prompt;
+      } else {
+        if ([...patch.system_prompt].length > 32_000)
+          throw new ApiError(400, "system_prompt supera il limite di 32000 caratteri");
+        s.system_prompt = patch.system_prompt;
+      }
     }
     if (patch.pinned !== undefined) {
       if (patch.pinned) s.pinned_at = now();
@@ -1080,13 +1116,38 @@ export class MockTransport implements Transport {
     }
     return structuredClone(s);
   }
-  async branchSession(id: string, input: { fork_message_id?: string; title?: string } = {}) {
+  private validateInferenceOverrides(ov: import("../types").InferenceOverrides) {
+    if (
+      ov.temperature !== undefined &&
+      (!Number.isFinite(ov.temperature) || ov.temperature < 0 || ov.temperature > 2)
+    ) {
+      throw new ApiError(400, "temperature deve essere compreso tra 0.0 e 2.0");
+    }
+    if (ov.top_p !== undefined && (!Number.isFinite(ov.top_p) || ov.top_p < 0 || ov.top_p > 1)) {
+      throw new ApiError(400, "top_p deve essere compreso tra 0.0 e 1.0");
+    }
+    if (ov.max_tokens !== undefined && (!Number.isInteger(ov.max_tokens) || ov.max_tokens <= 0)) {
+      throw new ApiError(400, "max_tokens deve essere un intero positivo (> 0)");
+    }
+    if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context <= 0)) {
+      throw new ApiError(400, "context deve essere un intero positivo (> 0)");
+    }
+  }
+  async branchSession(id: string, input: BranchSessionInput = {}) {
     const parent = sessions.find((x) => x.id === id);
     if (!parent) throw new ApiError(404, "Sessione non trovata");
     const history = sessionMessages[id] ?? [];
+    const mode = input.mode ?? "prefix";
     let copied = history;
     let forkId = history.length > 0 ? history[history.length - 1].id : undefined;
-    if (input.fork_message_id) {
+    if (mode === "suffix_extract") {
+      if (!input.fork_message_id) throw new ApiError(400, "fork_message_id è obbligatorio in modalità suffix_extract");
+      const idx = history.findIndex((m) => m.id === input.fork_message_id);
+      if (idx < 0) throw new ApiError(404, `messaggio ${input.fork_message_id} non trovato nella sessione ${id}`);
+      copied = history.slice(idx);
+      sessionMessages[id] = history.slice(0, idx);
+      forkId = input.fork_message_id;
+    } else if (input.fork_message_id) {
       const idx = history.findIndex((m) => m.id === input.fork_message_id);
       if (idx >= 0) {
         copied = history.slice(0, idx + 1);
@@ -1095,6 +1156,7 @@ export class MockTransport implements Transport {
     }
     const childId = nid("ses");
     const ts = now();
+    const explicitTopic = input.topic?.trim();
     const child: Session = {
       id: childId,
       title: input.title?.trim() || `${parent.title} (branch)`,
@@ -1104,8 +1166,12 @@ export class MockTransport implements Transport {
       kind: "user",
       parent_id: parent.id,
       fork_message_id: forkId,
-      topic: parent.topic,
+      topic: explicitTopic || parent.topic,
       profile: parent.profile,
+      mode: parent.mode,
+      routing_mode: parent.routing_mode,
+      inference_overrides: parent.inference_overrides ? structuredClone(parent.inference_overrides) : undefined,
+      system_prompt: parent.system_prompt,
     };
     sessions.unshift(child);
     sessionMessages[childId] = copied.map((m) => ({ ...structuredClone(m), id: nid("msg") }));
@@ -2050,7 +2116,9 @@ export class MockTransport implements Transport {
     if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels"))
       return;
     const ev: WorkspaceEvent = { topic, ts: Date.now() };
-    for (const fn of this.workspaceListeners) fn(ev);
+    this.workspaceListeners.forEach((fn) => {
+      fn(ev);
+    });
   }
   async cancelRun(runId: string) {
     this.ask.cancelRun(runId);
@@ -2063,10 +2131,9 @@ export class MockTransport implements Transport {
     const list = this.runLog.get(runId) ?? [];
     list.push(ev);
     this.runLog.set(runId, list);
-    const listeners = this.runListeners.get(runId);
-    if (listeners) {
-      for (const fn of listeners) fn(ev);
-    }
+    this.runListeners.get(runId)?.forEach((fn) => {
+      fn(ev);
+    });
   }
 
   /** Reasoning asked for each run, newest last (tests read it). */
@@ -2289,9 +2356,14 @@ export class MockTransport implements Transport {
     attachments: AttachmentUpload[] = [],
     knowledgeCollections: string[] = [],
     webSearch?: WebSearchMode,
+    overrides?: import("../types").RunOverrides,
   ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
+    if (overrides?.inference_overrides) this.validateInferenceOverrides(overrides.inference_overrides);
+    if (overrides?.system_prompt && [...overrides.system_prompt].length > 32_000) {
+      throw new ApiError(400, "system_prompt supera il limite di 32000 caratteri");
+    }
     const stored = this.storeAttachments(sessionId, attachments);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
@@ -3330,6 +3402,19 @@ export class MockTransport implements Transport {
       description: "Revisione di una pull request",
       text: `Rivedi la pull request #${args.numero}.${args.attenzione ? ` Guarda con più cura: ${args.attenzione}.` : ""}`,
     };
+  }
+  private promptStore = new PromptStore();
+  async prompts() {
+    return this.promptStore.list();
+  }
+  async createPrompt(input: SavedPromptCreate) {
+    return this.promptStore.create(input);
+  }
+  async updatePrompt(id: string, patch: SavedPromptPatch) {
+    return this.promptStore.patch(id, patch);
+  }
+  async deletePrompt(id: string) {
+    this.promptStore.delete(id);
   }
   /** Demo: nobody asks questions (the live engine does, while an MCP tool is running). */
   async mcpElicitations(): Promise<McpElicitation[]> {

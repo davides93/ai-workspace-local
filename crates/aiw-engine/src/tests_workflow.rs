@@ -403,6 +403,7 @@ async fn rewind_restores_originals_deletes_created_files_and_refuses_a_running_r
             done: false,
             persisted: false,
             origin: None,
+            user_msg_seq: None,
         },
     );
     assert!(matches!(engine.rewind("run_rw"), Err(Error::Conflict(_))));

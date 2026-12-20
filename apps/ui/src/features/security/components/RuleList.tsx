@@ -1,8 +1,8 @@
 import { type Ref, useEffect } from "react";
-import type { PolicyAction, PolicyRule } from "../../../shared/api/types";
+import type { PolicyAction, PolicyRule, ToolInfo } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import type { Keyed } from "../../../shared/lib/keyedList";
-import { Field, FieldError, Input, Pill, RowControls, Select } from "../../../shared/ui";
+import { Field, FieldError, Input, Pill, RowControls, Select, ToolCombobox } from "../../../shared/ui";
 import { ACTION_LABEL, type RuleIssue } from "../model/policy";
 export type RuleMark = "winner" | "match";
 
@@ -13,6 +13,7 @@ export function RuleList({
   rows,
   issues,
   marks,
+  tools = [],
   onChange,
   onMove,
   onRemove,
@@ -23,6 +24,7 @@ export function RuleList({
   issues: RuleIssue[];
   /** Rows highlighted by the rule tester, by position. */
   marks: Map<number, RuleMark>;
+  tools?: ToolInfo[];
   onChange: (uid: number, patch: Partial<PolicyRule>) => void;
   onMove: (uid: number, delta: -1 | 1) => void;
   onRemove: (uid: number, index: number) => void;
@@ -56,12 +58,12 @@ export function RuleList({
               error={toolError}
               className="rule-tool"
             >
-              <Input
+              <ToolCombobox
                 id={`rule-tool-${uid}`}
-                mono
+                tools={tools}
                 placeholder={t("security.shell_mcp_github")}
                 value={r.tool}
-                onChange={(e) => onChange(uid, { tool: e.target.value })}
+                onChange={(tool) => onChange(uid, { tool })}
               />
             </Field>
             <Field

@@ -1,5 +1,6 @@
 import { type FormEvent, useMemo, useState } from "react";
-import { Link } from "../../../app/router";
+import { Link, navigate } from "../../../app/router";
+import { useUiMode } from "../../../app/useUiMode";
 import type { InferenceProfile, LocalModel } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { Button, Chip, Chips, Dialog, ErrorState, Field, Input, Select, SkeletonLines } from "../../../shared/ui";
@@ -40,6 +41,7 @@ function ProfileDialog({
   profiles: InferenceProfile[];
   onClose: () => void;
 }) {
+  const [mode, setMode] = useUiMode();
   const save = useSaveProfile();
   const options = useMemo(() => runtimeOptions(model), [model]);
   const [target, setTarget] = useState(NEW);
@@ -150,11 +152,32 @@ function ProfileDialog({
 
         {noRuntime && (
           <p className="mh-alert warn" role="alert">
-            {tNode(
-              "models.nessun_runtime_in_grado_di",
-              { link: <Link to="/runtimes">{t("models.apri_i_runtime")}</Link> },
-              { format: model.format },
-            )}
+            {mode === "developer"
+              ? tNode(
+                  "models.nessun_runtime_in_grado_di",
+                  { link: <Link to="/runtimes">{t("models.apri_i_runtime")}</Link> },
+                  { format: model.format },
+                )
+              : tNode(
+                  "models.nessun_runtime_in_grado_di",
+                  {
+                    link: (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          onClose();
+                          setMode("developer");
+                          navigate("/runtimes");
+                        }}
+                      >
+                        {t("models.apri_i_runtime_in_sviluppatore")}
+                      </Button>
+                    ),
+                  },
+                  { format: model.format },
+                )}
           </p>
         )}
         {profile && !noRuntime && (

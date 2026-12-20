@@ -18,6 +18,7 @@ export const GRAMMARS = [
   "yaml",
   "toml",
   "diff",
+  "mermaid",
 ] as const;
 export type GrammarId = (typeof GRAMMARS)[number];
 
@@ -82,6 +83,8 @@ const ALIASES: Record<string, GrammarId> = {
   toml: "toml",
   diff: "diff",
   patch: "diff",
+  mermaid: "mermaid",
+  mmd: "mermaid",
 };
 
 /** The grammar for the language of a code fence (`ts`, `Python`, `c++`…), `undefined` when there is none: such a block stays plain. */

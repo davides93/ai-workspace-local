@@ -31,6 +31,7 @@ const SAMPLES: Record<GrammarId, string> = {
   yaml: '# c\nname: aiw\nitems:\n  - id: 1\n    ok: true\n    url: http://x/y\n  - &a "q"\n',
   toml: '# c\n[package]\nname = "aiw"\nversion = "0.5.0"\nbuilt = 2026-11-15T10:00:00Z\n[[bin]]\nok = true\n',
   diff: "diff --git a/a b/a\nindex 1..2 100644\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@ fn x\n context a - b\n-old\n+new\n",
+  mermaid: '%% flow\nflowchart TD\n  A["Start"] --> B[Done]\n  subgraph s1\n    B --> C\n  end\n',
 };
 
 describe("tokenize", () => {
@@ -160,6 +161,13 @@ describe("tokenize", () => {
     expect(of(SAMPLES.diff, "diff", "kw")).toEqual(["@@ -1,3 +1,3 @@ fn x"]);
     expect(of(SAMPLES.diff, "diff", "com")).toHaveLength(4);
     expect(tokenize(" context a - b\n", "diff").every((t) => t.k === null)).toBe(true);
+  });
+
+  it("mermaid: comments, diagram keywords, directions and strings", () => {
+    expect(of(SAMPLES.mermaid, "mermaid", "com")).toEqual(["%% flow"]);
+    expect(of(SAMPLES.mermaid, "mermaid", "kw")).toEqual(expect.arrayContaining(["flowchart", "subgraph", "end"]));
+    expect(of(SAMPLES.mermaid, "mermaid", "lit")).toEqual(["TD"]);
+    expect(of(SAMPLES.mermaid, "mermaid", "str")).toEqual(['"Start"']);
   });
 
   it("a string or comment that is not finished (a block still streaming) runs to the end", () => {
@@ -295,6 +303,9 @@ describe("grammarFor", () => {
     expect(grammarFor("c++")).toBe("c");
     expect(grammarFor("yml")).toBe("yaml");
     expect(grammarFor("py")).toBe("python");
+    expect(grammarFor("mermaid")).toBe("mermaid");
+    expect(grammarFor("MERMAID")).toBe("mermaid");
+    expect(grammarFor("mmd")).toBe("mermaid");
     expect(grammarFor("")).toBeUndefined();
     expect(grammarFor(undefined)).toBeUndefined();
     expect(grammarFor("brainfuck")).toBeUndefined();
