@@ -1,0 +1,56 @@
+/* ToolCombobox: catalog-backed tool picker with free-text glob support. Tokens only. */
+.tool-combo {
+  position: relative;
+  width: 100%;
+}
+
+.tool-combo-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 15rem;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.16));
+}
+
+.tool-combo-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.tool-combo-opt:hover,
+.tool-combo-opt[data-active="true"] {
+  background: var(--accent-soft);
+}
+
+.tool-combo-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.tool-combo-desc {
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-combo-empty {
+  padding: 6px 8px;
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+}

@@ -756,8 +756,8 @@ impl InferenceOverrides {
     /// Validates parameter bounds:
     /// - `temperature`: finite number in `0.0..=2.0`
     /// - `top_p`: finite number in `0.0..=1.0`
-    /// - `max_tokens`: positive integer (`> 0`)
-    /// - `context`: positive integer (`> 0`)
+    /// - `max_tokens`: integer in `1..=`[`MAX_OVERRIDE_MAX_TOKENS`]
+    /// - `context`: integer in `1..=`[`MAX_OVERRIDE_CONTEXT`]
     pub fn validate(&self) -> Result<(), String> {
         if let Some(t) = self.temperature {
             if !t.is_finite() || !(0.0..=2.0).contains(&t) {
@@ -770,13 +770,13 @@ impl InferenceOverrides {
             }
         }
         if let Some(m) = self.max_tokens {
-            if m == 0 {
-                return Err("max_tokens deve essere un intero positivo (> 0)".into());
+            if m == 0 || m > MAX_OVERRIDE_MAX_TOKENS {
+                return Err(format!("max_tokens deve essere un intero tra 1 e {MAX_OVERRIDE_MAX_TOKENS}"));
             }
         }
         if let Some(c) = self.context {
-            if c == 0 {
-                return Err("context deve essere un intero positivo (> 0)".into());
+            if c == 0 || c > MAX_OVERRIDE_CONTEXT {
+                return Err(format!("context deve essere un intero tra 1 e {MAX_OVERRIDE_CONTEXT}"));
             }
         }
         Ok(())
@@ -798,6 +798,11 @@ impl InferenceOverrides {
         }
     }
 }
+
+/// Largest `context` (tokens) a per-session or per-run override may ask for: a huge value would make the runtime reload the model.
+pub const MAX_OVERRIDE_CONTEXT: u32 = 262_144;
+/// Largest `max_tokens` a per-session or per-run override may ask for.
+pub const MAX_OVERRIDE_MAX_TOKENS: u32 = 131_072;
 
 /// Validates a per-session or per-run system prompt override against [`MAX_SESSION_SYSTEM_PROMPT_CHARS`].
 pub fn validate_session_system_prompt(prompt: &str) -> Result<(), String> {
@@ -1371,6 +1376,27 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<Attachment>>,
     pub created_at: String,
+}
+
+/// Summary of one saved or active turn version for a message anchor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnVersionSummary {
+    /// Snapshot identifier in `turn_versions`, or `"current"` when the live tail has not yet been archived.
+    pub id: String,
+    /// 1-based version number for display (`1`, `2`, ...).
+    pub index: usize,
+    pub created_at: String,
+    pub active: bool,
+}
+
+/// Version history for a turn anchored at a persisted user message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnVersionsResponse {
+    pub anchor_message_id: String,
+    /// 1-based index of the currently active version.
+    pub active_index: usize,
+    pub total: usize,
+    pub versions: Vec<TurnVersionSummary>,
 }
 
 /// Most attachments one message can carry.

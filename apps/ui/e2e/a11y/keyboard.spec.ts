@@ -377,8 +377,8 @@ test.describe("keyboard", () => {
       await palette.getByRole("combobox", { name: "Cerca una sezione o un comando" }).fill("scarica");
       await page.keyboard.press("Enter");
       await expect(palette).toBeHidden();
-      await expect(page).toHaveURL(/#\/chat/);
-      await expect(page.getByRole("textbox", { name: "Messaggio" })).toHaveValue("Scarica un modello adatto a questo computer");
+      await expect(page).toHaveURL(/#\/models\/explore$/);
+      await expect(page.getByRole("navigation", { name: "Sezioni" }).locator("a.nav-item")).toHaveCount(5);
     });
 
     test("stacked overlays isolate #root and the lower Sheet, and closing the child restores the parent before focus return", async ({ page }) => {
@@ -420,10 +420,10 @@ test.describe("keyboard", () => {
       await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: /^Altro\b/ }).click();
       const more = page.getByRole("dialog", { name: "Altro" });
       await expect(more).toBeVisible();
-      const collabTrigger = more.getByRole("button", { name: "Collaboratori" });
+      const collabTrigger = more.getByRole("button", { name: "Lavori in background" });
       await collabTrigger.focus();
       await page.keyboard.press("Enter");
-      const collab = page.getByRole("dialog", { name: "Collaboratori" });
+      const collab = page.getByRole("dialog", { name: "Lavori in background" });
       await expect(collab).toBeVisible();
 
       // #root and MoreSheet underneath are isolated while CollaboratorsSheet is open.

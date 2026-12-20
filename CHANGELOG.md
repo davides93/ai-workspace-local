@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
+
 ## 0.5.0-beta.17 - pre-release
 
 - Politica di routing per sessione e guardia cloud unica («Solo locale» vale su ogni percorso di inferenza remota tranne la voce); kill switch anche sui workflow.

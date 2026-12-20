@@ -355,6 +355,11 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
         .route("/api/sessions/{id}/worktree/apply", post(worktree_apply))
         .route("/api/sessions/{id}/messages", get(messages))
+        .route("/api/sessions/{id}/versions", get(session_versions))
+        .route("/api/sessions/{id}/messages/{mid}/edit", post(edit_message))
+        .route("/api/sessions/{id}/messages/{mid}/regenerate", post(regenerate_message))
+        .route("/api/sessions/{id}/messages/{mid}/versions", get(message_versions))
+        .route("/api/sessions/{id}/messages/{mid}/versions/{vid}/activate", post(activate_message_version))
         .route("/api/sessions/{id}/attachments/{attachment_id}", get(get_attachment))
         .route("/api/sessions/{id}/messages/{mid}/feedback", put(set_feedback).delete(delete_feedback))
         .route("/api/sessions/{id}/feedback", get(session_feedback))
@@ -382,6 +387,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/active-run", get(active_run))
         .route("/api/sessions/{id}/images", get(session_images))
         .route("/api/sessions/{id}/runs", post(start_run).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
+        .route("/api/sessions/{id}/runs/retry", post(retry_run))
         .route("/api/sessions/{id}/checkpoints", get(session_checkpoints))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/checkpoint", get(run_checkpoint))
@@ -1010,6 +1016,11 @@ async fn patch_session(
     {
         return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
     }
+    // The system prompt replaces the agent's own prompt, which only the owner can edit (agents are `FULL`): a paired
+    // device could otherwise rewrite what the agent is told to do.
+    if b.system_prompt.is_some() && !owner {
+        return Err(Error::Denied("il prompt di sistema di una conversazione lo cambia solo il proprietario".into()).into());
+    }
     let mut out = None;
     if let Some(t) = &b.title {
         out = Some(s.engine.rename_session(&id, t)?);
@@ -1099,6 +1110,65 @@ async fn delete_session(State(s): State<AppState>, Path(id): Path<String>) -> Ap
 }
 async fn messages(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<ChatMessage>> {
     ok(s.engine.messages(&id)?)
+}
+#[derive(Deserialize)]
+struct EditMessageBody {
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+}
+async fn edit_message(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<EditMessageBody>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, Some(origin)).await?}))
+}
+#[derive(Deserialize, Default)]
+struct ThinkingBody {
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+}
+async fn regenerate_message(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<ThinkingBody>>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    let thinking = body.and_then(|b| b.0.thinking);
+    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, thinking, Some(origin)).await?}))
+}
+async fn retry_run(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<ThinkingBody>>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    let thinking = body.and_then(|b| b.0.thinking);
+    ok(json!({"run_id": s.engine.retry_run(&id, thinking, Some(origin)).await?}))
+}
+async fn message_versions(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+) -> ApiResult<aiw_core::api::TurnVersionsResponse> {
+    ok(s.engine.message_versions(&id, &mid)?)
+}
+async fn session_versions(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<std::collections::HashMap<String, aiw_core::api::TurnVersionsResponse>> {
+    ok(s.engine.session_versions(&id)?)
+}
+async fn activate_message_version(
+    State(s): State<AppState>,
+    Path((id, mid, vid)): Path<(String, String, String)>,
+) -> ApiResult<aiw_core::api::TurnVersionsResponse> {
+    ok(s.engine.activate_message_version(&id, &mid, &vid)?)
 }
 #[derive(Deserialize)]
 struct FeedbackBody {
@@ -1397,6 +1467,9 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     // The chat of the app shows questions, and takes secrets only from the owner (the secrets
     // endpoint needs full access). This is where a run gets the origin the management tools look for.
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    if b.system_prompt.is_some() && !owner {
+        return Err(Error::Denied("il prompt di sistema di una esecuzione lo cambia solo il proprietario".into()).into());
+    }
     let overrides = (b.inference_overrides.is_some() || b.system_prompt.is_some())
         .then_some(aiw_core::api::RunOverrides { inference_overrides: b.inference_overrides, system_prompt: b.system_prompt });
     ok(json!({
