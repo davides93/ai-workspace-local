@@ -1,7 +1,7 @@
 // Which fenced-code languages have a grammar. This file is tiny and always loaded: the grammars (`tokenize.ts`) are a separate chunk
 // that is fetched the first time a block in one of these languages is shown.
 
-export const GRAMMARS = ["js", "ts", "json", "python", "shell", "rust", "c", "java", "go", "csharp", "css", "html", "sql", "yaml", "toml", "diff"] as const;
+export const GRAMMARS = ["js", "ts", "json", "python", "shell", "rust", "c", "java", "go", "csharp", "css", "html", "sql", "yaml", "toml", "diff", "mermaid"] as const;
 export type GrammarId = (typeof GRAMMARS)[number];
 
 const ALIASES: Record<string, GrammarId> = {
@@ -21,6 +21,7 @@ const ALIASES: Record<string, GrammarId> = {
   yaml: "yaml", yml: "yaml",
   toml: "toml",
   diff: "diff", patch: "diff",
+  mermaid: "mermaid", mmd: "mermaid",
 };
 
 /** The grammar for the language of a code fence (`ts`, `Python`, `c++`…), `undefined` when there is none: such a block stays plain. */

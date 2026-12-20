@@ -64,14 +64,15 @@ describe("chat, simple interface", () => {
     expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat");
   });
 
-  it("redirects a Developer-only section to Home while keeping Settings accessible in simple mode", async () => {
+  it("shows a Developer-view interstitial for a Developer-only section while keeping Settings accessible in simple mode", async () => {
     const first = await renderApp({ route: "/settings", mode: "simple" });
     await waitFor(() => expect(location.hash).toBe("#/settings"));
     expect(await screen.findByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
     first.unmount();
 
     await renderApp({ route: "/evals", mode: "simple" });
-    await waitFor(() => expect(location.hash).toBe("#/"));
+    await waitFor(() => expect(location.hash).toBe("#/evals"));
+    expect(await screen.findByRole("heading", { name: "«Valutazioni» è nella vista Sviluppatore" })).toBeInTheDocument();
   });
 
   it("a new chat is the Assistente's and says how it works in words: the approval mode, no sandbox, the model as text", async () => {
