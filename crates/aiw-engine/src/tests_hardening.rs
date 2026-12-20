@@ -1161,14 +1161,14 @@ async fn start_run_from_failure_after_insert_cleans_up_run_handle() {
 
     // 1. Failure during `save_attachments` (invalid base64).
     let bad_file = aiw_core::api::AttachmentUpload { name: "bad.txt".into(), mime: "text/plain".into(), data: "!!!not-base64!!!".into() };
-    assert!(e.start_run_from(&s.id, "ciao".into(), None, None, vec![bad_file], None).await.is_err());
+    assert!(e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![bad_file], None).await.is_err());
     assert!(e.0.runs.lock().unwrap().is_empty(), "attachment failure must clean up run handle");
     assert!(e.active_run(&s.id).is_none());
 
     // 2. Failure AFTER `save_attachments` (during `store.start_run`), covered by `RunCleanupGuard`.
     let conn = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
     conn.execute_batch("CREATE TRIGGER fail_runs_insert BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
-    let res = e.start_run_from(&s.id, "ciao".into(), None, None, vec![], None).await;
+    let res = e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![], None).await;
     conn.execute_batch("DROP TRIGGER fail_runs_insert;").unwrap();
     assert!(res.is_err(), "injected DB failure must abort start_run_from");
     assert!(e.0.runs.lock().unwrap().is_empty(), "post-insert error must remove orphaned RunHandle");
