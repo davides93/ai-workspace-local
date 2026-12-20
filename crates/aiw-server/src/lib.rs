@@ -335,6 +335,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/profiles/{id}", put(save_profile).delete(delete_profile))
         .route("/api/agents", get(agents))
         .route("/api/agents/{id}", put(save_agent).delete(delete_agent))
+        .route("/api/agents/{id}/harness", get(harness_api::agent_binding).put(harness_api::set_agent_binding))
         .route("/api/agents/{id}/routing", get(agent_routing).delete(reset_agent_routing))
         // The credentials of one agent: the owner only (the `/api/agents/**` rule of `scopes.rs`), and the value goes in, never out.
         .route("/api/agents/{id}/credentials", get(agent_credentials))
@@ -1362,6 +1363,9 @@ struct RunBody {
     /// Reasoning for this run only (`off` | `auto` | `deep`): wins over the profile's. Absent: the profile's.
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    /// Per-run web search override (`auto` | `on` | `off`). Absent: `auto`.
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
     /// Files attached to the message (`data` is base64). `input` may be empty when there are some.
     #[serde(default)]
     attachments: Vec<aiw_core::api::AttachmentUpload>,
@@ -1376,11 +1380,13 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     // endpoint needs full access). This is where a run gets the origin the management tools look for.
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
     ok(
-        json!({"run_id": s.engine.start_run_scoped(&id, b.input, b.kind.as_deref(), b.thinking, b.attachments, Some(origin), b.knowledge_collections).await?}),
+        json!({"run_id": s.engine.start_run_scoped(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), b.knowledge_collections).await?}),
     )
 }
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
-    ok(s.engine.attachment_data(&id, &att)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.attachment_data(&id, &att)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn cancel_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     s.engine.cancel_run(&id)?;

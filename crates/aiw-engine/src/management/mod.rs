@@ -609,7 +609,7 @@ mod tests {
         let (e, calls, _d, _w) = with_fake(vec![change(), change(), ScriptedBackend::text_turn("Fatto, due volte.")]).await;
         agent(&e, "gestore", "yolo", &["aiw_setting_set"]);
         let s = e.create_session("gestore", None).unwrap();
-        let run = e.start_run_from(&s.id, "cambia".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "cambia".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
 
         // First call: yolo mode would run anything, but the built-in rule asks. The owner allows it for the session.
         let first = next_approval(&e).await;
@@ -644,7 +644,7 @@ mod tests {
         let (e, calls, _d, _w) = with_fake(vec![change(), ScriptedBackend::text_turn("ok")]).await;
         agent(&e, "gestore", "ask", &["aiw_setting_set"]);
         let s = e.create_session("gestore", None).unwrap();
-        let run = e.start_run_from(&s.id, "cambia".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "cambia".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         let req = next_approval(&e).await;
         // A channel or a paired phone answers through `respond_approval`: allow or deny, it is refused.
         for allow in [true, false] {
@@ -670,7 +670,7 @@ mod tests {
             vec![ScriptedBackend::tool_turn("c1", "write_file", json!({"path": "a.md", "content": "x"})), ScriptedBackend::text_turn("ok")];
         let (e, _d, ws) = engine(turns).await;
         let s = e.create_session("operator", None).unwrap();
-        let run = e.start_run_from(&s.id, "scrivi".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "scrivi".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         let req = next_approval(&e).await;
         e.respond_approval(&req.id, true, false).unwrap();
         wait_finished(&e, &run).await;
@@ -732,7 +732,7 @@ mod tests {
         e.save_agent(capo).unwrap();
         agent(&e, "figlio", "ask", &["aiw_setting_set", "todo"]);
         let s = e.create_session("capo", None).unwrap();
-        let run = e.start_run_from(&s.id, "delega".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "delega".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         assert_eq!(e.run_origin(&run), Some(OWNER));
         wait_finished(&e, &run).await;
         assert_eq!(e.run_origin(&run), None, "an origin is for a run that is going");
@@ -798,7 +798,7 @@ mod tests {
         agent(&e, "gestore", "ask", &["aiw_setting_set", "aiw_inspect"]);
         let s = e.create_session("gestore", None).unwrap();
         let phone = RunOrigin { owner: false, questions: true, secrets: false };
-        let run = e.start_run_from(&s.id, "cambia".into(), None, None, vec![], Some(phone)).await.unwrap();
+        let run = e.start_run_from(&s.id, "cambia".into(), None, None, None, vec![], Some(phone)).await.unwrap();
         wait_finished(&e, &run).await;
 
         assert!(!asked_for_a_confirmation(&e, &run));
@@ -963,7 +963,7 @@ mod tests {
         let backend = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Ciao, sono l'Assistente.")]);
         e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "ciao".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         wait_finished(&e, &run).await;
         assert_eq!(e.sessions().unwrap().into_iter().find(|x| x.id == s.id).unwrap().last_status.as_deref(), Some("succeeded"));
         assert_eq!(e.messages(&s.id).unwrap().last().unwrap().content, "Ciao, sono l'Assistente.");
@@ -995,7 +995,7 @@ mod tests {
         let (e, _d, ws) = engine(vec![]).await;
         e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "scrivi un file di prova".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "scrivi un file di prova".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         // `coder` runs in `auto-edit` and would write by itself; under the Assistant (`ask`) the person is asked.
         let req = next_approval(&e).await;
         assert_eq!(req.tool, "write_file");
@@ -1068,7 +1068,7 @@ mod tests {
         // rules every agent gets, the mode and the sandbox) and the tools offered, internal ones included,
         // serialised as the request carries them.
         let s = e.create_session("assistant", None).unwrap();
-        let run = e.start_run_from(&s.id, "ciao".into(), None, None, vec![], Some(OWNER)).await.unwrap();
+        let run = e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![], Some(OWNER)).await.unwrap();
         wait_finished(&e, &run).await;
         let requests = backend.requests.lock().unwrap();
         let first = &requests[0];

@@ -420,3 +420,69 @@ async fn a_pdf_without_text_or_a_damaged_one_is_a_plain_file() {
     let text = request_messages(&backend, 0).last().unwrap().text();
     assert!(text.contains("PDF senza testo leggibile"), "{text}");
 }
+
+#[tokio::test]
+async fn save_attachments_matches_disk_loading_for_all_kinds_and_truncation() {
+    let (e, _b, _d, _w) = attach_engine(None).await;
+    let s = e.create_session("operator", None).unwrap();
+    let long_text = format!("{}{}", "x".repeat(160_000), "è".repeat(100));
+    let uploads = vec![
+        upload("foto.png", "", PNG),
+        upload("nota.txt", "text/plain", "Il gatto è sul tavolo".as_bytes()),
+        upload("lungo.txt", "text/plain", long_text.as_bytes()),
+        upload("contratto.pdf", "application/pdf", &tiny_pdf("Canone mensile 500 euro")),
+        upload("scan.pdf", "application/pdf", &tiny_pdf("")),
+        upload("dati.bin", "application/octet-stream", &[0, 1, 2, 3, 4]),
+    ];
+    let prepared = prepare(uploads).unwrap();
+    let (atts, mem_files) = e.save_attachments(&s.id, prepared, true).await.unwrap();
+    let disk_files = e.load_attachment_files(&s.id, &atts, true);
+    assert_eq!(mem_files.len(), disk_files.len());
+    for (m, d) in mem_files.iter().zip(disk_files.iter()) {
+        assert_eq!(m.att.id, d.att.id);
+        assert_eq!(m.att.name, d.att.name);
+        assert_eq!(m.att.mime, d.att.mime);
+        assert_eq!(m.att.size, d.att.size);
+        assert_eq!(m.att.kind, d.att.kind);
+        assert_eq!(m.path, d.path);
+        assert_eq!(m.readable_path, d.readable_path);
+        assert_eq!(m.text, d.text);
+        assert_eq!(m.image, d.image);
+    }
+    assert_eq!(render_attachments(&mem_files, true, true), render_attachments(&disk_files, true, true));
+
+    // When want_images is false, save_attachments skips image encoding just like disk loading.
+    let prepared_no_img = prepare(vec![upload("foto2.png", "", PNG)]).unwrap();
+    let (atts_no_img, mem_no_img) = e.save_attachments(&s.id, prepared_no_img, false).await.unwrap();
+    let disk_no_img = e.load_attachment_files(&s.id, &atts_no_img, false);
+    assert_eq!(mem_no_img[0].image, None);
+    assert_eq!(mem_no_img[0].image, disk_no_img[0].image);
+    assert_eq!(mem_no_img[0].path, disk_no_img[0].path);
+}
+
+#[tokio::test]
+async fn save_attachments_cleans_up_all_written_files_on_write_error() {
+    let (e, _b, d, _w) = attach_engine(None).await;
+    let s = e.create_session("operator", None).unwrap();
+    let files = vec![
+        Prepared { name: "primo.txt".into(), mime: "text/plain".into(), bytes: b"ciao".to_vec(), kind: AttachmentKind::Text },
+        Prepared {
+            name: "contratto.pdf".into(),
+            mime: "application/pdf".into(),
+            bytes: tiny_pdf("Testo estratto"),
+            kind: AttachmentKind::Document,
+        },
+        // Non-existent nested directory forces std::fs::write to fail cross-platform after earlier files were written.
+        Prepared {
+            name: "missing_subdir/boom.txt".into(),
+            mime: "text/plain".into(),
+            bytes: b"fallisce".to_vec(),
+            kind: AttachmentKind::Text,
+        },
+    ];
+    let err = e.save_attachments(&s.id, files, true).await.unwrap_err();
+    assert!(matches!(err, Error::Other(ref msg) if msg.contains("Non riesco a salvare l'allegato")), "{err:?}");
+    let dir = d.path().join("attachments").join(&s.id);
+    let remaining: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|entry| entry.ok()).collect();
+    assert!(remaining.is_empty(), "expected cleanup to remove all written files, found: {remaining:?}");
+}
