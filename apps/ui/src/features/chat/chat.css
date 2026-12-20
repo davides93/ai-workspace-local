@@ -1445,9 +1445,13 @@ button.ws-note-link {
   align-self: flex-end;
   flex: none;
 }
-.ws-knowledge-btn.is-on {
+.ws-knowledge-btn.is-on,
+.ws-web-search-btn.is-on {
   color: var(--accent-ink);
   background: var(--accent-soft);
+}
+.ws-web-search-btn.is-off {
+  opacity: 0.55;
 }
 .ws-composer-anchor {
   position: relative;

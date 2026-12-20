@@ -182,4 +182,52 @@ describe("ConversationOptions", () => {
     expect(select.tagName).toBe("SELECT");
     expect(select).toHaveAttribute("id", "ws-opt-mode");
   });
+
+  it("renders the Auto/On/Off web search selector and updates the chosen mode", async () => {
+    setLanguageSetting("en");
+    const onChange = vi.fn();
+    const { user } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange }}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const select = screen.getByLabelText(t("chat.opz_ricerca_web"));
+    expect(select).toBeEnabled();
+    expect(select).toHaveValue("auto");
+    await user.selectOptions(select, "on");
+    expect(onChange).toHaveBeenCalledWith("on");
+    await user.selectOptions(select, "off");
+    expect(onChange).toHaveBeenCalledWith("off");
+    expect(screen.queryByTestId("conv-web-search-privacy-notice")).toBeNull();
+  });
+
+  it("disables web search and shows a privacy notice with a link when search.provider is off", async () => {
+    setLanguageSetting("en");
+    const onClose = vi.fn();
+    const { user } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "on", onChange: vi.fn(), privacyLocked: true }}
+        onClose={onClose}
+      />,
+      new MockTransport(),
+    );
+
+    const select = screen.getByLabelText(t("chat.opz_ricerca_web"));
+    expect(select).toBeDisabled();
+    expect(select).toHaveValue("off");
+    const notice = screen.getByTestId("conv-web-search-privacy-notice");
+    expect(notice).toBeInTheDocument();
+    const link = screen.getByRole("button", { name: t("chat.opz_ricerca_web_privacy_link") });
+    await user.click(link);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

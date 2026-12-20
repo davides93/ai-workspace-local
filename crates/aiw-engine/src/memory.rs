@@ -239,7 +239,7 @@ pub(crate) enum Embedder {
     #[cfg(test)]
     Fixed(std::sync::Arc<dyn aiw_runtimes::ChatBackend>, String),
     /// Keywords only.
-    #[allow(dead_code)]
+    #[cfg(test)]
     Off,
 }
 
@@ -254,6 +254,7 @@ impl Engine {
     /// never wakes a runtime. `None`: no embedding model, or its runtime is not running.
     pub(crate) async fn embed_target(&self, embedder: Embedder, has_work: impl FnOnce(&str) -> bool) -> Option<EmbedTarget> {
         match embedder {
+            #[cfg(test)]
             Embedder::Off => None,
             #[cfg(test)]
             Embedder::Fixed(b, m) => Some((b, m)),

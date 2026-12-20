@@ -7,6 +7,7 @@ import type {
   RoutingMode,
   Session,
   ThinkingMode,
+  WebSearchMode,
 } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import {
@@ -17,6 +18,7 @@ import {
   routingModeLabel,
 } from "../../../shared/lib/routing";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
 import { Button, Icon, IconButton, Input, Select, Sheet } from "../../../shared/ui";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
@@ -38,6 +40,7 @@ export function ConversationOptions({
   memoryFit,
   agent,
   thinking,
+  webSearch,
   voice,
   models,
   chosenProfile,
@@ -56,6 +59,7 @@ export function ConversationOptions({
   memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
+  webSearch?: { value: WebSearchMode; onChange: (mode: WebSearchMode) => void; privacyLocked?: boolean };
   voice?: VoiceController;
   /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
   models?: InferenceProfile[];
@@ -342,6 +346,49 @@ export function ConversationOptions({
                 ))}
               </Select>
               <span className="muted text-sm">{THINKING_HINT[thinking.value]}</span>
+            </div>
+          )}
+          {webSearch && (
+            <div className="stack stack-sm" data-testid="conv-web-search-section">
+              <label className="eyebrow" htmlFor="ws-opt-web-search">
+                {t("chat.opz_ricerca_web")}
+              </label>
+              <Select
+                id="ws-opt-web-search"
+                value={webSearch.privacyLocked ? "off" : webSearch.value}
+                disabled={webSearch.privacyLocked === true}
+                onChange={(e) => isWebSearchMode(e.target.value) && webSearch.onChange(e.target.value)}
+              >
+                {WEB_SEARCH_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {WEB_SEARCH_LABEL[m]}
+                  </option>
+                ))}
+              </Select>
+              <span className="muted text-sm">
+                {WEB_SEARCH_HINT[webSearch.privacyLocked ? "off" : webSearch.value]}
+              </span>
+              {webSearch.privacyLocked && (
+                <div className="ws-note ws-note-warn" role="status" data-testid="conv-web-search-privacy-notice">
+                  <Icon name="lock" size={15} />
+                  <span>
+                    {tNode("chat.opz_ricerca_web_bloccata", {
+                      link: (
+                        <button
+                          type="button"
+                          className="ws-note-link"
+                          onClick={() => {
+                            onClose();
+                            openMenu("privacy");
+                          }}
+                        >
+                          {t("chat.opz_ricerca_web_privacy_link")}
+                        </button>
+                      ),
+                    })}
+                  </span>
+                </div>
+              )}
             </div>
           )}
           {voice && voice.supported && (

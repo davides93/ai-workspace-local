@@ -400,3 +400,91 @@ describe("Composer knowledge picker accessibility", () => {
     expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
   });
 });
+
+describe("Composer web search toggle", () => {
+  it("renders the globe toggle in Simple mode and toggles between auto and on", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple
+        webSearch={{ value: "auto", onChange }}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "Ricerca web" });
+    expect(btn).toBeEnabled();
+    expect(btn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(btn);
+    expect(onChange).toHaveBeenCalledWith("on");
+
+    rerender(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple
+        webSearch={{ value: "on", onChange }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Ricerca web" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Ricerca web" }));
+    expect(onChange).toHaveBeenLastCalledWith("auto");
+  });
+
+  it("renders both the globe toggle and the Auto/On/Off selector in Developer mode", () => {
+    const onChange = vi.fn();
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple={false}
+        webSearch={{ value: "auto", onChange }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Ricerca web" })).toBeEnabled();
+    const select = screen.getByRole("combobox", { name: "Ricerca web" });
+    expect(select).toHaveValue("auto");
+    fireEvent.change(select, { target: { value: "off" } });
+    expect(onChange).toHaveBeenCalledWith("off");
+  });
+
+  it("disables the toggle with a tooltip when global search.provider is off (Local only)", () => {
+    const onChange = vi.fn();
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple
+        webSearch={{ value: "on", onChange, disabled: true, disabledReason: "Ricerca web disattivata in Solo locale" }}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "Ricerca web" });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute("aria-pressed", "false");
+    expect(btn).toHaveAttribute("title", "Ricerca web disattivata in Solo locale");
+  });
+});

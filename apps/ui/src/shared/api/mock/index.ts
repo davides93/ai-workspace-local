@@ -114,6 +114,7 @@ import type {
   Transcript,
   UpdateStatus,
   VoiceStatus,
+  WebSearchMode,
   WorkflowDef,
   WorkflowRun,
   WorkspaceEvent,
@@ -2069,6 +2070,7 @@ export class MockTransport implements Transport {
 
   /** Reasoning asked for each run, newest last (tests read it). */
   readonly runThinking: Array<{ runId: string; thinking?: ThinkingMode }> = [];
+  readonly runWebSearch: Array<{ runId: string; webSearch?: WebSearchMode }> = [];
 
   /** The bytes of the attachments, kept in memory like the backend keeps them on disk (`session/id`). */
   private attachmentFiles = new Map<string, AttachmentData>();
@@ -2115,12 +2117,14 @@ export class MockTransport implements Transport {
     thinking?: ThinkingMode,
     attachments: AttachmentUpload[] = [],
     _knowledgeCollections: string[] = [],
+    webSearch?: WebSearchMode,
   ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     const stored = this.storeAttachments(sessionId, attachments);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
     const msgs = sessionMessages[sessionId];
     msgs.push({

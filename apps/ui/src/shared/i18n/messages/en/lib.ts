@@ -66,4 +66,10 @@ export const libEn: Record<keyof typeof libIt, string> = {
   "lib.ruolo_leggero": "Light",
   "lib.ruolo_veloce": "Fast",
   "lib.ruolo_intelligente": "Smart",
+  "lib.web_search_auto": "Auto",
+  "lib.web_search_attiva": "On",
+  "lib.web_search_spenta": "Off",
+  "lib.web_search_hint_auto": "The assistant uses web search only when needed, according to its profile.",
+  "lib.web_search_hint_on": "Enables web search for this chat and asks the model to ground answers and cite sources.",
+  "lib.web_search_hint_off": "Turns web search off for this chat, including delegated subagents.",
 };

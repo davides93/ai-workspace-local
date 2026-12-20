@@ -126,6 +126,7 @@ import type {
   Transcript,
   UpdateStatus,
   VoiceStatus,
+  WebSearchMode,
   WorkflowDef,
   WorkflowRun,
   WorkspaceEvent,
@@ -472,6 +473,7 @@ export class HttpTransport implements Transport {
     thinking?: ThinkingMode,
     attachments?: AttachmentUpload[],
     knowledgeCollections?: string[],
+    webSearch?: WebSearchMode,
   ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
@@ -479,6 +481,7 @@ export class HttpTransport implements Transport {
       ...(thinking ? { thinking } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);

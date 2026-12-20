@@ -10,9 +10,10 @@ import {
   useRef,
   useState,
 } from "react";
-import type { KbCollection, ThinkingMode } from "../../../shared/api/types";
+import type { KbCollection, ThinkingMode, WebSearchMode } from "../../../shared/api/types";
 import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
 import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
 import { activeHashQuery, type HashMatch, stripHashToken } from "../model/knowledge";
 import type { PendingFile } from "../model/pending";
@@ -48,6 +49,7 @@ export const Composer = memo(function Composer({
   focusKey,
   voice,
   thinking,
+  webSearch,
   attachments,
   knowledge,
   onMcpPrompt,
@@ -83,6 +85,13 @@ export const Composer = memo(function Composer({
   voice?: VoiceController;
   /** "Ragionamento" of the conversation; only given when the model can reason. */
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
+  /** Per-chat web search toggle (`auto` | `on` | `off`), disabled when global search.provider is off. */
+  webSearch?: {
+    value: WebSearchMode;
+    onChange: (mode: WebSearchMode) => void;
+    disabled?: boolean;
+    disabledReason?: string;
+  };
   /** Files for the message: chosen with the paperclip, dropped on the box or pasted. Without it the box takes text only. */
   attachments?: {
     items: PendingFile[];
@@ -369,6 +378,30 @@ export const Composer = memo(function Composer({
               onClick={onMcpPrompt}
             />
           )}
+          {webSearch &&
+            (() => {
+              const searchDisabled = disabled || webSearch.disabled === true;
+              const isOn = !webSearch.disabled && webSearch.value === "on";
+              const isOff = !webSearch.disabled && webSearch.value === "off";
+              const title = webSearch.disabled
+                ? (webSearch.disabledReason ?? t("chat.ricerca_web_disabilitata"))
+                : isOn
+                  ? t("chat.ricerca_web_attiva")
+                  : isOff
+                    ? t("chat.ricerca_web_spenta")
+                    : t("chat.ricerca_web_auto");
+              return (
+                <IconButton
+                  icon="globe"
+                  className={`ws-attach ws-web-search-btn${isOn ? " is-on" : ""}${isOff ? " is-off" : ""}`}
+                  aria-label={t("chat.ricerca_web")}
+                  aria-pressed={isOn}
+                  title={title}
+                  disabled={searchDisabled}
+                  onClick={() => webSearch.onChange(webSearch.value === "on" ? "auto" : "on")}
+                />
+              );
+            })()}
           <textarea
             ref={ref}
             id="composer"
@@ -612,6 +645,30 @@ export const Composer = memo(function Composer({
               {THINKING_MODES.map((m) => (
                 <option key={m} value={m}>
                   {THINKING_LABEL[m]}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+        {webSearch && !simple && (
+          <label
+            className="ws-think"
+            title={
+              webSearch.disabled
+                ? (webSearch.disabledReason ?? t("chat.ricerca_web_disabilitata"))
+                : WEB_SEARCH_HINT[webSearch.value]
+            }
+          >
+            <span>{tr("chat.ricerca_web_2")}</span>
+            <Select
+              aria-label={t("chat.opz_ricerca_web")}
+              value={webSearch.disabled ? "off" : webSearch.value}
+              disabled={disabled || webSearch.disabled === true}
+              onChange={(e) => isWebSearchMode(e.target.value) && webSearch.onChange(e.target.value)}
+            >
+              {WEB_SEARCH_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {WEB_SEARCH_LABEL[m]}
                 </option>
               ))}
             </Select>

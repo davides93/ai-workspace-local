@@ -9,6 +9,7 @@ import type {
   Session,
   SessionsQuery,
   ThinkingMode,
+  WebSearchMode,
 } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { ignoreNotFound } from "../../shared/lib/errors";
@@ -199,10 +200,21 @@ export function useStartRun() {
       thinking?: ThinkingMode;
       attachments?: AttachmentUpload[];
       knowledgeCollections?: string[];
+      webSearch?: WebSearchMode;
     }) =>
-      v.knowledgeCollections?.length
-        ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections)
-        : api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
+      v.webSearch !== undefined
+        ? api.startRun(
+            v.sessionId,
+            v.input,
+            v.kind,
+            v.thinking,
+            v.attachments,
+            v.knowledgeCollections?.length ? v.knowledgeCollections : undefined,
+            v.webSearch,
+          )
+        : v.knowledgeCollections?.length
+          ? api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments, v.knowledgeCollections)
+          : api.startRun(v.sessionId, v.input, v.kind, v.thinking, v.attachments),
     // The chat reports the failure itself (with the right wording): skip the generic toast.
     meta: { handled: true },
   });

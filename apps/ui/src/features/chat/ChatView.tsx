@@ -76,12 +76,14 @@ import { toUploads } from "./model/pending";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
 import { forgetThinkingChoice } from "./model/thinkingChoice";
+import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
 import { useAttachments } from "./useAttachments";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
 import { useThinking } from "./useThinking";
 import { useVoice } from "./useVoice";
+import { useWebSearch } from "./useWebSearch";
 import "./chat.css";
 
 import { t, t as tr } from "../../shared/i18n";
@@ -213,6 +215,7 @@ export function ChatView() {
       forgetSessionRuns(id);
       setDraft(id, "");
       forgetThinkingChoice(id);
+      forgetWebSearchChoice(id);
       if (lastChatSession() === id) rememberChatSession(null);
       // Out of the list at once, so the redirect below never picks it again.
       qc.setQueryData<Session[]>(qk.sessions.list(), (l) => l?.filter((x) => x.id !== id));
@@ -227,7 +230,14 @@ export function ChatView() {
   const profileModel = findLocalModel(models.data, profile?.model);
   const reasons = canReason(profileModel);
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
-  const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined });
+  const [webSearch, setWebSearch] = useWebSearch(openId);
+  const searchProviderOff = config.data?.effective["search.provider"] === "off";
+  const activeWebSearch = searchProviderOff || webSearch === "auto" ? undefined : webSearch;
+  const conv = useConversation(openId, {
+    onGone: gone,
+    thinking: reasons ? thinking : undefined,
+    webSearch: activeWebSearch,
+  });
   const feedback = useFeedback(openId, conv.items, conv.running);
   // After a thumbs down the agent may have proposed a lesson: point to it.
   const pendingLessons = useLessons("pending").data;
@@ -356,6 +366,8 @@ export function ChatView() {
     sendConv: conv.send,
     reasons,
     thinking,
+    webSearch,
+    activeWebSearch,
     api,
     qc,
     setInput,
@@ -372,6 +384,8 @@ export function ChatView() {
     sendConv: conv.send,
     reasons,
     thinking,
+    webSearch,
+    activeWebSearch,
     api,
     qc,
     setInput,
@@ -388,6 +402,8 @@ export function ChatView() {
       running: curRunning,
       hasOpenPrompt: curHasOpenPrompt,
       sendConv,
+      webSearch: curWebSearch,
+      activeWebSearch: curActiveWebSearch,
       api: curApi,
       qc: curQc,
       setInput: curSetInput,
@@ -408,6 +424,7 @@ export function ChatView() {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
           const s = await curApi.createSession({ agent_id: curDefaultAgent, isolation: "none" });
+          if (curWebSearch !== "auto") setWebSearchChoice(s.id, curWebSearch);
           await curApi.startRun(
             s.id,
             rawText,
@@ -415,6 +432,7 @@ export function ChatView() {
             undefined,
             uploads.length > 0 ? uploads : undefined,
             pickedIds.length > 0 ? pickedIds : undefined,
+            curActiveWebSearch,
           );
           curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
             s,
@@ -460,6 +478,8 @@ export function ChatView() {
       lazySending: curLazySending,
       reasons: curReasons,
       thinking: curThinking,
+      webSearch: curWebSearch,
+      activeWebSearch: curActiveWebSearch,
       api: curApi,
       qc: curQc,
       setInput: curSetInput,
@@ -478,6 +498,7 @@ export function ChatView() {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await curApi.branchSession(curOpenId, { title: rawText.slice(0, 60) || undefined });
+        if (curWebSearch !== "auto") setWebSearchChoice(child.id, curWebSearch);
         await curApi.startRun(
           child.id,
           rawText,
@@ -485,6 +506,7 @@ export function ChatView() {
           curReasons ? curThinking : undefined,
           uploads.length > 0 ? uploads : undefined,
           pickedIds.length > 0 ? pickedIds : undefined,
+          curActiveWebSearch,
         );
         curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
           child,
@@ -546,6 +568,7 @@ export function ChatView() {
     forgetSessionRuns(id);
     setDraft(id, "");
     forgetThinkingChoice(id);
+    forgetWebSearchChoice(id);
     if (id === latestSessionOpsRef.current.openId) {
       rememberChatSession(null);
       navigate("/chat", { replace: true });
@@ -728,6 +751,16 @@ export function ChatView() {
   const composerThinking = useMemo(
     () => (reasons ? { value: thinking, onChange: setThinking } : undefined),
     [reasons, thinking, setThinking],
+  );
+  const webSearchDisabledReason = tr("chat.ricerca_web_disabilitata");
+  const composerWebSearch = useMemo(
+    () => ({
+      value: webSearch,
+      onChange: setWebSearch,
+      disabled: searchProviderOff,
+      disabledReason: webSearchDisabledReason,
+    }),
+    [webSearch, setWebSearch, searchProviderOff, webSearchDisabledReason],
   );
   const inspector = !simple ? (
     <InspectorBody
@@ -931,6 +964,7 @@ export function ChatView() {
               voice={voice}
               simple={simple}
               thinking={composerThinking}
+              webSearch={composerWebSearch}
               routing={routing}
               cloudMasked={cloudMasked}
               localOnly={localOnly}
@@ -1000,6 +1034,7 @@ export function ChatView() {
               agent={agent}
               memoryFit={memoryFitNotice(profileModel)}
               thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+              webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}
               voice={voice}
               models={profiles.data}
               chosenProfile={active?.profile}

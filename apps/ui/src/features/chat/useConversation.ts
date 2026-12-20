@@ -1,7 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "../../shared/api/context";
-import type { AgEvent, ApprovalRequest, AttachmentUpload, RunState, ThinkingMode } from "../../shared/api/types";
+import type {
+  AgEvent,
+  ApprovalRequest,
+  AttachmentUpload,
+  RunState,
+  ThinkingMode,
+  WebSearchMode,
+} from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
 import { rememberRun } from "../../shared/lib/runIndex";
@@ -34,7 +41,8 @@ export function useConversation(
     onGone?: (
       sessionId: string,
     ) => void /** Reasoning for the next runs of this conversation (the "Ragionamento" selector). */;
-    thinking?: ThinkingMode /** Sees every event of the open conversation's runs (the Insegna page refreshes what it shows). */;
+    thinking?: ThinkingMode /** Per-chat web search override for the next runs of this conversation. */;
+    webSearch?: WebSearchMode /** Sees every event of the open conversation's runs (the Insegna page refreshes what it shows). */;
     onEvent?: (e: AgEvent) => void;
   } = {},
 ) {
@@ -68,6 +76,8 @@ export function useConversation(
   onGone.current = opts.onGone;
   const thinking = useRef(opts.thinking);
   thinking.current = opts.thinking;
+  const webSearch = useRef(opts.webSearch);
+  webSearch.current = opts.webSearch;
   const onEvent = useRef(opts.onEvent);
   onEvent.current = opts.onEvent;
 
@@ -452,6 +462,7 @@ export function useConversation(
           sessionId: sid,
           input: text,
           thinking: thinking.current,
+          webSearch: webSearch.current,
           ...(uploads.length > 0 ? { attachments: uploads } : {}),
           ...(knowledgeCollections.length > 0 ? { knowledgeCollections } : {}),
         },
