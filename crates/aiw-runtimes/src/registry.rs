@@ -371,6 +371,11 @@ impl RuntimeRegistry {
         let probed = probed_endpoint.map(str::trim).filter(|s| !s.is_empty());
         let configured_owned = self.external_endpoint(m, settings);
         let configured = configured_owned.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        // A paired device is never the local device: a loopback endpoint on `aiw-peer` is a tunnel
+        // to another machine, so the most restrictive privacy wins and it is always external.
+        if m.id == "aiw-peer" {
+            return true;
+        }
         match m.kind.as_str() {
             "remote" => match (probed, configured) {
                 (None, None) => true,
@@ -1612,12 +1617,12 @@ mod tests {
         cancelled.cancel();
 
         // 1. Non-loopback remote-openai with strict mode + workspace image_policy = strip blocks embeddings
-        //    but honors strip (does not force ImagePolicy::Block).
+        //    and images (strict wins over the looser workspace image policy).
         reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip }));
         reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
         let strict_strip = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
         assert!(matches!(strict_strip.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
-        assert!(matches!(strict_strip.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+        assert!(matches!(strict_strip.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
         // 2. Non-loopback remote-openai with strict mode + image_policy = block rejects both images and embeddings.
         reg.update_settings(
@@ -1804,6 +1809,13 @@ mod tests {
         reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
         assert!(reg.is_external_runtime("remote-openai"));
         assert!(reg.info("remote-openai").unwrap().is_external);
+
+        // A paired device (aiw-peer) is always external, even through a loopback tunnel.
+        for ep in ["http://127.0.0.1:9999/v1", "http://localhost:9999/v1"] {
+            reg.update_settings("aiw-peer", json!({"base_url": ep}).as_object().unwrap().clone()).unwrap();
+            assert!(reg.is_external_runtime("aiw-peer"), "aiw-peer via loopback {ep} must stay external");
+            assert!(reg.info("aiw-peer").unwrap().is_external);
+        }
 
         // Native test bridge on an external sidecar gets wrapped by backend_for_with_privacy;
         // a loopback sidecar bridge stays unwrapped.
