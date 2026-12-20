@@ -1312,7 +1312,7 @@ async fn hybrid_ask_pauses_and_requests_user_confirmation_before_cloud_escalatio
 
     // Case 3: workspace defaults and per-runtime overrides are reflected in cloud_escalation args.
     e.set_config("global", "privacy.cloud_masking_mode", json!("strict")).unwrap();
-    e.set_config("global", "privacy.cloud_image_policy", json!("block")).unwrap();
+    e.set_config("global", "privacy.cloud_image_policy", json!("strip")).unwrap();
     let s3 = e.create_session("vision-ask", None).unwrap();
     let run3 = e.start_run(&s3.id, "guarda questa foto".into()).await.unwrap();
     let req3 = tokio::time::timeout(Duration::from_secs(5), async {
