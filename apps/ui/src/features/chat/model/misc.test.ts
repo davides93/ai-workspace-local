@@ -195,27 +195,34 @@ describe("notes in the simple interface: nothing leads to a hidden section", () 
   it("has no link at all in simple mode, only actions", () => {
     for (const n of notes(true)) expect(n.link, n.title).toBeUndefined();
   });
-  it("offers an ask-the-assistant action in simple mode without any developer escape hatch", () => {
+  it("offers inline retry for runtime/failed errors in simple mode without askAssistant or developer escape hatches", () => {
     expect(describeRunError("runtime", true).actions).toEqual([
-      { kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("controlla perché il motore non funziona") },
+      { kind: "retry", label: "Riprova" },
     ]);
     // A hook block cannot be resolved by the assistant; simple mode does not offer a developer-mode jump.
     expect(describeRunError("hook_blocked", true).actions).toBeUndefined();
     expect(attachmentsNotice(true).actions).toEqual([{ kind: "ask", label: "Chiedi all'assistente", text: expect.stringContaining("immagini") }]);
-    expect(lastRunNotice("failed", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["ask"]);
+    expect(lastRunNotice("failed", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["retry"]);
+    expect(lastRunNotice("cancelled", failed, false, true)?.actions?.map((a) => a.kind)).toEqual(["retry"]);
   });
-  it("keeps the links of developer mode exactly as they were, and no actions", () => {
-    expect(describeRunError("runtime")).toMatchObject({ link: { to: "/runtimes", label: "Apri i runtime" } });
+  it("keeps the links of developer mode and offers inline retry on failed/runtime/cancelled notices", () => {
+    expect(describeRunError("runtime")).toMatchObject({ link: { to: "/runtimes", label: "Apri i runtime" }, actions: [{ kind: "retry", label: "Riprova" }] });
     expect(describeRunError("hook_blocked")).toMatchObject({ link: { to: "/security/hooks", label: "Vedi gli hook" } });
+    expect(describeRunError("hook_blocked").actions).toBeUndefined();
     expect(attachmentsNotice()).toMatchObject({ link: { to: "/models", label: "Apri Modelli" } });
-    expect(lastRunNotice("failed", failed, false)).toMatchObject({ link: { to: "/runtimes" } });
-    for (const n of notes(false)) expect(n.actions, n.title).toBeUndefined();
+    expect(attachmentsNotice().actions).toBeUndefined();
+    expect(lastRunNotice("failed", failed, false)).toMatchObject({ link: { to: "/runtimes" }, actions: [{ kind: "retry", label: "Riprova" }] });
+    expect(lastRunNotice("cancelled", failed, false)?.actions?.map((a) => a.kind)).toEqual(["retry"]);
   });
-  it("keeps every simple-mode action as a plain assistant prompt", () => {
+  it("keeps every simple-mode action as either inline retry or a plain assistant prompt", () => {
     for (const n of notes(true)) {
       for (const a of n.actions ?? []) {
-        expect(a.kind).toBe("ask");
-        expect(a.text.length).toBeGreaterThan(10);
+        if (a.kind === "ask") {
+          expect(a.text.length).toBeGreaterThan(10);
+        } else {
+          expect(a.kind).toBe("retry");
+          expect(a.label.length).toBeGreaterThan(0);
+        }
       }
     }
   });
