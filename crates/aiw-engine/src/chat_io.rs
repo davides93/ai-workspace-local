@@ -966,6 +966,7 @@ where
             routing_mode: None,
             inference_overrides: None,
             system_prompt: None,
+            ephemeral: false,
         };
 
         let msgs: Vec<ChatMessage> = ps
@@ -1024,6 +1025,7 @@ mod tests {
             routing_mode: None,
             inference_overrides: None,
             system_prompt: None,
+            ephemeral: false,
         }
     }
 

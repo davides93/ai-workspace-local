@@ -352,6 +352,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/export", get(export_all_sessions))
         .route("/api/sessions/import", post(import_sessions).layer(DefaultBodyLimit::max(CHAT_IMPORT_BODY_LIMIT)))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
+        .route("/api/sessions/{id}/save", post(save_session))
         .route("/api/sessions/{id}/export", get(export_session))
         .route("/api/sessions/{id}/branch", post(branch_session))
         .route("/api/sessions/{id}/split", post(split_session))
@@ -963,12 +964,20 @@ struct NewSession {
     title: Option<String>,
     /// none | worktree
     isolation: Option<String>,
+    #[serde(default)]
+    temporary: bool,
 }
 async fn create_session(State(s): State<AppState>, Json(b): Json<NewSession>) -> ApiResult<Session> {
     let e = s.engine.clone();
-    let out = tokio::task::spawn_blocking(move || e.create_session_with(&b.agent_id, b.title, b.isolation.as_deref()))
-        .await
-        .map_err(Error::other)??;
+    let out =
+        tokio::task::spawn_blocking(move || e.create_session_with_temporary(&b.agent_id, b.title, b.isolation.as_deref(), b.temporary))
+            .await
+            .map_err(Error::other)??;
+    ok(out)
+}
+async fn save_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.save_temporary_session(&id)).await.map_err(Error::other)??;
     ok(out)
 }
 async fn get_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
@@ -2604,6 +2613,8 @@ mod tests_remote;
 mod tests_security;
 #[cfg(test)]
 mod tests_tasks;
+#[cfg(test)]
+mod tests_temporary;
 #[cfg(test)]
 mod tests_threads;
 #[cfg(test)]

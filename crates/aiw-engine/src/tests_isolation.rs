@@ -98,6 +98,7 @@ pub(crate) fn register_run(e: &Engine, origin: Option<crate::RunOrigin>) -> Stri
             done: false,
             persisted: false,
             origin,
+            ephemeral: false,
             user_msg_seq: None,
         },
     );

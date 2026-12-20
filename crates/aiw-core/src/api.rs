@@ -1234,6 +1234,9 @@ pub struct Session {
     /// Absent: inherit the effective mode. A chat can only tighten that mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing_mode: Option<String>,
+    /// True when this session exists only in memory and has not been saved to SQLite.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ephemeral: bool,
     /// Sampling and context overrides chosen for this conversation only. Absent: the profile's own parameters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inference_overrides: Option<InferenceOverrides>,

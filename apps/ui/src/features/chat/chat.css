@@ -638,6 +638,31 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-options-actions > .ws-export-wrap > .btn { width: 100%; }
 .ws-options-rename { width: 100%; display: flex; flex-direction: column; gap: 4px; }
 
+/* ---------- Temporary chat mode ---------- */
+.ws-temp-trigger { flex: none; }
+.ws-temp-trigger.is-on {
+  background: var(--warn-soft, var(--accent-soft));
+  color: var(--warn, var(--accent-ink));
+  border-color: color-mix(in srgb, var(--warn, var(--accent)) 45%, var(--line));
+}
+.ws-temp-pill { flex: none; }
+.ws-temp-save-btn { flex: none; }
+.ws-temp-banner {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 7px max(18px, env(safe-area-inset-right, 0px)) 7px max(18px, env(safe-area-inset-left, 0px));
+  background: color-mix(in srgb, var(--warn, #b45309) 10%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--warn, #b45309) 28%, var(--line));
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+}
+.ws-temp-banner svg { flex: none; color: var(--warn, #b45309); }
+.ws-temp-empty { align-items: center; text-align: center; }
+.ws-temp-empty-icon {
+  display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--warn, #b45309) 12%, var(--surface-2));
+  color: var(--warn, #b45309);
+  margin-bottom: var(--space-1);
+}
 /* Export menu & sidebar drag-and-drop import */
 .ws-sessions-in { position: relative; }
 .ws-sessions-in.is-drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }

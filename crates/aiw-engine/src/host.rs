@@ -55,6 +55,11 @@ pub struct EngineHost {
 }
 
 impl EngineHost {
+    /// Is the chat this host serves a temporary one (kept in memory only)?
+    fn in_temporary_session(&self) -> bool {
+        self.session_id.as_deref().is_some_and(|s| self.engine.is_temporary_session(s))
+    }
+
     pub fn new(engine: Engine, session_id: Option<String>, parent_run: Option<String>) -> Self {
         Self {
             engine,
@@ -319,7 +324,12 @@ impl RunHost for EngineHost {
         outcome
     }
 
-    fn audit(&self, entry: AuditEntry) {
+    fn audit(&self, mut entry: AuditEntry) {
+        // A temporary chat promises that nothing of it reaches the disk: the audit keeps that a tool was called and the
+        // decision, not its arguments or output.
+        if self.in_temporary_session() {
+            entry.detail = crate::TEMPORARY_AUDIT_DETAIL.into();
+        }
         let _ = self.engine.0.store.add_audit(&entry);
     }
 
@@ -515,8 +525,9 @@ impl RunHost for EngineHost {
     }
 
     fn memory_enabled(&self) -> bool {
-        // An evaluation run (nobody can answer) must not leave anything in the person's memory.
-        !self.deny_approvals && self.engine.memory_enabled()
+        // An evaluation run (nobody can answer) must not leave anything in the person's memory, and neither does a
+        // temporary chat: its memory tools are off.
+        !self.deny_approvals && self.engine.memory_enabled() && !self.in_temporary_session()
     }
 
     async fn memory_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {

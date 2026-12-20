@@ -227,7 +227,8 @@ export class HttpTransport implements Transport {
   sessions = (query?: { q?: string; include_archived?: boolean }) =>
     this.req<Session[]>("GET", `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`);
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
-  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
+  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) => this.req<Session>("POST", "/sessions", input);
+  saveSession = (id: string) => this.req<Session>("POST", `/sessions/${enc(id)}/save`);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
   setSessionMode = (id: string, mode: PolicyMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
