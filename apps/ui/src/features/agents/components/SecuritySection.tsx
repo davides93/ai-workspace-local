@@ -14,7 +14,7 @@ interface Choice<T extends string> {
 }
 
 /** Native radio buttons dressed as cards: one choice, each explained. */
-function ChoiceCards<T extends string>({ legend, name, value, options, onChange }: { legend: string; name: string; value: T; options: Choice<T>[]; onChange: (id: T) => void }) {
+function ChoiceCards<T extends string>({ legend, name, value, options, simple = false, onChange }: { legend: string; name: string; value: T; options: Choice<T>[]; simple?: boolean; onChange: (id: T) => void }) {
   return (
     <fieldset className="choice-cards">
       <legend className="field-label">{legend}</legend>
@@ -24,7 +24,7 @@ function ChoiceCards<T extends string>({ legend, name, value, options, onChange 
             <input type="radio" name={name} value={o.id} checked={value === o.id} onChange={() => onChange(o.id)} />
             <span className="choice-head">
               <Pill tone={o.tone}>{o.label}</Pill>
-              <code className="faint">{o.id}</code>
+              {!simple && <code className="faint">{o.id}</code>}
             </span>
             <span className="choice-summary">{o.summary}</span>
             {value === o.id && o.detail && <span className="choice-detail text-xs muted">{o.detail}</span>}
@@ -36,17 +36,17 @@ function ChoiceCards<T extends string>({ legend, name, value, options, onChange 
 }
 
 /** Approval mode, sandbox and the turn limit: what the agent may do on its own. */
-export function SecuritySection({ agent, issues, onChange }: { agent: AgentProfile; issues: AgentIssue[]; onChange: (patch: Partial<AgentProfile>) => void }) {
+export function SecuritySection({ agent, issues, simple = false, onChange }: { agent: AgentProfile; issues: AgentIssue[]; simple?: boolean; onChange: (patch: Partial<AgentProfile>) => void }) {
   const turnsError = issues.find((i) => i.field === "max_turns" && i.level === "error")?.message;
   const warnings = issues.filter((i) => (i.field === "mode" || i.field === "sandbox") && i.level === "warn");
   return (
     <div className="form-grid">
       <ChoiceCards<PolicyMode>
-        legend={t("agents.modalita_di_approvazione")} name="ag-mode" value={agent.mode} onChange={(mode) => onChange({ mode })}
+        legend={t("agents.modalita_di_approvazione")} name="ag-mode" value={agent.mode} simple={simple} onChange={(mode) => onChange({ mode })}
         options={APPROVAL_MODES.map((m) => ({ id: m.id, label: m.label, summary: m.summary, detail: m.detail, tone: m.tone }))}
       />
       <ChoiceCards<SandboxMode>
-        legend={t("agents.sandbox_dei_comandi")} name="ag-sandbox" value={agent.sandbox} onChange={(sandbox) => onChange({ sandbox })}
+        legend={t("agents.sandbox_dei_comandi")} name="ag-sandbox" value={agent.sandbox} simple={simple} onChange={(sandbox) => onChange({ sandbox })}
         options={SANDBOX_MODES.map((m) => ({ id: m.id, label: m.label, summary: m.summary, tone: m.tone }))}
       />
       {warnings.map((w) => <p key={w.field} className="tool-warn text-sm" role="note"><Icon name="alert" size={14} /> {w.message}</p>)}

@@ -18,15 +18,23 @@ test.describe("addresses", () => {
     });
   }
 
-  // Developer-only routes, old disallowed hashes, and unknown paths redirect to /.
-  const disallowed = ["/runtimes/llama-server", "/security/policy", "/teach", "/documents", "/inbox", "/devices", "/evals", "tools", "runtimes", "/questa-pagina-non-esiste"];
-  for (const address of disallowed) {
-    test(`${address} redirects to Home`, async ({ page }) => {
+  // Known Developer-only routes show the Developer-view interstitial instead of redirecting silently.
+  const devOnly = ["/runtimes/llama-server", "/security/policy", "/teach", "/documents", "/inbox", "/devices", "/evals", "tools", "runtimes"];
+  for (const address of devOnly) {
+    test(`${address} shows Developer-view interstitial`, async ({ page }) => {
       await openApp(page, address);
-      await expect(page).toHaveURL(/#\/$/);
-      await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: /è nella vista Sviluppatore$/, level: 1 })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Passa alla vista Sviluppatore" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Torna alla Panoramica" })).toBeVisible();
     });
   }
+
+  // Unknown paths still redirect to Home.
+  test("/questa-pagina-non-esiste redirects to Home", async ({ page }) => {
+    await openApp(page, "/questa-pagina-non-esiste");
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
+  });
 
   test("a session of the chat is kept, also after a reload", async ({ page }) => {
     await openApp(page, "/chat/ses_pdf");
@@ -68,11 +76,11 @@ test.describe("the mode is the configuration's, not the one kept on the device",
     await expect(page).toHaveURL(/#\/security\/hooks$/);
   });
 
-  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address redirects to Home", async ({ page }) => {
+  test("Simple in the configuration and `developer` kept on the device (changed elsewhere): the hidden address shows the Developer-view interstitial", async ({ page }) => {
     await recordHashes(page, "developer");
     await openApp(page, "/runtimes");
-    await expect(page).toHaveURL(/#\/$/);
-    await expect(page.getByRole("heading", { name: "Il tuo workspace", level: 1 })).toBeVisible();
+    await expect(page).toHaveURL(/#\/runtimes$/);
+    await expect(page.getByRole("heading", { name: /Runtime.*è nella vista Sviluppatore/, level: 1 })).toBeVisible();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("aiw.ui.mode"))).toBe("simple");
   });
 
@@ -202,15 +210,13 @@ test.describe("notes of the conversation", () => {
 });
 
 test.describe("the assistant from the chat", () => {
-  test("«Scarica un modello» from the palette types the request, and sending it makes the assistant ask which one", async ({ page }) => {
+  test("«Scarica un modello» from the palette opens /models/explore directly in Simple mode", async ({ page }) => {
     await openApp(page, "/chat");
     await page.keyboard.press("Control+k");
     await page.getByRole("combobox", { name: "Cerca una sezione o un comando" }).fill("scarica");
     await page.keyboard.press("Enter");
-    await expect(messageBox(page)).toHaveValue("Scarica un modello adatto a questo computer");
-    await expect(messageBox(page)).toBeFocused();
-    await messageBox(page).press("Enter");
-    await expect(conversation(page).getByRole("form", { name: "Quale modello?" })).toBeVisible();
+    await expect(page).toHaveURL(/#\/models\/explore$/);
+    await expect(page.getByRole("navigation", { name: "Sezioni" }).locator("a.nav-item")).toHaveCount(5);
   });
 
   test("a new session is the Assistente's and the scripted requests work from it: the question, and the protected field for a token", async ({ page }) => {
@@ -393,7 +399,7 @@ test.describe("update notice", () => {
   test("in the rail it opens the updater in a dialog (the settings page is not there); in developer mode it is a link to the settings", async ({ page }) => {
     // The demo finds a new version when asked to check; the notice is in the rail as soon as there is one.
     await openApp(page, "/settings", { mode: "developer" });
-    await page.getByRole("button", { name: "Controlla ora" }).click();
+    await page.locator(".upd").getByRole("button", { name: "Controlla ora" }).click();
     const rail = page.getByRole("navigation", { name: "Sezioni" });
     await expect(rail.getByRole("link", { name: /^Aggiornamento .*disponibile/ })).toHaveAttribute("href", "#/settings");
 
