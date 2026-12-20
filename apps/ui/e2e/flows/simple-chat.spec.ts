@@ -193,19 +193,18 @@ test.describe("nothing leads to a hidden section", () => {
 });
 
 test.describe("notes of the conversation", () => {
-  test("a failed run: «Chiedi all'assistente» types a sentence in the message box, with no developer escape hatch", async ({
-    page,
-  }) => {
+  test("a failed run: «Riprova» retries in place, with no developer escape hatch", async ({ page }) => {
     await openApp(page, "/chat/ses_bug");
     const log = conversation(page);
     // The session is the Coder's: its name is in the header (the Assistente's is not, it is the one chat).
     await expect(page.getByRole("list", { name: "Come lavora questa sessione" }).getByText("Coder")).toBeVisible();
-    const ask = log.getByRole("button", { name: /^Chiedi all'assistente/ });
-    await expect(ask).toBeVisible();
+    const retry = log.getByRole("button", { name: "Riprova" });
+    await expect(retry).toBeVisible();
+    await expect(log.getByRole("button", { name: /^Chiedi all'assistente/ })).toHaveCount(0);
     await expect(log.getByRole("button", { name: /^Mostra tutte le sezioni/ })).toHaveCount(0);
-    await ask.click();
-    await expect(messageBox(page)).toHaveValue(/controlla perché il motore non funziona/);
-    await expect(messageBox(page)).toBeFocused();
+    await expect(log.getByRole("link", { name: /Apri i runtime/ })).toHaveCount(0);
+    await retry.click();
+    await expect(log.getByText(/memoria video esaurita/)).toHaveCount(0);
   });
 
   test("a lesson to review opens in a side panel, not in the Panoramica", async ({ page }) => {
@@ -482,7 +481,7 @@ test.describe("update notice", () => {
   }) => {
     // The demo finds a new version when asked to check; the notice is in the rail as soon as there is one.
     await openApp(page, "/settings", { mode: "developer" });
-    await page.getByRole("button", { name: "Controlla ora" }).click();
+    await page.locator(".upd").getByRole("button", { name: "Controlla ora" }).click();
     const rail = page.getByRole("navigation", { name: "Sezioni" });
     await expect(rail.getByRole("link", { name: /^Aggiornamento .*disponibile/ })).toHaveAttribute(
       "href",

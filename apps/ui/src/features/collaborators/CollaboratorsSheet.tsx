@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useSystem } from "../../shared/query/system";
 import { Button, Field, Input, Sheet, Textarea } from "../../shared/ui";
 import { AutomationSafetyBar } from "../inbox/components/AutomationSafetyBar";
@@ -6,15 +6,19 @@ import { ScheduledRoutinesPanel } from "../inbox/components/ScheduledRoutinesPan
 import { TasksPanel } from "../inbox/components/TasksPanel";
 import "../inbox/inbox.css";
 
-import { t } from "../../shared/i18n";
+import { areNamespacesLoaded, ensureNamespaces, type I18nNamespace, t, useLocale } from "../../shared/i18n";
 import { useCreateCollaborator } from "./api";
 import { problem, remoteComputer, toTask } from "./model";
+
+const COLLAB_SHEET_NAMESPACES: readonly I18nNamespace[] = ["collab", "inbox", "workflows"];
 /**
  * «I tuoi collaboratori» (simple mode): say what a collaborator should do and it starts working on its own; below, the ones
  * at work, each with pause, a word to say to it, and the confirmations it waits for. It reuses the background jobs of the
  * assistant, so budget, quiet hours and «ask before acting» apply to it like to everything else.
  */
 export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
+  const locale = useLocale();
+  const [namespacesReady, setNamespacesReady] = useState(() => areNamespacesLoaded(locale, COLLAB_SHEET_NAMESPACES));
   const [name, setName] = useState("");
   const [job, setJob] = useState("");
   const [shown, setShown] = useState(false);
@@ -25,6 +29,28 @@ export function CollaboratorsSheet({ onClose }: { onClose: () => void }) {
   });
   const id = useId();
   const { data: system } = useSystem();
+
+  useEffect(() => {
+    if (areNamespacesLoaded(locale, COLLAB_SHEET_NAMESPACES)) {
+      setNamespacesReady(true);
+      return;
+    }
+    let alive = true;
+    setNamespacesReady(false);
+    void ensureNamespaces(locale, COLLAB_SHEET_NAMESPACES).then(
+      () => {
+        if (alive) setNamespacesReady(true);
+      },
+      () => {
+        if (alive) setNamespacesReady(true);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
+
+  if (!namespacesReady) return null;
   // This screen talks to another computer's AIW (the phone paired with the desktop): the work runs there, not on the phone.
   const remote = remoteComputer(system);
   const bad = shown ? problem({ name, job }) : undefined;

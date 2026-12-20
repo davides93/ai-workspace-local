@@ -104,7 +104,7 @@ export const Composer = memo(function Composer({
     selected: KbCollection[];
     onToggle: (collection: KbCollection) => void;
     onRemove: (collectionId: string) => void;
-    onManage: () => void;
+    onManage?: () => void;
     pickerOpen?: boolean;
     onPickerOpenChange?: (open: boolean) => void;
   };
@@ -131,7 +131,7 @@ export const Composer = memo(function Composer({
   const [hashMatch, setHashMatch] = useState<HashMatch | null>(null);
   const [kbActiveIndex, setKbActiveIndex] = useState(0);
 
-  const kbOpen = !!knowledge && (knowledge.pickerOpen ?? localKbOpen);
+  const kbOpen = !!knowledge && !disabled && (knowledge.pickerOpen ?? localKbOpen);
   const setKbOpen = (open: boolean) => {
     if (!open) {
       setHashMatch(null);
@@ -156,7 +156,7 @@ export const Composer = memo(function Composer({
     const all = knowledge?.collections ?? [];
     const q = hashMatch?.query.trim().toLowerCase() ?? "";
     if (!q) return all;
-    return all.filter((c) => c.name.toLowerCase().includes(q));
+    return all.filter((c) => c.name.toLowerCase().includes(q) || (c.description ?? "").toLowerCase().includes(q));
   }, [knowledge?.collections, hashMatch]);
 
   const clampedActiveIndex =
@@ -451,11 +451,7 @@ export const Composer = memo(function Composer({
                   return;
                 }
                 if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.ctrlKey &&
-                  !e.metaKey &&
-                  !e.altKey &&
+                  ((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === "Tab") &&
                   filteredCollections.length > 0
                 ) {
                   e.preventDefault();
@@ -616,20 +612,22 @@ export const Composer = memo(function Composer({
                 })}
               </ul>
             )}
-            <div className="ws-kb-popover-foot">
-              <button
-                ref={kbManageRef}
-                type="button"
-                className="ws-kb-popover-manage"
-                onClick={() => {
-                  setKbOpen(false);
-                  knowledge.onManage();
-                }}
-              >
-                <Icon name="folder" size={14} />
-                <span>{t("chat.gestisci_documenti")}</span>
-              </button>
-            </div>
+            {knowledge.onManage && (
+              <div className="ws-kb-popover-foot">
+                <button
+                  ref={kbManageRef}
+                  type="button"
+                  className="ws-kb-popover-manage"
+                  onClick={() => {
+                    setKbOpen(false);
+                    knowledge.onManage?.();
+                  }}
+                >
+                  <Icon name="folder" size={14} />
+                  <span>{t("chat.gestisci_documenti")}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

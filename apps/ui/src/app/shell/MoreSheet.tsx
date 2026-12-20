@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
-import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
+import { openCollaboratorsSheet } from "../../features/collaborators/openCollaboratorsSheet";
 import { ContainerSetup } from "../../features/containers/ContainerSetup";
 import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
@@ -66,7 +66,6 @@ export function MoreSheet({
   const [theme, setTheme] = useTheme();
   const [mode, setMode] = useUiMode();
   const sections = hasNavigation(ROUTES, mode);
-  const [collab, setCollab] = useState(false);
   const [containers, setContainers] = useState(false);
   const [watch, setWatch] = useState(false);
   const privacySectionRef = useRef<HTMLDivElement>(null);
@@ -173,7 +172,12 @@ export function MoreSheet({
             </button>
           )}
           {mode === "simple" && (
-            <button type="button" className="rail-search" onClick={() => setCollab(true)}>
+            <button
+              type="button"
+              className="rail-search"
+              aria-haspopup="dialog"
+              onClick={() => openCollaboratorsSheet()}
+            >
               <Icon name="sparkle" size={16} />
               <span>{t("collab.open")}</span>
             </button>
@@ -361,7 +365,6 @@ export function MoreSheet({
         </div>
       </Sheet>
       {watch && namespacesReady && <PhoneBrowserView onClose={() => setWatch(false)} />}
-      {collab && namespacesReady && <CollaboratorsSheet onClose={() => setCollab(false)} />}
       {containers && namespacesReady && <ContainerSetup onClose={() => setContainers(false)} />}
     </>
   );

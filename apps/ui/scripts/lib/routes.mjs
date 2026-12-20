@@ -10,6 +10,7 @@ import path from "node:path";
  */
 export const SAMPLES = {
   "chat/sessionId": ["ses_pdf", "ses_bug"],
+  "inbox/tab": ["tasks"],
   "agents/agentId": ["coder"],
   "teams/teamId": ["revisione"],
   "workflows/workflowId": ["inbox-digest"],

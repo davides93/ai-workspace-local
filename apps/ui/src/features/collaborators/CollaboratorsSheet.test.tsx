@@ -10,7 +10,8 @@ describe("CollaboratorsSheet", () => {
     const { user, api } = renderIn(<CollaboratorsSheet onClose={onClose} />);
     const cancelSpy = vi.spyOn(api, "cancelWorkflowRun");
 
-    // Regression: intro paragraph must only appear once.
+    // Regression: intro paragraph must only appear once, and sheet title matches the unified Background tasks label.
+    expect(await screen.findByRole("dialog", { name: t("collab.title") })).toBeInTheDocument();
     const intros = await screen.findAllByText(t("collab.intro"));
     expect(intros).toHaveLength(1);
 

@@ -497,10 +497,10 @@ test.describe("keyboard", () => {
         .click();
       const more = page.getByRole("dialog", { name: "Altro" });
       await expect(more).toBeVisible();
-      const collabTrigger = more.getByRole("button", { name: "Collaboratori" });
+      const collabTrigger = more.getByRole("button", { name: "Lavori in background" });
       await collabTrigger.focus();
       await page.keyboard.press("Enter");
-      const collab = page.getByRole("dialog", { name: "Collaboratori" });
+      const collab = page.getByRole("dialog", { name: "Lavori in background" });
       await expect(collab).toBeVisible();
 
       // #root and MoreSheet underneath are isolated while CollaboratorsSheet is open.

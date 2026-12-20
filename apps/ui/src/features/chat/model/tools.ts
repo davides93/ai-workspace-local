@@ -96,6 +96,7 @@ const BY_NAME: Record<string, ToolCategoryId> = {
   delete_file: "edit",
   glob: "search",
   grep: "search",
+  kb_search: "search",
   shell: "shell",
   code: "shell",
   web_fetch: "web",

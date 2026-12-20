@@ -16,9 +16,11 @@ import {
   toolOfQuestion,
 } from "../../ask/model";
 import { type A2uiMessage, applyA2ui } from "../a2ui";
+import { latestTurnCitations, parseCitationsEvent } from "./citations";
 import {
   ATTACHMENTS_EVENT,
   CHECK,
+  CITATIONS_EVENT,
   checkText,
   FORMAT_CHECK,
   formatCheckText,
@@ -145,12 +147,21 @@ export function settle(items: Item[]): Item[] {
 
 function applyEvent(state: ReduceState, e: AgEvent): void {
   switch (e.type) {
-    case "TEXT_MESSAGE_START":
-      append(state, { kind: "text", id: e.messageId, text: "", streaming: true });
+    case "TEXT_MESSAGE_START": {
+      const citations = latestTurnCitations(state.items);
+      append(state, { kind: "text", id: e.messageId, text: "", streaming: true, ...(citations ? { citations } : {}) });
       return;
+    }
     case "TEXT_MESSAGE_CONTENT":
       if (indexOf(state.items, "text", e.messageId) < 0) {
-        append(state, { kind: "text", id: e.messageId, text: e.delta, streaming: true });
+        const citations = latestTurnCitations(state.items);
+        append(state, {
+          kind: "text",
+          id: e.messageId,
+          text: e.delta,
+          streaming: true,
+          ...(citations ? { citations } : {}),
+        });
       } else {
         updateInState(state, "text", e.messageId, (it) => ({ ...it, text: it.text + e.delta }));
       }
@@ -495,6 +506,23 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
         const x = items[i];
         if (x.kind === "approval" && x.req.id === v.id) {
           replaceAt(state, i, { ...x, resolved: v.allowed });
+        }
+      }
+      return;
+    }
+    case CITATIONS_EVENT: {
+      const ev = parseCitationsEvent(value);
+      if (!ev) return;
+      if (ev.toolCallId && indexOf(items, "tool", ev.toolCallId) >= 0) {
+        updateInState(state, "tool", ev.toolCallId, (it) => ({ ...it, citations: ev.citations }));
+        return;
+      }
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (it.kind === "user" || it.kind === "action") break;
+        if (it.kind === "tool" && it.name === "kb_search") {
+          replaceAt(state, i, { ...it, citations: ev.citations });
+          return;
         }
       }
       return;

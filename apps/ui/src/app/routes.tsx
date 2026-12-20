@@ -128,7 +128,7 @@ export const ROUTES: AppRoute[] = [
   route(
     {
       id: "inbox",
-      path: "/inbox",
+      path: "/inbox/:tab?",
       label: "nav.inbox",
       icon: "sparkle",
       group: "work",

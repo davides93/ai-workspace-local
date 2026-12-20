@@ -1,7 +1,7 @@
 // Italian messages of "collab" (source of truth). One entry per line.
 export const collabIt = {
-  "collab.open": "I tuoi collaboratori",
-  "collab.title": "I tuoi collaboratori",
+  "collab.open": "Lavori in background",
+  "collab.title": "Lavori in background",
   "collab.intro":
     "Un collaboratore lavora per te anche quando non ci sei. Dì cosa deve fare: se ha bisogno di un tuo sì prima di agire, te lo chiede qui.",
   "collab.intro_remote":

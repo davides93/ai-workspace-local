@@ -41,7 +41,7 @@ export function BriefingPanel() {
           <p className="text-sm">
             {working}
             {" · "}
-            <Link to="/inbox">{t("inbox.task_overview_link")}</Link>
+            <Link to="/inbox/tasks">{t("inbox.task_overview_link")}</Link>
           </p>
         )}
         {open > 0 && (

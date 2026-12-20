@@ -130,6 +130,7 @@ import type {
   TrainJob,
   TrainJobRequest,
   Transcript,
+  TurnVersionsResponse,
   UpdateStatus,
   VoiceStatus,
   WebSearchMode,
@@ -282,6 +283,23 @@ export interface Transport {
   /** Restores the originals saved by a run and deletes the files it created. */
   rewindRun(runId: string): Promise<RewindResult>;
   messages(sessionId: string): Promise<ChatMessage[]>;
+  /** Edits a persisted user message in place, snapshots the replaced tail, truncates later rows, and starts a new run. */
+  editMessage(
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+  ): Promise<{ run_id: string }>;
+  /** Snapshots the target assistant turn, truncates from that turn onward, and re-runs the preceding user prompt. */
+  regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  /** Clears trailing run errors and incomplete output and restarts the last user prompt in place. */
+  retryRun(sessionId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  /** Saved and active versions for the turn containing `messageId`. */
+  messageVersions(sessionId: string, messageId: string): Promise<TurnVersionsResponse>;
+  /** Batch map of message ID -> version info for turns in `sessionId` that have more than one version. */
+  sessionVersions(sessionId: string): Promise<Record<string, TurnVersionsResponse>>;
+  /** Restores a previously saved turn version snapshot in place. */
+  activateMessageVersion(sessionId: string, messageId: string, versionId: string): Promise<TurnVersionsResponse>;
   /** The ratings of a session (thumbs up/down on assistant messages). */
   sessionFeedback(sessionId: string): Promise<Feedback[]>;
   /** Rates an assistant message; rating again replaces the previous rating (and its note). */

@@ -2,8 +2,8 @@
 import type { collabIt } from "../it/collab";
 
 export const collabEn: Record<keyof typeof collabIt, string> = {
-  "collab.open": "Your collaborators",
-  "collab.title": "Your collaborators",
+  "collab.open": "Background tasks",
+  "collab.title": "Background tasks",
   "collab.intro":
     "A collaborator works for you even when you are away. Say what it should do: if it needs your yes before acting, it asks you here.",
   "collab.intro_remote":

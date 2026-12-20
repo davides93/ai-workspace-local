@@ -18,6 +18,21 @@ export interface ToolImage {
   data: string;
 }
 
+/** A cited Knowledge Base passage backing an assistant answer (from live `aiw.citations` or reloaded `kb_search` tool output). */
+export interface KbCitation {
+  /** 1-based marker number referenced in assistant text (`[1]`, `[2]`, …). */
+  index: number;
+  chunk_id: string;
+  document_id?: string;
+  document_name: string;
+  collection_id?: string;
+  collection_name?: string;
+  /** 1-based passage number within the document. */
+  part: number;
+  score?: number;
+  text: string;
+}
+
 /**
  * An attachment of a user message. A message just sent still holds its bytes (`data`, base64):
  * the row shows them at once; a stored one is read from the backend when needed.
@@ -39,7 +54,7 @@ export interface PrivacyNotice {
 /** One row of the conversation, built from stored messages (`history.ts`) or live AG-UI events (`reduce.ts`). */
 export type Item =
   | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
-  | { kind: "text"; id: string; text: string; streaming: boolean }
+  | { kind: "text"; id: string; text: string; streaming: boolean; citations?: KbCitation[] }
   | { kind: "reasoning"; id: string; text: string; streaming: boolean; startedAt?: number; endedAt?: number }
   | {
       kind: "tool";
@@ -49,6 +64,7 @@ export type Item =
       result?: string;
       status: ToolStatus;
       images?: ToolImage[];
+      citations?: KbCitation[];
       startedAt?: number;
       endedAt?: number;
     }
@@ -141,6 +157,9 @@ export const ATTACHMENTS_EVENT = "aiw.attachments";
 
 /** `name` of the custom event reporting count-only cloud privacy telemetry. */
 export const PRIVACY_EVENT = "aiw.privacy";
+
+/** `name` of the custom event carrying structured Knowledge Base citations from `kb_search`. */
+export const CITATIONS_EVENT = "aiw.citations";
 
 /** Tool identifier used for inline cloud image consent approvals (`image_policy: "ask"`). */
 export const CLOUD_IMAGE_CONSENT_TOOL = "cloud_image_consent";

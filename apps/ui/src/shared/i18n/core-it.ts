@@ -26,7 +26,7 @@ export const coreIt: Partial<Record<MessageKey, string>> = {
   "inbox.dal_tuo_assistente": "Dal tuo assistente",
   "documents.documenti": "Documenti",
   "browser.view_title": "Il computer dell'agente",
-  "collab.open": "I tuoi collaboratori",
+  "collab.open": "Lavori in background",
   "containers.voce_menu": "Un computer per i tuoi agenti",
   "settings.privacy_solo_locale": "Modalità offline rigorosa",
   "settings.privacy_solo_locale_dettaglio":

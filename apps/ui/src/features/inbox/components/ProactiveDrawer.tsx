@@ -1,24 +1,25 @@
 import { openMenu } from "../../../app/shell/openMenu";
 import { t } from "../../../shared/i18n";
 import { isNotFound } from "../../../shared/lib/errors";
-import { Button, Drawer, EmptyState } from "../../../shared/ui";
+import { Button, Drawer, EmptyState, Icon } from "../../../shared/ui";
 import { useChannels } from "../../channels/api";
+import { openCollaboratorsSheet } from "../../collaborators/openCollaboratorsSheet";
 import { useWorkflowRuns, useWorkflows } from "../../workflows/api";
 import { useTasks } from "../api";
-import { finishedTasks, openTasks } from "../model/tasks";
+import { finishedTasks, openTasks, taskSummary } from "../model/tasks";
 import { useProactiveProposals } from "../useProactiveProposals";
 import { useSetProactiveLevel } from "../useSetProactiveLevel";
 import { AutomationSafetyBar } from "./AutomationSafetyBar";
 import { ProactiveHaltedBanner } from "./ProactiveHaltedBanner";
 import { ProposalSections } from "./ProposalSections";
 import { ScheduledRoutinesPanel } from "./ScheduledRoutinesPanel";
-import { TasksPanel } from "./TasksPanel";
 import "../inbox.css";
 
 /**
  * Slide-over drawer mounted over Simple chat: shows the background safety bar, morning briefing,
- * open proposal cards (approve, edit, dismiss), active/recent background tasks, scheduled routines,
- * recent decisions, and a manual Check now trigger without leaving `/chat`.
+ * open proposal cards (approve, edit, dismiss), a compact background tasks summary link that opens
+ * the single task manager sheet, scheduled routines, recent decisions, and a manual Check now
+ * trigger without leaving `/chat`.
  */
 export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const { proposals, busyId, level, killed, approve, dismiss, tick, isTicking } = useProactiveProposals();
@@ -31,9 +32,14 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
 
   const off = level === "off";
   const taskList = tasks.data;
-  const hasTasks = !!taskList && (openTasks(taskList).length > 0 || finishedTasks(taskList).length > 0);
+  const openCount = taskList ? openTasks(taskList).length : 0;
+  const doneCount = taskList ? finishedTasks(taskList).length : 0;
+  const hasTasks = openCount > 0 || doneCount > 0;
   const tasksLoading = !taskList && tasks.isPending;
   const tasksError = !taskList && tasks.isError && !isNotFound(tasks.error);
+
+  const summaryText =
+    taskSummary(taskList) ?? (doneCount > 0 ? t("inbox.task_finished_count", { n: doneCount }) : undefined);
 
   const wfList = workflows.data;
   const runList = workflowRuns.data;
@@ -47,6 +53,25 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
     onClose();
     openMenu();
   };
+
+  const openTasksSheet = () => {
+    onClose();
+    openCollaboratorsSheet();
+  };
+
+  const tasksSummaryRow =
+    hasTasks && summaryText ? (
+      <section className="ib-drawer-tasks" aria-label={t("inbox.task_panel_title")}>
+        <div className="ib-drawer-tasks-info">
+          <Icon name="bolt" size={14} />
+          <span className="ib-drawer-tasks-title">{t("inbox.task_panel_title")}</span>
+          <span className="muted text-xs">{summaryText}</span>
+        </div>
+        <Button size="sm" variant="ghost" onClick={openTasksSheet}>
+          {t("inbox.task_manage_link")}
+        </Button>
+      </section>
+    ) : undefined;
 
   return (
     <Drawer
@@ -104,7 +129,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           }
           middleSlot={
             <>
-              <TasksPanel compact hideWhenEmpty onNavigate={onClose} />
+              {tasksSummaryRow}
               <ScheduledRoutinesPanel />
             </>
           }

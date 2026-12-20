@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { type Feedback, MAX_FEEDBACK_NOTE_CHARS } from "../../../shared/api/types";
+import { type Feedback, MAX_FEEDBACK_NOTE_CHARS, type TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
 import { Button, Field, IconButton, Textarea } from "../../../shared/ui";
@@ -15,17 +15,35 @@ interface Props {
   rating?: Feedback;
   /** A rating of this message is on its way. */
   pending?: boolean;
+  /** A run is currently active: disable mutating actions (regenerate, version switch). */
+  busy?: boolean;
   onRate: (messageId: string, rating: 1 | -1, note?: string) => void;
   onClear: (messageId: string) => void;
   onBranch?: (messageId: string) => void;
+  onRegenerate?: (messageId: string) => void;
+  versions?: TurnVersionsResponse;
+  onSwitchVersion?: (messageId: string, versionId: string) => void;
 }
 
 /**
- * What can be done with a reply: copy it, read it aloud, branch from it and, when it is the final answer of a turn, rate it. The row floats under
- * the reply and shows on hover or focus, except when the reply is rated (the choice stays visible). A thumb pressed
- * again takes the rating back; a thumbs down offers an optional note on what went wrong.
+ * What can be done with a reply: copy it, read it aloud, regenerate it, switch between saved
+ * versions, branch from it and, when it is the final answer of a turn, rate it. The row floats under
+ * the reply and shows on hover or focus, except when the reply is rated or has multiple versions.
  */
-export function MessageActions({ messageId, text, rateable, rating, pending, onRate, onClear, onBranch }: Props) {
+export function MessageActions({
+  messageId,
+  text,
+  rateable,
+  rating,
+  pending,
+  busy,
+  onRate,
+  onClear,
+  onBranch,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
+}: Props) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const noteId = useId();
@@ -70,12 +88,55 @@ export function MessageActions({ messageId, text, rateable, rating, pending, onR
   }, [showNote]);
 
   const tooLong = [...draft].length > MAX_FEEDBACK_NOTE_CHARS;
+  const hasVersions = !!versions && versions.total > 1;
+  const prevVersion =
+    hasVersions && versions.active_index > 1 ? versions.versions[versions.active_index - 2] : undefined;
+  const nextVersion =
+    hasVersions && versions.active_index < versions.total ? versions.versions[versions.active_index] : undefined;
 
   return (
     <>
-      <div className={cx("ws-msg-tools", rating && "is-rated", showNote && "is-open")}>
+      <div className={cx("ws-msg-tools", (rating || hasVersions) && "is-rated", showNote && "is-open")}>
         <CopyMessage text={text} />
         <ReadAloud text={text} />
+        {onRegenerate && (
+          <IconButton
+            icon="refresh"
+            size={15}
+            disabled={busy}
+            className={cx("ws-regen-btn", hasVersions && "has-versions")}
+            aria-label={t("chat.rigenera_risposta")}
+            title={t("chat.rigenera_risposta")}
+            onClick={() => onRegenerate(messageId)}
+          />
+        )}
+        {hasVersions && onSwitchVersion && (
+          <div className="ws-version-switcher" role="group" aria-label={`${versions.active_index} / ${versions.total}`}>
+            <button
+              type="button"
+              className="ws-ver-btn"
+              disabled={busy || !prevVersion}
+              aria-label={t("chat.versione_precedente")}
+              title={t("chat.versione_precedente")}
+              onClick={() => prevVersion && onSwitchVersion(messageId, prevVersion.id)}
+            >
+              &lt;
+            </button>
+            <span className="ws-ver-count">
+              {versions.active_index} / {versions.total}
+            </span>
+            <button
+              type="button"
+              className="ws-ver-btn"
+              disabled={busy || !nextVersion}
+              aria-label={t("chat.versione_successiva")}
+              title={t("chat.versione_successiva")}
+              onClick={() => nextVersion && onSwitchVersion(messageId, nextVersion.id)}
+            >
+              &gt;
+            </button>
+          </div>
+        )}
         {onBranch && (
           <IconButton
             icon="branch"

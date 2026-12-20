@@ -124,6 +124,7 @@ import type {
   TrainJob,
   TrainJobRequest,
   Transcript,
+  TurnVersionsResponse,
   UpdateStatus,
   VoiceStatus,
   WebSearchMode,
@@ -457,6 +458,28 @@ export class HttpTransport implements Transport {
   worktreeApply = (sessionId: string) => this.req<WorktreeStatus>("POST", `/sessions/${enc(sessionId)}/worktree/apply`);
   worktreeDiscard = (sessionId: string) => this.req<void>("DELETE", `/sessions/${enc(sessionId)}/worktree`);
   messages = (sessionId: string) => this.req<ChatMessage[]>("GET", `/sessions/${enc(sessionId)}/messages`);
+  editMessage = (sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/edit`, {
+      content,
+      ...(thinking ? { thinking } : {}),
+    });
+  regenerateMessage = (sessionId: string, messageId: string, thinking?: ThinkingMode) =>
+    this.req<{ run_id: string }>(
+      "POST",
+      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`,
+      thinking ? { thinking } : {},
+    );
+  retryRun = (sessionId: string, thinking?: ThinkingMode) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, thinking ? { thinking } : {});
+  messageVersions = (sessionId: string, messageId: string) =>
+    this.req<TurnVersionsResponse>("GET", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions`);
+  sessionVersions = (sessionId: string) =>
+    this.req<Record<string, TurnVersionsResponse>>("GET", `/sessions/${enc(sessionId)}/versions`);
+  activateMessageVersion = (sessionId: string, messageId: string, versionId: string) =>
+    this.req<TurnVersionsResponse>(
+      "POST",
+      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions/${enc(versionId)}/activate`,
+    );
   sessionFeedback = (sessionId: string) => this.req<Feedback[]>("GET", `/sessions/${enc(sessionId)}/feedback`);
   setFeedback = (sessionId: string, messageId: string, rating: 1 | -1, note?: string) =>
     this.req<Feedback>(
