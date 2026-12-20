@@ -7,13 +7,14 @@
 //! The corpus comes from a fixed-seed generator, so two runs measure the same data.
 
 use aiw_core::api::{
-    Attachment, AttachmentKind, AttachmentUpload, ChatMessage, InferenceParams, InferenceProfile, KbAddBody, KbCollectionCreate,
-    RouteMessageRequest, Session,
+    Attachment, AttachmentKind, AttachmentUpload, AuditEntry, ChatMessage, InferenceParams, InferenceProfile, KbAddBody,
+    KbCollectionCreate, RouteMessageRequest, Session,
 };
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
 use aiw_core::paths::DataDirs;
 use aiw_engine::kb::chunk_text;
 use aiw_engine::store::Store;
+use aiw_engine::traces::TraceFilter;
 use aiw_engine::{Engine, EngineOptions};
 use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream};
 use async_trait::async_trait;
@@ -293,6 +294,77 @@ fn store(c: &mut Criterion) {
         let msgs: Vec<ChatMessage> = (0..len).map(message).collect();
         st.append_messages("ses_000001", &msgs).unwrap();
         g.bench_with_input(BenchmarkId::new("read_messages", len), &len, |b, _| b.iter(|| st.messages("ses_000001").unwrap()));
+    }
+
+    // Trace & audit queries: seeded with sessions, runs, and audit rows (including rows without run_id).
+    {
+        let rt = runtime();
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::at(data.path());
+        dirs.ensure().unwrap();
+        let st = Store::open(&dirs.db_file()).unwrap();
+        let sessions_n = 50usize;
+        let runs_per_session = 4usize;
+        let audits_per_run = 20usize;
+        for s_idx in 0..sessions_n {
+            let mut s = session(s_idx);
+            if s_idx % 2 == 1 {
+                s.agent_id = "planner".into();
+            }
+            st.upsert_session(&s).unwrap();
+            st.append_messages(&s.id, &[message(s_idx * 2), message(s_idx * 2 + 1)]).unwrap();
+            for r_idx in 0..runs_per_session {
+                let run_id = format!("run_{s_idx:04}_{r_idx:02}");
+                st.start_run(&run_id, Some(&s.id)).unwrap();
+                st.finish_run(&run_id, "succeeded").unwrap();
+                for a_idx in 0..audits_per_run {
+                    st.add_audit(&AuditEntry {
+                        id: format!("aud_{s_idx:04}_{r_idx:02}_{a_idx:03}"),
+                        ts: format!("2026-01-01T10:{:02}:{:02}Z", r_idx, a_idx),
+                        run_id: Some(run_id.clone()),
+                        actor: "agent".into(),
+                        action: if a_idx % 5 == 0 { "tool" } else { "note" }.into(),
+                        tool: Some("write_file".into()),
+                        decision: if a_idx % 5 == 0 { Some("approved".into()) } else { None },
+                        detail: "bench".into(),
+                    })
+                    .unwrap();
+                }
+            }
+        }
+        for i in 0..500usize {
+            st.add_audit(&AuditEntry {
+                id: format!("aud_sys_{i:04}"),
+                ts: format!("2026-01-01T09:{:02}:{:02}Z", i / 60, i % 60),
+                run_id: None,
+                actor: "system".into(),
+                action: "channel".into(),
+                tool: None,
+                decision: None,
+                detail: "system event".into(),
+            })
+            .unwrap();
+        }
+        g.bench_function("audit_for_run", |b| b.iter(|| black_box(st.audit_for_run("run_0000_00").unwrap())));
+        g.bench_function("audit_for_session_runs", |b| b.iter(|| black_box(st.audit_for_session_runs("ses_000000").unwrap())));
+        drop(st);
+
+        let engine = rt.block_on(async {
+            Engine::new(EngineOptions {
+                data_dir: Some(data.path().to_path_buf()),
+                workspace_root: Some(ws.path().to_path_buf()),
+                mode: "embedded".into(),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        });
+        let single_filter = TraceFilter { session: Some("ses_000000".into()), redact: false, ..Default::default() };
+        g.bench_function("export_traces_single_session", |b| b.iter(|| black_box(engine.export_traces(&single_filter).unwrap())));
+        let filtered = TraceFilter { agent: Some("operator".into()), redact: false, ..Default::default() };
+        g.bench_function("export_traces_filtered_agent", |b| b.iter(|| black_box(engine.export_traces(&filtered).unwrap())));
     }
     g.finish();
 }

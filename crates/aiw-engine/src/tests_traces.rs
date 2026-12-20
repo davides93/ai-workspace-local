@@ -299,3 +299,230 @@ async fn feedback_is_validated_upserted_and_exported() {
     e.delete_session(&s.id).unwrap();
     assert!(e.0.store.session_feedback(&s.id).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn batched_trace_export_matches_per_run_audit_ordering_and_edge_cases() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let store = &e.0.store;
+
+    let mut target = e.create_session("operator", Some("Target".into())).unwrap();
+    // +02:00 offset: 2026-03-01T00:30:00+02:00 is 2026-02-28T22:30:00Z.
+    target.updated_at = "2026-03-01T00:30:00+02:00".into();
+    target.last_status = Some("succeeded".into());
+    store.upsert_session(&target).unwrap();
+
+    // Two runs in target session plus an unrelated session's run.
+    let other = e.create_session("planner", Some("Other".into())).unwrap();
+    store.start_run("run_a", Some(&target.id)).unwrap();
+    store.finish_run("run_a", "succeeded").unwrap();
+    store.start_run("run_b", Some(&target.id)).unwrap();
+    store.finish_run("run_b", "failed").unwrap();
+    store.start_run("run_other", Some(&other.id)).unwrap();
+    store.finish_run("run_other", "succeeded").unwrap();
+
+    let audit = |id: &str, ts: &str, run_id: Option<&str>, action: &str, tool: Option<&str>, decision: Option<&str>| AuditEntry {
+        id: id.into(),
+        ts: ts.into(),
+        run_id: run_id.map(String::from),
+        actor: "agent".into(),
+        action: action.into(),
+        tool: tool.map(String::from),
+        decision: decision.map(String::from),
+        detail: "d".into(),
+    };
+    // Insert out of order, with non-tool rows, rows without run_id, and other-run rows.
+    store.add_audit(&audit("a_sys", "2026-02-28T22:00:00Z", None, "tool", Some("write_file"), Some("rejected"))).unwrap();
+    store.add_audit(&audit("a_other", "2026-02-28T22:00:01Z", Some("run_other"), "tool", Some("exec"), Some("approved"))).unwrap();
+    store.add_audit(&audit("a_b2", "2026-02-28T22:02:00Z", Some("run_b"), "tool", Some("exec"), Some("cancelled"))).unwrap();
+    store.add_audit(&audit("a_a2", "2026-02-28T22:01:05Z", Some("run_a"), "tool", Some("write_file"), Some("rejected"))).unwrap();
+    store.add_audit(&audit("a_a1", "2026-02-28T22:01:00Z", Some("run_a"), "tool", Some("read_file"), Some("approved"))).unwrap();
+    store.add_audit(&audit("a_b1", "2026-02-28T22:01:50Z", Some("run_b"), "note", Some("exec"), Some("approved"))).unwrap();
+
+    // Expected signals computed via per-run audit_for_run loop.
+    let mut expected_signals = Vec::new();
+    for r in store.session_runs(&target.id).unwrap() {
+        for a in store.audit_for_run(&r.id).unwrap() {
+            if a.action == "tool" {
+                if let Some(d) = a.decision.as_deref().filter(|d| matches!(*d, "approved" | "rejected" | "cancelled")) {
+                    expected_signals.push((r.id.clone(), a.tool.clone(), d.to_string()));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        expected_signals,
+        vec![
+            ("run_a".into(), Some("read_file".into()), "approved".into()),
+            ("run_a".into(), Some("write_file".into()), "rejected".into()),
+            ("run_b".into(), Some("exec".into()), "cancelled".into()),
+        ]
+    );
+
+    let recs = e.export_traces(&TraceFilter { session: Some(target.id.clone()), ..Default::default() }).unwrap();
+    assert_eq!(recs.len(), 1);
+    let actual_signals: Vec<_> = recs[0].signals.iter().map(|s| (s.run_id.clone(), s.tool.clone(), s.decision.clone())).collect();
+    assert_eq!(actual_signals, expected_signals);
+
+    // Nonexistent session ID returns Ok(vec![]) rather than Err(NotFound).
+    assert!(e.export_traces(&TraceFilter { session: Some("ses_does_not_exist".into()), ..Default::default() }).unwrap().is_empty());
+
+    // Timezone-offset updated_at (2026-02-28T22:30:00Z) matches until=2026-02-28, not since=2026-03-01.
+    let feb =
+        e.export_traces(&TraceFilter { session: Some(target.id.clone()), until: Some("2026-02-28".into()), ..Default::default() }).unwrap();
+    assert_eq!(feb.len(), 1);
+    let mar =
+        e.export_traces(&TraceFilter { session: Some(target.id.clone()), since: Some("2026-03-01".into()), ..Default::default() }).unwrap();
+    assert!(mar.is_empty());
+}
+
+#[tokio::test]
+async fn single_session_trace_export_uses_constant_query_count() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let store = &e.0.store;
+    let target = e.create_session("operator", Some("Target".into())).unwrap();
+
+    let add_run_with_audit = |sid: &str, run_id: &str, aud_id: &str| {
+        store.start_run(run_id, Some(sid)).unwrap();
+        store.finish_run(run_id, "failed").unwrap();
+        store
+            .add_audit(&AuditEntry {
+                id: aud_id.into(),
+                ts: now_rfc3339(),
+                run_id: Some(run_id.into()),
+                actor: "agent".into(),
+                action: "tool".into(),
+                tool: Some("write_file".into()),
+                decision: Some("rejected".into()),
+                detail: "refused".into(),
+            })
+            .unwrap();
+    };
+    add_run_with_audit(&target.id, "run_t_0", "aud_t_0");
+
+    // Disable redaction here so the count measures trace-export queries without cold/warm secrets_cache variance.
+    let filter = TraceFilter { session: Some(target.id.clone()), redact: false, ..Default::default() };
+    store.reset_query_count();
+    let rec_small = e.export_traces(&filter).unwrap();
+    let queries_small = store.query_count();
+    assert_eq!(rec_small.len(), 1);
+    assert_eq!(rec_small[0].signals.len(), 1);
+    assert!(queries_small > 0);
+
+    // Grow both unrelated sessions and runs on the target session.
+    for i in 0..20 {
+        let s = e.create_session("operator", Some(format!("Other {i}"))).unwrap();
+        add_run_with_audit(&s.id, &format!("run_o_{i}"), &format!("aud_o_{i}"));
+    }
+    for i in 1..15 {
+        add_run_with_audit(&target.id, &format!("run_t_{i}"), &format!("aud_t_{i}"));
+    }
+
+    store.reset_query_count();
+    let rec_large = e.export_traces(&filter).unwrap();
+    let queries_large = store.query_count();
+    assert_eq!(rec_large.len(), 1);
+    assert_eq!(rec_large[0].runs.len(), 15);
+    assert_eq!(rec_large[0].signals.len(), 15);
+    assert_eq!(
+        queries_large, queries_small,
+        "single-session trace export must execute a constant number of Store queries regardless of session and run counts"
+    );
+}
+
+#[tokio::test]
+async fn sft_examples_skips_run_and_audit_queries_and_preserves_selection() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let store = &e.0.store;
+
+    let seed = |title: &str, status: &str, ratings: &[i32]| -> String {
+        let mut s = e.create_session("operator", Some(title.into())).unwrap();
+        s.last_status = Some(status.into());
+        store.upsert_session(&s).unwrap();
+        let u = ChatMessage {
+            id: new_id("msg"),
+            role: "user".into(),
+            content: format!("prompt {title}"),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            created_at: now_rfc3339(),
+        };
+        let a = ChatMessage {
+            id: new_id("msg"),
+            role: "assistant".into(),
+            content: format!("answer {title}"),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            created_at: now_rfc3339(),
+        };
+        store.append_messages(&s.id, &[u, a.clone()]).unwrap();
+        let run_id = new_id("run");
+        store.start_run(&run_id, Some(&s.id)).unwrap();
+        store.finish_run(&run_id, status).unwrap();
+        store
+            .add_audit(&AuditEntry {
+                id: new_id("aud"),
+                ts: now_rfc3339(),
+                run_id: Some(run_id),
+                actor: "agent".into(),
+                action: "tool".into(),
+                tool: Some("write_file".into()),
+                decision: Some("approved".into()),
+                detail: "ok".into(),
+            })
+            .unwrap();
+        for (idx, &rating) in ratings.iter().enumerate() {
+            store
+                .upsert_feedback(&Feedback {
+                    id: new_id("fb"),
+                    session_id: s.id.clone(),
+                    message_id: if idx == 0 { a.id.clone() } else { format!("{}_{idx}", a.id) },
+                    run_id: None,
+                    rating,
+                    note: None,
+                    created_at: now_rfc3339(),
+                })
+                .unwrap();
+        }
+        s.id
+    };
+
+    let s_liked_failed = seed("liked_failed", "failed", &[1]);
+    let _s_mixed_thumbs = seed("mixed", "succeeded", &[1, -1]);
+    let s_succeeded_only = seed("succeeded_only", "succeeded", &[]);
+    let _s_failed_only = seed("failed_only", "failed", &[]);
+
+    let run_sft = |sources: &[&str]| -> (Vec<String>, Vec<String>) {
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        store.trace_sql(Some(log.clone()));
+        let spec = aiw_core::api::DatasetSpec { sources: sources.iter().map(|s| (*s).to_string()).collect(), ..Default::default() };
+        let (examples, _) = e.sft_examples(&spec).unwrap();
+        store.trace_sql(None);
+        let mut keys: Vec<String> = examples.into_iter().map(|ex| ex.key).collect();
+        keys.sort();
+        let sqls = log.lock().unwrap().clone();
+        (keys, sqls)
+    };
+
+    for (sources, expected) in [
+        (&["feedback"][..], vec![format!("session:{s_liked_failed}")]),
+        (&["succeeded"][..], vec![format!("session:{s_succeeded_only}")]),
+        (&["feedback", "succeeded"][..], {
+            let mut v = vec![format!("session:{s_liked_failed}"), format!("session:{s_succeeded_only}")];
+            v.sort();
+            v
+        }),
+    ] {
+        let (keys, sqls) = run_sft(sources);
+        assert_eq!(keys, expected, "sources={sources:?}");
+        assert!(
+            !sqls.iter().any(|q| q.contains("FROM audit") || q.contains("JOIN audit") || q.contains("FROM runs")),
+            "sft_examples({sources:?}) must not query runs or audit: {sqls:#?}"
+        );
+    }
+}
