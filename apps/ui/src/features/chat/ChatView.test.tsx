@@ -107,10 +107,11 @@ describe("chat, simple interface", () => {
     expect(box()).toHaveValue("Guarda il mio calendario di oggi e preparami un piano della giornata.");
   });
 
-  it("a failed run ends the history with a note that offers to ask the Assistente, not the runtime page", async () => {
+  it("a failed run ends the history with a note that offers inline retry, not ask-the-assistant or the runtime page", async () => {
     await renderApp({ route: "/chat/ses_bug", mode: "simple" });
     expect(await within(log()).findByText(/memoria video esaurita/)).toBeInTheDocument();
-    expect(within(log()).getByRole("button", { name: /^Chiedi all'assistente/ })).toBeInTheDocument();
+    expect(within(log()).getByRole("button", { name: "Riprova" })).toBeInTheDocument();
+    expect(within(log()).queryByRole("button", { name: /^Chiedi all'assistente/ })).toBeNull();
     expect(within(log()).queryByRole("link", { name: /Apri i runtime/ })).toBeNull();
   });
 
@@ -220,12 +221,16 @@ describe("chat, Developer interface", () => {
     expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat e messaggi");
   });
 
-  it("a failed run offers the way to the runtime, not a question to the Assistente", async () => {
-    await renderApp({ route: "/chat/ses_bug", mode: "developer" });
+  it("a failed run offers inline retry alongside the link to the runtime, not a question to the Assistente", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_bug", mode: "developer" });
     expect(await within(log()).findByText(/memoria video esaurita/)).toBeInTheDocument();
     expect(within(log()).queryByRole("button", { name: /^Chiedi all'assistente/ })).toBeNull();
+    const retry = within(log()).getByRole("button", { name: "Riprova" });
+    expect(retry).toBeInTheDocument();
     expect(within(log()).getByRole("link", { name: /Apri i runtime/ })).toHaveAttribute("href", "#/runtimes");
-  });
+    await user.click(retry);
+    await waitFor(() => expect(within(log()).queryByText(/memoria video esaurita/)).toBeNull(), { timeout: SLOW });
+  }, 60_000);
 
   it("warns about pasted credentials in Developer mode without blocking sending and omits the protected-field button when the agent lacks aiw_secret_request", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
@@ -399,4 +404,39 @@ describe("chat, Developer interface", () => {
     });
     expect(calls[0].input?.fork_message_id).toBeTruthy();
   });
+
+  it("edits a persisted user message in place, regenerates an assistant reply, and switches turn versions", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_ui", mode: "developer" });
+    expect(await within(log()).findByText(/Prenotami una sala/)).toBeInTheDocument();
+
+    // Open inline editor on the user message and cancel without changing text.
+    const editButtons = within(log()).getAllByRole("button", { name: "Modifica messaggio" });
+    await user.click(editButtons[0]);
+    const editor = within(log()).getByRole("textbox", { name: "Modifica messaggio" });
+    expect(editor).toBeInTheDocument();
+    await user.click(within(editor.closest("form")!).getByRole("button", { name: "Annulla" }));
+    expect(within(log()).queryByRole("textbox", { name: "Modifica messaggio" })).toBeNull();
+
+    // Edit in place and save & send.
+    await user.click(within(log()).getAllByRole("button", { name: "Modifica messaggio" })[0]);
+    const editBox = within(log()).getByRole("textbox", { name: "Modifica messaggio" });
+    await user.clear(editBox);
+    await user.type(editBox, "Prenotami una sala per venerdì mattina");
+    await user.click(within(editBox.closest("form")!).getByRole("button", { name: "Salva e invia" }));
+
+    expect(await within(log()).findByText("Prenotami una sala per venerdì mattina", {}, { timeout: SLOW })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
+
+    // Version switcher appears with 2 / 2; switching back restores the original prompt.
+    await waitFor(() => expect(within(log()).getByText("2 / 2")).toBeInTheDocument(), { timeout: SLOW });
+    await user.click(within(log()).getByRole("button", { name: "Versione precedente" }));
+    await waitFor(() => expect(within(log()).getByText("1 / 2")).toBeInTheDocument(), { timeout: SLOW });
+    expect(within(log()).getByText(/Prenotami una sala per la riunione/)).toBeInTheDocument();
+
+    // Regenerate the assistant reply to create a 3rd version.
+    const regenButtons = within(log()).getAllByRole("button", { name: "Rigenera" });
+    await user.click(regenButtons[0]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
+    await waitFor(() => expect(within(log()).getByText("3 / 3")).toBeInTheDocument(), { timeout: SLOW });
+  }, 60_000);
 });

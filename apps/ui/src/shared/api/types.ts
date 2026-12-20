@@ -1306,6 +1306,22 @@ export interface ChatMessage {
   created_at: string;
 }
 
+/** Summary of one saved or active turn version for a message anchor. */
+export interface TurnVersionSummary {
+  id: string;
+  index: number;
+  created_at: string;
+  active: boolean;
+}
+
+/** Version history for a turn anchored at a persisted user message. */
+export interface TurnVersionsResponse {
+  anchor_message_id: string;
+  active_index: number;
+  total: number;
+  versions: TurnVersionSummary[];
+}
+
 /** What an attachment is, decided by the server (crates/aiw-core `AttachmentKind`). */
 export type AttachmentKind = "image" | "text" | "document" | "file";
 
