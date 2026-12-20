@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Field, Input, Select, Textarea } from "./Field";
+import { Field, FieldError, FieldGroup, Input, Select, Textarea } from "./Field";
 import { TagInput } from "./TagInput";
 import { Toggle } from "./Toggle";
 
@@ -150,5 +150,130 @@ describe("Field ARIA auto-wiring", () => {
 
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect((input.getAttribute("aria-describedby") ?? "").split(" ")).toEqual([error.id, "tag-extra", hint.id]);
+  });
+
+  it("renders a decorative aria-hidden asterisk and propagates required and aria-required to Input, Select, and Textarea", () => {
+    render(
+      <>
+        <Field label="API Key" htmlFor="api-key" required>
+          <Input id="api-key" />
+        </Field>
+        <Field label="Region" htmlFor="region" required>
+          <Select id="region">
+            <option value="eu">EU</option>
+          </Select>
+        </Field>
+        <Field label="Prompt" htmlFor="prompt" required>
+          <Textarea id="prompt" />
+        </Field>
+      </>,
+    );
+
+    for (const [id, labelText] of [
+      ["api-key", "API Key"],
+      ["region", "Region"],
+      ["prompt", "Prompt"],
+    ] as const) {
+      const control = document.getElementById(id)!;
+      expect(control).toBeRequired();
+      expect(control).toHaveAttribute("aria-required", "true");
+      const label = document.querySelector(`label[for="${id}"]`)!;
+      expect(label.textContent).toBe(`${labelText} *`);
+      const star = label.querySelector("span[aria-hidden='true']");
+      expect(star).not.toBeNull();
+      expect(star?.textContent?.trim()).toBe("*");
+    }
+  });
+
+  it("supports labelHidden, invalid override, and externalErrorId on Field", () => {
+    render(
+      <>
+        <Field label="Step ID" htmlFor="step-id" labelHidden externalErrorId="ext-err">
+          <Input id="step-id" />
+        </Field>
+        <FieldError id="ext-err" message="Duplicate step ID" />
+        <Field label="Soft warning" htmlFor="soft-warn" externalErrorId="ext-warn" invalid={false}>
+          <Input id="soft-warn" />
+        </Field>
+        <FieldError id="ext-warn" message="Non-blocking warning" tone="warn" />
+      </>,
+    );
+
+    const hiddenLabel = document.querySelector('label[for="step-id"]')!;
+    expect(hiddenLabel).toHaveClass("sr-only");
+    const stepInput = document.getElementById("step-id")!;
+    expect(stepInput).toHaveAttribute("aria-invalid", "true");
+    expect(stepInput).toHaveAttribute("aria-describedby", "ext-err");
+
+    const warnInput = document.getElementById("soft-warn")!;
+    expect(warnInput).not.toHaveAttribute("aria-invalid");
+    expect(warnInput).toHaveAttribute("aria-describedby", "ext-warn");
+  });
+});
+
+describe("FieldError", () => {
+  it("renders a single error with role=alert and stable id, and a warning with role=status", () => {
+    render(
+      <>
+        <FieldError message="Required field" />
+        <FieldError id="warn-1" message="Duplicate entry" tone="warn" />
+      </>,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert.id).toBeTruthy();
+    expect(alert).toHaveClass("field-error");
+    expect(alert).toHaveTextContent("Required field");
+
+    const status = screen.getByRole("status");
+    expect(status.id).toBe("warn-1");
+    expect(status).toHaveClass("row-warn");
+    expect(status).toHaveTextContent("Duplicate entry");
+  });
+
+  it("renders a list when given multiple messages and renders nothing when empty", () => {
+    const { container } = render(
+      <>
+        <FieldError id="multi-err" message={["First error", "Second error"]} />
+        <FieldError message={[]} />
+        <FieldError message={null} />
+      </>,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert.tagName).toBe("UL");
+    expect(alert.id).toBe("multi-err");
+    expect(alert.querySelectorAll("li")).toHaveLength(2);
+    expect(container.querySelectorAll("[role]")).toHaveLength(1);
+  });
+});
+
+describe("FieldGroup", () => {
+  it("wires fieldset aria-invalid and aria-describedby to hint and FieldError", () => {
+    render(
+      <FieldGroup legend="Branch targets" hint="Pick at least one" error="Missing target step">
+        <button type="button">step-1</button>
+      </FieldGroup>,
+    );
+
+    const group = screen.getByRole("group", { name: "Branch targets" });
+    const hint = screen.getByText("Pick at least one");
+    const alert = screen.getByRole("alert");
+    expect(group.tagName).toBe("FIELDSET");
+    expect(group).toHaveAttribute("aria-invalid", "true");
+    expect(group).toHaveAttribute("aria-describedby", `${alert.id} ${hint.id}`);
+  });
+
+  it("does not mark fieldset invalid for warning tone", () => {
+    render(
+      <FieldGroup legend="Branch targets" error="Branch is empty" errorTone="warn">
+        <button type="button">step-1</button>
+      </FieldGroup>,
+    );
+
+    const group = screen.getByRole("group", { name: "Branch targets" });
+    const status = screen.getByRole("status");
+    expect(group).not.toHaveAttribute("aria-invalid");
+    expect(group).toHaveAttribute("aria-describedby", status.id);
   });
 });

@@ -278,6 +278,45 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?.into_iter().map(|(id, b)| (id, blob_to_f32(&b))).collect())
     }
 
+    /// Calls `each(id, vector)` for every memory matching `f` with a vector of `model`, in `seq`
+    /// order, reading keyset-paginated 256-row batches so the connection lock is released between
+    /// batches and decoding/scoring runs outside the mutex.
+    pub fn memory_scan_embeddings(&self, f: &MemoryFilter, model: &str, mut each: impl FnMut(&str, &[f32])) -> Result<()> {
+        const BATCH_SIZE: usize = 256;
+        let (cond, filter_args) = where_of(f, "");
+        let sql = format!(
+            "SELECT seq, id, embedding FROM memories NOT INDEXED
+             WHERE {cond} AND embedding IS NOT NULL AND embedding_model = ? AND seq > ?
+             ORDER BY seq LIMIT ?"
+        );
+        let mut last_seq: i64 = i64::MIN;
+        loop {
+            let mut args: Vec<rusqlite::types::Value> = filter_args.iter().cloned().map(rusqlite::types::Value::Text).collect();
+            args.push(rusqlite::types::Value::Text(model.to_string()));
+            args.push(rusqlite::types::Value::Integer(last_seq));
+            args.push(rusqlite::types::Value::Integer(BATCH_SIZE as i64));
+
+            let batch: Vec<(i64, String, Vec<u8>)> = {
+                let conn = self.conn.lock().unwrap();
+                let mut st = conn.prepare(&sql).map_err(db)?;
+                let rows = st.query_map(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db)?;
+                rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?
+            };
+            let batch_len = batch.len();
+            if batch_len == 0 {
+                break;
+            }
+            last_seq = batch.last().unwrap().0;
+            for (_, id, blob) in batch {
+                each(&id, &blob_to_f32(&blob));
+            }
+            if batch_len < BATCH_SIZE {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Ids matching an FTS5 expression, best first (bm25). `None` when this SQLite has no FTS5.
     pub fn memory_fts(&self, expr: &str, f: &MemoryFilter, limit: usize) -> Result<Option<Vec<String>>> {
         if !self.fts {
@@ -494,5 +533,75 @@ mod tests {
         assert_eq!(s.memory_get("t_0000").unwrap().unwrap().last_used_at.as_deref(), Some("2026-06-02T00:00:00Z"));
         assert_eq!(s.memory_get("t_0519").unwrap().unwrap().last_used_at.as_deref(), Some("2026-06-02T00:00:00Z"));
         s.trace_sql(None);
+    }
+
+    #[test]
+    fn memory_scan_embeddings_paginates_across_batches_and_releases_lock_before_callback() {
+        let s = Store::in_memory().unwrap();
+        // Bulk-seed 600 memories in one transaction:
+        // - 512 active memories for model "m1" (exact multiple of 256 batch size)
+        // - 38 active memories for model "m1" with scope "operator" (total 550 > 2 batches)
+        // - 30 active memories for model "m2"
+        // - 20 proposed memories for model "m1"
+        {
+            let mut conn = s.conn.lock().unwrap();
+            let tx = conn.transaction().unwrap();
+            {
+                let mut st = tx
+                    .prepare(
+                        "INSERT INTO memories (id, text, kind, scope, pinned, created_at, updated_at, status, embedding, embedding_model)
+                         VALUES (?1, ?2, 'fact', ?3, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?4, ?5, ?6)",
+                    )
+                    .unwrap();
+                for i in 0..600usize {
+                    let (scope, status, model) = if i < 512 {
+                        ("all", "active", "m1")
+                    } else if i < 550 {
+                        ("operator", "active", "m1")
+                    } else if i < 580 {
+                        ("all", "active", "m2")
+                    } else {
+                        ("all", "proposed", "m1")
+                    };
+                    let blob = f32_to_blob(&[i as f32, 1.0]);
+                    st.execute(params![format!("m_{i:04}"), format!("nota {i}"), scope, status, blob, model]).unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+
+        // Exact 2-batch multiple (512 rows): scope = 'all' when agent = "other", status = "active", model = "m1".
+        let exact_filter = MemoryFilter { statuses: vec!["active".into()], agent: Some("other".into()), ..Default::default() };
+        let mut seen_exact = Vec::new();
+        s.memory_scan_embeddings(&exact_filter, "m1", |id, v| seen_exact.push((id.to_string(), v.to_vec()))).unwrap();
+        let expected_exact: Vec<(String, Vec<f32>)> = (0..512usize).map(|i| (format!("m_{i:04}"), vec![i as f32, 1.0])).collect();
+        assert_eq!(seen_exact, expected_exact, "exact batch multiple (512) must scan cleanly without drops or duplicates");
+
+        // Non-multiple across 3 batches (550 rows): agent = "operator" sees both 'all' and 'operator'.
+        let op_filter = MemoryFilter { statuses: vec!["active".into()], agent: Some("operator".into()), ..Default::default() };
+        let mut seen_op = Vec::new();
+        s.memory_scan_embeddings(&op_filter, "m1", |id, v| {
+            // Re-acquiring Store.conn inside the callback would deadlock if the mutex were held.
+            if seen_op.len() % 128 == 0 {
+                assert!(s.memory_get(id).unwrap().is_some());
+            }
+            seen_op.push((id.to_string(), v.to_vec()));
+        })
+        .unwrap();
+        let expected_op: Vec<(String, Vec<f32>)> = (0..550usize).map(|i| (format!("m_{i:04}"), vec![i as f32, 1.0])).collect();
+        assert_eq!(seen_op, expected_op, "multi-batch scan (550) must return every matching row in seq order");
+
+        // Verify keyset pagination seeks directly on INTEGER PRIMARY KEY without a temp B-tree sort.
+        let conn = s.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT seq, id, embedding FROM memories NOT INDEXED
+                 WHERE 1=1 AND status IN ('active') AND embedding IS NOT NULL AND embedding_model = 'm1' AND seq > 0
+                 ORDER BY seq LIMIT 256",
+            )
+            .unwrap();
+        let plan: Vec<String> = st.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect();
+        assert!(plan.iter().any(|l| l.contains("INTEGER PRIMARY KEY")), "expected INTEGER PRIMARY KEY seek, got: {plan:?}");
+        assert!(!plan.iter().any(|l| l.contains("TEMP B-TREE")), "unexpected TEMP B-TREE sort in keyset scan: {plan:?}");
     }
 }

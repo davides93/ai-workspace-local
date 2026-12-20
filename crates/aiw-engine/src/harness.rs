@@ -15,6 +15,8 @@
 //! - `harness_activate` with a corrupt `active` file reads it as "no active version".
 //! - A directory entry in a version that is not a regular file or a directory (a link, a socket) is `Invalid` on read;
 //!   so is a link in place of `<id>` or `v<N>`.
+//! - PR 3a adapters (`harness_list`, `harness_summary`, `harness_version_files`, `harness_save_files`) use `aiw-core` types;
+//!   the summary reads the manifest of `v0` and takes the scope from it; a list skips ids and manifests that do not read.
 //! - Version folders are `v0` or `v` + digits without a leading zero; `import` is an origin of `v0` only; a `parent` must be
 //!   an existing version of the same harness.
 
@@ -23,6 +25,7 @@ use crate::Engine;
 use aiw_agent::harness_tree::{
     normalize_path, validate, HarnessManifest, HarnessRef, HarnessTree, Issue, Scope, ValidateCtx, ALWAYS_ON_MAX_CHARS, MANIFEST_FILE,
 };
+use aiw_core::api::{HarnessRefInfo, HarnessSummary, HarnessVersionFiles};
 use aiw_core::{ids::new_id, Error, Result};
 use aiw_runtimes::privacy::PrivacyMasker;
 use std::collections::BTreeSet;
@@ -240,6 +243,57 @@ impl Engine {
     pub fn harness_active(&self, id: &str) -> Result<Option<u32>> {
         let dir = self.harness_dir(id)?;
         Ok(read_active(&dir))
+    }
+
+    /// Every harness, ordered by id. Ids and manifests that do not read are skipped; no `harness/` folder gives `[]`.
+    pub fn harness_list(&self) -> Result<Vec<HarnessSummary>> {
+        let Ok(rd) = std::fs::read_dir(self.harness_root()) else { return Ok(Vec::new()) };
+        let mut ids: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|i| valid_id(i)).collect();
+        ids.sort();
+        Ok(ids.iter().filter_map(|id| self.harness_summary(id).ok()).collect())
+    }
+
+    /// The summary of one harness (scope, agent or domain from the manifest of `v0`).
+    pub fn harness_summary(&self, id: &str) -> Result<HarnessSummary> {
+        let dir = self.harness_dir(id)?;
+        check_real_dir(&dir.join("v0"), || format!("harness {id} non trovato"))?;
+        let text = std::fs::read_to_string(dir.join("v0").join(MANIFEST_FILE))
+            .map_err(|_| Error::NotFound(format!("harness {id} non trovato")))?;
+        let m = HarnessManifest::parse(&text).map_err(Error::Invalid)?;
+        let scope = match m.scope {
+            Scope::Agent => "agent",
+            Scope::Domain => "domain",
+        };
+        Ok(HarnessSummary {
+            id: id.to_string(),
+            scope: scope.into(),
+            agent_id: m.agent_id,
+            domain: m.domain,
+            active: read_active(&dir),
+            versions: versions_in(&dir),
+        })
+    }
+
+    /// The files of version `n`.
+    pub fn harness_version_files(&self, id: &str, n: u32) -> Result<HarnessVersionFiles> {
+        let tree = self.harness_version(id, n)?;
+        Ok(HarnessVersionFiles { n, files: tree.files })
+    }
+
+    /// Saves `files` as the next version (like [`Engine::harness_save_version`]); a bad path is `Invalid`.
+    pub fn harness_save_files(
+        &self,
+        id: &str,
+        files: std::collections::BTreeMap<String, String>,
+        origin: &str,
+        parent: Option<HarnessRefInfo>,
+    ) -> Result<u32> {
+        let mut tree = HarnessTree::default();
+        for (path, text) in files {
+            tree.insert(&path, text).map_err(Error::Invalid)?;
+        }
+        let parent = parent.map(|p| HarnessRef { harness_id: p.harness_id, version: p.version });
+        self.harness_save_version(id, tree, origin, parent)
     }
 
     /// Makes `version` the active one, if the active one is `expected_active` (else `Conflict`). A rollback is an activation.
