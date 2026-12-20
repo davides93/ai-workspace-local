@@ -2983,7 +2983,7 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
-        run_input.web_search = web_search;
+        run_input.web_search = self.effective_web_search(session_id, web_search);
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections
