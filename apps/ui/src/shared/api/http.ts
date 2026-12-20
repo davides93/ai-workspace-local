@@ -7,7 +7,7 @@ import type {
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
   BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
   ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  DownloadProgress, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SystemInfo, ContainerStatus, FoldersInfo,
+  DownloadProgress, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RunOverrides, RuntimeInfo, Session, SessionImage, SessionPatchInput, SystemInfo, ContainerStatus, FoldersInfo,
   ToolInfo, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
@@ -232,12 +232,14 @@ export class HttpTransport implements Transport {
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
   setSessionMode = (id: string, mode: PolicyMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
   setSessionRoutingMode = (id: string, mode: RoutingMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { routing_mode: mode ?? "" });
-  patchSession = (id: string, patch: { title?: string; profile?: string | null; mode?: PolicyMode | null; routing_mode?: RoutingMode | null; pinned?: boolean; archived?: boolean; topic?: string | null; dismiss_topic_suggestion?: boolean }) =>
+  patchSession = (id: string, patch: SessionPatchInput) =>
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, {
       ...patch,
       ...(patch.profile !== undefined ? { profile: patch.profile ?? "" } : {}),
       ...(patch.mode !== undefined ? { mode: patch.mode ?? "" } : {}),
       ...(patch.routing_mode !== undefined ? { routing_mode: patch.routing_mode ?? "" } : {}),
+      ...(patch.inference_overrides !== undefined ? { inference_overrides: patch.inference_overrides } : {}),
+      ...(patch.system_prompt !== undefined ? { system_prompt: patch.system_prompt ?? "" } : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
     });
   branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>
@@ -309,6 +311,7 @@ export class HttpTransport implements Transport {
     attachments?: AttachmentUpload[],
     knowledgeCollections?: string[],
     webSearch?: WebSearchMode,
+    overrides?: RunOverrides,
   ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs`, {
       input,
@@ -317,6 +320,8 @@ export class HttpTransport implements Transport {
       ...(attachments?.length ? { attachments } : {}),
       ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
       ...(webSearch ? { web_search: webSearch } : {}),
+      ...(overrides?.inference_overrides ? { inference_overrides: overrides.inference_overrides } : {}),
+      ...(overrides?.system_prompt !== undefined ? { system_prompt: overrides.system_prompt } : {}),
     });
   getAttachment = (sessionId: string, attachmentId: string) =>
     this.req<AttachmentData>("GET", `/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`);

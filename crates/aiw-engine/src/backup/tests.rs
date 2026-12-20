@@ -42,6 +42,8 @@ fn populate(dirs: &DataDirs, marker: &str) {
         profile: None,
         mode: None,
         routing_mode: None,
+        inference_overrides: None,
+        system_prompt: None,
     })
     .unwrap();
     drop(s);
