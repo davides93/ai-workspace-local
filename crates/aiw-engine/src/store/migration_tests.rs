@@ -230,8 +230,26 @@ CREATE TABLE session_image_events (
 CREATE INDEX session_image_events_session ON session_image_events(session_id);
 ";
 
-const STAGES: [&str; 13] =
-    [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13];
+const STAGE_14: &str = "
+CREATE INDEX audit_run_ts ON audit(json_extract(json, '$.run_id'), ts);
+";
+
+const STAGE_15: &str = "
+CREATE TABLE turn_versions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    version_index INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    messages_json TEXT NOT NULL
+);
+CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
+";
+
+const STAGES: [&str; 15] = [
+    STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
+    STAGE_15,
+];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -274,6 +292,9 @@ fn data_for(stage: usize) -> &'static str {
         }
         13 => {
             "INSERT INTO session_image_events (session_id, run_id, seq) VALUES ('ses_1', 'run_1', 1);"
+        }
+        15 => {
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
         }
         _ => "",
     }
@@ -445,8 +466,9 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             assert_eq!(schema_objects(&conn), fresh, "{ctx}: the migrated schema is the one of a new database");
             assert!(
                 schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_sha256".into()))
-                    && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into())),
-                "{ctx}: composite kb_documents dedup indexes exist after migration"
+                    && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "audit_run_ts".into())),
+                "{ctx}: composite kb_documents dedup indexes and audit_run_ts index exist after migration"
             );
             let before: Vec<i64> = ["documents", "sessions", "messages", "audit", "runs"].iter().map(|t| count(&conn, t)).collect();
             drop(conn);
@@ -573,6 +595,8 @@ fn deleting_a_session_cascades_to_compaction_checkpoints() {
         profile: None,
         mode: None,
         routing_mode: None,
+        inference_overrides: None,
+        system_prompt: None,
     };
     s.upsert_session(&ses).unwrap();
     s.upsert_compaction_checkpoint("ses_del", 5, "Summary up to 5").unwrap();

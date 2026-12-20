@@ -823,20 +823,38 @@ export interface SessionsQuery {
   include_archived?: boolean;
 }
 
+export interface InferenceOverrides {
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  context?: number;
+}
+
+export interface RunOverrides {
+  inference_overrides?: InferenceOverrides;
+  system_prompt?: string;
+}
+
 export interface SessionPatchInput {
   title?: string;
   profile?: string | null;
   mode?: PolicyMode | null;
   routing_mode?: RoutingMode | null;
+  inference_overrides?: InferenceOverrides | null;
+  system_prompt?: string | null;
   pinned?: boolean;
   archived?: boolean;
   topic?: string | null;
   dismiss_topic_suggestion?: boolean;
 }
 
+export type BranchMode = "prefix" | "suffix_extract";
+
 export interface BranchSessionInput {
   fork_message_id?: string;
   title?: string;
+  mode?: BranchMode;
+  topic?: string;
 }
 
 export interface Session {
@@ -870,6 +888,10 @@ export interface Session {
   mode?: PolicyMode;
   /** Hybrid routing override for this conversation only. A chat can only tighten the effective mode. */
   routing_mode?: RoutingMode;
+  /** Sampling and context overrides chosen for this conversation only; absent: the profile's own parameters. */
+  inference_overrides?: InferenceOverrides;
+  /** System prompt override chosen for this conversation only; absent: the agent's own system prompt. */
+  system_prompt?: string;
 }
 
 export type ChatExportFormat = "json" | "md" | "txt";
@@ -1331,6 +1353,22 @@ export interface ChatMessage {
   created_at: string;
 }
 
+/** Summary of one saved or active turn version for a message anchor. */
+export interface TurnVersionSummary {
+  id: string;
+  index: number;
+  created_at: string;
+  active: boolean;
+}
+
+/** Version history for a turn anchored at a persisted user message. */
+export interface TurnVersionsResponse {
+  anchor_message_id: string;
+  active_index: number;
+  total: number;
+  versions: TurnVersionSummary[];
+}
+
 /** What an attachment is, decided by the server (crates/aiw-core `AttachmentKind`). */
 export type AttachmentKind = "image" | "text" | "document" | "file";
 
@@ -1556,6 +1594,38 @@ export interface McpPromptInfo {
 export interface McpPromptResult {
   description: string;
   text: string;
+}
+
+/** A personal saved prompt template (`GET /api/prompts`). */
+export interface SavedPrompt {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  tags: string[];
+  pinned: boolean;
+  updated_at: string;
+}
+
+/** Body of `POST /api/prompts`. */
+export interface SavedPromptCreate {
+  slug: string;
+  title: string;
+  description?: string;
+  body: string;
+  tags?: string[];
+  pinned?: boolean;
+}
+
+/** Body of `PATCH /api/prompts/{id}`. */
+export interface SavedPromptPatch {
+  slug?: string;
+  title?: string;
+  description?: string;
+  body?: string;
+  tags?: string[];
+  pinned?: boolean;
 }
 
 /** A question an MCP server asks the person during a run: a flat form (`GET /api/mcp/elicitations`). */

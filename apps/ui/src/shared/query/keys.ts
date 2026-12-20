@@ -46,6 +46,8 @@ export const qk = {
         : (["sessions", "list"] as const),
     detail: (id: string) => ["sessions", "detail", id] as const,
     messages: (id: string) => ["sessions", "messages", id] as const,
+    versions: (id: string) => ["sessions", "versions", id] as const,
+    messageVersions: (id: string, messageId: string) => ["sessions", "versions", id, messageId] as const,
     attachment: (id: string, attachmentId: string) => ["sessions", "attachment", id, attachmentId] as const,
     feedback: (id: string) => ["sessions", "feedback", id] as const,
     worktree: (id: string) => ["sessions", "worktree", id] as const,
@@ -128,6 +130,7 @@ export const qk = {
   mcp: () => ["mcp", "servers"] as const,
   mcpPrompts: () => ["mcp", "prompts"] as const,
   mcpElicitations: () => ["mcp", "elicitations"] as const,
+  prompts: () => ["prompts"] as const,
 
   mesh: () => ["mesh"] as const,
   pairingQr: (address: string | null, code: string | undefined) => ["mesh", "qr", address, code ?? ""] as const,

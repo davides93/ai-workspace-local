@@ -88,6 +88,42 @@ describe("HttpTransport", () => {
     expect(JSON.parse(calls[1].body!)).toEqual({ mode: "" });
   });
 
+  it("sends inference_overrides and system_prompt in patchSession and startRun", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url, body: init.body as string | undefined });
+      return new Response("{}", { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.patchSession("ses 1", {
+      inference_overrides: { temperature: 0.3, top_p: 0.9, max_tokens: 4096, context: 32768 },
+      system_prompt: "Answer concisely.",
+    });
+    await t.patchSession("ses 1", { inference_overrides: null, system_prompt: null });
+    await t.startRun("ses 1", "ciao", undefined, undefined, undefined, undefined, undefined, {
+      inference_overrides: { temperature: 0.1 },
+      system_prompt: "Per-run override",
+    });
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
+      "PATCH /sessions/ses%201",
+      "PATCH /sessions/ses%201",
+      "POST /sessions/ses%201/runs",
+    ]);
+    expect(JSON.parse(calls[0].body!)).toEqual({
+      inference_overrides: { temperature: 0.3, top_p: 0.9, max_tokens: 4096, context: 32768 },
+      system_prompt: "Answer concisely.",
+    });
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      inference_overrides: null,
+      system_prompt: "",
+    });
+    expect(JSON.parse(calls[2].body!)).toEqual({
+      input: "ciao",
+      inference_overrides: { temperature: 0.1 },
+      system_prompt: "Per-run override",
+    });
+  });
+
   it("calls the question and secret-request paths with the bodies of the contract", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -293,6 +329,36 @@ describe("HttpTransport attachments", () => {
     expect(JSON.parse(calls[3].body!)).toEqual({ input: "confronta", knowledge_collections: ["kbk_1", "kbk_2"] });
     expect(JSON.parse(calls[4].body!)).toEqual({ input: "vuoto" });
     expect(JSON.parse(calls[5].body!)).toEqual({ input: "news", web_search: "on" });
+  });
+});
+
+describe("HttpTransport turn edit, regenerate, retry and versions", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("calls the turn versioning endpoints with encoded ids", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      return new Response(JSON.stringify({ run_id: "r", anchor_message_id: "m 1", active_index: 1, total: 2, versions: [] }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.editMessage("s 1", "m/1", "nuovo testo", "deep");
+    await t.regenerateMessage("s 1", "m/2", "auto");
+    await t.retryRun("s 1");
+    await t.messageVersions("s 1", "m/2");
+    await t.sessionVersions("s 1");
+    await t.activateMessageVersion("s 1", "m/2", "ver/1");
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /sessions/s%201/messages/m%2F1/edit",
+      "POST /sessions/s%201/messages/m%2F2/regenerate",
+      "POST /sessions/s%201/runs/retry",
+      "GET /sessions/s%201/messages/m%2F2/versions",
+      "GET /sessions/s%201/versions",
+      "POST /sessions/s%201/messages/m%2F2/versions/ver%2F1/activate",
+    ]);
+    expect(JSON.parse(calls[0].body!)).toEqual({ content: "nuovo testo", thinking: "deep" });
+    expect(JSON.parse(calls[1].body!)).toEqual({ thinking: "auto" });
+    expect(JSON.parse(calls[2].body!)).toEqual({});
   });
 });
 
@@ -594,6 +660,19 @@ describe("HttpTransport channels and mail accounts", () => {
     expect(out.pinned_at).toBe("2026-12-14T10:00:00Z");
     expect(`${calls[0].method} ${calls[0].url}`).toBe("PATCH /sessions/s%2F1");
     expect(JSON.parse(calls[0].body!)).toEqual({ pinned: true, archived: false });
+  });
+
+  it("includes knowledge_collections in POST /sessions/{id}/runs only when non-empty", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      return new Response(JSON.stringify({ run_id: "r1", session_id: "s1", status: "running" }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.startRun("s1", "Domanda", undefined, undefined, undefined, ["col-1", "col-2"]);
+    await t.startRun("s1", "Domanda libera", undefined, undefined, undefined, []);
+    expect(JSON.parse(calls[0].body!)).toEqual({ input: "Domanda", knowledge_collections: ["col-1", "col-2"] });
+    expect(JSON.parse(calls[1].body!)).toEqual({ input: "Domanda libera" });
   });
 
   it("sends Accept-Language from the active locale and parses structured ApiError code/params", async () => {

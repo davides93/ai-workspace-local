@@ -6,6 +6,7 @@
 //! session and message IDs, and persist each session in one SQLite transaction so FTS5 indexes
 //! imported messages automatically.
 
+use crate::traces::Redactor;
 use aiw_core::{
     api::{Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, RUN_ERROR_MESSAGE},
     datetime::{format_rfc3339_utc, parse_rfc3339, SecondsFormat},
@@ -292,6 +293,38 @@ pub fn export_bulk(items: Vec<(Session, Vec<ChatMessage>)>) -> Result<ChatExport
         content: serde_json::to_string_pretty(&doc)?,
         session_count: count,
     })
+}
+
+/// Masks, with the existing [`Redactor`], the secrets that a conversation may contain: message text, reasoning,
+/// tool-call arguments and tool output. An export leaves this computer, so it never carries a stored secret.
+pub fn redact_messages(redactor: &Redactor, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    messages
+        .into_iter()
+        .map(|mut m| {
+            m.content = redactor.apply(&m.content);
+            m.reasoning = m.reasoning.map(|r| redactor.apply(&r));
+            if let Some(calls) = m.tool_calls.as_mut() {
+                for c in calls.iter_mut() {
+                    c.arguments = redactor.apply(&c.arguments);
+                }
+            }
+            m
+        })
+        .collect()
+}
+
+/// An imported file is untrusted: system/developer messages and the reserved internal message names (`aiw.*`:
+/// run errors, blocked prompts, handoffs) are dropped, so a file cannot forge an internal message or inject
+/// instructions into the history of a chat.
+fn sanitize_imported(batch: &mut ParsedImportBatch) {
+    for ps in &mut batch.sessions {
+        ps.messages.retain(|m| m.role != "system" && m.role != "developer");
+        for m in &mut ps.messages {
+            if m.name.as_deref().is_some_and(|n| n.trim().to_ascii_lowercase().starts_with("aiw.")) {
+                m.name = None;
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ multi-format import
@@ -874,10 +907,11 @@ fn parse_openwebui_one(item: &Value, now: &str) -> std::result::Result<ParsedImp
 
 /// Assigns fresh session and message IDs to a parsed batch, remapping intra-batch parent/fork references,
 /// and persists each session with its messages via `persist`.
-pub fn materialize_and_persist<F>(batch: ParsedImportBatch, target_agent_id: &str, mut persist: F) -> ChatImportReport
+pub fn materialize_and_persist<F>(mut batch: ParsedImportBatch, target_agent_id: &str, mut persist: F) -> ChatImportReport
 where
     F: FnMut(&Session, &[ChatMessage]) -> Result<()>,
 {
+    sanitize_imported(&mut batch);
     // Pre-assign fresh IDs so parent_id / fork_message_id within the same batch can be remapped cleanly.
     let mut session_id_map: HashMap<String, String> = HashMap::new();
     let mut message_id_map: HashMap<String, String> = HashMap::new();
@@ -930,6 +964,8 @@ where
             profile: None,
             mode: None,
             routing_mode: None,
+            inference_overrides: None,
+            system_prompt: None,
         };
 
         let msgs: Vec<ChatMessage> = ps
@@ -986,6 +1022,8 @@ mod tests {
             profile: None,
             mode: None,
             routing_mode: None,
+            inference_overrides: None,
+            system_prompt: None,
         }
     }
 
@@ -1103,7 +1141,9 @@ mod tests {
         assert_eq!(new_child.archived_at.as_deref(), Some("2026-06-02T00:00:00Z"));
 
         let stored_parent_msgs = store.messages(&new_parent.id).unwrap();
-        assert_eq!(stored_parent_msgs.len(), 3);
+        // The stored RUN_ERROR system message is not re-importable: an imported file cannot forge internal messages.
+        assert_eq!(stored_parent_msgs.len(), 2);
+        assert!(stored_parent_msgs.iter().all(|m| m.role != "system"));
         assert_ne!(stored_parent_msgs[0].id, "msg_1");
         assert_eq!(new_child.fork_message_id.as_deref(), Some(stored_parent_msgs[0].id.as_str()));
         assert_eq!(stored_parent_msgs[1].reasoning.as_deref(), Some("Check migrations first."));

@@ -269,8 +269,10 @@ impl EvalHost for Engine {
                 done: false,
                 persisted: false,
                 origin: None,
+                user_msg_seq: None,
             },
         );
+        let _run_guard = crate::RunCleanupGuard::new(self.clone(), run_id.clone());
         self.0.store.start_run(&run_id, None)?;
 
         let own_budget = agent.budget.clone().unwrap_or_default();
