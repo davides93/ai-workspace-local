@@ -299,6 +299,29 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+.bkp-divider {
+  border-top: 1px solid var(--line);
+}
+.bkp-agent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.bkp-agent-row select {
+  max-width: 260px;
+}
+.bkp-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.bkp-failures {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--fs-sm);
+  color: var(--warn);
+}
 
 .set-privacy-state {
   margin: 0;

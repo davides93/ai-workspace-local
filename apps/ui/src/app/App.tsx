@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
 import { ViewRequestPrompt } from "../features/browser/ViewRequestPrompt";
+import { hasTemporaryChatParam, isMarkedEphemeral, openTemporaryChat } from "../features/chat/openTemporaryChat";
 import { CollaboratorsSheet } from "../features/collaborators/CollaboratorsSheet";
 import { onOpenCollaboratorsSheet } from "../features/collaborators/openCollaboratorsSheet";
 import { McpElicitationCenter } from "../features/mcp/McpElicitationCenter";
@@ -58,14 +59,40 @@ export function App() {
     if (gate === "redirect") navigate(SIMPLE_HOME, { replace: true });
   }, [gate]);
   // Remember the open chat before the rail renders, so its Workspace link always points at it.
-  if (resolved?.route.id === "chat" && resolved.params.sessionId) rememberChatSession(resolved.params.sessionId);
+  // Never persist ephemeral (temporary) session IDs in navigation memory.
+  if (resolved?.route.id === "chat" && resolved.params.sessionId && !isMarkedEphemeral(resolved.params.sessionId)) {
+    rememberChatSession(resolved.params.sessionId);
+  }
   useDownloadsWatcher();
+
+  // Deep-link support: `?temporary-chat=true` opens directly into a temporary chat.
+  useEffect(() => {
+    if (hasTemporaryChatParam(location.search, location.hash) && current !== "chat") {
+      openTemporaryChat();
+      navigate("/chat?temporary-chat=true", { replace: true });
+    }
+  }, [current]);
 
   useHotkey({ key: "k", mod: true }, (e) => {
     e.preventDefault();
     setMoreOpen(false);
     setPaletteOpen((o) => !o);
   });
+
+  // Global shortcut: Ctrl+Shift+' / Cmd+Shift+' starts a new temporary chat.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return;
+      if (e.key !== "'" && e.key !== '"' && e.code !== "Quote") return;
+      e.preventDefault();
+      setMoreOpen(false);
+      setPaletteOpen(false);
+      openTemporaryChat();
+      if (!/^#\/chat(\/|\?|$)/.test(location.hash)) navigate("/chat?temporary-chat=true");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Anything in the app can ask for the palette (`openPalette()`), e.g. the tile of the Panoramica.
   useEffect(

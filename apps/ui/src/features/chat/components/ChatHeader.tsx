@@ -52,6 +52,7 @@ export const ChatHeader = memo(function ChatHeader({
   routingMode,
   running,
   simple = false,
+  temporary,
   sessionsButton,
   onOpenOptions,
   onOpenModelControls,
@@ -76,6 +77,13 @@ export const ChatHeader = memo(function ChatHeader({
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
+  /** Present when the current conversation is an in-memory temporary chat (draft or active). */
+  temporary?: {
+    canSave: boolean;
+    saving: boolean;
+    onSave: () => void;
+    onClose: () => void;
+  };
   /** Simple interface: opens the options of the conversation (model, approval, reasoning, voice); the model button of the header. */
   onOpenOptions?: () => void;
   /** Developer interface: opens the right-hand Inspector and focuses the model selector. */
@@ -114,9 +122,35 @@ export const ChatHeader = memo(function ChatHeader({
             onClick={sessionsButton.onClick}
           />
         )}
-        <h2 className="ws-title" title={session?.title}>
-          {session?.title ?? t("chat.workspace")}
+        <h2 className="ws-title" title={session?.title ?? (temporary ? t("chat.chat_temporanea_badge") : undefined)}>
+          {session?.title ?? (temporary ? t("chat.chat_temporanea_badge") : t("chat.workspace"))}
         </h2>
+        {temporary && (
+          <Pill tone="warn" title={t("chat.chat_temporanea_badge_hint")} className="ws-temp-pill">
+            <Icon name="clock" size={13} />
+            {t("chat.chat_temporanea_badge")}
+          </Pill>
+        )}
+        {temporary?.canSave && (
+          <Button
+            size="sm"
+            variant="primary"
+            icon="download"
+            className="ws-temp-save-btn"
+            disabled={temporary.saving || running}
+            onClick={temporary.onSave}
+          >
+            {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
+          </Button>
+        )}
+        {temporary && (
+          <IconButton
+            icon="close"
+            aria-label={t("chat.chiudi_chat_temporanea")}
+            title={t("chat.chiudi_chat_temporanea")}
+            onClick={temporary.onClose}
+          />
+        )}
         {running && (
           <Pill tone="run">
             <Led tone="run" small decorative />

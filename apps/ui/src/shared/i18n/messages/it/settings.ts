@@ -305,4 +305,14 @@ export const settingsIt = {
   "settings.modifiche_non_salvate_nascoste_posta":
     "Hai modifiche non salvate negli account di posta (sezione nascosta dalla ricerca).",
   "settings.mostra_sezione": "Mostra sezione",
+  "settings.chat_portabili_titolo": "Esportazione e importazione chat portabili",
+  "settings.chat_portabili_descrizione":
+    "Esporta tutte le tue conversazioni in un unico file JSON portabile (senza segreti né credenziali) oppure importa cronologie da AI Workspace, ChatGPT o Open WebUI.",
+  "settings.chat_includi_archiviate": "Includi chat archiviate",
+  "settings.chat_esporta_tutte": "Esporta tutte le chat",
+  "settings.chat_esportate": "{n, plural, one {Esportata # chat in {file}} other {Esportate # chat in {file}}}",
+  "settings.chat_importa_agente": "Agente per le chat importate",
+  "settings.chat_importa_agente_default": "Predefinito del workspace",
+  "settings.chat_importa_pulsante": "Importa chat (.json)",
+  "settings.chat_importa_riepilogo": "Formato rilevato: {format} · Importate: {imported} · Non riuscite: {failed}",
 } as const;

@@ -299,4 +299,14 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.modifiche_non_salvate_nascoste_posta":
     "You have unsaved changes in mail accounts (section hidden by search).",
   "settings.mostra_sezione": "Show section",
+  "settings.chat_portabili_titolo": "Portable chat export and import",
+  "settings.chat_portabili_descrizione":
+    "Export all your conversations into one portable JSON file (without secrets or credentials) or import chat history from AI Workspace, ChatGPT, or Open WebUI.",
+  "settings.chat_includi_archiviate": "Include archived chats",
+  "settings.chat_esporta_tutte": "Export All Chats",
+  "settings.chat_esportate": "{n, plural, one {Exported # chat to {file}} other {Exported # chats to {file}}}",
+  "settings.chat_importa_agente": "Agent for imported chats",
+  "settings.chat_importa_agente_default": "Workspace default",
+  "settings.chat_importa_pulsante": "Import Chats (.json)",
+  "settings.chat_importa_riepilogo": "Detected format: {format} · Imported: {imported} · Failed: {failed}",
 };

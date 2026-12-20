@@ -349,7 +349,11 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
         .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
+        .route("/api/sessions/export", get(export_all_sessions))
+        .route("/api/sessions/import", post(import_sessions).layer(DefaultBodyLimit::max(CHAT_IMPORT_BODY_LIMIT)))
         .route("/api/sessions/{id}", get(get_session).patch(patch_session).delete(delete_session))
+        .route("/api/sessions/{id}/save", post(save_session))
+        .route("/api/sessions/{id}/export", get(export_session))
         .route("/api/sessions/{id}/branch", post(branch_session))
         .route("/api/sessions/{id}/split", post(split_session))
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
@@ -960,12 +964,20 @@ struct NewSession {
     title: Option<String>,
     /// none | worktree
     isolation: Option<String>,
+    #[serde(default)]
+    temporary: bool,
 }
 async fn create_session(State(s): State<AppState>, Json(b): Json<NewSession>) -> ApiResult<Session> {
     let e = s.engine.clone();
-    let out = tokio::task::spawn_blocking(move || e.create_session_with(&b.agent_id, b.title, b.isolation.as_deref()))
-        .await
-        .map_err(Error::other)??;
+    let out =
+        tokio::task::spawn_blocking(move || e.create_session_with_temporary(&b.agent_id, b.title, b.isolation.as_deref(), b.temporary))
+            .await
+            .map_err(Error::other)??;
+    ok(out)
+}
+async fn save_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.save_temporary_session(&id)).await.map_err(Error::other)??;
     ok(out)
 }
 async fn get_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Session> {
@@ -1063,7 +1075,18 @@ struct BranchSession {
     mode: Option<aiw_engine::BranchMode>,
     topic: Option<String>,
 }
-async fn branch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<BranchSession>) -> ApiResult<Session> {
+async fn branch_session(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<BranchSession>,
+) -> ApiResult<Session> {
+    // `suffix_extract` deletes messages from the parent (and stops its run): like rewind, it is for the owner only.
+    if matches!(b.mode, Some(aiw_engine::BranchMode::SuffixExtract)) && !owner {
+        return Err(ApiError(Error::Denied(
+            "separare un thread cancella messaggi dalla chat originale: serve l'accesso completo di questo computer".into(),
+        )));
+    }
     ok(s.engine.fork_session(
         &id,
         aiw_engine::BranchOptions {
@@ -1122,6 +1145,42 @@ async fn delete_session(State(s): State<AppState>, Path(id): Path<String>) -> Ap
 }
 async fn messages(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<ChatMessage>> {
     ok(s.engine.messages(&id)?)
+}
+/// Request body cap for `POST /api/sessions/import`: raw JSON string + envelope overhead.
+const CHAT_IMPORT_BODY_LIMIT: usize = aiw_engine::chat_io::CHAT_IMPORT_MAX_BYTES + (7 << 20);
+#[derive(Deserialize, Default)]
+struct ExportSessionQuery {
+    format: Option<String>,
+}
+#[derive(Deserialize, Default)]
+struct ExportAllSessionsQuery {
+    include_archived: Option<bool>,
+}
+async fn export_session(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<ExportSessionQuery>,
+) -> ApiResult<aiw_core::api::ChatExportFile> {
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.export_session(&id, q.format.as_deref())).await.map_err(Error::other)??;
+    ok(out)
+}
+async fn export_all_sessions(
+    State(s): State<AppState>,
+    Query(q): Query<ExportAllSessionsQuery>,
+) -> ApiResult<aiw_core::api::ChatExportFile> {
+    let e = s.engine.clone();
+    let include_archived = q.include_archived.unwrap_or(false);
+    let out = tokio::task::spawn_blocking(move || e.export_all_sessions(include_archived)).await.map_err(Error::other)??;
+    ok(out)
+}
+async fn import_sessions(
+    State(s): State<AppState>,
+    Json(req): Json<aiw_core::api::ChatImportRequest>,
+) -> ApiResult<aiw_core::api::ChatImportReport> {
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.import_sessions(&req)).await.map_err(Error::other)??;
+    ok(out)
 }
 #[derive(Deserialize)]
 struct EditMessageBody {
@@ -2519,6 +2578,8 @@ mod tests_browser;
 #[cfg(test)]
 mod tests_channels;
 #[cfg(test)]
+mod tests_chat_io;
+#[cfg(test)]
 mod tests_errors;
 #[cfg(test)]
 mod tests_eval;
@@ -2552,6 +2613,8 @@ mod tests_remote;
 mod tests_security;
 #[cfg(test)]
 mod tests_tasks;
+#[cfg(test)]
+mod tests_temporary;
 #[cfg(test)]
 mod tests_threads;
 #[cfg(test)]

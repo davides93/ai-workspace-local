@@ -34,6 +34,10 @@ import type {
   ChannelPatch,
   ChannelStatus,
   ChannelTestResult,
+  ChatExportFile,
+  ChatExportFormat,
+  ChatImportReport,
+  ChatImportRequest,
   ChatMessage,
   CheckpointInfo,
   CommandAnalysis,
@@ -268,7 +272,14 @@ export interface Transport {
 
   sessions(query?: SessionsQuery): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
-  createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }): Promise<Session>;
+  createSession(input: {
+    agent_id: string;
+    title?: string;
+    isolation?: "none" | "worktree";
+    temporary?: boolean;
+  }): Promise<Session>;
+  /** Promotes an in-memory temporary session into persistent SQLite history. */
+  saveSession(id: string): Promise<Session>;
   renameSession(id: string, title: string): Promise<Session>;
   /** Switches the model of a conversation (a profile id); `null` goes back to the agent's own profile. */
   setSessionProfile(id: string, profile: string | null): Promise<Session>;
@@ -279,6 +290,12 @@ export interface Transport {
   patchSession(id: string, patch: SessionPatchInput): Promise<Session>;
   branchSession(id: string, input?: BranchSessionInput): Promise<Session>;
   deleteSession(id: string): Promise<void>;
+  /** Exports one session as portable JSON, Markdown, or plain text. */
+  exportSession(id: string, format: ChatExportFormat): Promise<ChatExportFile>;
+  /** Exports all user sessions as one portable JSON file (optionally including archived chats). */
+  exportAllSessions(opts?: { include_archived?: boolean }): Promise<ChatExportFile>;
+  /** Imports chats from portable workspace JSON, Open WebUI JSON, or ChatGPT JSON. */
+  importSessions(req: ChatImportRequest): Promise<ChatImportReport>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;
   worktreeDiscard(sessionId: string): Promise<void>;

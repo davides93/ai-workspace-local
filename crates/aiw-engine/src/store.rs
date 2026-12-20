@@ -295,6 +295,7 @@ fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         profile: None,
         mode: None,
         routing_mode: None,
+        ephemeral: false,
         inference_overrides: None,
         system_prompt: None,
     })
@@ -872,6 +873,130 @@ impl Store {
             .map_err(db)?;
         Ok(())
     }
+    /// Atomically persists a temporary (in-memory) session and all of its messages, compaction
+    /// checkpoint, per-session settings, runs, events, and feedback inside one SQLite transaction.
+    /// Inserting rows into `messages` automatically fires `messages_ai` to populate `messages_fts`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn save_temporary_session_atomic(
+        &self,
+        s: &Session,
+        messages: &[(i64, ChatMessage)],
+        compaction: Option<&CompactionCheckpoint>,
+        runs: &[RunRow],
+        run_events: &HashMap<String, Vec<SeqEvent>>,
+        feedback: &[Feedback],
+    ) -> Result<()> {
+        let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        tx.execute(
+            "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+             ON CONFLICT(id) DO UPDATE SET
+               title=excluded.title,
+               agent_id=excluded.agent_id,
+               updated_at=excluded.updated_at,
+               last_status=excluded.last_status,
+               kind=excluded.kind,
+               parent_id=excluded.parent_id,
+               fork_message_id=excluded.fork_message_id,
+               topic=excluded.topic,
+               pinned_at=excluded.pinned_at,
+               archived_at=excluded.archived_at",
+            params![
+                s.id,
+                s.title,
+                s.agent_id,
+                s.created_at,
+                s.updated_at,
+                s.last_status,
+                kind,
+                s.parent_id,
+                s.fork_message_id,
+                s.topic,
+                s.pinned_at,
+                s.archived_at
+            ],
+        )
+        .map_err(db)?;
+        for (seq, m) in messages {
+            let json = serde_json::to_string(m)?;
+            tx.execute("INSERT OR REPLACE INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)", params![m.id, s.id, seq, json])
+                .map_err(db)?;
+        }
+        if let Some(cp) = compaction {
+            tx.execute(
+                "INSERT INTO compaction_checkpoints(session_id, up_to_seq, summary, created_at)
+                 VALUES(?1, ?2, ?3, ?4)
+                 ON CONFLICT(session_id) DO UPDATE SET
+                   up_to_seq = excluded.up_to_seq,
+                   summary = excluded.summary,
+                   created_at = excluded.created_at",
+                params![s.id, cp.up_to_seq, cp.summary, cp.created_at],
+            )
+            .map_err(db)?;
+        }
+        let now = aiw_core::now_rfc3339();
+        if let Some(p) = &s.profile {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params!["session_profile", s.id, serde_json::to_string(p)?, now],
+            )
+            .map_err(db)?;
+        }
+        if let Some(m) = &s.mode {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params!["session_mode", s.id, serde_json::to_string(m)?, now],
+            )
+            .map_err(db)?;
+        }
+        if let Some(rm) = &s.routing_mode {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params!["session_routing_mode", s.id, serde_json::to_string(rm)?, now],
+            )
+            .map_err(db)?;
+        }
+        for r in runs {
+            tx.execute(
+                "INSERT OR REPLACE INTO runs(id,session_id,status,started_at,finished_at) VALUES(?1,?2,?3,?4,?5)",
+                params![r.id, s.id, r.status, r.started_at, r.finished_at],
+            )
+            .map_err(db)?;
+        }
+        for (run_id, evs) in run_events {
+            for e in evs {
+                tx.execute(
+                    "INSERT OR REPLACE INTO events(run_id,seq,json) VALUES(?1,?2,?3)",
+                    params![run_id, e.seq as i64, serde_json::to_string(&e.event)?],
+                )
+                .map_err(db)?;
+                if matches!(
+                    &e.event.event,
+                    aiw_core::events::AgEvent::Custom { name, .. } if name == aiw_agent::runner::IMAGE_EVENT
+                ) {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO session_image_events(session_id, run_id, seq) VALUES(?1, ?2, ?3)",
+                        params![s.id, run_id, e.seq as i64],
+                    )
+                    .map_err(db)?;
+                }
+            }
+        }
+        for f in feedback {
+            tx.execute(
+                "INSERT INTO feedback(id,session_id,message_id,run_id,rating,note,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(session_id,message_id) DO UPDATE SET rating=excluded.rating, note=excluded.note, run_id=excluded.run_id, created_at=excluded.created_at",
+                params![f.id, s.id, f.message_id, f.run_id, f.rating, f.note, f.created_at],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
     /// Changes only the title: renaming is not activity, so `updated_at` (the sort key) stays.
     pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
         let n = self.conn.lock().unwrap().execute("UPDATE sessions SET title=?2 WHERE id=?1", params![id, title]).map_err(db)?;
@@ -1112,6 +1237,40 @@ impl Store {
         }
         tx.commit().map_err(db)
     }
+    /// Persists a newly imported session and all its ordered messages in a single SQLite transaction.
+    /// Existing rows are never overwritten; `messages_ai` trigger indexes every message into `messages_fts`.
+    pub fn import_session_with_messages(&self, s: &Session, msgs: &[ChatMessage]) -> Result<()> {
+        let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        tx.execute(
+            "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                s.id,
+                s.title,
+                s.agent_id,
+                s.created_at,
+                s.updated_at,
+                s.last_status,
+                kind,
+                s.parent_id,
+                s.fork_message_id,
+                s.topic,
+                s.pinned_at,
+                s.archived_at
+            ],
+        )
+        .map_err(db)?;
+        for (i, m) in msgs.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+                params![m.id, s.id, (i + 1) as i64, serde_json::to_string(m)?],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
     /// Rewrites a stored message in place (same id and position).
     pub fn replace_message(&self, session_id: &str, m: &ChatMessage) -> Result<()> {
         let c = self.conn.lock().unwrap();
@@ -1151,6 +1310,9 @@ impl Store {
         msgs: &[ChatMessage],
         child_checkpoint: Option<(i64, &str)>,
         remove_from_parent_seq: Option<i64>,
+        // Per-session settings stored as documents (profile, routing mode, ...): written in the same transaction as the
+        // child, so a failure can never leave a child without e.g. its «Solo locale» routing.
+        docs: &[(&str, serde_json::Value)],
     ) -> Result<()> {
         let kind = if child.kind.trim().is_empty() { "user" } else { child.kind.as_str() };
         let mut c = self.conn.lock().unwrap();
@@ -1193,7 +1355,18 @@ impl Store {
             tx.execute("DELETE FROM compaction_checkpoints WHERE session_id=?1 AND up_to_seq >= ?2", params![parent_id, remove_seq])
                 .map_err(db)?;
         }
-        tx.commit().map_err(db)
+        for (doc_kind, value) in docs {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params![doc_kind, child.id, serde_json::to_string(value)?, aiw_core::now_rfc3339()],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)?;
+        if !docs.is_empty() {
+            self.doc_revision.fetch_add(1, Ordering::Release);
+        }
+        Ok(())
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         #[cfg(test)]
@@ -1845,6 +2018,7 @@ mod tests {
             profile: None,
             mode: None,
             routing_mode: None,
+            ephemeral: false,
             inference_overrides: None,
             system_prompt: None,
         };

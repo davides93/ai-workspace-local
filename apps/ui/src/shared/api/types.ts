@@ -890,10 +890,41 @@ export interface Session {
   mode?: PolicyMode;
   /** Hybrid routing override for this conversation only. A chat can only tighten the effective mode. */
   routing_mode?: RoutingMode;
+  /** True when the session lives only in memory (temporary chat) and has not been saved to history. */
+  ephemeral?: boolean;
   /** Sampling and context overrides chosen for this conversation only; absent: the profile's own parameters. */
   inference_overrides?: InferenceOverrides;
   /** System prompt override chosen for this conversation only; absent: the agent's own system prompt. */
   system_prompt?: string;
+}
+
+export type ChatExportFormat = "json" | "md" | "txt";
+
+export interface ChatExportFile {
+  file_name: string;
+  mime_type: string;
+  format: ChatExportFormat;
+  content: string;
+  session_count: number;
+}
+
+export interface ChatImportRequest {
+  content: string;
+  agent_id?: string;
+}
+
+export interface ChatImportFailure {
+  index: number;
+  title?: string;
+  reason: string;
+}
+
+export interface ChatImportReport {
+  format: "aiw" | "chatgpt" | "openwebui" | (string & {});
+  imported: number;
+  failed: number;
+  sessions: Session[];
+  failures: ChatImportFailure[];
 }
 
 export interface WorktreeInfo {

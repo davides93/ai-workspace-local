@@ -28,6 +28,7 @@ import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
+import { ExportChatMenu } from "./ExportChatMenu";
 import { SessionOverridesFields } from "./SessionOverridesFields";
 
 const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
@@ -188,6 +189,7 @@ export function ConversationOptions({
         <Button icon="edit" onClick={startRename}>
           {t("chat.rinomina")}
         </Button>
+        <ExportChatMenu session={session} variant="button" />
         {onDeleted && (
           <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>
             {t("chat.elimina_chat")}

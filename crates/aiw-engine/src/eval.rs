@@ -269,6 +269,7 @@ impl EvalHost for Engine {
                 done: false,
                 persisted: false,
                 origin: None,
+                ephemeral: false,
                 user_msg_seq: None,
             },
         );

@@ -16,6 +16,7 @@ mod browser_view;
 pub use browser_live::{Frame as BrowserFrame, HumanInput as BrowserInput, LiveState as BrowserState};
 pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserViewStatus};
 pub mod channels;
+pub mod chat_io;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
@@ -44,6 +45,10 @@ pub mod router;
 pub mod routing;
 mod secrets;
 pub mod store;
+mod temporary;
+
+/// What the audit log keeps of a tool call or an approval in a temporary chat: that it happened, never its content.
+pub(crate) const TEMPORARY_AUDIT_DETAIL: &str = "(chat temporanea: contenuto non registrato)";
 pub mod tls;
 pub mod tokens;
 pub mod topics;
@@ -146,6 +151,8 @@ pub(crate) struct RunHandle {
     persisted: bool,
     /// Who started the run, for the runs the server starts for a person (see [`RunOrigin`]).
     origin: Option<RunOrigin>,
+    /// True when this run belongs to an in-memory temporary session (events are never persisted to SQLite).
+    ephemeral: bool,
     /// Store `seq` of the in-flight user message persisted by `start_run_body`, if any.
     user_msg_seq: Option<i64>,
 }
@@ -374,6 +381,8 @@ pub(crate) struct Inner {
     /// OAuth sign-ins in progress, by `state` (see `mcp_oauth`).
     pub oauth_pending: Mutex<HashMap<String, mcp_oauth::PendingAuth>>,
     pub store: Store,
+    /// In-memory temporary chat sessions (never written to SQLite until explicitly saved).
+    pub(crate) temporary: Mutex<temporary::TemporaryStore>,
     /// The key of the secrets at rest and what it says about them (see [`vault`]).
     pub vault: Arc<vault::Vault>,
     pub runs: Mutex<HashMap<String, RunHandle>>,
@@ -623,6 +632,7 @@ impl Engine {
             secret_requests: Default::default(),
             oauth_pending: Default::default(),
             store,
+            temporary: Default::default(),
             vault,
             runs: Default::default(),
             approvals: Default::default(),
@@ -697,6 +707,7 @@ impl Engine {
         engine.resume_workflows();
         if !opts.offline {
             engine.start_background();
+            engine.start_temporary_eviction();
             engine.start_update_checks();
             // Channels connect only in a process that stays up (the daemon; the app shell asks for it): a one-shot
             // command of the CLI must not start a second connection next to the one of the running app.
@@ -1853,6 +1864,54 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ sessions & runs
+    /// Whether `id` is currently an in-memory temporary session.
+    pub fn is_temporary_session(&self, id: &str) -> bool {
+        self.evict_expired_temporary_sessions();
+        self.0.temporary.lock().unwrap().contains(id)
+    }
+
+    /// Sets the idle TTL used for evicting inactive temporary sessions from memory.
+    pub fn set_temporary_session_ttl(&self, ttl: Duration) {
+        self.0.temporary.lock().unwrap().set_ttl(ttl);
+    }
+
+    /// Evicts idle temporary sessions whose last activity is older than the configured TTL
+    /// and that have no active run. Returns the evicted session IDs.
+    pub fn evict_expired_temporary_sessions(&self) -> Vec<String> {
+        let active_sessions: HashSet<String> = {
+            let runs = self.0.runs.lock().unwrap();
+            runs.values().filter(|h| !h.done).filter_map(|h| h.session_id.clone()).collect()
+        };
+        let evicted = self.0.temporary.lock().unwrap().evict_expired(&active_sessions);
+        if !evicted.is_empty() {
+            let mut runs = self.0.runs.lock().unwrap();
+            runs.retain(|_, h| h.session_id.as_deref().is_none_or(|sid| !evicted.iter().any(|e| e == sid)));
+            let mut allow = self.0.session_allow.lock().unwrap();
+            let mut consent = self.0.session_image_consent.lock().unwrap();
+            for id in &evicted {
+                allow.remove(id);
+                consent.remove(id);
+            }
+        }
+        evicted
+    }
+
+    /// Periodically sweeps expired idle temporary sessions in the background.
+    fn start_temporary_eviction(&self) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
+        let weak = Arc::downgrade(&self.0);
+        handle.spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(60));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let Some(inner) = weak.upgrade() else { break };
+                Engine(inner).evict_expired_temporary_sessions();
+            }
+        });
+    }
+
     pub fn sessions(&self) -> Result<Vec<Session>> {
         self.sessions_filtered(None, false)
     }
@@ -1880,6 +1939,11 @@ impl Engine {
         Ok(list)
     }
     pub fn session(&self, id: &str) -> Result<Session> {
+        self.evict_expired_temporary_sessions();
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
         let mut s = self.0.store.session(id)?;
         s.worktree = self.worktree_info(id);
         s.channel = self.channel_session_kinds().remove(id);
@@ -1893,10 +1957,16 @@ impl Engine {
     }
     /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
     fn session_profile(&self, session_id: &str) -> Option<String> {
+        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
+            return entry.session.profile.clone();
+        }
         self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
     }
     /// The approval mode chosen for this conversation alone, if any.
     fn session_mode(&self, session_id: &str) -> Option<String> {
+        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
+            return entry.session.mode.clone();
+        }
         self.0.store.get_doc::<String>("session_mode", session_id).ok().flatten()
     }
     /// Sampling and context overrides chosen for this conversation alone, if any.
@@ -1908,17 +1978,23 @@ impl Engine {
         self.0.store.get_doc::<String>("session_system_prompt", session_id).ok().flatten()
     }
     fn session_topic_suggestion(&self, session_id: &str) -> Option<TopicSuggestion> {
+        if self.0.temporary.lock().unwrap().contains(session_id) {
+            return None;
+        }
         self.0.store.get_doc::<TopicSuggestion>("session_topic_suggestion", session_id).ok().flatten()
     }
     /// The hybrid routing override chosen for this conversation alone, if any.
     pub(crate) fn session_routing_mode(&self, session_id: &str) -> Option<String> {
+        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
+            return entry.session.routing_mode.clone();
+        }
         self.0.store.get_doc::<String>("session_routing_mode", session_id).ok().flatten()
     }
     /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
     /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
     pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        let _ = self.0.store.session(id)?;
-        match mode {
+        let s = self.session(id)?;
+        let next = match mode {
             Some(m) => {
                 let parsed = aiw_core::config::RoutingMode::parse_strict(m).ok_or_else(|| {
                     Error::Invalid(format!("modalità di routing sconosciuta `{m}` (usa local_only, hybrid_ask o hybrid_auto)"))
@@ -1931,8 +2007,19 @@ impl Engine {
                         parsed.as_str()
                     )));
                 }
-                self.0.store.put_doc("session_routing_mode", id, &parsed.as_str().to_string())?;
+                Some(parsed.as_str().to_string())
             }
+            None => None,
+        };
+        if s.ephemeral {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
+            entry.session.routing_mode = next;
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
+        match next {
+            Some(val) => self.0.store.put_doc("session_routing_mode", id, &val)?,
             None => {
                 self.0.store.delete_doc("session_routing_mode", id)?;
             }
@@ -1942,15 +2029,22 @@ impl Engine {
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
     pub fn set_session_profile(&self, id: &str, profile_id: Option<&str>) -> Result<Session> {
-        let s = self.0.store.session(id)?;
-        match profile_id {
-            Some(p) => {
-                if s.agent_id.starts_with(TEAM_PREFIX) {
-                    return Err(Error::Invalid("un team usa i profili dei suoi membri: il modello non si cambia da qui".into()));
-                }
-                self.profile(p).map_err(|_| Error::Invalid(format!("il profilo di inferenza `{p}` non esiste")))?;
-                self.0.store.put_doc("session_profile", id, &p.to_string())?;
+        let s = self.session(id)?;
+        if let Some(p) = profile_id {
+            if s.agent_id.starts_with(TEAM_PREFIX) {
+                return Err(Error::Invalid("un team usa i profili dei suoi membri: il modello non si cambia da qui".into()));
             }
+            self.profile(p).map_err(|_| Error::Invalid(format!("il profilo di inferenza `{p}` non esiste")))?;
+        }
+        if s.ephemeral {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
+            entry.session.profile = profile_id.map(String::from);
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
+        match profile_id {
+            Some(p) => self.0.store.put_doc("session_profile", id, &p.to_string())?,
             None => {
                 self.0.store.delete_doc("session_profile", id)?;
             }
@@ -1964,34 +2058,41 @@ impl Engine {
     /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
     /// stricter of the effective `policy.mode` and the session's agent mode).
     pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
-        let s = self.0.store.session(id)?;
-        match mode {
-            Some(m) => {
-                if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
-                    return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
-                }
-                if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
-                    if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
-                        return Err(Error::Denied(format!(
-                            "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
-                        )));
-                    }
-                }
-                if !owner {
-                    let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
-                    let agent_mode = self.agent(&s.agent_id).ok().map(|a| a.mode);
-                    let ceiling = match agent_mode.as_deref() {
-                        Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
-                        _ => policy_mode.as_str(),
-                    };
-                    if host::mode_rank(m) > host::mode_rank(ceiling) {
-                        return Err(Error::Denied(format!(
-                            "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
-                        )));
-                    }
-                }
-                self.0.store.put_doc("session_mode", id, &m.to_string())?;
+        let s = self.session(id)?;
+        if let Some(m) = mode {
+            if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
+                return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
             }
+            if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+                if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
+                    return Err(Error::Denied(format!(
+                        "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
+                    )));
+                }
+            }
+            if !owner {
+                let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
+                let agent_mode = self.agent(&s.agent_id).ok().map(|a| a.mode);
+                let ceiling = match agent_mode.as_deref() {
+                    Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
+                    _ => policy_mode.as_str(),
+                };
+                if host::mode_rank(m) > host::mode_rank(ceiling) {
+                    return Err(Error::Denied(format!(
+                        "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
+                    )));
+                }
+            }
+        }
+        if s.ephemeral {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
+            entry.session.mode = mode.map(String::from);
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
+        match mode {
+            Some(m) => self.0.store.put_doc("session_mode", id, &m.to_string())?,
             None => {
                 self.0.store.delete_doc("session_mode", id)?;
             }
@@ -2031,8 +2132,23 @@ impl Engine {
     pub fn create_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
         self.create_session_with(agent_id, title, None)
     }
+    /// Creates an in-memory temporary session that never writes to SQLite until explicitly saved.
+    pub fn create_temporary_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
+        self.create_session_with_temporary(agent_id, title, None, true)
+    }
     /// `isolation: Some("worktree")` gives the session its own git worktree and branch.
     pub fn create_session_with(&self, agent_id: &str, title: Option<String>, isolation: Option<&str>) -> Result<Session> {
+        self.create_session_with_temporary(agent_id, title, isolation, false)
+    }
+    /// Creates a session; when `temporary` is true, the session lives strictly in memory and
+    /// git worktree isolation is disallowed.
+    pub fn create_session_with_temporary(
+        &self,
+        agent_id: &str,
+        title: Option<String>,
+        isolation: Option<&str>,
+        temporary: bool,
+    ) -> Result<Session> {
         match agent_id.strip_prefix(TEAM_PREFIX) {
             Some(team_id) => self.team(team_id).map(|_| ())?,
             None => {
@@ -2041,6 +2157,9 @@ impl Engine {
                     .unwrap_or_else(|| agent_id.strip_prefix(proactive::PROACTIVE_PREFIX).unwrap_or(agent_id));
                 self.agent(base).map(|_| ())?
             }
+        }
+        if temporary && matches!(isolation, Some("worktree")) {
+            return Err(Error::Invalid("l'isolamento in git worktree non è consentito per le chat temporanee".into()));
         }
         let now = now_rfc3339();
         let kind = if agent_id.starts_with(proactive::PROACTIVE_PREFIX) { "internal" } else { "user" };
@@ -2063,9 +2182,15 @@ impl Engine {
             profile: None,
             mode: None,
             routing_mode: None,
+            ephemeral: temporary,
             inference_overrides: None,
             system_prompt: None,
         };
+        if temporary {
+            self.evict_expired_temporary_sessions();
+            self.0.temporary.lock().unwrap().insert(temporary::TemporarySession::new(s.clone()));
+            return Ok(s);
+        }
         match isolation.unwrap_or("none") {
             "none" | "" => {}
             "worktree" if self.agent(isolation::base_agent_id(agent_id)).is_ok_and(|a| a.has_dedicated_workspace()) => {
@@ -2083,6 +2208,42 @@ impl Engine {
         self.0.store.upsert_session(&s)?;
         Ok(s)
     }
+    /// Atomically promotes an in-memory temporary session into SQLite (including messages, FTS5
+    /// indexing, compaction checkpoint, attachments, runs, events, and feedback) and removes the
+    /// in-memory copy. Idempotent if the session is already persisted.
+    pub fn save_temporary_session(&self, id: &str) -> Result<Session> {
+        self.evict_expired_temporary_sessions();
+        let snapshot = {
+            let temp = self.0.temporary.lock().unwrap();
+            temp.get(id).cloned()
+        };
+        let Some(mut entry) = snapshot else {
+            return self.session(id);
+        };
+        if self.active_run(id).is_some() {
+            return Err(Error::Conflict("attendi la fine della risposta in corso prima di salvare la chat nella cronologia".into()));
+        }
+        entry.session.ephemeral = false;
+        let written_attachments = self.persist_temporary_attachments(id, &entry.attachments)?;
+        if let Err(e) = self.0.store.save_temporary_session_atomic(
+            &entry.session,
+            &entry.messages,
+            entry.compaction.as_ref(),
+            &entry.runs,
+            &entry.run_events,
+            &entry.feedback,
+        ) {
+            for p in &written_attachments {
+                let _ = std::fs::remove_file(p);
+            }
+            if !written_attachments.is_empty() {
+                let _ = std::fs::remove_dir(self.attachments_dir(id));
+            }
+            return Err(e);
+        }
+        self.0.temporary.lock().unwrap().remove(id);
+        self.session(id)
+    }
     /// Renames a session; the title is a single trimmed line of at most [`MAX_TITLE_CHARS`].
     pub fn rename_session(&self, id: &str, title: &str) -> Result<Session> {
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2092,17 +2253,28 @@ impl Engine {
         if title.chars().count() > MAX_TITLE_CHARS {
             return Err(Error::Invalid(format!("il titolo supera i {MAX_TITLE_CHARS} caratteri")));
         }
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
+            entry.session.title = title;
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
         self.0.store.rename_session(id, &title)?;
         self.session(id)
     }
     /// Pins or unpins a session in the sidebar.
     pub fn set_session_pinned(&self, id: &str, pinned: bool) -> Result<Session> {
+        if self.is_temporary_session(id) {
+            return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per fissarla".into()));
+        }
         let ts = pinned.then(now_rfc3339);
         self.0.store.set_session_pinned(id, ts.as_deref())?;
         self.session(id)
     }
     /// Archives or unarchives a session.
     pub fn set_session_archived(&self, id: &str, archived: bool) -> Result<Session> {
+        if self.is_temporary_session(id) {
+            return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per archiviarla".into()));
+        }
         let ts = archived.then(now_rfc3339);
         self.0.store.set_session_archived(id, ts.as_deref())?;
         self.session(id)
@@ -2115,11 +2287,21 @@ impl Engine {
                 return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
             }
         }
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
+            entry.session.topic = cleaned;
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
         self.0.store.set_session_topic(id, cleaned.as_deref())?;
         self.session(id)
     }
     /// Dismisses any pending topic-shift suggestion for this session.
     pub fn dismiss_topic_suggestion(&self, id: &str) -> Result<Session> {
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
+            entry.session.topic_suggestion = None;
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
         self.0.store.session(id)?;
         let _ = self.0.store.delete_doc("session_topic_suggestion", id);
         self.session(id)
@@ -2129,6 +2311,73 @@ impl Engine {
     /// lock so it can run concurrently even while the parent session has an active run.
     pub fn branch_session(&self, parent_id: &str, fork_message_id: Option<&str>, title: Option<String>) -> Result<Session> {
         self.fork_session(parent_id, BranchOptions { fork_message_id, title, mode: BranchMode::Prefix, topic: None })
+    }
+    /// Fork of a temporary (in-memory) chat: the child is temporary too and nothing reaches SQLite or the disk.
+    /// Only `prefix` forks exist for these chats: `suffix_extract` rewrites the parent and is not offered.
+    fn fork_temporary_session(&self, parent: &Session, opts: BranchOptions<'_>, explicit_topic: Option<String>) -> Result<Session> {
+        if opts.mode == BranchMode::SuffixExtract {
+            return Err(Error::Invalid("una chat temporanea non si può separare: salvala nella cronologia prima".into()));
+        }
+        let history = self.messages(&parent.id)?;
+        let (copied, resolved_fork_id) = match opts.fork_message_id {
+            Some(mid) => {
+                let pos = history
+                    .iter()
+                    .position(|m| m.id == mid)
+                    .ok_or_else(|| Error::NotFound(format!("messaggio {mid} non trovato nella sessione {}", parent.id)))?;
+                (history[..=pos].to_vec(), Some(mid.to_string()))
+            }
+            None => {
+                let last = history.last().map(|m| m.id.clone());
+                (history, last)
+            }
+        };
+        let branch_title =
+            opts.title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).unwrap_or_else(|| {
+                let base = parent.title.trim();
+                if base.is_empty() || base == "Nuova sessione" {
+                    "Nuovo branch".into()
+                } else {
+                    format!("{base} (branch)")
+                }
+            });
+        let now = now_rfc3339();
+        let child = Session {
+            id: new_id("ses"),
+            title: branch_title,
+            agent_id: parent.agent_id.clone(),
+            created_at: now.clone(),
+            updated_at: now,
+            last_status: None,
+            kind: "user".into(),
+            parent_id: Some(parent.id.clone()),
+            fork_message_id: resolved_fork_id,
+            topic: explicit_topic.or_else(|| parent.topic.clone()),
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
+            worktree: None,
+            channel: None,
+            profile: parent.profile.clone(),
+            mode: parent.mode.clone(),
+            routing_mode: parent.routing_mode.clone(),
+            ephemeral: true,
+            inference_overrides: parent.inference_overrides.clone(),
+            system_prompt: parent.system_prompt.clone(),
+        };
+        let mut entry = temporary::TemporarySession::new(child.clone());
+        if !copied.is_empty() {
+            let cloned: Vec<ChatMessage> = copied
+                .into_iter()
+                .map(|mut m| {
+                    m.id = new_id("msg");
+                    m
+                })
+                .collect();
+            entry.append_messages(&cloned);
+        }
+        self.0.temporary.lock().unwrap().insert(entry);
+        Ok(child)
     }
     /// Unified session forking supporting `prefix` (copy history up to a fork point) and
     /// `suffix_extract` (extract a topic-shifted suffix into a child and remove it from the parent).
@@ -2140,6 +2389,9 @@ impl Engine {
             }
         }
         let parent = self.session(parent_id)?;
+        if parent.ephemeral {
+            return self.fork_temporary_session(&parent, opts, explicit_topic);
+        }
         let history = self.0.store.messages_with_seq(parent_id, 0)?;
         let (selected, resolved_fork_id, child_checkpoint, remove_from_parent_seq) = match opts.mode {
             BranchMode::Prefix => {
@@ -2219,6 +2471,7 @@ impl Engine {
             profile: parent.profile.clone(),
             mode: parent.mode.clone(),
             routing_mode: parent.routing_mode.clone(),
+            ephemeral: parent.ephemeral,
             inference_overrides: parent.inference_overrides.clone(),
             system_prompt: parent.system_prompt.clone(),
         };
@@ -2230,36 +2483,48 @@ impl Engine {
             })
             .collect();
         self.copy_session_attachments(parent_id, &child.id, &cloned_msgs)?;
+        let mut child_docs: Vec<(&str, serde_json::Value)> = Vec::new();
+        if let Some(p) = &parent.profile {
+            child_docs.push(("session_profile", json!(p)));
+        }
+        if let Some(m) = &parent.mode {
+            child_docs.push(("session_mode", json!(m)));
+        }
+        if let Some(m) = &parent.routing_mode {
+            child_docs.push(("session_routing_mode", json!(m)));
+        }
+        if let Some(ov) = &parent.inference_overrides {
+            child_docs.push(("session_inference_overrides", serde_json::to_value(ov)?));
+        }
+        if let Some(sp) = &parent.system_prompt {
+            child_docs.push(("session_system_prompt", json!(sp)));
+        }
         if let Err(e) = self.0.store.create_forked_session(
             &child,
             parent_id,
             &cloned_msgs,
             child_checkpoint.as_ref().map(|(seq, s)| (*seq, s.as_str())),
             remove_from_parent_seq,
+            &child_docs,
         ) {
             self.remove_attachments(&child.id);
             return Err(e);
-        }
-        if let Some(p) = &parent.profile {
-            let _ = self.0.store.put_doc("session_profile", &child.id, p);
-        }
-        if let Some(m) = &parent.mode {
-            let _ = self.0.store.put_doc("session_mode", &child.id, m);
-        }
-        if let Some(m) = &parent.routing_mode {
-            let _ = self.0.store.put_doc("session_routing_mode", &child.id, m);
-        }
-        if let Some(ov) = &parent.inference_overrides {
-            let _ = self.0.store.put_doc("session_inference_overrides", &child.id, ov);
-        }
-        if let Some(sp) = &parent.system_prompt {
-            let _ = self.0.store.put_doc("session_system_prompt", &child.id, sp);
         }
         // If branching was triggered while a topic suggestion was pending, clear the suggestion on the parent.
         let _ = self.0.store.delete_doc("session_topic_suggestion", parent_id);
         self.session(&child.id)
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
+        if self.is_temporary_session(id) {
+            if let Some(run) = self.active_run(id) {
+                let _ = self.cancel_run(&run);
+            }
+            self.0.temporary.lock().unwrap().remove(id);
+            self.0.runs.lock().unwrap().retain(|_, h| h.session_id.as_deref() != Some(id));
+            self.0.session_allow.lock().unwrap().remove(id);
+            self.0.session_image_consent.lock().unwrap().remove(id);
+            return Ok(());
+        }
         self.0.store.session(id)?; // not found: 404, like every other route of a session
                                    // A run still going would keep executing tools for a session that no longer exists.
         if let Some(run) = self.active_run(id) {
@@ -2340,8 +2605,74 @@ impl Engine {
         });
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
+        self.evict_expired_temporary_sessions();
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+            entry.touch();
+            return Ok(entry.messages.iter().map(|(_, m)| m.clone()).collect());
+        }
         self.0.store.session(session_id)?; // an unknown session is not an empty conversation
         self.0.store.messages(session_id)
+    }
+    /// Exports a single session in portable JSON (`json`), Markdown (`md`), or plain text (`txt`).
+    pub fn export_session(&self, session_id: &str, format: Option<&str>) -> Result<ChatExportFile> {
+        let fmt = chat_io::ChatExportFormat::parse(format)?;
+        let mut session = self.session(session_id)?;
+        let redactor = self.redactor();
+        session.title = redactor.apply(&session.title);
+        let messages = chat_io::redact_messages(&redactor, self.0.store.messages(session_id)?);
+        chat_io::export_single(&session, &messages, fmt)
+    }
+    /// Exports all user sessions and their ordered messages into one portable JSON file.
+    /// Excludes internal proactive sessions by default; archived sessions are included only when requested.
+    pub fn export_all_sessions(&self, include_archived: bool) -> Result<ChatExportFile> {
+        let sessions = self.0.store.all_sessions()?;
+        let redactor = self.redactor();
+        let mut items = Vec::new();
+        for mut s in sessions {
+            if s.kind == "internal" || s.agent_id.starts_with(proactive::PROACTIVE_PREFIX) {
+                continue;
+            }
+            if !include_archived && s.archived_at.is_some() {
+                continue;
+            }
+            s.title = redactor.apply(&s.title);
+            let msgs = chat_io::redact_messages(&redactor, self.0.store.messages(&s.id)?);
+            items.push((s, msgs));
+        }
+        chat_io::export_bulk(items)
+    }
+    /// Imports chats from portable workspace JSON, Open WebUI JSON (standard or legacy), or ChatGPT JSON.
+    /// Validates JSON before writing, assigns fresh IDs, binds to the chosen or default agent, and persists
+    /// each session + its messages in one SQLite transaction so FTS5 indexes them automatically.
+    pub fn import_sessions(&self, req: &ChatImportRequest) -> Result<ChatImportReport> {
+        let target_agent = self.resolve_import_agent(req.agent_id.as_deref())?;
+        let batch = chat_io::parse_import_payload(&req.content)?;
+        let report = chat_io::materialize_and_persist(batch, &target_agent, |s, msgs| self.0.store.import_session_with_messages(s, msgs));
+        Ok(report)
+    }
+    fn resolve_import_agent(&self, requested: Option<&str>) -> Result<String> {
+        if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+            match id.strip_prefix(TEAM_PREFIX) {
+                Some(team_id) => {
+                    self.team(team_id)?;
+                    return Ok(id.to_string());
+                }
+                None => {
+                    self.agent(id)?;
+                    return Ok(id.to_string());
+                }
+            }
+        }
+        if let Some(default_id) = self.0.config.get_str("agent.default").filter(|s| !s.trim().is_empty()) {
+            if self.agent(&default_id).is_ok() {
+                return Ok(default_id);
+            }
+        }
+        if self.agent("operator").is_ok() {
+            return Ok("operator".into());
+        }
+        let first = self.agents()?.into_iter().next().ok_or_else(|| Error::Invalid("nessun agente configurato nel workspace".into()))?;
+        Ok(first.id)
     }
 
     // ------------------------------------------------------------------ turn edit, regenerate, retry, versions
@@ -2640,6 +2971,7 @@ impl Engine {
                 persisted: false,
                 origin: None,
                 user_msg_seq: None,
+                ephemeral: false,
             },
         );
         rid
@@ -2674,6 +3006,27 @@ impl Engine {
         if msg.role != "assistant" {
             return Err(Error::Invalid("si possono valutare solo le risposte dell'assistente".into()));
         }
+        if self.is_temporary_session(session_id) {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            let run_id = entry
+                .runs
+                .iter()
+                .rev()
+                .find(|r| r.started_at <= msg.created_at && r.finished_at.as_ref().is_none_or(|f| msg.created_at <= *f))
+                .map(|r| r.id.clone());
+            let saved = entry.upsert_feedback(Feedback {
+                id: new_id("fbk"),
+                session_id: session_id.into(),
+                message_id: message_id.into(),
+                run_id,
+                rating,
+                note,
+                created_at: now_rfc3339(),
+            });
+            // Never write to SQLite, profile_rewards, or trigger reflection for temporary sessions.
+            return Ok(saved);
+        }
         // The run that produced the message is the one running when it was written. Run ids and
         // message times are RFC 3339 with the same precision, so strings compare as instants.
         let run_id = self
@@ -2701,12 +3054,21 @@ impl Engine {
     }
     /// Removes the rating of a message (no error when there is none).
     pub fn delete_feedback(&self, session_id: &str, message_id: &str) -> Result<()> {
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+            entry.delete_feedback(message_id);
+            return Ok(());
+        }
         self.0.store.session(session_id)?;
         self.0.store.delete_feedback(session_id, message_id)?;
         self.forget_feedback_reward(session_id, message_id);
         Ok(())
     }
     pub fn session_feedback(&self, session_id: &str) -> Result<Vec<Feedback>> {
+        self.evict_expired_temporary_sessions();
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+            entry.touch();
+            return Ok(entry.feedback.clone());
+        }
         self.0.store.session(session_id)?;
         self.0.store.session_feedback(session_id)
     }
@@ -2715,7 +3077,7 @@ impl Engine {
         let terminal = ev.is_terminal();
         let image = extract_session_image(run_id, &ev);
         let timed = TimedEvent::now(ev);
-        let mut to_persist = None;
+        let mut to_persist: Option<(Option<String>, bool, Vec<SeqEvent>)> = None;
         let seq = {
             let mut runs = self.0.runs.lock().unwrap();
             let h = runs.entry(run_id.to_string()).or_insert_with(|| RunHandle {
@@ -2726,6 +3088,7 @@ impl Engine {
                 done: false,
                 persisted: false,
                 origin: None,
+                ephemeral: false,
                 user_msg_seq: None,
             });
             let seq = h.events.len() as u64;
@@ -2735,23 +3098,34 @@ impl Engine {
             }
             if terminal {
                 h.done = true;
-                to_persist = Some(h.events.clone());
+                to_persist = Some((h.session_id.clone(), h.ephemeral, h.events.clone()));
             }
             seq
         };
         let _ = self.0.bus.send(RunEventMsg { run_id: run_id.to_string(), seq, event: timed });
-        if let Some(evs) = to_persist {
-            if let Err(e) = self.0.store.save_events(run_id, &evs) {
+        if let Some((sid, ephemeral, evs)) = to_persist {
+            if ephemeral {
+                // A temporary chat keeps its run events in memory only: never in SQLite.
+                if let Some(sid) = sid {
+                    if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(&sid) {
+                        entry.run_events.insert(run_id.to_string(), evs);
+                        entry.touch();
+                    }
+                }
+            } else if let Err(e) = self.0.store.save_events(run_id, &evs) {
                 tracing::warn!(run_id, error = %e, "failed to persist run events before evicting run handle");
             }
             self.0.runs.lock().unwrap().remove(run_id);
         }
     }
 
-    /// Events of a run so far (memory first, then the database for finished runs).
+    /// Events of a run so far (memory first, then temporary sessions, then the database for finished runs).
     pub fn run_events(&self, run_id: &str) -> Vec<SeqEvent> {
         if let Some(h) = self.0.runs.lock().unwrap().get(run_id) {
             return h.events.clone();
+        }
+        if let Some(evs) = self.0.temporary.lock().unwrap().run_events(run_id) {
+            return evs;
         }
         self.0.store.events(run_id).unwrap_or_default()
     }
@@ -2762,12 +3136,21 @@ impl Engine {
         self.session_images_capped(session_id, MAX_SESSION_IMAGE_CHARS)
     }
     fn session_images_capped(&self, session_id: &str, max_chars: usize) -> Result<Vec<SessionImage>> {
-        self.0.store.session(session_id)?; // an unknown session is a 404, not "no images"
+        let temp_runs = self
+            .0
+            .temporary
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|entry| (entry.runs.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), entry.run_events.clone()));
+        if temp_runs.is_none() {
+            self.0.store.session(session_id)?; // an unknown session is a 404, not "no images"
+        }
         let mut out: Vec<SessionImage> = Vec::new();
         let mut total = 0usize;
         let mut seen_runs: HashSet<String> = HashSet::new();
 
-        // Unpersisted in-memory runs first (newest first), then persisted image events from SQLite.
+        // Unpersisted in-memory runs first (newest first), then temporary or SQLite image events.
         let mut in_memory: Vec<(bool, String, Vec<SessionImage>)> = {
             let runs = self.0.runs.lock().unwrap();
             runs.iter()
@@ -2791,17 +3174,34 @@ impl Engine {
         }
 
         if !capped {
-            for (run_id, json) in self.0.store.session_image_events(session_id)? {
-                if seen_runs.contains(&run_id) {
-                    continue;
+            if let Some((run_ids, run_events)) = temp_runs {
+                'temp: for run_id in run_ids.into_iter().rev() {
+                    if seen_runs.contains(&run_id) {
+                        continue;
+                    }
+                    let Some(evs) = run_events.get(&run_id) else { continue };
+                    for ev in evs.iter().rev() {
+                        let Some(img) = extract_session_image(&run_id, &ev.event.event) else { continue };
+                        if total + img.data.len() > max_chars {
+                            break 'temp;
+                        }
+                        total += img.data.len();
+                        out.push(img);
+                    }
                 }
-                let Ok(ev) = serde_json::from_str::<TimedEvent>(&json) else { continue };
-                let Some(img) = extract_session_image(&run_id, &ev.event) else { continue };
-                if total + img.data.len() > max_chars {
-                    break;
+            } else {
+                for (run_id, json) in self.0.store.session_image_events(session_id)? {
+                    if seen_runs.contains(&run_id) {
+                        continue;
+                    }
+                    let Ok(ev) = serde_json::from_str::<TimedEvent>(&json) else { continue };
+                    let Some(img) = extract_session_image(&run_id, &ev.event) else { continue };
+                    if total + img.data.len() > max_chars {
+                        break;
+                    }
+                    total += img.data.len();
+                    out.push(img);
                 }
-                total += img.data.len();
-                out.push(img);
             }
         }
 
@@ -3324,7 +3724,8 @@ impl Engine {
         run_overrides: Option<aiw_core::api::RunOverrides>,
         existing_user_msg: Option<(i64, ChatMessage)>,
     ) -> Result<String> {
-        let mut session = self.0.store.session(session_id)?;
+        let mut session = self.session(session_id)?;
+        let is_temporary = session.ephemeral;
         // 404 is reserved for the session itself: a session whose agent, profile or runtime was
         // removed meanwhile is a conflict the user can fix (the UI must not treat it as deleted).
         let gone = |what: &str, e: Error| match e {
@@ -3432,6 +3833,7 @@ impl Engine {
                     done: false,
                     persisted: false,
                     origin,
+                    ephemeral: is_temporary,
                     user_msg_seq: None,
                 },
             );
@@ -3452,9 +3854,17 @@ impl Engine {
         } else {
             self.save_attachments(session_id, files, vision).await?
         };
-        self.0.store.start_run(&run_id, Some(session_id))?;
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.start_run(&run_id);
+        } else {
+            self.0.store.start_run(&run_id, Some(session_id))?;
+        }
         if let Some((p, choice)) = &routed {
-            self.remember_route(&run_id, &agent.id, &p.id);
+            if !is_temporary {
+                self.remember_route(&run_id, &agent.id, &p.id);
+            }
             self.emit(
                 &run_id,
                 AgEvent::Custom { name: "aiw.route".into(), value: json!({"profile": choice.profile, "reason": choice.reason}) },
@@ -3463,9 +3873,19 @@ impl Engine {
         if let Some(plan) = &route_plan {
             self.emit(&run_id, AgEvent::Custom { name: router::RUNTIME_EVENT.into(), value: router::runtime_event(plan, None) });
         }
-        let checkpoint = self.0.store.compaction_checkpoint(session_id)?;
-        let after_seq = checkpoint.as_ref().map_or(0, |c| c.up_to_seq);
-        let mut stored_after = self.0.store.messages_with_seq(session_id, after_seq)?;
+        let (checkpoint, mut stored_after) = if is_temporary {
+            let temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            let cp = entry.compaction.clone();
+            let after_seq = cp.as_ref().map_or(0, |c| c.up_to_seq);
+            let msgs = entry.messages_after_seq(after_seq);
+            (cp, msgs)
+        } else {
+            let cp = self.0.store.compaction_checkpoint(session_id)?;
+            let after_seq = cp.as_ref().map_or(0, |c| c.up_to_seq);
+            let msgs = self.0.store.messages_with_seq(session_id, after_seq)?;
+            (cp, msgs)
+        };
         if let Some((existing_seq, _)) = &existing_user_msg {
             stored_after.retain(|(s, _)| *s < *existing_seq);
         }
@@ -3494,15 +3914,22 @@ impl Engine {
                 attachments: (!attached.is_empty()).then(|| attached.clone()),
                 created_at: now_rfc3339(),
             };
-            self.0.store.append_messages(session_id, std::slice::from_ref(&msg))?;
-            let seq = self.0.store.max_message_seq(session_id)?;
+            let seq = if is_temporary {
+                let mut temp = self.0.temporary.lock().unwrap();
+                let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+                entry.append_messages(std::slice::from_ref(&msg));
+                entry.max_message_seq()
+            } else {
+                self.0.store.append_messages(session_id, std::slice::from_ref(&msg))?;
+                self.0.store.max_message_seq(session_id)?
+            };
             (msg, seq)
         };
-        if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
-            h.user_msg_seq = Some(user_msg_seq);
-        }
         if let Some(t) = thinking {
             self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
+        }
+        if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
+            h.user_msg_seq = Some(user_msg_seq);
         }
         if session.title == "Nuova sessione" && user_msg.name.is_none() {
             session.title = match attached.first() {
@@ -3512,7 +3939,15 @@ impl Engine {
         }
         session.updated_at = now_rfc3339();
         session.last_status = Some("running".into());
-        self.0.store.upsert_session(&session)?;
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.session.title = session.title.clone();
+            entry.session.updated_at = session.updated_at.clone();
+            entry.session.last_status = session.last_status.clone();
+        } else {
+            self.0.store.upsert_session(&session)?;
+        }
         let mode = self.thinking_for(&profile, thinking);
         // «Consenti per la sessione» never covers a background task: nobody is watching, so each action is confirmed on its
         // own, and what was allowed in the chat of the same session does not carry over either.
@@ -3619,7 +4054,13 @@ impl Engine {
             // reach the model on a later turn.
             if engine.run_error_code(&rid).as_deref() == Some("hook_blocked") {
                 let blocked = ChatMessage { name: Some(BLOCKED_PROMPT_MESSAGE.into()), ..user_msg.clone() };
-                let _ = engine.0.store.replace_message(&session.id, &blocked);
+                if is_temporary {
+                    if let Some(entry) = engine.0.temporary.lock().unwrap().get_mut(&session.id) {
+                        entry.replace_message(&blocked);
+                    }
+                } else {
+                    let _ = engine.0.store.replace_message(&session.id, &blocked);
+                }
             }
             // A run that ended in error leaves it in the history, so that the chat shows the same
             // thing after a reload as it showed live (RUN_ERROR).
@@ -3634,37 +4075,51 @@ impl Engine {
                 attachments: None,
                 created_at: now_rfc3339(),
             }));
-            let _ = engine.0.store.append_messages(&session.id, &stored);
-            if let Some(cp) = &out.compaction {
-                if cp.up_to_seq > 0 && !cp.summary.trim().is_empty() {
-                    let _ = engine.0.store.upsert_compaction_checkpoint(&session.id, cp.up_to_seq, &cp.summary);
+            if is_temporary {
+                if let Some(entry) = engine.0.temporary.lock().unwrap().get_mut(&session.id) {
+                    entry.append_messages(&stored);
+                    if let Some(cp) = &out.compaction {
+                        if cp.up_to_seq > 0 && !cp.summary.trim().is_empty() {
+                            entry.upsert_compaction(cp.up_to_seq, &cp.summary);
+                        }
+                    }
+                    entry.finish_run(&rid, status);
+                    entry.session.last_status = Some(status.into());
+                    entry.session.updated_at = now_rfc3339();
                 }
-            }
-            let _ = engine.0.store.finish_run(&rid, status);
-            let should_update_topic = if let Ok(mut s) = engine.0.store.session(&session.id) {
-                s.last_status = Some(status.into());
-                s.updated_at = now_rfc3339();
-                let _ = engine.0.store.upsert_session(&s);
-                s.kind == "user" && status == "succeeded"
             } else {
-                false
-            };
-            // Run topic classification before rolling summary and cached thread embedding work
-            // inside one background task so there is no post-turn write race on session metadata.
-            let bg_engine = engine.clone();
-            let bg_sid = session.id.clone();
-            tokio::spawn(async move {
-                if should_update_topic {
-                    bg_engine.update_session_topic_bg(&bg_sid);
+                let _ = engine.0.store.append_messages(&session.id, &stored);
+                if let Some(cp) = &out.compaction {
+                    if cp.up_to_seq > 0 && !cp.summary.trim().is_empty() {
+                        let _ = engine.0.store.upsert_compaction_checkpoint(&session.id, cp.up_to_seq, &cp.summary);
+                    }
                 }
-                bg_engine.update_session_summary_bg(&bg_sid).await;
-            });
-            let out_of_budget = engine
-                .run_events(&rid)
-                .iter()
-                .any(|e| matches!(&e.event.event, AgEvent::Custom { name, .. } if name == "aiw.budget_exceeded"));
-            if status == "failed" || out_of_budget {
-                engine.maybe_reflect(&session.id, Some(rid.clone()), learning::ReflectTrigger::Failure);
+                let _ = engine.0.store.finish_run(&rid, status);
+                let should_update_topic = if let Ok(mut s) = engine.0.store.session(&session.id) {
+                    s.last_status = Some(status.into());
+                    s.updated_at = now_rfc3339();
+                    let _ = engine.0.store.upsert_session(&s);
+                    s.kind == "user" && status == "succeeded"
+                } else {
+                    false
+                };
+                // Run topic classification before rolling summary and cached thread embedding work
+                // inside one background task so there is no post-turn write race on session metadata.
+                let bg_engine = engine.clone();
+                let bg_sid = session.id.clone();
+                tokio::spawn(async move {
+                    if should_update_topic {
+                        bg_engine.update_session_topic_bg(&bg_sid);
+                    }
+                    bg_engine.update_session_summary_bg(&bg_sid).await;
+                });
+                let out_of_budget = engine
+                    .run_events(&rid)
+                    .iter()
+                    .any(|e| matches!(&e.event.event, AgEvent::Custom { name, .. } if name == "aiw.budget_exceeded"));
+                if status == "failed" || out_of_budget {
+                    engine.maybe_reflect(&session.id, Some(rid.clone()), learning::ReflectTrigger::Failure);
+                }
             }
             if let Some(ctx) = &task_ctx {
                 // A task goes on, pauses or ends here; it does not follow a handoff (the next agent would run outside it).
@@ -3733,7 +4188,11 @@ impl Engine {
                 attachments: None,
                 created_at: now_rfc3339(),
             };
-            let _ = self.0.store.append_messages(session_id, &[msg]);
+            if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+                entry.append_messages(&[msg]);
+            } else {
+                let _ = self.0.store.append_messages(session_id, &[msg]);
+            }
         };
         if hops >= Self::MAX_HANDOFFS {
             return note(format!("Limite di {} passaggi tra agenti raggiunto: la conversazione si ferma qui.", Self::MAX_HANDOFFS));
@@ -3745,8 +4204,6 @@ impl Engine {
         };
         // The boundary of an agent that is kept apart is checked again here, when the conversation really moves.
         let from_apart = self
-            .0
-            .store
             .session(session_id)
             .ok()
             .and_then(|s| self.agent(isolation::base_agent_id(&s.agent_id)).ok())
@@ -3754,13 +4211,19 @@ impl Engine {
         if from_apart || self.kept_apart(&target) {
             return note(format!("Passaggio a «{}» rifiutato: la conversazione non passa da o verso un agente isolato.", target.name));
         }
-        match self.0.store.session(session_id) {
-            Ok(mut s) => {
-                s.agent_id = to.to_string();
-                s.updated_at = now_rfc3339();
-                let _ = self.0.store.upsert_session(&s);
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+            entry.session.agent_id = to.to_string();
+            entry.session.updated_at = now_rfc3339();
+            entry.touch();
+        } else {
+            match self.0.store.session(session_id) {
+                Ok(mut s) => {
+                    s.agent_id = to.to_string();
+                    s.updated_at = now_rfc3339();
+                    let _ = self.0.store.upsert_session(&s);
+                }
+                Err(_) => return, // the session was deleted meanwhile
             }
-            Err(_) => return, // the session was deleted meanwhile
         }
         self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         let input = format!("[Passaggio da {from_name}] {summary}");
@@ -3966,7 +4429,13 @@ impl Engine {
             action: "approval".into(),
             tool: Some(p.req.tool.clone()),
             decision: Some(if allow { "approved" } else { "rejected" }.into()),
-            detail: if remember && allow { "consentito per tutta la sessione".into() } else { p.req.reason.clone() },
+            detail: if p.session_id.as_deref().is_some_and(|s| self.is_temporary_session(s)) {
+                TEMPORARY_AUDIT_DETAIL.into()
+            } else if remember && allow {
+                "consentito per tutta la sessione".into()
+            } else {
+                p.req.reason.clone()
+            },
         });
         let _ = p.tx.send(allow);
         self.notify(WorkspaceTopic::Approvals);
@@ -4583,7 +5052,11 @@ impl Engine {
 
     /// Checkpoints of the runs of a session, newest run first.
     pub fn session_checkpoints(&self, session_id: &str) -> Result<Vec<CheckpointInfo>> {
-        let ids = self.0.store.session_run_ids(session_id)?;
+        let ids: Vec<String> = if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
+            entry.runs.iter().rev().map(|r| r.id.clone()).collect()
+        } else {
+            self.0.store.session_run_ids(session_id)?
+        };
         Ok(ids.iter().filter_map(|id| aiw_tools::checkpoint::plan(&self.0.dirs.checkpoints(), id)).collect())
     }
 
@@ -5070,6 +5543,8 @@ mod tests_search;
 mod tests_session_model;
 #[cfg(test)]
 mod tests_tasks;
+#[cfg(test)]
+mod tests_temporary;
 #[cfg(test)]
 mod tests_thinking;
 #[cfg(test)]

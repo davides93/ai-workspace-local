@@ -3,6 +3,7 @@ import { useApi } from "../../shared/api/context";
 import type {
   AttachmentUpload,
   BranchSessionInput,
+  ChatImportRequest,
   Feedback,
   PolicyMode,
   RoutingMode,
@@ -29,13 +30,38 @@ export function useSessions(query?: SessionsQuery) {
   });
 }
 
+export function useSession(id: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.sessions.detail(id ?? ""),
+    queryFn: () => api.getSession(id!),
+    enabled: !!id,
+    retry: false,
+  });
+}
+
 export function useCreateSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) =>
+    mutationFn: (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) =>
       api.createSession(input),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
+      if (s.ephemeral) return;
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useSaveSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.saveSession(id),
+    onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
@@ -48,6 +74,7 @@ export function useRenameSession() {
   return useMutation({
     mutationFn: (v: { id: string; title: string }) => api.renameSession(v.id, v.title),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       // The list shows the new title at once; the refetch confirms it.
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? { ...x, ...s } : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -62,6 +89,7 @@ export function useSetSessionProfile() {
   return useMutation({
     mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
         list?.map((x) => (x.id === s.id ? { ...x, ...s, profile: s.profile } : x)),
       );
@@ -123,6 +151,7 @@ export function useSetSessionMode() {
   return useMutation({
     mutationFn: (v: { id: string; mode: PolicyMode | null }) => api.setSessionMode(v.id, v.mode),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
         list?.map((x) => (x.id === s.id ? { ...x, ...s, mode: s.mode } : x)),
       );
@@ -138,6 +167,7 @@ export function useSetSessionRoutingMode() {
   return useMutation({
     mutationFn: (v: { id: string; routingMode: RoutingMode | null }) => api.setSessionRoutingMode(v.id, v.routingMode),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
         list?.map((x) => (x.id === s.id ? { ...x, ...s, routing_mode: s.routing_mode } : x)),
       );
@@ -169,6 +199,17 @@ export function useDeleteSession() {
       toast(t("chat.sessione_eliminata"));
       // Out of the list at once, so the view never navigates back to a session that is gone.
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.filter((x) => x.id !== id));
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useImportSessions() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: ChatImportRequest) => api.importSessions(req),
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });

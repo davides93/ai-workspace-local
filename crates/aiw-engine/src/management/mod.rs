@@ -393,6 +393,7 @@ pub(crate) fn test_ctx(engine: &Engine, origin: Option<RunOrigin>) -> ToolContex
             done: false,
             persisted: false,
             origin,
+            ephemeral: false,
             user_msg_seq: None,
         },
     );

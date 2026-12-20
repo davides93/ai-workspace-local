@@ -32,6 +32,10 @@ import type {
   ChannelPatch,
   ChannelStatus,
   ChannelTestResult,
+  ChatExportFile,
+  ChatExportFormat,
+  ChatImportReport,
+  ChatImportRequest,
   ChatMessage,
   CheckpointInfo,
   CommandAnalysis,
@@ -389,8 +393,9 @@ export class HttpTransport implements Transport {
       `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`,
     );
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
-  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) =>
+  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) =>
     this.req<Session>("POST", "/sessions", input);
+  saveSession = (id: string) => this.req<Session>("POST", `/sessions/${enc(id)}/save`);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) =>
     this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
@@ -411,6 +416,14 @@ export class HttpTransport implements Transport {
   branchSession = (id: string, input: BranchSessionInput = {}) =>
     this.req<Session>("POST", `/sessions/${enc(id)}/branch`, input);
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
+  exportSession = (id: string, format: ChatExportFormat) =>
+    this.req<ChatExportFile>("GET", `/sessions/${enc(id)}/export${queryString({ format })}`);
+  exportAllSessions = (opts?: { include_archived?: boolean }) =>
+    this.req<ChatExportFile>(
+      "GET",
+      `/sessions/export${queryString({ include_archived: opts?.include_archived ? "true" : undefined })}`,
+    );
+  importSessions = (req: ChatImportRequest) => this.req<ChatImportReport>("POST", "/sessions/import", req);
   mesh = () => this.req<MeshState>("GET", "/mesh");
   pairPeer = (address: string, code: string, fingerprint?: string) =>
     this.req<PeerDevice>("POST", "/mesh/pair", { address, code, fingerprint });
