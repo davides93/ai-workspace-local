@@ -10,8 +10,10 @@ import type { RunNoticeInfo } from "../model/runNotice";
  * assistive technology; a note rebuilt from history is read in order instead. In the simple interface the
  * link is replaced by buttons (`info.actions`): ask the assistant, or show every section.
  */
-export function RunNote({ info, message, live = false }: { info: RunNoticeInfo; message?: string; live?: boolean }) {
+export function RunNote({ info, message, live = false, busy = false }: { info: RunNoticeInfo; message?: string; live?: boolean; busy?: boolean }) {
   const chat = useChatActions();
+  const hasActions = !!chat && !!info.actions && info.actions.length > 0;
+  const hasControls = hasActions || !!info.link;
   return (
     <div className={cx("ws-note", `ws-note-${info.tone}`)} role={live ? (info.tone === "crit" ? "alert" : "status") : undefined}>
       <Icon name={info.icon} size={18} />
@@ -19,21 +21,31 @@ export function RunNote({ info, message, live = false }: { info: RunNoticeInfo; 
         <b>{info.title}</b>
         {message && <span className="ws-note-msg">{message}</span>}
         {info.hint && <span className="ws-note-hint">{info.hint}</span>}
-        {info.link && (
-          <Link to={info.link.to} className="ws-note-link">
-            {info.link.label} <Icon name="forward" size={12} />
-          </Link>
-        )}
-        {chat && info.actions && info.actions.length > 0 && (
-          <span className="ws-note-actions">
-            {info.actions.map((a) => (
+      </div>
+      {hasControls && (
+        <div className="ws-note-controls">
+          {hasActions && info.actions!.map((a) => (
+            a.kind === "retry" ? (
+              <button
+                key={a.kind} type="button" className="ws-note-retry" disabled={busy}
+                onClick={() => runNoticeAction(a, chat)}
+              >
+                <Icon name="refresh" size={13} />
+                <span>{a.label}</span>
+              </button>
+            ) : (
               <button key={a.kind} type="button" className="ws-note-link" onClick={() => runNoticeAction(a, chat)}>
                 {a.label} <Icon name="forward" size={12} />
               </button>
-            ))}
-          </span>
-        )}
-      </div>
+            )
+          ))}
+          {info.link && (
+            <Link to={info.link.to} className="ws-note-link">
+              {info.link.label} <Icon name="forward" size={12} />
+            </Link>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApi } from "../api/context";
+import { useApi, useOptionalApi } from "../api/context";
 import type { KillResult } from "../api/types";
 import { isUnauthorized } from "../lib/errors";
 import { toast } from "../lib/toast";
@@ -21,9 +21,14 @@ function refetchActiveErroredQueries(qc: QueryClient) {
 }
 
 export function useSystem() {
-  const api = useApi();
+  const api = useOptionalApi();
   const live = useWorkspaceEventsConnected();
-  return useQuery({ queryKey: qk.system(), queryFn: () => api.system(), refetchInterval: live ? false : SYSTEM_POLL_MS });
+  return useQuery({
+    queryKey: qk.system(),
+    queryFn: () => api!.system(),
+    enabled: api !== null,
+    refetchInterval: live ? false : SYSTEM_POLL_MS,
+  });
 }
 
 /**

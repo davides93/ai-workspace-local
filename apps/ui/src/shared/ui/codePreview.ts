@@ -45,7 +45,7 @@ export function buildPreviewSandbox(allowScripts: boolean): string {
 
 /**
  * Wraps or augments an HTML or SVG snippet into a complete `srcdoc` document
- * with the strict CSP meta tag injected at the start of `<head>`.
+ * with the strict CSP meta tag placed at the very start of the document.
  */
 export function buildSrcdoc(
   code: string,
@@ -72,24 +72,21 @@ export function buildSrcdoc(
     ].join("");
   }
 
-  // HTML / HTM: inject CSP meta into an existing <head>, after <html>, or wrap fragment.
-  const headOpen = /<head(?:\s[^>]*)?>/i;
-  if (headOpen.test(code)) {
-    return code.replace(headOpen, (match) => `${match}${cspMeta}`);
+  // HTML / HTM: the CSP meta is always the very first thing in the document, before any element of the snippet.
+  // A `<head>`-relative injection would let an `<img src=https://...>` placed before `<head>` load before the policy
+  // applies (and the later meta would then be ignored). The parser hoists the meta into the implicit `<head>`, and the
+  // snippet's own doctype is dropped so that the document keeps standards mode.
+  const rest = code.replace(/^\s*(?:<!doctype[^>]*>\s*)?/i, "");
+  if (/<(?:html|head|body)(?:\s[^>]*)?>/i.test(rest)) {
+    return `<!doctype html>${cspMeta}<meta charset="utf-8">${rest}`;
   }
-  const htmlOpen = /<html(?:\s[^>]*)?>/i;
-  if (htmlOpen.test(code)) {
-    return code.replace(htmlOpen, (match) => `${match}<head><meta charset="utf-8">${cspMeta}</head>`);
-  }
+  // A bare fragment: wrapped in a minimal document, the CSP is again the first element.
   return [
     "<!doctype html>",
-    "<html><head>",
-    '<meta charset="utf-8">',
     cspMeta,
+    '<meta charset="utf-8">',
     "<style>body{margin:12px;font-family:system-ui,-apple-system,sans-serif;}</style>",
-    "</head><body>",
-    code,
-    "</body></html>",
+    `<body>${rest}</body>`,
   ].join("");
 }
 

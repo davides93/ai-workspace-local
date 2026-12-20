@@ -234,8 +234,22 @@ const STAGE_14: &str = "
 CREATE INDEX audit_run_ts ON audit(json_extract(json, '$.run_id'), ts);
 ";
 
-const STAGES: [&str; 14] =
-    [STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14];
+const STAGE_15: &str = "
+CREATE TABLE turn_versions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    version_index INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    messages_json TEXT NOT NULL
+);
+CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
+";
+
+const STAGES: [&str; 15] = [
+    STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
+    STAGE_15,
+];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
 fn data_for(stage: usize) -> &'static str {
@@ -278,6 +292,9 @@ fn data_for(stage: usize) -> &'static str {
         }
         13 => {
             "INSERT INTO session_image_events (session_id, run_id, seq) VALUES ('ses_1', 'run_1', 1);"
+        }
+        15 => {
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
         }
         _ => "",
     }
