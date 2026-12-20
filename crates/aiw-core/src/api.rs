@@ -3657,6 +3657,55 @@ pub struct AgentComputer {
     pub detail: Option<String>,
 }
 
+// ---------------------------------------------------------------- saved prompt library
+
+/// A personal saved prompt template stored in SQLite (`documents` with `kind = "prompt"`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPrompt {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    pub updated_at: String,
+}
+
+/// Body of `POST /api/prompts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPromptCreate {
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// Body of `PATCH /api/prompts/{id}`: only present fields are updated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPromptPatch {
+    #[serde(default)]
+    pub slug: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
 /// One harness (see `aiw_engine::harness`): `scope` is `agent` | `domain`; `active` is the active version, if any.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessSummary {

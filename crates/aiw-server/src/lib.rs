@@ -470,6 +470,8 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/mcp/oauth/callback", get(mcp_oauth_callback))
         .route("/api/mcp/prompts", get(mcp_prompts))
         .route("/api/mcp/prompts/get", post(mcp_prompt_get))
+        .route("/api/prompts", get(prompts).post(create_prompt))
+        .route("/api/prompts/{id}", patch(patch_prompt).delete(delete_prompt))
         .route("/api/mcp/elicitations", get(mcp_elicitations))
         .route("/api/mcp/elicitations/{id}", post(respond_mcp_elicitation))
         .route("/api/config", get(config).put(set_config))
@@ -1298,6 +1300,20 @@ async fn patch_context(State(s): State<AppState>, Path(id): Path<String>, Json(b
 }
 async fn delete_context(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
     s.engine.context_delete(&id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+// ---- saved prompt library (persisted in SQLite documents with kind = "prompt")
+async fn prompts(State(s): State<AppState>) -> ApiResult<Vec<SavedPrompt>> {
+    ok(s.engine.prompts()?)
+}
+async fn create_prompt(State(s): State<AppState>, Json(body): Json<SavedPromptCreate>) -> ApiResult<SavedPrompt> {
+    ok(s.engine.prompt_create(body)?)
+}
+async fn patch_prompt(State(s): State<AppState>, Path(id): Path<String>, Json(body): Json<SavedPromptPatch>) -> ApiResult<SavedPrompt> {
+    ok(s.engine.prompt_patch(&id, body)?)
+}
+async fn delete_prompt(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    s.engine.prompt_delete(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 // ---- email drafts: reviewed by the owner, sent only with the hash of the content they saw
@@ -2516,6 +2532,8 @@ mod tests_models;
 mod tests_optimize;
 #[cfg(test)]
 mod tests_proactive;
+#[cfg(test)]
+mod tests_prompts;
 #[cfg(test)]
 mod tests_recommend;
 #[cfg(test)]

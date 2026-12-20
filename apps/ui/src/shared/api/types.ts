@@ -1563,6 +1563,38 @@ export interface McpPromptResult {
   text: string;
 }
 
+/** A personal saved prompt template (`GET /api/prompts`). */
+export interface SavedPrompt {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  tags: string[];
+  pinned: boolean;
+  updated_at: string;
+}
+
+/** Body of `POST /api/prompts`. */
+export interface SavedPromptCreate {
+  slug: string;
+  title: string;
+  description?: string;
+  body: string;
+  tags?: string[];
+  pinned?: boolean;
+}
+
+/** Body of `PATCH /api/prompts/{id}`. */
+export interface SavedPromptPatch {
+  slug?: string;
+  title?: string;
+  description?: string;
+  body?: string;
+  tags?: string[];
+  pinned?: boolean;
+}
+
 /** A question an MCP server asks the person during a run: a flat form (`GET /api/mcp/elicitations`). */
 export interface McpElicitation {
   id: string;

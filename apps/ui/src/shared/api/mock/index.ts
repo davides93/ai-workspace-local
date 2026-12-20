@@ -14,7 +14,7 @@ import type {
   SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, WebSearchMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
-  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, ChatMessage, TurnVersionsResponse, WorkspaceEvent, WorkspaceTopic, HarnessSummary,
+  DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, ChatMessage, TurnVersionsResponse, WorkspaceEvent, WorkspaceTopic, SavedPromptCreate, SavedPromptPatch, HarnessSummary,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -29,6 +29,7 @@ import * as ctxs from "./contexts";
 import * as drafts from "./drafts";
 import { proactiveState, PROPOSAL_KINDS, PROPOSAL_STATUSES, proposals } from "./proposals";
 import { TaskStore, taskScenario } from "./tasks";
+import { PromptStore } from "./prompts";
 import { teacherTurn } from "./teacher";
 import { DEMO_SCORES, demoPrompts, optimizations, variant } from "./optimizations";
 import { compareReports, evalReports, evalSuites, refreshSummary, suiteProblem } from "./evals";
@@ -2288,6 +2289,11 @@ export class MockTransport implements Transport {
     if (!args.numero) throw new ApiError(400, "manca l'argomento numero");
     return { description: "Revisione di una pull request", text: `Rivedi la pull request #${args.numero}.${args.attenzione ? ` Guarda con più cura: ${args.attenzione}.` : ""}` };
   }
+  private promptStore = new PromptStore();
+  async prompts() { return this.promptStore.list(); }
+  async createPrompt(input: SavedPromptCreate) { return this.promptStore.create(input); }
+  async updatePrompt(id: string, patch: SavedPromptPatch) { return this.promptStore.patch(id, patch); }
+  async deletePrompt(id: string) { this.promptStore.delete(id); }
   /** Demo: nobody asks questions (the live engine does, while an MCP tool is running). */
   async mcpElicitations(): Promise<McpElicitation[]> {
     return [];
