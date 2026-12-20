@@ -971,3 +971,212 @@ async fn disabled_workflows_and_subworkflows_are_denied_until_enabled() {
         .iter()
         .any(|r| r.workflow_id == "canary" && r.parent_run_id.as_deref() == Some(ok_parent.id.as_str()) && r.status == "succeeded"));
 }
+
+// ------------------------------------------------------------------ run eviction
+
+/// A backend that waits until its cancellation token fires, for testing cancelled-run eviction.
+struct WaitCancelBackend {
+    started: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl ChatBackend for WaitCancelBackend {
+    async fn list_models(&self) -> Result<Vec<String>> {
+        Ok(vec!["wait-cancel".into()])
+    }
+    async fn chat(&self, _req: aiw_runtimes::ChatRequest, cancel: CancellationToken) -> Result<aiw_runtimes::DeltaStream> {
+        let started = self.started.clone();
+        let stream = futures::stream::once(async move {
+            started.notify_one();
+            cancel.cancelled().await;
+            Err(Error::Cancelled)
+        });
+        Ok(Box::pin(stream))
+    }
+}
+
+#[tokio::test]
+async fn completed_runs_are_evicted_across_chat_subagent_error_cancel_and_eval() {
+    // 1. Normal chat run + sub-agent run (`delegate` tool).
+    let turns = vec![
+        ScriptedBackend::text_turn("prima risposta"),
+        ScriptedBackend::tool_turn("sub1", "agent", json!({"agent": "planner", "task": "controlla piano"})),
+        ScriptedBackend::text_turn("risposta del sub-agente"),
+        ScriptedBackend::text_turn("risposta finale del padre"),
+    ];
+    let (e, _d, _w) = scripted(turns).await;
+    let s = e.create_session("operator", None).unwrap();
+
+    let chat_run = e.start_run(&s.id, "ciao".into()).await.unwrap();
+    wait_finished(&e, &chat_run).await;
+    assert!(e.0.runs.lock().unwrap().is_empty(), "chat run handle must be evicted");
+    assert!(e.run_done(&chat_run));
+    assert!(e.active_run(&s.id).is_none());
+    assert!(e.run_events(&chat_run).iter().any(|ev| matches!(ev.event.event, AgEvent::RunFinished { .. })));
+
+    // Sub-agent delegation run: capture emitted run_ids on the bus to verify sub-agent events too.
+    let mut rx = e.subscribe();
+    let parent_run = e.start_run(&s.id, "delega al planner".into()).await.unwrap();
+    wait_finished(&e, &parent_run).await;
+    let mut seen_run_ids = HashSet::new();
+    while let Ok(msg) = rx.try_recv() {
+        seen_run_ids.insert(msg.run_id);
+    }
+    let sub_runs: Vec<String> = seen_run_ids.into_iter().filter(|id| id != &parent_run).collect();
+    assert!(!sub_runs.is_empty(), "expected at least one sub-agent run_id");
+    assert!(e.0.runs.lock().unwrap().is_empty(), "parent and sub-agent handles must be evicted");
+    for sub_id in &sub_runs {
+        assert!(e.run_done(sub_id));
+        let sub_evs = e.run_events(sub_id);
+        assert!(
+            sub_evs.iter().any(|ev| ev.event.event.is_terminal()),
+            "sub-agent {sub_id} events must be persisted in SQLite after eviction"
+        );
+    }
+
+    // 2. Error run.
+    let (e_err, _d2, _w2) = engine(Arc::new(Flaky(Mutex::new(VecDeque::from([vec![Err(Error::other("boom"))]]))))).await;
+    let s_err = e_err.create_session("operator", None).unwrap();
+    let err_run = e_err.start_run(&s_err.id, "fallisci".into()).await.unwrap();
+    wait_finished(&e_err, &err_run).await;
+    assert!(e_err.0.runs.lock().unwrap().is_empty(), "error run handle must be evicted");
+    assert!(e_err.run_events(&err_run).iter().any(|ev| matches!(ev.event.event, AgEvent::RunError { .. })));
+
+    // 3. Cancelled run.
+    let started = Arc::new(tokio::sync::Notify::new());
+    let (e_cancel, _d3, _w3) = engine(Arc::new(WaitCancelBackend { started: started.clone() })).await;
+    let s_cancel = e_cancel.create_session("operator", None).unwrap();
+    let cancel_run = e_cancel.start_run(&s_cancel.id, "attendi".into()).await.unwrap();
+    started.notified().await;
+    assert_eq!(e_cancel.active_run(&s_cancel.id).as_deref(), Some(cancel_run.as_str()));
+    e_cancel.cancel_run(&cancel_run).unwrap();
+    wait_finished(&e_cancel, &cancel_run).await;
+    assert!(e_cancel.0.runs.lock().unwrap().is_empty(), "cancelled run handle must be evicted");
+    assert!(matches!(e_cancel.cancel_run(&cancel_run), Err(Error::NotFound(_))));
+    assert!(e_cancel.run_events(&cancel_run).iter().any(|ev| ev.event.event.is_terminal()));
+
+    // 4. Eval run (`Engine::run_task`).
+    let (e_eval, _d4, _w4) = scripted(vec![ScriptedBackend::text_turn("valutazione completata")]).await;
+    let suite = aiw_eval::Suite::parse(
+        "id: evict\nname: Evict\ntasks:\n  - id: t1\n    prompt: rispondi\n    graders: [{ kind: output_matches, pattern: completata }]",
+    )
+    .unwrap();
+    let report = e_eval.run_eval(&suite, &crate::eval::EvalRequest::default(), &mut |_| {}).await.unwrap();
+    assert!(report.tasks[0].passed);
+    let eval_run_id = report.tasks[0].run_id.as_deref().unwrap();
+    assert!(e_eval.0.runs.lock().unwrap().is_empty(), "eval run handle must be evicted");
+    assert!(e_eval.run_events(eval_run_id).iter().any(|ev| matches!(ev.event.event, AgEvent::RunFinished { .. })));
+}
+
+#[tokio::test]
+async fn emit_evicts_run_even_when_sqlite_persistence_fails() {
+    let (e, _d, _w) = scripted(vec![]).await;
+    let conn = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
+    conn.execute_batch("CREATE TRIGGER fail_events_insert BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
+
+    e.emit("run_persist_fail", AgEvent::TextMessageContent { message_id: "m1".into(), delta: "hi".into() });
+    assert!(e.0.runs.lock().unwrap().contains_key("run_persist_fail"));
+    e.emit("run_persist_fail", AgEvent::RunFinished { thread_id: "t".into(), run_id: "run_persist_fail".into(), result: None });
+
+    assert!(e.0.runs.lock().unwrap().is_empty(), "handle must be evicted even if save_events fails");
+    assert!(e.run_done("run_persist_fail"));
+    conn.execute_batch("DROP TRIGGER fail_events_insert;").unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_readers_observe_all_events_across_eviction_handoff() {
+    let (e, _d, _w) = scripted(vec![]).await;
+    const RUNS: usize = 40;
+    const NON_TERMINAL: u64 = 12;
+
+    for r in 0..RUNS {
+        let run_id = format!("run_race_{r}");
+        let barrier = Arc::new(tokio::sync::Barrier::new(5));
+        let mut readers = Vec::new();
+        for _ in 0..4 {
+            let eng = e.clone();
+            let rid = run_id.clone();
+            let b = barrier.clone();
+            readers.push(tokio::spawn(async move {
+                b.wait().await;
+                // Follow the exact SSE / AG-UI protocol: subscribe BEFORE reading `run_events`.
+                let mut rx = eng.subscribe();
+                let mut seen = eng.run_events(&rid);
+                let mut last_seq = seen.last().map(|ev| ev.seq as i64).unwrap_or(-1);
+                let mut finished = seen.iter().any(|ev| ev.event.event.is_terminal());
+                while !finished {
+                    match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+                        Ok(Ok(msg)) if msg.run_id == rid && (msg.seq as i64) > last_seq => {
+                            last_seq = msg.seq as i64;
+                            finished = msg.event.event.is_terminal();
+                            seen.push(SeqEvent { seq: msg.seq, event: msg.event });
+                        }
+                        Ok(Ok(_)) => {}
+                        Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                            seen = eng.run_events(&rid);
+                            last_seq = seen.last().map(|ev| ev.seq as i64).unwrap_or(-1);
+                            finished = seen.iter().any(|ev| ev.event.event.is_terminal());
+                        }
+                        other => panic!("reader failed for {rid}: {other:?}"),
+                    }
+                }
+                seen
+            }));
+        }
+
+        let eng = e.clone();
+        let rid = run_id.clone();
+        let b = barrier.clone();
+        let writer = tokio::spawn(async move {
+            b.wait().await;
+            for i in 0..NON_TERMINAL {
+                eng.emit(&rid, AgEvent::TextMessageContent { message_id: "m".into(), delta: format!("tok_{i}") });
+                if i % 3 == 0 {
+                    tokio::task::yield_now().await;
+                }
+            }
+            eng.emit(&rid, AgEvent::RunFinished { thread_id: "t".into(), run_id: rid.clone(), result: None });
+        });
+
+        writer.await.unwrap();
+        let expected_seqs: Vec<u64> = (0..=NON_TERMINAL).collect();
+        for reader in readers {
+            let evs = reader.await.unwrap();
+            let seqs: Vec<u64> = evs.iter().map(|ev| ev.seq).collect();
+            assert_eq!(seqs, expected_seqs, "missing or out-of-order events for {run_id}");
+            assert!(evs.last().unwrap().event.event.is_terminal());
+        }
+        // Post-eviction direct read must also return the full sequence from SQLite.
+        let persisted = e.run_events(&run_id);
+        let persisted_seqs: Vec<u64> = persisted.iter().map(|ev| ev.seq).collect();
+        assert_eq!(persisted_seqs, expected_seqs);
+    }
+    assert!(e.0.runs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn start_run_from_failure_after_insert_cleans_up_run_handle() {
+    let (e, _d, _w) = scripted(vec![ScriptedBackend::text_turn("ok dopo errore")]).await;
+    let s = e.create_session("operator", None).unwrap();
+
+    // 1. Failure during `save_attachments` (invalid base64).
+    let bad_file = aiw_core::api::AttachmentUpload { name: "bad.txt".into(), mime: "text/plain".into(), data: "!!!not-base64!!!".into() };
+    assert!(e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![bad_file], None).await.is_err());
+    assert!(e.0.runs.lock().unwrap().is_empty(), "attachment failure must clean up run handle");
+    assert!(e.active_run(&s.id).is_none());
+
+    // 2. Failure AFTER `save_attachments` (during `store.start_run`), covered by `RunCleanupGuard`.
+    let conn = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
+    conn.execute_batch("CREATE TRIGGER fail_runs_insert BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
+    let res = e.start_run_from(&s.id, "ciao".into(), None, None, None, vec![], None).await;
+    conn.execute_batch("DROP TRIGGER fail_runs_insert;").unwrap();
+    assert!(res.is_err(), "injected DB failure must abort start_run_from");
+    assert!(e.0.runs.lock().unwrap().is_empty(), "post-insert error must remove orphaned RunHandle");
+    assert!(e.active_run(&s.id).is_none());
+
+    // 3. Subsequent turn on the same session must succeed (no 409 Conflict).
+    let rid = e.start_run(&s.id, "riprova".into()).await.unwrap();
+    wait_finished(&e, &rid).await;
+    assert!(e.0.runs.lock().unwrap().is_empty());
+    assert!(e.messages(&s.id).unwrap().iter().any(|m| m.content.contains("ok dopo errore")));
+}

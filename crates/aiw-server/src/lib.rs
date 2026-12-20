@@ -335,6 +335,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/profiles/{id}", put(save_profile).delete(delete_profile))
         .route("/api/agents", get(agents))
         .route("/api/agents/{id}", put(save_agent).delete(delete_agent))
+        .route("/api/agents/{id}/harness", get(harness_api::agent_binding).put(harness_api::set_agent_binding))
         .route("/api/agents/{id}/routing", get(agent_routing).delete(reset_agent_routing))
         // The credentials of one agent: the owner only (the `/api/agents/**` rule of `scopes.rs`), and the value goes in, never out.
         .route("/api/agents/{id}/credentials", get(agent_credentials))
@@ -354,6 +355,11 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
         .route("/api/sessions/{id}/worktree/apply", post(worktree_apply))
         .route("/api/sessions/{id}/messages", get(messages))
+        .route("/api/sessions/{id}/versions", get(session_versions))
+        .route("/api/sessions/{id}/messages/{mid}/edit", post(edit_message))
+        .route("/api/sessions/{id}/messages/{mid}/regenerate", post(regenerate_message))
+        .route("/api/sessions/{id}/messages/{mid}/versions", get(message_versions))
+        .route("/api/sessions/{id}/messages/{mid}/versions/{vid}/activate", post(activate_message_version))
         .route("/api/sessions/{id}/attachments/{attachment_id}", get(get_attachment))
         .route("/api/sessions/{id}/messages/{mid}/feedback", put(set_feedback).delete(delete_feedback))
         .route("/api/sessions/{id}/feedback", get(session_feedback))
@@ -381,6 +387,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/active-run", get(active_run))
         .route("/api/sessions/{id}/images", get(session_images))
         .route("/api/sessions/{id}/runs", post(start_run).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
+        .route("/api/sessions/{id}/runs/retry", post(retry_run))
         .route("/api/sessions/{id}/checkpoints", get(session_checkpoints))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/checkpoint", get(run_checkpoint))
@@ -1078,6 +1085,65 @@ async fn messages(State(s): State<AppState>, Path(id): Path<String>) -> ApiResul
     ok(s.engine.messages(&id)?)
 }
 #[derive(Deserialize)]
+struct EditMessageBody {
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+}
+async fn edit_message(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<EditMessageBody>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, Some(origin)).await?}))
+}
+#[derive(Deserialize, Default)]
+struct ThinkingBody {
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+}
+async fn regenerate_message(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<ThinkingBody>>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    let thinking = body.and_then(|b| b.0.thinking);
+    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, thinking, Some(origin)).await?}))
+}
+async fn retry_run(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<ThinkingBody>>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    let thinking = body.and_then(|b| b.0.thinking);
+    ok(json!({"run_id": s.engine.retry_run(&id, thinking, Some(origin)).await?}))
+}
+async fn message_versions(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+) -> ApiResult<aiw_core::api::TurnVersionsResponse> {
+    ok(s.engine.message_versions(&id, &mid)?)
+}
+async fn session_versions(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<std::collections::HashMap<String, aiw_core::api::TurnVersionsResponse>> {
+    ok(s.engine.session_versions(&id)?)
+}
+async fn activate_message_version(
+    State(s): State<AppState>,
+    Path((id, mid, vid)): Path<(String, String, String)>,
+) -> ApiResult<aiw_core::api::TurnVersionsResponse> {
+    ok(s.engine.activate_message_version(&id, &mid, &vid)?)
+}
+#[derive(Deserialize)]
 struct FeedbackBody {
     rating: i32,
     note: Option<String>,
@@ -1352,6 +1418,9 @@ struct RunBody {
     /// Reasoning for this run only (`off` | `auto` | `deep`): wins over the profile's. Absent: the profile's.
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    /// Per-run web search override (`auto` | `on` | `off`). Absent: `auto`.
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
     /// Files attached to the message (`data` is base64). `input` may be empty when there are some.
     #[serde(default)]
     attachments: Vec<aiw_core::api::AttachmentUpload>,
@@ -1366,11 +1435,13 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     // endpoint needs full access). This is where a run gets the origin the management tools look for.
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
     ok(
-        json!({"run_id": s.engine.start_run_scoped(&id, b.input, b.kind.as_deref(), b.thinking, b.attachments, Some(origin), b.knowledge_collections).await?}),
+        json!({"run_id": s.engine.start_run_scoped(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), b.knowledge_collections).await?}),
     )
 }
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
-    ok(s.engine.attachment_data(&id, &att)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.attachment_data(&id, &att)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn cancel_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     s.engine.cancel_run(&id)?;

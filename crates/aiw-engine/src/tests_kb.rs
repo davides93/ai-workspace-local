@@ -734,7 +734,7 @@ async fn per_turn_collection_scoping_intersects_with_agent_allow_list_and_emits_
     let backend = ScriptedBackend::new(turns);
     e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
     let s = e.create_session("operator", None).unwrap();
-    let run = e.start_run_scoped(&s.id, "Quanto è il canone?".into(), None, None, vec![], None, vec![a.id.clone()]).await.unwrap();
+    let run = e.start_run_scoped(&s.id, "Quanto è il canone?".into(), None, None, None, vec![], None, vec![a.id.clone()]).await.unwrap();
     wait_finished(&e, &run).await;
 
     {
@@ -772,7 +772,7 @@ async fn per_turn_collection_scoping_intersects_with_agent_allow_list_and_emits_
     let probe = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Non ho accesso a quella raccolta.")]);
     e.register_native_runtime("llama-embedded", Arc::new(probe.clone()));
     let s2 = e.create_session(&solo_a.id, None).unwrap();
-    let run2 = e.start_run_scoped(&s2.id, "Cerca nelle fatture".into(), None, None, vec![], None, vec![b.id.clone()]).await.unwrap();
+    let run2 = e.start_run_scoped(&s2.id, "Cerca nelle fatture".into(), None, None, None, vec![], None, vec![b.id.clone()]).await.unwrap();
     wait_finished(&e, &run2).await;
     let reqs2 = probe.requests.lock().unwrap();
     assert!(!reqs2[0].tools.iter().any(|t| t.function.name == "kb_search"), "disjoint scope disables kb_search");
@@ -1059,6 +1059,7 @@ async fn scoped_run_keeps_clean_title_and_topic_and_propagates_allowlist_to_suba
         .start_run_scoped(
             &s.id,
             "Confronta le spese del mutuo e le tasse".into(),
+            None,
             None,
             None,
             vec![],

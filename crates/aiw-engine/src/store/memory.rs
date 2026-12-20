@@ -127,11 +127,6 @@ pub(super) fn has_fts(conn: &Connection) -> Result<bool> {
 }
 
 impl Store {
-    /// Does the bundled SQLite have the FTS5 index? When not, [`crate::memory`] scores in Rust.
-    pub fn memory_has_fts(&self) -> bool {
-        self.fts
-    }
-
     pub fn memory_insert(&self, m: &Memory) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -368,7 +363,7 @@ mod tests {
         conn.execute_batch("CREATE VIRTUAL TABLE t USING fts5(x); INSERT INTO t(x) VALUES ('ciao mondo');").unwrap();
         let n: i64 = conn.query_row("SELECT count(*) FROM t WHERE t MATCH 'mondo'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
-        assert!(Store::in_memory().unwrap().memory_has_fts());
+        assert!(Store::in_memory().unwrap().fts);
     }
 
     #[test]

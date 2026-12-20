@@ -679,6 +679,9 @@ export interface InferenceProfile {
 /** How much a model reasons before answering ("Ragionamento"): `off`, `auto` (where it pays) or `deep` (always, longer). Absent: the model's own default. */
 export type ThinkingMode = "off" | "auto" | "deep";
 
+/** Per-run web search preference: `auto` (agent default), `on` (expose and use web_search), or `off` (block web_search for parent and subagents). */
+export type WebSearchMode = "auto" | "on" | "off";
+
 export interface InferenceParams {
   temperature?: number;
   top_p?: number;
@@ -1297,6 +1300,22 @@ export interface ChatMessage {
   /** Files the person attached to a `user` message (metadata only: `getAttachment` gives the bytes). */
   attachments?: Attachment[];
   created_at: string;
+}
+
+/** Summary of one saved or active turn version for a message anchor. */
+export interface TurnVersionSummary {
+  id: string;
+  index: number;
+  created_at: string;
+  active: boolean;
+}
+
+/** Version history for a turn anchored at a persisted user message. */
+export interface TurnVersionsResponse {
+  anchor_message_id: string;
+  active_index: number;
+  total: number;
+  versions: TurnVersionSummary[];
 }
 
 /** What an attachment is, decided by the server (crates/aiw-core `AttachmentKind`). */
