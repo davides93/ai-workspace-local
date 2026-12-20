@@ -10,6 +10,7 @@ import { App } from "./app/App";
 import { Providers } from "./app/providers";
 import { legacyRedirect, resolveRoute } from "./app/router";
 import { ROUTES } from "./app/routes";
+import { ErrorBoundary } from "./app/shell/ErrorBoundary";
 import { type BootTransport, createBootTransport } from "./shared/api/transport";
 import { ensureLocale, getLocale, t, useLocale } from "./shared/i18n";
 import { errorMessage } from "./shared/lib/errors";
@@ -69,7 +70,9 @@ function Boot() {
   return (
     <Providers api={state.boot.api} initialSystem={state.boot.initialSystem} initialConfig={state.boot.initialConfig}>
       <LocaleBoundary>
-        <App />
+        <ErrorBoundary scope="app">
+          <App />
+        </ErrorBoundary>
       </LocaleBoundary>
     </Providers>
   );

@@ -1,3 +1,4 @@
+import { formatRouteExclusion } from "../../../shared/api/errors";
 import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import {
@@ -26,6 +27,8 @@ import {
   formatCheckText,
   HANDOFF,
   type Item,
+  MESSAGE_STATS_EVENT,
+  type MessageStats,
   modelLabel,
   PRIVACY_EVENT,
   type PrivacyNotice,
@@ -102,6 +105,27 @@ export function parsePrivacyEvent(value: unknown): PrivacyNotice | null {
     ...(typeof v.runtime === "string" && v.runtime ? { runtime: v.runtime } : {}),
     ...(typeof v.model === "string" && v.model ? { model: v.model } : {}),
   };
+}
+
+/** A well-formed `aiw.message_stats` custom event carrying per-message inference telemetry. */
+export function parseMessageStatsEvent(value: unknown): { messageId: string; stats: MessageStats } | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.message_id !== "string" || !v.message_id) return null;
+  const nonNeg = (k: string): number | undefined =>
+    typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? (v[k] as number) : undefined;
+  const stats: MessageStats = {};
+  const prompt = nonNeg("prompt_tokens");
+  if (prompt !== undefined) stats.prompt_tokens = Math.floor(prompt);
+  const completion = nonNeg("completion_tokens");
+  if (completion !== undefined) stats.completion_tokens = Math.floor(completion);
+  const tps = nonNeg("tokens_per_s");
+  if (tps !== undefined && tps > 0) stats.tokens_per_s = tps;
+  const ttft = nonNeg("ttft_ms");
+  if (ttft !== undefined) stats.ttft_ms = Math.round(ttft);
+  if (typeof v.finish_reason === "string" && v.finish_reason.trim()) stats.finish_reason = v.finish_reason.trim();
+  if (Object.keys(stats).length === 0) return null;
+  return { messageId: v.message_id, stats };
 }
 
 /** A well-formed `aiw.image` custom event: `{ toolCallId, mime, data }` with `data` as base64 (no `data:` prefix). */
@@ -215,7 +239,13 @@ function applyEvent(state: ReduceState, e: AgEvent): void {
       return;
     case "RUN_ERROR":
       settleInState(state);
-      append(state, { kind: "error", id: `err-${state.items.length}`, message: e.message, code: e.code });
+      append(state, {
+        kind: "error",
+        id: `err-${state.items.length}`,
+        message: e.message,
+        code: e.code,
+        ...(e.params ? { params: e.params } : {}),
+      });
       return;
     default:
       return;
@@ -249,7 +279,13 @@ interface RuntimeEvent {
   escalation_reason?: string | null;
   reason?: string;
   alternatives?: { name?: string; runtime?: string; reason?: string }[];
-  excluded?: { name?: string; runtime?: string; reason?: string }[];
+  excluded?: {
+    name?: string;
+    runtime?: string;
+    reason?: string;
+    reason_code?: string;
+    reason_params?: Record<string, unknown>;
+  }[];
   fallback?: { from?: string; note?: string } | null;
 }
 
@@ -302,7 +338,7 @@ function routeLines(v: RuntimeEvent): string[] {
   for (const a of v.alternatives ?? [])
     lines.push(tr("chat.alternativa", { name: a.name ?? a.runtime ?? "", reason: a.reason ?? "" }));
   for (const x of v.excluded ?? [])
-    lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: x.reason ?? "" }));
+    lines.push(tr("chat.escluso", { name: x.name ?? x.runtime ?? "", reason: formatRouteExclusion(x) }));
   return lines.filter((l) => l !== "");
 }
 
@@ -441,6 +477,12 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
       const notice = parsePrivacyEvent(value);
       if (!notice) return;
       append(state, { kind: "privacy", id: `pv-${items.length}`, notice });
+      return;
+    }
+    case MESSAGE_STATS_EVENT: {
+      const parsed = parseMessageStatsEvent(value);
+      if (!parsed) return;
+      updateInState(state, "text", parsed.messageId, (it) => ({ ...it, stats: parsed.stats }));
       return;
     }
     case "aiw.format_error":

@@ -551,6 +551,8 @@ export interface RouteExclusion {
   runtime_id: string;
   runtime_name: string;
   reason: string;
+  reason_code?: string;
+  reason_params?: Record<string, unknown>;
 }
 
 export interface RouteDecision {
@@ -1354,6 +1356,10 @@ export interface ChatMessage {
   name?: string;
   /** Files the person attached to a `user` message (metadata only: `getAttachment` gives the bytes). */
   attachments?: Attachment[];
+  /** Structured error code for `aiw.run_error` system messages. */
+  error_code?: string;
+  /** Structured error parameters for `aiw.run_error` system messages. */
+  error_params?: Record<string, unknown>;
   created_at: string;
 }
 
@@ -1404,7 +1410,7 @@ export interface AttachmentData {
 export type AgEvent = { timestamp?: number } & (
   | { type: "RUN_STARTED"; threadId: string; runId: string }
   | { type: "RUN_FINISHED"; threadId: string; runId: string; result?: unknown }
-  | { type: "RUN_ERROR"; message: string; code?: string }
+  | { type: "RUN_ERROR"; message: string; code?: string; params?: Record<string, unknown> }
   | { type: "STEP_STARTED"; stepName: string }
   | { type: "STEP_FINISHED"; stepName: string }
   | { type: "TEXT_MESSAGE_START"; messageId: string; role: "assistant" }

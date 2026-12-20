@@ -348,7 +348,7 @@ mod tests {
         let out = AgentRunner::run(input(dir.path(), "plan"), host.clone()).await.unwrap();
         assert!(out.new_messages[2].content.contains("Negato dalla policy"));
         assert!(!dir.path().join("x").exists());
-        assert!(!types(&host).contains(&"CUSTOM".to_string()));
+        assert!(!host.events.lock().unwrap().iter().any(|e| matches!(e, AgEvent::Custom { name, .. } if name == "aiw.approval_request")));
     }
 
     #[tokio::test]

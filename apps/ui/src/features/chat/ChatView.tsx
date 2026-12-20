@@ -1112,6 +1112,7 @@ export function ChatView() {
               routing={routing}
               cloudMasked={cloudMasked}
               routingMode={headerRoutingMode}
+              usage={conv.runState.usage}
               running={conv.running}
               simple={simple}
               temporary={headerTemporary}
@@ -1423,6 +1424,8 @@ export function ChatView() {
               profile={profile}
               role={profileRoleLabel(profile, models.data ?? [])}
               agent={agent}
+              usage={conv.runState.usage}
+              compactAt={compactAt}
               memoryFit={memoryFitNotice(profileModel)}
               thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
               webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}

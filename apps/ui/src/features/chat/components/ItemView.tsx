@@ -1,6 +1,6 @@
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import type { ApprovalRequest, Feedback, TurnVersionsResponse } from "../../../shared/api/types";
-import { t } from "../../../shared/i18n";
+import { t, useLocale } from "../../../shared/i18n";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
 import { Button, Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
@@ -439,6 +439,7 @@ function AssistantTextRow({
         <MessageActions
           messageId={it.id}
           text={it.text}
+          stats={it.stats}
           rateable={!!rateable && !!onRate && !!onClear}
           rating={rating}
           pending={ratePending}
@@ -462,12 +463,13 @@ function WarningNote() {
 
 /** How a run ended badly (its actions depend on the interface mode). */
 function ErrorNote({ it, busy }: { it: Extract<Item, { kind: "error" }>; busy?: boolean }) {
+  useLocale();
   return (
     <RunNote
       live={!it.stored}
       busy={busy}
       info={describeRunError(it.code, useStoredUiMode() === "simple")}
-      message={errorDetail(it.code, it.message)}
+      message={errorDetail(it.code, it.message, it.params)}
     />
   );
 }

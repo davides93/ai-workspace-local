@@ -2875,6 +2875,18 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m1, role: "assistant" });
     await this.streamText(runId, m1, "Inizio guardando cosa c'è nella cartella Downloads.", "text");
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m1 });
+    this.emit(runId, {
+      type: "CUSTOM",
+      name: "aiw.message_stats",
+      value: {
+        message_id: m1,
+        prompt_tokens: 1840,
+        completion_tokens: 18,
+        tokens_per_s: 112.4,
+        ttft_ms: 215,
+        finish_reason: "tool_calls",
+      },
+    });
 
     await this.toolCall(
       runId,
@@ -2897,6 +2909,18 @@ export class MockTransport implements Transport {
       "text",
     );
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m2 });
+    this.emit(runId, {
+      type: "CUSTOM",
+      name: "aiw.message_stats",
+      value: {
+        message_id: m2,
+        prompt_tokens: 2150,
+        completion_tokens: 46,
+        tokens_per_s: 109.2,
+        ttft_ms: 190,
+        finish_reason: "tool_calls",
+      },
+    });
 
     const ok = await this.toolCall(
       runId,
@@ -2918,6 +2942,18 @@ export class MockTransport implements Transport {
         "text",
       );
       this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m });
+      this.emit(runId, {
+        type: "CUSTOM",
+        name: "aiw.message_stats",
+        value: {
+          message_id: m,
+          prompt_tokens: 2290,
+          completion_tokens: 24,
+          tokens_per_s: 114.0,
+          ttft_ms: 185,
+          finish_reason: "stop",
+        },
+      });
       this.emit(runId, { type: "RUN_FINISHED", threadId, runId });
       this.finish(sessionId, "Ok, non sposto nulla.");
       return;
@@ -2982,6 +3018,18 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "TEXT_MESSAGE_START", messageId: m3, role: "assistant" });
     await this.streamText(runId, m3, final, "text");
     this.emit(runId, { type: "TEXT_MESSAGE_END", messageId: m3 });
+    this.emit(runId, {
+      type: "CUSTOM",
+      name: "aiw.message_stats",
+      value: {
+        message_id: m3,
+        prompt_tokens: 2680,
+        completion_tokens: 74,
+        tokens_per_s: 115.6,
+        ttft_ms: 230,
+        finish_reason: "stop",
+      },
+    });
     this.emit(runId, { type: "RUN_FINISHED", threadId, runId });
     this.finish(sessionId, final);
   }

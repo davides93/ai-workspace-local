@@ -37,7 +37,7 @@ export { SchemaForm } from "./SchemaForm";
 export { ScrollRegion, type ScrollRegionProps } from "./ScrollRegion";
 export { Segmented, type SegmentedOption } from "./Segmented";
 export { StatusPill, statusLabel, statusTone } from "./StatusPill";
-export { EmptyState, ErrorState, PageSkeleton, QueryState, Skeleton, SkeletonLines } from "./states";
+export { EmptyState, ErrorState, OfflineState, PageSkeleton, QueryState, Skeleton, SkeletonLines } from "./states";
 export { panelId, type TabItem, TabPanel, Tabs, tabId } from "./Tabs";
 export { TagInput } from "./TagInput";
 export { ToastHost } from "./Toast";

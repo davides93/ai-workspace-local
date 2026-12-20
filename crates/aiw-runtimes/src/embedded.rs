@@ -322,6 +322,7 @@ fn generate(
         prompt_tokens: n_prompt as u64,
         completion_tokens: produced as u64,
         tokens_per_s: Some(produced as f64 / secs),
+        ttft_ms: None,
     })));
     let _ = tx.send(Ok(ChatDelta::Done { finish_reason: Some(finish.into()) }));
     Ok(())

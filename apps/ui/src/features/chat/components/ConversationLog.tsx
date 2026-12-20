@@ -1,7 +1,9 @@
 import { forwardRef, type ReactNode, useImperativeHandle, useRef } from "react";
 import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
-import { ErrorState, Icon, SkeletonLines } from "../../../shared/ui";
+import { isUnauthorized } from "../../../shared/lib/errors";
+import { useConnection } from "../../../shared/query/system";
+import { ErrorState, Icon, OfflineState, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
 import { type Item, itemKey, type KbCitation } from "../model/items";
 import type { RunNoticeInfo } from "../model/runNotice";
@@ -75,6 +77,7 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
   },
   ref,
 ) {
+  const { lost } = useConnection();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   // The rows that are far from the end when the conversation opens (see `coldBefore`); the boundary stays where it was while rows arrive.
@@ -103,13 +106,16 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
       >
         <div className="ws-log-inner" ref={contentRef}>
           {state.status === "loading" && <SkeletonLines lines={5} />}
-          {state.status === "error" && (
-            <ErrorState
-              title={state.title ?? t("chat.impossibile_caricare_la_conversazione")}
-              error={state.error}
-              onRetry={onRetry}
-            />
-          )}
+          {state.status === "error" &&
+            (lost && !isUnauthorized(state.error) ? (
+              <OfflineState />
+            ) : (
+              <ErrorState
+                title={state.title ?? t("chat.impossibile_caricare_la_conversazione")}
+                error={state.error}
+                onRetry={onRetry}
+              />
+            ))}
           {state.status === "ready" && items.length === 0 && empty}
           {state.status === "ready" &&
             items.map((it, i) => (

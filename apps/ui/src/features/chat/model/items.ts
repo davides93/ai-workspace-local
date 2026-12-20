@@ -51,10 +51,19 @@ export interface PrivacyNotice {
   model?: string;
 }
 
+/** Per-message inference telemetry emitted by `aiw.message_stats`. */
+export interface MessageStats {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  tokens_per_s?: number;
+  ttft_ms?: number;
+  finish_reason?: string;
+}
+
 /** One row of the conversation, built from stored messages (`history.ts`) or live AG-UI events (`reduce.ts`). */
 export type Item =
   | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
-  | { kind: "text"; id: string; text: string; streaming: boolean; citations?: KbCitation[] }
+  | { kind: "text"; id: string; text: string; streaming: boolean; stats?: MessageStats; citations?: KbCitation[] }
   | { kind: "reasoning"; id: string; text: string; streaming: boolean; startedAt?: number; endedAt?: number }
   | {
       kind: "tool";
@@ -109,7 +118,8 @@ export type Item =
       kind: "error";
       id: string;
       message: string;
-      code?: string /** Rebuilt from the stored history (not announced as a live alert). */;
+      code?: string;
+      params?: Record<string, unknown> /** Rebuilt from the stored history (not announced as a live alert). */;
       stored?: boolean;
     };
 
@@ -157,6 +167,9 @@ export const ATTACHMENTS_EVENT = "aiw.attachments";
 
 /** `name` of the custom event reporting count-only cloud privacy telemetry. */
 export const PRIVACY_EVENT = "aiw.privacy";
+
+/** `name` of the custom event carrying per-message inference telemetry. */
+export const MESSAGE_STATS_EVENT = "aiw.message_stats";
 
 /** `name` of the custom event carrying structured Knowledge Base citations from `kb_search`. */
 export const CITATIONS_EVENT = "aiw.citations";

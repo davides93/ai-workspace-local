@@ -1465,7 +1465,7 @@ mod tests {
         // The usual order is untouched.
         assert_eq!(order(follow(vec![ev(0, started()), ev(1, custom("aiw.x")), ev(2, finished())])).await, vec![0, 1, 2]);
         // A run that fails before it starts: what happened, as it happened, and the stream ends.
-        let err = AgEvent::RunError { message: "no".into(), code: None };
+        let err = AgEvent::RunError { message: "no".into(), code: None, params: None };
         assert_eq!(order(follow(vec![ev(0, custom("aiw.route")), ev(1, err)])).await, vec![0, 1]);
     }
 

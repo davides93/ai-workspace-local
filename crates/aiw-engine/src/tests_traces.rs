@@ -72,6 +72,8 @@ async fn internal_notes_are_counted_not_exported() {
         tool_call_id: None,
         name: name.map(String::from),
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: now_rfc3339(),
     };
     e.0.store
@@ -447,6 +449,8 @@ async fn sft_examples_skips_run_and_audit_queries_and_preserves_selection() {
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         };
         let a = ChatMessage {
@@ -458,6 +462,8 @@ async fn sft_examples_skips_run_and_audit_queries_and_preserves_selection() {
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         };
         store.append_messages(&s.id, &[u, a.clone()]).unwrap();

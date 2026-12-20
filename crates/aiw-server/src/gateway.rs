@@ -151,7 +151,7 @@ pub struct EmbeddingsBody {
 }
 
 fn invalid(msg: &str) -> ApiError {
-    ApiError(aiw_core::Error::Invalid(msg.into()))
+    ApiError::new(aiw_core::Error::Invalid(msg.into()))
 }
 
 /// The texts of an `input`: a string or a list of strings.

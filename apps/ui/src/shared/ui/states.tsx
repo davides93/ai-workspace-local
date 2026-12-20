@@ -2,7 +2,8 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { CSSProperties, ReactNode } from "react";
 import { t, t as tr } from "../i18n";
 import { cx } from "../lib/cx";
-import { errorMessage } from "../lib/errors";
+import { errorMessage, isUnauthorized } from "../lib/errors";
+import { useConnection } from "../query/system";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 /** Nothing to show yet: say why and offer the next step. */
@@ -110,9 +111,20 @@ export function PageSkeleton() {
   );
 }
 
+/** Calm placeholder shown inside panels when the workspace connection is lost. */
+export function OfflineState() {
+  return (
+    <div className="offline-state">
+      <Icon name="cloudOff" size={22} />
+      <p>{t("ui.in_attesa_del_workspace")}</p>
+    </div>
+  );
+}
+
 /**
  * Uniform loading / error / empty handling of a query:
- * skeleton on the first load, error state with "Riprova", empty state when `isEmpty` says so.
+ * skeleton on the first load, muted offline placeholder when the workspace is unreachable,
+ * error state with "Riprova" on single-endpoint failures, empty state when `isEmpty` says so.
  */
 export function QueryState<T>({
   query,
@@ -127,8 +139,10 @@ export function QueryState<T>({
   empty?: ReactNode;
   skeleton?: ReactNode;
 }) {
+  const { lost } = useConnection();
   if (query.isPending) return <>{skeleton ?? <SkeletonLines lines={4} />}</>;
   if (query.isError && query.data === undefined) {
+    if (lost && !isUnauthorized(query.error)) return <OfflineState />;
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />;
   }
   const data = query.data as T;

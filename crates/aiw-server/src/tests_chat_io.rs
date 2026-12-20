@@ -28,6 +28,8 @@ async fn single_and_bulk_export_round_trip_and_exclude_internal_sessions() {
         name: None,
         attachments: None,
         created_at: now.clone(),
+        error_code: None,
+        error_params: None,
     };
     let msg_err = ChatMessage {
         id: aiw_core::ids::new_id("msg"),
@@ -39,6 +41,8 @@ async fn single_and_bulk_export_round_trip_and_exclude_internal_sessions() {
         name: Some(RUN_ERROR_MESSAGE.into()),
         attachments: None,
         created_at: now,
+        error_code: None,
+        error_params: None,
     };
     // Seed via import_sessions or direct engine store? Use portable import to seed messages cleanly via API,
     // or verify single export on empty & imported sessions.
@@ -158,6 +162,8 @@ async fn bulk_export_and_import_are_owner_only_and_the_export_masks_secrets() {
         name: None,
         attachments: None,
         created_at: aiw_core::now_rfc3339(),
+        error_code: None,
+        error_params: None,
     };
     e.append_test_messages(
         &ses.id,

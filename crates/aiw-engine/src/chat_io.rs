@@ -983,6 +983,8 @@ where
                 name: pm.name,
                 attachments: pm.attachments,
                 created_at: pm.created_at,
+                error_code: None,
+                error_params: None,
             })
             .collect();
 
@@ -1047,6 +1049,8 @@ mod tests {
                     kind: AttachmentKind::Document,
                 }]),
                 created_at: "2026-06-01T10:00:00Z".into(),
+                error_code: None,
+                error_params: None,
             },
             ChatMessage {
                 id: "msg_2".into(),
@@ -1062,6 +1066,8 @@ mod tests {
                 name: None,
                 attachments: None,
                 created_at: "2026-06-01T10:01:00Z".into(),
+                error_code: None,
+                error_params: None,
             },
             ChatMessage {
                 id: "msg_err".into(),
@@ -1073,6 +1079,8 @@ mod tests {
                 name: Some(RUN_ERROR_MESSAGE.into()),
                 attachments: None,
                 created_at: "2026-06-01T10:02:00Z".into(),
+                error_code: None,
+                error_params: None,
             },
         ]
     }
@@ -1120,6 +1128,8 @@ mod tests {
             name: None,
             attachments: None,
             created_at: "2026-06-01T11:00:00Z".into(),
+            error_code: None,
+            error_params: None,
         }];
 
         let bulk = export_bulk(vec![(parent.clone(), parent_msgs.clone()), (child.clone(), child_msgs.clone())]).unwrap();

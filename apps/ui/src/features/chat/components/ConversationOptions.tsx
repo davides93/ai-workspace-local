@@ -5,12 +5,14 @@ import type {
   InferenceProfile,
   PolicyMode,
   RoutingMode,
+  RunState,
   Session,
   SessionPatchInput,
   ThinkingMode,
   WebSearchMode,
 } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
+import { formatNumber, formatPercent } from "../../../shared/lib/format";
 import {
   isRoutingMode,
   isRoutingModeBlocked,
@@ -20,7 +22,7 @@ import {
 } from "../../../shared/lib/routing";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
-import { Button, Icon, IconButton, Input, Select, Sheet } from "../../../shared/ui";
+import { Button, Icon, IconButton, Input, Meter, Select, Sheet } from "../../../shared/ui";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
@@ -43,6 +45,8 @@ export function ConversationOptions({
   role,
   memoryFit,
   agent,
+  usage,
+  compactAt = 0.8,
   thinking,
   webSearch,
   voice,
@@ -64,6 +68,10 @@ export function ConversationOptions({
   /** Set when the model will not run comfortably on this device (not enough free memory). */
   memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
+  /** Live run usage telemetry (speed and context window fullness). */
+  usage?: RunState["usage"];
+  /** Fraction of the context window at which the backend compacts the history. */
+  compactAt?: number;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
   webSearch?: { value: WebSearchMode; onChange: (mode: WebSearchMode) => void; privacyLocked?: boolean };
   voice?: VoiceController;
@@ -105,6 +113,10 @@ export function ConversationOptions({
     routing?.ceiling !== null &&
     routing?.ceiling !== undefined &&
     routing.ceiling !== "hybrid_auto";
+  const ctxMax = usage?.context_max ?? profile?.params.context;
+  const ctxUsed = usage?.context_used ?? 0;
+  const ctxPct = ctxMax && ctxMax > 0 ? ctxUsed / ctxMax : 0;
+  const showContextSection = !!usage || (!!ctxMax && ctxMax > 0);
 
   useEffect(() => {
     if (!renaming && restoreRenameFocusRef.current) {
@@ -242,6 +254,26 @@ export function ConversationOptions({
                 </>
               )}
               <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
+            </div>
+          )}
+          {showContextSection && (
+            <div className="stack stack-sm ws-options-context" data-testid="conv-context-section">
+              <div className="ws-options-context-head">
+                <span className="eyebrow">{t("chat.contesto")}</span>
+                <span className="mono muted text-xs num">
+                  {usage?.tokens_per_s !== undefined && <>{formatNumber(usage.tokens_per_s, 1)} tok/s · </>}
+                  {ctxUsed} / {ctxMax ?? "—"}
+                </span>
+              </div>
+              <Meter
+                label={t("chat.contesto_usato")}
+                value={ctxUsed}
+                max={ctxMax ?? 1}
+                tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined}
+              />
+              <span className="muted text-xs">
+                {t("chat.compattazione_automatica_al", { p: formatPercent(compactAt) })}
+              </span>
             </div>
           )}
           {routing && (

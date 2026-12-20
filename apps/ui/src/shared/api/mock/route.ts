@@ -26,6 +26,7 @@ export function mockRoute(model: string, context?: number, remote?: boolean): Ro
         runtime_id: r.id,
         runtime_name: r.name,
         reason: "è un altro dispositivo o un server remoto: il profilo non lo consente",
+        reason_code: "router.remote_disallowed",
       });
     } else if (r.status === "running" || r.status === "available") {
       const gpu = r.accelerators.find((a) => a !== "cpu");
@@ -49,6 +50,8 @@ export function mockRoute(model: string, context?: number, remote?: boolean): Ro
         runtime_id: r.id,
         runtime_name: r.name,
         reason: `non installato${r.install_hint ? ` (${r.install_hint})` : ""}`,
+        reason_code: r.install_hint ? "router.not_installed_hint" : "router.not_installed",
+        ...(r.install_hint ? { reason_params: { hint: r.install_hint } } : {}),
       });
     } else {
       excluded.push({
@@ -56,6 +59,14 @@ export function mockRoute(model: string, context?: number, remote?: boolean): Ro
         runtime_name: r.name,
         reason:
           r.status_detail || (r.status === "unsupported" ? "non supportato su questo sistema" : "non raggiungibile"),
+        reason_code: r.status_detail
+          ? r.status === "unsupported"
+            ? "router.unsupported_detail"
+            : "router.stopped_detail"
+          : r.status === "unsupported"
+            ? "router.unsupported"
+            : "router.unreachable",
+        ...(r.status_detail ? { reason_params: { detail: r.status_detail } } : {}),
       });
     }
   }

@@ -123,4 +123,8 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
     "This section belongs to the Developer view. You can switch to Developer view to open it now, or return to Home.",
   "shell.switch_to_developer_view": "Switch to Developer view",
   "shell.return_to_home": "Return to Home",
+  "shell.workspace_offline": "Workspace offline",
+  "shell.backend_non_raggiungibile": "Backend unreachable",
+  "shell.errore_inatteso_workspace": "Something went wrong in the workspace",
+  "shell.ricarica": "Reload",
 } as const;

@@ -21,6 +21,7 @@ import { commonEn } from "./messages/en/common";
 import { containersEn } from "./messages/en/containers";
 import { devicesEn } from "./messages/en/devices";
 import { documentsEn } from "./messages/en/documents";
+import { errorsEn } from "./messages/en/errors";
 import { evalsEn } from "./messages/en/evals";
 import { homeEn } from "./messages/en/home";
 import { inboxEn } from "./messages/en/inbox";
@@ -55,6 +56,7 @@ export const en: Record<MessageKey, string> = {
   ...containersEn,
   ...devicesEn,
   ...documentsEn,
+  ...errorsEn,
   ...evalsEn,
   ...homeEn,
   ...inboxEn,

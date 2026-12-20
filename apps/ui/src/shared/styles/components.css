@@ -1949,6 +1949,25 @@ textarea.input {
 .error-state svg {
   color: var(--crit);
 }
+.offline-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 28px 16px;
+  color: var(--fg-muted);
+  text-align: center;
+  min-width: 0;
+}
+.offline-state svg {
+  color: var(--fg-faint);
+}
+.offline-state p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+}
 .skeleton {
   display: block;
   border-radius: var(--r-sm);

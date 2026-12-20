@@ -97,4 +97,5 @@ export const uiIt = {
   "ui.preview_mermaid_error": "Impossibile renderizzare il diagramma Mermaid: {error}",
   "ui.preview_mermaid_label": "Diagramma Mermaid",
   "ui.risultati_trovati": "{n, plural, one {# risultato trovato} other {# risultati trovati}}",
+  "ui.in_attesa_del_workspace": "In attesa del workspace",
 } as const;

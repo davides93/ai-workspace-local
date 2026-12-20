@@ -176,7 +176,11 @@ async fn malformed_requests_get_the_api_error_shape_with_a_400() {
         let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("{method} {path}: not JSON: {text}"));
         let msg = v["error"].as_str().unwrap();
         assert!(msg.contains(why), "{method} {path} {body:?}: {msg}");
-        assert_eq!(v.as_object().unwrap().len(), 1, "only the `error` key: {v}");
+        assert!(
+            v.as_object().unwrap().keys().all(|k| matches!(k.as_str(), "error" | "error_code" | "error_params")),
+            "only structured error keys: {v}"
+        );
+        assert!(v["error_code"].as_str().is_some_and(|c| c.starts_with("request.")), "{v}");
         // No English from axum leaks through, and the old status is gone.
         for english in ["Failed to", "Expected request", "Invalid URL"] {
             assert!(!msg.contains(english), "{msg}");
@@ -702,4 +706,98 @@ async fn a_checkpoint_is_read_and_rewound_over_http() {
     assert_eq!(std::fs::read_to_string(ws.join("a.md")).unwrap(), "originale");
     assert!(!ws.join("nuovo.md").exists());
     assert_eq!(failure(&app, "POST", "/api/runs/run_http/rewind", None).await.0, 404);
+}
+
+// ------------------------------------------------------------------ structured error_code
+
+#[tokio::test]
+async fn structured_error_codes_and_params_are_serialized() {
+    let (app, e, _d) = fixture(None).await;
+
+    // 404 unknown route
+    let (st, _, body) = raw(&app, Method::GET, "/api/does-not-exist", None, "").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"], "percorso non trovato");
+    assert_eq!(v["error_code"], "http.not_found");
+
+    // 405 method not allowed
+    let (st, _, body) = raw(&app, Method::DELETE, "/api/system", None, "").await;
+    assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error_code"], "http.method_not_allowed");
+
+    // Request parse rejections preserve raw English parser details in error_params
+    let (st, _, body) = raw(&app, Method::POST, "/api/sessions", Some("application/json"), "not json").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error_code"], "request.invalid_json");
+    assert!(v["error_params"]["detail"].as_str().is_some_and(|d| !d.is_empty()), "{v}");
+
+    let (st, _, body) = raw(&app, Method::POST, "/api/sessions", Some("application/json"), "{}").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error_code"], "request.invalid_data");
+    assert!(v["error_params"]["detail"].as_str().is_some_and(|d| d.contains("missing field `agent_id`")), "{v}");
+
+    let (st, _, body) = raw(&app, Method::POST, "/api/sessions", None, "{}").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error_code"], "request.missing_json_content_type");
+
+    let (st, _, body) = raw(&app, Method::GET, "/api/models/search?provider=hf&limit=abc", None, "").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error_code"], "request.invalid_query");
+    assert!(v["error_params"]["detail"].as_str().is_some_and(|d| d.contains("invalid digit")), "{v}");
+
+    // Pairing invalid code and rate limit
+    let mut locked = None;
+    for _ in 0..10 {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/pair")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"code":"000000"}"#))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(SocketAddr::from(([192, 168, 1, 49], 4321))));
+        let res = tower::ServiceExt::oneshot(app.clone(), req).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        if st == StatusCode::TOO_MANY_REQUESTS {
+            locked = Some(v);
+            break;
+        }
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(v["error_code"], "pair.invalid_code");
+    }
+    let locked = locked.expect("pairing should lock after repeated invalid attempts");
+    assert_eq!(locked["error_code"], "pair.rate_limited");
+    assert!(locked["error_params"]["retry_after_s"].as_u64().is_some_and(|s| s > 0), "{locked}");
+
+    // Missing pairing token from remote IP
+    let mut req = Request::builder().method(Method::GET).uri("/api/system").body(Body::empty()).unwrap();
+    req.extensions_mut().insert(ConnectInfo(SocketAddr::from(([192, 168, 1, 50], 4321))));
+    let res = tower::ServiceExt::oneshot(app.clone(), req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["error_code"], "auth.pairing_token_required");
+
+    // Revoked token
+    let created = e.create_api_token("test-revoked", "device", None, None, None).unwrap();
+    e.revoke_api_token(&created.info.id).unwrap();
+    let mut req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/system")
+        .header(header::AUTHORIZATION, format!("Bearer {}", created.token))
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(SocketAddr::from(([192, 168, 1, 51], 4321))));
+    let res = tower::ServiceExt::oneshot(app.clone(), req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["error_code"], "auth.token_revoked");
 }

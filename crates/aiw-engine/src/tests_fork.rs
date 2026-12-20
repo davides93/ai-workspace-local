@@ -22,6 +22,8 @@ fn chat_msg(id: &str, role: &str, content: &str) -> ChatMessage {
         name: None,
         attachments: None,
         created_at: now_rfc3339(),
+        error_code: None,
+        error_params: None,
     }
 }
 

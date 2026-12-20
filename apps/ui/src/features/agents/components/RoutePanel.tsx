@@ -1,5 +1,6 @@
+import { formatRouteExclusion } from "../../../shared/api/errors";
 import type { InferenceProfile } from "../../../shared/api/types";
-import { t, t as tr } from "../../../shared/i18n";
+import { t, t as tr, useLocale } from "../../../shared/i18n";
 import { formatMb } from "../../../shared/lib/format";
 import { useRoute } from "../../models/api";
 
@@ -20,6 +21,7 @@ const OFFLOAD: Record<string, string> = {
  * alternatives and the runtimes that were left out, each with its reason. Developer mode only.
  */
 export function RoutePanel({ profile }: { profile: InferenceProfile }) {
+  useLocale();
   const remote = profile.params.allow_remote === true;
   const route = useRoute(profile.model, profile.params.context, remote);
   if (profile.model.trim() === "") return <p className="field-hint">{t("agents.scegli_un_modello_il_runtime")}</p>;
@@ -70,7 +72,7 @@ export function RoutePanel({ profile }: { profile: InferenceProfile }) {
           <ul className="route-list">
             {excluded.map((x) => (
               <li key={x.runtime_id}>
-                <b>{x.runtime_name}</b> · {x.reason}
+                <b>{x.runtime_name}</b> · {formatRouteExclusion(x)}
               </li>
             ))}
           </ul>

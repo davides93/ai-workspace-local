@@ -637,6 +637,26 @@
   color: var(--accent-ink);
   background: var(--accent-soft);
 }
+.ws-msg-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+.ws-msg-stat {
+  white-space: nowrap;
+}
+.ws-msg-stat-reason {
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
 .ws-rate-note {
   display: grid;
   gap: var(--space-2);
@@ -2399,6 +2419,15 @@ button.ws-note-link {
 /* ---------- Simple interface: the model button of the header and the options sheet ---------- */
 .ws-model-btn {
   max-width: 100%;
+}
+.ws-ctx-btn {
+  flex: none;
+}
+.ws-options-context-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .ws-option-row {
   display: flex;

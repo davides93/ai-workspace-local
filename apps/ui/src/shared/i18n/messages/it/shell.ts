@@ -122,4 +122,8 @@ export const shellIt = {
     "Questa sezione è disponibile nella vista Sviluppatore. Puoi passare alla vista Sviluppatore per aprirla ora, oppure tornare alla Panoramica.",
   "shell.switch_to_developer_view": "Passa alla vista Sviluppatore",
   "shell.return_to_home": "Torna alla Panoramica",
+  "shell.workspace_offline": "Workspace offline",
+  "shell.backend_non_raggiungibile": "Backend non raggiungibile",
+  "shell.errore_inatteso_workspace": "Si è verificato un errore nel workspace",
+  "shell.ricarica": "Ricarica",
 } as const;
