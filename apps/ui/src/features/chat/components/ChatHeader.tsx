@@ -31,7 +31,7 @@ function Meta({ icon, label, tone = "neutral", title, children }: { icon: string
  * approval mode; the agent only when it is not the Assistente, no run panel, neither sandbox nor worktree. On a phone it
  * has a «Menu» button, since there is no tab bar.
  */
-export const ChatHeader = memo(function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, sessionsButton, onOpenOptions, onOpenModelControls, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
+export const ChatHeader = memo(function ChatHeader({ session, agent, profile, role, routing, cloudMasked = false, routingMode, running, simple = false, temporary, sessionsButton, onOpenOptions, onOpenModelControls, inspectorOpen, onToggleInspector, onOpenWorktree, onOpenBrowser, browserLive, onOpenMenu }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
@@ -46,6 +46,13 @@ export const ChatHeader = memo(function ChatHeader({ session, agent, profile, ro
   running: boolean;
   /** The simple interface: fewer details, nothing that leads to a hidden section. */
   simple?: boolean;
+  /** Present when the current conversation is an in-memory temporary chat (draft or active). */
+  temporary?: {
+    canSave: boolean;
+    saving: boolean;
+    onSave: () => void;
+    onClose: () => void;
+  };
   /** Simple interface: opens the options of the conversation (model, approval, reasoning, voice); the model button of the header. */
   onOpenOptions?: () => void;
   /** Developer interface: opens the right-hand Inspector and focuses the model selector. */
@@ -75,7 +82,35 @@ export const ChatHeader = memo(function ChatHeader({ session, agent, profile, ro
     <header className="ws-head">
       <div className="ws-head-top">
         {sessionsButton && <IconButton aria-label={t("chat.sessioni")} icon="list" aria-haspopup="dialog" aria-expanded={sessionsButton.expanded} onClick={sessionsButton.onClick} />}
-        <h2 className="ws-title" title={session?.title}>{session?.title ?? t("chat.workspace")}</h2>
+        <h2 className="ws-title" title={session?.title ?? (temporary ? t("chat.chat_temporanea_badge") : undefined)}>
+          {session?.title ?? (temporary ? t("chat.chat_temporanea_badge") : t("chat.workspace"))}
+        </h2>
+        {temporary && (
+          <Pill tone="warn" title={t("chat.chat_temporanea_badge_hint")} className="ws-temp-pill">
+            <Icon name="clock" size={13} />
+            {t("chat.chat_temporanea_badge")}
+          </Pill>
+        )}
+        {temporary?.canSave && (
+          <Button
+            size="sm"
+            variant="primary"
+            icon="download"
+            className="ws-temp-save-btn"
+            disabled={temporary.saving || running}
+            onClick={temporary.onSave}
+          >
+            {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
+          </Button>
+        )}
+        {temporary && (
+          <IconButton
+            icon="close"
+            aria-label={t("chat.chiudi_chat_temporanea")}
+            title={t("chat.chiudi_chat_temporanea")}
+            onClick={temporary.onClose}
+          />
+        )}
         {running && <Pill tone="run"><Led tone="run" small decorative />{tr("chat.in_esecuzione")}</Pill>}
         {!running && session?.last_status && session.last_status !== "succeeded" && (
           <Pill tone={session.last_status === "failed" ? "crit" : "neutral"} title={t("chat.esito_dell_ultimo_run")}>{RUN_STATUS_LABEL[session.last_status] ?? session.last_status}</Pill>

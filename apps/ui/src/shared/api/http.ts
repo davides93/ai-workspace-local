@@ -4,11 +4,11 @@ import { safeStorage, serverOrigin, storeToken } from "./tokens";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "./transport";
 import type {
   AgEvent, AgentProfile, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, ApprovalRequest, AuditEntry, CatalogModel, ChatMessage, ConfigView, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
+  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, ApprovalRequest, AuditEntry, CatalogModel, ChatMessage, ChatExportFile, ChatExportFormat, ChatImportReport, ChatImportRequest, ConfigView, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundSummary,
   BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate, ContextInfo,
   ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  DownloadProgress, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, SavedPromptPatch, SavedPromptCreate, SavedPrompt, Question, QuestionReply, SecretReply, SecretRequest, RunOverrides, RuntimeInfo, Session, SessionImage, SessionPatchInput, SystemInfo, ContainerStatus, FoldersInfo,
+  DownloadProgress, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, SavedPromptPatch, SavedPromptCreate, SavedPrompt, Question, QuestionReply, SecretReply, SecretRequest, RunOverrides, RuntimeInfo, Session, SessionImage, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, FoldersInfo,
   ToolInfo, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, BrowserViewRequests, BrowserViewStatus,
@@ -246,7 +246,8 @@ export class HttpTransport implements Transport {
   sessions = (query?: { q?: string; include_archived?: boolean }) =>
     this.req<Session[]>("GET", `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`);
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
-  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) => this.req<Session>("POST", "/sessions", input);
+  createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) => this.req<Session>("POST", "/sessions", input);
+  saveSession = (id: string) => this.req<Session>("POST", `/sessions/${enc(id)}/save`);
   renameSession = (id: string, title: string) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { title });
   setSessionProfile = (id: string, profile: string | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { profile: profile ?? "" });
   setSessionMode = (id: string, mode: PolicyMode | null) => this.req<Session>("PATCH", `/sessions/${enc(id)}`, { mode: mode ?? "" });
@@ -261,9 +262,15 @@ export class HttpTransport implements Transport {
       ...(patch.system_prompt !== undefined ? { system_prompt: patch.system_prompt ?? "" } : {}),
       ...(patch.topic !== undefined ? { topic: patch.topic ?? "" } : {}),
     });
-  branchSession = (id: string, input: { fork_message_id?: string; title?: string } = {}) =>
+  branchSession = (id: string, input: BranchSessionInput = {}) =>
     this.req<Session>("POST", `/sessions/${enc(id)}/branch`, input);
   deleteSession = (id: string) => this.req<void>("DELETE", `/sessions/${enc(id)}`);
+  exportSession = (id: string, format: ChatExportFormat) =>
+    this.req<ChatExportFile>("GET", `/sessions/${enc(id)}/export${queryString({ format })}`);
+  exportAllSessions = (opts?: { include_archived?: boolean }) =>
+    this.req<ChatExportFile>("GET", `/sessions/export${queryString({ include_archived: opts?.include_archived ? "true" : undefined })}`);
+  importSessions = (req: ChatImportRequest) =>
+    this.req<ChatImportReport>("POST", "/sessions/import", req);
   mesh = () => this.req<MeshState>("GET", "/mesh");
   pairPeer = (address: string, code: string, fingerprint?: string) => this.req<PeerDevice>("POST", "/mesh/pair", { address, code, fingerprint });
   removePeer = (id: string) => this.req<void>("DELETE", `/mesh/peers/${enc(id)}`);
