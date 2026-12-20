@@ -550,11 +550,14 @@ async fn voice_stt_blocks_remote_egress_under_policy() {
     let (app, e, _d, _w) = app().await;
     e.set_config("global", "routing.mode", json!("local_only")).unwrap();
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
-    for id in ["remote-openai", "aiw-peer"] {
-        let mut m = Map::new();
-        m.insert("base_url".into(), json!(mock_url));
-        e.update_runtime_settings(id, m).unwrap();
-    }
+    // A paired device is external even through a loopback tunnel; remote-openai on loopback counts as
+    // local (#287), so the blocked cases point it at a non-loopback address that is never contacted.
+    let mut m = Map::new();
+    m.insert("base_url".into(), json!(mock_url));
+    e.update_runtime_settings("aiw-peer", m).unwrap();
+    let mut m = Map::new();
+    m.insert("base_url".into(), json!("https://api.example.invalid/v1"));
+    e.update_runtime_settings("remote-openai", m).unwrap();
 
     // Case 1 (auto -> aiw-peer): must not advertise or reach mock listener.
     let (_, st) = dispatch(app.clone(), "GET", "/api/voice", None).await;
@@ -590,6 +593,9 @@ async fn voice_stt_blocks_remote_egress_under_policy() {
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 
     // hybrid_auto with allow_cloud_models = true: explicit remote-openai succeeds.
+    let mut m = Map::new();
+    m.insert("base_url".into(), json!(mock_url));
+    e.update_runtime_settings("remote-openai", m).unwrap();
     e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     let (code, t) = send_bytes(app.clone(), "/api/voice/transcribe", "audio/wav", wav(300)).await;
     assert_eq!(code, 200, "{t}");
