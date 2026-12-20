@@ -1374,7 +1374,9 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     )
 }
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
-    ok(s.engine.attachment_data(&id, &att)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.attachment_data(&id, &att)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn cancel_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     s.engine.cancel_run(&id)?;

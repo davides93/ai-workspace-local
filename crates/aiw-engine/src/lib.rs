@@ -2734,7 +2734,11 @@ impl Engine {
         if input.trim().is_empty() && uploads.is_empty() {
             return Err(Error::Invalid("messaggio vuoto".into()));
         }
-        let files = attachments::prepare(uploads)?;
+        let files = if uploads.is_empty() {
+            Vec::new()
+        } else {
+            tokio::task::spawn_blocking(move || attachments::prepare(uploads)).await.map_err(Error::other)??
+        };
         let name = match kind {
             None | Some("") => None,
             Some(aiw_agent::a2ui::ACTION_NAME) => {
@@ -2894,9 +2898,16 @@ impl Engine {
                 },
             );
         }
+        // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
+        // escalation is enabled for this session, in which case `runner.rs` needs the image parts
+        // to escalate the turn to `vision_profile`.
+        let routing_policy = self.session_routing_policy(Some(session_id));
+        let hybrid_vision =
+            self.hybrid_config(&profile, routing_policy).is_some_and(|h| h.allows_role("vision") && h.vision_profile.is_some());
+        let vision = self.vision_support(&profile).unwrap_or(true) || hybrid_vision;
         // The files are written now that the run is registered (a second run on the session is
         // refused above, and the registration keeps it out while a PDF is read).
-        let attached = match self.save_attachments(session_id, files).await {
+        let (attached, attached_files) = match self.save_attachments(session_id, files, vision).await {
             Ok(a) => a,
             Err(e) => {
                 self.0.runs.lock().unwrap().remove(&run_id);
@@ -2914,13 +2925,6 @@ impl Engine {
         if let Some(plan) = &route_plan {
             self.emit(&run_id, AgEvent::Custom { name: router::RUNTIME_EVENT.into(), value: router::runtime_event(plan, None) });
         }
-        // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
-        // escalation is enabled for this session, in which case `runner.rs` needs the image parts
-        // to escalate the turn to `vision_profile`.
-        let routing_policy = self.session_routing_policy(Some(session_id));
-        let hybrid_vision =
-            self.hybrid_config(&profile, routing_policy).is_some_and(|h| h.allows_role("vision") && h.vision_profile.is_some());
-        let vision = self.vision_support(&profile).unwrap_or(true) || hybrid_vision;
         let checkpoint = self.0.store.compaction_checkpoint(session_id)?;
         let after_seq = checkpoint.as_ref().map_or(0, |c| c.up_to_seq);
         let stored_after = self.0.store.messages_with_seq(session_id, after_seq)?;
@@ -2932,7 +2936,7 @@ impl Engine {
             history.push(sum_asst);
             history_seqs.push(cp.up_to_seq);
         }
-        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, &stored_after, vision);
+        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, stored_after, vision).await?;
         history.extend(recent_msgs);
         history_seqs.extend(recent_seqs);
         let user_msg = ChatMessage {
@@ -2980,8 +2984,8 @@ impl Engine {
             run_input.knowledge_collections = Some(turn_knowledge);
         }
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
-        if !attached.is_empty() {
-            let (extra, vision_blocked) = attachments::user_extra(&self.load_attachment_files(session_id, &attached, vision), vision);
+        if !attached_files.is_empty() {
+            let (extra, vision_blocked) = attachments::user_extra(&attached_files, vision);
             run_input.user_extra = extra;
             if vision_blocked {
                 self.emit(
