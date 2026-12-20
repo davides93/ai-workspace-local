@@ -314,7 +314,7 @@ impl EvalHost for Engine {
         };
         if let Err(e) = &res {
             if !self.run_done(&run_id) {
-                self.emit(&run_id, AgEvent::RunError { message: e.to_string(), code: None });
+                self.emit(&run_id, AgEvent::RunError { message: e.to_string(), code: None, params: None });
             }
         }
         let _ = self.0.store.finish_run(&run_id, status);

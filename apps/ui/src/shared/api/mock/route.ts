@@ -16,7 +16,12 @@ export function mockRoute(model: string, context?: number, remote?: boolean): Ro
     const reads = r.loaded_models.includes(model) || (local ? r.formats.length === 0 || r.formats.includes(local.format) || r.formats.includes("gguf") && local.format === "gguf" : false);
     if (!reads) continue;
     if (r.kind === "remote" && !remote) {
-      excluded.push({ runtime_id: r.id, runtime_name: r.name, reason: "è un altro dispositivo o un server remoto: il profilo non lo consente" });
+      excluded.push({
+        runtime_id: r.id,
+        runtime_name: r.name,
+        reason: "è un altro dispositivo o un server remoto: il profilo non lo consente",
+        reason_code: "router.remote_disallowed",
+      });
     } else if (r.status === "running" || r.status === "available") {
       const gpu = r.accelerators.find((a) => a !== "cpu");
       candidates.push({
@@ -24,9 +29,23 @@ export function mockRoute(model: string, context?: number, remote?: boolean): Ro
         context: wanted, need_mb: need, kv_mb: Math.round(wanted / 64), kv_estimated: true, remote: r.kind === "remote", ready: r.status === "running", reason: "",
       });
     } else if (r.status === "installable") {
-      excluded.push({ runtime_id: r.id, runtime_name: r.name, reason: `non installato${r.install_hint ? ` (${r.install_hint})` : ""}` });
+      excluded.push({
+        runtime_id: r.id,
+        runtime_name: r.name,
+        reason: `non installato${r.install_hint ? ` (${r.install_hint})` : ""}`,
+        reason_code: r.install_hint ? "router.not_installed_hint" : "router.not_installed",
+        ...(r.install_hint ? { reason_params: { hint: r.install_hint } } : {}),
+      });
     } else {
-      excluded.push({ runtime_id: r.id, runtime_name: r.name, reason: r.status_detail || (r.status === "unsupported" ? "non supportato su questo sistema" : "non raggiungibile") });
+      excluded.push({
+        runtime_id: r.id,
+        runtime_name: r.name,
+        reason: r.status_detail || (r.status === "unsupported" ? "non supportato su questo sistema" : "non raggiungibile"),
+        reason_code: r.status_detail
+          ? (r.status === "unsupported" ? "router.unsupported_detail" : "router.stopped_detail")
+          : (r.status === "unsupported" ? "router.unsupported" : "router.unreachable"),
+        ...(r.status_detail ? { reason_params: { detail: r.status_detail } } : {}),
+      });
     }
   }
   candidates.sort((a, b) => Number(a.remote) - Number(b.remote) || Number(b.ready) - Number(a.ready));

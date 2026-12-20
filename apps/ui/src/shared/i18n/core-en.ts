@@ -4,6 +4,7 @@ import type { MessageKey } from "./it";
 import { approvalsEn } from "./messages/en/approvals";
 import { askEn } from "./messages/en/ask";
 import { commonEn } from "./messages/en/common";
+import { errorsEn } from "./messages/en/errors";
 import { libEn } from "./messages/en/lib";
 import { mcpEn } from "./messages/en/mcp";
 import { navEn } from "./messages/en/nav";
@@ -15,6 +16,7 @@ export const coreEn: Partial<Record<MessageKey, string>> = {
   ...approvalsEn,
   ...askEn,
   ...commonEn,
+  ...errorsEn,
   ...libEn,
   ...mcpEn,
   ...navEn,

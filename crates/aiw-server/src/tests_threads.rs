@@ -197,6 +197,8 @@ async fn edit_regenerate_retry_and_version_switching_via_rest() {
             size: 12,
             kind: aiw_core::api::AttachmentKind::Text,
         }]),
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:00:00Z".into(),
     };
     let a1 = aiw_core::api::ChatMessage {
@@ -208,6 +210,8 @@ async fn edit_regenerate_retry_and_version_switching_via_rest() {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:00:05Z".into(),
     };
     let u2 = aiw_core::api::ChatMessage {
@@ -219,6 +223,8 @@ async fn edit_regenerate_retry_and_version_switching_via_rest() {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:01:00Z".into(),
     };
     let a2 = aiw_core::api::ChatMessage {
@@ -230,6 +236,8 @@ async fn edit_regenerate_retry_and_version_switching_via_rest() {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:01:05Z".into(),
     };
     e.append_test_messages(&ses.id, &[u1, a1, u2, a2]);
@@ -312,6 +320,8 @@ async fn edit_regenerate_retry_and_version_switching_via_rest() {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:02:00Z".into(),
     };
     let err_row = aiw_core::api::ChatMessage {
@@ -323,6 +333,8 @@ async fn edit_regenerate_retry_and_version_switching_via_rest() {
         tool_call_id: None,
         name: Some(aiw_core::api::RUN_ERROR_MESSAGE.into()),
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:02:01Z".into(),
     };
     e.append_test_messages(&ses.id, &[partial, err_row]);
@@ -351,6 +363,8 @@ async fn edit_regenerate_retry_and_activate_return_409_during_active_run() {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:00:00Z".into(),
     };
     let a1 = aiw_core::api::ChatMessage {
@@ -362,6 +376,8 @@ async fn edit_regenerate_retry_and_activate_return_409_during_active_run() {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: "2026-11-12T10:00:05Z".into(),
     };
     e.append_test_messages(&ses.id, &[u1, a1]);
@@ -803,6 +819,8 @@ async fn a_device_token_cannot_suffix_extract_but_can_branch_and_the_child_keeps
         name: None,
         attachments: None,
         created_at: aiw_core::now_rfc3339(),
+        error_code: None,
+        error_params: None,
     };
     e.append_test_messages(&parent.id, &[msg("m1", "user", "uno"), msg("m2", "assistant", "due"), msg("m3", "user", "tre")]);
     let dev = e.create_api_token("Telefono", "device", None, None, None).unwrap().token;

@@ -12,6 +12,7 @@ import { commonIt } from "./messages/it/common";
 import { containersIt } from "./messages/it/containers";
 import { devicesIt } from "./messages/it/devices";
 import { documentsIt } from "./messages/it/documents";
+import { errorsIt } from "./messages/it/errors";
 import { evalsIt } from "./messages/it/evals";
 import { homeIt } from "./messages/it/home";
 import { inboxIt } from "./messages/it/inbox";
@@ -46,6 +47,7 @@ export const it = {
   ...containersIt,
   ...devicesIt,
   ...documentsIt,
+  ...errorsIt,
   ...evalsIt,
   ...homeIt,
   ...inboxIt,

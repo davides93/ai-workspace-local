@@ -660,6 +660,10 @@ pub struct RouteExclusion {
     pub runtime_id: String,
     pub runtime_name: String,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_params: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote: bool,
 }
@@ -1420,6 +1424,12 @@ pub struct ChatMessage {
     /// attachments folder of the session, see `GET /api/sessions/{id}/attachments/{attachment_id}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<Attachment>>,
+    /// Structured error code for `aiw.run_error` system messages (enables UI-side localization).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    /// Structured error parameters for `aiw.run_error` system messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_params: Option<serde_json::Value>,
     pub created_at: String,
 }
 

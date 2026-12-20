@@ -73,7 +73,7 @@ export type Item =
   | { kind: "cloud_notice"; id: string; provider: string; model?: string; reason?: string }
   | { kind: "surface"; id: string; surface: SurfaceState }
   | { kind: "action"; id: string; name: string; context: Record<string, unknown> }
-  | { kind: "error"; id: string; message: string; code?: string; /** Rebuilt from the stored history (not announced as a live alert). */ stored?: boolean };
+  | { kind: "error"; id: string; message: string; code?: string; params?: Record<string, unknown>; /** Rebuilt from the stored history (not announced as a live alert). */ stored?: boolean };
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
 export type ApprovalItem = Extract<Item, { kind: "approval" }>;

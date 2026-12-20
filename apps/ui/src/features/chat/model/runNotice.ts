@@ -97,7 +97,24 @@ const TITLE_PREFIX: Record<string, RegExp> = {
 };
 
 /** The text shown under the title of an error row, or undefined when the title already says everything. */
-export function errorDetail(code: string | undefined, message: string): string | undefined {
+export function errorDetail(code: string | undefined, message: string, params?: Record<string, unknown>): string | undefined {
+  if (params) {
+    if (code === "cancelled") return undefined;
+    if (code === "hook_blocked" && typeof params.reason === "string") {
+      const reason = params.reason.trim();
+      return reason === "" ? undefined : reason.charAt(0).toUpperCase() + reason.slice(1);
+    }
+    if (code === "runtime" && typeof params.detail === "string") {
+      const detail = params.detail.trim();
+      if (detail === "") return undefined;
+      if (params.kind === "unavailable") return t("error.run.runtime_unavailable", { detail });
+      return detail.charAt(0).toUpperCase() + detail.slice(1);
+    }
+    if (typeof params.detail === "string") {
+      const detail = params.detail.trim();
+      return detail === "" ? undefined : detail;
+    }
+  }
   if (isStandardErrorMessage(code, message)) return undefined;
   const prefix = code ? TITLE_PREFIX[code] : undefined;
   const text = (prefix ? message.replace(prefix, "") : message).trim();

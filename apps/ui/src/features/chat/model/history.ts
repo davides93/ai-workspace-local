@@ -49,8 +49,16 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
         items.push({ kind: "tool", id: tc.id, name: tc.name, args: tc.arguments, status: "interrupted", ...(images?.length ? { images } : {}) });
       }
     } else if (m.role === "system") {
-      if (m.name === RUN_ERROR_MESSAGE) items.push({ kind: "error", id: m.id, message: m.content, code: runErrorCode(m.content), stored: true });
-      else if (m.name === HANDOFF) items.push({ kind: "note", id: m.id, text: m.content });
+      if (m.name === RUN_ERROR_MESSAGE) {
+        items.push({
+          kind: "error",
+          id: m.id,
+          message: m.content,
+          code: m.error_code ?? runErrorCode(m.content),
+          ...(m.error_params ? { params: m.error_params } : {}),
+          stored: true,
+        });
+      } else if (m.name === HANDOFF) items.push({ kind: "note", id: m.id, text: m.content });
     } else if (m.role === "tool") {
       const idx = items.findIndex((i) => i.kind === "tool" && i.id === m.tool_call_id);
       const card = items[idx] as ToolItem | undefined;

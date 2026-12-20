@@ -4,6 +4,7 @@ import type { MessageKey } from "./it";
 import { approvalsIt } from "./messages/it/approvals";
 import { askIt } from "./messages/it/ask";
 import { commonIt } from "./messages/it/common";
+import { errorsIt } from "./messages/it/errors";
 import { libIt } from "./messages/it/lib";
 import { mcpIt } from "./messages/it/mcp";
 import { navIt } from "./messages/it/nav";
@@ -15,6 +16,7 @@ export const coreIt: Partial<Record<MessageKey, string>> = {
   ...approvalsIt,
   ...askIt,
   ...commonIt,
+  ...errorsIt,
   ...libIt,
   ...mcpIt,
   ...navIt,

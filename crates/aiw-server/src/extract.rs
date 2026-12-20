@@ -15,21 +15,30 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::json;
 
-/// A refused request: `{"error": message}` with `status` (400 unless the body was too large).
+/// A refused request: `{"error": message, "error_code"?: ..., "error_params"?: ...}` with `status` (400 unless the body was too large).
 pub struct ApiRejection {
     status: StatusCode,
     message: String,
+    code: Option<&'static str>,
+    params: Option<serde_json::Value>,
 }
 
 impl ApiRejection {
-    fn bad_request(message: String) -> Self {
-        Self { status: StatusCode::BAD_REQUEST, message }
+    fn bad_request(message: String, code: &'static str, params: Option<serde_json::Value>) -> Self {
+        Self { status: StatusCode::BAD_REQUEST, message, code: Some(code), params }
     }
 }
 
 impl IntoResponse for ApiRejection {
     fn into_response(self) -> Response {
-        (self.status, axum::Json(json!({ "error": self.message }))).into_response()
+        let mut body = json!({ "error": self.message });
+        if let Some(code) = self.code {
+            body["error_code"] = json!(code);
+        }
+        if let Some(params) = self.params {
+            body["error_params"] = params;
+        }
+        (self.status, axum::Json(body)).into_response()
     }
 }
 
@@ -99,28 +108,57 @@ pub(crate) fn localize(detail: &str) -> String {
 
 fn json_rejection(rej: JsonRejection) -> ApiRejection {
     // The parser's own message, without axum's English lead-in.
-    let detail = |inner: &dyn std::error::Error| localize(&inner.source().map(|s| s.to_string()).unwrap_or_else(|| inner.to_string()));
+    let raw_detail = |inner: &dyn std::error::Error| inner.source().map(|s| s.to_string()).unwrap_or_else(|| inner.to_string());
     match &rej {
-        JsonRejection::JsonDataError(e) => ApiRejection::bad_request(format!("dati non validi: {}", detail(e))),
-        JsonRejection::JsonSyntaxError(e) => ApiRejection::bad_request(format!("JSON non valido: {}", detail(e))),
-        JsonRejection::MissingJsonContentType(_) => ApiRejection::bad_request("serve l'intestazione Content-Type: application/json".into()),
-        _ if rej.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            ApiRejection { status: StatusCode::PAYLOAD_TOO_LARGE, message: "il corpo della richiesta è troppo grande".into() }
+        JsonRejection::JsonDataError(e) => {
+            let raw = raw_detail(e);
+            ApiRejection::bad_request(
+                format!("dati non validi: {}", localize(&raw)),
+                "request.invalid_data",
+                Some(json!({ "detail": raw })),
+            )
         }
-        _ => ApiRejection::bad_request("impossibile leggere il corpo della richiesta".into()),
+        JsonRejection::JsonSyntaxError(e) => {
+            let raw = raw_detail(e);
+            ApiRejection::bad_request(
+                format!("JSON non valido: {}", localize(&raw)),
+                "request.invalid_json",
+                Some(json!({ "detail": raw })),
+            )
+        }
+        JsonRejection::MissingJsonContentType(_) => ApiRejection::bad_request(
+            "serve l'intestazione Content-Type: application/json".into(),
+            "request.missing_json_content_type",
+            None,
+        ),
+        _ if rej.status() == StatusCode::PAYLOAD_TOO_LARGE => ApiRejection {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            message: "il corpo della richiesta è troppo grande".into(),
+            code: Some("request.payload_too_large"),
+            params: None,
+        },
+        _ => ApiRejection::bad_request("impossibile leggere il corpo della richiesta".into(), "request.unreadable_body", None),
     }
 }
 
 fn query_rejection(rej: QueryRejection) -> ApiRejection {
     let text = rej.body_text();
     let detail = text.strip_prefix("Failed to deserialize query string: ").unwrap_or(&text);
-    ApiRejection::bad_request(format!("parametri non validi: {}", localize(detail)))
+    ApiRejection::bad_request(
+        format!("parametri non validi: {}", localize(detail)),
+        "request.invalid_query",
+        Some(json!({ "detail": detail })),
+    )
 }
 
 fn path_rejection(rej: PathRejection) -> ApiRejection {
     let text = rej.body_text();
     let detail = text.strip_prefix("Invalid URL: ").unwrap_or(&text);
-    ApiRejection::bad_request(format!("indirizzo non valido: {}", localize(detail)))
+    ApiRejection::bad_request(
+        format!("indirizzo non valido: {}", localize(detail)),
+        "request.invalid_path",
+        Some(json!({ "detail": detail })),
+    )
 }
 
 /// JSON body, and JSON response (like `axum::Json`).

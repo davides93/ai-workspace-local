@@ -115,6 +115,8 @@ fn message(role: &str, content: String) -> ChatMessage {
         tool_call_id: None,
         name: None,
         attachments: None,
+        error_code: None,
+        error_params: None,
         created_at: now_rfc3339(),
     }
 }
@@ -143,11 +145,11 @@ async fn drive(input: &RunInput, team: &TeamDef, host: Arc<dyn RunHost>, outcome
     let mut text = match result {
         Ok(t) => t,
         Err(e) => {
-            let (message, code) = match &e {
-                Error::Cancelled => ("Run annullato".to_string(), "cancelled"),
-                other => (other.to_string(), "team"),
+            let (message, code, params) = match &e {
+                Error::Cancelled => ("Run annullato".to_string(), "cancelled", None),
+                other => (other.to_string(), "team", Some(json!({ "detail": other.to_string() }))),
             };
-            emit(host.as_ref(), input, AgEvent::RunError { message, code: Some(code.into()) });
+            emit(host.as_ref(), input, AgEvent::RunError { message, code: Some(code.into()), params });
             return Err(e);
         }
     };

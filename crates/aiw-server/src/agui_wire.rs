@@ -141,7 +141,7 @@ impl Wire {
                 }
                 one(v)
             }
-            AgEvent::RunError { message, code } => {
+            AgEvent::RunError { message, code, .. } => {
                 let mut v = json!({"type": "RUN_ERROR", "message": message});
                 if let Some(c) = code {
                     v["code"] = json!(c);
@@ -770,6 +770,8 @@ mod tests {
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: "2026-11-15T10:00:00Z".into(),
         };
         let mut user = msg("msg_1", "user", "ciao");

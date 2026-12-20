@@ -532,6 +532,8 @@ fn seal_dangling_tool_calls(msgs: &mut Vec<ChatMessage>) {
             tool_call_id: Some(c.id.clone()),
             name: Some(c.name.clone()),
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         })
         .collect();
@@ -670,7 +672,11 @@ impl AgentRunner {
         // UserPromptSubmit hooks may block the prompt or add context.
         let hook = hooks.run("UserPromptSubmit", None, &json!({"prompt": input.user_input, "run_id": input.run_id})).await;
         if let Some(reason) = hook.block {
-            ev.emit(AgEvent::RunError { message: format!("Prompt bloccato da un hook: {reason}"), code: Some("hook_blocked".into()) });
+            ev.emit(AgEvent::RunError {
+                message: format!("Prompt bloccato da un hook: {reason}"),
+                code: Some("hook_blocked".into()),
+                params: Some(json!({ "reason": reason })),
+            });
             return Err(Error::Denied(reason));
         }
         // SessionStart hooks run once, when a top-level run opens a conversation. They cannot block.
@@ -725,13 +731,19 @@ impl AgentRunner {
             tool_call_id: None,
             name: None,
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         });
 
         let backend = match host.backend(&input.profile).await {
             Ok(b) => b,
             Err(e) => {
-                ev.emit(AgEvent::RunError { message: format!("Runtime non disponibile: {e}"), code: Some("runtime".into()) });
+                ev.emit(AgEvent::RunError {
+                    message: format!("Runtime non disponibile: {e}"),
+                    code: Some("runtime".into()),
+                    params: Some(json!({ "detail": e.to_string(), "kind": "unavailable" })),
+                });
                 return Err(e);
             }
         };
@@ -769,7 +781,7 @@ impl AgentRunner {
 
         for turn in 0..input.agent.max_turns.max(1) {
             if input.tool_ctx.cancel.is_cancelled() {
-                ev.emit(AgEvent::RunError { message: "Run annullato".into(), code: Some("cancelled".into()) });
+                ev.emit(AgEvent::RunError { message: "Run annullato".into(), code: Some("cancelled".into()), params: None });
                 return Err(Error::Cancelled);
             }
             if let Some(reason) = input.budget.exceeded() {
@@ -801,6 +813,8 @@ impl AgentRunner {
                         tool_call_id: None,
                         name: Some(INSTRUCTION_NAME.into()),
                         attachments: None,
+                        error_code: None,
+                        error_params: None,
                         created_at: now_rfc3339(),
                     });
                 }
@@ -970,11 +984,15 @@ impl AgentRunner {
                     continue;
                 }
                 Err(Error::Cancelled) => {
-                    ev.emit(AgEvent::RunError { message: "Run annullato".into(), code: Some("cancelled".into()) });
+                    ev.emit(AgEvent::RunError { message: "Run annullato".into(), code: Some("cancelled".into()), params: None });
                     return Err(Error::Cancelled);
                 }
                 Err(e) => {
-                    ev.emit(AgEvent::RunError { message: format!("Errore del runtime: {e}"), code: Some("runtime".into()) });
+                    ev.emit(AgEvent::RunError {
+                        message: format!("Errore del runtime: {e}"),
+                        code: Some("runtime".into()),
+                        params: Some(json!({ "detail": e.to_string() })),
+                    });
                     return Err(e);
                 }
             };
@@ -999,14 +1017,16 @@ impl AgentRunner {
                         tool_call_id: None,
                         name: None,
                         attachments: None,
+                        error_code: None,
+                        error_params: None,
                         created_at: now_rfc3339(),
                     });
                 }
-                let (message, code) = match &e {
-                    Error::Cancelled => ("Run annullato".to_string(), "cancelled"),
-                    e => (format!("Errore del runtime: {e}"), "runtime"),
+                let (message, code, params) = match &e {
+                    Error::Cancelled => ("Run annullato".to_string(), "cancelled", None),
+                    e => (format!("Errore del runtime: {e}"), "runtime", Some(json!({ "detail": e.to_string() }))),
                 };
-                ev.emit(AgEvent::RunError { message, code: Some(code.into()) });
+                ev.emit(AgEvent::RunError { message, code: Some(code.into()), params });
                 return Err(e);
             }
             if let Some(u) = usage {
@@ -1082,6 +1102,8 @@ impl AgentRunner {
                 tool_call_id: None,
                 name: None,
                 attachments: None,
+                error_code: None,
+                error_params: None,
                 created_at: now_rfc3339(),
             });
             if tool_calls.is_empty() {
@@ -1112,6 +1134,8 @@ impl AgentRunner {
                         tool_call_id: None,
                         name: Some(SELF_CHECK_NAME.into()),
                         attachments: None,
+                        error_code: None,
+                        error_params: None,
                         created_at: now_rfc3339(),
                     });
                     unresolved.clear();
@@ -1156,6 +1180,8 @@ impl AgentRunner {
                                 tool_call_id: None,
                                 name: Some(FORMAT_CHECK_NAME.into()),
                                 attachments: None,
+                                error_code: None,
+                                error_params: None,
                                 created_at: now_rfc3339(),
                             });
                             continue;
@@ -1255,6 +1281,8 @@ impl AgentRunner {
                     tool_call_id: Some(tc.id.clone()),
                     name: Some(tc.name.clone()),
                     attachments: None,
+                    error_code: None,
+                    error_params: None,
                     created_at: now_rfc3339(),
                 });
                 for e in img_events {
@@ -1286,6 +1314,8 @@ impl AgentRunner {
                     tool_call_id: None,
                     name: None,
                     attachments: None,
+                    error_code: None,
+                    error_params: None,
                     created_at: now_rfc3339(),
                 });
                 outcome.final_text = note;
@@ -1381,6 +1411,8 @@ impl AgentRunner {
             tool_call_id: None,
             name: Some(roles::CHECK_NAME.into()),
             attachments: None,
+            error_code: None,
+            error_params: None,
             created_at: now_rfc3339(),
         });
     }
