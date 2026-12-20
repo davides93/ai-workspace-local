@@ -1950,7 +1950,7 @@ export const configSchema: SettingsSchema = {
       type: "string",
       title: "Mascheramento predefinito per i modelli cloud",
       description:
-        "Valore predefinito per i runtime remoti e i server non locali (salvo sovrascrittura del singolo runtime): mask = oscura segreti e dati personali nel testo; strict = redige i segreti nel testo in modo irreversibile e blocca gli embedding remoti; off = nessun mascheramento del testo",
+        "Valore predefinito per i runtime remoti e i server non locali (salvo sovrascrittura del singolo runtime): mask = oscura segreti e dati personali nel testo; strict = redige i segreti nel testo in modo irreversibile e blocca embedding remoti e immagini, salvo override del singolo runtime; off = nessun mascheramento del testo",
       enum: ["mask", "strict", "off"],
       default: "mask",
     },
