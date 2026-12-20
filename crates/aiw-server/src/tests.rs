@@ -515,7 +515,7 @@ async fn voice_transcribes_with_whisper_and_never_bounces_between_devices() {
     // Only a paired device left: blocked under default local_only, allowed in hybrid_auto,
     // and a request that came from another device is still never forwarded (no bouncing).
     set(&e, "whisper-server", "base_url", "");
-    set(&e, "aiw-peer", "base_url", "http://127.0.0.1:9/v1");
+    set(&e, "aiw-peer", "base_url", "http://peer.invalid/v1");
     e.refresh_runtimes().await;
     let (_, st) = dispatch(app.clone(), "GET", "/api/voice", None).await;
     assert_eq!((st["available"].as_bool(), st["runtime"].as_str()), (Some(false), None), "{st}");
@@ -550,9 +550,9 @@ async fn voice_stt_blocks_remote_egress_under_policy() {
     let (app, e, _d, _w) = app().await;
     e.set_config("global", "routing.mode", json!("local_only")).unwrap();
     e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
-    for id in ["remote-openai", "aiw-peer"] {
+    for (id, url) in [("remote-openai", "https://api.example.invalid/v1"), ("aiw-peer", "http://peer.invalid/v1")] {
         let mut m = Map::new();
-        m.insert("base_url".into(), json!(mock_url));
+        m.insert("base_url".into(), json!(url));
         e.update_runtime_settings(id, m).unwrap();
     }
 
@@ -590,6 +590,9 @@ async fn voice_stt_blocks_remote_egress_under_policy() {
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 
     // hybrid_auto with allow_cloud_models = true: explicit remote-openai succeeds.
+    let mut m = Map::new();
+    m.insert("base_url".into(), json!(mock_url));
+    e.update_runtime_settings("remote-openai", m).unwrap();
     e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     let (code, t) = send_bytes(app.clone(), "/api/voice/transcribe", "audio/wav", wav(300)).await;
     assert_eq!(code, 200, "{t}");
