@@ -3008,7 +3008,7 @@ impl Engine {
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
-        self.start_run_ctx(session_id, input, kind, thinking, web_search, uploads, origin, None).await
+        self.start_run_scoped(session_id, input, kind, thinking, web_search, uploads, origin, vec![]).await
     }
 
     /// [`Engine::start_run_from`] with an optional per-turn allowlist of knowledge collection IDs.

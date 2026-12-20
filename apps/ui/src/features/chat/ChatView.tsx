@@ -43,6 +43,7 @@ import { toUploads } from "./model/pending";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
+import { CitationDrawer } from "./components/CitationDrawer";
 import { Composer } from "./components/Composer";
 import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
@@ -66,6 +67,7 @@ import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoi
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
+import type { KbCitation } from "./model/items";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { useThinking } from "./useThinking";
@@ -221,11 +223,18 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
+  const [activeCitation, setActiveCitation] = useState<KbCitation | null>(null);
   const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
+  // Intersect with the active agent's allow-list (`knowledge: []` means all collections).
+  const availableCollections = useMemo(() => {
+    const allowed = agent?.knowledge;
+    if (!allowed || allowed.length === 0) return collections;
+    return collections.filter((c) => allowed.includes(c.id));
+  }, [collections, agent?.knowledge]);
   const selectedCollections = useMemo(
-    () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
-    [selectedCollectionIds, collections],
+    () => selectedCollectionIds.map((id) => availableCollections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
+    [selectedCollectionIds, availableCollections],
   );
   const hasDocuments = useMemo(() => collections.some((c) => c.documents > 0), [collections]);
   const [seedTick, setSeedTick] = useState(0);
@@ -293,7 +302,16 @@ export function ChatView() {
     clearAttachments();
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
+    setActiveCitation(null);
   }, [openId, clearAttachments]);
+
+  useEffect(() => {
+    setSelectedCollectionIds((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = prev.filter((id) => availableCollections.some((c) => c.id === id));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [availableCollections]);
 
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
@@ -408,7 +426,7 @@ export function ChatView() {
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
-    // A message that could not start gives its text and its files back.
+    // A message that could not start gives its text, files, and selected collections back.
     void sendConv(rawText, () => {
       curSetInput(rawText);
       curAttachments.restore(files);
@@ -676,6 +694,7 @@ export function ChatView() {
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId} feedback={feedback}
             onBranch={openId ? (messageId) => branchFrom(openId, messageId) : undefined}
+            onSelectCitation={setActiveCitation}
             onEdit={openId ? (messageId, content) => {
               log.current?.scrollToBottom();
               return conv.editMessage(messageId, content);
@@ -800,6 +819,7 @@ export function ChatView() {
         </Drawer>
       )}
       {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
+      {activeCitation && <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />}
       {simple && showDocuments && (
         <Drawer title={tr("documents.documenti")} subtitle={tr("documents.i_file_che_l_assistente")} onClose={() => setShowDocuments(false)}>
           <Suspense fallback={<SkeletonLines lines={4} />}>

@@ -626,6 +626,19 @@ describe("HttpTransport channels and mail accounts", () => {
     expect(JSON.parse(calls[0].body!)).toEqual({ pinned: true, archived: false });
   });
 
+  it("includes knowledge_collections in POST /sessions/{id}/runs only when non-empty", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      return new Response(JSON.stringify({ run_id: "r1", session_id: "s1", status: "running" }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.startRun("s1", "Domanda", undefined, undefined, undefined, ["col-1", "col-2"]);
+    await t.startRun("s1", "Domanda libera", undefined, undefined, undefined, []);
+    expect(JSON.parse(calls[0].body!)).toEqual({ input: "Domanda", knowledge_collections: ["col-1", "col-2"] });
+    expect(JSON.parse(calls[1].body!)).toEqual({ input: "Domanda libera" });
+  });
+
   it("sends Accept-Language from the active locale and parses structured ApiError code/params", async () => {
     const { forceLocale } = await import("../i18n");
     const seenHeaders: Record<string, string>[] = [];

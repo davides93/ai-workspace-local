@@ -515,3 +515,53 @@ button.ws-note-link { border: 0; background: none; padding: 0; font: inherit; fo
 .ws-options-actions { display: flex; gap: var(--space-2); width: 100%; }
 .ws-options-actions .btn { flex: 1; }
 .ws-options-rename { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+
+/* ---------- Inline KB citations, Sources strip & Passage preview drawer ---------- */
+.ws-cite-pill {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: super;
+  min-width: 1.25em; height: 1.25em; padding: 0 4px; margin: 0 2px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: var(--r-pill);
+  background: var(--accent-soft); color: var(--accent-ink);
+  font-family: var(--font-mono); font-size: 0.72em; font-weight: 600; line-height: 1;
+  cursor: pointer; transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.ws-cite-pill:hover { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.ws-cite-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-sources {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--line);
+}
+.ws-sources-label {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: var(--fs-xs); font-weight: 600; color: var(--fg-faint);
+  text-transform: uppercase; letter-spacing: 0.06em;
+}
+.ws-sources-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ws-source-btn {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  padding: 3px 8px 3px 5px; border: 1px solid var(--line-strong); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--fg); font: inherit; font-size: var(--fs-xs);
+  cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.ws-source-btn:hover { border-color: var(--accent); background: var(--surface-2); }
+.ws-source-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-source-idx {
+  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px;
+  border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-ink);
+  font-family: var(--font-mono); font-size: 0.68rem; font-weight: 700;
+}
+.ws-source-doc { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
+.ws-source-col { color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14ch; }
+.ws-cite-drawer { display: flex; flex-direction: column; gap: var(--space-4); }
+.ws-cite-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.ws-cite-section { display: flex; flex-direction: column; gap: var(--space-2); }
+.ws-cite-heading {
+  margin: 0; font-family: var(--font-body); font-size: var(--fs-xs); font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-faint);
+}
+.ws-cite-excerpt {
+  margin: 0; padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--accent); border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--surface-2); color: var(--fg);
+  font-size: var(--fs-sm); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}

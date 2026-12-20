@@ -1006,7 +1006,7 @@ impl Engine {
         self.kb_scope_refs_for(scope.as_deref()).map(|c| !c.is_empty()).unwrap_or(false)
     }
 
-    /// Runs `kb_search` for a run. Errors are messages for the model.
+    /// Runs `kb_search` for a run, returning the formatted model text. Errors are messages for the model.
     pub async fn kb_tool(&self, knowledge: &[String], name: &str, args: &Value) -> Result<String> {
         self.kb_tool_scoped(knowledge, None, name, args).await
     }
@@ -1018,6 +1018,18 @@ impl Engine {
         name: &str,
         args: &Value,
     ) -> Result<String> {
+        self.kb_tool_structured_scoped(agent_knowledge, turn_knowledge, name, args).await.map(|r| r.text)
+    }
+
+    /// Runs `kb_search` for a run with optional per-turn collection narrowing, returning both the
+    /// formatted model text and the structured [`KbHit`] records for UI citations.
+    pub(crate) async fn kb_tool_structured_scoped(
+        &self,
+        agent_knowledge: &[String],
+        turn_knowledge: Option<&[String]>,
+        name: &str,
+        args: &Value,
+    ) -> Result<aiw_agent::KbToolResult> {
         if name != TOOL_SEARCH {
             return Err(Error::Invalid(format!("strumento sconosciuto: {name}")));
         }
@@ -1025,7 +1037,7 @@ impl Engine {
     }
 
     #[cfg(test)]
-    pub(crate) async fn kb_tool_with(&self, knowledge: &[String], args: &Value, embedder: Embedder) -> Result<String> {
+    pub(crate) async fn kb_tool_with(&self, knowledge: &[String], args: &Value, embedder: Embedder) -> Result<aiw_agent::KbToolResult> {
         self.kb_tool_with_scoped(knowledge, None, args, embedder).await
     }
 
@@ -1035,7 +1047,7 @@ impl Engine {
         turn_knowledge: Option<&[String]>,
         args: &Value,
         embedder: Embedder,
-    ) -> Result<String> {
+    ) -> Result<aiw_agent::KbToolResult> {
         let query = args.get("query").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
         let query = query.ok_or_else(|| Error::Invalid("`query` mancante".into()))?;
         let mut requested: Vec<&str> = Vec::new();
@@ -1057,10 +1069,14 @@ impl Engine {
         let visible = self.resolve_requested_collections(visible, &requested)?;
         let visible_ids: Vec<String> = visible.iter().map(|c| c.id.clone()).collect();
         if !self.0.store.kb_has_ready_chunks(&visible_ids)? {
-            return Ok("La base di conoscenza è vuota: l'utente non ha ancora aggiunto documenti (può farlo dalla pagina Documenti). Rispondi senza questi documenti.".into());
+            return Ok(aiw_agent::KbToolResult {
+                text: "La base di conoscenza è vuota: l'utente non ha ancora aggiunto documenti (può farlo dalla pagina Documenti). Rispondi senza questi documenti.".into(),
+                hits: vec![],
+            });
         }
         let found = self.kb_search_in(query, &[], k, visible, embedder).await?;
-        Ok(render_tool_hits(query, &found.hits, found.semantic))
+        let text = render_tool_hits(query, &found.hits, found.semantic);
+        Ok(aiw_agent::KbToolResult { text, hits: found.hits })
     }
 
     /// The line of the system prompt that tells an agent which collections exist; `None` when it
@@ -1080,6 +1096,12 @@ impl Engine {
             return None;
         }
         let names: Vec<String> = cols.iter().map(|c| format!("«{}»", c.name.replace(['<', '>'], ""))).collect();
+        if turn_knowledge.is_some_and(|t| !t.is_empty()) {
+            return Some(format!(
+                "# Documenti a disposizione\nPer questo turno l'utente ha ristretto la ricerca alle raccolte: {}. Con lo strumento `{TOOL_SEARCH}` trovi passaggi in queste raccolte: cercali quando la domanda può riguardarli e cita le fonti usando i numeri tra parentesi quadre (es. [1], [2]).",
+                names.join(", ")
+            ));
+        }
         Some(format!(
             "# Documenti a disposizione\nL'utente ha raccolte di documenti: {}. Con lo strumento `{TOOL_SEARCH}` trovi passaggi in questi documenti: cercali quando la domanda può riguardarli e cita il documento da cui prendi le informazioni.",
             names.join(", ")
