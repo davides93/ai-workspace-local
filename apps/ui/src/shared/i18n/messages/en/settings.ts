@@ -17,7 +17,7 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.h_hybrid": "Hybrid with confirmation",
   "settings.h_enable": "Enable proposals",
   "settings.h_pause": "Pause routines",
-  "settings.h_check": "Check now",
+  "settings.h_check": "Run routines now",
   "settings.h_restricted": "Privacy settings block remote models.",
   "settings.h_count": "Proposals created · {count}",
   "settings.impostazioni": "Settings",
