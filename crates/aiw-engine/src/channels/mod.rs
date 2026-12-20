@@ -1220,14 +1220,30 @@ impl Engine {
             Err(e) => return self.channel_reply(&ch, tr, &target, &format!("Non riesco ad aprire la conversazione: {e}")).await,
         };
         // Attachments: the ones that pass the app's own limits go through the same pipeline; the others get a short refusal.
-        let mut uploads = Vec::new();
-        let mut refused = Vec::new();
-        for f in std::mem::take(&mut msg.files) {
-            match attachments::prepare(vec![f.clone()]) {
-                Ok(_) => uploads.push(f),
-                Err(e) => refused.push(format!("«{}»: {e}", text::excerpt(&f.name, 40))),
+        let raw_files = std::mem::take(&mut msg.files);
+        let (uploads, refused) = if raw_files.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            match tokio::task::spawn_blocking(move || {
+                let mut uploads = Vec::new();
+                let mut refused = Vec::new();
+                for f in raw_files {
+                    match attachments::prepare(vec![f.clone()]) {
+                        Ok(_) => uploads.push(f),
+                        Err(e) => refused.push(format!("«{}»: {e}", text::excerpt(&f.name, 40))),
+                    }
+                }
+                (uploads, refused)
+            })
+            .await
+            {
+                Ok(res) => res,
+                Err(e) => {
+                    tracing::warn!("channel attachments prepare: {e}");
+                    (Vec::new(), Vec::new())
+                }
             }
-        }
+        };
         if !refused.is_empty() {
             self.channel_reply(&ch, tr, &target, &format!("Non posso leggere questi allegati: {}", refused.join("; "))).await;
         }

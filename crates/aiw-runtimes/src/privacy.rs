@@ -883,8 +883,12 @@ impl PrivacyMasker {
             }
             Value::Object(map) => {
                 let mut any = false;
-                for val in map.values_mut() {
-                    any |= self.mask_json_value(val);
+                let entries = std::mem::take(map);
+                for (key, mut val) in entries {
+                    let (masked_key, key_changed) = self.mask_text_tracked(&key);
+                    let val_changed = self.mask_json_value(&mut val);
+                    any |= key_changed || val_changed;
+                    map.insert(masked_key, val);
                 }
                 any
             }
@@ -919,6 +923,7 @@ impl PrivacyMasker {
         let matched = p.prefilter.matches(text);
         if matched.matched_any() {
             let creds = aiw_core::redaction::patterns();
+            let mut url_userinfo_spans = Vec::new();
             for idx in matched.into_iter() {
                 match idx {
                     PAT_PEM_KEY => {
@@ -941,6 +946,7 @@ impl PrivacyMasker {
                     PAT_URL_USERINFO => {
                         for cap in creds.url_userinfo.captures_iter(text) {
                             if let Some(m) = cap.get(2) {
+                                url_userinfo_spans.push((m.start(), m.end()));
                                 candidates.push(Span { start: m.start(), end: m.end(), kind: SpanKind::Credential });
                             }
                         }
@@ -1031,6 +1037,10 @@ impl PrivacyMasker {
                     _ => {}
                 }
             }
+            // Skip false-positive email spans where `@` is the URL userinfo delimiter `scheme://userinfo@host`.
+            if !url_userinfo_spans.is_empty() {
+                candidates.retain(|c| c.kind != SpanKind::Email || !url_userinfo_spans.iter().any(|&(s, e)| c.start >= s && c.start < e));
+            }
         }
 
         // Local home directory exact match.
@@ -1047,10 +1057,9 @@ impl PrivacyMasker {
         for cand in candidates {
             if let Some(last) = selected.last_mut() {
                 if cand.start < last.end {
-                    // Overlap: keep the higher-priority span if the new one has strictly higher priority.
-                    if cand.kind < last.kind {
-                        *last = cand;
-                    }
+                    // Overlap: union the byte ranges and keep the highest priority (lowest SpanKind).
+                    last.end = last.end.max(cand.end);
+                    last.kind = last.kind.min(cand.kind);
                     continue;
                 }
             }
@@ -1278,6 +1287,12 @@ impl PrivacyMaskingBackend {
         for msg in &mut req.messages {
             self.mask_message(msg, masker.as_mut(), resolved_image_policy, &mut stripped_images, &mut sent_images)?;
         }
+        if let Some(m) = masker.as_mut() {
+            for tool in &mut req.tools {
+                tool.function.description = m.mask_text(&tool.function.description);
+                m.mask_json_value(&mut tool.function.parameters);
+            }
+        }
         let (redacted_secrets, masked_pii, vault) = match masker {
             Some(m) => (m.redacted_secrets(), m.masked_pii(), m.into_vault()),
             None => (0, 0, PrivacyVault::default()),
@@ -1364,6 +1379,17 @@ impl PrivacyMaskingBackend {
         if let Some(sink) = &self.hooks.event_sink {
             sink(event);
         }
+    }
+
+    fn rewrap(&self, inner: Arc<dyn ChatBackend>) -> Arc<dyn ChatBackend> {
+        Arc::new(Self::with_shared_cache(
+            inner,
+            self.config,
+            self.secrets_provider.clone(),
+            self.runtime_id.clone(),
+            self.hooks.clone(),
+            Arc::clone(&self.cache),
+        ))
     }
 }
 
@@ -1557,29 +1583,11 @@ impl ChatBackend for PrivacyMaskingBackend {
     }
 
     fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
-        self.inner.with_context(ctx).map(|b| {
-            Arc::new(Self::with_shared_cache(
-                b,
-                self.config,
-                self.secrets_provider.clone(),
-                self.runtime_id.clone(),
-                self.hooks.clone(),
-                Arc::clone(&self.cache),
-            )) as Arc<dyn ChatBackend>
-        })
+        self.inner.with_context(ctx).map(|b| self.rewrap(b))
     }
 
     fn with_gpu_layers(&self, gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
-        self.inner.with_gpu_layers(gpu_layers).map(|b| {
-            Arc::new(Self::with_shared_cache(
-                b,
-                self.config,
-                self.secrets_provider.clone(),
-                self.runtime_id.clone(),
-                self.hooks.clone(),
-                Arc::clone(&self.cache),
-            )) as Arc<dyn ChatBackend>
-        })
+        self.inner.with_gpu_layers(gpu_layers).map(|b| self.rewrap(b))
     }
 }
 
@@ -2332,6 +2340,210 @@ mod tests {
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].sent_images, 2);
         assert_eq!(recorded[0].stripped_images, 1);
+    }
+
+    #[test]
+    fn overlapping_higher_priority_span_unions_enclosing_pii_span() {
+        let secret = "mysecret123";
+        let mut masker = PrivacyMasker::with_home_dir(vec![secret.into()], None, false);
+        let masked_email = masker.mask_text("Contact alice+mysecret123@corp.com or mysecret123_bob@corp.com now");
+        assert_eq!(masked_email, format!("Contact {REDACTED_SECRET} or {REDACTED_SECRET} now"));
+        assert!(!masked_email.contains("alice") && !masked_email.contains("bob") && !masked_email.contains("corp.com"));
+
+        let masked_path = masker.mask_text("Open /Users/alice-mysecret123/docs/report.txt");
+        assert_eq!(masked_path, format!("Open {REDACTED_SECRET}/docs/report.txt"));
+        assert!(!masked_path.contains("alice") && !masked_path.contains(secret));
+
+        // Credential inside an email: unioned with Credential priority (reversible in Mask, redacted in Strict).
+        let cred_email = "alice+sk-proj-1234567890abcdef123456@corp.com";
+        let mut mask_mode = PrivacyMasker::with_home_dir(vec![], None, false);
+        let masked_cred_email = mask_mode.mask_text(cred_email);
+        assert_eq!(masked_cred_email, "«PII:SECRET_1»");
+        assert!(!masked_cred_email.contains("alice") && !masked_cred_email.contains("corp.com"));
+        let mut unmasker = StreamUnmasker::new(Arc::new(mask_mode.into_vault()), false);
+        let mut restored = unmasker.push(&masked_cred_email);
+        restored.push_str(&unmasker.finish());
+        assert_eq!(restored, cred_email);
+
+        let mut strict_mode = PrivacyMasker::with_home_dir(vec![], None, true);
+        assert_eq!(strict_mode.mask_text(cred_email), REDACTED_SECRET);
+    }
+
+    #[test]
+    fn mask_tool_arguments_masks_json_object_keys_and_unmasks_streaming() {
+        let secret = "vault-key-secret-99";
+        let mut masker = PrivacyMasker::with_home_dir(vec![secret.into()], Some(r"C:\Users\alice".into()), false);
+        let raw_args = r#"{"alice@example.com":{"192.168.1.50":"ok"},"C:\\Users\\alice\\note":"v","vault-key-secret-99":"hidden"}"#;
+        let masked_args = masker.mask_tool_arguments(raw_args);
+        assert!(!masked_args.contains("alice"));
+        assert!(!masked_args.contains("192.168.1.50"));
+        assert!(!masked_args.contains(secret));
+
+        let parsed: Value = serde_json::from_str(&masked_args).expect("masked args remain valid JSON");
+        assert_eq!(parsed[REDACTED_SECRET], "hidden");
+        assert_eq!(parsed["«PII:EMAIL_1»"]["«PII:IP_1»"], "ok");
+        assert_eq!(parsed[r"«PII:PATH_1»\note"], "v");
+
+        let vault = Arc::new(masker.into_vault());
+        let mut unmasker = StreamUnmasker::new(vault, true);
+        let mut restored = String::new();
+        for ch in masked_args.chars() {
+            let mut s = [0u8; 4];
+            restored.push_str(&unmasker.push(ch.encode_utf8(&mut s)));
+        }
+        restored.push_str(&unmasker.finish());
+        let restored_json: Value = serde_json::from_str(&restored).expect("restored tool args are valid JSON");
+        assert_eq!(restored_json["alice@example.com"]["192.168.1.50"], "ok");
+        assert_eq!(restored_json[r"C:\Users\alice\note"], "v");
+        assert_eq!(restored_json[REDACTED_SECRET], "hidden");
+    }
+
+    #[tokio::test]
+    async fn mask_request_masks_tool_descriptions_and_parameters_and_reports_telemetry() {
+        use crate::types::ToolSpec;
+
+        struct CapturingBackend(Arc<Mutex<Vec<ChatRequest>>>);
+        #[async_trait]
+        impl ChatBackend for CapturingBackend {
+            async fn list_models(&self) -> Result<Vec<String>> {
+                Ok(vec!["gpt-4o".into()])
+            }
+            async fn chat(&self, req: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+                self.0.lock().unwrap().push(req);
+                Ok(futures::stream::iter(vec![
+                    Ok(ChatDelta::Text("Using «PII:EMAIL_1»".into())),
+                    Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
+                ])
+                .boxed())
+            }
+        }
+
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<PrivacyEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = events.clone();
+
+        let backend = PrivacyMaskingBackend::with_known_secrets(
+            Arc::new(CapturingBackend(captured.clone())),
+            PrivacyConfig::default(),
+            vec!["vault-secret-token-xyz".into()],
+        )
+        .with_runtime_id("remote-openai")
+        .with_event_sink(Arc::new(move |ev| events_sink.lock().unwrap().push(ev)));
+
+        let req = ChatRequest {
+            model: "gpt-4o".into(),
+            messages: vec![Msg::user("Run the mail tool")],
+            tools: vec![ToolSpec::function(
+                "mcp_send_mail",
+                "Send mail as alice@example.com using vault-secret-token-xyz",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "alice@example.com": {
+                            "type": "string",
+                            "description": "Folder under /Users/alice/mail",
+                            "default": "sk-proj-1234567890abcdef123456"
+                        }
+                    }
+                }),
+            )],
+            ..Default::default()
+        };
+
+        let mut stream = backend.chat(req, CancellationToken::new()).await.unwrap();
+        let mut out = String::new();
+        while let Some(ev) = stream.next().await {
+            if let ChatDelta::Text(t) = ev.unwrap() {
+                out.push_str(&t);
+            }
+        }
+        assert_eq!(out, "Using alice@example.com");
+
+        let sent = captured.lock().unwrap().pop().expect("captured request");
+        assert_eq!(sent.tools.len(), 1);
+        assert_eq!(sent.tools[0].function.name, "mcp_send_mail");
+        let serialized_tools = serde_json::to_string(&sent.tools).unwrap();
+        assert!(!serialized_tools.contains("vault-secret-token-xyz"), "{serialized_tools}");
+        assert!(!serialized_tools.contains("sk-proj-1234567890abcdef123456"), "{serialized_tools}");
+        assert!(!serialized_tools.contains("alice@example.com"), "{serialized_tools}");
+        assert!(!serialized_tools.contains("/Users/alice"), "{serialized_tools}");
+        assert!(serialized_tools.contains(REDACTED_SECRET), "{serialized_tools}");
+        assert!(sent.tools[0].function.parameters["properties"].get("«PII:EMAIL_1»").is_some());
+
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].redacted_secrets, 2);
+        assert_eq!(recorded[0].masked_pii, 2);
+    }
+
+    #[tokio::test]
+    async fn with_gpu_layers_preserves_hooks_and_runtime_id() {
+        struct ReconfigurableBackend {
+            gpu_layers: Arc<Mutex<Option<i32>>>,
+        }
+        #[async_trait]
+        impl ChatBackend for ReconfigurableBackend {
+            async fn list_models(&self) -> Result<Vec<String>> {
+                Ok(vec!["gpt-4o".into()])
+            }
+            async fn chat(&self, _req: ChatRequest, _: CancellationToken) -> Result<DeltaStream> {
+                Ok(futures::stream::iter(vec![
+                    Ok(ChatDelta::Text("ok".into())),
+                    Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
+                ])
+                .boxed())
+            }
+            fn with_gpu_layers(&self, gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
+                *self.gpu_layers.lock().unwrap() = Some(gpu_layers);
+                Some(Arc::new(Self { gpu_layers: self.gpu_layers.clone() }))
+            }
+        }
+
+        let gpu_layers_seen = Arc::new(Mutex::new(None));
+        let events: Arc<Mutex<Vec<PrivacyEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = events.clone();
+        let consent_runtime: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let consent_runtime_cb = consent_runtime.clone();
+
+        let cfg = PrivacyConfig { mode: PrivacyMode::Mask, image_policy: ImagePolicy::Ask, embed_policy: EmbedPolicy::Mask };
+        let backend = PrivacyMaskingBackend::with_known_secrets(
+            Arc::new(ReconfigurableBackend { gpu_layers: gpu_layers_seen.clone() }),
+            cfg,
+            vec!["vault-secret-token-xyz".into()],
+        )
+        .with_runtime_id("remote-openai")
+        .with_event_sink(Arc::new(move |ev| events_sink.lock().unwrap().push(ev)))
+        .with_image_consent(Arc::new(move |req| {
+            *consent_runtime_cb.lock().unwrap() = Some(req.runtime_id.clone());
+            Box::pin(async move { Ok(req.image_fingerprints.into_iter().map(|fp| (fp, true)).collect()) })
+        }));
+
+        let rewrapped = backend.with_gpu_layers(32).expect("reconfigured backend");
+        assert_eq!(*gpu_layers_seen.lock().unwrap(), Some(32));
+
+        let req = ChatRequest {
+            model: "gpt-4o".into(),
+            messages: vec![Msg {
+                role: "user".into(),
+                content: Some(MsgContent::Parts(vec![
+                    ContentPart::Text { text: "Secret vault-secret-token-xyz and alice@example.com".into() },
+                    ContentPart::ImageUrl { image_url: ImageUrl { url: "data:image/png;base64,AAAA".into() } },
+                ])),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let mut stream = rewrapped.chat(req, CancellationToken::new()).await.unwrap();
+        while stream.next().await.is_some() {}
+
+        assert_eq!(consent_runtime.lock().unwrap().as_deref(), Some("remote-openai"));
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].runtime.as_deref(), Some("remote-openai"));
+        assert_eq!(recorded[0].redacted_secrets, 1);
+        assert_eq!(recorded[0].masked_pii, 1);
+        assert_eq!(recorded[0].sent_images, 1);
     }
 
     #[test]

@@ -81,3 +81,60 @@ async fn a_paired_device_cannot_reach_the_store() {
         send(&app, req("GET", "/api/harness", Some(LAN), &[("host", "192.168.1.5:7777"), ("authorization", &bearer)], None)).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn agent_binding_endpoints() {
+    let (app, e, ..) = app().await;
+    let before = dispatch(app.clone(), "GET", "/api/agents", None).await;
+    let (st, v) = dispatch(app.clone(), "GET", "/api/agents/operator/harness", None).await;
+    assert_eq!((st, v), (200, json!({"mode": "none"})));
+    assert_eq!(dispatch(app.clone(), "GET", "/api/agents/fantasma/harness", None).await.0, 404);
+    let put = |body: Value| dispatch(app.clone(), "PUT", "/api/agents/operator/harness", Some(body));
+    assert_eq!(put(json!({"mode": "own"})).await.0, 400);
+    assert_eq!(put(json!({"mode": "own", "harness_id": "../x"})).await.0, 404);
+    assert_eq!(put(json!({"mode": "own", "harness_id": "hrn_0123456789abcdef0123"})).await.0, 404);
+    assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/fantasma/harness", Some(json!({"mode": "none"}))).await.0, 404);
+    let (_, s) = dispatch(app.clone(), "POST", "/api/harness/import", Some(json!({"agent_id": "operator"}))).await;
+    let id = s["id"].as_str().unwrap().to_string();
+    assert_eq!(put(json!({"mode": "inherit", "harness_id": id})).await.0, 422);
+    // Linked agents change in /api/agents only for the linked one.
+    let (st, v) = put(json!({"mode": "own", "harness_id": id})).await;
+    assert_eq!((st, v["harness_id"].as_str()), (200, Some(id.as_str())));
+    assert_eq!(e.agent("operator").unwrap().harness.unwrap().mode, aiw_core::api::HarnessMode::Own);
+    // A save of the agent without the field keeps the binding.
+    let mut a = serde_json::to_value(e.agent("operator").unwrap()).unwrap();
+    a.as_object_mut().unwrap().remove("harness");
+    assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/operator", Some(a)).await.0, 200);
+    assert_eq!(dispatch(app.clone(), "GET", "/api/agents/operator/harness", None).await.1["mode"], "own");
+    // A full save with an explicit `none` clears the field; an invalid explicit binding is refused.
+    let mut a = serde_json::to_value(e.agent("operator").unwrap()).unwrap();
+    a["harness"] = json!({"mode": "own", "harness_id": "hrn_0123456789abcdef0123"});
+    assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/operator", Some(a.clone())).await.0, 404);
+    a["harness"] = json!({"mode": "none"});
+    assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/operator", Some(a)).await.0, 200);
+    assert!(serde_json::to_value(e.agent("operator").unwrap()).unwrap().get("harness").is_none());
+    let (st, v) = put(json!({"mode": "own", "harness_id": id})).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = put(json!({"mode": "none"})).await;
+    assert_eq!((st, v), (200, json!({"mode": "none"})));
+    assert!(dispatch(app.clone(), "GET", "/api/agents", None).await.1.as_array().unwrap().iter().all(|a| a.get("harness").is_none()));
+    assert_eq!(dispatch(app, "GET", "/api/agents", None).await, before);
+}
+
+#[tokio::test]
+async fn a_paired_device_cannot_reach_the_agent_binding() {
+    let (app, ..) = app().await;
+    let (_, _, created) =
+        send(&app, req("POST", "/api/tokens", Some(LOOPBACK), &[("host", "127.0.0.1:7777")], Some(json!({"name": "d", "kind": "device"}))))
+            .await;
+    let bearer = format!("Bearer {}", created["token"].as_str().unwrap());
+    for m in ["GET", "PUT"] {
+        let body = (m == "PUT").then(|| json!({"mode": "none"}));
+        let (st, ..) = send(
+            &app,
+            req(m, "/api/agents/operator/harness", Some(LAN), &[("host", "192.168.1.5:7777"), ("authorization", &bearer)], body),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{m}");
+    }
+}
