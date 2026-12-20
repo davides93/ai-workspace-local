@@ -270,6 +270,8 @@ mod tests {
             ("GET", "/api/harness/hrn_x/versions/0"),
             ("POST", "/api/harness/hrn_x/versions"),
             ("POST", "/api/harness/hrn_x/activate"),
+            ("GET", "/api/agents/a/harness"),
+            ("PUT", "/api/agents/a/harness"),
         ] {
             assert_eq!(required_scope(m, p), Some(FULL), "{m} {p}");
         }
