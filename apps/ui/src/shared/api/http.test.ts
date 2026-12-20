@@ -100,7 +100,7 @@ describe("HttpTransport", () => {
       system_prompt: "Answer concisely.",
     });
     await t.patchSession("ses 1", { inference_overrides: null, system_prompt: null });
-    await t.startRun("ses 1", "ciao", undefined, undefined, undefined, undefined, {
+    await t.startRun("ses 1", "ciao", undefined, undefined, undefined, undefined, undefined, {
       inference_overrides: { temperature: 0.1 },
       system_prompt: "Per-run override",
     });
@@ -312,8 +312,10 @@ describe("HttpTransport attachments", () => {
     await t.startRun("s 1", "x", undefined, undefined, []);
     await t.startRun("s 1", "confronta", undefined, undefined, undefined, ["kbk_1", "kbk_2"]);
     await t.startRun("s 1", "vuoto", undefined, undefined, undefined, []);
+    await t.startRun("s 1", "news", undefined, undefined, undefined, undefined, "on");
     expect(await t.getAttachment("s 1", "att/1")).toMatchObject({ name: "a.txt", data: "Y2lhbw==" });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /sessions/s%201/runs",
       "POST /sessions/s%201/runs",
       "POST /sessions/s%201/runs",
       "POST /sessions/s%201/runs",
@@ -326,6 +328,7 @@ describe("HttpTransport attachments", () => {
     expect(JSON.parse(calls[2].body!)).toEqual({ input: "x" });
     expect(JSON.parse(calls[3].body!)).toEqual({ input: "confronta", knowledge_collections: ["kbk_1", "kbk_2"] });
     expect(JSON.parse(calls[4].body!)).toEqual({ input: "vuoto" });
+    expect(JSON.parse(calls[5].body!)).toEqual({ input: "news", web_search: "on" });
   });
 });
 

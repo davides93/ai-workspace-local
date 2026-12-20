@@ -732,6 +732,19 @@ describe("backend fixes in the demo", () => {
     expect(reset.system_prompt).toBeUndefined();
   });
 
+  it("takes the web_search override of a run and keeps it optional", async () => {
+    const api = new MockTransport();
+    const s = await api.createSession({ agent_id: "operator" });
+    const a = await api.startRun(s.id, "uno", undefined, undefined, [], undefined, "on");
+    const b = await api.startRun(s.id, "due", undefined, undefined, [], undefined, "off");
+    const c = await api.startRun(s.id, "tre");
+    expect(api.runWebSearch).toEqual([
+      { runId: a.run_id, webSearch: "on" },
+      { runId: b.run_id, webSearch: "off" },
+      { runId: c.run_id, webSearch: undefined },
+    ]);
+  });
+
   it("keeps attachments in memory and refuses what the backend refuses", async () => {
     const api = new MockTransport();
     const s = await api.createSession({ agent_id: "operator" });
