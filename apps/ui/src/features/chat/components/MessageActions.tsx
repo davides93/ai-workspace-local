@@ -1,15 +1,23 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { MAX_FEEDBACK_NOTE_CHARS, type Feedback, type TurnVersionsResponse } from "../../../shared/api/types";
 import { cx } from "../../../shared/lib/cx";
+import { formatNumber } from "../../../shared/lib/format";
 import { Button, Field, IconButton, Textarea } from "../../../shared/ui";
 import { ratingChange } from "../model/feedback";
+import type { MessageStats } from "../model/items";
 import { CopyMessage } from "./CopyMessage";
 import { ReadAloud } from "./ReadAloud";
 
 import { t, t as tr } from "../../../shared/i18n";
+
+const formatTokens = (n: number) => (n >= 1000 ? `${formatNumber(n / 1000, 1)}k` : String(n));
+const formatTtft = (ms: number) => (ms >= 1000 ? `${formatNumber(ms / 1000, 2)} s` : `${Math.round(ms)} ms`);
+
 interface Props {
   messageId: string;
   text: string;
+  /** Live per-message inference telemetry (absent on stored history). */
+  stats?: MessageStats;
   /** Final answer of a turn: it can be rated. */
   rateable: boolean;
   rating?: Feedback;
@@ -30,7 +38,7 @@ interface Props {
  * versions, branch from it and, when it is the final answer of a turn, rate it. The row floats under
  * the reply and shows on hover or focus, except when the reply is rated or has multiple versions.
  */
-export function MessageActions({ messageId, text, rateable, rating, pending, busy, onRate, onClear, onBranch, onRegenerate, versions, onSwitchVersion }: Props) {
+export function MessageActions({ messageId, text, stats, rateable, rating, pending, busy, onRate, onClear, onBranch, onRegenerate, versions, onSwitchVersion }: Props) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const noteId = useId();
@@ -79,8 +87,37 @@ export function MessageActions({ messageId, text, rateable, rating, pending, bus
   const prevVersion = hasVersions && versions.active_index > 1 ? versions.versions[versions.active_index - 2] : undefined;
   const nextVersion = hasVersions && versions.active_index < versions.total ? versions.versions[versions.active_index] : undefined;
 
+  const statItems: { key: string; text: string; title: string; reason?: boolean }[] = [];
+  if (stats) {
+    if (stats.tokens_per_s !== undefined && stats.tokens_per_s > 0) {
+      statItems.push({ key: "tps", text: `${formatNumber(stats.tokens_per_s, 1)} tok/s`, title: t("chat.stat_speed_hint") });
+    }
+    if (stats.ttft_ms !== undefined && stats.ttft_ms >= 0) {
+      statItems.push({ key: "ttft", text: `TTFT ${formatTtft(stats.ttft_ms)}`, title: t("chat.stat_ttft_hint") });
+    }
+    if (stats.completion_tokens !== undefined && stats.completion_tokens > 0) {
+      const outText = formatTokens(stats.completion_tokens);
+      const tokenTitle = stats.prompt_tokens !== undefined && stats.prompt_tokens > 0
+        ? tr("chat.stat_tokens_with_prompt_hint", { out: stats.completion_tokens, prompt: stats.prompt_tokens })
+        : t("chat.stat_tokens_hint");
+      statItems.push({ key: "tok", text: `${outText} tok`, title: tokenTitle });
+    }
+    if (stats.finish_reason) {
+      statItems.push({ key: "fr", text: stats.finish_reason, title: tr("chat.stat_stop_reason_hint", { reason: stats.finish_reason }), reason: true });
+    }
+  }
+
   return (
     <>
+      {statItems.length > 0 && (
+        <div className="ws-msg-stats" role="group" aria-label={t("chat.stat_label")} data-testid="message-stats">
+          {statItems.map((s) => (
+            <span key={s.key} className={cx("ws-msg-stat", s.reason && "ws-msg-stat-reason")} title={s.title}>
+              {s.text}
+            </span>
+          ))}
+        </div>
+      )}
       <div className={cx("ws-msg-tools", (rating || hasVersions) && "is-rated", showNote && "is-open")}>
         <CopyMessage text={text} />
         <ReadAloud text={text} />

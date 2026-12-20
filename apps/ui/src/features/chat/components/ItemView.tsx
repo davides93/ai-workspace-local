@@ -350,7 +350,7 @@ function AssistantTextRow({
       )}
       {!it.streaming && it.text && (
         <MessageActions
-          messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
+          messageId={it.id} text={it.text} stats={it.stats} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
           busy={busy}
           onRate={onRate ?? noop} onClear={onClear ?? noop}
           onBranch={onBranch && persisted ? onBranch : undefined}

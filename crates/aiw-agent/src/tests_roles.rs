@@ -325,7 +325,12 @@ async fn cloud_budget_exhaustion_falls_back_to_local_and_emits_event() {
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback locale.")], true);
     // Cloud plan turn uses 60 tokens (exceeding the 50-token cloud budget).
     let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
-    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+        prompt_tokens: 40,
+        completion_tokens: 20,
+        tokens_per_s: None,
+        ttft_ms: None,
+    }));
     let cloud_plan = give(&host, "cloud-plan", vec![turn1]);
     let mut rp = RolePlan::default();
     let cp = Some(RoleModel { profile: cloud_prof("cloud-plan"), can_reason: true });
@@ -382,7 +387,12 @@ async fn peer_budget_exhaustion_falls_back_to_local() {
 
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback locale.")], true);
     let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
-    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+        prompt_tokens: 40,
+        completion_tokens: 20,
+        tokens_per_s: None,
+        ttft_ms: None,
+    }));
     let mut peer = cloud_prof("peer-plan");
     peer.runtime_id = "aiw-peer".into();
     let peer_be = give(&host, "peer-plan", vec![turn1]);
@@ -481,7 +491,12 @@ async fn external_sidecar_enforces_hybrid_gate_confirmation_budget_and_check_pas
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Fallback budget locale.")], true);
     host.remote_runtimes.lock().unwrap().insert("ollama".into());
     let mut turn1 = ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."}));
-    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 40, completion_tokens: 20, tokens_per_s: None }));
+    turn1.push(aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+        prompt_tokens: 40,
+        completion_tokens: 20,
+        tokens_per_s: None,
+        ttft_ms: None,
+    }));
     let ext_plan = give(&host, "ext-ollama", vec![turn1]);
     let sp = Some(RoleModel { profile: sidecar_prof("ext-ollama"), can_reason: true });
     let rp = RolePlan { plan: sp.clone(), act: sp, ..Default::default() };
@@ -548,7 +563,12 @@ async fn external_sidecar_enforces_hybrid_gate_confirmation_budget_and_check_pas
     give(&host, "fast", vec![ScriptedBackend::text_turn("Fatto.")]);
     let check_turn = vec![
         aiw_runtimes::ChatDelta::Text("PASS".into()),
-        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 15, completion_tokens: 5, tokens_per_s: None }),
+        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+            prompt_tokens: 15,
+            completion_tokens: 5,
+            tokens_per_s: None,
+            ttft_ms: None,
+        }),
         aiw_runtimes::ChatDelta::Done { finish_reason: Some("stop".into()) },
     ];
     let ext_check = give(&host, "ext-check", vec![check_turn]);
@@ -657,7 +677,12 @@ async fn compaction_records_total_and_cloud_token_usage_into_run_budget() {
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Risposta locale.")], true);
     let summ_turn = vec![
         aiw_runtimes::ChatDelta::Text("Riassunto cloud compatto.".into()),
-        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 70, completion_tokens: 30, tokens_per_s: None }),
+        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+            prompt_tokens: 70,
+            completion_tokens: 30,
+            tokens_per_s: None,
+            ttft_ms: None,
+        }),
         aiw_runtimes::ChatDelta::Done { finish_reason: None },
     ];
     let cloud_summ = give(&host, "cloud-summ", vec![summ_turn]);
@@ -688,7 +713,12 @@ async fn compaction_records_total_and_cloud_token_usage_into_run_budget() {
     // Local summarizer records total tokens only (0 cloud tokens).
     let local_summ_turn = vec![
         aiw_runtimes::ChatDelta::Text("Riassunto locale compatto.".into()),
-        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 45, completion_tokens: 15, tokens_per_s: None }),
+        aiw_runtimes::ChatDelta::Usage(aiw_runtimes::TokenUsage {
+            prompt_tokens: 45,
+            completion_tokens: 15,
+            tokens_per_s: None,
+            ttft_ms: None,
+        }),
         aiw_runtimes::ChatDelta::Done { finish_reason: None },
     ];
     let (host, dir) = setup(vec![local_summ_turn, ScriptedBackend::text_turn("Risposta locale.")], true);

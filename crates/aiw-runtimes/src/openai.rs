@@ -132,6 +132,7 @@ pub fn parse_chunk(v: &Value) -> Vec<ChatDelta> {
             prompt_tokens: usage["prompt_tokens"].as_u64().or_else(|| timings["prompt_n"].as_u64()).unwrap_or(0),
             completion_tokens: usage["completion_tokens"].as_u64().or_else(|| timings["predicted_n"].as_u64()).unwrap_or(0),
             tokens_per_s: timings["predicted_per_second"].as_f64(),
+            ttft_ms: timings["prompt_ms"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(|v| v.round() as u64),
         }));
     }
     out
@@ -382,6 +383,36 @@ mod tests {
             &json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"timings":{"prompt_n":12,"predicted_n":30,"predicted_per_second":42.5}}),
         );
         assert_eq!(end[0], ChatDelta::Done { finish_reason: Some("tool_calls".into()) });
-        assert_eq!(end[1], ChatDelta::Usage(TokenUsage { prompt_tokens: 12, completion_tokens: 30, tokens_per_s: Some(42.5) }));
+        assert_eq!(
+            end[1],
+            ChatDelta::Usage(TokenUsage { prompt_tokens: 12, completion_tokens: 30, tokens_per_s: Some(42.5), ttft_ms: None })
+        );
+    }
+
+    #[test]
+    fn parses_timings_prompt_ms_into_ttft_ms() {
+        let float_ms = parse_chunk(&json!({
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+            "timings": {"prompt_n": 100, "predicted_n": 25, "predicted_per_second": 51.2, "prompt_ms": 245.6}
+        }));
+        assert_eq!(float_ms[0], ChatDelta::Done { finish_reason: Some("stop".into()) });
+        assert_eq!(
+            float_ms[1],
+            ChatDelta::Usage(TokenUsage { prompt_tokens: 100, completion_tokens: 25, tokens_per_s: Some(51.2), ttft_ms: Some(246) })
+        );
+
+        let int_ms = parse_chunk(&json!({
+            "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+            "timings": {"prompt_ms": 180}
+        }));
+        assert_eq!(
+            int_ms[0],
+            ChatDelta::Usage(TokenUsage { prompt_tokens: 50, completion_tokens: 10, tokens_per_s: None, ttft_ms: Some(180) })
+        );
+
+        let negative = parse_chunk(&json!({
+            "timings": {"prompt_n": 5, "predicted_n": 2, "prompt_ms": -10.0}
+        }));
+        assert_eq!(negative[0], ChatDelta::Usage(TokenUsage { prompt_tokens: 5, completion_tokens: 2, tokens_per_s: None, ttft_ms: None }));
     }
 }

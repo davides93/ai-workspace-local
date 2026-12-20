@@ -31,7 +31,7 @@ impl ScriptedBackend {
     pub fn text_turn(text: &str) -> Vec<ChatDelta> {
         vec![
             ChatDelta::Text(text.into()),
-            ChatDelta::Usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, tokens_per_s: Some(100.0) }),
+            ChatDelta::Usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, tokens_per_s: Some(100.0), ttft_ms: None }),
             ChatDelta::Done { finish_reason: Some("stop".into()) },
         ]
     }

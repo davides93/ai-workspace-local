@@ -2,7 +2,7 @@ import { formatRouteExclusion } from "../../../shared/api/errors";
 import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
 import { applyA2ui, type A2uiMessage } from "../a2ui";
 import { asQuestionOutcome, asSecretOutcome, parseQuestion, parseQuestionResult, parseSecret, parseSecretResult, QUESTION_EVENT, QUESTION_RESOLVED_EVENT, SECRET_EVENT, SECRET_RESOLVED_EVENT, SECRET_TOOL, toAnswer, toolOfQuestion } from "../../ask/model";
-import { ATTACHMENTS_EVENT, CHECK, checkText, CITATIONS_EVENT, FORMAT_CHECK, formatCheckText, HANDOFF, modelLabel, PRIVACY_EVENT, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type PrivacyNotice, type ToolImage } from "./items";
+import { ATTACHMENTS_EVENT, CHECK, checkText, CITATIONS_EVENT, FORMAT_CHECK, formatCheckText, HANDOFF, MESSAGE_STATS_EVENT, modelLabel, PRIVACY_EVENT, readsExternalContent, rolesNoteText, SELF_CHECK, selfCheckText, type Item, type MessageStats, type PrivacyNotice, type ToolImage } from "./items";
 import { latestTurnCitations, parseCitationsEvent } from "./citations";
 import { resultStatus } from "./tools";
 
@@ -72,6 +72,27 @@ export function parsePrivacyEvent(value: unknown): PrivacyNotice | null {
     ...(typeof v.runtime === "string" && v.runtime ? { runtime: v.runtime } : {}),
     ...(typeof v.model === "string" && v.model ? { model: v.model } : {}),
   };
+}
+
+/** A well-formed `aiw.message_stats` custom event carrying per-message inference telemetry. */
+export function parseMessageStatsEvent(value: unknown): { messageId: string; stats: MessageStats } | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.message_id !== "string" || !v.message_id) return null;
+  const nonNeg = (k: string): number | undefined =>
+    typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? (v[k] as number) : undefined;
+  const stats: MessageStats = {};
+  const prompt = nonNeg("prompt_tokens");
+  if (prompt !== undefined) stats.prompt_tokens = Math.floor(prompt);
+  const completion = nonNeg("completion_tokens");
+  if (completion !== undefined) stats.completion_tokens = Math.floor(completion);
+  const tps = nonNeg("tokens_per_s");
+  if (tps !== undefined && tps > 0) stats.tokens_per_s = tps;
+  const ttft = nonNeg("ttft_ms");
+  if (ttft !== undefined) stats.ttft_ms = Math.round(ttft);
+  if (typeof v.finish_reason === "string" && v.finish_reason.trim()) stats.finish_reason = v.finish_reason.trim();
+  if (Object.keys(stats).length === 0) return null;
+  return { messageId: v.message_id, stats };
 }
 
 /** A well-formed `aiw.image` custom event: `{ toolCallId, mime, data }` with `data` as base64 (no `data:` prefix). */
@@ -363,6 +384,12 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
       const notice = parsePrivacyEvent(value);
       if (!notice) return;
       append(state, { kind: "privacy", id: `pv-${items.length}`, notice });
+      return;
+    }
+    case MESSAGE_STATS_EVENT: {
+      const parsed = parseMessageStatsEvent(value);
+      if (!parsed) return;
+      updateInState(state, "text", parsed.messageId, (it) => ({ ...it, stats: parsed.stats }));
       return;
     }
     case "aiw.format_error":

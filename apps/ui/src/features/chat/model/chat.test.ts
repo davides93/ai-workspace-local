@@ -402,6 +402,65 @@ describe("historyToItems", () => {
   });
 });
 
+describe("aiw.message_stats", () => {
+  it("attaches per-message stats to the matching text item without touching earlier items", () => {
+    const before = fold([
+      { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Prima" },
+      { type: "TEXT_MESSAGE_END", messageId: "m1" },
+      { type: "TEXT_MESSAGE_START", messageId: "m2", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "m2", delta: "Seconda" },
+      { type: "TEXT_MESSAGE_END", messageId: "m2" },
+    ]);
+    const after = reduce(before, {
+      type: "CUSTOM",
+      name: "aiw.message_stats",
+      value: {
+        message_id: "m2",
+        prompt_tokens: 120,
+        completion_tokens: 45,
+        tokens_per_s: 62.5,
+        ttft_ms: 240,
+        finish_reason: "stop",
+      },
+    });
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toMatchObject({
+      kind: "text",
+      id: "m2",
+      stats: {
+        prompt_tokens: 120,
+        completion_tokens: 45,
+        tokens_per_s: 62.5,
+        ttft_ms: 240,
+        finish_reason: "stop",
+      },
+    });
+  });
+
+  it("keeps partial stats and ignores malformed or unknown-id payloads", () => {
+    const base = fold([
+      { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Ciao" },
+      { type: "TEXT_MESSAGE_END", messageId: "m1" },
+    ]);
+    expect(reduce(base, { type: "CUSTOM", name: "aiw.message_stats", value: { message_id: "missing", ttft_ms: 100 } })).toBe(base);
+    expect(reduce(base, { type: "CUSTOM", name: "aiw.message_stats", value: { message_id: "m1" } })).toBe(base);
+    expect(reduce(base, { type: "CUSTOM", name: "aiw.message_stats", value: null })).toBe(base);
+
+    const partial = reduce(base, {
+      type: "CUSTOM",
+      name: "aiw.message_stats",
+      value: { message_id: "m1", ttft_ms: 180, finish_reason: "length" },
+    });
+    expect(partial[0]).toMatchObject({
+      kind: "text",
+      id: "m1",
+      stats: { ttft_ms: 180, finish_reason: "length" },
+    });
+  });
+});
+
 describe("A2UI JSON Pointer", () => {
   it("reads and writes nested paths immutably", () => {
     const data = { a: { b: [1, 2] } };
