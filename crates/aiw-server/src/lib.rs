@@ -1063,7 +1063,18 @@ struct BranchSession {
     mode: Option<aiw_engine::BranchMode>,
     topic: Option<String>,
 }
-async fn branch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<BranchSession>) -> ApiResult<Session> {
+async fn branch_session(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<BranchSession>,
+) -> ApiResult<Session> {
+    // `suffix_extract` deletes messages from the parent (and stops its run): like rewind, it is for the owner only.
+    if matches!(b.mode, Some(aiw_engine::BranchMode::SuffixExtract)) && !owner {
+        return Err(ApiError(Error::Denied(
+            "separare un thread cancella messaggi dalla chat originale: serve l'accesso completo di questo computer".into(),
+        )));
+    }
     ok(s.engine.fork_session(
         &id,
         aiw_engine::BranchOptions {
