@@ -1151,6 +1151,9 @@ impl Store {
         msgs: &[ChatMessage],
         child_checkpoint: Option<(i64, &str)>,
         remove_from_parent_seq: Option<i64>,
+        // Per-session settings stored as documents (profile, routing mode, ...): written in the same transaction as the
+        // child, so a failure can never leave a child without e.g. its «Solo locale» routing.
+        docs: &[(&str, serde_json::Value)],
     ) -> Result<()> {
         let kind = if child.kind.trim().is_empty() { "user" } else { child.kind.as_str() };
         let mut c = self.conn.lock().unwrap();
@@ -1193,7 +1196,18 @@ impl Store {
             tx.execute("DELETE FROM compaction_checkpoints WHERE session_id=?1 AND up_to_seq >= ?2", params![parent_id, remove_seq])
                 .map_err(db)?;
         }
-        tx.commit().map_err(db)
+        for (doc_kind, value) in docs {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params![doc_kind, child.id, serde_json::to_string(value)?, aiw_core::now_rfc3339()],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)?;
+        if !docs.is_empty() {
+            self.doc_revision.fetch_add(1, Ordering::Release);
+        }
+        Ok(())
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         #[cfg(test)]

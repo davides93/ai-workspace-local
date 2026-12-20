@@ -2230,30 +2230,32 @@ impl Engine {
             })
             .collect();
         self.copy_session_attachments(parent_id, &child.id, &cloned_msgs)?;
+        let mut child_docs: Vec<(&str, serde_json::Value)> = Vec::new();
+        if let Some(p) = &parent.profile {
+            child_docs.push(("session_profile", json!(p)));
+        }
+        if let Some(m) = &parent.mode {
+            child_docs.push(("session_mode", json!(m)));
+        }
+        if let Some(m) = &parent.routing_mode {
+            child_docs.push(("session_routing_mode", json!(m)));
+        }
+        if let Some(ov) = &parent.inference_overrides {
+            child_docs.push(("session_inference_overrides", serde_json::to_value(ov)?));
+        }
+        if let Some(sp) = &parent.system_prompt {
+            child_docs.push(("session_system_prompt", json!(sp)));
+        }
         if let Err(e) = self.0.store.create_forked_session(
             &child,
             parent_id,
             &cloned_msgs,
             child_checkpoint.as_ref().map(|(seq, s)| (*seq, s.as_str())),
             remove_from_parent_seq,
+            &child_docs,
         ) {
             self.remove_attachments(&child.id);
             return Err(e);
-        }
-        if let Some(p) = &parent.profile {
-            let _ = self.0.store.put_doc("session_profile", &child.id, p);
-        }
-        if let Some(m) = &parent.mode {
-            let _ = self.0.store.put_doc("session_mode", &child.id, m);
-        }
-        if let Some(m) = &parent.routing_mode {
-            let _ = self.0.store.put_doc("session_routing_mode", &child.id, m);
-        }
-        if let Some(ov) = &parent.inference_overrides {
-            let _ = self.0.store.put_doc("session_inference_overrides", &child.id, ov);
-        }
-        if let Some(sp) = &parent.system_prompt {
-            let _ = self.0.store.put_doc("session_system_prompt", &child.id, sp);
         }
         // If branching was triggered while a topic suggestion was pending, clear the suggestion on the parent.
         let _ = self.0.store.delete_doc("session_topic_suggestion", parent_id);
@@ -3498,11 +3500,11 @@ impl Engine {
             let seq = self.0.store.max_message_seq(session_id)?;
             (msg, seq)
         };
-        if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
-            h.user_msg_seq = Some(user_msg_seq);
-        }
         if let Some(t) = thinking {
             self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
+        }
+        if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
+            h.user_msg_seq = Some(user_msg_seq);
         }
         if session.title == "Nuova sessione" && user_msg.name.is_none() {
             session.title = match attached.first() {
