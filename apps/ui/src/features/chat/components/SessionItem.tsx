@@ -6,6 +6,7 @@ import type { Session } from "../../../shared/api/types";
 import { RUN_STATUS_LABEL } from "../model/labels";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import { useRenameSession } from "../api";
+import { ExportChatMenu } from "./ExportChatMenu";
 
 import { t, t as tr } from "../../../shared/i18n";
 const CHANNEL_NAME = { telegram: "Telegram", slack: "Slack", email: "Email" } as const;
@@ -165,6 +166,7 @@ export function SessionItem({ session, agentName, active, nested = false, renami
               />
             )}
             <IconButton ref={renameButtonRef} aria-label={t("chat.rinomina_la_sessione")} aria-describedby={titleId} icon="edit" size={14} onClick={onRename} />
+            <ExportChatMenu session={session} variant="icon" describedBy={titleId} />
             <IconButton
               aria-label={t("chat.rifletti_su_questa_conversazione")} aria-describedby={titleId} icon="sparkle" size={14} disabled={reflecting || session.last_status === "running"}
               title={reflecting ? t("chat.l_agente_sta_scrivendo_una") : t("chat.rifletti_su_questa_conversazione_l")} onClick={onReflect}

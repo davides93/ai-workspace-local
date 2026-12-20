@@ -730,6 +730,109 @@ pub enum WebSearchMode {
     Off,
 }
 
+/// Maximum length (in Unicode scalar values) accepted for a per-session or per-run system prompt override.
+pub const MAX_SESSION_SYSTEM_PROMPT_CHARS: usize = 32_000;
+
+/// Per-session or per-run overrides for sampling parameters and context window size.
+/// Absent fields inherit from the lower-priority layer (`RunBody` > `Session` > `InferenceProfile`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct InferenceOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u32>,
+}
+
+impl InferenceOverrides {
+    /// Returns `true` when no override field is set.
+    pub fn is_empty(&self) -> bool {
+        self.temperature.is_none() && self.top_p.is_none() && self.max_tokens.is_none() && self.context.is_none()
+    }
+
+    /// Validates parameter bounds:
+    /// - `temperature`: finite number in `0.0..=2.0`
+    /// - `top_p`: finite number in `0.0..=1.0`
+    /// - `max_tokens`: integer in `1..=`[`MAX_OVERRIDE_MAX_TOKENS`]
+    /// - `context`: integer in `1..=`[`MAX_OVERRIDE_CONTEXT`]
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(t) = self.temperature {
+            if !t.is_finite() || !(0.0..=2.0).contains(&t) {
+                return Err("temperature deve essere compreso tra 0.0 e 2.0".into());
+            }
+        }
+        if let Some(p) = self.top_p {
+            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                return Err("top_p deve essere compreso tra 0.0 e 1.0".into());
+            }
+        }
+        if let Some(m) = self.max_tokens {
+            if m == 0 || m > MAX_OVERRIDE_MAX_TOKENS {
+                return Err(format!("max_tokens deve essere un intero tra 1 e {MAX_OVERRIDE_MAX_TOKENS}"));
+            }
+        }
+        if let Some(c) = self.context {
+            if c == 0 || c > MAX_OVERRIDE_CONTEXT {
+                return Err(format!("context deve essere un intero tra 1 e {MAX_OVERRIDE_CONTEXT}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Merges `self` over `base`: fields present in `self` win over `base`.
+    pub fn apply_to(&self, params: &mut InferenceParams) {
+        if let Some(t) = self.temperature {
+            params.temperature = Some(t);
+        }
+        if let Some(p) = self.top_p {
+            params.top_p = Some(p);
+        }
+        if let Some(m) = self.max_tokens {
+            params.max_tokens = Some(m);
+        }
+        if let Some(c) = self.context {
+            params.context = Some(c);
+        }
+    }
+}
+
+/// Largest `context` (tokens) a per-session or per-run override may ask for: a huge value would make the runtime reload the model.
+pub const MAX_OVERRIDE_CONTEXT: u32 = 262_144;
+/// Largest `max_tokens` a per-session or per-run override may ask for.
+pub const MAX_OVERRIDE_MAX_TOKENS: u32 = 131_072;
+
+/// Validates a per-session or per-run system prompt override against [`MAX_SESSION_SYSTEM_PROMPT_CHARS`].
+pub fn validate_session_system_prompt(prompt: &str) -> Result<(), String> {
+    if prompt.chars().count() > MAX_SESSION_SYSTEM_PROMPT_CHARS {
+        return Err(format!("system_prompt supera il limite di {MAX_SESSION_SYSTEM_PROMPT_CHARS} caratteri"));
+    }
+    Ok(())
+}
+
+/// Per-run overrides accepted by `POST /api/sessions/:id/runs`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RunOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_overrides: Option<InferenceOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+}
+
+impl RunOverrides {
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(ov) = &self.inference_overrides {
+            ov.validate()?;
+        }
+        if let Some(sp) = &self.system_prompt {
+            validate_session_system_prompt(sp)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct InferenceParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1131,6 +1234,12 @@ pub struct Session {
     /// Absent: inherit the effective mode. A chat can only tighten that mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing_mode: Option<String>,
+    /// Sampling and context overrides chosen for this conversation only. Absent: the profile's own parameters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_overrides: Option<InferenceOverrides>,
+    /// System prompt override chosen for this conversation only. Absent: the agent's own system prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
 }
 
 /// Request to route a user message from the single-stream inbox (`POST /api/sessions/route`).
@@ -1180,6 +1289,48 @@ pub struct SplitSessionResult {
     pub session: Session,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
+}
+
+/// Exported chat payload returned by `GET /api/sessions/{id}/export` and `GET /api/sessions/export`.
+/// Returned as JSON so both HTTP and Tauri IPC (`aiw_request`, JSON-only) carry it identically.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatExportFile {
+    pub file_name: String,
+    pub mime_type: String,
+    /// `json` | `md` | `txt`
+    pub format: String,
+    pub content: String,
+    pub session_count: usize,
+}
+
+/// Request body of `POST /api/sessions/import`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ChatImportRequest {
+    /// Raw JSON file text (portable workspace JSON, Open WebUI JSON, or ChatGPT JSON).
+    pub content: String,
+    /// Optional local agent id to bind imported sessions to. Defaults to the workspace default agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+}
+
+/// Per-entry error recorded when importing a batch of chats.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatImportFailure {
+    pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub reason: String,
+}
+
+/// Result of `POST /api/sessions/import`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatImportReport {
+    /// Detected source format: `aiw` | `chatgpt` | `openwebui`
+    pub format: String,
+    pub imported: usize,
+    pub failed: usize,
+    pub sessions: Vec<Session>,
+    pub failures: Vec<ChatImportFailure>,
 }
 
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the
@@ -3546,6 +3697,55 @@ pub struct AgentComputer {
     pub cdp_url: Option<String>,
     #[serde(default)]
     pub detail: Option<String>,
+}
+
+// ---------------------------------------------------------------- saved prompt library
+
+/// A personal saved prompt template stored in SQLite (`documents` with `kind = "prompt"`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPrompt {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    pub updated_at: String,
+}
+
+/// Body of `POST /api/prompts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPromptCreate {
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// Body of `PATCH /api/prompts/{id}`: only present fields are updated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPromptPatch {
+    #[serde(default)]
+    pub slug: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
 }
 
 /// One harness (see `aiw_engine::harness`): `scope` is `agent` | `domain`; `active` is the active version, if any.

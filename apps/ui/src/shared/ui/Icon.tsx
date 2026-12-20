@@ -61,9 +61,9 @@ const paths = {
   cloudOff: "M2.5 2.5l15 15M4.8 4.8A5.8 5.8 0 0 0 7.5 15.8h7.1a3.75 3.75 0 0 0 1.1-.16M17.9 13.75A3.75 3.75 0 0 0 14.6 8.3h-1.5A5.84 5.84 0 0 0 8.3 4.2",
   clock: "M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM10 6.5V10l2.5 1.5",
   pin: "M7 3h6l-1 5 2.5 2.5V12h-4v5l-.5 1-.5-1v-5h-4v-1.5L8 8z",
+  book: "M4 16.5v-12A2 2 0 0 1 6 2.5h10v15H6a2 2 0 0 0-2 2zM6 14.5h10",
   archive: "M3 4h14v3H3zM4 7v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7M8 11h4",
   subbranch: "M5 3v9h10M12 9l3 3-3 3",
-  book: "M4 4.5A2.5 2.5 0 0 1 6.5 2H16v14H6.5A2.5 2.5 0 0 0 4 18V4.5zM4 15.5A2.5 2.5 0 0 1 6.5 13H16",
 } as const;
 
 export type IconName = keyof typeof paths;

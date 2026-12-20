@@ -3,7 +3,7 @@ import { useApi } from "../../shared/api/context";
 import { ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AttachmentUpload, BranchSessionInput, Feedback, PolicyMode, RoutingMode, Session, SessionsQuery, ThinkingMode, WebSearchMode } from "../../shared/api/types";
+import type { AttachmentUpload, BranchSessionInput, ChatImportRequest, Feedback, PolicyMode, RoutingMode, Session, SessionPatchInput, SessionsQuery, ThinkingMode, WebSearchMode, SavedPrompt, SavedPromptCreate, SavedPromptPatch } from "../../shared/api/types";
 import { withoutRating, withRating } from "./model/feedback";
 
 import { t } from "../../shared/i18n";
@@ -92,7 +92,7 @@ export function useBranchSession() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { id: string } & BranchSessionInput) =>
-      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title }),
+      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic }),
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -126,6 +126,21 @@ export function useSetSessionRoutingMode() {
   });
 }
 
+/** Updates one or more per-session overrides (profile, mode, inference_overrides, system_prompt) via PATCH /api/sessions/:id. */
+export function usePatchSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; patch: SessionPatchInput }) => api.patchSession(v.id, v.patch),
+    onSuccess: (s) => {
+      qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
+        list?.map((x) => (x.id === s.id ? s : x)),
+      );
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
 export function useDeleteSession() {
   const api = useApi();
   const qc = useQueryClient();
@@ -136,6 +151,17 @@ export function useDeleteSession() {
       toast(t("chat.sessione_eliminata"));
       // Out of the list at once, so the view never navigates back to a session that is gone.
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.filter((x) => x.id !== id));
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+  });
+}
+
+export function useImportSessions() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: ChatImportRequest) => api.importSessions(req),
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
   });
@@ -287,5 +313,49 @@ export function useAttachmentData(sessionId: string | undefined, attachmentId: s
     staleTime: Infinity,
     gcTime: 10 * 60_000,
     retry: false,
+  });
+}
+
+export function useSavedPrompts() {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.prompts(),
+    queryFn: () => api.prompts(),
+  });
+}
+
+export function useCreatePrompt() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SavedPromptCreate) => api.createPrompt(input),
+    onSuccess: (created) => {
+      qc.setQueryData<SavedPrompt[]>(qk.prompts(), (list) => [created, ...(list ?? []).filter((p) => p.id !== created.id)]);
+      void qc.invalidateQueries({ queryKey: qk.prompts() });
+    },
+  });
+}
+
+export function useUpdatePrompt() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: SavedPromptPatch }) => api.updatePrompt(id, patch),
+    onSuccess: (updated) => {
+      qc.setQueryData<SavedPrompt[]>(qk.prompts(), (list) => list?.map((p) => (p.id === updated.id ? updated : p)));
+      void qc.invalidateQueries({ queryKey: qk.prompts() });
+    },
+  });
+}
+
+export function useDeletePrompt() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deletePrompt(id),
+    onSuccess: (_r, id) => {
+      qc.setQueryData<SavedPrompt[]>(qk.prompts(), (list) => list?.filter((p) => p.id !== id));
+      void qc.invalidateQueries({ queryKey: qk.prompts() });
+    },
   });
 }

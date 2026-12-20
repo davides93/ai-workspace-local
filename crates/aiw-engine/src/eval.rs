@@ -269,6 +269,7 @@ impl EvalHost for Engine {
                 done: false,
                 persisted: false,
                 origin: None,
+                user_msg_seq: None,
             },
         );
         let _run_guard = crate::RunCleanupGuard::new(self.clone(), run_id.clone());

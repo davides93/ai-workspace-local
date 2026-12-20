@@ -295,6 +295,8 @@ fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         profile: None,
         mode: None,
         routing_mode: None,
+        inference_overrides: None,
+        system_prompt: None,
     })
 }
 
@@ -1110,6 +1112,40 @@ impl Store {
         }
         tx.commit().map_err(db)
     }
+    /// Persists a newly imported session and all its ordered messages in a single SQLite transaction.
+    /// Existing rows are never overwritten; `messages_ai` trigger indexes every message into `messages_fts`.
+    pub fn import_session_with_messages(&self, s: &Session, msgs: &[ChatMessage]) -> Result<()> {
+        let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        tx.execute(
+            "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                s.id,
+                s.title,
+                s.agent_id,
+                s.created_at,
+                s.updated_at,
+                s.last_status,
+                kind,
+                s.parent_id,
+                s.fork_message_id,
+                s.topic,
+                s.pinned_at,
+                s.archived_at
+            ],
+        )
+        .map_err(db)?;
+        for (i, m) in msgs.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+                params![m.id, s.id, (i + 1) as i64, serde_json::to_string(m)?],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
     /// Rewrites a stored message in place (same id and position).
     pub fn replace_message(&self, session_id: &str, m: &ChatMessage) -> Result<()> {
         let c = self.conn.lock().unwrap();
@@ -1136,8 +1172,76 @@ impl Store {
         }
         drop(st);
         tx.execute("DELETE FROM messages WHERE session_id=?1 AND seq >= ?2", params![session_id, seq]).map_err(db)?;
+        tx.execute("DELETE FROM compaction_checkpoints WHERE session_id=?1 AND up_to_seq >= ?2", params![session_id, seq]).map_err(db)?;
         tx.commit().map_err(db)?;
         Ok(removed)
+    }
+    /// Atomically creates a forked child session with its copied messages, optional remapped
+    /// compaction checkpoint, and (for `suffix_extract`) parent truncation + checkpoint invalidation.
+    pub fn create_forked_session(
+        &self,
+        child: &Session,
+        parent_id: &str,
+        msgs: &[ChatMessage],
+        child_checkpoint: Option<(i64, &str)>,
+        remove_from_parent_seq: Option<i64>,
+        // Per-session settings stored as documents (profile, routing mode, ...): written in the same transaction as the
+        // child, so a failure can never leave a child without e.g. its «Solo locale» routing.
+        docs: &[(&str, serde_json::Value)],
+    ) -> Result<()> {
+        let kind = if child.kind.trim().is_empty() { "user" } else { child.kind.as_str() };
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        tx.execute(
+            "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                child.id,
+                child.title,
+                child.agent_id,
+                child.created_at,
+                child.updated_at,
+                child.last_status,
+                kind,
+                child.parent_id,
+                child.fork_message_id,
+                child.topic,
+                child.pinned_at,
+                child.archived_at
+            ],
+        )
+        .map_err(db)?;
+        for (i, m) in msgs.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+                params![m.id, child.id, 1 + i as i64, serde_json::to_string(m)?],
+            )
+            .map_err(db)?;
+        }
+        if let Some((up_to_seq, summary)) = child_checkpoint {
+            tx.execute(
+                "INSERT INTO compaction_checkpoints(session_id, up_to_seq, summary, created_at) VALUES(?1, ?2, ?3, ?4)",
+                params![child.id, up_to_seq, summary, aiw_core::now_rfc3339()],
+            )
+            .map_err(db)?;
+        }
+        if let Some(remove_seq) = remove_from_parent_seq {
+            tx.execute("DELETE FROM messages WHERE session_id=?1 AND seq >= ?2", params![parent_id, remove_seq]).map_err(db)?;
+            tx.execute("DELETE FROM compaction_checkpoints WHERE session_id=?1 AND up_to_seq >= ?2", params![parent_id, remove_seq])
+                .map_err(db)?;
+        }
+        for (doc_kind, value) in docs {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params![doc_kind, child.id, serde_json::to_string(value)?, aiw_core::now_rfc3339()],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)?;
+        if !docs.is_empty() {
+            self.doc_revision.fetch_add(1, Ordering::Release);
+        }
+        Ok(())
     }
     pub fn messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         #[cfg(test)]
@@ -1789,6 +1893,8 @@ mod tests {
             profile: None,
             mode: None,
             routing_mode: None,
+            inference_overrides: None,
+            system_prompt: None,
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {
