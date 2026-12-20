@@ -335,6 +335,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/profiles/{id}", put(save_profile).delete(delete_profile))
         .route("/api/agents", get(agents))
         .route("/api/agents/{id}", put(save_agent).delete(delete_agent))
+        .route("/api/agents/{id}/harness", get(harness_api::agent_binding).put(harness_api::set_agent_binding))
         .route("/api/agents/{id}/routing", get(agent_routing).delete(reset_agent_routing))
         // The credentials of one agent: the owner only (the `/api/agents/**` rule of `scopes.rs`), and the value goes in, never out.
         .route("/api/agents/{id}/credentials", get(agent_credentials))
