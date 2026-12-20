@@ -1326,12 +1326,12 @@ mod budget_tests {
     }
 
     #[tokio::test]
-    async fn web_search_on_exposes_tool_even_when_omitted_from_agent_tools() {
+    async fn web_search_on_exposes_tool_when_the_agent_lists_it() {
         let turns = vec![ScriptedBackend::tool_turn("ws1", "web_search", json!({"query": "news"})), ScriptedBackend::text_turn("fatto")];
         let (host, dir) = tests_support::setup(turns, true);
         host.tools().register(Arc::new(StubWebSearch { available: true }));
         let mut inp = tests_support::input(dir.path(), "auto");
-        inp.agent.tools = vec!["agent".into(), "todo".into()];
+        inp.agent.tools = vec!["agent".into(), "todo".into(), "web_search".into()];
         inp.web_search = Some(aiw_core::api::WebSearchMode::On);
         let out = AgentRunner::run(inp, host.clone()).await.unwrap();
         assert_eq!(out.final_text, "fatto");
@@ -1341,6 +1341,20 @@ mod budget_tests {
         assert!(sys.contains("# Ricerca web") && sys.contains("web_search"), "system prompt should include web search instruction");
         let tool_msg = out.new_messages.iter().find(|m| m.role == "tool").unwrap();
         assert!(tool_msg.content.contains("results for news"), "{}", tool_msg.content);
+    }
+
+    #[tokio::test]
+    async fn web_search_on_does_not_widen_the_agent_allowlist() {
+        let (host, dir) = tests_support::setup(vec![ScriptedBackend::text_turn("locale")], true);
+        host.tools().register(Arc::new(StubWebSearch { available: true }));
+        let mut inp = tests_support::input(dir.path(), "auto");
+        inp.agent.tools = vec!["agent".into(), "todo".into()];
+        inp.web_search = Some(aiw_core::api::WebSearchMode::On);
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.final_text, "locale");
+        let reqs = host.backend.requests.lock().unwrap();
+        assert!(!reqs[0].tools.iter().any(|t| t.function.name == "web_search"), "`on` must not grant web_search to an agent that lacks it");
+        assert!(!reqs[0].messages[0].text().contains("# Ricerca web"));
     }
 
     #[tokio::test]

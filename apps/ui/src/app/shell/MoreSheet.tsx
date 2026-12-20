@@ -22,7 +22,7 @@ import { ProactiveControls } from "../../features/inbox/components/ProactiveCont
 import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
 import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { LanguageSelect } from "../LanguageSelect";
-import { CollaboratorsSheet } from "../../features/collaborators/CollaboratorsSheet";
+import { openCollaboratorsSheet } from "../../features/collaborators/openCollaboratorsSheet";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
 import { CloudPrivacyControls } from "../../features/settings/components/CloudPrivacyControls";
 import { useConfig, useSetConfig } from "../../features/settings/api";
@@ -67,7 +67,6 @@ export function MoreSheet({
   const [theme, setTheme] = useTheme();
   const [mode, setMode] = useUiMode();
   const sections = hasNavigation(ROUTES, mode);
-  const [collab, setCollab] = useState(false);
   const [containers, setContainers] = useState(false);
   const [watch, setWatch] = useState(false);
   const privacySectionRef = useRef<HTMLDivElement>(null);
@@ -150,7 +149,7 @@ export function MoreSheet({
           </button>
         )}
         {mode === "simple" && (
-          <button type="button" className="rail-search" onClick={() => setCollab(true)}>
+          <button type="button" className="rail-search" aria-haspopup="dialog" onClick={() => openCollaboratorsSheet()}>
             <Icon name="sparkle" size={16} />
             <span>{t("collab.open")}</span>
           </button>
@@ -293,7 +292,6 @@ export function MoreSheet({
       </div>
     </Sheet>
     {watch && namespacesReady && <PhoneBrowserView onClose={() => setWatch(false)} />}
-    {collab && namespacesReady && <CollaboratorsSheet onClose={() => setCollab(false)} />}
     {containers && namespacesReady && <ContainerSetup onClose={() => setContainers(false)} />}
     </>
   );

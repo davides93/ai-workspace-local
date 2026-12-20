@@ -6,7 +6,7 @@ import { expect, openApp, test } from "../support/app";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Lavori in background" });
 const card = (page: Page, title: string) => panel(page).getByRole("article", { name: title });
-const openInbox = (page: Page, scenario?: "first-run") => openApp(page, "/inbox", { mode: "developer", scenario });
+const openInbox = (page: Page, scenario?: "first-run") => openApp(page, "/inbox/tasks", { mode: "developer", scenario });
 
 const RUN = "Archiviare le fatture di ottobre";
 const QUIET = "Confrontare le offerte dei fornitori";
@@ -149,7 +149,7 @@ test("the overview says how many tasks are at work and paused, and links to them
   const line = page.getByText("1 lavoro in corso · 3 lavori in pausa");
   await expect(line).toBeVisible();
   await page.getByRole("link", { name: "Guarda i lavori" }).click();
-  await expect(page).toHaveURL(/#\/inbox$/);
+  await expect(page).toHaveURL(/#\/inbox\/tasks$/);
   await expect(panel(page)).toBeVisible();
 });
 
