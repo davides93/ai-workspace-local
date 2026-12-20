@@ -15,7 +15,7 @@ export const settingsIt = {
   "settings.h_hybrid": "Ibrido con conferma",
   "settings.h_enable": "Attiva proposte",
   "settings.h_pause": "Pausa routine",
-  "settings.h_check": "Controlla ora",
+  "settings.h_check": "Controlla proposte",
   "settings.h_restricted": "Le impostazioni privacy bloccano i modelli remoti.",
   "settings.h_count": "Proposte generate · {count}",
   "settings.impostazioni": "Impostazioni",

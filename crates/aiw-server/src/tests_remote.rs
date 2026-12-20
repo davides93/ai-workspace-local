@@ -197,6 +197,7 @@ async fn a_paired_device_is_a_remote_agent_and_a_team_member() {
         output_schema: None,
     };
     client.save_team(team).unwrap();
+    client.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     let (text, _) = client.run_agent_task("team:fuori", "Fai il lavoro", None, "t").await.unwrap();
     assert!(text.contains("Dal dispositivo") && text.contains("Parte locale"), "{text}");
 }
