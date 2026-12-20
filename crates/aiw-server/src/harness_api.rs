@@ -55,3 +55,15 @@ pub(crate) async fn activate(State(s): State<AppState>, Path(id): Path<String>, 
     s.engine.harness_activate(&id, b.version, b.expected_active)?;
     ok(s.engine.harness_summary(&id)?)
 }
+
+pub(crate) async fn agent_binding(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<AgentHarnessBinding> {
+    ok(s.engine.agent_harness(&id)?)
+}
+
+pub(crate) async fn set_agent_binding(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<AgentHarnessBinding>,
+) -> ApiResult<AgentHarnessBinding> {
+    ok(s.engine.set_agent_harness(&id, b)?)
+}

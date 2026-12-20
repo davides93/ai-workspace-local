@@ -11,12 +11,12 @@ use crate::think::{Piece, ThinkSplitter};
 use crate::thinking::{self, CallSite};
 use aiw_core::api::{
     AgentProfile, ApprovalOutcome, ApprovalRequest, AuditEntry, ChatMessage, InferenceProfile, KbHit, ModelRole, RunState, ThinkingMode,
-    Todo, ToolCall, Usage,
+    Todo, ToolCall, Usage, WebSearchMode,
 };
 use aiw_core::events::AgEvent;
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, ContentPart, ImageUrl, Msg, MsgContent, OaiFunctionCall, OaiToolCall, ToolSpec};
-use aiw_tools::{Risk, ToolContext, ToolOutput, ToolRegistry};
+use aiw_tools::{Risk, Tool, ToolContext, ToolOutput, ToolRegistry};
 use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::{json, Value};
@@ -229,6 +229,9 @@ pub struct RunInput {
     /// `thinking`, already dropped for a model that cannot reason. Sub-agents get the parent's.
     /// `None` sends nothing to the runtime.
     pub thinking: Option<ThinkingMode>,
+    /// Per-run web search override (`auto` | `on` | `off`). Propagated to delegated subagents.
+    /// `None` behaves like `auto`.
+    pub web_search: Option<WebSearchMode>,
     /// Models by role (plan, act, check, summarize), decided by the engine when the agent asks for
     /// them. `None`: every call uses `profile`, as always. Sub-agents never get one.
     pub roles: Option<RolePlan>,
@@ -356,7 +359,21 @@ fn internal_specs(input: &RunInput, skills: &[Skill], memory: bool, kb: bool) ->
     v
 }
 
-fn system_prompt(input: &RunInput, skills: &[Skill]) -> String {
+const WEB_SEARCH_TOOL: &str = "web_search";
+
+fn tool_allowed_for_run(input: &RunInput, tool: &dyn Tool) -> bool {
+    let name = tool.name();
+    if name == WEB_SEARCH_TOOL {
+        match input.web_search {
+            Some(WebSearchMode::Off) => return false,
+            Some(WebSearchMode::On) => return true,
+            Some(WebSearchMode::Auto) | None => {}
+        }
+    }
+    input.agent.tools.iter().any(|n| n == name || (n == "*" && !tool.explicit_grant()))
+}
+
+fn system_prompt(input: &RunInput, skills: &[Skill], web_search_ready: bool) -> String {
     let mut s = String::new();
     s.push_str(if input.agent.system_prompt.trim().is_empty() {
         "Sei un assistente operativo che lavora in locale sul dispositivo dell'utente."
@@ -381,6 +398,9 @@ fn system_prompt(input: &RunInput, skills: &[Skill]) -> String {
             "\n# Formato della risposta finale\nLa risposta finale deve essere solo un JSON conforme a questo JSON Schema, senza testo prima o dopo:\n{}\n",
             serde_json::to_string_pretty(schema).unwrap_or_default()
         ));
+    }
+    if web_search_ready {
+        s.push_str("\n# Ricerca web\nLa ricerca web è attiva per questa risposta: usa lo strumento `web_search` per verificare informazioni aggiornate o fatti esterni e cita sempre le fonti.\n");
     }
     if !skills.is_empty() {
         s.push_str("\n# Skill disponibili (caricale con il tool `skill` quando servono)\n");
@@ -630,13 +650,10 @@ impl AgentRunner {
         let mut specs: Vec<ToolSpec> = registry
             .all()
             .into_iter()
-            .filter(|t| {
-                registry.is_enabled(t.name())
-                    && t.available().is_ok()
-                    && input.agent.tools.iter().any(|n| n == t.name() || (n == "*" && !t.explicit_grant()))
-            })
+            .filter(|t| registry.is_enabled(t.name()) && t.available().is_ok() && tool_allowed_for_run(input, t.as_ref()))
             .map(|t| ToolSpec::function(t.name(), t.description(), t.parameters()))
             .collect();
+        let web_search_ready = input.web_search == Some(WebSearchMode::On) && specs.iter().any(|s| s.function.name == WEB_SEARCH_TOOL);
         specs.extend(internal_specs(input, &skills, host.memory_enabled(), host.kb_available(input)));
 
         let mut state = RunState {
@@ -667,7 +684,7 @@ impl AgentRunner {
             }
             start_context = start.context;
         }
-        let mut system = system_prompt(input, &skills);
+        let mut system = system_prompt(input, &skills, web_search_ready);
         if !start_context.is_empty() {
             system.push_str("\n# Contesto di avvio sessione\n");
             for c in &start_context {
@@ -1932,7 +1949,7 @@ impl AgentRunner {
         let Some(tool) = registry.get(&tc.name) else {
             return (ToolOutput::error(format!("Tool sconosciuto `{}`. Usa solo gli strumenti elencati.", tc.name)), None);
         };
-        if !input.agent.tools.iter().any(|t| t == &tc.name || (t == "*" && !tool.explicit_grant())) || !registry.is_enabled(&tc.name) {
+        if !tool_allowed_for_run(input, tool.as_ref()) || !registry.is_enabled(&tc.name) {
             audit("deny", "tool non abilitato per questo agente".into());
             return (ToolOutput::error(format!("Il tool `{}` non è abilitato per questo agente.", tc.name)), None);
         }
