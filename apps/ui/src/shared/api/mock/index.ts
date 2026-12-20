@@ -11,7 +11,7 @@ import type { BrowserViewRequests, BrowserViewStatus } from "../types";
 import type {
   AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, KillResult, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
   ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
-  SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
+  SearchPage, Session, SessionImage, BranchSessionInput, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, WebSearchMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
   DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, ChatMessage, TurnVersionsResponse, WorkspaceEvent, WorkspaceTopic, SavedPromptCreate, SavedPromptPatch, HarnessSummary,
@@ -720,13 +720,21 @@ export class MockTransport implements Transport {
       throw new ApiError(400, "context deve essere un intero positivo (> 0)");
     }
   }
-  async branchSession(id: string, input: { fork_message_id?: string; title?: string } = {}) {
+  async branchSession(id: string, input: BranchSessionInput = {}) {
     const parent = sessions.find((x) => x.id === id);
     if (!parent) throw new ApiError(404, "Sessione non trovata");
     const history = sessionMessages[id] ?? [];
+    const mode = input.mode ?? "prefix";
     let copied = history;
     let forkId = history.length > 0 ? history[history.length - 1].id : undefined;
-    if (input.fork_message_id) {
+    if (mode === "suffix_extract") {
+      if (!input.fork_message_id) throw new ApiError(400, "fork_message_id è obbligatorio in modalità suffix_extract");
+      const idx = history.findIndex((m) => m.id === input.fork_message_id);
+      if (idx < 0) throw new ApiError(404, `messaggio ${input.fork_message_id} non trovato nella sessione ${id}`);
+      copied = history.slice(idx);
+      sessionMessages[id] = history.slice(0, idx);
+      forkId = input.fork_message_id;
+    } else if (input.fork_message_id) {
       const idx = history.findIndex((m) => m.id === input.fork_message_id);
       if (idx >= 0) {
         copied = history.slice(0, idx + 1);
@@ -735,6 +743,7 @@ export class MockTransport implements Transport {
     }
     const childId = nid("ses");
     const ts = now();
+    const explicitTopic = input.topic?.trim();
     const child: Session = {
       id: childId,
       title: input.title?.trim() || `${parent.title} (branch)`,
@@ -744,7 +753,7 @@ export class MockTransport implements Transport {
       kind: "user",
       parent_id: parent.id,
       fork_message_id: forkId,
-      topic: parent.topic,
+      topic: explicitTopic || parent.topic,
       profile: parent.profile,
       mode: parent.mode,
       routing_mode: parent.routing_mode,

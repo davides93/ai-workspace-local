@@ -1060,9 +1060,19 @@ async fn patch_session(
 struct BranchSession {
     fork_message_id: Option<String>,
     title: Option<String>,
+    mode: Option<aiw_engine::BranchMode>,
+    topic: Option<String>,
 }
 async fn branch_session(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<BranchSession>) -> ApiResult<Session> {
-    ok(s.engine.branch_session(&id, b.fork_message_id.as_deref(), b.title)?)
+    ok(s.engine.fork_session(
+        &id,
+        aiw_engine::BranchOptions {
+            fork_message_id: b.fork_message_id.as_deref(),
+            title: b.title,
+            mode: b.mode.unwrap_or_default(),
+            topic: b.topic,
+        },
+    )?)
 }
 async fn route_message(
     State(s): State<AppState>,
