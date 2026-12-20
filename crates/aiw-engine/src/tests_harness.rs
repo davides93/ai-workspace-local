@@ -184,3 +184,192 @@ async fn parent_must_exist_in_the_same_harness_and_import_is_v0_only() {
     assert_eq!(e.harness_versions(&id).unwrap(), vec![0]);
     assert_eq!(e.harness_save_version(&id, t(), "manuale", r(&id, 0)).unwrap(), 1);
 }
+
+// ---- PR 3b: the link to the runner ----
+
+use crate::harness::effective_prompt;
+use aiw_agent::harness_tree::{HarnessManifest, Scope};
+use aiw_core::api::{AgentHarnessBinding, HarnessMode};
+
+fn bind(mode: HarnessMode, id: &str) -> AgentHarnessBinding {
+    AgentHarnessBinding { mode, harness_id: Some(id.into()) }
+}
+
+/// A domain harness written by hand (the store has no way to make one yet): `v0` with `prompt` and the manifest, active `0`.
+fn domain_harness(d: &tempfile::TempDir, prompt: &str) -> String {
+    let id = "hrn_0123456789abcdef0123".to_string();
+    let m = HarnessManifest {
+        id: id.clone(),
+        scope: Scope::Domain,
+        agent_id: None,
+        domain: Some("ricerca".into()),
+        parent: None,
+        origin: "import".into(),
+    };
+    let dir = root(d).join(&id);
+    std::fs::create_dir_all(dir.join("v0")).unwrap();
+    std::fs::write(dir.join("v0/prompt.md"), prompt).unwrap();
+    std::fs::write(dir.join("v0/HARNESS.toml"), m.render().unwrap()).unwrap();
+    std::fs::write(dir.join("active"), "0\n").unwrap();
+    id
+}
+
+#[tokio::test]
+async fn an_agent_without_a_binding_never_loads_anything() {
+    let (e, d, _w, a) = with_agent("Sei utile.").await;
+    let p = e.agent(&a).unwrap();
+    assert!(p.harness.is_none());
+    let eff = effective_prompt(&p, |_| panic!("load must not be called"));
+    assert!(matches!(eff, std::borrow::Cow::Borrowed(_)));
+    assert_eq!(eff, "Sei utile.");
+    assert_eq!(e.with_harness(p.clone()), p);
+    let (s, _) = e.session_agent(&a).unwrap();
+    assert_eq!(s.system_prompt, "Sei utile.");
+    assert!(!root(&d).exists());
+    // A binding in mode `none` is not a binding.
+    let off = AgentProfile { harness: Some(AgentHarnessBinding::default()), ..p };
+    assert_eq!(effective_prompt(&off, |_| panic!("no load")), "Sei utile.");
+}
+
+#[tokio::test]
+async fn own_is_identical_after_import_follows_v1_and_the_rollback() {
+    let (e, _d, _w, a) = with_agent("Sei utile.\r\n  due  ").await;
+    let id = e.harness_import_agent(&a).unwrap();
+    e.set_agent_harness(&a, bind(HarnessMode::Own, &id)).unwrap();
+    assert_eq!(e.session_agent(&a).unwrap().0.system_prompt, "Sei utile.\r\n  due  ");
+    e.harness_save_version(&id, tree(&[("prompt.md", "Nuovo metodo.")]), "manuale", None).unwrap();
+    e.harness_activate(&id, 1, Some(0)).unwrap();
+    assert_eq!(e.session_agent(&a).unwrap().0.system_prompt, "Nuovo metodo.");
+    assert_eq!(e.agent(&a).unwrap().system_prompt, "Sei utile.\r\n  due  ", "the stored agent is untouched");
+    e.harness_activate(&id, 0, Some(1)).unwrap();
+    assert_eq!(e.session_agent(&a).unwrap().0.system_prompt, "Sei utile.\r\n  due  ");
+}
+
+#[tokio::test]
+async fn inherit_adds_the_domain_method() {
+    let (e, d, _w, a) = with_agent("Sei utile.\n\n").await;
+    let id = domain_harness(&d, "\n  Cita sempre l'articolo.  \n");
+    e.set_agent_harness(&a, bind(HarnessMode::Inherit, &id)).unwrap();
+    assert_eq!(e.session_agent(&a).unwrap().0.system_prompt, "Sei utile.\n\n# Metodo di lavoro (ricerca)\nCita sempre l'articolo.");
+}
+
+#[tokio::test]
+async fn a_broken_harness_falls_back_to_the_system_prompt() {
+    let (e, d, _w, a) = with_agent("Sei utile.").await;
+    let id = e.harness_import_agent(&a).unwrap();
+    e.harness_save_version(&id, tree(&[("prompt.md", "Uno.")]), "manuale", None).unwrap();
+    e.harness_activate(&id, 1, Some(0)).unwrap();
+    e.set_agent_harness(&a, bind(HarnessMode::Own, &id)).unwrap();
+    let sp = || e.session_agent(&a).unwrap().0.system_prompt;
+    assert_eq!(sp(), "Uno.");
+    // `active` corrupt.
+    std::fs::write(root(&d).join(&id).join("active"), "boh").unwrap();
+    assert_eq!(sp(), "Sei utile.");
+    // `active` names a removed version.
+    std::fs::write(root(&d).join(&id).join("active"), "1\n").unwrap();
+    std::fs::remove_dir_all(root(&d).join(&id).join("v1")).unwrap();
+    assert_eq!(sp(), "Sei utile.");
+    // An empty prompt.md.
+    std::fs::write(root(&d).join(&id).join("active"), "0\n").unwrap();
+    std::fs::write(root(&d).join(&id).join("v0/prompt.md"), " \n").unwrap();
+    assert_eq!(sp(), "Sei utile.");
+    // A wrong scope: `inherit` over an agent harness, `own` over a domain harness.
+    std::fs::write(root(&d).join(&id).join("v0/prompt.md"), "Ok").unwrap();
+    let mut p = e.agent(&a).unwrap();
+    p.harness = Some(bind(HarnessMode::Inherit, &id));
+    assert_eq!(e.with_harness(p.clone()).system_prompt, "Sei utile.");
+    let dom = domain_harness(&d, "Metodo");
+    p.harness = Some(bind(HarnessMode::Own, &dom));
+    assert_eq!(e.with_harness(p).system_prompt, "Sei utile.");
+}
+
+#[tokio::test]
+async fn set_agent_harness_checks_and_none_removes_the_field() {
+    let (e, d, _w, a) = with_agent("Sei utile.").await;
+    assert_eq!(e.agent_harness(&a).unwrap(), AgentHarnessBinding::default());
+    assert!(matches!(e.set_agent_harness("fantasma", AgentHarnessBinding::default()), Err(Error::NotFound(_))));
+    assert!(matches!(e.set_agent_harness(&a, AgentHarnessBinding { mode: HarnessMode::Own, harness_id: None }), Err(Error::Invalid(_))));
+    assert!(matches!(e.set_agent_harness(&a, bind(HarnessMode::Own, "hrn_0123456789abcdef0123")), Err(Error::NotFound(_))));
+    let dom = domain_harness(&d, "M");
+    assert!(matches!(e.set_agent_harness(&a, bind(HarnessMode::Own, &dom)), Err(Error::Unsupported(_))));
+    let id = e.harness_import_agent(&a).unwrap();
+    assert!(matches!(e.set_agent_harness(&a, bind(HarnessMode::Inherit, &id)), Err(Error::Unsupported(_))));
+    std::fs::remove_file(root(&d).join(&id).join("active")).unwrap();
+    assert!(matches!(e.set_agent_harness(&a, bind(HarnessMode::Own, &id)), Err(Error::Unsupported(_))));
+    std::fs::write(root(&d).join(&id).join("active"), "0\n").unwrap();
+    e.set_agent_harness(&a, bind(HarnessMode::Own, &id)).unwrap();
+    assert!(e.audit().iter().any(|x| x.action == "agent.harness"));
+    // A save without the field keeps it; `none` removes it from the JSON.
+    let mut p = e.agent(&a).unwrap();
+    p.harness = None;
+    assert_eq!(e.save_agent(p).unwrap().harness, Some(bind(HarnessMode::Own, &id)));
+    e.set_agent_harness(&a, AgentHarnessBinding::default()).unwrap();
+    assert!(e.agent(&a).unwrap().harness.is_none());
+    assert!(serde_json::to_value(e.agent(&a).unwrap()).unwrap().get("harness").is_none());
+}
+
+#[test]
+fn a_domain_manifest_without_a_domain_has_no_empty_parentheses() {
+    let m =
+        HarnessManifest { id: "hrn_x".into(), scope: Scope::Domain, agent_id: None, domain: None, parent: None, origin: "import".into() };
+    let mut t = HarnessTree::default();
+    t.insert("prompt.md", "Metodo.").unwrap();
+    let p = AgentProfile { harness: Some(bind(HarnessMode::Inherit, "hrn_x")), system_prompt: "Base.".into(), ..shared("a", &[]) };
+    let eff = effective_prompt(&p, |_| Ok((m, t))).into_owned();
+    assert_eq!(eff, "Base.\n\n# Metodo di lavoro\nMetodo.");
+}
+
+#[tokio::test]
+async fn save_agent_checks_an_explicit_binding_and_none_stays_out_of_the_json() {
+    let (e, _d, _w, a) = with_agent("Sei utile.").await;
+    let id = e.harness_import_agent(&a).unwrap();
+    let mut p = e.agent(&a).unwrap();
+    p.harness = Some(bind(HarnessMode::Own, "hrn_0123456789abcdef0123"));
+    assert!(matches!(e.save_agent(p.clone()), Err(Error::NotFound(_))));
+    p.harness = Some(bind(HarnessMode::Inherit, &id));
+    assert!(matches!(e.save_agent(p.clone()), Err(Error::Unsupported(_))));
+    p.harness = Some(bind(HarnessMode::Own, &id));
+    e.save_agent(p.clone()).unwrap();
+    assert!(e.audit().iter().any(|x| x.action == "agent.harness"));
+    p.harness = Some(AgentHarnessBinding::default());
+    assert!(e.save_agent(p).unwrap().harness.is_none());
+    assert!(serde_json::to_value(e.agent(&a).unwrap()).unwrap().get("harness").is_none());
+}
+
+#[tokio::test]
+async fn a_subagent_runs_with_the_prompt_of_its_harness() {
+    use aiw_runtimes::ScriptedBackend;
+    let (e, _d, _w, a) = with_agent("Prompt originale.").await;
+    let backend = ScriptedBackend::new(vec![ScriptedBackend::text_turn("fatto")]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+    let id = e.harness_import_agent(&a).unwrap();
+    let n = e
+        .harness_save_files(
+            &id,
+            [("prompt.md".to_string(), "Prompt dell'harness.".to_string())].into(),
+            "manuale",
+            Some(aiw_core::api::HarnessRefInfo { harness_id: id.clone(), version: 0 }),
+        )
+        .unwrap();
+    e.harness_activate(&id, n, Some(0)).unwrap();
+    e.set_agent_harness(&a, bind(HarnessMode::Own, &id)).unwrap();
+    let parent = e.agent("operator").unwrap();
+    let s = e.create_session("operator", None).unwrap();
+    let prof = e.profile("default").unwrap();
+    let input = e.build_input_at(
+        "run-p",
+        &s.id,
+        parent,
+        prof,
+        vec![],
+        "ciao".into(),
+        tokio_util::sync::CancellationToken::new(),
+        0,
+        Default::default(),
+        None,
+    );
+    let host = crate::host::EngineHost::new(e.clone(), Some(s.id.clone()), None);
+    aiw_agent::RunHost::subagent(&host, &input, &a, "lavoro", "sub-1").await.unwrap();
+    let reqs = backend.requests.lock().unwrap();
+    assert!(reqs[0].messages[0].text().contains("Prompt dell'harness."), "{}", reqs[0].messages[0].text());
+}
