@@ -3,6 +3,7 @@ import { ApiError } from "../http";
 import { isSecretName } from "../../lib/secrets";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES, guessKind, humanSize } from "../../lib/attachments";
 import { analyzeCommand } from "./analyze";
+import { mockExportAllSessions, mockExportSession, mockImportSessions } from "./chatIo";
 import { mockRecommend } from "./recommend";
 import { mockRoute } from "./route";
 import { mockSpeak, mockTtsStatus } from "./voice";
@@ -11,10 +12,11 @@ import type { BrowserViewRequests, BrowserViewStatus } from "../types";
 import type {
   AgEvent, AgentProfile, AiwImage, Attachment,AttachmentData, AttachmentUpload, RoutingCandidate, RoutingStats, ApprovalRequest, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Feedback, HookConfig, KillResult, Lesson, LessonStatus, Memory, ProactiveStatus, Proposal, ProposalQuery, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, InferenceProfile, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest,
   ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, SecretsAtRest, MeshState, ModelProviderInfo, ModelSearchParams, ModelVariant, PolicyMode, PolicyRule, PullRequest, RemoteAgent, RemoteFile, RemoteModel, RemoteModelDetail, RunState,
-  SearchPage, Session, SessionImage, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
+  SearchPage, Session, SessionImage, BranchSessionInput, TeamDef, Transcript, VoiceStatus, Speech, SpeakRequest, WorkflowDef, WorkflowRun, WorktreeStatus, CheckpointInfo, RewindResult, InstallJob, InstallPlan, UpdateStatus,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, WebSearchMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
   DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, ChatMessage, TurnVersionsResponse, WorkspaceEvent, WorkspaceTopic, SavedPromptCreate, SavedPromptPatch, HarnessSummary,
+  ChatExportFile, ChatExportFormat, ChatImportReport, ChatImportRequest,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -627,9 +629,13 @@ export class MockTransport implements Transport {
     });
     return structuredClone(filtered);
   }
+  private temporarySessions = new Map<string, Session>();
+  private findSession(id: string): Session | undefined {
+    return this.temporarySessions.get(id) ?? sessions.find((x) => x.id === id);
+  }
   async getSession(id: string) {
-    const s = sessions.find((x) => x.id === id);
-    if (!s) throw new Error("Sessione non trovata");
+    const s = this.findSession(id);
+    if (!s) throw new ApiError(404, `sessione ${id} non trovata`);
     return structuredClone(s);
   }
   async renameSession(id: string, title: string) {
@@ -639,8 +645,11 @@ export class MockTransport implements Transport {
     return this.patchSession(id, { profile });
   }
   async patchSession(id: string, patch: import("../types").SessionPatchInput) {
-    const s = sessions.find((x) => x.id === id);
+    const s = this.findSession(id);
     if (!s) throw new ApiError(404, "Sessione non trovata");
+    if (s.ephemeral && (patch.pinned !== undefined || patch.archived !== undefined)) {
+      throw new ApiError(400, "Le chat temporanee non possono essere fissate o archiviate: salvale prima nella cronologia.");
+    }
     if (patch.title !== undefined) {
       const t = patch.title.trim();
       if (!t) throw new ApiError(400, "Il titolo non può essere vuoto");
@@ -720,13 +729,21 @@ export class MockTransport implements Transport {
       throw new ApiError(400, "context deve essere un intero positivo (> 0)");
     }
   }
-  async branchSession(id: string, input: { fork_message_id?: string; title?: string } = {}) {
-    const parent = sessions.find((x) => x.id === id);
+  async branchSession(id: string, input: BranchSessionInput = {}) {
+    const parent = this.findSession(id);
     if (!parent) throw new ApiError(404, "Sessione non trovata");
     const history = sessionMessages[id] ?? [];
+    const mode = input.mode ?? "prefix";
     let copied = history;
     let forkId = history.length > 0 ? history[history.length - 1].id : undefined;
-    if (input.fork_message_id) {
+    if (mode === "suffix_extract") {
+      if (!input.fork_message_id) throw new ApiError(400, "fork_message_id è obbligatorio in modalità suffix_extract");
+      const idx = history.findIndex((m) => m.id === input.fork_message_id);
+      if (idx < 0) throw new ApiError(404, `messaggio ${input.fork_message_id} non trovato nella sessione ${id}`);
+      copied = history.slice(idx);
+      sessionMessages[id] = history.slice(0, idx);
+      forkId = input.fork_message_id;
+    } else if (input.fork_message_id) {
       const idx = history.findIndex((m) => m.id === input.fork_message_id);
       if (idx >= 0) {
         copied = history.slice(0, idx + 1);
@@ -735,6 +752,7 @@ export class MockTransport implements Transport {
     }
     const childId = nid("ses");
     const ts = now();
+    const explicitTopic = input.topic?.trim();
     const child: Session = {
       id: childId,
       title: input.title?.trim() || `${parent.title} (branch)`,
@@ -744,7 +762,7 @@ export class MockTransport implements Transport {
       kind: "user",
       parent_id: parent.id,
       fork_message_id: forkId,
-      topic: parent.topic,
+      topic: explicitTopic || parent.topic,
       profile: parent.profile,
       mode: parent.mode,
       routing_mode: parent.routing_mode,
@@ -757,7 +775,7 @@ export class MockTransport implements Transport {
     return structuredClone(child);
   }
   async setSessionMode(id: string, mode: PolicyMode | null) {
-    const s = sessions.find((x) => x.id === id);
+    const s = this.findSession(id);
     if (!s) throw new Error("Sessione non trovata");
     if (mode !== null && !["plan", "ask", "auto-edit", "auto", "yolo"].includes(mode)) throw new Error(`Modalità di approvazione \`${mode}\` non valida`);
     if (mode === null) delete s.mode;
@@ -766,7 +784,7 @@ export class MockTransport implements Transport {
     return structuredClone(s);
   }
   async setSessionRoutingMode(id: string, mode: import("../types").RoutingMode | null) {
-    const s = sessions.find((x) => x.id === id);
+    const s = this.findSession(id);
     if (!s) throw new Error("Sessione non trovata");
     const order = ["local_only", "hybrid_ask", "hybrid_auto"] as const;
     if (mode !== null) {
@@ -784,17 +802,43 @@ export class MockTransport implements Transport {
     s.updated_at = now();
     return structuredClone(s);
   }
-  async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree" }) {
+  async createSession(input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) {
+    if (input.temporary && input.isolation === "worktree") {
+      throw new ApiError(400, "L'isolamento git worktree non è disponibile per le chat temporanee.");
+    }
     const id = nid("ses");
     const short = Math.random().toString(16).slice(2, 10);
     const s: Session = {
-      id, title: input.title ?? "Nuova sessione", agent_id: input.agent_id, created_at: now(), updated_at: now(), kind: "user",
-      worktree: input.isolation === "worktree"
+      id,
+      title: input.title ?? (input.temporary ? "Chat temporanea" : "Nuova sessione"),
+      agent_id: input.agent_id,
+      created_at: now(),
+      updated_at: now(),
+      kind: "user",
+      ...(input.temporary ? { ephemeral: true } : {}),
+      worktree: !input.temporary && input.isolation === "worktree"
         ? { path: `~/.aiw/worktrees/progetto-${short}`, root: `~/.aiw/worktrees/progetto-${short}`, branch: `aiw/${short}`, base: "9c39159", repo: "~/progetto" }
         : undefined,
     };
+    if (input.temporary) {
+      this.temporarySessions.set(id, s);
+      return structuredClone(s);
+    }
     sessions.unshift(s);
-    return s;
+    return structuredClone(s);
+  }
+  async saveSession(id: string) {
+    const temp = this.temporarySessions.get(id);
+    if (!temp) {
+      const existing = sessions.find((x) => x.id === id);
+      if (existing) return structuredClone(existing);
+      throw new ApiError(404, `sessione ${id} non trovata`);
+    }
+    this.temporarySessions.delete(id);
+    delete temp.ephemeral;
+    temp.updated_at = now();
+    sessions.unshift(temp);
+    return structuredClone(temp);
   }
   async worktreeStatus(sessionId: string): Promise<WorktreeStatus> {
     const s = sessions.find((x) => x.id === sessionId);
@@ -834,25 +878,47 @@ export class MockTransport implements Transport {
     return { run_id: runId, restored: ["crates/aiw-models/src/gguf.rs"], deleted: ["crates/aiw-models/tests/header.rs"], external: [], failed: [] };
   }
   async deleteSession(id: string) {
+    if (this.temporarySessions.delete(id)) {
+      delete sessionMessages[id];
+      this.feedback = this.feedback.filter((f) => f.session_id !== id);
+      for (const k of [...this.attachmentFiles.keys()]) if (k.startsWith(`${id}/`)) this.attachmentFiles.delete(k);
+      return;
+    }
     const i = sessions.findIndex((s) => s.id === id);
     if (i < 0) throw new ApiError(404, `sessione ${id} non trovata`);
     sessions.splice(i, 1);
     this.feedback = this.feedback.filter((f) => f.session_id !== id);
     for (const k of [...this.attachmentFiles.keys()]) if (k.startsWith(`${id}/`)) this.attachmentFiles.delete(k);
   }
+  async exportSession(id: string, format: ChatExportFormat): Promise<ChatExportFile> {
+    const s = sessions.find((x) => x.id === id);
+    if (!s) throw new ApiError(404, `sessione ${id} non trovata`);
+    return mockExportSession(s, sessionMessages[id] ?? [], format);
+  }
+  async exportAllSessions(opts?: { include_archived?: boolean }): Promise<ChatExportFile> {
+    return mockExportAllSessions(sessions, sessionMessages, opts?.include_archived ?? false);
+  }
+  async importSessions(req: ChatImportRequest): Promise<ChatImportReport> {
+    const targetAgent = req.agent_id?.trim() || String(effective()["agent.default"] || agents[0]?.id || "operator");
+    return mockImportSessions(req.content, targetAgent, nid, (s, msgs) => {
+      sessions.unshift(s);
+      sessionMessages[s.id] = msgs;
+    });
+  }
   // 404 for a session that is gone, like the backend (the UI leaves a conversation that was deleted elsewhere).
   async messages(sessionId: string) {
-    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     return structuredClone(sessionMessages[sessionId] ?? []);
   }
 
   private feedback: Feedback[] = [];
   async sessionFeedback(sessionId: string) {
-    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     return structuredClone(this.feedback.filter((f) => f.session_id === sessionId));
   }
   async setFeedback(sessionId: string, messageId: string, rating: 1 | -1, note?: string) {
-    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const session = this.findSession(sessionId);
+    if (!session) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (rating !== 1 && rating !== -1) throw new ApiError(400, "la valutazione deve essere 1 (utile) o -1 (da migliorare)");
     const text = note?.trim() || undefined;
     if (text && [...text].length > MAX_FEEDBACK_NOTE_CHARS) throw new ApiError(400, `la nota supera i ${MAX_FEEDBACK_NOTE_CHARS} caratteri`);
@@ -863,15 +929,15 @@ export class MockTransport implements Transport {
     const f: Feedback = { id: prev?.id ?? nid("fbk"), session_id: sessionId, message_id: messageId, rating, ...(text ? { note: text } : {}), created_at: now() };
     this.feedback = [...this.feedback.filter((x) => x !== prev), f];
     // A thumbs down makes the agent propose a lesson (setting `learning.reflect`), one waiting per session.
+    // Temporary sessions never trigger reflection or create lessons.
     const mode = String(effective()["learning.reflect"] ?? "on_feedback");
-    const session = sessions.find((s) => s.id === sessionId)!;
-    if (rating === -1 && mode !== "off" && !lessons.some((l) => l.session_id === sessionId && l.status === "pending")) {
+    if (!session.ephemeral && rating === -1 && mode !== "off" && !lessons.some((l) => l.session_id === sessionId && l.status === "pending")) {
       lessons.unshift(demoLesson(session, nid("les")));
     }
     return structuredClone(f);
   }
   async deleteFeedback(sessionId: string, messageId: string) {
-    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     this.feedback = this.feedback.filter((f) => !(f.session_id === sessionId && f.message_id === messageId));
   }
 
@@ -899,8 +965,11 @@ export class MockTransport implements Transport {
     return structuredClone(l);
   }
   async reflectSession(sessionId: string) {
-    const s = sessions.find((x) => x.id === sessionId);
+    const s = this.findSession(sessionId);
     if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (s.ephemeral) {
+      throw new ApiError(400, "La riflessione non è disponibile nelle chat temporanee: salva prima la chat nella cronologia.");
+    }
     await sleep(600);
     const l = demoLesson(s, nid("les"));
     lessons.unshift(l);
@@ -1612,7 +1681,8 @@ export class MockTransport implements Transport {
     webSearch?: WebSearchMode,
     overrides?: import("../types").RunOverrides,
   ) {
-    if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
     if (overrides?.inference_overrides) this.validateInferenceOverrides(overrides.inference_overrides);
     if (overrides?.system_prompt && [...overrides.system_prompt].length > 32_000) {
@@ -1624,8 +1694,9 @@ export class MockTransport implements Transport {
     this.runWebSearch.push({ runId, webSearch });
     const msgs = sessionMessages[sessionId] ?? (sessionMessages[sessionId] = []);
     msgs.push({ id: nid("m"), role: "user", content: input, name: kind, ...(stored.length > 0 ? { attachments: stored } : {}), created_at: now() });
-    const s = sessions.find((x) => x.id === sessionId);
-    if (s && s.title === "Nuova sessione" && !kind) s.title = (input.trim() || stored[0]?.name || "Sessione").slice(0, 48);
+    if ((s.title === "Nuova sessione" || s.title === "Chat temporanea") && !kind) {
+      s.title = (input.trim() || stored[0]?.name || "Sessione").slice(0, 48);
+    }
     if (kind === "a2ui.action") void this.actionReply(runId, sessionId, input);
     else if (knowledgeCollections.length > 0) void this.kbScopedReply(runId, sessionId, input, knowledgeCollections);
     else if (stored.length > 0) void this.attachmentsReply(runId, sessionId, stored);

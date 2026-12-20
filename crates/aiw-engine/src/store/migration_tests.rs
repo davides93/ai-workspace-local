@@ -595,6 +595,7 @@ fn deleting_a_session_cascades_to_compaction_checkpoints() {
         profile: None,
         mode: None,
         routing_mode: None,
+        ephemeral: false,
         inference_overrides: None,
         system_prompt: None,
     };

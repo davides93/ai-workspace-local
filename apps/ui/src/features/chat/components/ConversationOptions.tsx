@@ -12,6 +12,7 @@ import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
+import { ExportChatMenu } from "./ExportChatMenu";
 import { SessionOverridesFields } from "./SessionOverridesFields";
 import { openMenu } from "../../../app/shell/openMenu";
 
@@ -150,6 +151,7 @@ export function ConversationOptions({
     ) : (
       <div ref={actionsRef} className="ws-options-actions">
         <Button icon="edit" onClick={startRename}>{t("chat.rinomina")}</Button>
+        <ExportChatMenu session={session} variant="button" />
         {onDeleted && <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>{t("chat.elimina_chat")}</Button>}
       </div>
     )

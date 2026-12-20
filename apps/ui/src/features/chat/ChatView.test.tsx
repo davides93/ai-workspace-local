@@ -445,6 +445,42 @@ describe("chat, Developer interface", () => {
     expect(within(ctxSection).getByRole("meter", { name: "Contesto usato" })).toBeInTheDocument();
   });
 
+  it("splits a detected topic shift via suffix_extract with the suggested topic", async () => {
+    const calls: Array<{ id: string; input: import("../../shared/api/types").BranchSessionInput | undefined }> = [];
+    class TopicShiftMock extends MockTransport {
+      private shifted = false;
+      override async sessions(query?: import("../../shared/api/types").SessionsQuery) {
+        const list = await super.sessions(query);
+        if (!this.shifted) {
+          const target = list.find((s) => s.id === "ses_ui");
+          const msgs = await super.messages("ses_ui");
+          const lastUser = [...msgs].reverse().find((m) => m.role === "user");
+          if (target && lastUser) {
+            target.topic_suggestion = { topic: "Preventivi fornitori", message_id: lastUser.id, reason: "Shifted from UI" };
+          }
+        }
+        return list;
+      }
+      override async branchSession(id: string, input?: import("../../shared/api/types").BranchSessionInput) {
+        calls.push({ id, input });
+        this.shifted = true;
+        return super.branchSession(id, input);
+      }
+    }
+    const api = new TopicShiftMock();
+    const { user } = await renderApp({ route: "/chat/ses_ui", mode: "simple", api });
+    const splitBtn = await screen.findByRole("button", { name: "Separa thread" });
+    await user.click(splitBtn);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].id).toBe("ses_ui");
+    expect(calls[0].input).toMatchObject({
+      mode: "suffix_extract",
+      topic: "Preventivi fornitori",
+      title: "Preventivi fornitori",
+    });
+    expect(calls[0].input?.fork_message_id).toBeTruthy();
+  });
+
   it("opens Inspector from the Developer model pill, edits session overrides with validation, and resets to defaults", async () => {
     const api = new MockTransport();
     const ses = await api.createSession({ agent_id: "operator", title: "Inspector overrides test" });

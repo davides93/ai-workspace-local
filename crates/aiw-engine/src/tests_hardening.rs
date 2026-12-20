@@ -424,6 +424,8 @@ async fn session_images_combines_unpersisted_in_memory_and_persisted_runs_withou
             done: false,
             persisted: false,
             origin: None,
+            ephemeral: false,
+            user_msg_seq: None,
         },
     );
     e.0.store.start_run(&live_run, Some(&sid)).unwrap();
@@ -633,6 +635,8 @@ async fn a_second_run_on_a_busy_session_is_refused() {
             done: false,
             persisted: false,
             origin: None,
+            ephemeral: false,
+            user_msg_seq: None,
         },
     );
     assert!(matches!(e.start_run(&s.id, "di nuovo".into()).await, Err(Error::Conflict(_))));
