@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
@@ -13,6 +13,9 @@ import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { teamAgentId } from "../../teams/model/teams";
 import { groupSessions } from "../model/sessions";
+import { useImportSessions } from "../api";
+import { errorMessage } from "../../../shared/lib/errors";
+import { toast } from "../../../shared/lib/toast";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { SessionItem } from "./SessionItem";
 
@@ -62,7 +65,10 @@ export const SessionList = memo(function SessionList({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepth = useRef(0);
   const reflect = useReflect();
+  const importSessions = useImportSessions();
   const { data: system } = useSystem();
   const update = useUpdateStatus().data?.available;
   const openProposals = useOpenProposalCount();
@@ -95,8 +101,66 @@ export const SessionList = memo(function SessionList({
     enabled: !sessions.isPending && !sessions.isFetching && sessions.data !== undefined,
   });
 
+  const onDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragActive(true);
+  };
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  };
+  const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".json") && file.type && !file.type.includes("json")) {
+      toast(t("chat.importazione_solo_json"), "crit");
+      return;
+    }
+    void file.text().then((content) => {
+      importSessions.mutate(
+        { content, agent_id: (simple ? defaultAgent : agent) || undefined },
+        {
+          onSuccess: (rep) => {
+            if (rep.imported > 0 && rep.failed === 0) {
+              toast(t("chat.importazione_completata", { n: rep.imported, format: rep.format }));
+            } else if (rep.imported > 0) {
+              toast(t("chat.importazione_con_errori", { imported: rep.imported, failed: rep.failed, format: rep.format }));
+            } else {
+              toast(t("chat.importazione_nessuna_chat", { failed: rep.failed }), "crit");
+            }
+          },
+          onError: (err) => toast(errorMessage(err), "crit"),
+        },
+      );
+    }).catch((err) => toast(errorMessage(err), "crit"));
+  };
+
   return (
-    <div className="ws-sessions-in">
+    <div
+      className={`ws-sessions-in${dragActive ? " is-drag-over" : ""}`}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {dragActive && (
+        <div className="ws-sessions-drop" role="status" aria-live="polite">
+          <Icon name="download" size={20} />
+          <span>{t("chat.rilascia_json_per_importare")}</span>
+        </div>
+      )}
       {simple ? (
         <div className="ws-sessions-brand">
           <h2 className="sr-only">{tr("chat.sessioni")}</h2>

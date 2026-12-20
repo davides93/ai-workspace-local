@@ -278,3 +278,30 @@ export function schemaParams(schema: unknown): { name: string; required: boolean
   const required = new Set(Array.isArray(s.required) ? s.required.filter((r): r is string => typeof r === "string") : []);
   return Object.keys(s.properties).map((name) => ({ name, required: required.has(name) }));
 }
+
+export interface SchemaParamDef {
+  name: string;
+  required: boolean;
+  type: string;
+  description?: string;
+  enumValues?: unknown[];
+}
+
+/** Rich parameter definitions from a tool's JSON Schema for guided form generation. */
+export function schemaParamDefs(schema: unknown): SchemaParamDef[] {
+  if (schema === null || typeof schema !== "object") return [];
+  const s = schema as { properties?: unknown; required?: unknown };
+  if (s.properties === null || typeof s.properties !== "object" || Array.isArray(s.properties)) return [];
+  const required = new Set(Array.isArray(s.required) ? s.required.filter((r): r is string => typeof r === "string") : []);
+  return Object.entries(s.properties as Record<string, unknown>).map(([name, raw]) => {
+    const p = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    const rawType = Array.isArray(p.type) ? p.type.find((x) => typeof x === "string" && x !== "null") : p.type;
+    return {
+      name,
+      required: required.has(name),
+      type: typeof rawType === "string" ? rawType : "string",
+      description: typeof p.description === "string" ? p.description : undefined,
+      enumValues: Array.isArray(p.enum) ? p.enum : undefined,
+    };
+  });
+}

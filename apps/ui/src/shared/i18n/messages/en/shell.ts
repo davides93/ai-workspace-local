@@ -107,4 +107,8 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.routing_remote_unconfigured": "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
   "shell.cmd_new_temporary_session": "New temporary chat",
   "shell.cmd_new_temporary_session_kw": "temporary ephemeral incognito private scratchpad",
+  "shell.developer_route_title": "“{section}” is in the Developer view",
+  "shell.developer_route_desc": "This section belongs to the Developer view. You can switch to Developer view to open it now, or return to Home.",
+  "shell.switch_to_developer_view": "Switch to Developer view",
+  "shell.return_to_home": "Return to Home",
 } as const;

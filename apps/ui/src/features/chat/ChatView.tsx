@@ -13,7 +13,7 @@ import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useApi } from "../../shared/api/context";
 import { useSystem } from "../../shared/query/system";
-import type { AgentProfile, KbCollection, Session, TeamDef } from "../../shared/api/types";
+import type { AgentProfile, BranchSessionInput, KbCollection, SavedPrompt, Session, SessionPatchInput, TeamDef } from "../../shared/api/types";
 import { Button, Dialog, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../shared/lib/useUnsavedGuard";
@@ -38,16 +38,21 @@ import { BrowserUiContext } from "../browser/context";
 import { shortStatus, showsBrowser } from "../browser/model";
 import {
   useArchiveSession, useBranchSession, useCreateSession, useDismissTopicSuggestion,
-  usePinSession, useSaveSession, useSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
+  usePatchSession, usePinSession, useSavedPrompts, useSaveSession, useSession, useSessions, useSetSessionMode, useSetSessionProfile, useSetSessionRoutingMode,
 } from "./api";
 import {
   consumePendingTemporaryChat, hasTemporaryChatParam, markEphemeralSession, onOpenTemporaryChat, unmarkEphemeralSession,
 } from "./openTemporaryChat";
 import { toUploads } from "./model/pending";
+import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
 import { ChatActionsContext, type ChatActions } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
+import { CitationDrawer } from "./components/CitationDrawer";
 import { Composer } from "./components/Composer";
+import { PromptLibraryDrawer } from "./components/PromptLibraryDrawer";
+import { PromptVariablesDialog, savedPromptFill, type PendingPromptFill } from "./components/PromptVariablesDialog";
+import type { SlashPromptItem } from "./components/SlashCommandPopover";
 import { DownloadsStrip } from "./components/DownloadsStrip";
 import { DraftsStrip } from "./components/DraftsStrip";
 import { ProactiveStrip } from "./components/ProactiveStrip";
@@ -66,12 +71,15 @@ import { SessionList, type NewSessionInput } from "./components/SessionList";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
 import { getDraft, setDraft } from "./model/drafts";
 import { forgetThinkingChoice } from "./model/thinkingChoice";
+import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
 import { forgetSessionImages } from "./model/imageCache";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
+import type { KbCitation } from "./model/items";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
 import { useThinking } from "./useThinking";
+import { useWebSearch } from "./useWebSearch";
 import { useVoice } from "./useVoice";
 import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
 import "./chat.css";
@@ -126,6 +134,7 @@ export function ChatView() {
   const setSessionProfile = useSetSessionProfile();
   const setSessionMode = useSetSessionMode();
   const setSessionRoutingMode = useSetSessionRoutingMode();
+  const patchSession = usePatchSession();
   const pinSession = usePinSession();
   const archiveSession = useArchiveSession();
   const branchSession = useBranchSession();
@@ -205,6 +214,7 @@ export function ChatView() {
       forgetSessionRuns(id);
       setDraft(id, "");
       forgetThinkingChoice(id);
+      forgetWebSearchChoice(id);
       if (lastChatSession() === id) rememberChatSession(null);
       // Out of the list at once, so the redirect below never picks it again.
       qc.setQueryData<Session[]>(qk.sessions.list(), (l) => l?.filter((x) => x.id !== id));
@@ -219,7 +229,10 @@ export function ChatView() {
   const profileModel = findLocalModel(models.data, profile?.model);
   const reasons = canReason(profileModel);
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
-  const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined });
+  const [webSearch, setWebSearch] = useWebSearch(openId);
+  const searchProviderOff = config.data?.effective["search.provider"] === "off";
+  const activeWebSearch = searchProviderOff || webSearch === "auto" ? undefined : webSearch;
+  const conv = useConversation(openId, { onGone: gone, thinking: reasons ? thinking : undefined, webSearch: activeWebSearch });
   const feedback = useFeedback(openId, conv.items, conv.running);
   // After a thumbs down the agent may have proposed a lesson: point to it (never in temporary mode).
   const pendingLessons = useLessons("pending").data;
@@ -227,25 +240,36 @@ export function ChatView() {
   const memoryToConfirm = isTemporary ? undefined : memoryPendingFor(pendingLessons, openId);
   const lessonToReview = isTemporary || memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
   const [input, setInput] = useDraft(draftKey);
-  // «Prompt MCP»: developer mode, and only when a connected server has prompts.
+  // Personal saved prompts (available in both Simple and Developer modes) + MCP prompts (Developer mode).
+  const savedPrompts = useSavedPrompts();
   const mcpPrompts = useMcpPrompts(developer);
   const [promptPicker, setPromptPicker] = useState(false);
+  const [promptsOpen, setPromptsOpen] = useState(false);
+  const [pendingPromptFill, setPendingPromptFill] = useState<{ target: PendingPromptFill; replaceRange?: SlashTrigger } | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   const [showLessons, setShowLessons] = useState(false);
   const [showProactive, setShowProactive] = useState(false);
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
+  const [activeCitation, setActiveCitation] = useState<KbCitation | null>(null);
   const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
+  // Intersect with the active agent's allow-list (`knowledge: []` means all collections).
+  const availableCollections = useMemo(() => {
+    const allowed = agent?.knowledge;
+    if (!allowed || allowed.length === 0) return collections;
+    return collections.filter((c) => allowed.includes(c.id));
+  }, [collections, agent?.knowledge]);
   const selectedCollections = useMemo(
-    () => selectedCollectionIds.map((id) => collections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
-    [selectedCollectionIds, collections],
+    () => selectedCollectionIds.map((id) => availableCollections.find((c) => c.id === id)).filter((c): c is KbCollection => !!c),
+    [selectedCollectionIds, availableCollections],
   );
   const hasDocuments = useMemo(() => collections.some((c) => c.documents > 0), [collections]);
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [focusModelTick, setFocusModelTick] = useState(0);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -270,17 +294,117 @@ export function ChatView() {
   const toggleBrowser = useCallback(() => {
     if (browserShown) return closeBrowser();
     if (mode !== "inline") panel.close();
+    setPromptsOpen(false);
     setBrowserOpen(true);
   }, [browserShown, closeBrowser, mode, panel]);
   const browserUi = useMemo(() => ({ panelOpen: browserShown, openPanel: () => setBrowserOpen(true) }), [browserShown]);
-  // One side panel at a time: the browser takes the place of the run panel while it is open, and the run panel's button brings it back.
-  const inspectorVisible = !simple && panel.open && !(browserShown && mode === "inline");
+  // One side panel at a time: the browser or prompt library takes the place of the run panel while open, and the run panel's button brings it back.
+  const inspectorVisible = !simple && panel.open && !(browserShown && mode === "inline") && !(promptsOpen && mode === "inline");
   const toggleInspector = useCallback(() => {
     if (browserShown) {
       setBrowserOpen(false);
       panel.show();
+    } else if (promptsOpen && mode === "inline") {
+      setPromptsOpen(false);
+      panel.show();
     } else panel.toggle();
+  }, [browserShown, promptsOpen, mode, panel]);
+  const togglePrompts = useCallback(() => {
+    setPromptsOpen((was) => {
+      const next = !was;
+      if (next && browserShown) setBrowserOpen(false);
+      return next;
+    });
+  }, [browserShown]);
+
+  const pinnedPrompts = useMemo(() => (savedPrompts.data ?? []).filter((p) => p.pinned), [savedPrompts.data]);
+
+  const slashPrompts = useMemo<SlashPromptItem[]>(() => {
+    const personal: SlashPromptItem[] = (savedPrompts.data ?? []).map((p) => ({
+      kind: "saved",
+      key: `saved:${p.id}`,
+      slug: p.slug,
+      title: p.title,
+      description: p.description,
+      varCount: extractPromptVariables(p.body).length,
+      prompt: p,
+    }));
+    if (!developer || !mcpPrompts.data?.length) return personal;
+    const mcpItems: SlashPromptItem[] = mcpPrompts.data.map((m) => ({
+      kind: "mcp",
+      key: `mcp:${m.server_id}:${m.name}`,
+      slug: m.name,
+      title: m.description || `${m.server} · ${m.name}`,
+      description: m.description,
+      varCount: m.arguments.length,
+      mcp: m,
+    }));
+    return [...personal, ...mcpItems];
+  }, [savedPrompts.data, developer, mcpPrompts.data]);
+
+  const insertPromptText = useCallback(
+    (text: string, replaceRange?: SlashTrigger) => {
+      if (replaceRange) {
+        const { nextValue, nextCursor } = replaceSlashToken(input, replaceRange, text);
+        setInput(nextValue);
+        requestAnimationFrame(() => {
+          const el = document.getElementById("composer") as HTMLTextAreaElement | null;
+          if (el) {
+            el.focus({ preventScroll: true });
+            el.setSelectionRange(nextCursor, nextCursor);
+          }
+        });
+      } else {
+        const nextValue = input.trim() ? `${input.trimEnd()}\n\n${text}` : text;
+        setInput(nextValue);
+        setFocusTick((n) => n + 1);
+      }
+    },
+    [input, setInput],
+  );
+
+  const pickSavedPrompt = useCallback(
+    (prompt: SavedPrompt, replaceRange?: SlashTrigger) => {
+      const fill = savedPromptFill(prompt);
+      if (fill) {
+        setPendingPromptFill({ target: fill, replaceRange });
+        return;
+      }
+      insertPromptText(prompt.body, replaceRange);
+    },
+    [insertPromptText],
+  );
+
+  const selectSlashPrompt = useCallback(
+    (item: SlashPromptItem, range: SlashTrigger) => {
+      if (item.kind === "saved") {
+        pickSavedPrompt(item.prompt, range);
+        return;
+      }
+      if (item.mcp.arguments.length > 0) {
+        setPendingPromptFill({ target: { kind: "mcp", mcp: item.mcp }, replaceRange: range });
+        return;
+      }
+      void api
+        .mcpPromptGet(item.mcp.server_id, item.mcp.name, {})
+        .then((res) => insertPromptText(res.text, range))
+        .catch((err) => toast(errorMessage(err)));
+    },
+    [api, insertPromptText, pickSavedPrompt],
+  );
+  const openModelControls = useCallback(() => {
+    if (browserShown) setBrowserOpen(false);
+    panel.show();
+    setFocusModelTick((n) => n + 1);
   }, [browserShown, panel]);
+  const { mutateAsync: mutateSessionPatch } = patchSession;
+  const handlePatchSession = useCallback(
+    (patch: SessionPatchInput) => {
+      if (!openId) return;
+      return mutateSessionPatch({ id: openId, patch });
+    },
+    [openId, mutateSessionPatch],
+  );
 
   // Say in a polite live region when a reply starts and ends; the log itself stays silent while it streams.
   const [announce, setAnnounce] = useState("");
@@ -308,7 +432,16 @@ export function ChatView() {
     clearAttachments();
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
+    setActiveCitation(null);
   }, [openId, clearAttachments]);
+
+  useEffect(() => {
+    setSelectedCollectionIds((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = prev.filter((id) => availableCollections.some((c) => c.id === id));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [availableCollections]);
 
   // Text asked for from outside (the palette's «Scarica un modello»): into the box of the open conversation, once.
   useEffect(() => onComposerSeed(() => setSeedTick((n) => n + 1)), []);
@@ -323,15 +456,19 @@ export function ChatView() {
     // `input` is read from the store, not from this render, which may predate the session's own draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, noSessions, draftKey, seedTick]);
-  // What the notes of the conversation can do in the simple interface (see `NoticeAction`).
+  // What the notes of the conversation can do (see `NoticeAction`).
   const actions = useMemo<ChatActions>(
     () => ({
       askAssistant: (text) => {
         setInput(withSeed(getDraft(draftKey), text));
         setFocusTick((n) => n + 1);
       },
+      retryRun: () => {
+        log.current?.scrollToBottom();
+        void conv.retryRun();
+      },
     }),
-    [draftKey, setInput],
+    [draftKey, setInput, conv.retryRun],
   );
 
   const evictTemporarySession = useCallback((id: string) => {
@@ -390,14 +527,38 @@ export function ChatView() {
     navGuard.go("/chat", { replace: true });
   }, [openId, active?.ephemeral, evictTemporarySession, navGuard, setInput]);
 
+  // Cmd+R regenerates the latest persisted assistant reply when no run is active and focus is not in an editable field.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== "r") return;
+      if (!openId || conv.running) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      let lastAssistantId: string | null = null;
+      for (let i = conv.items.length - 1; i >= 0; i--) {
+        const it = conv.items[i];
+        if (it.kind === "text" && !it.streaming && it.id && !it.id.startsWith("m-")) {
+          lastAssistantId = it.id;
+          break;
+        }
+      }
+      if (!lastAssistantId) return;
+      e.preventDefault();
+      log.current?.scrollToBottom();
+      void conv.regenerateMessage(lastAssistantId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openId, conv.running, conv.items, conv.regenerateMessage]);
+
   const latestSendRef = useRef({
     input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, api, qc, setInput, selectedCollections,
+    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollections,
     temporaryDraft, enterTemporaryDraft, navGuard,
   });
   latestSendRef.current = {
     input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
-    sendConv: conv.send, reasons, thinking, api, qc, setInput, selectedCollections,
+    sendConv: conv.send, reasons, thinking, webSearch, activeWebSearch, api, qc, setInput, selectedCollections,
     temporaryDraft, enterTemporaryDraft, navGuard,
   };
 
@@ -405,7 +566,7 @@ export function ChatView() {
     const {
       input: curInput, attachments: curAttachments, openId: curOpenId, defaultAgent: curDefaultAgent,
       lazySending: curLazySending, running: curRunning, hasOpenPrompt: curHasOpenPrompt,
-      sendConv, api: curApi, qc: curQc, setInput: curSetInput,
+      sendConv, webSearch: curWebSearch, activeWebSearch: curActiveWebSearch, api: curApi, qc: curQc, setInput: curSetInput,
       selectedCollections: curSelectedCollections,
       temporaryDraft: curTemporaryDraft, enterTemporaryDraft: curEnterTemporaryDraft, navGuard: curNavGuard,
     } = latestSendRef.current;
@@ -442,6 +603,7 @@ export function ChatView() {
             curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
             void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
           }
+          if (curWebSearch !== "auto") setWebSearchChoice(s.id, curWebSearch);
           await curApi.startRun(
             s.id,
             rawText,
@@ -449,6 +611,7 @@ export function ChatView() {
             undefined,
             uploads.length > 0 ? uploads : undefined,
             pickedIds.length > 0 ? pickedIds : undefined,
+            curActiveWebSearch,
           );
           if (createAsTemp) {
             void curQc.invalidateQueries({ queryKey: qk.sessions.detail(s.id) });
@@ -474,7 +637,7 @@ export function ChatView() {
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
-    // A message that could not start gives its text and its files back.
+    // A message that could not start gives its text, files, and selected collections back.
     void sendConv(rawText, () => {
       curSetInput(rawText);
       curAttachments.restore(files);
@@ -485,7 +648,8 @@ export function ChatView() {
   const sendInNewBranch = useCallback(() => {
     const {
       input: curInput, attachments: curAttachments, openId: curOpenId, lazySending: curLazySending,
-      reasons: curReasons, thinking: curThinking, api: curApi, qc: curQc, setInput: curSetInput,
+      reasons: curReasons, thinking: curThinking, webSearch: curWebSearch, activeWebSearch: curActiveWebSearch,
+      api: curApi, qc: curQc, setInput: curSetInput,
       selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
     const rawText = curInput.trim();
@@ -501,6 +665,7 @@ export function ChatView() {
       try {
         const uploads = files.length > 0 ? await toUploads(files) : [];
         const child = await curApi.branchSession(curOpenId, { title: rawText.slice(0, 60) || undefined });
+        if (curWebSearch !== "auto") setWebSearchChoice(child.id, curWebSearch);
         await curApi.startRun(
           child.id,
           rawText,
@@ -508,6 +673,7 @@ export function ChatView() {
           curReasons ? curThinking : undefined,
           uploads.length > 0 ? uploads : undefined,
           pickedIds.length > 0 ? pickedIds : undefined,
+          curActiveWebSearch,
         );
         curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [child, ...(prev ?? []).filter((x) => x.id !== child.id)]);
         void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -528,9 +694,9 @@ export function ChatView() {
   const latestSessionOpsRef = useRef({ branchSession, createSession, pinSession, archiveSession, openId, showArchived });
   latestSessionOpsRef.current = { branchSession, createSession, pinSession, archiveSession, openId, showArchived };
 
-  const branchFrom = useCallback((sessionId: string, forkMessageId?: string, title?: string) => {
+  const branchFrom = useCallback((sessionId: string, opts?: BranchSessionInput) => {
     latestSessionOpsRef.current.branchSession.mutate(
-      { id: sessionId, fork_message_id: forkMessageId, title },
+      { id: sessionId, ...opts },
       {
         onSuccess: (child) => {
           setSearchQuery("");
@@ -560,6 +726,7 @@ export function ChatView() {
     forgetSessionRuns(id);
     setDraft(id, "");
     forgetThinkingChoice(id);
+    forgetWebSearchChoice(id);
     if (id === latestSessionOpsRef.current.openId) {
       rememberChatSession(null);
       navigate("/chat", { replace: true });
@@ -708,10 +875,17 @@ export function ChatView() {
     () => (reasons ? { value: thinking, onChange: setThinking } : undefined),
     [reasons, thinking, setThinking],
   );
+  const webSearchDisabledReason = tr("chat.ricerca_web_disabilitata");
+  const composerWebSearch = useMemo(
+    () => ({ value: webSearch, onChange: setWebSearch, disabled: searchProviderOff, disabledReason: webSearchDisabledReason }),
+    [webSearch, setWebSearch, searchProviderOff, webSearchDisabledReason],
+  );
   const inspector = !simple ? (
     <InspectorBody
-      runState={conv.runState} agent={agent} profile={profile} session={active} pending={conv.pending} running={conv.running}
-      respondingId={conv.respondingId} compactAt={compactAt} onRespond={conv.respond}
+      runState={conv.runState} agent={agent} profile={profile} profiles={profiles.data} session={active} pending={conv.pending} running={conv.running}
+      respondingId={conv.respondingId} compactAt={compactAt} focusModelTick={focusModelTick}
+      onPatchSession={openId ? handlePatchSession : undefined}
+      onRespond={conv.respond}
     />
   ) : null;
 
@@ -729,7 +903,9 @@ export function ChatView() {
           routingMode={headerRoutingMode}
           running={conv.running} simple={simple}
           temporary={headerTemporary}
-          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? openOptionsDialog : undefined} sessionsButton={headerSessionsButton}
+          onOpenMenu={simple ? openMenu : undefined} onOpenOptions={simple ? openOptionsDialog : undefined}
+          onOpenModelControls={!simple ? openModelControls : undefined}
+          sessionsButton={headerSessionsButton}
           inspectorOpen={inspectorVisible} onToggleInspector={toggleInspector} onOpenWorktree={panel.show} onOpenBrowser={browserButton}
           browserLive={headerBrowserLive}
         />
@@ -747,14 +923,36 @@ export function ChatView() {
                   action={<Button variant="primary" icon="plus" disabled={!defaultAgent || createSession.isPending} onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}>{tr("chat.nuova_sessione")}</Button>}
                 />
               );
-              return simple ? <SimpleEmpty noSession onPick={pick} hasDocuments={hasDocuments} onOpenDocuments={() => setShowDocuments(true)} onPickDocuments={pickDocuments} fallback={first} /> : first;
+              return simple ? (
+                <SimpleEmpty
+                  noSession
+                  onPick={pick}
+                  pinnedPrompts={pinnedPrompts}
+                  onPickPrompt={(p) => pickSavedPrompt(p)}
+                  hasDocuments={hasDocuments}
+                  onOpenDocuments={() => setShowDocuments(true)}
+                  onPickDocuments={pickDocuments}
+                  fallback={first}
+                />
+              ) : first;
             })()}
           </div>
         ) : (
           <ConversationLog
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId ?? (temporaryDraft ? "__temp__" : null)} feedback={feedback}
-            onBranch={openId && !isTemporary ? (messageId) => branchFrom(openId, messageId) : undefined}
+            onBranch={openId && !isTemporary ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined}
+            onSelectCitation={setActiveCitation}
+            onEdit={openId && !isTemporary ? (messageId, content) => {
+              log.current?.scrollToBottom();
+              return conv.editMessage(messageId, content);
+            } : undefined}
+            onRegenerate={openId && !isTemporary ? (messageId) => {
+              log.current?.scrollToBottom();
+              void conv.regenerateMessage(messageId);
+            } : undefined}
+            versions={conv.versions}
+            onSwitchVersion={openId && !isTemporary ? (messageId, versionId) => void conv.switchVersion(messageId, versionId) : undefined}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
             empty={isTemporary ? (
               <div className="ws-hero ws-temp-empty">
@@ -762,7 +960,19 @@ export function ChatView() {
                 <h2>{tr("chat.chat_temporanea_vuota_titolo")}</h2>
                 <p className="muted">{tr("chat.chat_temporanea_vuota_desc")}</p>
               </div>
-            ) : simple ? <SimpleEmpty noSession={false} onPick={pick} hasDocuments={hasDocuments} onOpenDocuments={() => setShowDocuments(true)} onPickDocuments={pickDocuments} /> : <ChatEmpty onPick={pick} />}
+            ) : simple
+              ? (
+                <SimpleEmpty
+                  noSession={false}
+                  onPick={pick}
+                  pinnedPrompts={pinnedPrompts}
+                  onPickPrompt={(p) => pickSavedPrompt(p)}
+                  hasDocuments={hasDocuments}
+                  onOpenDocuments={() => setShowDocuments(true)}
+                  onPickDocuments={pickDocuments}
+                />
+              )
+              : <ChatEmpty onPick={pick} pinnedPrompts={pinnedPrompts} onPickPrompt={(p) => pickSavedPrompt(p)} />}
           />
         )}
         {lessonToReview && (
@@ -801,7 +1011,12 @@ export function ChatView() {
             <Button
               size="sm" variant="ghost" className="ws-topic-bar-btn"
               disabled={branchSession.isPending}
-              onClick={() => branchFrom(openId, active.topic_suggestion?.message_id, active.topic_suggestion?.topic)}
+              onClick={() => branchFrom(openId, {
+                mode: "suffix_extract",
+                fork_message_id: active.topic_suggestion?.message_id,
+                title: active.topic_suggestion?.topic,
+                topic: active.topic_suggestion?.topic,
+              })}
             >
               {tr("chat.separa_thread")}
             </Button>
@@ -819,8 +1034,13 @@ export function ChatView() {
           value={input} onChange={setInput} onSend={send} onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined} onStop={conv.stop}
           running={conv.running} waitingPrompt={conv.hasOpenPrompt}
           disabled={openId ? (logState.status !== "ready" || lazySending) : (!defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending)}
+          onOpenPrompts={togglePrompts}
+          promptsOpen={promptsOpen}
+          slashPrompts={slashPrompts}
+          onSelectSlashPrompt={selectSlashPrompt}
           onMcpPrompt={developer && (mcpPrompts.data?.length ?? 0) > 0 ? openPromptPicker : undefined}
           focusKey={`${draftKey}:${focusTick}`} voice={voice} simple={simple} thinking={composerThinking}
+          webSearch={composerWebSearch}
           routing={routing} cloudMasked={cloudMasked} localOnly={localOnly} privacySummary={privacySummary} onOpenPrivacy={simple ? openPrivacyMenu : undefined}
           modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
           placeholder={!openId ? (temporaryDraft ? tr("chat.chat_temporanea_placeholder") : tr("chat.scrivi_per_iniziare")) : logState.status === "loading" ? tr("chat.carico_la_conversazione") : conv.hasOpenPrompt ? tr("chat.rispondi_o_cambia_argomento") : tr("chat.scrivi_a", { p: agent?.name ?? "l'agente" })}
@@ -831,10 +1051,29 @@ export function ChatView() {
             onInsert={(text) => { setInput(input.trim() ? `${input.trimEnd()}\n\n${text}` : text); setFocusTick((n) => n + 1); }}
           />
         )}
+        {pendingPromptFill && (
+          <PromptVariablesDialog
+            target={pendingPromptFill.target}
+            onInsert={(text) => insertPromptText(text, pendingPromptFill.replaceRange)}
+            onClose={() => {
+              setPendingPromptFill(null);
+              setFocusTick((n) => n + 1);
+            }}
+          />
+        )}
         <p className="sr-only" role="status" aria-live="polite">{announce}</p>
       </section>
 
       {mode === "inline" && inspectorVisible && <aside className="ws-inspector" aria-label={tr("chat.pannello_del_run")}>{inspector}</aside>}
+      {promptsOpen && (
+        <PromptLibraryDrawer
+          mode={mode}
+          prompts={savedPrompts.data ?? []}
+          draftText={input}
+          onInsert={(p) => pickSavedPrompt(p)}
+          onClose={() => setPromptsOpen(false)}
+        />
+      )}
       {browserShown && (
         <Suspense fallback={mode === "inline" ? <aside className="ws-browser" aria-busy="true" /> : null}>
           <BrowserPanel mode={mode} onClose={closeBrowser} />
@@ -851,7 +1090,9 @@ export function ChatView() {
         <ConversationOptions
           session={active} profile={profile} role={profileRoleLabel(profile, models.data ?? [])} agent={agent}
           memoryFit={memoryFitNotice(profileModel)}
-          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined} voice={voice} models={profiles.data}
+          thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
+          webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}
+          voice={voice} models={profiles.data}
           chosenProfile={active?.profile} onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
           chosenMode={active?.mode} onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
           routing={{
@@ -861,6 +1102,8 @@ export function ChatView() {
             privacyLocked: cloudBlocked,
             onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
           }}
+          running={conv.running}
+          onPatchSession={openId ? handlePatchSession : undefined}
           onDeleted={onDeleted} onClose={() => setShowOptions(false)}
         />
       )}
@@ -872,6 +1115,7 @@ export function ChatView() {
         </Drawer>
       )}
       {simple && showProactive && <ProactiveDrawer onClose={() => setShowProactive(false)} />}
+      {activeCitation && <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />}
       {simple && showDocuments && (
         <Drawer title={tr("documents.documenti")} subtitle={tr("documents.i_file_che_l_assistente")} onClose={() => setShowDocuments(false)}>
           <Suspense fallback={<SkeletonLines lines={4} />}>

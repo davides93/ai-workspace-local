@@ -626,7 +626,8 @@ async fn the_tool_is_offered_only_with_a_collection_and_scoped_by_the_agents_lis
     assert!(none.starts_with("Nessun passaggio trovato"), "{none}");
     // With the meaning of the question too.
     let sem = e.kb_tool_with(&[], &json!({"query": "il canone"}), themes()).await.unwrap();
-    assert!(!sem.contains("Ricerca solo per parole chiave") || sem.contains("uno.txt"));
+    assert!(!sem.text.contains("Ricerca solo per parole chiave") || sem.text.contains("uno.txt"));
+    assert!(sem.hits.iter().any(|h| h.document_name == "uno.txt" && h.part == 1), "structured hits returned alongside model text");
 }
 
 #[tokio::test]
@@ -706,6 +707,76 @@ async fn the_proactive_read_only_run_may_search_documents() {
     let (e, _d, _w) = engine(vec![]).await;
     let a = e.proactive_agent("operator").unwrap();
     assert!(a.tools.iter().any(|t| t == "kb_search") && a.mode == "plan");
+}
+
+#[tokio::test]
+async fn per_turn_collection_scoping_intersects_with_agent_allow_list_and_emits_citations() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let a = col(&e, "Contratti");
+    let b = col(&e, "Fatture");
+    add_files(&e, &a.id, vec![up("contratto.txt", b"Il canone mensile di affitto e di 500 euro.")]).await;
+    add_files(&e, &b.id, vec![up("fattura.txt", b"Il canone mensile di energia e di 120 euro.")]).await;
+
+    // 1. Intersection rules on effective_kb_scope:
+    // Unrestricted agent + turn scope [a] -> only [a].
+    assert_eq!(Engine::effective_kb_scope(&[], Some(std::slice::from_ref(&a.id))), Some(vec![a.id.clone()]));
+    // Restricted agent [a] + turn scope [a, b] -> only [a] (never widens).
+    assert_eq!(Engine::effective_kb_scope(std::slice::from_ref(&a.id), Some(&[a.id.clone(), b.id.clone()])), Some(vec![a.id.clone()]));
+    // Restricted agent [a] + disjoint turn scope [b] -> empty (never falls back to all).
+    assert_eq!(Engine::effective_kb_scope(std::slice::from_ref(&a.id), Some(std::slice::from_ref(&b.id))), Some(vec![]));
+    assert!(!e.kb_available_scoped(std::slice::from_ref(&a.id), Some(std::slice::from_ref(&b.id))));
+
+    // 2. Live run with per-turn scope [a]: kb_search sees only contratto.txt and emits aiw.citations.
+    let turns = vec![
+        ScriptedBackend::tool_turn("c_kb", "kb_search", json!({"query": "canone mensile"})),
+        ScriptedBackend::text_turn("Il canone è 500 euro [1]."),
+    ];
+    let backend = ScriptedBackend::new(turns);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+    let s = e.create_session("operator", None).unwrap();
+    let run = e.start_run_scoped(&s.id, "Quanto è il canone?".into(), None, None, None, vec![], None, vec![a.id.clone()]).await.unwrap();
+    wait_finished(&e, &run).await;
+
+    {
+        let reqs = backend.requests.lock().unwrap();
+        let sys = reqs[0].messages[0].text();
+        assert!(sys.contains("«Contratti»") && !sys.contains("«Fatture»"), "prompt should only mention scoped collection: {sys}");
+        let tool_msg = reqs.last().unwrap().messages.iter().map(|m| m.text()).collect::<Vec<_>>().join("\n");
+        assert!(tool_msg.contains("contratto.txt") && !tool_msg.contains("fattura.txt"), "{tool_msg}");
+    }
+
+    let events = e.run_events(&run);
+    let cite_ev = events
+        .iter()
+        .find_map(|se| match &se.event.event {
+            aiw_core::events::AgEvent::Custom { name, value } if name == aiw_agent::CITATIONS_EVENT => Some(value.clone()),
+            _ => None,
+        })
+        .expect("aiw.citations event must be emitted when kb_search returns hits");
+    assert_eq!(cite_ev["toolCallId"], "c_kb");
+    let cits = cite_ev["citations"].as_array().unwrap();
+    assert_eq!(cits.len(), 1);
+    assert_eq!(cits[0]["index"], 1);
+    assert_eq!(cits[0]["document_name"], "contratto.txt");
+    assert_eq!(cits[0]["collection_name"], "Contratti");
+    assert_eq!(cits[0]["part"], 1);
+    assert!(cits[0]["chunk_id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert!(cits[0]["score"].as_f64().is_some_and(|sc| sc > 0.0));
+    assert!(cits[0]["text"].as_str().is_some_and(|t| t.contains("500 euro")));
+
+    // 3. Restricted agent [a] asked with disallowed turn scope [b]: kb_search is not offered and never queries Fatture.
+    let base = e.agent("operator").unwrap();
+    let solo_a = e
+        .save_agent(AgentProfile { id: "solo-contratti".into(), name: "Solo Contratti".into(), knowledge: vec![a.id.clone()], ..base })
+        .unwrap();
+    let probe = ScriptedBackend::new(vec![ScriptedBackend::text_turn("Non ho accesso a quella raccolta.")]);
+    e.register_native_runtime("llama-embedded", Arc::new(probe.clone()));
+    let s2 = e.create_session(&solo_a.id, None).unwrap();
+    let run2 = e.start_run_scoped(&s2.id, "Cerca nelle fatture".into(), None, None, None, vec![], None, vec![b.id.clone()]).await.unwrap();
+    wait_finished(&e, &run2).await;
+    let reqs2 = probe.requests.lock().unwrap();
+    assert!(!reqs2[0].tools.iter().any(|t| t.function.name == "kb_search"), "disjoint scope disables kb_search");
+    assert!(!reqs2[0].messages[0].text().contains("Fatture"));
 }
 
 #[test]
@@ -794,7 +865,7 @@ async fn kb_search_and_tool_use_prefix_index_and_zero_count_subqueries() {
     // kb_tool_with: zero correlated count subqueries and resolves scope only once per call.
     e.0.store.reset_kb_query_counts();
     let out = e.kb_tool_with(std::slice::from_ref(&a.id), &json!({"query": "canone mensile"}), Embedder::Off).await.unwrap();
-    assert!(out.contains("uno.txt"), "{out}");
+    assert!(out.text.contains("uno.txt"), "{}", out.text);
     assert_eq!(e.0.store.kb_query_counts(), (0, 1), "kb_tool_with must run 0 count queries and resolve scope once");
 }
 
@@ -988,6 +1059,7 @@ async fn scoped_run_keeps_clean_title_and_topic_and_propagates_allowlist_to_suba
         .start_run_scoped(
             &s.id,
             "Confronta le spese del mutuo e le tasse".into(),
+            None,
             None,
             None,
             vec![],

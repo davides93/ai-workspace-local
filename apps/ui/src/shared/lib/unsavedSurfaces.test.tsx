@@ -46,7 +46,7 @@ const sampleSuite: EvalSuite = {
   id: "smoke",
   name: "Smoke Suite",
   description: "Basic checks",
-  tasks: [{ id: "t1", prompt: "Say hi", graders: [{ kind: "contains", text: "hi" }] }],
+  tasks: [{ id: "t1", prompt: "Say hi", graders: [{ kind: "output_matches", pattern: "hi" }] }],
 };
 
 const sampleChannel: ChannelInfo = {
@@ -192,19 +192,18 @@ describe("unsaved guard across all nine editors and overlays", () => {
     const saveSpy = vi.spyOn(api, "saveEvalSuite").mockResolvedValue({ ...sampleSuite, name: "Edited" });
     renderIn(<SuiteDetail suiteId="smoke" suites={[sampleSuite]} />, api);
 
-    const textarea = screen.getByLabelText("Suite");
+    const nameInput = screen.getByLabelText("Nome");
     expectBeforeUnload(false);
 
-    // Edit JSON
-    const updated = JSON.stringify({ ...sampleSuite, name: "Edited" }, null, 2);
-    fireEvent.change(textarea, { target: { value: updated } });
+    // Edit suite name in visual mode
+    fireEvent.change(nameInput, { target: { value: "Edited" } });
     expectBeforeUnload(true);
 
     // Attempt route change -> blocked and dialog shown
     expect(triggerHashNav("#/evals/reports")).toBe(false);
     const dlg = await screen.findByRole("dialog", { name: "Modifiche non salvate" });
     fireEvent.click(within(dlg).getByRole("button", { name: "Continua a modificare" }));
-    expect((textarea as HTMLTextAreaElement).value).toBe(updated);
+    expect((nameInput as HTMLInputElement).value).toBe("Edited");
 
     // Save and continue
     expect(triggerHashNav("#/evals/reports")).toBe(false);

@@ -12,7 +12,7 @@ const SIMPLE_ROUTE_IDS = new Set<string>(ROUTES.filter((r) => r.simple).map((r) 
 export const isSimpleRoute = (routeId: string | undefined): boolean => !!routeId && SIMPLE_ROUTE_IDS.has(routeId);
 
 /** What the shell does with the route the address resolves to. */
-export type RouteGate = "show" | "wait" | "redirect";
+export type RouteGate = "show" | "wait" | "interstitial" | "redirect";
 
 /**
  * What the configuration says about the mode, for `routeGate`: a mode, `undefined` (not answered yet) or `"unreadable"`.
@@ -59,18 +59,20 @@ export function configModeOf(opts: {
  * and it is accepted: Developer mode on a device that never stored a mode, with a configuration that
  * fails for good: the person lands in the chat and loses the address.)
  *
- * - `show`: the route is allowed. The chat always is; every route is in Developer mode while nothing
+ * - `show`: the route is allowed. Simple routes always are; every route is in Developer mode while nothing
  *   says otherwise (and also when the configuration cannot be read).
  * - `wait`: the answer is not settled yet (the configuration has not answered, or the shown mode and the
  *   configuration disagree for a moment); show the skeleton, mount nothing, redirect nothing.
- * - `redirect`: simple mode on a route that is not the chat, confirmed by the configuration or, when it
- *   cannot be read, by the mode the device shows.
+ * - `interstitial`: simple mode on a known Developer-only route, confirmed by the configuration or, when it
+ *   cannot be read, by the mode the device shows; render the Developer-view interstitial instead of bouncing silently.
+ * - `redirect`: simple mode on an unknown route (`routeId === undefined`); send the person to `SIMPLE_HOME`.
  */
 export function routeGate(opts: { routeId: string | undefined; mode: UiMode; configMode: ConfigMode }): RouteGate {
   const { routeId, mode, configMode } = opts;
   if (isSimpleRoute(routeId)) return "show";
-  if (configMode === "unreadable") return mode === "simple" ? "redirect" : "show";
-  if (configMode === "simple" && mode === "simple") return "redirect";
+  const blocked = routeId ? "interstitial" : "redirect";
+  if (configMode === "unreadable") return mode === "simple" ? blocked : "show";
+  if (configMode === "simple" && mode === "simple") return blocked;
   if (mode === "developer" && configMode !== "simple") return "show";
   return "wait";
 }

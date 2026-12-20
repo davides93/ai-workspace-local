@@ -64,14 +64,15 @@ describe("chat, simple interface", () => {
     expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat");
   });
 
-  it("redirects a Developer-only section to Home while keeping Settings accessible in simple mode", async () => {
+  it("shows a Developer-view interstitial for a Developer-only section while keeping Settings accessible in simple mode", async () => {
     const first = await renderApp({ route: "/settings", mode: "simple" });
     await waitFor(() => expect(location.hash).toBe("#/settings"));
     expect(await screen.findByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
     first.unmount();
 
     await renderApp({ route: "/evals", mode: "simple" });
-    await waitFor(() => expect(location.hash).toBe("#/"));
+    await waitFor(() => expect(location.hash).toBe("#/evals"));
+    expect(await screen.findByRole("heading", { name: "«Valutazioni» è nella vista Sviluppatore" })).toBeInTheDocument();
   });
 
   it("a new chat is the Assistente's and says how it works in words: the approval mode, no sandbox, the model as text", async () => {
@@ -107,10 +108,11 @@ describe("chat, simple interface", () => {
     expect(box()).toHaveValue("Guarda il mio calendario di oggi e preparami un piano della giornata.");
   });
 
-  it("a failed run ends the history with a note that offers to ask the Assistente, not the runtime page", async () => {
+  it("a failed run ends the history with a note that offers inline retry, not ask-the-assistant or the runtime page", async () => {
     await renderApp({ route: "/chat/ses_bug", mode: "simple" });
     expect(await within(log()).findByText(/memoria video esaurita/)).toBeInTheDocument();
-    expect(within(log()).getByRole("button", { name: /^Chiedi all'assistente/ })).toBeInTheDocument();
+    expect(within(log()).getByRole("button", { name: "Riprova" })).toBeInTheDocument();
+    expect(within(log()).queryByRole("button", { name: /^Chiedi all'assistente/ })).toBeNull();
     expect(within(log()).queryByRole("link", { name: /Apri i runtime/ })).toBeNull();
   });
 
@@ -220,12 +222,16 @@ describe("chat, Developer interface", () => {
     expect(screen.getByRole("searchbox", { name: "Cerca nelle sessioni" })).toHaveAttribute("placeholder", "Cerca chat e messaggi");
   });
 
-  it("a failed run offers the way to the runtime, not a question to the Assistente", async () => {
-    await renderApp({ route: "/chat/ses_bug", mode: "developer" });
+  it("a failed run offers inline retry alongside the link to the runtime, not a question to the Assistente", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_bug", mode: "developer" });
     expect(await within(log()).findByText(/memoria video esaurita/)).toBeInTheDocument();
     expect(within(log()).queryByRole("button", { name: /^Chiedi all'assistente/ })).toBeNull();
+    const retry = within(log()).getByRole("button", { name: "Riprova" });
+    expect(retry).toBeInTheDocument();
     expect(within(log()).getByRole("link", { name: /Apri i runtime/ })).toHaveAttribute("href", "#/runtimes");
-  });
+    await user.click(retry);
+    await waitFor(() => expect(within(log()).queryByText(/memoria video esaurita/)).toBeNull(), { timeout: SLOW });
+  }, 60_000);
 
   it("warns about pasted credentials in Developer mode without blocking sending and omits the protected-field button when the agent lacks aiw_secret_request", async () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
@@ -362,5 +368,155 @@ describe("chat, Developer interface", () => {
     await user.click(sendNew);
     await waitFor(() => expect(location.hash).not.toBe(prevHash));
     expect(await within(log()).findByText("Quante fatture ci sono in Documenti?", {}, { timeout: SLOW })).toBeInTheDocument();
+  }, 60_000);
+
+  it("splits a detected topic shift via suffix_extract with the suggested topic", async () => {
+    const calls: Array<{ id: string; input: import("../../shared/api/types").BranchSessionInput | undefined }> = [];
+    class TopicShiftMock extends MockTransport {
+      private shifted = false;
+      override async sessions(query?: import("../../shared/api/types").SessionsQuery) {
+        const list = await super.sessions(query);
+        if (!this.shifted) {
+          const target = list.find((s) => s.id === "ses_ui");
+          const msgs = await super.messages("ses_ui");
+          const lastUser = [...msgs].reverse().find((m) => m.role === "user");
+          if (target && lastUser) {
+            target.topic_suggestion = { topic: "Preventivi fornitori", message_id: lastUser.id, reason: "Shifted from UI" };
+          }
+        }
+        return list;
+      }
+      override async branchSession(id: string, input?: import("../../shared/api/types").BranchSessionInput) {
+        calls.push({ id, input });
+        this.shifted = true;
+        return super.branchSession(id, input);
+      }
+    }
+    const api = new TopicShiftMock();
+    const { user } = await renderApp({ route: "/chat/ses_ui", mode: "simple", api });
+    const splitBtn = await screen.findByRole("button", { name: "Separa thread" });
+    await user.click(splitBtn);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].id).toBe("ses_ui");
+    expect(calls[0].input).toMatchObject({
+      mode: "suffix_extract",
+      topic: "Preventivi fornitori",
+      title: "Preventivi fornitori",
+    });
+    expect(calls[0].input?.fork_message_id).toBeTruthy();
+  });
+
+  it("opens Inspector from the Developer model pill, edits session overrides with validation, and resets to defaults", async () => {
+    const api = new MockTransport();
+    const ses = await api.createSession({ agent_id: "operator", title: "Inspector overrides test" });
+    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "developer", api });
+    const modelPill = await screen.findByTestId("chat-model-pill");
+    await user.click(modelPill);
+    // Does not navigate away to /models/profiles.
+    expect(location.hash).toBe(`#/chat/${ses.id}`);
+
+    const modelSelect = await screen.findByRole("combobox", { name: "Profilo modello" });
+    await waitFor(() => expect(document.activeElement).toBe(modelSelect));
+    expect(screen.getByRole("link", { name: "Gestisci profili" })).toHaveAttribute("href", "#/models/profiles");
+
+    // Invalid temperature shows inline field error and does not persist.
+    const tempInput = screen.getByRole("spinbutton", { name: "Temperatura" });
+    await user.clear(tempInput);
+    await user.type(tempInput, "3.5");
+    const tempErr = await screen.findByText(/0\.0.*2\.0/);
+    expect(tempErr).toHaveAttribute("role", "alert");
+
+    // Valid overrides persist and show the Customized badge.
+    await user.clear(tempInput);
+    await user.type(tempInput, "0.3");
+    await user.tab();
+
+    const promptBox = screen.getByRole("textbox", { name: "Prompt di sistema" });
+    await user.type(promptBox, "Rispondi in tabelle Markdown.");
+    await user.tab();
+
+    await waitFor(async () => {
+      const s = await api.getSession(ses.id);
+      expect(s.inference_overrides?.temperature).toBe(0.3);
+      expect(s.system_prompt).toBe("Rispondi in tabelle Markdown.");
+    });
+    expect(screen.getByTestId("session-customized-badge")).toHaveTextContent("Personalizzato");
+
+    // Reset to defaults clears overrides and hides the badge.
+    await user.click(screen.getByRole("button", { name: "Ripristina predefiniti" }));
+    await waitFor(async () => {
+      const s = await api.getSession(ses.id);
+      expect(s.inference_overrides).toBeUndefined();
+      expect(s.system_prompt).toBeUndefined();
+    });
+    await waitFor(() => expect(screen.queryByTestId("session-customized-badge")).toBeNull());
+  });
+
+  it("disables model switching with an inline explanation on team sessions", async () => {
+    const api = new MockTransport();
+    const teams = await api.teams();
+    const teamSes = await api.createSession({ agent_id: `team:${teams[0].id}`, title: "Team chat" });
+    const { user } = await renderApp({ route: `/chat/${teamSes.id}`, mode: "developer", api });
+    const modelPill = await screen.findByTestId("chat-model-pill");
+    await user.click(modelPill);
+    const modelSelect = await screen.findByRole("combobox", { name: "Profilo modello" });
+    expect(modelSelect).toBeDisabled();
+    expect(screen.getByTestId("team-model-locked-note")).toBeInTheDocument();
+  });
+
+  it("allows Simple mode users to expand Advanced parameters in ConversationOptions and persist overrides", async () => {
+    const api = new MockTransport();
+    const ses = await api.createSession({ agent_id: "operator", title: "Simple overrides test" });
+    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "simple", api });
+    const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    await user.click(within(meta).getByRole("button", { name: /^Opzioni della conversazione/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+    const disclosure = within(dialog).getByTestId("conv-advanced-params");
+    expect(disclosure).not.toHaveAttribute("open");
+    await user.click(within(disclosure).getByText("Parametri avanzati"));
+    expect(disclosure).toHaveAttribute("open");
+
+    const topP = within(disclosure).getByRole("spinbutton", { name: "Top P" });
+    await user.type(topP, "0.85");
+    await user.tab();
+    await waitFor(async () => {
+      const s = await api.getSession(ses.id);
+      expect(s.inference_overrides?.top_p).toBe(0.85);
+    });
+  });
+
+  it("edits a persisted user message in place, regenerates an assistant reply, and switches turn versions", async () => {
+    const { user } = await renderApp({ route: "/chat/ses_ui", mode: "developer" });
+    expect(await within(log()).findByText(/Prenotami una sala/)).toBeInTheDocument();
+
+    // Open inline editor on the user message and cancel without changing text.
+    const editButtons = within(log()).getAllByRole("button", { name: "Modifica messaggio" });
+    await user.click(editButtons[0]);
+    const editor = within(log()).getByRole("textbox", { name: "Modifica messaggio" });
+    expect(editor).toBeInTheDocument();
+    await user.click(within(editor.closest("form")!).getByRole("button", { name: "Annulla" }));
+    expect(within(log()).queryByRole("textbox", { name: "Modifica messaggio" })).toBeNull();
+
+    // Edit in place and save & send.
+    await user.click(within(log()).getAllByRole("button", { name: "Modifica messaggio" })[0]);
+    const editBox = within(log()).getByRole("textbox", { name: "Modifica messaggio" });
+    await user.clear(editBox);
+    await user.type(editBox, "Prenotami una sala per venerdì mattina");
+    await user.click(within(editBox.closest("form")!).getByRole("button", { name: "Salva e invia" }));
+
+    expect(await within(log()).findByText("Prenotami una sala per venerdì mattina", {}, { timeout: SLOW })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
+
+    // Version switcher appears with 2 / 2; switching back restores the original prompt.
+    await waitFor(() => expect(within(log()).getByText("2 / 2")).toBeInTheDocument(), { timeout: SLOW });
+    await user.click(within(log()).getByRole("button", { name: "Versione precedente" }));
+    await waitFor(() => expect(within(log()).getByText("1 / 2")).toBeInTheDocument(), { timeout: SLOW });
+    expect(within(log()).getByText(/Prenotami una sala per la riunione/)).toBeInTheDocument();
+
+    // Regenerate the assistant reply to create a 3rd version.
+    const regenButtons = within(log()).getAllByRole("button", { name: "Rigenera" });
+    await user.click(regenButtons[0]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
+    await waitFor(() => expect(within(log()).getByText("3 / 3")).toBeInTheDocument(), { timeout: SLOW });
   }, 60_000);
 });

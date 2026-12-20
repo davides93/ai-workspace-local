@@ -107,6 +107,9 @@ const RULES: &[(&str, &str, Required)] = &[
     ("*", "/api/hooks", FULL),
     // Sessions and runs.
     ("*", "/api/sessions", DEVICE),
+    // All the chats leave (or enter) in one file: the owner only, like the backup.
+    ("GET", "/api/sessions/export", FULL),
+    ("POST", "/api/sessions/import", FULL),
     ("DELETE", "/api/sessions/*/worktree", FULL),
     ("POST", "/api/sessions/*/worktree/apply", FULL),
     ("*", "/api/sessions/**", DEVICE),
@@ -182,6 +185,10 @@ const RULES: &[(&str, &str, Required)] = &[
     ("*", "/api/mcp/servers/**", FULL),
     ("GET", "/api/mcp/prompts", DEVICE),
     ("POST", "/api/mcp/prompts/get", DEVICE),
+    // Saved prompt library: a paired device reads it (slash commands), only the owner writes it.
+    ("GET", "/api/prompts", DEVICE),
+    ("*", "/api/prompts", FULL),
+    ("*", "/api/prompts/**", FULL),
     ("GET", "/api/mcp/elicitations", DEVICE),
     ("POST", "/api/mcp/elicitations/*", DEVICE),
     ("*", "/api/mcp/**", FULL),
@@ -287,6 +294,9 @@ mod tests {
         assert_eq!(required_scope("HEAD", "/api/config"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/api/sessions/s/runs"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/api/sessions/s/worktree/apply"), Some(FULL));
+        assert_eq!(required_scope("GET", "/api/sessions/export"), Some(FULL));
+        assert_eq!(required_scope("POST", "/api/sessions/import"), Some(FULL));
+        assert_eq!(required_scope("GET", "/api/sessions/s/export"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/v1/chat/completions"), Some(GATEWAY));
         assert_eq!(required_scope("POST", "/mcp"), Some(MCP));
         assert_eq!(required_scope("POST", "/api/pair"), Some(Public));
@@ -296,6 +306,10 @@ mod tests {
         assert_eq!(required_scope("POST", "/api/lessons/les_1/approve"), Some(FULL));
         assert_eq!(required_scope("POST", "/api/lessons/les_1/approve/"), Some(FULL));
         assert_eq!(required_scope("POST", "/api/lessons"), Some(FULL));
+        assert_eq!(required_scope("GET", "/api/prompts"), Some(DEVICE));
+        assert_eq!(required_scope("POST", "/api/prompts"), Some(FULL));
+        assert_eq!(required_scope("PATCH", "/api/prompts/prm_1"), Some(FULL));
+        assert_eq!(required_scope("DELETE", "/api/prompts/prm_1"), Some(FULL));
         assert_eq!(required_scope("PATCH", "/api/nothing-here"), None);
     }
 

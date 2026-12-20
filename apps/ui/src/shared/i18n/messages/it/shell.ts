@@ -105,4 +105,8 @@ export const shellIt = {
   "shell.routing_remote_unconfigured": "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
   "shell.cmd_new_temporary_session": "Nuova chat temporanea",
   "shell.cmd_new_temporary_session_kw": "temporanea effimera incognito privata bozza temporary",
+  "shell.developer_route_title": "«{section}» è nella vista Sviluppatore",
+  "shell.developer_route_desc": "Questa sezione è disponibile nella vista Sviluppatore. Puoi passare alla vista Sviluppatore per aprirla ora, oppure tornare alla Panoramica.",
+  "shell.switch_to_developer_view": "Passa alla vista Sviluppatore",
+  "shell.return_to_home": "Torna alla Panoramica",
 } as const;

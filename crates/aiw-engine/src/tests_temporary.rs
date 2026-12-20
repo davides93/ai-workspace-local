@@ -173,3 +173,69 @@ async fn temporary_chat_explicit_close_and_idle_ttl_eviction() {
     assert!(evicted.contains(&s2.id));
     assert!(matches!(e.session(&s2.id), Err(Error::NotFound(_))));
 }
+
+#[tokio::test]
+async fn temporary_chat_has_no_memory_tools_and_the_audit_keeps_no_tool_content() {
+    let (e, data, _ws) = engine(vec![]).await;
+    let sentinel = "segreto_audit_777.txt";
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("c1", "memory_save", json!({"text": "Non deve salvarsi", "kind": "fact", "explicit": true})),
+        ScriptedBackend::tool_turn("c2", "read_file", json!({"path": sentinel})),
+        ScriptedBackend::text_turn("fatto"),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+
+    let tmp = e.create_temporary_session("coder", Some("Riservata".into())).unwrap();
+    let run = e.start_run(&tmp.id, "Ricorda questo e leggi il file".into()).await.unwrap();
+    wait_finished(&e, &run).await;
+
+    // The memory tools are not even offered to the model, and calling one anyway saves nothing.
+    let offered: Vec<String> = backend.requests.lock().unwrap()[0].tools.iter().map(|t| t.function.name.clone()).collect();
+    assert!(!offered.iter().any(|n| n.starts_with("memory_")), "memory tools offered in a temporary chat: {offered:?}");
+    assert!(!e.memories(None, None).unwrap().iter().any(|m| m.text.contains("Non deve")));
+    assert!(e.memory_tool(&tmp.id, "coder", "memory_save", &json!({"text": "x", "explicit": true})).await.is_err());
+
+    // The audit log records the tool call but never its arguments.
+    let db = data.path().join("aiw.db");
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", sentinel),
+        0,
+        "tool arguments reached the audit log"
+    );
+    assert!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", "chat temporanea") > 0,
+        "the tool call left no audit entry"
+    );
+    // Runs never reach SQLite.
+    assert_eq!(sqlite_count(&db, "SELECT COUNT(*) FROM runs WHERE session_id = ?1", &tmp.id), 0);
+    assert_eq!(sqlite_count(&db, "SELECT COUNT(*) FROM events WHERE run_id = ?1", &run), 0);
+
+    // Control: the same turn in a normal chat does log the arguments (so the assertion above is meaningful).
+    let backend2 = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("c2", "read_file", json!({"path": sentinel})),
+        ScriptedBackend::text_turn("ok"),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend2));
+    let normal = e.create_session("coder", None).unwrap();
+    let run2 = e.start_run(&normal.id, "leggi".into()).await.unwrap();
+    wait_finished(&e, &run2).await;
+    assert!(sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", sentinel) > 0);
+}
+
+#[tokio::test]
+async fn forking_a_temporary_chat_stays_in_memory() {
+    let (e, data, _ws) = engine(vec![]).await;
+    e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("risposta")])));
+    let parent = e.create_temporary_session("operator", Some("Padre".into())).unwrap();
+    let run = e.start_run(&parent.id, "domanda riservata".into()).await.unwrap();
+    wait_finished(&e, &run).await;
+    let child = e.branch_session(&parent.id, None, None).unwrap();
+    assert!(child.ephemeral && e.is_temporary_session(&child.id));
+    assert_eq!(e.messages(&child.id).unwrap().len(), 2);
+    assert!(e
+        .fork_session(&parent.id, BranchOptions { mode: BranchMode::SuffixExtract, fork_message_id: Some("x"), ..Default::default() })
+        .is_err());
+    let db = data.path().join("aiw.db");
+    assert_eq!(sqlite_count(&db, "SELECT COUNT(*) FROM sessions WHERE id = ?1", &child.id), 0);
+    assert_eq!(sqlite_count(&db, "SELECT COUNT(*) FROM messages WHERE session_id = ?1", &child.id), 0);
+}

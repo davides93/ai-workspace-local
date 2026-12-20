@@ -1,14 +1,18 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button, Icon, IconButton, Input, Select, Sheet } from "../../../shared/ui";
-import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, ThinkingMode } from "../../../shared/api/types";
+import type { AgentProfile, InferenceProfile, PolicyMode, RoutingMode, Session, SessionPatchInput, ThinkingMode, WebSearchMode } from "../../../shared/api/types";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
 import { isRoutingMode, isRoutingModeBlocked, ROUTING_MODES, routingModeHint, routingModeLabel } from "../../../shared/lib/routing";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
+import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
+import { ExportChatMenu } from "./ExportChatMenu";
+import { SessionOverridesFields } from "./SessionOverridesFields";
 import { openMenu } from "../../../app/shell/openMenu";
 
 import { t, tNode } from "../../../shared/i18n";
@@ -20,7 +24,7 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
  * the model, approval mode, hybrid routing (tighten-only), reasoning, voice, privacy, rename and delete.
  */
 export function ConversationOptions({
-  session, profile, role, memoryFit, agent, thinking, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, onDeleted, onClose,
+  session, profile, role, memoryFit, agent, thinking, webSearch, voice, models, chosenProfile, onChooseProfile, chosenMode, onChooseMode, routing, running = false, onPatchSession, onDeleted, onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
@@ -30,6 +34,7 @@ export function ConversationOptions({
   memoryFit?: MemoryFitNotice | null;
   agent: AgentProfile | null;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
+  webSearch?: { value: WebSearchMode; onChange: (mode: WebSearchMode) => void; privacyLocked?: boolean };
   voice?: VoiceController;
   /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
   models?: InferenceProfile[];
@@ -47,6 +52,8 @@ export function ConversationOptions({
     privacyLocked?: boolean;
     onChange: (mode: RoutingMode | null) => void;
   };
+  running?: boolean;
+  onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
 }) {
@@ -135,6 +142,7 @@ export function ConversationOptions({
     ) : (
       <div ref={actionsRef} className="ws-options-actions">
         <Button icon="edit" onClick={startRename}>{t("chat.rinomina")}</Button>
+        <ExportChatMenu session={session} variant="button" />
         {onDeleted && <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>{t("chat.elimina_chat")}</Button>}
       </div>
     )
@@ -253,6 +261,38 @@ export function ConversationOptions({
               <span className="muted text-sm">{THINKING_HINT[thinking.value]}</span>
             </div>
           )}
+          {webSearch && (
+            <div className="stack stack-sm" data-testid="conv-web-search-section">
+              <label className="eyebrow" htmlFor="ws-opt-web-search">{t("chat.opz_ricerca_web")}</label>
+              <Select
+                id="ws-opt-web-search"
+                value={webSearch.privacyLocked ? "off" : webSearch.value}
+                disabled={webSearch.privacyLocked === true}
+                onChange={(e) => isWebSearchMode(e.target.value) && webSearch.onChange(e.target.value)}
+              >
+                {WEB_SEARCH_MODES.map((m) => <option key={m} value={m}>{WEB_SEARCH_LABEL[m]}</option>)}
+              </Select>
+              <span className="muted text-sm">{WEB_SEARCH_HINT[webSearch.privacyLocked ? "off" : webSearch.value]}</span>
+              {webSearch.privacyLocked && (
+                <div className="ws-note ws-note-warn" role="status" data-testid="conv-web-search-privacy-notice">
+                  <Icon name="lock" size={15} />
+                  <span>
+                    {tNode("chat.opz_ricerca_web_bloccata", {
+                      link: (
+                        <button
+                          type="button"
+                          className="ws-note-link"
+                          onClick={() => { onClose(); openMenu("privacy"); }}
+                        >
+                          {t("chat.opz_ricerca_web_privacy_link")}
+                        </button>
+                      ),
+                    })}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
           {voice && voice.supported && (
             <div className="stack stack-sm">
               <span className="eyebrow">{t("chat.opz_voce")}</span>
@@ -262,6 +302,38 @@ export function ConversationOptions({
               </button>
               <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
             </div>
+          )}
+          {session && onPatchSession && (
+            <details className="ws-advanced-params" data-testid="conv-advanced-params">
+              <summary className="ws-advanced-summary">
+                <span>{t("chat.parametri_avanzati")}</span>
+                {hasAdvancedOverrides(session) && (
+                  <span className="ws-customized-pill">{t("chat.personalizzato")}</span>
+                )}
+              </summary>
+              <div className="ws-advanced-body">
+                {hasAdvancedOverrides(session) && (
+                  <div className="ws-advanced-actions">
+                    <button
+                      type="button"
+                      className="ws-reset-btn"
+                      disabled={running}
+                      onClick={() => void onPatchSession({ inference_overrides: null, system_prompt: null })}
+                    >
+                      {t("chat.ripristina_predefiniti")}
+                    </button>
+                  </div>
+                )}
+                <SessionOverridesFields
+                  session={session}
+                  profile={profile}
+                  agent={agent}
+                  running={running}
+                  idPrefix="ws-opt"
+                  onPatch={onPatchSession}
+                />
+              </div>
+            </details>
           )}
         </div>
       </Sheet>

@@ -22,7 +22,8 @@ struct ForgetSubrun(Engine, String);
 
 impl Drop for ForgetSubrun {
     fn drop(&mut self) {
-        self.0 .0.run_parents.lock().unwrap().remove(&self.1);
+        self.0 .0.run_parents.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+        self.0 .0.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
     }
 }
 
@@ -54,6 +55,11 @@ pub struct EngineHost {
 }
 
 impl EngineHost {
+    /// Is the chat this host serves a temporary one (kept in memory only)?
+    fn in_temporary_session(&self) -> bool {
+        self.session_id.as_deref().is_some_and(|s| self.engine.is_temporary_session(s))
+    }
+
     pub fn new(engine: Engine, session_id: Option<String>, parent_run: Option<String>) -> Self {
         Self {
             engine,
@@ -318,7 +324,12 @@ impl RunHost for EngineHost {
         outcome
     }
 
-    fn audit(&self, entry: AuditEntry) {
+    fn audit(&self, mut entry: AuditEntry) {
+        // A temporary chat promises that nothing of it reaches the disk: the audit keeps that a tool was called and the
+        // decision, not its arguments or output.
+        if self.in_temporary_session() {
+            entry.detail = crate::TEMPORARY_AUDIT_DETAIL.into();
+        }
         let _ = self.engine.0.store.add_audit(&entry);
     }
 
@@ -493,6 +504,8 @@ impl RunHost for EngineHost {
         // Same reasoning rule as the parent (`auto` is resolved per call inside the sub-agent's own run);
         // a sub-agent whose model cannot reason still gets nothing.
         input.thinking = parent.thinking.and_then(|m| self.engine.thinking_for(&input.profile, Some(m)));
+        // Same per-run web search choice as the parent (`off` keeps web_search blocked on subagents too).
+        input.web_search = parent.web_search;
         if input.in_team && !input.agent.tools.iter().any(|t| t == "*" || t == aiw_agent::internal::TEAM_STATE) {
             input.agent.tools.push(aiw_agent::internal::TEAM_STATE.into());
         }
@@ -512,8 +525,9 @@ impl RunHost for EngineHost {
     }
 
     fn memory_enabled(&self) -> bool {
-        // An evaluation run (nobody can answer) must not leave anything in the person's memory.
-        !self.deny_approvals && self.engine.memory_enabled()
+        // An evaluation run (nobody can answer) must not leave anything in the person's memory, and neither does a
+        // temporary chat: its memory tools are off.
+        !self.deny_approvals && self.engine.memory_enabled() && !self.in_temporary_session()
     }
 
     async fn memory_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {
@@ -524,8 +538,8 @@ impl RunHost for EngineHost {
         self.engine.kb_available_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref())
     }
 
-    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {
-        self.engine.kb_tool_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref(), name, args).await
+    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<aiw_agent::KbToolResult> {
+        self.engine.kb_tool_structured_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref(), name, args).await
     }
 
     fn refuse_tool(&self, run_id: &str, tool: &str) -> Option<String> {

@@ -6,17 +6,22 @@
 //! (`cargo bench --no-run`). The numbers depend on the machine: see docs/benchmarks.md.
 //! The corpus comes from a fixed-seed generator, so two runs measure the same data.
 
-use aiw_core::api::{ChatMessage, InferenceParams, InferenceProfile, KbAddBody, KbCollectionCreate, RouteMessageRequest, Session};
+use aiw_core::api::{
+    Attachment, AttachmentKind, AttachmentUpload, AuditEntry, ChatMessage, InferenceParams, InferenceProfile, KbAddBody,
+    KbCollectionCreate, RouteMessageRequest, Session,
+};
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
 use aiw_core::paths::DataDirs;
 use aiw_engine::kb::chunk_text;
 use aiw_engine::store::Store;
+use aiw_engine::traces::TraceFilter;
 use aiw_engine::{Engine, EngineOptions};
 use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream};
 use async_trait::async_trait;
+use base64::Engine as _;
 use criterion::{black_box, criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Small deterministic generator (xorshift64): the same corpus on every machine.
 struct Rng(u64);
@@ -221,6 +226,8 @@ fn session(i: usize) -> Session {
         mode: None,
         routing_mode: None,
         ephemeral: false,
+        inference_overrides: None,
+        system_prompt: None,
     }
 }
 
@@ -290,6 +297,77 @@ fn store(c: &mut Criterion) {
         let msgs: Vec<ChatMessage> = (0..len).map(message).collect();
         st.append_messages("ses_000001", &msgs).unwrap();
         g.bench_with_input(BenchmarkId::new("read_messages", len), &len, |b, _| b.iter(|| st.messages("ses_000001").unwrap()));
+    }
+
+    // Trace & audit queries: seeded with sessions, runs, and audit rows (including rows without run_id).
+    {
+        let rt = runtime();
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::at(data.path());
+        dirs.ensure().unwrap();
+        let st = Store::open(&dirs.db_file()).unwrap();
+        let sessions_n = 50usize;
+        let runs_per_session = 4usize;
+        let audits_per_run = 20usize;
+        for s_idx in 0..sessions_n {
+            let mut s = session(s_idx);
+            if s_idx % 2 == 1 {
+                s.agent_id = "planner".into();
+            }
+            st.upsert_session(&s).unwrap();
+            st.append_messages(&s.id, &[message(s_idx * 2), message(s_idx * 2 + 1)]).unwrap();
+            for r_idx in 0..runs_per_session {
+                let run_id = format!("run_{s_idx:04}_{r_idx:02}");
+                st.start_run(&run_id, Some(&s.id)).unwrap();
+                st.finish_run(&run_id, "succeeded").unwrap();
+                for a_idx in 0..audits_per_run {
+                    st.add_audit(&AuditEntry {
+                        id: format!("aud_{s_idx:04}_{r_idx:02}_{a_idx:03}"),
+                        ts: format!("2026-01-01T10:{:02}:{:02}Z", r_idx, a_idx),
+                        run_id: Some(run_id.clone()),
+                        actor: "agent".into(),
+                        action: if a_idx % 5 == 0 { "tool" } else { "note" }.into(),
+                        tool: Some("write_file".into()),
+                        decision: if a_idx % 5 == 0 { Some("approved".into()) } else { None },
+                        detail: "bench".into(),
+                    })
+                    .unwrap();
+                }
+            }
+        }
+        for i in 0..500usize {
+            st.add_audit(&AuditEntry {
+                id: format!("aud_sys_{i:04}"),
+                ts: format!("2026-01-01T09:{:02}:{:02}Z", i / 60, i % 60),
+                run_id: None,
+                actor: "system".into(),
+                action: "channel".into(),
+                tool: None,
+                decision: None,
+                detail: "system event".into(),
+            })
+            .unwrap();
+        }
+        g.bench_function("audit_for_run", |b| b.iter(|| black_box(st.audit_for_run("run_0000_00").unwrap())));
+        g.bench_function("audit_for_session_runs", |b| b.iter(|| black_box(st.audit_for_session_runs("ses_000000").unwrap())));
+        drop(st);
+
+        let engine = rt.block_on(async {
+            Engine::new(EngineOptions {
+                data_dir: Some(data.path().to_path_buf()),
+                workspace_root: Some(ws.path().to_path_buf()),
+                mode: "embedded".into(),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        });
+        let single_filter = TraceFilter { session: Some("ses_000000".into()), redact: false, ..Default::default() };
+        g.bench_function("export_traces_single_session", |b| b.iter(|| black_box(engine.export_traces(&single_filter).unwrap())));
+        let filtered = TraceFilter { agent: Some("operator".into()), redact: false, ..Default::default() };
+        g.bench_function("export_traces_filtered_agent", |b| b.iter(|| black_box(engine.export_traces(&filtered).unwrap())));
     }
     g.finish();
 }
@@ -447,6 +525,237 @@ fn route_message(c: &mut Criterion) {
             BatchSize::PerIteration,
         )
     });
+    g.finish();
+}
+
+fn attachments(c: &mut Criterion) {
+    let rt = runtime();
+    let single_rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let backend = Arc::new(BenchEmbedChatBackend { query_vec: vec![0.0; 16] });
+
+    let make_engine = |rt: &tokio::runtime::Runtime, data: &std::path::Path, ws: &std::path::Path| -> Engine {
+        rt.block_on(async {
+            let e = Engine::new(EngineOptions {
+                data_dir: Some(data.to_path_buf()),
+                workspace_root: Some(ws.to_path_buf()),
+                mode: "embedded".into(),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            e.register_native_runtime("llama-embedded", backend.clone());
+            e.save_profile(InferenceProfile {
+                id: "default".into(),
+                name: "Bench".into(),
+                description: None,
+                runtime_id: "llama-embedded".into(),
+                model: "bench-chat".into(),
+                params: InferenceParams { context: Some(8192), ..Default::default() },
+            })
+            .unwrap();
+            e
+        })
+    };
+
+    async fn wait_run_done(e: &Engine, rid: &str) {
+        let _ = e.cancel_run(rid);
+        for _ in 0..200 {
+            if e.run_done(rid) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    let mut g = c.benchmark_group("attachments");
+    g.sample_size(10);
+
+    // 1. History hydration with 50 attachments (wall time & single-worker concurrent latency).
+    let hist_data = tempfile::tempdir().unwrap();
+    let hist_ws = tempfile::tempdir().unwrap();
+    let hist_engine = make_engine(&rt, hist_data.path(), hist_ws.path());
+    let hist_ses = hist_engine.create_session("operator", None).unwrap();
+    {
+        let att_dir = DataDirs::at(hist_data.path()).attachments().join(&hist_ses.id);
+        std::fs::create_dir_all(&att_dir).unwrap();
+        let st = Store::open(&DataDirs::at(hist_data.path()).db_file()).unwrap();
+        let mut msgs = Vec::with_capacity(50);
+        for i in 0..50usize {
+            let att_id = format!("att_{i:020}");
+            let name = format!("doc_{i:02}.txt");
+            let content = format!("Contenuto allegato {i} ").repeat(64);
+            std::fs::write(att_dir.join(format!("{att_id}-{name}")), &content).unwrap();
+            msgs.push(ChatMessage {
+                id: format!("msg_att_{i:04}"),
+                role: "user".into(),
+                content: format!("Messaggio {i}"),
+                reasoning: None,
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                attachments: Some(vec![Attachment {
+                    id: att_id,
+                    name,
+                    mime: "text/plain".into(),
+                    size: content.len() as u64,
+                    kind: AttachmentKind::Text,
+                }]),
+                created_at: "2026-01-01T10:00:00Z".into(),
+            });
+        }
+        st.append_messages(&hist_ses.id, &msgs).unwrap();
+    }
+
+    g.bench_function("history_50_attachments_wall", |b| {
+        b.iter(|| {
+            rt.block_on(async {
+                let rid = hist_engine.start_run_attach(&hist_ses.id, black_box("Continua".into()), None, None, vec![]).await.unwrap();
+                wait_run_done(&hist_engine, &rid).await;
+            })
+        })
+    });
+
+    g.bench_function("history_50_attachments_single_worker_concurrent", |b| {
+        b.iter_custom(|iters| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iters {
+                let elapsed = single_rt.block_on(async {
+                    tokio::spawn({
+                        let e = hist_engine.clone();
+                        let sid = hist_ses.id.clone();
+                        async move {
+                            let t0 = Instant::now();
+                            let bg = tokio::spawn({
+                                let e = e.clone();
+                                let sid = sid.clone();
+                                async move { e.start_run_attach(&sid, "Continua".into(), None, None, vec![]).await.unwrap() }
+                            });
+                            tokio::task::yield_now().await;
+                            black_box(e.session(&sid).unwrap());
+                            let concurrent = t0.elapsed();
+                            let rid = bg.await.unwrap();
+                            wait_run_done(&e, &rid).await;
+                            concurrent
+                        }
+                    })
+                    .await
+                    .unwrap()
+                });
+                total += elapsed;
+            }
+            total
+        })
+    });
+
+    // 2. 10 MB attachment upload (wall time & single-worker concurrent latency).
+    let mut payload_10mb = vec![0x5Au8; 10 << 20];
+    payload_10mb[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    let encoded_10mb = base64::engine::general_purpose::STANDARD.encode(&payload_10mb);
+    let upload_10mb = || vec![AttachmentUpload { name: "grande.png".into(), mime: "image/png".into(), data: encoded_10mb.clone() }];
+
+    let up_data = tempfile::tempdir().unwrap();
+    let up_ws = tempfile::tempdir().unwrap();
+    let up_engine = make_engine(&rt, up_data.path(), up_ws.path());
+
+    g.bench_function("upload_10mb_wall", |b| {
+        b.iter_batched(
+            || {
+                let s = up_engine.create_session("operator", None).unwrap();
+                (s.id, upload_10mb())
+            },
+            |(sid, uploads)| {
+                rt.block_on(async {
+                    let rid = up_engine.start_run_attach(&sid, "Guarda".into(), None, None, uploads).await.unwrap();
+                    wait_run_done(&up_engine, &rid).await;
+                    let _ = up_engine.delete_session(&sid);
+                })
+            },
+            BatchSize::PerIteration,
+        )
+    });
+
+    g.bench_function("upload_10mb_single_worker_concurrent", |b| {
+        b.iter_custom(|iters| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iters {
+                let s = up_engine.create_session("operator", None).unwrap();
+                let uploads = upload_10mb();
+                let elapsed = single_rt.block_on(async {
+                    tokio::spawn({
+                        let e = up_engine.clone();
+                        let sid = s.id.clone();
+                        async move {
+                            let t0 = Instant::now();
+                            let bg = tokio::spawn({
+                                let e = e.clone();
+                                let sid = sid.clone();
+                                async move { e.start_run_attach(&sid, "Guarda".into(), None, None, uploads).await.unwrap() }
+                            });
+                            tokio::task::yield_now().await;
+                            black_box(e.session(&sid).unwrap());
+                            let concurrent = t0.elapsed();
+                            let rid = bg.await.unwrap();
+                            wait_run_done(&e, &rid).await;
+                            let _ = e.delete_session(&sid);
+                            concurrent
+                        }
+                    })
+                    .await
+                    .unwrap()
+                });
+                total += elapsed;
+            }
+            total
+        })
+    });
+
+    // 3. 10 MB attachment download (wall time & single-worker concurrent latency).
+    let dl_data = tempfile::tempdir().unwrap();
+    let dl_ws = tempfile::tempdir().unwrap();
+    let dl_engine = make_engine(&rt, dl_data.path(), dl_ws.path());
+    let dl_ses = dl_engine.create_session("operator", None).unwrap();
+    let dl_att_id = rt.block_on(async {
+        let rid = dl_engine.start_run_attach(&dl_ses.id, "Salva".into(), None, None, upload_10mb()).await.unwrap();
+        wait_run_done(&dl_engine, &rid).await;
+        dl_engine.messages(&dl_ses.id).unwrap()[0].attachments.as_ref().unwrap()[0].id.clone()
+    });
+
+    g.bench_function("download_10mb_wall", |b| b.iter(|| black_box(dl_engine.attachment_data(&dl_ses.id, &dl_att_id).unwrap())));
+
+    g.bench_function("download_10mb_single_worker_concurrent", |b| {
+        b.iter_custom(|iters| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iters {
+                let elapsed = single_rt.block_on(async {
+                    tokio::spawn({
+                        let e = dl_engine.clone();
+                        let sid = dl_ses.id.clone();
+                        let att_id = dl_att_id.clone();
+                        async move {
+                            let t0 = Instant::now();
+                            let bg = tokio::spawn({
+                                let e = e.clone();
+                                let sid = sid.clone();
+                                let att_id = att_id.clone();
+                                async move { tokio::task::spawn_blocking(move || e.attachment_data(&sid, &att_id)).await.unwrap().unwrap() }
+                            });
+                            tokio::task::yield_now().await;
+                            black_box(e.session(&sid).unwrap());
+                            let concurrent = t0.elapsed();
+                            black_box(bg.await.unwrap());
+                            concurrent
+                        }
+                    })
+                    .await
+                    .unwrap()
+                });
+                total += elapsed;
+            }
+            total
+        })
+    });
+
     g.finish();
 }
 
@@ -624,5 +933,75 @@ fn memory_semantic_search(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, kb_search, kb_ingest, chunker, store, route_message, session_images, models_hot_paths, memory_semantic_search);
+// ------------------------------------------------------------------------------ run_lifecycle
+
+fn run_lifecycle(c: &mut Criterion) {
+    let rt = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let backend = Arc::new(BenchEmbedChatBackend { query_vec: vec![1.0; 4] });
+    let (engine, session_id) = rt.block_on(async {
+        let e = Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        e.register_native_runtime("llama-embedded", backend.clone());
+        e.save_profile(InferenceProfile {
+            id: "default".into(),
+            name: "Bench".into(),
+            description: None,
+            runtime_id: "llama-embedded".into(),
+            model: "bench-chat".into(),
+            params: InferenceParams { context: Some(8192), ..Default::default() },
+        })
+        .unwrap();
+        // Enable proactive gating without quiet hours or battery blocks so `tick_gate` reaches the `runs` scan.
+        e.set_config("global", "proactive.level", serde_json::json!("propose")).unwrap();
+        e.set_config("global", "proactive.quiet_hours", serde_json::json!("")).unwrap();
+        e.set_config("global", "proactive.only_on_power", serde_json::json!(false)).unwrap();
+        let s = e.create_session("operator", Some("bench".into())).unwrap();
+        for i in 0..1_000usize {
+            let mut rx = e.subscribe();
+            let rid = e.start_run(&s.id, format!("turn {i}")).await.unwrap();
+            if !e.run_done(&rid) {
+                while let Ok(msg) = rx.recv().await {
+                    if msg.run_id == rid && msg.event.event.is_terminal() {
+                        break;
+                    }
+                }
+            }
+            // Wait until the run is marked done in memory or evicted.
+            while !e.run_done(&rid) {
+                tokio::task::yield_now().await;
+            }
+        }
+        assert!(e.active_run(&s.id).is_none());
+        assert!(e.bench_tick_gate().is_none(), "tick_gate must reach the runs scan");
+        (e, s.id)
+    });
+
+    let mut g = c.benchmark_group("run_lifecycle");
+    g.bench_function("active_run_after_1000_completed", |b| b.iter(|| black_box(engine.active_run(black_box(&session_id)))));
+    g.bench_function("tick_gate_after_1000_completed", |b| b.iter(|| black_box(engine.bench_tick_gate())));
+    g.finish();
+}
+
+criterion_group!(
+    benches,
+    kb_search,
+    kb_ingest,
+    chunker,
+    store,
+    route_message,
+    session_images,
+    attachments,
+    models_hot_paths,
+    memory_semantic_search,
+    run_lifecycle
+);
 criterion_main!(benches);

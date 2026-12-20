@@ -4,16 +4,16 @@ import { HttpTransport } from "./http";
 import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
   AgEvent, AgentProfile, BrowserViewRequests, BrowserViewStatus, ApiTokenCreate, ApiTokenCreated, ApiTokenInfo, TlsStatus, ChannelCreate, ChannelInfo, ChannelPairing, ChannelPatch, ChannelStatus, ChannelTestResult, MailAccount, MailAccountTest,
-  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
+  AttachmentData, AttachmentUpload, RoutingMode, RoutingStats, TeamDef, AuditEntry, CatalogModel, ChatMessage, ChatExportFile, ChatExportFormat, ChatImportReport, ChatImportRequest, ConfigView, DownloadProgress, EvalComparison, EvalReport, EvalRunRequest, EvalSuite, Recommendations, RouteDecision,
   Feedback, Lesson, LessonStatus, Memory, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch, KbDocument, KbSearchBody, KbSearchResult, KbStatus, ProactiveStatus, BackgroundRequest, BackgroundStatus,
   BackgroundSummary, BackgroundTask, Proposal, ProposalQuery, TaskCreate, TaskQuery, TaskResume, TickResult, MemoryCreate, MemoryPatch, MemoryQuery, OptimizeRequest, PromptOptimization, SecretsAtRest, ContextCreate,
   ContextInfo, ContextPatch, DraftStatus, EmailDraft, EmailDraftCreate, EmailDraftPatch, EmailDraftSend,
-  CommandAnalysis, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, Question, QuestionReply, SecretReply, SecretRequest, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
+  CommandAnalysis, InferenceProfile, KillResult, LocalModel, McpServer, McpPromptInfo, McpPromptResult, McpElicitation, McpElicitationAnswer, SavedPromptPatch, SavedPromptCreate, SavedPrompt, Question, QuestionReply, SecretReply, SecretRequest, RunOverrides, RuntimeInfo, Session, SessionImage, SessionsQuery, SessionPatchInput, BranchSessionInput, SystemInfo, ContainerStatus, ToolInfo,
   WorkflowDef, WorkflowRun, ApprovalRequest, WorktreeStatus, CheckpointInfo, RewindResult, MeshState, PeerDevice, RemoteAgent,
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
-  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect,
+  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, WebSearchMode, BackupFile, BackupInspect, TurnVersionsResponse,
   WorkspaceEvent, HarnessSummary,
 } from "./types";
 
@@ -154,6 +154,12 @@ export interface Transport {
   patchSession(id: string, patch: SessionPatchInput): Promise<Session>;
   branchSession(id: string, input?: BranchSessionInput): Promise<Session>;
   deleteSession(id: string): Promise<void>;
+  /** Exports one session as portable JSON, Markdown, or plain text. */
+  exportSession(id: string, format: ChatExportFormat): Promise<ChatExportFile>;
+  /** Exports all user sessions as one portable JSON file (optionally including archived chats). */
+  exportAllSessions(opts?: { include_archived?: boolean }): Promise<ChatExportFile>;
+  /** Imports chats from portable workspace JSON, Open WebUI JSON, or ChatGPT JSON. */
+  importSessions(req: ChatImportRequest): Promise<ChatImportReport>;
   worktreeStatus(sessionId: string): Promise<WorktreeStatus>;
   worktreeApply(sessionId: string): Promise<WorktreeStatus>;
   worktreeDiscard(sessionId: string): Promise<void>;
@@ -162,6 +168,18 @@ export interface Transport {
   /** Restores the originals saved by a run and deletes the files it created. */
   rewindRun(runId: string): Promise<RewindResult>;
   messages(sessionId: string): Promise<ChatMessage[]>;
+  /** Edits a persisted user message in place, snapshots the replaced tail, truncates later rows, and starts a new run. */
+  editMessage(sessionId: string, messageId: string, content: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  /** Snapshots the target assistant turn, truncates from that turn onward, and re-runs the preceding user prompt. */
+  regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  /** Clears trailing run errors and incomplete output and restarts the last user prompt in place. */
+  retryRun(sessionId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  /** Saved and active versions for the turn containing `messageId`. */
+  messageVersions(sessionId: string, messageId: string): Promise<TurnVersionsResponse>;
+  /** Batch map of message ID -> version info for turns in `sessionId` that have more than one version. */
+  sessionVersions(sessionId: string): Promise<Record<string, TurnVersionsResponse>>;
+  /** Restores a previously saved turn version snapshot in place. */
+  activateMessageVersion(sessionId: string, messageId: string, versionId: string): Promise<TurnVersionsResponse>;
   /** The ratings of a session (thumbs up/down on assistant messages). */
   sessionFeedback(sessionId: string): Promise<Feedback[]>;
   /** Rates an assistant message; rating again replaces the previous rating (and its note). */
@@ -268,6 +286,7 @@ export interface Transport {
   /** `thinking` is the reasoning of this run only: it wins over the profile's. */
   /** `attachments`: files sent with the message (the text may be empty when there are some). */
   /** `knowledgeCollections`: Knowledge Base collection IDs selected for this turn only. */
+  /** `webSearch` overrides web search for this run (`auto` | `on` | `off`). */
   startRun(
     sessionId: string,
     input: string,
@@ -275,6 +294,8 @@ export interface Transport {
     thinking?: ThinkingMode,
     attachments?: AttachmentUpload[],
     knowledgeCollections?: string[],
+    webSearch?: WebSearchMode,
+    overrides?: RunOverrides,
   ): Promise<{ run_id: string }>;
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
@@ -385,6 +406,11 @@ export interface Transport {
   /** The prompts of the connected servers. */
   mcpPrompts(): Promise<McpPromptInfo[]>;
   mcpPromptGet(serverId: string, name: string, args: Record<string, string>): Promise<McpPromptResult>;
+  /** Personal saved prompts persisted in SQLite. */
+  prompts(): Promise<SavedPrompt[]>;
+  createPrompt(input: SavedPromptCreate): Promise<SavedPrompt>;
+  updatePrompt(id: string, patch: SavedPromptPatch): Promise<SavedPrompt>;
+  deletePrompt(id: string): Promise<void>;
   /** Questions of MCP servers waiting for the person. */
   mcpElicitations(): Promise<McpElicitation[]>;
   respondMcpElicitation(id: string, answer: McpElicitationAnswer): Promise<void>;

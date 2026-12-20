@@ -3,6 +3,8 @@ import { PairingScreen } from "../features/pairing/PairingScreen";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
 import { ViewRequestPrompt } from "../features/browser/ViewRequestPrompt";
+import { CollaboratorsSheet } from "../features/collaborators/CollaboratorsSheet";
+import { onOpenCollaboratorsSheet } from "../features/collaborators/openCollaboratorsSheet";
 import { McpElicitationCenter } from "../features/mcp/McpElicitationCenter";
 import { useDownloadsWatcher } from "../features/models/api";
 import { hasTemporaryChatParam, isMarkedEphemeral, openTemporaryChat } from "../features/chat/openTemporaryChat";
@@ -10,7 +12,7 @@ import { rememberChatSession } from "../shared/lib/navMemory";
 import { useHotkey } from "../shared/lib/useHotkey";
 import { useConnection } from "../shared/query/system";
 import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
-import { EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
+import { Button, EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
 import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
 import { onOpenMenu, type MenuSection } from "./shell/openMenu";
@@ -33,11 +35,12 @@ export function App() {
   const resolved = useRoute(ROUTES);
   const { needsPairing } = useConnection();
   useWorkspaceEvents(!needsPairing);
-  const [mode, , configMode] = useUiMode();
+  const [mode, setMode, configMode] = useUiMode();
   const locale = useLocale();
   useLanguage();
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreSection, setMoreSection] = useState<MenuSection | undefined>(undefined);
+  const [collabOpen, setCollabOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [killDialogOpen, setKillDialogOpen] = useState(false);
   const openKillDialog = useCallback(() => {
@@ -51,7 +54,7 @@ export function App() {
   const routeKey = current ?? "404";
   const prevRouteKeyRef = useRef(routeKey);
   const pendingFocusRef = useRef(false);
-  // Simple mode has one route: any other address goes to the chat, but only once the configuration confirms the mode.
+  // Simple mode allows its five sections; known Developer-only routes show an interstitial, unknown paths redirect to Home.
   const gate = routeGate({ routeId: current, mode, configMode });
   useEffect(() => {
     if (gate === "redirect") navigate(SIMPLE_HOME, { replace: true });
@@ -96,6 +99,7 @@ export function App() {
   useEffect(
     () => onOpenPalette(() => {
       setMoreOpen(false);
+      setCollabOpen(false);
       setPaletteOpen(true);
     }),
     [],
@@ -105,8 +109,18 @@ export function App() {
   useEffect(
     () => onOpenMenu((section) => {
       setPaletteOpen(false);
+      setCollabOpen(false);
       setMoreSection(section);
       setMoreOpen(true);
+    }),
+    [],
+  );
+
+  // Simple mode opens the single Background tasks sheet from either MoreSheet (stacked) or ProactiveDrawer.
+  useEffect(
+    () => onOpenCollaboratorsSheet(() => {
+      setPaletteOpen(false);
+      setCollabOpen(true);
     }),
     [],
   );
@@ -115,6 +129,7 @@ export function App() {
   useEffect(() => {
     setMoreOpen(false);
     setMoreSection(undefined);
+    setCollabOpen(false);
     setPaletteOpen(false);
   }, [resolved?.path]);
 
@@ -136,10 +151,10 @@ export function App() {
 
   // Apply the pending focus move once no shell overlay is isolating #root with `inert`.
   useEffect(() => {
-    if (!pendingFocusRef.current || needsPairing || gate !== "show" || moreOpen || paletteOpen || killDialogOpen) return;
+    if (!pendingFocusRef.current || needsPairing || gate !== "show" || moreOpen || collabOpen || paletteOpen || killDialogOpen) return;
     pendingFocusRef.current = false;
     mainRef.current?.focus({ preventScroll: true });
-  }, [routeKey, gate, needsPairing, moreOpen, paletteOpen, killDialogOpen]);
+  }, [routeKey, gate, needsPairing, moreOpen, collabOpen, paletteOpen, killDialogOpen]);
 
   const View = resolved?.route.View;
   const showNav = hasNavigation(ROUTES, mode);
@@ -159,6 +174,21 @@ export function App() {
           <Suspense fallback={<PageSkeleton />}>
             {needsPairing ? (
               <PairingScreen />
+            ) : gate === "interstitial" && resolved ? (
+              <div className="page">
+                <EmptyState
+                  icon={resolved.route.icon}
+                  headingLevel={1}
+                  title={t("shell.developer_route_title", { section: routeLabel(resolved.route, "developer") })}
+                  description={t("shell.developer_route_desc")}
+                  action={
+                    <>
+                      <Button variant="primary" onClick={() => setMode("developer")}>{t("shell.switch_to_developer_view")}</Button>
+                      <Link to={SIMPLE_HOME} className="btn">{t("shell.return_to_home")}</Link>
+                    </>
+                  }
+                />
+              </div>
             ) : gate !== "show" ? (
               <PageSkeleton />
             ) : View && resolved ? (
@@ -176,6 +206,7 @@ export function App() {
 
       <TabBar current={current} moreOpen={moreOpen} onMore={() => { setMoreSection(undefined); setMoreOpen(true); }} />
       {moreOpen && <MoreSheet current={current} focusSection={moreSection} onClose={() => { setMoreOpen(false); setMoreSection(undefined); }} onOpenPalette={() => setPaletteOpen(true)} onKill={openKillDialog} />}
+      {collabOpen && <CollaboratorsSheet onClose={() => setCollabOpen(false)} />}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
       {killDialogOpen && <KillSwitchDialog onClose={() => setKillDialogOpen(false)} />}
       <ViewRequestPrompt />
