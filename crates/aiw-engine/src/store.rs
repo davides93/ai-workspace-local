@@ -1112,6 +1112,40 @@ impl Store {
         }
         tx.commit().map_err(db)
     }
+    /// Persists a newly imported session and all its ordered messages in a single SQLite transaction.
+    /// Existing rows are never overwritten; `messages_ai` trigger indexes every message into `messages_fts`.
+    pub fn import_session_with_messages(&self, s: &Session, msgs: &[ChatMessage]) -> Result<()> {
+        let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        tx.execute(
+            "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                s.id,
+                s.title,
+                s.agent_id,
+                s.created_at,
+                s.updated_at,
+                s.last_status,
+                kind,
+                s.parent_id,
+                s.fork_message_id,
+                s.topic,
+                s.pinned_at,
+                s.archived_at
+            ],
+        )
+        .map_err(db)?;
+        for (i, m) in msgs.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+                params![m.id, s.id, (i + 1) as i64, serde_json::to_string(m)?],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
     /// Rewrites a stored message in place (same id and position).
     pub fn replace_message(&self, session_id: &str, m: &ChatMessage) -> Result<()> {
         let c = self.conn.lock().unwrap();

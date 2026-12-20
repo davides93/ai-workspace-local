@@ -894,6 +894,35 @@ export interface Session {
   system_prompt?: string;
 }
 
+export type ChatExportFormat = "json" | "md" | "txt";
+
+export interface ChatExportFile {
+  file_name: string;
+  mime_type: string;
+  format: ChatExportFormat;
+  content: string;
+  session_count: number;
+}
+
+export interface ChatImportRequest {
+  content: string;
+  agent_id?: string;
+}
+
+export interface ChatImportFailure {
+  index: number;
+  title?: string;
+  reason: string;
+}
+
+export interface ChatImportReport {
+  format: "aiw" | "chatgpt" | "openwebui" | (string & {});
+  imported: number;
+  failed: number;
+  sessions: Session[];
+  failures: ChatImportFailure[];
+}
+
 export interface WorktreeInfo {
   path: string;
   root: string;

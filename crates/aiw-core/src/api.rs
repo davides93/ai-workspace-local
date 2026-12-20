@@ -1291,6 +1291,48 @@ pub struct SplitSessionResult {
     pub run_id: Option<String>,
 }
 
+/// Exported chat payload returned by `GET /api/sessions/{id}/export` and `GET /api/sessions/export`.
+/// Returned as JSON so both HTTP and Tauri IPC (`aiw_request`, JSON-only) carry it identically.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatExportFile {
+    pub file_name: String,
+    pub mime_type: String,
+    /// `json` | `md` | `txt`
+    pub format: String,
+    pub content: String,
+    pub session_count: usize,
+}
+
+/// Request body of `POST /api/sessions/import`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ChatImportRequest {
+    /// Raw JSON file text (portable workspace JSON, Open WebUI JSON, or ChatGPT JSON).
+    pub content: String,
+    /// Optional local agent id to bind imported sessions to. Defaults to the workspace default agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+}
+
+/// Per-entry error recorded when importing a batch of chats.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatImportFailure {
+    pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub reason: String,
+}
+
+/// Result of `POST /api/sessions/import`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatImportReport {
+    /// Detected source format: `aiw` | `chatgpt` | `openwebui`
+    pub format: String,
+    pub imported: usize,
+    pub failed: usize,
+    pub sessions: Vec<Session>,
+    pub failures: Vec<ChatImportFailure>,
+}
+
 /// A screenshot a tool produced during a session (an `aiw.image` event of one of its runs), so the
 /// chat can show it again after a reload. `data` is base64 without the `data:` prefix.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

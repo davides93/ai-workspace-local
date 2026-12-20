@@ -3,6 +3,7 @@ import { ApiError } from "../http";
 import { isSecretName } from "../../lib/secrets";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_TOTAL_BYTES, guessKind, humanSize } from "../../lib/attachments";
 import { analyzeCommand } from "./analyze";
+import { mockExportAllSessions, mockExportSession, mockImportSessions } from "./chatIo";
 import { mockRecommend } from "./recommend";
 import { mockRoute } from "./route";
 import { mockSpeak, mockTtsStatus } from "./voice";
@@ -15,6 +16,7 @@ import type {
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState, ChannelCreate, ChannelPatch, FoldersAdded, FoldersInfo, ContainerStatus, MailAccount, DatasetSpec, TrainJobRequest, ThinkingMode, WebSearchMode, ToolInfo,
   BackgroundRequest, BackgroundStatus, BackgroundSummary, KbCollectionCreate, KbCollectionPatch, KbSearchBody, BackupFile, BackupInspect, BackgroundTask, TaskCreate, TaskQuery, TaskResume, ContextCreate, ContextPatch,
   DraftStatus, EmailDraftCreate, EmailDraftPatch, EmailDraftSend, ChatMessage, TurnVersionsResponse, WorkspaceEvent, WorkspaceTopic, SavedPromptCreate, SavedPromptPatch, HarnessSummary,
+  ChatExportFile, ChatExportFormat, ChatImportReport, ChatImportRequest,
 } from "../types";
 import {
   agents, appliedWorktrees, rewoundRuns, audit, catalog, compatForFormat, configLayers, configSchema, CONNECTOR_TOOLS, DEMO_SCREENSHOT_PNG, effective, hookConfigs, INTERNAL_TOOL_NAMES, maskConfigSecrets, mcp, models, nid, now, policyRules, profiles,
@@ -848,6 +850,21 @@ export class MockTransport implements Transport {
     sessions.splice(i, 1);
     this.feedback = this.feedback.filter((f) => f.session_id !== id);
     for (const k of [...this.attachmentFiles.keys()]) if (k.startsWith(`${id}/`)) this.attachmentFiles.delete(k);
+  }
+  async exportSession(id: string, format: ChatExportFormat): Promise<ChatExportFile> {
+    const s = sessions.find((x) => x.id === id);
+    if (!s) throw new ApiError(404, `sessione ${id} non trovata`);
+    return mockExportSession(s, sessionMessages[id] ?? [], format);
+  }
+  async exportAllSessions(opts?: { include_archived?: boolean }): Promise<ChatExportFile> {
+    return mockExportAllSessions(sessions, sessionMessages, opts?.include_archived ?? false);
+  }
+  async importSessions(req: ChatImportRequest): Promise<ChatImportReport> {
+    const targetAgent = req.agent_id?.trim() || String(effective()["agent.default"] || agents[0]?.id || "operator");
+    return mockImportSessions(req.content, targetAgent, nid, (s, msgs) => {
+      sessions.unshift(s);
+      sessionMessages[s.id] = msgs;
+    });
   }
   // 404 for a session that is gone, like the backend (the UI leaves a conversation that was deleted elsewhere).
   async messages(sessionId: string) {
