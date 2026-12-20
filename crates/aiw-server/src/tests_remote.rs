@@ -172,7 +172,6 @@ async fn a_paired_device_is_a_remote_agent_and_a_team_member() {
     let (server, _d1, _w1) = device("Server", vec![ScriptedBackend::text_turn("Dal dispositivo")]).await;
     let url = serve(&server).await;
     let (client, _d2, _w2) = device("Client", vec![ScriptedBackend::text_turn("Parte locale")]).await;
-    client.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
     let peer = client.pair_with_peer(&url, &server.pairing_code(), None).await.unwrap();
 
     let id = format!("peer-{}", peer.id);
@@ -198,6 +197,10 @@ async fn a_paired_device_is_a_remote_agent_and_a_team_member() {
         output_schema: None,
     };
     client.save_team(team).unwrap();
+    // A paired device is another machine: it is only reachable once the user allows remote models
+    // (the default "Solo locale" / allow_cloud_models=false stops it, see the guard test below).
+    client.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    client.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
     let (text, _) = client.run_agent_task("team:fuori", "Fai il lavoro", None, "t").await.unwrap();
     assert!(text.contains("Dal dispositivo") && text.contains("Parte locale"), "{text}");
 }
