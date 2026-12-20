@@ -246,6 +246,10 @@ pub(crate) fn message_json(m: &ChatMessage, content: String, args: impl Fn(&str,
 impl Engine {
     /// One [`TraceRecord`] per session that matches `filter`, most recently active first.
     pub fn export_traces(&self, filter: &TraceFilter) -> Result<Vec<TraceRecord>> {
+        self.export_traces_with_runs(filter, true)
+    }
+
+    pub(crate) fn export_traces_with_runs(&self, filter: &TraceFilter, include_runs: bool) -> Result<Vec<TraceRecord>> {
         let store = &self.0.store;
         let since = filter.since.as_deref().map(|s| parse_bound(s, false, "since")).transpose()?;
         let until = filter.until.as_deref().map(|s| parse_bound(s, true, "until")).transpose()?;
@@ -257,17 +261,25 @@ impl Engine {
             Some("any") => Some(0),
             Some(other) => return Err(Error::Invalid(format!("«{other}» non è un filtro valido per rated: usa up, down o any"))),
         };
+        if filter.limit == Some(0) {
+            return Ok(Vec::new());
+        }
         // Every secret the app stores (provider tokens, secret settings, mail passwords…), not only the MCP ones:
         // a token the person once pasted in a conversation is hidden by its exact value too.
         let redactor = filter.redact.then(|| self.redactor());
         let clean = |s: &str| redactor.as_ref().map(|r| r.apply(s)).unwrap_or_else(|| s.to_string());
+        let candidates = match filter.session.as_deref() {
+            Some(id) => match store.session(id) {
+                Ok(s) => vec![s],
+                Err(Error::NotFound(_)) => Vec::new(),
+                Err(e) => return Err(e),
+            },
+            None => store.all_sessions_filtered(filter.agent.as_deref(), filter.status.as_deref())?,
+        };
         let mut out = Vec::new();
-        for s in store.all_sessions()? {
+        for s in candidates {
             if out.len() >= filter.limit.unwrap_or(usize::MAX) {
                 break;
-            }
-            if filter.session.as_deref().is_some_and(|id| id != s.id) {
-                continue;
             }
             if filter.agent.as_deref().is_some_and(|a| a != s.agent_id) {
                 continue;
@@ -275,15 +287,15 @@ impl Engine {
             if filter.status.as_deref().is_some_and(|st| s.last_status.as_deref() != Some(st)) {
                 continue;
             }
-            let ratings = store.session_feedback(&s.id)?;
-            if rated.is_some_and(|want| !ratings.iter().any(|f| want == 0 || f.rating == want)) {
-                continue;
-            }
             if since.is_some() || until.is_some() {
                 let Ok((updated, _)) = parse_rfc3339(&s.updated_at) else { continue };
                 if since.is_some_and(|b| updated < b) || until.is_some_and(|b| updated > b) {
                     continue;
                 }
+            }
+            let ratings = store.session_feedback(&s.id)?;
+            if rated.is_some_and(|want| !ratings.iter().any(|f| want == 0 || f.rating == want)) {
+                continue;
             }
             let stored = store.messages(&s.id)?;
             let notes = stored.iter().filter(|m| is_note(m)).count();
@@ -309,23 +321,29 @@ impl Engine {
                     message_json(m, content, |id, raw| if hidden_calls.contains(id) { EXCLUDED.to_string() } else { clean(raw) })
                 })
                 .collect();
-            let run_rows = store.session_runs(&s.id)?;
-            let mut signals = Vec::new();
-            for r in &run_rows {
-                for a in store.audit_for_run(&r.id)? {
-                    if a.action != "tool" {
-                        continue;
-                    }
-                    if let Some(d) = a.decision.as_deref().filter(|d| matches!(*d, "approved" | "rejected" | "cancelled")) {
-                        signals.push(TraceSignal {
-                            run_id: r.id.clone(),
-                            kind: "approval".into(),
-                            tool: a.tool.clone(),
-                            decision: d.into(),
-                        });
+            let (runs, signals) = if include_runs {
+                let run_rows = store.session_runs(&s.id)?;
+                let mut signals = Vec::new();
+                if !run_rows.is_empty() {
+                    for a in store.audit_for_session_runs(&s.id)? {
+                        if a.action != "tool" {
+                            continue;
+                        }
+                        if let (Some(run_id), Some(d)) =
+                            (a.run_id, a.decision.as_deref().filter(|d| matches!(*d, "approved" | "rejected" | "cancelled")))
+                        {
+                            signals.push(TraceSignal { run_id, kind: "approval".into(), tool: a.tool, decision: d.into() });
+                        }
                     }
                 }
-            }
+                let runs = run_rows
+                    .into_iter()
+                    .map(|r| TraceRun { run_id: r.id, status: r.status, started_at: r.started_at, finished_at: r.finished_at })
+                    .collect();
+                (runs, signals)
+            } else {
+                (Vec::new(), Vec::new())
+            };
             out.push(TraceRecord {
                 title: clean(&s.title),
                 session_id: s.id,
@@ -335,10 +353,7 @@ impl Engine {
                 last_status: s.last_status,
                 messages,
                 notes,
-                runs: run_rows
-                    .into_iter()
-                    .map(|r| TraceRun { run_id: r.id, status: r.status, started_at: r.started_at, finished_at: r.finished_at })
-                    .collect(),
+                runs,
                 signals,
                 feedback: ratings
                     .into_iter()

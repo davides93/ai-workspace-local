@@ -58,4 +58,10 @@ export const libIt = {
   "lib.ruolo_leggero": "Leggero",
   "lib.ruolo_veloce": "Veloce",
   "lib.ruolo_intelligente": "Intelligente",
+  "lib.web_search_auto": "Auto",
+  "lib.web_search_attiva": "Attiva",
+  "lib.web_search_spenta": "Spenta",
+  "lib.web_search_hint_auto": "L'assistente usa la ricerca web solo quando serve, secondo il suo profilo.",
+  "lib.web_search_hint_on": "Attiva la ricerca web per questa chat e chiede di verificare e citare le fonti.",
+  "lib.web_search_hint_off": "Disattiva la ricerca web in questa chat, anche per i sotto-agenti.",
 } as const;

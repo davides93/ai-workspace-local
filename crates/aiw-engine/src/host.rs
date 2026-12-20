@@ -22,7 +22,8 @@ struct ForgetSubrun(Engine, String);
 
 impl Drop for ForgetSubrun {
     fn drop(&mut self) {
-        self.0 .0.run_parents.lock().unwrap().remove(&self.1);
+        self.0 .0.run_parents.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+        self.0 .0.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
     }
 }
 
@@ -424,7 +425,7 @@ impl RunHost for EngineHost {
             }
             return self.engine.delegate_remote(agent_id, task, &parent.tool_ctx.cancel, Some(&parent.run_id)).await;
         }
-        let agent = self.engine.agent(agent_id)?;
+        let agent = self.engine.with_harness(self.engine.agent(agent_id)?);
         let (profile, child_route) = self.engine.profile_routed_for_session(&agent.inference_profile, session_id)?;
         let cancel = parent.tool_ctx.cancel.child_token();
         // An agent with a folder of its own is a boundary around the whole run, sub-agents and team members included: when
@@ -493,6 +494,8 @@ impl RunHost for EngineHost {
         // Same reasoning rule as the parent (`auto` is resolved per call inside the sub-agent's own run);
         // a sub-agent whose model cannot reason still gets nothing.
         input.thinking = parent.thinking.and_then(|m| self.engine.thinking_for(&input.profile, Some(m)));
+        // Same per-run web search choice as the parent (`off` keeps web_search blocked on subagents too).
+        input.web_search = parent.web_search;
         if input.in_team && !input.agent.tools.iter().any(|t| t == "*" || t == aiw_agent::internal::TEAM_STATE) {
             input.agent.tools.push(aiw_agent::internal::TEAM_STATE.into());
         }

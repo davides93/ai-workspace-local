@@ -147,6 +147,25 @@ pub(crate) struct RunHandle {
     origin: Option<RunOrigin>,
 }
 
+/// Removes a run handle from `Inner::runs` when dropped, ensuring early startup errors or
+/// abnormal task exits without a terminal event never leave orphaned entries behind.
+pub(crate) struct RunCleanupGuard {
+    engine: Engine,
+    run_id: String,
+}
+
+impl RunCleanupGuard {
+    pub(crate) fn new(engine: Engine, run_id: String) -> Self {
+        Self { engine, run_id }
+    }
+}
+
+impl Drop for RunCleanupGuard {
+    fn drop(&mut self) {
+        self.engine.0.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.run_id);
+    }
+}
+
 /// Where a top-level run came from and what that caller may do through the agent. Only the
 /// handlers of the server set it (a chat message, an AG-UI request); a run started any other way
 /// (channels, the proactive assistant, workflows, the MCP server, sub-agents) has none, and the
@@ -1495,12 +1514,27 @@ impl Engine {
         let mut a = a;
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
+        let explicit_harness = a.harness.is_some();
+        if let Some(b) = a.harness.clone() {
+            // An explicit binding is checked like `set_agent_harness`; `none` is stored as absent.
+            self.check_harness_binding(&a.id, &b)?;
+            if b.mode == HarnessMode::Off {
+                a.harness = None;
+            }
+        }
+        if !explicit_harness {
+            // Like the isolation: an editor that does not know the field must not lose the binding by saving.
+            a.harness = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().and_then(|old| old.harness);
+        }
         if is_new {
             // An agent that did not exist starts from nothing: no credential and no folder left by an agent that had this id.
             self.remove_agent_credentials(&a.id)?;
             self.archive_agent_workspace(&a.id)?;
         }
         self.0.store.put_doc("agent", &a.id, &a)?;
+        if explicit_harness {
+            self.audit_user("agent.harness", &format!("{} {:?}", a.id, a.harness.as_ref().map_or(HarnessMode::Off, |b| b.mode)));
+        }
         Ok(a)
     }
     /// A name an agent profile may list: `*` (every enabled tool), a registry tool, an internal
@@ -1569,7 +1603,7 @@ impl Engine {
         if let Some((kind, base)) = channels::agent_kind(agent_id) {
             return Ok((self.channel_agent(kind, base)?, None));
         }
-        let Some(team_id) = agent_id.strip_prefix(TEAM_PREFIX) else { return Ok((self.agent(agent_id)?, None)) };
+        let Some(team_id) = agent_id.strip_prefix(TEAM_PREFIX) else { return Ok((self.with_harness(self.agent(agent_id)?), None)) };
         let team = self.team(team_id)?;
         let locals: Vec<AgentProfile> = team
             .members
@@ -1610,6 +1644,7 @@ impl Engine {
                     knowledge: vec![],
                     delegate_tools: vec![],
                     isolation: None,
+                    harness: None,
                 }
             }
         };
@@ -1906,7 +1941,7 @@ impl Engine {
                 }
                 if !owner {
                     let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
-                    let agent_mode = self.session_agent(&s.agent_id).ok().map(|(a, _)| a.mode);
+                    let agent_mode = self.agent(&s.agent_id).ok().map(|a| a.mode);
                     let ceiling = match agent_mode.as_deref() {
                         Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
                         _ => policy_mode.as_str(),
@@ -2283,6 +2318,7 @@ impl Engine {
             updated.name.clone(),
             0,
             effective_thinking,
+            None,
             vec![],
             origin,
             None,
@@ -2329,6 +2365,7 @@ impl Engine {
             anchor_msg.name.clone(),
             0,
             effective_thinking,
+            None,
             vec![],
             origin,
             None,
@@ -2365,6 +2402,7 @@ impl Engine {
             anchor_msg.name.clone(),
             0,
             effective_thinking,
+            None,
             vec![],
             origin,
             None,
@@ -2564,11 +2602,10 @@ impl Engine {
         };
         let _ = self.0.bus.send(RunEventMsg { run_id: run_id.to_string(), seq, event: timed });
         if let Some(evs) = to_persist {
-            if self.0.store.save_events(run_id, &evs).is_ok() {
-                if let Some(h) = self.0.runs.lock().unwrap().get_mut(run_id) {
-                    h.persisted = true;
-                }
+            if let Err(e) = self.0.store.save_events(run_id, &evs) {
+                tracing::warn!(run_id, error = %e, "failed to persist run events before evicting run handle");
             }
+            self.0.runs.lock().unwrap().remove(run_id);
         }
     }
 
@@ -2876,6 +2913,7 @@ impl Engine {
             shared: Default::default(),
             root_run: run_id.into(),
             thinking,
+            web_search: None,
             roles,
             hybrid,
             knowledge_collections: None,
@@ -2953,22 +2991,24 @@ impl Engine {
         thinking: Option<ThinkingMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
     ) -> Result<String> {
-        self.start_run_from(session_id, input, kind, thinking, uploads, None).await
+        self.start_run_from(session_id, input, kind, thinking, None, uploads, None).await
     }
 
     /// [`Engine::start_run_attach`] for a run a person asked for through the server: `origin` says
     /// who they are and what their client can show. `None` is a run without an origin (what
     /// [`Engine::start_run_attach`] does): the management tools do nothing in it.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_run_from(
         &self,
         session_id: &str,
         input: String,
         kind: Option<&str>,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
-        self.start_run_ctx(session_id, input, kind, thinking, uploads, origin, None).await
+        self.start_run_ctx(session_id, input, kind, thinking, web_search, uploads, origin, None).await
     }
 
     /// [`Engine::start_run_from`] with an optional per-turn allowlist of knowledge collection IDs.
@@ -2980,11 +3020,12 @@ impl Engine {
         input: String,
         kind: Option<&str>,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
         knowledge_collections: Vec<String>,
     ) -> Result<String> {
-        self.start_run_ctx_scoped(session_id, input, kind, thinking, uploads, origin, None, knowledge_collections).await
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, web_search, uploads, origin, None, knowledge_collections).await
     }
 
     /// [`Engine::start_run_from`] with what the client application says about itself for this run
@@ -2997,11 +3038,12 @@ impl Engine {
         input: String,
         kind: Option<&str>,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
     ) -> Result<String> {
-        self.start_run_ctx_scoped(session_id, input, kind, thinking, uploads, origin, app_context, vec![]).await
+        self.start_run_ctx_scoped(session_id, input, kind, thinking, web_search, uploads, origin, app_context, vec![]).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3011,6 +3053,7 @@ impl Engine {
         input: String,
         kind: Option<&str>,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         uploads: Vec<aiw_core::api::AttachmentUpload>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
@@ -3019,7 +3062,11 @@ impl Engine {
         if input.trim().is_empty() && uploads.is_empty() {
             return Err(Error::Invalid("messaggio vuoto".into()));
         }
-        let files = attachments::prepare(uploads)?;
+        let files = if uploads.is_empty() {
+            Vec::new()
+        } else {
+            tokio::task::spawn_blocking(move || attachments::prepare(uploads)).await.map_err(Error::other)??
+        };
         let name = match kind {
             None | Some("") => None,
             Some(aiw_agent::a2ui::ACTION_NAME) => {
@@ -3030,7 +3077,8 @@ impl Engine {
             }
             Some(other) => return Err(Error::Invalid(format!("tipo di messaggio non valido: {other}"))),
         };
-        self.start_run_inner(session_id, input, name, 0, thinking, files, origin, app_context, None, knowledge_collections).await
+        self.start_run_inner(session_id, input, name, 0, thinking, web_search, files, origin, app_context, None, knowledge_collections)
+            .await
     }
 
     /// Most handoffs one user message can chain before the conversation stops with a note.
@@ -3046,6 +3094,7 @@ impl Engine {
         name: Option<String>,
         hops: u32,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         files: Vec<attachments::Prepared>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
@@ -3058,6 +3107,7 @@ impl Engine {
             name,
             hops,
             thinking,
+            web_search,
             files,
             origin,
             app_context,
@@ -3075,6 +3125,7 @@ impl Engine {
         name: Option<String>,
         hops: u32,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         files: Vec<attachments::Prepared>,
         origin: Option<RunOrigin>,
         app_context: Option<String>,
@@ -3179,18 +3230,21 @@ impl Engine {
                 },
             );
         }
+        let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
+        // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
+        // escalation is enabled for this session, in which case `runner.rs` needs the image parts
+        // to escalate the turn to `vision_profile`.
+        let routing_policy = self.session_routing_policy(Some(session_id));
+        let hybrid_vision =
+            self.hybrid_config(&profile, routing_policy).is_some_and(|h| h.allows_role("vision") && h.vision_profile.is_some());
+        let vision = self.vision_support(&profile).unwrap_or(true) || hybrid_vision;
         // The files are written now that the run is registered (a second run on the session is
-        // refused above, and the registration keeps it out while a PDF is read).
-        let attached = if let Some((_, ref existing)) = existing_user_msg {
-            existing.attachments.clone().unwrap_or_default()
+        // refused above, and the registration keeps it out while a PDF is read); the guard drops the
+        // handle again if this fails.
+        let (attached, attached_files) = if let Some((_, ref existing)) = existing_user_msg {
+            (existing.attachments.clone().unwrap_or_default(), Vec::new())
         } else {
-            match self.save_attachments(session_id, files).await {
-                Ok(a) => a,
-                Err(e) => {
-                    self.0.runs.lock().unwrap().remove(&run_id);
-                    return Err(e);
-                }
-            }
+            self.save_attachments(session_id, files, vision).await?
         };
         self.0.store.start_run(&run_id, Some(session_id))?;
         if let Some((p, choice)) = &routed {
@@ -3203,13 +3257,6 @@ impl Engine {
         if let Some(plan) = &route_plan {
             self.emit(&run_id, AgEvent::Custom { name: router::RUNTIME_EVENT.into(), value: router::runtime_event(plan, None) });
         }
-        // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
-        // escalation is enabled for this session, in which case `runner.rs` needs the image parts
-        // to escalate the turn to `vision_profile`.
-        let routing_policy = self.session_routing_policy(Some(session_id));
-        let hybrid_vision =
-            self.hybrid_config(&profile, routing_policy).is_some_and(|h| h.allows_role("vision") && h.vision_profile.is_some());
-        let vision = self.vision_support(&profile).unwrap_or(true) || hybrid_vision;
         let checkpoint = self.0.store.compaction_checkpoint(session_id)?;
         let after_seq = checkpoint.as_ref().map_or(0, |c| c.up_to_seq);
         let mut stored_after = self.0.store.messages_with_seq(session_id, after_seq)?;
@@ -3224,7 +3271,7 @@ impl Engine {
             history.push(sum_asst);
             history_seqs.push(cp.up_to_seq);
         }
-        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, &stored_after, vision);
+        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, stored_after, vision).await?;
         history.extend(recent_msgs);
         history_seqs.extend(recent_seqs);
         let (user_msg, user_msg_seq) = if let Some((seq, msg)) = existing_user_msg {
@@ -3265,6 +3312,7 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
+        run_input.web_search = web_search;
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections
@@ -3279,8 +3327,8 @@ impl Engine {
             run_input.knowledge_collections = Some(turn_knowledge);
         }
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
-        if !attached.is_empty() {
-            let (extra, vision_blocked) = attachments::user_extra(&self.load_attachment_files(session_id, &attached, vision), vision);
+        if !attached_files.is_empty() {
+            let (extra, vision_blocked) = attachments::user_extra(&attached_files, vision);
             run_input.user_extra = extra;
             if vision_blocked {
                 self.emit(
@@ -3321,6 +3369,7 @@ impl Engine {
         let rid = run_id.clone();
         let (from_name, from_mode) = (run_input.agent.name.clone(), run_input.policy.mode.clone());
         tokio::spawn(async move {
+            let run_guard = run_guard;
             let host = EngineHost::new(engine.clone(), Some(session.id.clone()), None).with_route(rid.clone(), route_plan);
             let host = if read_only_run { host.denying_approvals() } else { host };
             let host = match &task_ctx {
@@ -3351,6 +3400,9 @@ impl Engine {
                     engine.emit(&rid, AgEvent::RunError { message: e.to_string(), code: None });
                 }
             }
+            // Ensure the run handle is removed even if the runner returned without emitting a
+            // terminal event, before post-run hooks or handoffs start a follow-up run.
+            drop(run_guard);
             // A task's run has written its messages to the session at every step already: only the rest is left.
             let already = task_ctx.as_ref().map_or(0, |c| c.saved.load(std::sync::atomic::Ordering::SeqCst));
             let mut stored: Vec<ChatMessage> = out.new_messages.get(1 + already..).unwrap_or(&[]).to_vec();
@@ -3414,7 +3466,7 @@ impl Engine {
                 };
                 engine.task_segment_ended(ctx, ended, &out.final_text).await;
             } else if let (Ok(()), Some((to, summary))) = (&res, out.handoff) {
-                engine.continue_handoff(&session.id, &from_name, &from_mode, &to, &summary, hops, thinking).await;
+                engine.continue_handoff(&session.id, &from_name, &from_mode, &to, &summary, hops, thinking, web_search).await;
             }
         });
         Ok(run_id)
@@ -3458,6 +3510,7 @@ impl Engine {
         summary: &str,
         hops: u32,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
     ) {
         let note = |text: String| {
             let msg = ChatMessage {
@@ -3504,7 +3557,19 @@ impl Engine {
         let input = format!("[Passaggio da {from_name}] {summary}");
         // The next agent starts without an origin: a handoff does not carry the person's rights over.
         if let Err(e) = self
-            .start_run_inner(session_id, input, Some(HANDOFF_MESSAGE.into()), hops + 1, thinking, vec![], None, None, None, vec![])
+            .start_run_inner(
+                session_id,
+                input,
+                Some(HANDOFF_MESSAGE.into()),
+                hops + 1,
+                thinking,
+                web_search,
+                vec![],
+                None,
+                None,
+                None,
+                vec![],
+            )
             .await
         {
             note(format!("Il passaggio a «{}» non è partito: {e}", target.name));
@@ -4805,6 +4870,8 @@ mod tests_train;
 mod tests_tts;
 #[cfg(test)]
 mod tests_validation;
+#[cfg(test)]
+mod tests_web_search;
 #[cfg(test)]
 mod tests_workflow;
 #[cfg(test)]

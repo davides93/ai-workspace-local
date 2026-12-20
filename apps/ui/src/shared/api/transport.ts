@@ -13,7 +13,7 @@ import type {
   AdapterInfo, DatasetInfo, DatasetSpec, TrainDoctor, TrainJob, TrainJobRequest,
   BrowserControlAction, BrowserDialogReply, BrowserFrame, BrowserInput, BrowserState,
   ModelProviderInfo, ModelSearchParams, FoldersAdded, FoldersInfo, PullRequest, RemoteModelDetail, SearchPage,
-  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, BackupFile, BackupInspect, TurnVersionsResponse,
+  PolicyMode, PolicyRule, HookConfig, VoiceStatus, Transcript, Speech, SpeakRequest, InstallJob, InstallPlan, UpdateStatus, ThinkingMode, WebSearchMode, BackupFile, BackupInspect, TurnVersionsResponse,
   WorkspaceEvent, HarnessSummary,
 } from "./types";
 
@@ -278,6 +278,7 @@ export interface Transport {
   /** `thinking` is the reasoning of this run only: it wins over the profile's. */
   /** `attachments`: files sent with the message (the text may be empty when there are some). */
   /** `knowledgeCollections`: Knowledge Base collection IDs selected for this turn only. */
+  /** `webSearch` overrides web search for this run (`auto` | `on` | `off`). */
   startRun(
     sessionId: string,
     input: string,
@@ -285,6 +286,7 @@ export interface Transport {
     thinking?: ThinkingMode,
     attachments?: AttachmentUpload[],
     knowledgeCollections?: string[],
+    webSearch?: WebSearchMode,
   ): Promise<{ run_id: string }>;
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
