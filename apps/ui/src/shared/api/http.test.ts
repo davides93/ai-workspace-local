@@ -89,6 +89,42 @@ describe("HttpTransport", () => {
     expect(JSON.parse(calls[1].body!)).toEqual({ mode: "" });
   });
 
+  it("sends inference_overrides and system_prompt in patchSession and startRun", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url, body: init.body as string | undefined });
+      return new Response("{}", { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.patchSession("ses 1", {
+      inference_overrides: { temperature: 0.3, top_p: 0.9, max_tokens: 4096, context: 32768 },
+      system_prompt: "Answer concisely.",
+    });
+    await t.patchSession("ses 1", { inference_overrides: null, system_prompt: null });
+    await t.startRun("ses 1", "ciao", undefined, undefined, undefined, undefined, undefined, {
+      inference_overrides: { temperature: 0.1 },
+      system_prompt: "Per-run override",
+    });
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
+      "PATCH /sessions/ses%201",
+      "PATCH /sessions/ses%201",
+      "POST /sessions/ses%201/runs",
+    ]);
+    expect(JSON.parse(calls[0].body!)).toEqual({
+      inference_overrides: { temperature: 0.3, top_p: 0.9, max_tokens: 4096, context: 32768 },
+      system_prompt: "Answer concisely.",
+    });
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      inference_overrides: null,
+      system_prompt: "",
+    });
+    expect(JSON.parse(calls[2].body!)).toEqual({
+      input: "ciao",
+      inference_overrides: { temperature: 0.1 },
+      system_prompt: "Per-run override",
+    });
+  });
+
   it("calls the question and secret-request paths with the bodies of the contract", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -690,6 +726,19 @@ describe("HttpTransport channels and mail accounts", () => {
     } finally {
       forceLocale("it");
     }
+  });
+
+  it("includes knowledge_collections in POST /sessions/{id}/runs only when non-empty", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: url.replace("http://h/api", ""), body: init.body as string | undefined });
+      return new Response(JSON.stringify({ run_id: "r1", session_id: "s1", status: "running" }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.startRun("s1", "Domanda", undefined, undefined, undefined, ["col-1", "col-2"]);
+    await t.startRun("s1", "Domanda libera", undefined, undefined, undefined, []);
+    expect(JSON.parse(calls[0].body!)).toEqual({ input: "Domanda", knowledge_collections: ["col-1", "col-2"] });
+    expect(JSON.parse(calls[1].body!)).toEqual({ input: "Domanda libera" });
   });
 
   it("sends Accept-Language from the active locale and parses structured ApiError code/params", async () => {

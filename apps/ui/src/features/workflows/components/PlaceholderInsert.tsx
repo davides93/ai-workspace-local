@@ -4,7 +4,7 @@ import type { StepDraft } from "../model/steps";
 
 import { t } from "../../../shared/i18n";
 /** Inserts a `{{…}}` placeholder where the cursor is in the field `targetId`. */
-export function PlaceholderInsert({ targetId, value, onChange, before, inputKeys, quoted }: {
+export function PlaceholderInsert({ targetId, value, onChange, before, inputKeys, quoted, inLoop }: {
   targetId: string;
   value: string;
   onChange: (next: string) => void;
@@ -13,6 +13,8 @@ export function PlaceholderInsert({ targetId, value, onChange, before, inputKeys
   inputKeys: string[];
   /** The text is JSON: the placeholder is inserted as is, the author puts the quotes. */
   quoted?: boolean;
+  /** Inside a foreach step: expose `{{item}}`, `{{item.field}}`, and `{{index}}`. */
+  inLoop?: boolean;
 }) {
   const id = useId();
   const insert = (text: string) => {
@@ -34,6 +36,13 @@ export function PlaceholderInsert({ targetId, value, onChange, before, inputKeys
         }}
       >
         <option value="">{t("workflows.inserisci_segnaposto")}</option>
+        {inLoop && (
+          <optgroup label={t("workflows.loop_placeholders")}>
+            <option value="{{item}}">{"{{item}}"} · {t("workflows.placeholder_item")}</option>
+            <option value={`{{item.${t("workflows.example_field")}}}`}>{`{{item.${t("workflows.example_field")}}}`} · {t("workflows.placeholder_item_field")}</option>
+            <option value="{{index}}">{"{{index}}"} · {t("workflows.placeholder_index")}</option>
+          </optgroup>
+        )}
         {inputKeys.length > 0 && <optgroup label={t("workflows.input_del_workflow")}>{inputKeys.map((k) => <option key={k} value={`{{inputs.${k}}}`}>{`{{inputs.${k}}}`}</option>)}</optgroup>}
         {before.length > 0 && <optgroup label={t("workflows.risultato_dei_passi_precedenti")}>{before.map((s) => <option key={s.id} value={`{{steps.${s.id}.output}}`}>{`{{steps.${s.id}.output}}`}</option>)}</optgroup>}
         {before.length > 0 && <optgroup label={t("workflows.risultato_come_json_aggiungi_campo")}>{before.map((s) => <option key={s.id} value={`{{steps.${s.id}.json}}`}>{`{{steps.${s.id}.json}}`}</option>)}</optgroup>}

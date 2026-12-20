@@ -183,6 +183,8 @@ async fn diagnostics_have_what_support_needs_and_none_of_the_secrets_or_the_cont
             profile: None,
             mode: None,
             routing_mode: None,
+            inference_overrides: None,
+            system_prompt: None,
         })
         .unwrap();
     e.0.store

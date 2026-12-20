@@ -2,6 +2,7 @@ import { RUN_ERROR_MESSAGE, type ChatMessage } from "../../../shared/api/types";
 import { A2UI_ACTION_NAME, applyA2ui, describeAction, renderUiToMessages } from "../a2ui";
 import { ASK_TOOL, HANDOVER_TOOL, parseHandoverArgs, parseQuestionArgs, parseQuestionResult, parseSecretArgs, parseSecretResult, SECRET_TOOL } from "../../ask/model";
 import { CHECK, checkText, FORMAT_CHECK, formatCheckText, HANDOFF, handoffText, SELF_CHECK, selfCheckText, type Item, type ToolImage, type ToolItem } from "./items";
+import { latestTurnCitations, parseKbSearchResult } from "./citations";
 import { runErrorCode } from "./runNotice";
 import { resultStatus } from "./tools";
 
@@ -39,7 +40,10 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
     } else if (m.role === "user") items.push({ kind: "user", id: m.id, text: m.content, ...(m.attachments?.length ? { attachments: m.attachments } : {}) });
     else if (m.role === "assistant") {
       if (m.reasoning) items.push({ kind: "reasoning", id: `${m.id}-r`, text: m.reasoning, streaming: false });
-      if (m.content) items.push({ kind: "text", id: m.id, text: m.content, streaming: false });
+      if (m.content) {
+        const citations = latestTurnCitations(items);
+        items.push({ kind: "text", id: m.id, text: m.content, streaming: false, ...(citations ? { citations } : {}) });
+      }
       for (const tc of m.tool_calls ?? []) {
         const images = opts.images?.(tc.id);
         items.push({ kind: "tool", id: tc.id, name: tc.name, args: tc.arguments, status: "interrupted", ...(images?.length ? { images } : {}) });
@@ -66,6 +70,10 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
         // A question or a request for a secret is shown as the line it became: what was asked and how it ended.
         else if (card.name === ASK_TOOL || card.name === HANDOVER_TOOL) replaceWithQuestion(items, idx, card);
         else if (card.name === SECRET_TOOL) replaceWithSecret(items, idx, card);
+        else if (card.name === "kb_search" && card.status === "done") {
+          const citations = parseKbSearchResult(m.content, card.args);
+          if (citations.length > 0) card.citations = citations;
+        }
       }
     }
   }

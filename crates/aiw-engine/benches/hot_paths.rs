@@ -225,6 +225,8 @@ fn session(i: usize) -> Session {
         profile: None,
         mode: None,
         routing_mode: None,
+        inference_overrides: None,
+        system_prompt: None,
     }
 }
 

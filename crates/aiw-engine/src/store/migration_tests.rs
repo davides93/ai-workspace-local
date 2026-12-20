@@ -597,6 +597,8 @@ fn deleting_a_session_cascades_to_compaction_checkpoints() {
         profile: None,
         mode: None,
         routing_mode: None,
+        inference_overrides: None,
+        system_prompt: None,
     };
     s.upsert_session(&ses).unwrap();
     s.upsert_compaction_checkpoint("ses_del", 5, "Summary up to 5").unwrap();
