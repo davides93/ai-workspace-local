@@ -191,7 +191,8 @@ impl Engine {
         };
 
         let switched = current_id.is_some_and(|cid| cid != target_session.id);
-        let run_id = self.start_run_from(&target_session.id, req.input, req.kind.as_deref(), req.thinking, req.attachments, origin).await?;
+        let run_id =
+            self.start_run_from(&target_session.id, req.input, req.kind.as_deref(), req.thinking, None, req.attachments, origin).await?;
         let user_message_id = self.0.store.last_user_message_id(&target_session.id).ok().flatten();
         let fresh_session = self.session(&target_session.id)?;
 
@@ -223,7 +224,7 @@ impl Engine {
 
         let (_topic_id, topic_label) = infer_topic(&prompt);
         let new_session = self.create_routed_thread(&source.agent_id, &prompt, Some(topic_label), Some(session_id.to_string()))?;
-        let run_id = self.start_run_from(&new_session.id, prompt, None, None, vec![], origin).await?;
+        let run_id = self.start_run_from(&new_session.id, prompt, None, None, None, vec![], origin).await?;
         let fresh = self.session(&new_session.id)?;
         Ok(SplitSessionResult { session: fresh, run_id: Some(run_id) })
     }
