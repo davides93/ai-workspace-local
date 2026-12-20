@@ -358,6 +358,11 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/worktree", get(worktree_status).delete(worktree_discard))
         .route("/api/sessions/{id}/worktree/apply", post(worktree_apply))
         .route("/api/sessions/{id}/messages", get(messages))
+        .route("/api/sessions/{id}/versions", get(session_versions))
+        .route("/api/sessions/{id}/messages/{mid}/edit", post(edit_message))
+        .route("/api/sessions/{id}/messages/{mid}/regenerate", post(regenerate_message))
+        .route("/api/sessions/{id}/messages/{mid}/versions", get(message_versions))
+        .route("/api/sessions/{id}/messages/{mid}/versions/{vid}/activate", post(activate_message_version))
         .route("/api/sessions/{id}/attachments/{attachment_id}", get(get_attachment))
         .route("/api/sessions/{id}/messages/{mid}/feedback", put(set_feedback).delete(delete_feedback))
         .route("/api/sessions/{id}/feedback", get(session_feedback))
@@ -385,6 +390,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/active-run", get(active_run))
         .route("/api/sessions/{id}/images", get(session_images))
         .route("/api/sessions/{id}/runs", post(start_run).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
+        .route("/api/sessions/{id}/runs/retry", post(retry_run))
         .route("/api/sessions/{id}/checkpoints", get(session_checkpoints))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/checkpoint", get(run_checkpoint))
@@ -1116,6 +1122,65 @@ async fn import_sessions(
     let e = s.engine.clone();
     let out = tokio::task::spawn_blocking(move || e.import_sessions(&req)).await.map_err(Error::other)??;
     ok(out)
+}
+#[derive(Deserialize)]
+struct EditMessageBody {
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+}
+async fn edit_message(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<EditMessageBody>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, Some(origin)).await?}))
+}
+#[derive(Deserialize, Default)]
+struct ThinkingBody {
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+}
+async fn regenerate_message(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<ThinkingBody>>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    let thinking = body.and_then(|b| b.0.thinking);
+    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, thinking, Some(origin)).await?}))
+}
+async fn retry_run(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    body: Option<Json<ThinkingBody>>,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    let thinking = body.and_then(|b| b.0.thinking);
+    ok(json!({"run_id": s.engine.retry_run(&id, thinking, Some(origin)).await?}))
+}
+async fn message_versions(
+    State(s): State<AppState>,
+    Path((id, mid)): Path<(String, String)>,
+) -> ApiResult<aiw_core::api::TurnVersionsResponse> {
+    ok(s.engine.message_versions(&id, &mid)?)
+}
+async fn session_versions(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<std::collections::HashMap<String, aiw_core::api::TurnVersionsResponse>> {
+    ok(s.engine.session_versions(&id)?)
+}
+async fn activate_message_version(
+    State(s): State<AppState>,
+    Path((id, mid, vid)): Path<(String, String, String)>,
+) -> ApiResult<aiw_core::api::TurnVersionsResponse> {
+    ok(s.engine.activate_message_version(&id, &mid, &vid)?)
 }
 #[derive(Deserialize)]
 struct FeedbackBody {

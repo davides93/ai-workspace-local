@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef, type ReactNode } from "react";
 import { ErrorState, Icon, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
-import type { ApprovalRequest } from "../../../shared/api/types";
+import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
 import { itemKey, type Item } from "../model/items";
 import { coldBefore, tailSignature } from "../model/scroll";
 import type { RunNoticeInfo } from "../model/runNotice";
@@ -34,6 +34,14 @@ interface Props {
   feedback?: FeedbackController;
   /** Fork a new thread starting at this message. */
   onBranch?: (messageId: string) => void;
+  /** Edit a persisted user message in place. */
+  onEdit?: (messageId: string, content: string) => Promise<boolean> | void;
+  /** Regenerate an assistant reply in place. */
+  onRegenerate?: (messageId: string) => void;
+  /** Turn version metadata keyed by message ID. */
+  versions?: Record<string, TurnVersionsResponse>;
+  /** Switch a turn to a saved version snapshot. */
+  onSwitchVersion?: (messageId: string, versionId: string) => void;
   /** Something that belongs to the conversation after its last row (a proposal waiting for an answer). */
   footer?: ReactNode;
 }
@@ -44,7 +52,7 @@ interface Props {
  * region of the view tells when a reply starts and ends.
  */
 export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-  { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, footer },
+  { items, state, onRetry, busy, respondingId, onRespond, onAction, notice, empty, sessionKey, feedback, onBranch, onEdit, onRegenerate, versions, onSwitchVersion, footer },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -68,6 +76,10 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
             <ItemView
               key={itemKey(it, i)} it={it} cold={i < cold} sessionId={sessionKey ?? undefined} onRespond={onRespond} onAction={onAction} busy={busy} respondingId={respondingId}
               onBranch={onBranch}
+              onEdit={onEdit}
+              onRegenerate={onRegenerate}
+              versions={it.kind === "text" ? versions?.[it.id] : undefined}
+              onSwitchVersion={onSwitchVersion}
               {...(it.kind === "text" && feedback
                 ? {
                     rateable: feedback.rateable.has(it.id), rating: feedback.ratings.get(it.id), ratePending: feedback.pendingId === it.id,
@@ -76,7 +88,7 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
                 : {})}
             />
           ))}
-          {state.status === "ready" && notice && <RunNote info={notice} />}
+          {state.status === "ready" && notice && <RunNote info={notice} busy={busy} />}
           {state.status === "ready" && footer}
         </div>
       </div>
