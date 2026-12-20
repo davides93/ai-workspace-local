@@ -393,7 +393,7 @@ test.describe("update notice", () => {
   test("in the rail it opens the updater in a dialog (the settings page is not there); in developer mode it is a link to the settings", async ({ page }) => {
     // The demo finds a new version when asked to check; the notice is in the rail as soon as there is one.
     await openApp(page, "/settings", { mode: "developer" });
-    await page.getByRole("button", { name: "Controlla ora" }).click();
+    await page.locator(".upd").getByRole("button", { name: "Controlla ora" }).click();
     const rail = page.getByRole("navigation", { name: "Sezioni" });
     await expect(rail.getByRole("link", { name: /^Aggiornamento .*disponibile/ })).toHaveAttribute("href", "#/settings");
 
