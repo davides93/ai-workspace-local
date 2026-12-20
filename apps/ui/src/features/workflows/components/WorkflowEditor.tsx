@@ -73,6 +73,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const issues = useMemo(
     () => (plain ? validateDraft(plain, {
       agents: (agents.data ?? []).map((a) => a.id), teams: (teams.data ?? []).map((t) => t.id), profiles: (profiles.data ?? []).map((p) => p.id), tools: (tools.data ?? []).map((t) => t.name),
+      toolSchemas: Object.fromEntries((tools.data ?? []).map((t) => [t.name, t.parameters])),
       workflows: list.map((w) => w.id), selfId: isNew ? liveId : workflowId,
     }) : []),
     [plain, agents.data, teams.data, profiles.data, tools.data, list, isNew, liveId, workflowId],
