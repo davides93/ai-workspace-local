@@ -823,11 +823,25 @@ export interface SessionsQuery {
   include_archived?: boolean;
 }
 
+export interface InferenceOverrides {
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  context?: number;
+}
+
+export interface RunOverrides {
+  inference_overrides?: InferenceOverrides;
+  system_prompt?: string;
+}
+
 export interface SessionPatchInput {
   title?: string;
   profile?: string | null;
   mode?: PolicyMode | null;
   routing_mode?: RoutingMode | null;
+  inference_overrides?: InferenceOverrides | null;
+  system_prompt?: string | null;
   pinned?: boolean;
   archived?: boolean;
   topic?: string | null;
@@ -872,6 +886,10 @@ export interface Session {
   routing_mode?: RoutingMode;
   /** True when the session lives only in memory (temporary chat) and has not been saved to history. */
   ephemeral?: boolean;
+  /** Sampling and context overrides chosen for this conversation only; absent: the profile's own parameters. */
+  inference_overrides?: InferenceOverrides;
+  /** System prompt override chosen for this conversation only; absent: the agent's own system prompt. */
+  system_prompt?: string;
 }
 
 export interface WorktreeInfo {
@@ -1545,6 +1563,38 @@ export interface McpPromptInfo {
 export interface McpPromptResult {
   description: string;
   text: string;
+}
+
+/** A personal saved prompt template (`GET /api/prompts`). */
+export interface SavedPrompt {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  tags: string[];
+  pinned: boolean;
+  updated_at: string;
+}
+
+/** Body of `POST /api/prompts`. */
+export interface SavedPromptCreate {
+  slug: string;
+  title: string;
+  description?: string;
+  body: string;
+  tags?: string[];
+  pinned?: boolean;
+}
+
+/** Body of `PATCH /api/prompts/{id}`. */
+export interface SavedPromptPatch {
+  slug?: string;
+  title?: string;
+  description?: string;
+  body?: string;
+  tags?: string[];
+  pinned?: boolean;
 }
 
 /** A question an MCP server asks the person during a run: a flat form (`GET /api/mcp/elicitations`). */

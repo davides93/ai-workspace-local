@@ -296,6 +296,8 @@ fn session_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
         mode: None,
         routing_mode: None,
         ephemeral: false,
+        inference_overrides: None,
+        system_prompt: None,
     })
 }
 
@@ -956,6 +958,22 @@ impl Store {
                 "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
                  ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
                 params!["session_routing_mode", s.id, serde_json::to_string(rm)?, now],
+            )
+            .map_err(db)?;
+        }
+        if let Some(ov) = &s.inference_overrides {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params!["session_inference_overrides", s.id, serde_json::to_string(ov)?, now],
+            )
+            .map_err(db)?;
+        }
+        if let Some(sp) = &s.system_prompt {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params!["session_system_prompt", s.id, serde_json::to_string(sp)?, now],
             )
             .map_err(db)?;
         }
@@ -1915,6 +1933,8 @@ mod tests {
             mode: None,
             routing_mode: None,
             ephemeral: false,
+            inference_overrides: None,
+            system_prompt: None,
         };
         s.upsert_session(&ses).unwrap();
         let m = |id: &str| ChatMessage {

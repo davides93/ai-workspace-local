@@ -35,9 +35,9 @@ export interface CommandDeps {
 }
 
 /**
- * Sections and actions of the command palette. In the simple interface «Vai a» lists the chat only, «Nuova sessione» starts
- * one with the Assistente and «Scarica un modello» opens the chat with the request typed in the message box (the Modelli
- * page is not there); developer mode is as it always was.
+ * Sections and actions of the command palette. In the simple interface «Vai a» lists the five simple sections,
+ * «Nuova sessione» starts one with the Assistente and «Scarica un modello» opens `/models/explore` directly;
+ * developer mode is as it always was.
  */
 export function buildCommands(d: CommandDeps): Command[] {
   const { mode } = d;
@@ -70,7 +70,7 @@ export function buildCommands(d: CommandDeps): Command[] {
     },
     {
       id: "download-model", label: t("shell.cmd_download_model"), group: "actions", icon: "download", keywords: splitKeywords(t("shell.cmd_download_model_kw")),
-      run: () => (mode === "simple" ? d.askInChat(t("shell.cmd_download_model_prompt")) : d.go("/models/explore")),
+      run: () => d.go("/models/explore"),
     },
     ...(mode === "developer" ? [{ id: "detect-runtimes", label: t("shell.cmd_detect_runtimes"), group: "actions" as const, icon: "refresh", keywords: splitKeywords(t("shell.cmd_detect_runtimes_kw")), run: d.refreshRuntimes }] : []),
     mode === "simple"

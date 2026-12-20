@@ -252,6 +252,81 @@ describe("validateDraft", () => {
     expect(hasErrors(issues)).toBe(false);
     expect(issues.some((i) => i.scope === "steps")).toBe(true);
   });
+
+  it("flags missing required tool parameters from tool.parameters", () => {
+    const toolSchemas = {
+      read_file: {
+        type: "object",
+        required: ["path"],
+        properties: { path: { type: "string" }, limit: { type: "integer" } },
+      },
+    };
+    const missing = validateDraft(
+      base({ steps: [{ id: "r", kind: "tool", tool: "read_file", args: "{}" }] }),
+      { ...ctx, toolSchemas },
+    );
+    expect(hasErrors(missing)).toBe(true);
+    expect(find(missing, "args").some((i) => i.level === "error" && i.message.includes("path"))).toBe(true);
+
+    const present = validateDraft(
+      base({ steps: [{ id: "r", kind: "tool", tool: "read_file", args: '{"path": "README.md"}' }] }),
+      { ...ctx, toolSchemas },
+    );
+    expect(hasErrors(present)).toBe(false);
+  });
+
+  it("recursively validates inner steps inside foreach and parallel", () => {
+    const toolSchemas = {
+      read_file: { type: "object", required: ["path"], properties: { path: { type: "string" } } },
+    };
+    const loopErr = validateDraft(
+      base({
+        steps: [{
+          id: "f",
+          kind: "foreach",
+          items: "[1, 2]",
+          body: JSON.stringify({ id: "inner", kind: "tool", tool: "read_file", args: {} }),
+        }],
+      }),
+      { ...ctx, toolSchemas },
+    );
+    expect(hasErrors(loopErr)).toBe(true);
+    expect(find(loopErr, "body").some((i) => i.level === "error" && i.message.includes("path"))).toBe(true);
+
+    // Loop placeholders {{item}} and {{index}} are allowed inside foreach body
+    const loopOk = validateDraft(
+      base({
+        steps: [{
+          id: "f",
+          kind: "foreach",
+          items: "[1, 2]",
+          body: JSON.stringify({ id: "inner", kind: "agent", agent: "operator", prompt: "Process {{item}} at {{index}}" }),
+        }],
+      }),
+      ctx,
+    );
+    expect(loopOk).toEqual([]);
+
+    // Parallel branches validate missing prompts, unknown agents, and required tool args
+    const parIssues = validateDraft(
+      base({
+        steps: [{
+          id: "p",
+          kind: "parallel",
+          steps: JSON.stringify([
+            { id: "b1", kind: "agent", agent: "ghost", prompt: "" },
+            { id: "b2", kind: "tool", tool: "read_file", args: {} },
+          ]),
+        }],
+      }),
+      { ...ctx, toolSchemas },
+    );
+    expect(hasErrors(parIssues)).toBe(true);
+    const branchIssues = find(parIssues, "steps");
+    expect(branchIssues.some((i) => i.level === "error" && i.message.includes("b1"))).toBe(true);
+    expect(branchIssues.some((i) => i.level === "warn" && i.message.includes("ghost"))).toBe(true);
+    expect(branchIssues.some((i) => i.level === "error" && i.message.includes("path"))).toBe(true);
+  });
 });
 
 describe("stable row ids", () => {

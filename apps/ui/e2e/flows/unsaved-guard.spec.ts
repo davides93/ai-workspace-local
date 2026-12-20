@@ -82,6 +82,7 @@ test.describe("unsaved guard", () => {
   test("SuiteDetail: editing JSON prompts before switching eval tabs", async ({ page }) => {
     await openApp(page, "/evals/suites", { mode: "developer" });
 
+    await page.getByRole("button", { name: "JSON", exact: true }).click();
     const editor = page.getByRole("textbox", { name: "Suite" });
     await expect(editor).toBeVisible();
     const current = await editor.inputValue();
