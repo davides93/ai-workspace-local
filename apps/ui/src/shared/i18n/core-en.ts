@@ -28,7 +28,7 @@ export const coreEn: Partial<Record<MessageKey, string>> = {
   "inbox.dal_tuo_assistente": "From your assistant",
   "documents.documenti": "Documents",
   "browser.view_title": "The agent's computer",
-  "collab.open": "Your collaborators",
+  "collab.open": "Background tasks",
   "containers.voce_menu": "A computer for your agents",
   "settings.privacy_solo_locale": "Strict offline mode",
   "settings.privacy_solo_locale_dettaglio": "Blocks cloud models, web search, automatic updates, and proactive web reading.",

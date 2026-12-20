@@ -1719,6 +1719,25 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
 }
 
 impl crate::Engine {
+    /// The per-run web search choice actually applied: `on` counts as `off` when the session routes
+    /// «Solo locale» or the workspace privacy is `strict` (web search sends the query off the device).
+    /// `on` never grants the tool by itself either: the agent must already list `web_search`.
+    pub(crate) fn effective_web_search(
+        &self,
+        session_id: &str,
+        requested: Option<aiw_core::api::WebSearchMode>,
+    ) -> Option<aiw_core::api::WebSearchMode> {
+        use aiw_core::api::WebSearchMode;
+        if requested != Some(WebSearchMode::On) {
+            return requested;
+        }
+        let strict = self.privacy_defaults().mode == aiw_runtimes::PrivacyMode::Strict;
+        if strict || self.routing_mode_for_session(Some(session_id)) == RoutingMode::LocalOnly {
+            return Some(WebSearchMode::Off);
+        }
+        requested
+    }
+
     /// Layered workspace/global cloud privacy defaults (`privacy.cloud_masking_mode`, `privacy.cloud_image_policy`).
     pub(crate) fn privacy_defaults(&self) -> aiw_runtimes::PrivacyDefaults {
         let mode = self
