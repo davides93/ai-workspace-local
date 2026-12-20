@@ -359,8 +359,8 @@ fn tool_allowed_for_run(input: &RunInput, tool: &dyn Tool) -> bool {
     if name == WEB_SEARCH_TOOL {
         match input.web_search {
             Some(WebSearchMode::Off) => return false,
-            Some(WebSearchMode::On) => return true,
-            Some(WebSearchMode::Auto) | None => {}
+            // `on` never widens the allowlist: the agent (or subagent) must already list `web_search`.
+            Some(WebSearchMode::On) | Some(WebSearchMode::Auto) | None => {}
         }
     }
     input.agent.tools.iter().any(|n| n == name || (n == "*" && !tool.explicit_grant()))

@@ -359,6 +359,8 @@ pub(crate) struct Inner {
     /// The key of the secrets at rest and what it says about them (see [`vault`]).
     pub vault: Arc<vault::Vault>,
     pub runs: Mutex<HashMap<String, RunHandle>>,
+    /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
+    pub turn_thinking: Mutex<HashMap<String, ThinkingMode>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
@@ -629,6 +631,7 @@ impl Engine {
             pair_guard: Default::default(),
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
+            turn_thinking: Default::default(),
             secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
@@ -2416,6 +2419,314 @@ impl Engine {
         self.0.store.messages(session_id)
     }
 
+    // ------------------------------------------------------------------ turn edit, regenerate, retry, versions
+    fn is_real_user_message(m: &ChatMessage) -> bool {
+        m.role == "user" && !matches!(m.name.as_deref(), Some("aiw.self_check" | "aiw.format_check" | "aiw.check" | "aiw.handoff"))
+    }
+
+    fn resolve_turn_anchor(msgs: &[(i64, ChatMessage)], message_id: &str) -> Result<usize> {
+        let idx = msgs
+            .iter()
+            .position(|(_, m)| m.id == message_id)
+            .ok_or_else(|| Error::NotFound(format!("messaggio {message_id} non trovato")))?;
+        if Self::is_real_user_message(&msgs[idx].1) {
+            return Ok(idx);
+        }
+        (0..idx)
+            .rev()
+            .find(|&i| Self::is_real_user_message(&msgs[i].1))
+            .ok_or_else(|| Error::Invalid("nessun messaggio utente precedente per questo turno".into()))
+    }
+
+    fn ensure_no_active_run(&self, session_id: &str) -> Result<()> {
+        if self.active_run(session_id).is_some() {
+            return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
+        }
+        Ok(())
+    }
+
+    fn build_turn_versions(
+        &self,
+        session_id: &str,
+        msgs: &[(i64, ChatMessage)],
+        anchor_idx: usize,
+    ) -> Result<aiw_core::api::TurnVersionsResponse> {
+        let anchor_id = &msgs[anchor_idx].1.id;
+        let live_tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
+        let live_json = serde_json::to_string(&live_tail)?;
+        let saved = self.0.store.turn_versions(session_id, anchor_id)?;
+        let mut versions = Vec::with_capacity(saved.len() + 1);
+        let mut active_index = None;
+        for (i, row) in saved.iter().enumerate() {
+            let active = row.messages_json == live_json;
+            if active {
+                active_index = Some(i + 1);
+            }
+            versions.push(aiw_core::api::TurnVersionSummary {
+                id: row.id.clone(),
+                index: i + 1,
+                created_at: row.created_at.clone(),
+                active,
+            });
+        }
+        if active_index.is_none() {
+            let idx = saved.len() + 1;
+            let created_at = live_tail.last().map(|m| m.created_at.clone()).unwrap_or_else(now_rfc3339);
+            versions.push(aiw_core::api::TurnVersionSummary { id: "current".into(), index: idx, created_at, active: true });
+            active_index = Some(idx);
+        }
+        Ok(aiw_core::api::TurnVersionsResponse {
+            anchor_message_id: anchor_id.clone(),
+            active_index: active_index.unwrap_or(1),
+            total: versions.len(),
+            versions,
+        })
+    }
+
+    /// Snapshots the replaced tail, edits a persisted user message in place, truncates later rows,
+    /// invalidates any stale compaction checkpoint, and starts a new run without duplicating the user bubble.
+    pub async fn edit_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        content: String,
+        thinking: Option<ThinkingMode>,
+        origin: Option<RunOrigin>,
+    ) -> Result<String> {
+        self.0.store.session(session_id)?;
+        self.ensure_no_active_run(session_id)?;
+        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let idx = msgs
+            .iter()
+            .position(|(_, m)| m.id == message_id)
+            .ok_or_else(|| Error::NotFound(format!("messaggio {message_id} non trovato")))?;
+        if !Self::is_real_user_message(&msgs[idx].1) {
+            return Err(Error::Invalid("si possono modificare solo i messaggi dell'utente".into()));
+        }
+        let has_attachments = msgs[idx].1.attachments.as_ref().is_some_and(|a| !a.is_empty());
+        if content.trim().is_empty() && !has_attachments {
+            return Err(Error::Invalid("messaggio vuoto".into()));
+        }
+        let tail: Vec<ChatMessage> = msgs[idx..].iter().map(|(_, m)| m.clone()).collect();
+        self.0.store.save_turn_version(session_id, message_id, &tail)?;
+
+        let (user_seq, mut updated) = msgs[idx].clone();
+        updated.content = content;
+        if updated.name.as_deref() == Some(BLOCKED_PROMPT_MESSAGE) {
+            updated.name = None;
+        }
+        self.0.store.replace_message(session_id, &updated)?;
+        if let Some((_, next_msg)) = msgs.get(idx + 1) {
+            self.0.store.remove_messages_from(session_id, &next_msg.id)?;
+        }
+        self.0.store.invalidate_compaction_checkpoint_from(session_id, user_seq)?;
+        let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(message_id).copied());
+        self.start_run_body(
+            session_id,
+            updated.content.clone(),
+            updated.name.clone(),
+            0,
+            effective_thinking,
+            None,
+            vec![],
+            origin,
+            None,
+            None,
+            vec![],
+            Some((user_seq, updated)),
+        )
+        .await
+    }
+
+    /// Snapshots the target assistant turn, truncates from that turn's assistant output onward,
+    /// invalidates any stale compaction checkpoint, and re-runs the preceding user prompt with its
+    /// original attachments and thinking mode.
+    pub async fn regenerate_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        thinking: Option<ThinkingMode>,
+        origin: Option<RunOrigin>,
+    ) -> Result<String> {
+        self.0.store.session(session_id)?;
+        self.ensure_no_active_run(session_id)?;
+        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let idx = msgs
+            .iter()
+            .position(|(_, m)| m.id == message_id)
+            .ok_or_else(|| Error::NotFound(format!("messaggio {message_id} non trovato")))?;
+        if msgs[idx].1.role != "assistant" {
+            return Err(Error::Invalid("si possono rigenerare solo le risposte dell'assistente".into()));
+        }
+        let anchor_idx = Self::resolve_turn_anchor(&msgs, message_id)?;
+        let (anchor_seq, anchor_msg) = msgs[anchor_idx].clone();
+        let tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
+        self.0.store.save_turn_version(session_id, &anchor_msg.id, &tail)?;
+
+        if let Some((cut_seq, cut_msg)) = msgs.get(anchor_idx + 1) {
+            self.0.store.remove_messages_from(session_id, &cut_msg.id)?;
+            self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
+        }
+        let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        self.start_run_body(
+            session_id,
+            anchor_msg.content.clone(),
+            anchor_msg.name.clone(),
+            0,
+            effective_thinking,
+            None,
+            vec![],
+            origin,
+            None,
+            None,
+            vec![],
+            Some((anchor_seq, anchor_msg)),
+        )
+        .await
+    }
+
+    /// Removes trailing `aiw.run_error` rows and incomplete assistant/tool output after the last user prompt,
+    /// invalidates any stale compaction checkpoint, and restarts the last user prompt in place.
+    pub async fn retry_run(&self, session_id: &str, thinking: Option<ThinkingMode>, origin: Option<RunOrigin>) -> Result<String> {
+        self.0.store.session(session_id)?;
+        self.ensure_no_active_run(session_id)?;
+        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let anchor_idx = msgs
+            .iter()
+            .rposition(|(_, m)| Self::is_real_user_message(m))
+            .ok_or_else(|| Error::Invalid("nessun messaggio utente da riprovare in questa sessione".into()))?;
+        let (anchor_seq, mut anchor_msg) = msgs[anchor_idx].clone();
+        if anchor_msg.name.as_deref() == Some(BLOCKED_PROMPT_MESSAGE) {
+            anchor_msg.name = None;
+            self.0.store.replace_message(session_id, &anchor_msg)?;
+        }
+        if let Some((cut_seq, cut_msg)) = msgs.get(anchor_idx + 1) {
+            self.0.store.remove_messages_from(session_id, &cut_msg.id)?;
+            self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
+        }
+        let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        self.start_run_body(
+            session_id,
+            anchor_msg.content.clone(),
+            anchor_msg.name.clone(),
+            0,
+            effective_thinking,
+            None,
+            vec![],
+            origin,
+            None,
+            None,
+            vec![],
+            Some((anchor_seq, anchor_msg)),
+        )
+        .await
+    }
+
+    /// Lists saved and active versions for the turn containing `message_id`.
+    pub fn message_versions(&self, session_id: &str, message_id: &str) -> Result<aiw_core::api::TurnVersionsResponse> {
+        self.0.store.session(session_id)?;
+        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let anchor_idx = Self::resolve_turn_anchor(&msgs, message_id)?;
+        self.build_turn_versions(session_id, &msgs, anchor_idx)
+    }
+
+    /// Batch map of message ID -> version metadata for turns in `session_id` that have > 1 version.
+    pub fn session_versions(&self, session_id: &str) -> Result<HashMap<String, aiw_core::api::TurnVersionsResponse>> {
+        self.0.store.session(session_id)?;
+        let anchors = self.0.store.session_turn_version_anchors(session_id)?;
+        if anchors.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let anchor_set: HashSet<String> = anchors.into_iter().collect();
+        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let mut out = HashMap::new();
+        for (i, (_, m)) in msgs.iter().enumerate() {
+            if !anchor_set.contains(&m.id) {
+                continue;
+            }
+            let info = self.build_turn_versions(session_id, &msgs, i)?;
+            if info.total <= 1 {
+                continue;
+            }
+            out.insert(m.id.clone(), info.clone());
+            for (_, follower) in msgs.iter().skip(i + 1) {
+                if Self::is_real_user_message(follower) {
+                    break;
+                }
+                if follower.role == "assistant" {
+                    out.insert(follower.id.clone(), info.clone());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Restores a previously saved turn version snapshot in place, archiving the current live tail first.
+    pub fn activate_message_version(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        version_id: &str,
+    ) -> Result<aiw_core::api::TurnVersionsResponse> {
+        let mut session = self.0.store.session(session_id)?;
+        self.ensure_no_active_run(session_id)?;
+        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let anchor_idx = Self::resolve_turn_anchor(&msgs, message_id)?;
+        let (anchor_seq, anchor_msg) = msgs[anchor_idx].clone();
+        let live_tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
+        self.0.store.save_turn_version(session_id, &anchor_msg.id, &live_tail)?;
+
+        let row = self
+            .0
+            .store
+            .turn_version(session_id, &anchor_msg.id, version_id)?
+            .ok_or_else(|| Error::NotFound(format!("versione {version_id} non trovata")))?;
+        let target_msgs: Vec<ChatMessage> = serde_json::from_str(&row.messages_json)?;
+        self.0.store.remove_messages_from(session_id, &anchor_msg.id)?;
+        self.0.store.invalidate_compaction_checkpoint_from(session_id, anchor_seq)?;
+        self.0.store.append_messages(session_id, &target_msgs)?;
+        session.updated_at = now_rfc3339();
+        self.0.store.upsert_session(&session)?;
+
+        let updated_msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let updated_anchor = Self::resolve_turn_anchor(&updated_msgs, &anchor_msg.id)?;
+        self.build_turn_versions(session_id, &updated_msgs, updated_anchor)
+    }
+
+    #[doc(hidden)]
+    pub fn append_test_messages(&self, session_id: &str, msgs: &[ChatMessage]) {
+        self.0.store.append_messages(session_id, msgs).unwrap();
+    }
+
+    #[doc(hidden)]
+    pub fn insert_test_active_run(&self, session_id: &str) -> String {
+        let rid = new_id("run");
+        self.0.runs.lock().unwrap().insert(
+            rid.clone(),
+            RunHandle {
+                session_id: Some(session_id.into()),
+                cancel: CancellationToken::new(),
+                events: vec![],
+                images: vec![],
+                done: false,
+                persisted: false,
+                origin: None,
+                ephemeral: false,
+            },
+        );
+        rid
+    }
+
+    #[doc(hidden)]
+    pub fn upsert_test_compaction_checkpoint(&self, session_id: &str, up_to_seq: i64, summary: &str) {
+        self.0.store.upsert_compaction_checkpoint(session_id, up_to_seq, summary).unwrap();
+    }
+
+    #[doc(hidden)]
+    pub fn has_compaction_checkpoint(&self, session_id: &str) -> bool {
+        self.0.store.compaction_checkpoint(session_id).unwrap().is_some()
+    }
+
     // ------------------------------------------------------------------ feedback
     /// Rates an assistant message (1 = good, -1 = bad) with an optional note; rating the same
     /// message again replaces the previous rating.
@@ -3079,6 +3390,7 @@ impl Engine {
             app_context,
             task,
             knowledge_collections,
+            None,
         ))
     }
 
@@ -3096,6 +3408,7 @@ impl Engine {
         app_context: Option<String>,
         task: Option<bgtasks::Seed>,
         knowledge_collections: Vec<String>,
+        existing_user_msg: Option<(i64, ChatMessage)>,
     ) -> Result<String> {
         let mut session = self.session(session_id)?;
         let is_temporary = session.ephemeral;
@@ -3163,16 +3476,18 @@ impl Engine {
                     .find(|(_, h)| !h.done && h.session_id.as_deref() == Some(session_id))
                     .map(|(id, h)| (id.clone(), h.cancel.clone()))
             };
-            if let Some((prev_id, prev_cancel)) = superseded {
-                if self.has_open_interaction(&prev_id) {
-                    self.decline_interactions_for_run(&prev_id);
-                    prev_cancel.cancel();
-                    for _ in 0..200 {
-                        let done = self.0.runs.lock().unwrap().get(&prev_id).is_none_or(|h| h.done);
-                        if done {
-                            break;
+            if existing_user_msg.is_none() {
+                if let Some((prev_id, prev_cancel)) = superseded {
+                    if self.has_open_interaction(&prev_id) {
+                        self.decline_interactions_for_run(&prev_id);
+                        prev_cancel.cancel();
+                        for _ in 0..200 {
+                            let done = self.0.runs.lock().unwrap().get(&prev_id).is_none_or(|h| h.done);
+                            if done {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(10)).await;
                         }
-                        tokio::time::sleep(Duration::from_millis(10)).await;
                     }
                 }
             }
@@ -3205,7 +3520,11 @@ impl Engine {
         // The files are written now that the run is registered (a second run on the session is
         // refused above, and the registration keeps it out while a PDF is read); the guard drops the
         // handle again if this fails.
-        let (attached, attached_files) = self.save_attachments(session_id, files, vision).await?;
+        let (attached, attached_files) = if let Some((_, ref existing)) = existing_user_msg {
+            (existing.attachments.clone().unwrap_or_default(), Vec::new())
+        } else {
+            self.save_attachments(session_id, files, vision).await?
+        };
         if is_temporary {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
@@ -3225,7 +3544,7 @@ impl Engine {
         if let Some(plan) = &route_plan {
             self.emit(&run_id, AgEvent::Custom { name: router::RUNTIME_EVENT.into(), value: router::runtime_event(plan, None) });
         }
-        let (checkpoint, stored_after) = if is_temporary {
+        let (checkpoint, mut stored_after) = if is_temporary {
             let temp = self.0.temporary.lock().unwrap();
             let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
             let cp = entry.compaction.clone();
@@ -3238,6 +3557,9 @@ impl Engine {
             let msgs = self.0.store.messages_with_seq(session_id, after_seq)?;
             (cp, msgs)
         };
+        if let Some((existing_seq, _)) = &existing_user_msg {
+            stored_after.retain(|(s, _)| *s < *existing_seq);
+        }
         let (mut history, mut history_seqs) = (Vec::new(), Vec::new());
         if let Some(cp) = &checkpoint {
             let [sum_user, sum_asst] = aiw_agent::summary_history_msgs(&cp.summary);
@@ -3249,17 +3571,27 @@ impl Engine {
         let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, stored_after, vision).await?;
         history.extend(recent_msgs);
         history_seqs.extend(recent_seqs);
-        let user_msg = ChatMessage {
-            id: new_id("msg"),
-            role: "user".into(),
-            content: input.clone(),
-            reasoning: None,
-            tool_calls: None,
-            tool_call_id: None,
-            name,
-            attachments: (!attached.is_empty()).then(|| attached.clone()),
-            created_at: now_rfc3339(),
+        let (user_msg, existing_seq) = if let Some((seq, msg)) = existing_user_msg {
+            (msg, Some(seq))
+        } else {
+            let msg = ChatMessage {
+                id: new_id("msg"),
+                role: "user".into(),
+                content: input.clone(),
+                reasoning: None,
+                tool_calls: None,
+                tool_call_id: None,
+                name,
+                attachments: (!attached.is_empty()).then(|| attached.clone()),
+                created_at: now_rfc3339(),
+            };
+            (msg, None)
         };
+        if !is_temporary {
+            if let Some(t) = thinking {
+                self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
+            }
+        }
         if session.title == "Nuova sessione" && user_msg.name.is_none() {
             session.title = match attached.first() {
                 Some(first) if input.trim().is_empty() => session_title(&first.name),
@@ -3271,14 +3603,21 @@ impl Engine {
         let user_msg_seq = if is_temporary {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
-            entry.append_messages(std::slice::from_ref(&user_msg));
+            if existing_seq.is_none() {
+                entry.append_messages(std::slice::from_ref(&user_msg));
+            }
             entry.session.title = session.title.clone();
             entry.session.updated_at = session.updated_at.clone();
             entry.session.last_status = session.last_status.clone();
-            entry.max_message_seq()
+            existing_seq.unwrap_or_else(|| entry.max_message_seq())
         } else {
-            self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
-            let seq = self.0.store.max_message_seq(session_id)?;
+            let seq = match existing_seq {
+                Some(seq) => seq,
+                None => {
+                    self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
+                    self.0.store.max_message_seq(session_id)?
+                }
+            };
             self.0.store.upsert_session(&session)?;
             seq
         };
@@ -3290,7 +3629,7 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
-        run_input.web_search = web_search;
+        run_input.web_search = self.effective_web_search(session_id, web_search);
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections

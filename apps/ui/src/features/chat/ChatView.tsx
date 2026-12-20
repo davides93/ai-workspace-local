@@ -329,15 +329,19 @@ export function ChatView() {
     // `input` is read from the store, not from this render, which may predate the session's own draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, noSessions, draftKey, seedTick]);
-  // What the notes of the conversation can do in the simple interface (see `NoticeAction`).
+  // What the notes of the conversation can do (see `NoticeAction`).
   const actions = useMemo<ChatActions>(
     () => ({
       askAssistant: (text) => {
         setInput(withSeed(getDraft(draftKey), text));
         setFocusTick((n) => n + 1);
       },
+      retryRun: () => {
+        log.current?.scrollToBottom();
+        void conv.retryRun();
+      },
     }),
-    [draftKey, setInput],
+    [draftKey, setInput, conv.retryRun],
   );
 
   const evictTemporarySession = useCallback((id: string) => {
@@ -395,6 +399,30 @@ export function ChatView() {
     setInput("");
     navGuard.go("/chat", { replace: true });
   }, [openId, active?.ephemeral, evictTemporarySession, navGuard, setInput]);
+
+  // Cmd+R regenerates the latest persisted assistant reply when no run is active and focus is not in an editable field.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== "r") return;
+      if (!openId || conv.running || isTemporary) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      let lastAssistantId: string | null = null;
+      for (let i = conv.items.length - 1; i >= 0; i--) {
+        const it = conv.items[i];
+        if (it.kind === "text" && !it.streaming && it.id && !it.id.startsWith("m-")) {
+          lastAssistantId = it.id;
+          break;
+        }
+      }
+      if (!lastAssistantId) return;
+      e.preventDefault();
+      log.current?.scrollToBottom();
+      void conv.regenerateMessage(lastAssistantId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openId, conv.running, isTemporary, conv.items, conv.regenerateMessage]);
 
   const latestSendRef = useRef({
     input, attachments, openId, defaultAgent, lazySending, running: conv.running, hasOpenPrompt: conv.hasOpenPrompt,
@@ -772,6 +800,16 @@ export function ChatView() {
             ref={log} items={conv.items} state={logState} onRetry={listFailed ? () => void sessions.refetch() : conv.reload} busy={conv.running} respondingId={conv.respondingId}
             onRespond={conv.respond} onAction={conv.sendAction} notice={notice} sessionKey={openId ?? (temporaryDraft ? "__temp__" : null)} feedback={feedback}
             onBranch={openId && !isTemporary ? (messageId) => branchFrom(openId, messageId) : undefined}
+            onEdit={openId && !isTemporary ? (messageId, content) => {
+              log.current?.scrollToBottom();
+              return conv.editMessage(messageId, content);
+            } : undefined}
+            onRegenerate={openId && !isTemporary ? (messageId) => {
+              log.current?.scrollToBottom();
+              void conv.regenerateMessage(messageId);
+            } : undefined}
+            versions={conv.versions}
+            onSwitchVersion={openId && !isTemporary ? (messageId, versionId) => void conv.switchVersion(messageId, versionId) : undefined}
             footer={memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined}
             empty={isTemporary ? (
               <div className="ws-hero ws-temp-empty">
