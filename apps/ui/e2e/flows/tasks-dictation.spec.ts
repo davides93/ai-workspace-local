@@ -40,7 +40,7 @@ const run = (page: Page) => page.getByRole("region", { name: "Lavori in backgrou
 
 test("the dictated words go in the box to be read, and are sent with the voice mark", async ({ page }) => {
   await fakeMicrophone(page, true);
-  await openApp(page, "/inbox", { mode: "developer" });
+  await openApp(page, "/inbox/tasks", { mode: "developer" });
   const card = run(page);
   const say = card.getByRole("textbox", { name: "Istruzione" });
   const given = card.getByRole("list", { name: "Istruzioni date" });
@@ -63,7 +63,7 @@ test("the dictated words go in the box to be read, and are sent with the voice m
 
 test("a silence leaves the box as it was and says so", async ({ page }) => {
   await fakeMicrophone(page, false);
-  await openApp(page, "/inbox", { mode: "developer" });
+  await openApp(page, "/inbox/tasks", { mode: "developer" });
   const card = run(page);
   const say = card.getByRole("textbox", { name: "Istruzione" });
   await say.fill("Resta qui.");
@@ -87,7 +87,7 @@ test("a microphone that is refused adds nothing: no instruction is sent and the 
       configurable: true,
     });
   });
-  await openApp(page, "/inbox", { mode: "developer" });
+  await openApp(page, "/inbox/tasks", { mode: "developer" });
   const card = run(page);
   const say = card.getByRole("textbox", { name: "Istruzione" });
   const given = card.getByRole("list", { name: "Istruzioni date" });
@@ -102,7 +102,7 @@ test("a microphone that is refused adds nothing: no instruction is sent and the 
 });
 
 test("a text typed by hand goes without the voice mark", async ({ page }) => {
-  await openApp(page, "/inbox", { mode: "developer" });
+  await openApp(page, "/inbox/tasks", { mode: "developer" });
   const card = run(page);
   await card.getByRole("textbox", { name: "Istruzione" }).fill("Scritto a mano.");
   await card.getByRole("button", { name: "Invia", exact: true }).click();

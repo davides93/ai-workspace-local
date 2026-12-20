@@ -25,6 +25,7 @@ pub fn agents() -> Vec<AgentProfile> {
         knowledge: vec![],
         delegate_tools: vec![],
         isolation: None,
+        harness: None,
     };
     let mut assistant = a(
         ASSISTANT_ID,
