@@ -11,6 +11,21 @@ export interface ToolImage {
   data: string;
 }
 
+/** A cited Knowledge Base passage backing an assistant answer (from live `aiw.citations` or reloaded `kb_search` tool output). */
+export interface KbCitation {
+  /** 1-based marker number referenced in assistant text (`[1]`, `[2]`, …). */
+  index: number;
+  chunk_id: string;
+  document_id?: string;
+  document_name: string;
+  collection_id?: string;
+  collection_name?: string;
+  /** 1-based passage number within the document. */
+  part: number;
+  score?: number;
+  text: string;
+}
+
 /**
  * An attachment of a user message. A message just sent still holds its bytes (`data`, base64):
  * the row shows them at once; a stored one is read from the backend when needed.
@@ -41,9 +56,9 @@ export interface MessageStats {
 /** One row of the conversation, built from stored messages (`history.ts`) or live AG-UI events (`reduce.ts`). */
 export type Item =
   | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
-  | { kind: "text"; id: string; text: string; streaming: boolean; stats?: MessageStats }
+  | { kind: "text"; id: string; text: string; streaming: boolean; stats?: MessageStats; citations?: KbCitation[] }
   | { kind: "reasoning"; id: string; text: string; streaming: boolean; startedAt?: number; endedAt?: number }
-  | { kind: "tool"; id: string; name: string; args: string; result?: string; status: ToolStatus; images?: ToolImage[]; startedAt?: number; endedAt?: number }
+  | { kind: "tool"; id: string; name: string; args: string; result?: string; status: ToolStatus; images?: ToolImage[]; citations?: KbCitation[]; startedAt?: number; endedAt?: number }
   /** `afterExternal`: the turn had read content from outside (web, browser, mail, MCP, a sub-agent) before this request. */
   | { kind: "approval"; req: ApprovalRequest; resolved?: boolean; afterExternal?: boolean }
   /**
@@ -115,6 +130,9 @@ export const PRIVACY_EVENT = "aiw.privacy";
 
 /** `name` of the custom event carrying per-message inference telemetry. */
 export const MESSAGE_STATS_EVENT = "aiw.message_stats";
+
+/** `name` of the custom event carrying structured Knowledge Base citations from `kb_search`. */
+export const CITATIONS_EVENT = "aiw.citations";
 
 /** Tool identifier used for inline cloud image consent approvals (`image_policy: "ask"`). */
 export const CLOUD_IMAGE_CONSENT_TOOL = "cloud_image_consent";

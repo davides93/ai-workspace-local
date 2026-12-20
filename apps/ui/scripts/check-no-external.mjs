@@ -17,6 +17,7 @@ import { join, extname } from "node:path";
 const ALLOWED_HOSTS = [
   [/^www\.w3\.org$/, "XML/SVG/MathML namespace identifiers (not requests)"],
   [/^react\.dev$/, "React error decoder link inside an error message (not requested)"],
+  [/^(chevrotain\.io|langium\.org|en\.wikipedia\.org)$/, "Mermaid parser (Chevrotain/Langium) error-message documentation links (not requested)"],
   [/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/, "local endpoints (engine, runtimes, Tauri)"],
   [/^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./, "private LAN addresses used as placeholders/examples"],
   [/(^|\.)(example|test|local|localhost|invalid|esempio)(\.[a-z]+)?$/, "reserved/placeholder example hostnames"],

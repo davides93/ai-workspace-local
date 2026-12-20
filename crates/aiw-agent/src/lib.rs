@@ -24,8 +24,8 @@ pub use internal::{internal_tools, InternalTool};
 pub use narrow::{narrow_sandbox, narrow_tools, narrow_tools_delegating};
 pub use policy::{Decision, Policy, PolicyRule};
 pub use runner::{
-    summary_history_msgs, to_msgs, user_msg, AgentRunner, Checkpoint, CompactionResult, HybridConfig, RunEnd, RunHost, RunInput,
-    RunOutcome, UserExtra, CLOUD_BUDGET_EVENT, ESCALATION_EVENT, INSTRUCTION_NAME,
+    summary_history_msgs, to_msgs, user_msg, AgentRunner, Checkpoint, CompactionResult, HybridConfig, KbToolResult, RunEnd, RunHost,
+    RunInput, RunOutcome, UserExtra, CITATIONS_EVENT, CLOUD_BUDGET_EVENT, ESCALATION_EVENT, INSTRUCTION_NAME,
 };
 pub use skills::Skill;
 
