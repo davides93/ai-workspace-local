@@ -5,7 +5,7 @@ import { errorMessage, isNotFound } from "../../shared/lib/errors";
 import { rememberRun } from "../../shared/lib/runIndex";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import type { AgEvent, ApprovalRequest, AttachmentUpload, RunState, ThinkingMode } from "../../shared/api/types";
+import type { AgEvent, ApprovalRequest, AttachmentUpload, RunState, ThinkingMode, WebSearchMode } from "../../shared/api/types";
 import { useRespondApproval } from "../approvals/api";
 import { actionText, type A2uiAction } from "./a2ui";
 import { useCancelRun, useStartRun } from "./api";
@@ -29,7 +29,7 @@ type ReconcileOutcome = "cleared" | "switched" | "active" | "unreachable" | "sta
  * `onGone` runs when the backend answers 404 for the open session (it was deleted from another client):
  * loading its history, or sending to it. The view then leaves the conversation.
  */
-export function useConversation(sessionId: string | null, opts: { onGone?: (sessionId: string) => void; /** Reasoning for the next runs of this conversation (the "Ragionamento" selector). */ thinking?: ThinkingMode; /** Sees every event of the open conversation's runs (the Insegna page refreshes what it shows). */ onEvent?: (e: AgEvent) => void } = {}) {
+export function useConversation(sessionId: string | null, opts: { onGone?: (sessionId: string) => void; /** Reasoning for the next runs of this conversation (the "Ragionamento" selector). */ thinking?: ThinkingMode; /** Per-chat web search override for the next runs of this conversation. */ webSearch?: WebSearchMode; /** Sees every event of the open conversation's runs (the Insegna page refreshes what it shows). */ onEvent?: (e: AgEvent) => void } = {}) {
   const api = useApi();
   const qc = useQueryClient();
   const startRun = useStartRun();
@@ -60,6 +60,8 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
   onGone.current = opts.onGone;
   const thinking = useRef(opts.thinking);
   thinking.current = opts.thinking;
+  const webSearch = useRef(opts.webSearch);
+  webSearch.current = opts.webSearch;
   const onEvent = useRef(opts.onEvent);
   onEvent.current = opts.onEvent;
 
@@ -388,6 +390,7 @@ export function useConversation(sessionId: string | null, opts: { onGone?: (sess
         sessionId: sid,
         input: text,
         thinking: thinking.current,
+        webSearch: webSearch.current,
         ...(uploads.length > 0 ? { attachments: uploads } : {}),
         ...(knowledgeCollections.length > 0 ? { knowledgeCollections } : {}),
       },
