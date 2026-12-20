@@ -233,9 +233,20 @@ const DIFF: Grammar = {
   word: /[^\n]+/y,
 };
 
+const MERMAID: Grammar = {
+  rules: [
+    r("com", LINE_COMMENT("%%")),
+    r("str", DQ),
+    r("str", SQ),
+    r("num", NUM),
+  ],
+  kw: set("graph flowchart sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram journey gantt pie quadrantChart requirementDiagram gitGraph mindmap timeline sankey-beta xychart-beta block-beta subgraph end participant actor activate deactivate note over left right loop alt else opt par and critical option break rect autonumber class classDef style linkStyle click direction state title section dateFormat axisFormat"),
+  lit: set("TD TB BT RL LR"),
+};
+
 const GRAMMAR_TABLE: Record<GrammarId, Grammar> = {
   js: js(false), ts: js(true), json: JSON_GRAMMAR, python: PYTHON, shell: SHELL, rust: RUST, c: C, java: JAVA, go: GO, csharp: CSHARP,
-  css: CSS, html: HTML, sql: SQL, yaml: YAML, toml: TOML, diff: DIFF,
+  css: CSS, html: HTML, sql: SQL, yaml: YAML, toml: TOML, diff: DIFF, mermaid: MERMAID,
 };
 
 const WORD = /[\p{L}_$][\p{L}\p{N}_$]*/uy;

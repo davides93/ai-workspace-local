@@ -2,6 +2,7 @@
 // before saving. Pure, so it can be tested without a DOM.
 
 import type { AgentProfile, BudgetLimits } from "../../../shared/api/types";
+import { validateJsonSchema } from "../../../shared/lib/jsonSchema";
 import { slugify as slug, uniqueSlug } from "../../../shared/lib/slug";
 import { isAutoProfile } from "../../models/model/adviser";
 import { normalizeRoles } from "./roles";
@@ -111,6 +112,8 @@ export function parseSchemaText(text: string): { value?: Record<string, unknown>
     return { error: t("agents.json_non_valido", { message: (e as Error).message }) };
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return { error: t("agents.schema_object", { example: "{\"type\": \"object\"}" }) };
+  const schemaErr = validateJsonSchema(v);
+  if (schemaErr) return { error: schemaErr };
   return { value: v as Record<string, unknown> };
 }
 

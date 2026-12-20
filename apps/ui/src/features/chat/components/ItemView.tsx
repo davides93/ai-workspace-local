@@ -1,13 +1,13 @@
-import { memo, type ReactNode } from "react";
-import { Icon, IconButton, Led, Markdown } from "../../../shared/ui";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { Button, Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import { CloudEscalationCard } from "../../approvals/components/CloudEscalationCard";
 import { QuestionCard } from "../../ask/QuestionCard";
 import { SecretPrompt } from "../../ask/SecretPrompt";
 import { A2uiSurface, type A2uiAction } from "../a2ui";
-import type { ApprovalRequest, Feedback } from "../../../shared/api/types";
-import { privacyNoticeText, reasoningLabel, type Item } from "../model/items";
+import type { ApprovalRequest, Feedback, TurnVersionsResponse } from "../../../shared/api/types";
+import { privacyNoticeText, reasoningLabel, type Item, type KbCitation } from "../model/items";
 import { attachmentsNotice, describeRunError, errorDetail } from "../model/runNotice";
 import { MessageAttachments } from "./Attachments";
 import { MessageActions } from "./MessageActions";
@@ -33,6 +33,12 @@ interface Props {
   onRate?: (messageId: string, rating: 1 | -1, note?: string) => void;
   onClear?: (messageId: string) => void;
   onBranch?: (messageId: string) => void;
+  /** Opens the passage preview drawer for a clicked KB citation pill or source row. */
+  onSelectCitation?: (citation: KbCitation) => void;
+  onEdit?: (messageId: string, content: string) => Promise<boolean> | void;
+  onRegenerate?: (messageId: string) => void;
+  versions?: TurnVersionsResponse;
+  onSwitchVersion?: (messageId: string, versionId: string) => void;
   /** Far from the end when the conversation opened: its text is not laid out until it comes near the screen (chat.css). */
   cold?: boolean;
 }
@@ -45,7 +51,7 @@ const contextText = (ctx: Record<string, unknown>) => Object.entries(ctx).map(([
  * One row of the conversation. Memoized: the reducer keeps the identity of rows that did not
  * change, so while one message streams every other row is skipped.
  */
-export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, onBranch, cold }: Props) {
+export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAction, busy, respondingId, rateable, rating, ratePending, onRate, onClear, onBranch, onSelectCitation, onEdit, onRegenerate, versions, onSwitchVersion, cold }: Props) {
   switch (it.kind) {
     case "surface":
       return <div className="ws-msg ws-assistant"><A2uiSurface surface={it.surface} onAction={onAction} disabled={busy} /></div>;
@@ -58,33 +64,27 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
           </div>
         </div>
       );
-    case "user": {
-      const canBranchUser = !!onBranch && !!it.id && !it.id.startsWith("u-");
+    case "user":
+      return <UserMessageRow it={it} sessionId={sessionId} busy={busy} onBranch={onBranch} onEdit={onEdit} />;
+    case "text": {
       return (
-        <div className="ws-msg ws-user">
-          {it.attachments && it.attachments.length > 0 && <MessageAttachments items={it.attachments} sessionId={sessionId} />}
-          {it.text && <div className="ws-bubble-user">{it.text}</div>}
-          {canBranchUser && (
-            <div className="ws-msg-tools ws-msg-tools-user">
-              <IconButton icon="branch" size={14} aria-label={t("chat.branch_da_qui")} title={t("chat.branch_da_qui")} onClick={() => onBranch(it.id)} />
-            </div>
-          )}
-        </div>
+        <AssistantTextRow
+          it={it}
+          cold={cold}
+          busy={busy}
+          rateable={rateable}
+          rating={rating}
+          ratePending={ratePending}
+          onRate={onRate}
+          onClear={onClear}
+          onBranch={onBranch}
+          onSelectCitation={onSelectCitation}
+          onRegenerate={onRegenerate}
+          versions={versions}
+          onSwitchVersion={onSwitchVersion}
+        />
       );
     }
-    case "text":
-      return (
-        <div className="ws-msg ws-assistant">
-          <div className="ws-bubble" data-cold={cold || undefined}><Markdown text={it.text} streaming={it.streaming} /></div>
-          {!it.streaming && it.text && (
-            <MessageActions
-              messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
-              onRate={onRate ?? noop} onClear={onClear ?? noop}
-              onBranch={onBranch && it.id && !it.id.startsWith("m-") ? onBranch : undefined}
-            />
-          )}
-        </div>
-      );
     case "reasoning":
       return (
         <div className="ws-msg ws-assistant">
@@ -156,11 +156,212 @@ export const ItemView = memo(function ItemView({ it, sessionId, onRespond, onAct
     case "warning":
       return <NoticeRow><WarningNote /></NoticeRow>;
     case "error":
-      return <NoticeRow><ErrorNote it={it} /></NoticeRow>;
+      return <NoticeRow><ErrorNote it={it} busy={busy} /></NoticeRow>;
   }
 });
 
+function UserMessageRow({
+  it,
+  sessionId,
+  busy,
+  onBranch,
+  onEdit,
+}: {
+  it: Extract<Item, { kind: "user" }>;
+  sessionId?: string;
+  busy: boolean;
+  onBranch?: (messageId: string) => void;
+  onEdit?: (messageId: string, content: string) => Promise<boolean> | void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(it.text);
+  const [saving, setSaving] = useState(false);
+  const persisted = !!it.id && !it.id.startsWith("u-");
+  const canBranchUser = !!onBranch && persisted;
+  const canEditUser = !!onEdit && persisted;
+  const hasAttachments = !!it.attachments && it.attachments.length > 0;
+  const canSubmit = !busy && !saving && (draft.trim().length > 0 || hasAttachments);
+
+  const startEdit = () => {
+    setDraft(it.text);
+    setEditing(true);
+  };
+  const cancelEdit = () => {
+    setEditing(false);
+    setDraft(it.text);
+  };
+  const submitEdit = async () => {
+    if (!canSubmit || !onEdit) return;
+    setSaving(true);
+    try {
+      const ok = await onEdit(it.id, draft);
+      if (ok !== false) setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="ws-msg ws-user">
+      {hasAttachments && <MessageAttachments items={it.attachments!} sessionId={sessionId} />}
+      {editing ? (
+        <form
+          className="ws-edit-card"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitEdit();
+          }}
+        >
+          <textarea
+            className="ws-edit-input"
+            aria-label={t("chat.modifica_messaggio")}
+            rows={Math.min(8, Math.max(2, draft.split("\n").length))}
+            value={draft}
+            autoFocus
+            disabled={saving || busy}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                cancelEdit();
+              } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                void submitEdit();
+              }
+            }}
+          />
+          <div className="ws-edit-actions">
+            <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={cancelEdit}>
+              {t("chat.annulla")}
+            </Button>
+            <Button size="sm" variant="primary" type="submit" disabled={!canSubmit}>
+              {t("chat.salva_e_invia")}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <>
+          {it.text && <div className="ws-bubble-user">{it.text}</div>}
+          {(canEditUser || canBranchUser) && (
+            <div className="ws-msg-tools ws-msg-tools-user">
+              {canEditUser && (
+                <IconButton
+                  icon="edit" size={14} disabled={busy}
+                  aria-label={t("chat.modifica_messaggio")} title={t("chat.modifica_messaggio")}
+                  onClick={startEdit}
+                />
+              )}
+              {canBranchUser && (
+                <IconButton
+                  icon="branch" size={14}
+                  aria-label={t("chat.branch_da_qui")} title={t("chat.branch_da_qui")}
+                  onClick={() => onBranch(it.id)}
+                />
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 const NoticeRow = ({ children }: { children: ReactNode }) => <div className="ws-msg ws-assistant">{children}</div>;
+
+/** Assistant text reply with optional inline `[N]` citation pills and compact Sources strip. */
+function AssistantTextRow({
+  it, cold, busy, rateable, rating, ratePending, onRate, onClear, onBranch, onSelectCitation, onRegenerate, versions, onSwitchVersion,
+}: {
+  it: Extract<Item, { kind: "text" }>;
+  cold?: boolean;
+  busy?: boolean;
+  onRegenerate?: (messageId: string) => void;
+  versions?: TurnVersionsResponse;
+  onSwitchVersion?: (messageId: string, versionId: string) => void;
+  rateable?: boolean;
+  rating?: Feedback;
+  ratePending?: boolean;
+  onRate?: (messageId: string, rating: 1 | -1, note?: string) => void;
+  onClear?: (messageId: string) => void;
+  onBranch?: (messageId: string) => void;
+  onSelectCitation?: (citation: KbCitation) => void;
+}) {
+  const citations = it.citations;
+  const byIndex = useMemo(() => {
+    if (!citations || citations.length === 0) return null;
+    const map = new Map<number, KbCitation>();
+    for (const c of citations) {
+      if (!map.has(c.index)) map.set(c.index, c);
+    }
+    return map;
+  }, [citations]);
+
+  const renderCitation = useCallback(
+    (index: number) => {
+      const c = byIndex?.get(index);
+      if (!c) return null;
+      const hint = [c.document_name, c.collection_name, t("chat.citation_part", { part: c.part })].filter(Boolean).join(" · ");
+      return (
+        <button
+          type="button"
+          className="ws-cite-pill"
+          aria-label={t("chat.citation_open", { index: c.index, doc: c.document_name })}
+          title={hint}
+          onClick={() => onSelectCitation?.(c)}
+        >
+          {c.index}
+        </button>
+      );
+    },
+    [byIndex, onSelectCitation],
+  );
+
+  const hasCitations = !!citations && citations.length > 0;
+  const persisted = !!it.id && !it.id.startsWith("m-");
+
+  return (
+    <div className="ws-msg ws-assistant">
+      <div className="ws-bubble" data-cold={cold || undefined}>
+        <Markdown text={it.text} streaming={it.streaming} renderCitation={hasCitations ? renderCitation : undefined} />
+      </div>
+      {hasCitations && (
+        <div className="ws-sources" role="group" aria-label={t("chat.sources_label")}>
+          <span className="ws-sources-label">
+            <Icon name="book" size={12} />
+            {t("chat.sources_label")}
+          </span>
+          <ul className="ws-sources-list">
+            {citations.map((c) => (
+              <li key={`${c.chunk_id}-${c.index}`}>
+                <button
+                  type="button"
+                  className="ws-source-btn"
+                  aria-label={t("chat.citation_open", { index: c.index, doc: c.document_name })}
+                  onClick={() => onSelectCitation?.(c)}
+                >
+                  <span className="ws-source-idx">{c.index}</span>
+                  <span className="ws-source-doc">{c.document_name}</span>
+                  {c.collection_name && <span className="ws-source-col">{c.collection_name}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {!it.streaming && it.text && (
+        <MessageActions
+          messageId={it.id} text={it.text} rateable={!!rateable && !!onRate && !!onClear} rating={rating} pending={ratePending}
+          busy={busy}
+          onRate={onRate ?? noop} onClear={onClear ?? noop}
+          onBranch={onBranch && persisted ? onBranch : undefined}
+          onRegenerate={onRegenerate && persisted ? onRegenerate : undefined}
+          versions={persisted ? versions : undefined}
+          onSwitchVersion={onSwitchVersion && persisted ? onSwitchVersion : undefined}
+        />
+      )}
+    </div>
+  );
+}
 
 /** The note under a message whose images the model cannot see (its action depends on the interface mode). */
 function WarningNote() {
@@ -168,8 +369,8 @@ function WarningNote() {
 }
 
 /** How a run ended badly (its actions depend on the interface mode). */
-function ErrorNote({ it }: { it: Extract<Item, { kind: "error" }> }) {
-  return <RunNote live={!it.stored} info={describeRunError(it.code, useStoredUiMode() === "simple")} message={errorDetail(it.code, it.message)} />;
+function ErrorNote({ it, busy }: { it: Extract<Item, { kind: "error" }>; busy?: boolean }) {
+  return <RunNote live={!it.stored} busy={busy} info={describeRunError(it.code, useStoredUiMode() === "simple")} message={errorDetail(it.code, it.message)} />;
 }
 
 /** Which runtime the router chose and why: details for Developer mode, nothing in Simple mode. */

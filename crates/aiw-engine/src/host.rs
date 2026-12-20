@@ -527,8 +527,8 @@ impl RunHost for EngineHost {
         self.engine.kb_available_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref())
     }
 
-    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {
-        self.engine.kb_tool_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref(), name, args).await
+    async fn kb_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<aiw_agent::KbToolResult> {
+        self.engine.kb_tool_structured_scoped(&input.agent.knowledge, input.knowledge_collections.as_deref(), name, args).await
     }
 
     fn refuse_tool(&self, run_id: &str, tool: &str) -> Option<String> {
