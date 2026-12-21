@@ -2325,7 +2325,14 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "RUN_FINISHED", threadId: sessionId, runId });
   }
 
-  async editMessage(sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) {
+  async editMessage(
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2342,7 +2349,13 @@ export class MockTransport implements Transport {
     return { run_id: runId };
   }
 
-  async regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode) {
+  async regenerateMessage(
+    sessionId: string,
+    messageId: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2360,7 +2373,12 @@ export class MockTransport implements Transport {
     return { run_id: runId };
   }
 
-  async retryRun(sessionId: string, thinking?: ThinkingMode) {
+  async retryRun(
+    sessionId: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     const s = sessions.find((x) => x.id === sessionId);
     if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");

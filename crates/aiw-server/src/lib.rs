@@ -1237,6 +1237,10 @@ struct EditMessageBody {
     content: String,
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
 }
 async fn edit_message(
     State(s): State<AppState>,
@@ -1245,12 +1249,18 @@ async fn edit_message(
     Json(b): Json<EditMessageBody>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    ok(json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, Some(origin)).await?}))
+    ok(
+        json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}),
+    )
 }
 #[derive(Deserialize, Default)]
 struct ThinkingBody {
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
 }
 async fn regenerate_message(
     State(s): State<AppState>,
@@ -1259,8 +1269,8 @@ async fn regenerate_message(
     body: Option<Json<ThinkingBody>>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    let thinking = body.and_then(|b| b.0.thinking);
-    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, thinking, Some(origin)).await?}))
+    let b = body.map(|b| b.0).unwrap_or_default();
+    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}))
 }
 async fn retry_run(
     State(s): State<AppState>,
@@ -1269,8 +1279,8 @@ async fn retry_run(
     body: Option<Json<ThinkingBody>>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    let thinking = body.and_then(|b| b.0.thinking);
-    ok(json!({"run_id": s.engine.retry_run(&id, thinking, Some(origin)).await?}))
+    let b = body.map(|b| b.0).unwrap_or_default();
+    ok(json!({"run_id": s.engine.retry_run(&id, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}))
 }
 async fn message_versions(
     State(s): State<AppState>,

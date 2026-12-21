@@ -388,6 +388,10 @@ pub(crate) struct Inner {
     pub runs: Mutex<HashMap<String, RunHandle>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
     pub turn_thinking: Mutex<HashMap<String, ThinkingMode>>,
+    /// Web search mode chosen for a user message, reused on edit/regenerate/retry when not overridden.
+    pub turn_web_search: Mutex<HashMap<String, WebSearchMode>>,
+    /// Knowledge base collection IDs chosen for a user message, reused on edit/regenerate/retry when not overridden.
+    pub turn_knowledge: Mutex<HashMap<String, Vec<String>>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
@@ -659,6 +663,8 @@ impl Engine {
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
             turn_thinking: Default::default(),
+            turn_web_search: Default::default(),
+            turn_knowledge: Default::default(),
             secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
@@ -2741,12 +2747,15 @@ impl Engine {
 
     /// Snapshots the replaced tail, edits a persisted user message in place, truncates later rows,
     /// invalidates any stale compaction checkpoint, and starts a new run without duplicating the user bubble.
+    #[allow(clippy::too_many_arguments)]
     pub async fn edit_message(
         &self,
         session_id: &str,
         message_id: &str,
         content: String,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
         self.0.store.session(session_id)?;
@@ -2777,18 +2786,24 @@ impl Engine {
         }
         self.0.store.invalidate_compaction_checkpoint_from(session_id, user_seq)?;
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(message_id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(message_id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(message_id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             updated.content.clone(),
             updated.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((user_seq, updated)),
         )
@@ -2803,6 +2818,8 @@ impl Engine {
         session_id: &str,
         message_id: &str,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
         self.0.store.session(session_id)?;
@@ -2825,18 +2842,24 @@ impl Engine {
             self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(&anchor_msg.id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((anchor_seq, anchor_msg)),
         )
@@ -2845,7 +2868,14 @@ impl Engine {
 
     /// Removes trailing `aiw.run_error` rows and incomplete assistant/tool output after the last user prompt,
     /// invalidates any stale compaction checkpoint, and restarts the last user prompt in place.
-    pub async fn retry_run(&self, session_id: &str, thinking: Option<ThinkingMode>, origin: Option<RunOrigin>) -> Result<String> {
+    pub async fn retry_run(
+        &self,
+        session_id: &str,
+        thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
+        origin: Option<RunOrigin>,
+    ) -> Result<String> {
         self.0.store.session(session_id)?;
         self.ensure_no_active_run(session_id)?;
         let msgs = self.0.store.messages_with_seq(session_id, 0)?;
@@ -2863,18 +2893,24 @@ impl Engine {
             self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(&anchor_msg.id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((anchor_seq, anchor_msg)),
         )
@@ -3768,7 +3804,11 @@ impl Engine {
         // alternatives for the fallback.
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
-        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image);
+        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image)
+            || existing_user_msg
+                .as_ref()
+                .and_then(|(_, msg)| msg.attachments.as_ref())
+                .is_some_and(|atts| atts.iter().any(|a| a.kind == aiw_core::api::AttachmentKind::Image));
         let (mut profile, route_plan) = match (&chosen, &routed) {
             (Some(id), _) => {
                 self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
@@ -3853,7 +3893,18 @@ impl Engine {
         // refused above, and the registration keeps it out while a PDF is read); the guard drops the
         // handle again if this fails.
         let (attached, attached_files) = if let Some((_, ref existing)) = existing_user_msg {
-            (existing.attachments.clone().unwrap_or_default(), Vec::new())
+            let attached = existing.attachments.clone().unwrap_or_default();
+            let attached_files = if attached.is_empty() {
+                Vec::new()
+            } else if is_temporary {
+                self.load_attachment_files(session_id, &attached, vision)
+            } else {
+                let eng = self.clone();
+                let sid = session_id.to_string();
+                let atts = attached.clone();
+                tokio::task::spawn_blocking(move || eng.load_attachment_files(&sid, &atts, vision)).await.map_err(Error::other)?
+            };
+            (attached, attached_files)
         } else {
             self.save_attachments(session_id, files, vision).await?
         };
@@ -3933,6 +3984,9 @@ impl Engine {
         if let Some(t) = thinking {
             self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
         }
+        if let Some(ws) = web_search {
+            self.0.turn_web_search.lock().unwrap().insert(user_msg.id.clone(), ws);
+        }
         if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
             h.user_msg_seq = Some(user_msg_seq);
         }
@@ -3973,6 +4027,7 @@ impl Engine {
                 .collect()
         };
         if !turn_knowledge.is_empty() {
+            self.0.turn_knowledge.lock().unwrap().insert(user_msg.id.clone(), turn_knowledge.clone());
             run_input.knowledge_collections = Some(turn_knowledge);
         }
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
