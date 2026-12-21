@@ -246,9 +246,15 @@ CREATE TABLE turn_versions (
 CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
 ";
 
-const STAGES: [&str; 15] = [
+const STAGE_16: &str = "
+ALTER TABLE turn_versions ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
+CREATE INDEX turn_versions_session_anchor_hash ON turn_versions(session_id, anchor_message_id, content_hash);
+CREATE INDEX turn_versions_session_meta ON turn_versions(session_id, anchor_message_id, version_index, id, created_at, content_hash);
+";
+
+const STAGES: [&str; 16] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15,
+    STAGE_15, STAGE_16,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
@@ -451,6 +457,12 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
             }
+            if stage == 15 {
+                let metas = s.session_turn_version_metas("ses_1").unwrap();
+                assert_eq!(metas.len(), 1, "{ctx}: stage 15 turn_versions row kept");
+                assert_eq!(metas[0].id, "ver_1", "{ctx}");
+                assert_eq!(metas[0].content_hash, turn_messages_content_hash(&[]).unwrap(), "{ctx}: stage 15 content_hash backfilled");
+            }
 
             // The tables the stage did not have exist now and work.
             s.put_doc("agent", "nuovo", &serde_json::json!({"x": 1})).unwrap();
@@ -469,8 +481,9 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             assert!(
                 schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_sha256".into()))
                     && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into()))
-                    && schema_objects(&conn).contains(&("index".into(), "audit_run_ts".into())),
-                "{ctx}: composite kb_documents dedup indexes and audit_run_ts index exist after migration"
+                    && schema_objects(&conn).contains(&("index".into(), "audit_run_ts".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "turn_versions_session_anchor_hash".into())),
+                "{ctx}: composite kb_documents dedup indexes, audit_run_ts, and turn_versions_session_anchor_hash index exist after migration"
             );
             let before: Vec<i64> = ["documents", "sessions", "messages", "audit", "runs"].iter().map(|t| count(&conn, t)).collect();
             drop(conn);
@@ -640,4 +653,71 @@ fn deleting_a_session_cascades_to_session_image_events_and_migration_skips_orpha
 
     s.delete_session("ses_1").unwrap();
     assert!(s.session_image_events("ses_1").unwrap().is_empty());
+}
+
+#[test]
+fn migration_v15_to_v16_backfills_turn_version_content_hashes_and_creates_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v15_turn_versions.db");
+    build(&path, 15, 15);
+    let tail_a = vec![
+        ChatMessage {
+            id: "msg_1".into(),
+            role: "user".into(),
+            content: "Prima versione".into(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            error_code: None,
+            error_params: None,
+            created_at: "2026-11-02T10:00:20Z".into(),
+        },
+        ChatMessage {
+            id: "msg_2".into(),
+            role: "assistant".into(),
+            content: "Risposta A".into(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            error_code: None,
+            error_params: None,
+            created_at: "2026-11-02T10:00:25Z".into(),
+        },
+    ];
+    let tail_b = vec![tail_a[0].clone()];
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_a', 'ses_1', 'msg_1', 1, '2026-11-12T10:36:00Z', ?1)",
+            params![serde_json::to_string(&tail_a).unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_b', 'ses_1', 'msg_1', 2, '2026-11-12T10:37:00Z', ?1)",
+            params![serde_json::to_string(&tail_b).unwrap()],
+        )
+        .unwrap();
+    }
+
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+
+    let metas = s.turn_version_metas("ses_1", "msg_1").unwrap();
+    assert_eq!(metas.len(), 2);
+    assert_eq!(metas[0].id, "ver_a");
+    assert_eq!(metas[0].content_hash, turn_messages_content_hash(&tail_a).unwrap());
+    assert_eq!(metas[1].id, "ver_b");
+    assert_eq!(metas[1].content_hash, turn_messages_content_hash(&tail_b).unwrap());
+    assert_ne!(metas[0].content_hash, metas[1].content_hash);
+
+    // Re-saving an identical tail deduplicates against the backfilled content_hash.
+    let dedup = s.save_turn_version("ses_1", "msg_1", &tail_a).unwrap();
+    assert_eq!(dedup.id, "ver_a");
+    assert_eq!(s.turn_version_metas("ses_1", "msg_1").unwrap().len(), 2);
 }

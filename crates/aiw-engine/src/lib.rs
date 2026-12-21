@@ -2701,20 +2701,16 @@ impl Engine {
         Ok(())
     }
 
-    fn build_turn_versions(
-        &self,
-        session_id: &str,
-        msgs: &[(i64, ChatMessage)],
-        anchor_idx: usize,
-    ) -> Result<aiw_core::api::TurnVersionsResponse> {
-        let anchor_id = &msgs[anchor_idx].1.id;
-        let live_tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
-        let live_json = serde_json::to_string(&live_tail)?;
-        let saved = self.0.store.turn_versions(session_id, anchor_id)?;
+    fn build_turn_versions_from_metas(
+        anchor_id: &str,
+        live_hash: &str,
+        last_created_at: Option<&str>,
+        saved: &[store::TurnVersionMeta],
+    ) -> aiw_core::api::TurnVersionsResponse {
         let mut versions = Vec::with_capacity(saved.len() + 1);
         let mut active_index = None;
         for (i, row) in saved.iter().enumerate() {
-            let active = row.messages_json == live_json;
+            let active = row.content_hash == live_hash;
             if active {
                 active_index = Some(i + 1);
             }
@@ -2727,16 +2723,29 @@ impl Engine {
         }
         if active_index.is_none() {
             let idx = saved.len() + 1;
-            let created_at = live_tail.last().map(|m| m.created_at.clone()).unwrap_or_else(now_rfc3339);
+            let created_at = last_created_at.map(str::to_owned).unwrap_or_else(now_rfc3339);
             versions.push(aiw_core::api::TurnVersionSummary { id: "current".into(), index: idx, created_at, active: true });
             active_index = Some(idx);
         }
-        Ok(aiw_core::api::TurnVersionsResponse {
-            anchor_message_id: anchor_id.clone(),
+        aiw_core::api::TurnVersionsResponse {
+            anchor_message_id: anchor_id.to_owned(),
             active_index: active_index.unwrap_or(1),
             total: versions.len(),
             versions,
-        })
+        }
+    }
+
+    fn build_turn_versions(
+        &self,
+        session_id: &str,
+        msgs: &[(i64, ChatMessage)],
+        anchor_idx: usize,
+    ) -> Result<aiw_core::api::TurnVersionsResponse> {
+        let anchor_id = &msgs[anchor_idx].1.id;
+        let live_hash = store::turn_messages_content_hash_iter(msgs[anchor_idx..].iter().map(|(_, m)| m))?;
+        let saved = self.0.store.turn_version_metas(session_id, anchor_id)?;
+        let last_created_at = msgs.last().map(|(_, m)| m.created_at.as_str());
+        Ok(Self::build_turn_versions_from_metas(anchor_id, &live_hash, last_created_at, &saved))
     }
 
     /// Snapshots the replaced tail, edits a persisted user message in place, truncates later rows,
@@ -2892,22 +2901,33 @@ impl Engine {
     /// Batch map of message ID -> version metadata for turns in `session_id` that have > 1 version.
     pub fn session_versions(&self, session_id: &str) -> Result<HashMap<String, aiw_core::api::TurnVersionsResponse>> {
         self.0.store.session(session_id)?;
-        let anchors = self.0.store.session_turn_version_anchors(session_id)?;
-        if anchors.is_empty() {
+        let metas = self.0.store.session_turn_version_metas(session_id)?;
+        if metas.is_empty() {
             return Ok(HashMap::new());
         }
-        let anchor_set: HashSet<String> = anchors.into_iter().collect();
+        let mut by_anchor: HashMap<String, Vec<store::TurnVersionMeta>> = HashMap::new();
+        for meta in metas {
+            by_anchor.entry(meta.anchor_message_id.clone()).or_default().push(meta);
+        }
         let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let anchor_positions: Vec<usize> =
+            msgs.iter().enumerate().filter_map(|(i, (_, m))| by_anchor.contains_key(&m.id).then_some(i)).collect();
+        if anchor_positions.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let min_anchor = anchor_positions[0];
+        let suffix_hashes = store::turn_suffix_hashes_from(&msgs, min_anchor)?;
+        let last_created_at = msgs.last().map(|(_, m)| m.created_at.as_str());
         let mut out = HashMap::new();
-        for (i, (_, m)) in msgs.iter().enumerate() {
-            if !anchor_set.contains(&m.id) {
-                continue;
-            }
-            let info = self.build_turn_versions(session_id, &msgs, i)?;
+        for &i in &anchor_positions {
+            let anchor_id = &msgs[i].1.id;
+            let saved = &by_anchor[anchor_id];
+            let live_hash = &suffix_hashes[i - min_anchor];
+            let info = Self::build_turn_versions_from_metas(anchor_id, live_hash, last_created_at, saved);
             if info.total <= 1 {
                 continue;
             }
-            out.insert(m.id.clone(), info.clone());
+            out.insert(anchor_id.clone(), info.clone());
             for (_, follower) in msgs.iter().skip(i + 1) {
                 if Self::is_real_user_message(follower) {
                     break;
