@@ -29,6 +29,10 @@ jobs:
         run: bash scripts/ci/check-workflow-pins.sh
       - name: Verify Dockerfile base image pins
         run: bash scripts/ci/check-dockerfile-pins.sh
+      - name: Verify release tool pins (self-test)
+        run: bash scripts/ci/check-release-tool-pins.sh --self-test
+      - name: Verify release tool pins
+        run: bash scripts/ci/check-release-tool-pins.sh
 
   workflow-lint:
     name: Workflow job timeouts

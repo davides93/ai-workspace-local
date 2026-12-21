@@ -30,6 +30,15 @@ Heavier checks (`cargo clippy --all-targets -- -D warnings`, `cargo test`, Playw
 
 Run the commands below to match `.github/workflows/ci.yml` locally before opening or updating a pull request.
 
+### Workflow and release tool pins (`workflow-pins` job)
+
+```sh
+bash scripts/ci/check-workflow-pins.sh
+bash scripts/ci/check-dockerfile-pins.sh
+bash scripts/ci/check-release-tool-pins.sh --self-test
+bash scripts/ci/check-release-tool-pins.sh
+```
+
 ### Rust (`core` job)
 
 ```sh

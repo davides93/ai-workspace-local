@@ -42,6 +42,8 @@ jobs:
       - run: bash scripts/ci/select-targets.sh --self-test
       - run: bash scripts/ci/check-release-preflight.sh --self-test
       - run: bash scripts/ci/check-release-preflight.sh
+      - run: bash scripts/ci/check-release-tool-pins.sh --self-test
+      - run: bash scripts/ci/check-release-tool-pins.sh
 
   check:
     name: cargo check ${{ matrix.name }}
