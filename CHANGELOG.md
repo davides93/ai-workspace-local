@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Pannello conferme: focus da tastiera e annunci live.** Nel pannello `ApprovalDrawer`, `↑`/`↓` spostano ora il focus DOM sulla scheda attiva (standard, consenso immagini cloud ed escalation cloud) e annunciano posizione, richiesta, livello di rischio e conteggio residuo tramite `LiveStatus`; alla risoluzione di una scheda il focus passa in modo sincrono alla scheda adiacente o al contenitore del pannello senza rubare il focus durante i poll in background.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release
