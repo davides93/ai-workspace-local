@@ -22,8 +22,11 @@ describe("CollaboratorsSheet", () => {
     const routines = await screen.findByRole("region", { name: "Routine programmate" });
     expect(within(routines).getByText("Routine programmate")).toBeInTheDocument();
 
-    // Can explicitly cancel a paused workflow run from the sheet.
+    // Cancelling a paused workflow run opens a confirmation dialog before calling the API.
     await user.click(within(routines).getByRole("button", { name: "Annulla" }));
+    expect(cancelSpy).not.toHaveBeenCalled();
+    const confirmDialog = await screen.findByRole("dialog", { name: t("inbox.routines_cancel_title") });
+    await user.click(within(confirmDialog).getByRole("button", { name: t("inbox.routines_cancel_confirm") }));
     await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("wfr_paused_digest"));
 
     // Clicking "Apri la chat" on a task card invokes onClose so the modal dismisses.

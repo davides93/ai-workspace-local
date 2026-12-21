@@ -342,4 +342,7 @@ export const agentsIt = {
   "agents.schema_fix_json_first": "Correggi prima gli errori nel JSON per passare alla vista visuale.",
   "agents.il_profilo": "il profilo «{name}»",
   "agents.il_nuovo_profilo": "il nuovo profilo",
+  "agents.azzera_router_titolo": "Azzera le statistiche del router",
+  "agents.azzera_router_corpo":
+    "Le valutazioni e le medie accumulate per {name} verranno cancellate definitivamente e il router ripartirà da zero.",
 } as const;

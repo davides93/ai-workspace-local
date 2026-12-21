@@ -309,4 +309,6 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.chat_importa_agente_default": "Workspace default",
   "settings.chat_importa_pulsante": "Import Chats (.json)",
   "settings.chat_importa_riepilogo": "Detected format: {format} · Imported: {imported} · Failed: {failed}",
+  "settings.cartelle_togli_titolo": "Remove folder permission",
+  "settings.cartelle_togli_corpo": "Agents will no longer be able to read or write in {name} until you add it again.",
 };

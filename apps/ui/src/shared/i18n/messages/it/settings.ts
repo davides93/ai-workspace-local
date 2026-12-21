@@ -315,4 +315,7 @@ export const settingsIt = {
   "settings.chat_importa_agente_default": "Predefinito del workspace",
   "settings.chat_importa_pulsante": "Importa chat (.json)",
   "settings.chat_importa_riepilogo": "Formato rilevato: {format} · Importate: {imported} · Non riuscite: {failed}",
+  "settings.cartelle_togli_titolo": "Togli il permesso alla cartella",
+  "settings.cartelle_togli_corpo":
+    "Gli agenti non potranno più leggere o scrivere in {name} finché non la aggiungerai di nuovo.",
 } as const;

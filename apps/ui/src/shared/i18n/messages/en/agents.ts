@@ -342,4 +342,7 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.schema_fix_json_first": "Fix the JSON errors first before switching to visual mode.",
   "agents.il_profilo": 'profile "{name}"',
   "agents.il_nuovo_profilo": "the new profile",
+  "agents.azzera_router_titolo": "Reset router statistics",
+  "agents.azzera_router_corpo":
+    "All ratings and averages collected for {name} will be permanently cleared and the router will start from scratch.",
 };

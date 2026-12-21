@@ -345,4 +345,7 @@ export const modelsIt = {
   "models.installazione_avviata_toast": "Installazione di {name} avviata",
   "models.installazione_in_corso": "Installazione di {name} avviata in background.",
   "models.il_provider": "il provider «{name}»",
+  "models.rimuovi_il_token_titolo": "Rimuovi il token",
+  "models.rimuovi_il_token_corpo":
+    "Il token salvato per {name} verrà rimosso da questo dispositivo. Non può essere recuperato: per accedere di nuovo dovrai incollarne uno nuovo.",
 } as const;

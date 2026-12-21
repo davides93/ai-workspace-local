@@ -345,4 +345,7 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.installazione_avviata_toast": "Started installing {name}",
   "models.installazione_in_corso": "Installing {name} in the background.",
   "models.il_provider": 'provider "{name}"',
+  "models.rimuovi_il_token_titolo": "Remove the token",
+  "models.rimuovi_il_token_corpo":
+    "The saved token for {name} will be removed from this device. It cannot be recovered: to connect again you will need to paste a new one.",
 };

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { McpServer } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { useSystem } from "../../../shared/query/system";
-import { Button, Dialog, EmptyState, Icon, QueryState, Section } from "../../../shared/ui";
+import { Button, DecisionDialog, EmptyState, Icon, QueryState, Section } from "../../../shared/ui";
 import {
   useApproveMcp,
   useMcpServers,
@@ -123,28 +123,21 @@ export function McpTab() {
         />
       )}
       {removing && (
-        <Dialog
+        <DecisionDialog
           title={t("capabilities.rimuovi_il_server_mcp")}
-          size="sm"
-          onClose={() => setRemoving(null)}
-          footer={
-            <>
-              <Button onClick={() => setRemoving(null)}>{t("capabilities.annulla")}</Button>
-              <Button
-                variant="danger"
-                icon="trash"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(removing, { onSettled: () => setRemoving(null) })}
-              >
-                {t("capabilities.rimuovi_2")}
-              </Button>
-            </>
-          }
+          confirmLabel={t("capabilities.rimuovi_2")}
+          cancelLabel={t("capabilities.annulla")}
+          icon="trash"
+          onCancel={() => setRemoving(null)}
+          onConfirm={async () => {
+            await remove.mutateAsync(removing);
+            setRemoving(null);
+          }}
         >
           <p>
             {tNode("capabilities.confirm_remove", { name: <b>{removing.name}</b> }, { count: removing.tools.length })}
           </p>
-        </Dialog>
+        </DecisionDialog>
       )}
     </Section>
   );

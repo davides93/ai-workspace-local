@@ -187,4 +187,6 @@ export const trainingIt = {
   "training.metric_train_loss": "loss",
   "training.metric_seconds": "secondi",
   "training.summary_line": "{method} su {base} · {dataset}",
+  "training.interrompi_job_titolo": "Interrompi l'addestramento",
+  "training.interrompi_job_corpo": "L'addestramento «{name}» verrà fermato subito e il lavoro in corso andrà perso.",
 } as const;
