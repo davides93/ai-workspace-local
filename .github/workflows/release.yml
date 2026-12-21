@@ -76,6 +76,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/ui/package-lock.json
+            apps/desktop/package-lock.json
       # Windows arm64: rustup and an arm64-native libclang (bindgen) before the toolchain action.
       - name: Rust e libclang (Windows arm64)
         if: matrix.arm && runner.os == 'Windows'
