@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Errori visibili in Capacità, Modelli e Addestramento.** Il cambio di stato di un tool mostra ora un avviso critico quando la richiesta fallisce e ripristina lo stato precedente; l'installazione rapida di un runtime da Modelli mostra l'errore inline senza duplicare i toast e lascia attivo il pulsante per riprovare; il visualizzatore log in Addestramento mostra un avviso di errore con il pulsante «Riprova» anziché «Il log è ancora vuoto.» quando il recupero del log fallisce.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release
