@@ -63,12 +63,14 @@ export function Drawer({
 /** Bottom sheet on phones, centered dialog on wider screens. */
 export function Sheet({
   title,
+  titleAside,
   onClose,
   children,
   footer,
   restoreFocus,
 }: {
   title: string;
+  titleAside?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
@@ -78,7 +80,14 @@ export function Sheet({
     <ModalShell variant="sheet" title={title} onClose={onClose} restoreFocus={restoreFocus}>
       <div className="sheet-grip" aria-hidden="true" />
       <div className="overlay-head">
-        <h2 className="grow">{title}</h2>
+        {titleAside ? (
+          <div className="overlay-head-title grow">
+            <h2>{title}</h2>
+            {titleAside}
+          </div>
+        ) : (
+          <h2 className="grow">{title}</h2>
+        )}
         <IconButton aria-label={t("ui.chiudi")} icon="close" onClick={onClose} />
       </div>
       <div className="overlay-body">{children}</div>

@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "../../../app/router";
 import {
   type AgentProfile,
@@ -19,6 +19,7 @@ import { MODE_INFO, modeInfo } from "../model/labels";
 import { hasSessionOverrides } from "../model/sessionOverrides";
 import { CheckpointPanel } from "./CheckpointPanel";
 import { SessionOverridesFields } from "./SessionOverridesFields";
+import { useSaveFeedback } from "./useSaveFeedback";
 import { WorktreePanel } from "./WorktreePanel";
 
 export const INSPECTOR_MODEL_SELECT_ID = "ws-insp-model-profile";
@@ -98,6 +99,9 @@ export const InspectorBody = memo(function InspectorBody({
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
   const doneCount = todos.filter((todo) => todo.status === "completed").length;
 
+  const [resetTick, setResetTick] = useState(0);
+  const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
+
   const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
   const customized = hasSessionOverrides(session);
   const agentDefaultProfile = agent ? profiles.find((p) => p.id === agent.inference_profile) : undefined;
@@ -105,13 +109,19 @@ export const InspectorBody = memo(function InspectorBody({
   const extraProfileOption = chosenProfile && !profiles.some((p) => p.id === chosenProfile) ? chosenProfile : null;
 
   const handleReset = () => {
-    if (!session || !onPatchSession || running) return;
-    void onPatchSession({
-      ...(isTeam ? {} : { profile: null }),
-      mode: null,
-      inference_overrides: null,
-      system_prompt: null,
-    });
+    if (!session || !onPatchSession || running || feedback.pending.reset) return;
+    void feedback
+      .runAction("reset", () =>
+        onPatchSession({
+          ...(isTeam ? {} : { profile: null }),
+          mode: null,
+          inference_overrides: null,
+          system_prompt: null,
+        }),
+      )
+      .then((ok) => {
+        if (ok) setResetTick((n) => n + 1);
+      });
   };
 
   return (
@@ -140,13 +150,28 @@ export const InspectorBody = memo(function InspectorBody({
                   {t("chat.personalizzato")}
                 </span>
               )}
+              {feedback.status !== "idle" && (
+                <span className={`ws-save-status ${feedback.status}`} role="status" data-testid="inspector-save-status">
+                  {feedback.status === "saving" ? t("chat.salvataggio_in_corso") : t("chat.salvato")}
+                </span>
+              )}
             </div>
             {customized && (
-              <button type="button" className="ws-reset-btn" disabled={running} onClick={handleReset}>
-                {t("chat.ripristina_predefiniti")}
+              <button
+                type="button"
+                className="ws-reset-btn"
+                disabled={running || !!feedback.pending.reset}
+                onClick={handleReset}
+              >
+                {feedback.pending.reset ? t("chat.salvataggio_in_corso") : t("chat.ripristina_predefiniti")}
               </button>
             )}
           </div>
+          {feedback.errors.reset && (
+            <span className="field-error" role="alert">
+              {feedback.errors.reset}
+            </span>
+          )}
 
           <div className="ws-ctrl-field">
             <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>
@@ -156,10 +181,10 @@ export const InspectorBody = memo(function InspectorBody({
               ref={modelSelectRef}
               id={INSPECTOR_MODEL_SELECT_ID}
               value={chosenProfile}
-              disabled={isTeam || running}
+              disabled={isTeam || running || !!feedback.pending.profile || !!feedback.pending.reset}
               onChange={(e) => {
                 const next = e.target.value;
-                void onPatchSession({ profile: next || null });
+                void feedback.runAction("profile", () => onPatchSession({ profile: next || null }));
               }}
             >
               <option value="">
@@ -179,6 +204,11 @@ export const InspectorBody = memo(function InspectorBody({
                   </option>
                 ))}
             </Select>
+            {feedback.errors.profile && (
+              <span className="field-error" role="alert">
+                {feedback.errors.profile}
+              </span>
+            )}
             {isTeam ? (
               <p className="faint text-xs ws-ctrl-hint" role="note" data-testid="team-model-locked-note">
                 {t("chat.team_modello_bloccato")}
@@ -197,10 +227,10 @@ export const InspectorBody = memo(function InspectorBody({
             <Select
               id="ws-insp-approval-mode"
               value={session.mode ?? ""}
-              disabled={running}
+              disabled={running || !!feedback.pending.mode || !!feedback.pending.reset}
               onChange={(e) => {
                 const v = e.target.value;
-                void onPatchSession({ mode: v === "" ? null : (v as PolicyMode) });
+                void feedback.runAction("mode", () => onPatchSession({ mode: v === "" ? null : (v as PolicyMode) }));
               }}
             >
               <option value="">
@@ -214,6 +244,11 @@ export const InspectorBody = memo(function InspectorBody({
                 </option>
               ))}
             </Select>
+            {feedback.errors.mode && (
+              <span className="field-error" role="alert">
+                {feedback.errors.mode}
+              </span>
+            )}
           </div>
 
           <SessionOverridesFields
@@ -222,7 +257,9 @@ export const InspectorBody = memo(function InspectorBody({
             agent={agent}
             running={running}
             idPrefix="ws-insp"
+            resetTick={resetTick}
             onPatch={onPatchSession}
+            onSaveStateChange={feedback.notifyExternalState}
           />
         </section>
       )}

@@ -482,11 +482,11 @@ describe("chat, Developer interface", () => {
     expect(ctxPill).toHaveTextContent("75%");
     expect(ctxPill.className).toContain("warn");
 
-    // Clicking the context pill opens ConversationOptions with the speed and context meter section.
+    // Clicking the context pill opens ConversationOptions with the context meter section (and no raw tok/s).
     await user.click(ctxPill);
     const options = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
     const ctxSection = within(options).getByTestId("conv-context-section");
-    expect(ctxSection).toHaveTextContent("52,4 tok/s");
+    expect(ctxSection).not.toHaveTextContent("tok/s");
     expect(ctxSection).toHaveTextContent("24576 / 32768");
     expect(ctxSection).toHaveTextContent("Compattazione automatica al 85%");
     expect(within(ctxSection).getByRole("meter", { name: "Contesto usato" })).toBeInTheDocument();
@@ -602,7 +602,14 @@ describe("chat, Developer interface", () => {
     await user.click(within(disclosure).getByText("Parametri avanzati"));
     expect(disclosure).toHaveAttribute("open");
 
-    const topP = within(disclosure).getByRole("spinbutton", { name: "Top P" });
+    const techDisclosure = within(disclosure).getByTestId("conv-technical-params");
+    expect(techDisclosure).not.toHaveAttribute("open");
+    await user.click(
+      within(techDisclosure).getByText("Parametri tecnici di campionamento (Top P, Max token, Lunghezza contesto)"),
+    );
+    expect(techDisclosure).toHaveAttribute("open");
+
+    const topP = within(techDisclosure).getByRole("spinbutton", { name: "Top P" });
     await user.type(topP, "0.85");
     await user.tab();
     await waitFor(async () => {

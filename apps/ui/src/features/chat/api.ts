@@ -95,6 +95,8 @@ export function useSetSessionProfile() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render inline errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 
@@ -157,6 +159,8 @@ export function useSetSessionMode() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render inline errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 
@@ -186,6 +190,8 @@ export function usePatchSession() {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render inline errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 

@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Controlli di sessione più affidabili e modalità Semplice senza gergo tecnico.** `SessionOverridesFields` traccia lo stato dirty per ciascun campo (`temperature`, `top_p`, `max_tokens`, `context`, `system_prompt`), risincronizza dal server solo i campi puliti e invia le bozze valide pendenti allo smontaggio o al cambio sessione. `usePatchSession`, `useSetSessionProfile` e `useSetSessionMode` usano `meta: { handled: true }` per evitare toast critici duplicati accanto agli errori inline; `Inspector` e `ConversationOptions` mostrano stato «Salvataggio…» / «Salvato», disabilitano il controllo durante la richiesta e mostrano errori inline per modello, approvazione e ripristino. In modalità Semplice `ConversationOptions` omette `tok/s` dall'intestazione del contesto, presenta etichette e testi di aiuto in linguaggio semplice («Creatività», «Istruzioni personalizzate») e sposta `Top P`, `Max token` e `Lunghezza contesto` dietro una sezione tecnica collassata.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

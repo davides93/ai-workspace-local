@@ -230,4 +230,82 @@ describe("ConversationOptions", () => {
     await user.click(link);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("omits raw tok/s from the context header and shows plain-language override guidance in Simple mode", async () => {
+    setLanguageSetting("en");
+    const { user } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        usage={{
+          prompt_tokens: 1000,
+          completion_tokens: 200,
+          tokens_per_s: 52.4,
+          context_used: 4200,
+          context_max: 32768,
+        }}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const ctxSection = screen.getByTestId("conv-context-section");
+    expect(ctxSection).toHaveTextContent("4200 / 32768");
+    expect(ctxSection).not.toHaveTextContent("tok/s");
+
+    const advanced = screen.getByTestId("conv-advanced-params");
+    await user.click(screen.getByText(t("chat.parametri_avanzati")));
+    expect(advanced).toHaveAttribute("open");
+    expect(screen.getByText(t("chat.creativita_hint"))).toBeInTheDocument();
+    expect(screen.getByText(t("chat.istruzioni_personalizzate_hint"))).toBeInTheDocument();
+    expect(screen.getByTestId("conv-technical-params")).not.toHaveAttribute("open");
+  });
+
+  it("tracks saving, saved, and inline error states for model, approval mode, and reset", async () => {
+    setLanguageSetting("en");
+    const models: InferenceProfile[] = [
+      PROFILE,
+      { id: "fast", name: "Fast model", runtime_id: "llama", model: "qwen3-4b", params: {} },
+    ];
+    let resolveModel!: () => void;
+    const onChooseProfile = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveModel = resolve;
+        }),
+    );
+    const onChooseMode = vi.fn(() => Promise.reject(new Error("Mode update failed")));
+    const onPatchSession = vi.fn(() => Promise.resolve());
+
+    const { user } = renderIn(
+      <ConversationOptions
+        session={{ ...SESSION, inference_overrides: { temperature: 0.5 } }}
+        profile={PROFILE}
+        agent={AGENT}
+        models={models}
+        onChooseProfile={onChooseProfile}
+        onChooseMode={onChooseMode}
+        onPatchSession={onPatchSession}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const modelSelect = screen.getByRole("combobox", { name: t("chat.opz_modello_cambia") });
+    await user.selectOptions(modelSelect, "fast");
+    expect(modelSelect).toBeDisabled();
+    expect(screen.getByTestId("conv-save-status")).toHaveTextContent(t("chat.salvataggio_in_corso"));
+
+    resolveModel();
+    await waitFor(() => expect(modelSelect).toBeEnabled());
+    expect(screen.getByTestId("conv-save-status")).toHaveTextContent(t("chat.salvato"));
+
+    const modeSelect = screen.getByRole("combobox", { name: t("chat.approvazione") });
+    await user.selectOptions(modeSelect, "auto");
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("Mode update failed");
+  });
 });

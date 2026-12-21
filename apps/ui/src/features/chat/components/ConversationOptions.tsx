@@ -12,7 +12,7 @@ import type {
   WebSearchMode,
 } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
-import { formatNumber, formatPercent } from "../../../shared/lib/format";
+import { formatPercent } from "../../../shared/lib/format";
 import {
   isRoutingMode,
   isRoutingModeBlocked,
@@ -32,6 +32,7 @@ import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { ExportChatMenu } from "./ExportChatMenu";
 import { SessionOverridesFields } from "./SessionOverridesFields";
+import { useSaveFeedback } from "./useSaveFeedback";
 
 const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
 
@@ -79,10 +80,10 @@ export function ConversationOptions({
   models?: InferenceProfile[];
   /** Profile chosen for this conversation (absent: the agent's own) and what to do when another is picked (`null`: back to the agent's). */
   chosenProfile?: string;
-  onChooseProfile?: (id: string | null) => void;
+  onChooseProfile?: (id: string | null) => Promise<unknown> | void;
   /** Approval mode override for this conversation (absent: the agent's own). */
   chosenMode?: PolicyMode;
-  onChooseMode?: (mode: PolicyMode | null) => void;
+  onChooseMode?: (mode: PolicyMode | null) => Promise<unknown> | void;
   /** Per-conversation cloud model routing override. Looser than the effective mode is disabled. */
   routing?: {
     override?: RoutingMode;
@@ -104,6 +105,8 @@ export function ConversationOptions({
   const [title, setTitle] = useState(session?.title ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [resetTick, setResetTick] = useState(0);
+  const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
   const renameErrorId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
   const restoreRenameFocusRef = useRef(false);
@@ -211,9 +214,16 @@ export function ConversationOptions({
     )
   ) : undefined;
 
+  const statusBadge =
+    feedback.status !== "idle" ? (
+      <span className={`ws-save-status ${feedback.status}`} role="status" data-testid="conv-save-status">
+        {feedback.status === "saving" ? t("chat.salvataggio_in_corso") : t("chat.salvato")}
+      </span>
+    ) : undefined;
+
   return (
     <>
-      <Sheet title={t("chat.opzioni_conversazione")} onClose={onClose} footer={footer}>
+      <Sheet title={t("chat.opzioni_conversazione")} titleAside={statusBadge} onClose={onClose} footer={footer}>
         <div className="stack stack-lg ws-options">
           {profile && (
             <div className="stack stack-sm">
@@ -241,7 +251,11 @@ export function ConversationOptions({
                   <Select
                     id="ws-opt-model"
                     value={chosenProfile ?? ""}
-                    onChange={(e) => onChooseProfile(e.target.value || null)}
+                    disabled={running || !!feedback.pending.profile || !!feedback.pending.reset}
+                    onChange={(e) => {
+                      const next = e.target.value || null;
+                      void feedback.runAction("profile", () => onChooseProfile(next));
+                    }}
                   >
                     <option value="">{t("chat.opz_modello_default")}</option>
                     {models.map((m) => (
@@ -250,6 +264,11 @@ export function ConversationOptions({
                       </option>
                     ))}
                   </Select>
+                  {feedback.errors.profile && (
+                    <span className="field-error" role="alert">
+                      {feedback.errors.profile}
+                    </span>
+                  )}
                   <span className="muted text-sm">{t("chat.opz_modello_cambia_hint")}</span>
                 </>
               )}
@@ -261,7 +280,6 @@ export function ConversationOptions({
               <div className="ws-options-context-head">
                 <span className="eyebrow">{t("chat.contesto")}</span>
                 <span className="mono muted text-xs num">
-                  {usage?.tokens_per_s !== undefined && <>{formatNumber(usage.tokens_per_s, 1)} tok/s · </>}
                   {ctxUsed} / {ctxMax ?? "—"}
                 </span>
               </div>
@@ -342,9 +360,10 @@ export function ConversationOptions({
                 <Select
                   id="ws-opt-mode"
                   value={chosenMode ?? ""}
+                  disabled={running || !!feedback.pending.mode || !!feedback.pending.reset}
                   onChange={(e) => {
                     const v = e.target.value;
-                    onChooseMode(v === "" ? null : (v as PolicyMode));
+                    void feedback.runAction("mode", () => onChooseMode(v === "" ? null : (v as PolicyMode)));
                   }}
                 >
                   <option value="">
@@ -358,6 +377,11 @@ export function ConversationOptions({
                     </option>
                   ))}
                 </Select>
+                {feedback.errors.mode && (
+                  <span className="field-error" role="alert">
+                    {feedback.errors.mode}
+                  </span>
+                )}
               </>
             ) : (
               <>
@@ -465,12 +489,23 @@ export function ConversationOptions({
                     <button
                       type="button"
                       className="ws-reset-btn"
-                      disabled={running}
-                      onClick={() => void onPatchSession({ inference_overrides: null, system_prompt: null })}
+                      disabled={running || !!feedback.pending.reset}
+                      onClick={() => {
+                        void feedback
+                          .runAction("reset", () => onPatchSession({ inference_overrides: null, system_prompt: null }))
+                          .then((ok) => {
+                            if (ok) setResetTick((n) => n + 1);
+                          });
+                      }}
                     >
-                      {t("chat.ripristina_predefiniti")}
+                      {feedback.pending.reset ? t("chat.salvataggio_in_corso") : t("chat.ripristina_predefiniti")}
                     </button>
                   </div>
+                )}
+                {feedback.errors.reset && (
+                  <span className="field-error" role="alert">
+                    {feedback.errors.reset}
+                  </span>
                 )}
                 <SessionOverridesFields
                   session={session}
@@ -478,7 +513,10 @@ export function ConversationOptions({
                   agent={agent}
                   running={running}
                   idPrefix="ws-opt"
+                  mode="simple"
+                  resetTick={resetTick}
                   onPatch={onPatchSession}
+                  onSaveStateChange={feedback.notifyExternalState}
                 />
               </div>
             </details>

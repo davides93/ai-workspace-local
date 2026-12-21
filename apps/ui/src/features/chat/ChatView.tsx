@@ -1432,9 +1432,11 @@ export function ChatView() {
               voice={voice}
               models={profiles.data}
               chosenProfile={active?.profile}
-              onChooseProfile={(id) => openId && setSessionProfile.mutate({ id: openId, profile: id })}
+              onChooseProfile={(id) =>
+                openId ? setSessionProfile.mutateAsync({ id: openId, profile: id }) : undefined
+              }
               chosenMode={active?.mode}
-              onChooseMode={(m) => openId && setSessionMode.mutate({ id: openId, mode: m })}
+              onChooseMode={(m) => (openId ? setSessionMode.mutateAsync({ id: openId, mode: m }) : undefined)}
               routing={{
                 override: active?.routing_mode,
                 workspaceDefault: workspaceRoutingDefault,
