@@ -10,6 +10,7 @@ import { ApiError } from "../http";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
 import type {
   AgEvent,
+  AgentHarnessBinding,
   AgentProfile,
   AiwImage,
   ApiTokenCreate,
@@ -57,7 +58,9 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  HarnessRefInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -3769,15 +3772,40 @@ export class MockTransport implements Transport {
   }
 
   private savedHarnesses: HarnessSummary[] = [
-    { id: "hrn_demo", scope: "agent", agent_id: "operator", domain: null, active: 1, versions: [0, 1] },
+    { id: "hrn_demo", scope: "agent", agent_id: "operator", domain: null, active: 0, versions: [0, 1] },
+    { id: "hrn_coder", scope: "agent", agent_id: "coder", domain: null, active: 0, versions: [0] },
   ];
+
+  private savedHarnessFiles: Record<string, Record<number, Record<string, string>>> = {
+    hrn_demo: {
+      0: {
+        "prompt.md":
+          "# Role: Local Operator Agent (v0)\nYou are the proactive local workspace operator.\nExecute scheduled routines strictly within local boundaries.\n\n## Proactive Routine Rules\n- Interval: Run every 30 minutes when workspace is idle.\n- Daily Budget: Enforce 15 min/day cumulative compute cap.",
+      },
+      1: {
+        "prompt.md":
+          "# Role: Local Operator Agent (v1)\nYou are the proactive local workspace operator.\nExecute scheduled routines strictly within local boundaries.\n\n## Local-Only Execution Constraints\n- Network: Outbound HTTP/S requests are DISABLED.\n- Filesystem: Read-only access outside the workspace sandbox.\n\n## Safety Boundaries\n- Require explicit user confirmation for any state mutation.",
+      },
+    },
+    hrn_coder: {
+      0: {
+        "prompt.md":
+          "# Role: Coder Agent (v0)\nRead before editing and verify every change with the project test suite.",
+      },
+    },
+  };
+
+  private agentHarnessBindings: Record<string, AgentHarnessBinding> = {
+    operator: { mode: "own", harness_id: "hrn_demo" },
+  };
 
   async harnesses() {
     return structuredClone(this.savedHarnesses);
   }
 
   async importHarness(agentId: string): Promise<HarnessSummary> {
-    if (!agents.some((agent) => agent.id === agentId)) throw new ApiError(404, "Agent not found");
+    const agent = agents.find((item) => item.id === agentId);
+    if (!agent) throw new ApiError(404, "Agent not found");
     if (this.savedHarnesses.some((item) => item.agent_id === agentId))
       throw new ApiError(409, "Agent already imported");
     const harness: HarnessSummary = {
@@ -3789,7 +3817,35 @@ export class MockTransport implements Transport {
       versions: [0],
     };
     this.savedHarnesses.push(harness);
+    this.savedHarnessFiles[harness.id] = { 0: { "prompt.md": agent.system_prompt } };
     return structuredClone(harness);
+  }
+
+  async harnessVersion(id: string, version: number): Promise<HarnessVersionFiles> {
+    const harness = this.savedHarnesses.find((item) => item.id === id);
+    if (!harness || !harness.versions.includes(version)) throw new ApiError(404, "Version not found");
+    const files = this.savedHarnessFiles[id]?.[version] ?? {};
+    return { n: version, files: structuredClone(files) };
+  }
+
+  async saveHarnessVersion(
+    id: string,
+    files: Record<string, string>,
+    origin: string,
+    parent?: HarnessRefInfo,
+  ): Promise<{ version: number }> {
+    const harness = this.savedHarnesses.find((item) => item.id === id);
+    if (!harness) throw new ApiError(404, "Harness not found");
+    if ("HARNESS.toml" in files) throw new ApiError(400, "HARNESS.toml is managed by the store");
+    if (origin === "import") throw new ApiError(400, "origin 'import' is reserved for v0");
+    if (parent && (parent.harness_id !== id || !harness.versions.includes(parent.version))) {
+      throw new ApiError(400, "Parent version does not exist in this harness");
+    }
+    const next = harness.versions.length > 0 ? Math.max(...harness.versions) + 1 : 0;
+    harness.versions.push(next);
+    if (!this.savedHarnessFiles[id]) this.savedHarnessFiles[id] = {};
+    this.savedHarnessFiles[id][next] = structuredClone(files);
+    return { version: next };
   }
 
   async activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary> {
@@ -3798,6 +3854,12 @@ export class MockTransport implements Transport {
     if (harness.active !== expectedActive) throw new ApiError(409, "The active version changed");
     harness.active = version;
     return structuredClone(harness);
+  }
+
+  async agentHarness(agentId: string): Promise<AgentHarnessBinding> {
+    const agent = agents.find((item) => item.id === agentId);
+    if (!agent) throw new ApiError(404, "Agent not found");
+    return structuredClone(this.agentHarnessBindings[agentId] ?? agent.harness ?? { mode: "none" });
   }
 
   async config() {

@@ -5,6 +5,7 @@ import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
   AdapterInfo,
   AgEvent,
+  AgentHarnessBinding,
   AgentProfile,
   ApiTokenCreate,
   ApiTokenCreated,
@@ -61,7 +62,9 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  HarnessRefInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -596,7 +599,15 @@ export interface Transport {
 
   harnesses(): Promise<HarnessSummary[]>;
   importHarness(agentId: string): Promise<HarnessSummary>;
+  harnessVersion(id: string, version: number): Promise<HarnessVersionFiles>;
+  saveHarnessVersion(
+    id: string,
+    files: Record<string, string>,
+    origin: string,
+    parent?: HarnessRefInfo,
+  ): Promise<{ version: number }>;
   activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary>;
+  agentHarness(agentId: string): Promise<AgentHarnessBinding>;
 
   config(): Promise<ConfigView>;
   setConfig(layer: "global" | "device" | "workspace", key: string, value: unknown): Promise<ConfigView>;

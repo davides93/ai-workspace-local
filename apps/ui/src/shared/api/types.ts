@@ -734,6 +734,8 @@ export interface AgentProfile {
    * (the Assistente delegates work without offering its own `aiw_*` tools). Absent: the intersection.
    */
   delegate_tools?: string[];
+  /** How the agent takes its working method from a harness (`own` or `inherit`); absent when unbound. */
+  harness?: AgentHarnessBinding;
 }
 
 /** The four jobs a model can have inside one run (plan, act, check, summarize). */
@@ -2469,6 +2471,13 @@ export interface WorkspaceEvent {
   ts: number;
 }
 
+export type HarnessMode = "none" | "own" | "inherit";
+
+export interface AgentHarnessBinding {
+  mode: HarnessMode;
+  harness_id?: string | null;
+}
+
 export interface HarnessSummary {
   id: string;
   scope: "agent" | "domain";
@@ -2476,4 +2485,14 @@ export interface HarnessSummary {
   domain: string | null;
   active: number | null;
   versions: number[];
+}
+
+export interface HarnessRefInfo {
+  harness_id: string;
+  version: number;
+}
+
+export interface HarnessVersionFiles {
+  n: number;
+  files: Record<string, string>;
 }
