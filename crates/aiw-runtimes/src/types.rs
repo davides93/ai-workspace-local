@@ -199,4 +199,18 @@ pub trait ChatBackend: Send + Sync {
     fn with_gpu_layers(&self, _gpu_layers: i32) -> Option<std::sync::Arc<dyn ChatBackend>> {
         None
     }
+    /// Drops any resident model from an in-process cache to free RAM/VRAM.
+    /// Returns `true` if a loaded model was unloaded.
+    fn unload(&self) -> bool {
+        false
+    }
+    /// How long an in-process resident model has been idle (`None` when no model is loaded
+    /// or the backend does not manage an in-process cache).
+    fn idle_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+    /// Models currently resident in an in-process cache (empty when unloaded or not applicable).
+    fn loaded_models(&self) -> Vec<String> {
+        Vec::new()
+    }
 }

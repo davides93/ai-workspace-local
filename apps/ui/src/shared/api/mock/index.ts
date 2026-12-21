@@ -439,7 +439,7 @@ export class MockTransport implements Transport {
     });
     return runtimes.map(localizeMockRuntime);
   }
-  async runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) {
+  async runtimeAction(id: string, action: "start" | "stop" | "refresh" | "unload", opts?: { model?: string }) {
     const r = runtimes.find((x) => x.id === id);
     if (!r) throw new Error(`runtime ${id} non trovato`);
     if (action === "start") {
@@ -456,6 +456,12 @@ export class MockTransport implements Transport {
       r.status = "stopped";
       r.status_detail = undefined;
       r.loaded_models = [];
+    } else if (action === "unload") {
+      r.loaded_models = [];
+      if (r.kind === "sidecar") {
+        r.status = "available";
+        r.status_detail = undefined;
+      }
     }
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: `runtime.${action}`, detail: r.name });
     return localizeMockRuntime(r);

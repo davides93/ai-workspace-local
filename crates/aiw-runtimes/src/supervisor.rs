@@ -28,6 +28,8 @@ pub struct SidecarHandle {
     /// LoRA adapters the process was launched with.
     pub adapters: Vec<AdapterRef>,
     pub started_at: Instant,
+    /// Last time this sidecar served or finished a request (shared with `InflightGuard`).
+    pub last_used: Arc<Mutex<Instant>>,
     pub logs: Arc<Mutex<VecDeque<String>>>,
     /// Local path the process was launched with (`{model}` / `{model_path}`), when the model
     /// was resolved to one: single-model servers may serve the model under that name.
@@ -285,8 +287,34 @@ impl Supervisor {
         self.last_logs.lock().unwrap().get(id).map(|logs| logs.lock().unwrap().iter().cloned().collect()).unwrap_or_default()
     }
 
+    /// Refreshes the last-used timestamp of a running sidecar.
+    pub async fn touch(&self, id: &str) {
+        if let Some(h) = self.running.lock().await.get(id) {
+            *h.last_used.lock().unwrap() = Instant::now();
+        }
+    }
+
+    /// How long the running sidecar has been idle since its last request (`None` if not running).
+    pub async fn idle_duration(&self, id: &str) -> Option<Duration> {
+        self.running.lock().await.get(id).map(|h| h.last_used.lock().unwrap().elapsed())
+    }
+
+    /// Shared handle to the running sidecar's `last_used` clock so `InflightGuard` can refresh it
+    /// synchronously when a request starts or drops.
+    pub async fn last_used_handle(&self, id: &str) -> Option<Arc<Mutex<Instant>>> {
+        self.running.lock().await.get(id).map(|h| h.last_used.clone())
+    }
+
+    #[cfg(feature = "testing")]
+    pub async fn set_last_used_for_test(&self, id: &str, at: Instant) {
+        if let Some(h) = self.running.lock().await.get(id) {
+            *h.last_used.lock().unwrap() = at;
+        }
+    }
+
     #[cfg(feature = "testing")]
     pub async fn insert_running_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
+        let now = Instant::now();
         let handle = SidecarHandle {
             runtime_id: id.to_string(),
             endpoint: endpoint.to_string(),
@@ -295,7 +323,8 @@ impl Supervisor {
             ctx: None,
             gpu_layers: None,
             adapters: vec![],
-            started_at: Instant::now(),
+            started_at: now,
+            last_used: Arc::new(Mutex::new(now)),
             logs: Arc::new(Mutex::new(VecDeque::new())),
             model_path: None,
             pid: None,
@@ -433,6 +462,7 @@ impl Supervisor {
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
         tracing::info!(runtime = %id, %endpoint, "sidecar ready");
+        let now = Instant::now();
         let handle = SidecarHandle {
             runtime_id: id.clone(),
             endpoint: endpoint.clone(),
@@ -441,7 +471,8 @@ impl Supervisor {
             ctx: plan.ctx,
             gpu_layers: plan.gpu_layers,
             adapters: spec.adapters.to_vec(),
-            started_at: Instant::now(),
+            started_at: now,
+            last_used: Arc::new(Mutex::new(now)),
             logs,
             model_path: spec.model_path.clone(),
             pid,

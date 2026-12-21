@@ -201,7 +201,11 @@ export interface Transport {
   runtimes(): Promise<RuntimeInfo[]>;
   /** Re-runs detection of every runtime (POST /api/runtimes/refresh). */
   refreshRuntimes(): Promise<RuntimeInfo[]>;
-  runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }): Promise<RuntimeInfo>;
+  runtimeAction(
+    id: string,
+    action: "start" | "stop" | "refresh" | "unload",
+    opts?: { model?: string },
+  ): Promise<RuntimeInfo>;
   updateRuntimeSettings(id: string, settings: Record<string, unknown>): Promise<RuntimeInfo>;
   runtimeLogs(id: string): Promise<string[]>;
   /** Steps and missing prerequisites of installing a runtime. */

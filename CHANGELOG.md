@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Scarico automatico dei modelli locali (Idle TTL), pulsante «Espelli» nella chat e controllo in Impostazioni.** `Supervisor`, `EmbeddedLlama` e `OrtGenAi` tracciano l'ultimo utilizzo e supportano lo scarico sicuro quando non ci sono richieste in corso (`inflight == 0`). Un reaper in background controlla ogni 30 secondi l'impostazione `runtimes.idle_ttl_minutes` (predefinito 60 minuti, `0` disattiva lo scarico automatico), esposta in Impostazioni sia in modalità Semplice sia in modalità Sviluppatore. Nuova azione `POST /api/runtimes/{id}/unload` (HTTP 409 Conflict se una risposta è in corso) e pulsante compatto «Espelli» accanto al badge «Locale» nell'intestazione della chat con etichetta «Scarica dopo Xm» e toast di conferma. Provato con test automatici Rust e UI e demo interattiva; **non provato con un modello locale reale su dispositivo**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

@@ -1995,6 +1995,15 @@ export const configSchema: SettingsSchema = {
         "Le cose che gli chiedi di ricordare restano sul tuo dispositivo e vengono ritrovate nelle conversazioni future. Spenta, l'assistente non usa né salva ricordi",
       default: true,
     },
+    "runtimes.idle_ttl_minutes": {
+      type: "integer",
+      title: "Scarica automaticamente i modelli locali dopo (minuti)",
+      description:
+        "Minuti di inattività prima di liberare RAM e VRAM dei modelli locali gestiti da AIW. 0 = disattivato (i modelli restano caricati finché non li espelli manualmente)",
+      default: 60,
+      minimum: 0,
+      maximum: 1440,
+    },
     "learning.reflect": {
       type: "string",
       title: "Riflessione dell'agente",

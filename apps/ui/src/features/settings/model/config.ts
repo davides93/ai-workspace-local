@@ -92,7 +92,7 @@ export const SECTIONS: SettingsSection[] = [
     get description() {
       return t("settings.cosa_fa_l_app_quando");
     },
-    prefixes: ["app"],
+    prefixes: ["app", "runtimes"],
   },
   {
     id: "agents",
@@ -238,6 +238,7 @@ export const SIMPLE_SETTINGS_ALLOWLIST: ReadonlySet<string> = new Set([
   "app.close_to_tray",
   "app.notifications",
   "app.start_at_login",
+  "runtimes.idle_ttl_minutes",
   "memory.enabled",
   "proactive.level",
   "proactive.interval_minutes",

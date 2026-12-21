@@ -105,6 +105,9 @@ describe("sections", () => {
     expect(isSimpleSetting("workspace.root")).toBe(false);
     expect(isSimpleSetting("policy.mode")).toBe(false);
     expect(SIMPLE_SETTINGS_ALLOWLIST.has("memory.enabled")).toBe(true);
+    expect(SIMPLE_SETTINGS_ALLOWLIST.has("runtimes.idle_ttl_minutes")).toBe(true);
+    expect(sectionOf("runtimes.idle_ttl_minutes").id).toBe("app");
+    expect(isSimpleSetting("runtimes.idle_ttl_minutes")).toBe(true);
   });
   it("puts the calendar and mail switches in their own section, visible in the simple view too", () => {
     expect(sectionOf("connectors.mail.enabled").title).toBe("Calendario e posta");

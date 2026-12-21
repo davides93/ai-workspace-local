@@ -825,6 +825,23 @@ impl Engine {
                 let _ = e.connect_mcp(cfg).await;
             }
         });
+        // Idle local model reaper: checks every 30 s against `runtimes.idle_ttl_minutes`.
+        let e_reaper = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let mins = e_reaper.0.config.get("runtimes.idle_ttl_minutes").and_then(|v| v.as_u64()).unwrap_or(60);
+                if mins == 0 {
+                    continue;
+                }
+                let unloaded = e_reaper.0.runtimes.reap_idle(Duration::from_secs(mins.saturating_mul(60))).await;
+                if !unloaded.is_empty() {
+                    e_reaper.notify(WorkspaceTopic::System);
+                }
+            }
+        });
         // Workflow scheduler + periodic runtime detection.
         let e = self.clone();
         tokio::spawn(async move {
@@ -1119,6 +1136,9 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ runtimes
+    pub fn runtime_registry(&self) -> &RuntimeRegistry {
+        &self.0.runtimes
+    }
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
         self.runtimes_for(Locale::It)
     }
@@ -1149,6 +1169,7 @@ impl Engine {
                 self.0.runtimes.start_for(id, model, ctx, &adapters).await
             }
             "stop" => self.0.runtimes.stop(id).await,
+            "unload" => self.0.runtimes.unload(id).await,
             "refresh" => self.0.runtimes.refresh_one(id).await,
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;

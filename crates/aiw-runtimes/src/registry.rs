@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Why a sidecar runtime cannot be installed or launched by the Mac App Store build.
 const SANDBOX_DETAIL: &str =
@@ -320,6 +320,11 @@ impl RuntimeRegistry {
         );
     }
 
+    #[cfg(feature = "testing")]
+    pub async fn set_sidecar_last_used_for_test(&self, id: &str, at: Instant) {
+        self.supervisor.set_last_used_for_test(id, at).await;
+    }
+
     pub fn manifests(&self) -> Vec<RuntimeManifest> {
         self.manifests.read().unwrap().clone()
     }
@@ -449,7 +454,12 @@ impl RuntimeRegistry {
         let bridge = self.bridges.read().unwrap().get(&m.id).cloned();
         if let Some(b) = bridge {
             return match b.availability() {
-                Ok(()) => Status { status: "running".into(), detail: Some("motore in-process".into()), ..Default::default() },
+                Ok(()) => Status {
+                    status: "running".into(),
+                    detail: Some("motore in-process".into()),
+                    loaded: b.loaded_models(),
+                    ..Default::default()
+                },
                 Err(why) => Status { status: "installable".into(), detail: Some(why), ..Default::default() },
             };
         }
@@ -669,6 +679,21 @@ impl RuntimeRegistry {
         self.inflight.lock().unwrap().entry(id.to_string()).or_default().clone()
     }
 
+    /// Number of chat/embedding requests currently in flight on `id`.
+    pub fn inflight_count(&self, id: &str) -> usize {
+        self.inflight.lock().unwrap().get(id).map(|c| c.load(Ordering::SeqCst)).unwrap_or(0)
+    }
+
+    /// How long a managed sidecar or in-process bridge has been idle (`None` if not running or no
+    /// model is loaded).
+    pub async fn idle_duration(&self, id: &str) -> Option<Duration> {
+        if let Some(d) = self.supervisor.idle_duration(id).await {
+            return Some(d);
+        }
+        let bridge = self.bridges.read().unwrap().get(id).cloned();
+        bridge.and_then(|b| b.idle_duration())
+    }
+
     /// The body of [`start_with`](Self::start_with); the caller holds the runtime's start lock.
     async fn start_unlocked(
         &self,
@@ -859,6 +884,115 @@ impl RuntimeRegistry {
         self.refresh_one(id).await
     }
 
+    /// Unloads a managed sidecar or in-process model on demand without interrupting other runs,
+    /// workflows, or channels. Returns `Error::Conflict` (HTTP 409) if any request is in flight.
+    /// Externally managed servers that AIW did not spawn are left untouched.
+    pub async fn unload(&self, id: &str) -> Result<RuntimeInfo> {
+        let m = self.manifest(id)?;
+        let lock = self.start_lock(id);
+        let _guard = if m.kind == "sidecar" { Some(lock.lock().await) } else { None };
+        let busy = self.inflight_count(id);
+        if busy > 0 {
+            return Err(Error::Conflict(format!(
+                "{} ha {} richiest{} in corso: attendi la fine prima di scaricare il modello",
+                m.name,
+                busy,
+                if busy == 1 { "a" } else { "e" }
+            )));
+        }
+        let bridge = self.bridges.read().unwrap().get(id).cloned();
+        if let Some(b) = bridge {
+            if b.unload() {
+                tracing::info!(runtime = %id, "in-process model unloaded");
+            }
+            return self.refresh_one(id).await;
+        }
+        if self.supervisor.is_running(id).await {
+            self.supervisor.stop(id).await?;
+        }
+        self.refresh_one(id).await
+    }
+
+    /// Unloads any managed sidecar or in-process bridge that has been idle for at least `ttl` and
+    /// has zero in-flight requests. A zero `ttl` disables automatic unloading. Externally managed
+    /// servers that AIW did not spawn are never touched.
+    pub async fn reap_idle(&self, ttl: Duration) -> Vec<String> {
+        if ttl.is_zero() {
+            return Vec::new();
+        }
+        let mut unloaded = Vec::new();
+
+        // 1. Managed sidecars spawned by AIW.
+        for id in self.supervisor.running_ids().await {
+            if self.inflight_count(&id) > 0 {
+                continue;
+            }
+            let Some(idle) = self.supervisor.idle_duration(&id).await else {
+                continue;
+            };
+            if idle < ttl {
+                continue;
+            }
+            let lock = self.start_lock(&id);
+            let _guard = lock.lock().await;
+            if self.inflight_count(&id) > 0 {
+                continue;
+            }
+            if !self.supervisor.idle_duration(&id).await.is_some_and(|d| d >= ttl) {
+                continue;
+            }
+            if self.supervisor.stop(&id).await.unwrap_or(false) {
+                tracing::info!(runtime = %id, idle_secs = idle.as_secs(), "reaped idle sidecar");
+                let _ = self.refresh_one(&id).await;
+                unloaded.push(id);
+            }
+        }
+
+        // 2. In-process bridges (EmbeddedLlama, OrtGenAi, etc.).
+        let bridges: Vec<(String, Arc<dyn ChatBackend>)> =
+            self.bridges.read().unwrap().iter().map(|(id, b)| (id.clone(), b.clone())).collect();
+        for (id, bridge) in bridges {
+            if self.inflight_count(&id) > 0 {
+                continue;
+            }
+            let Some(idle) = bridge.idle_duration() else {
+                continue;
+            };
+            if idle < ttl {
+                continue;
+            }
+            if self.inflight_count(&id) > 0 {
+                continue;
+            }
+            if bridge.unload() {
+                tracing::info!(runtime = %id, idle_secs = idle.as_secs(), "reaped idle in-process model");
+                let _ = self.refresh_one(&id).await;
+                unloaded.push(id);
+            }
+        }
+
+        unloaded
+    }
+
+    /// Spawns a background reaper task that wakes every 30 seconds, reads `idle_ttl_minutes`
+    /// (0 disables auto-unload), and unloads idle managed sidecars and in-process models.
+    pub fn spawn_idle_reaper(self: &Arc<Self>, ttl_minutes: Arc<dyn Fn() -> u64 + Send + Sync>) -> tokio::task::JoinHandle<()> {
+        let reg = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            // Skip the immediate first tick so startup does not scan before any model is used.
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let mins = ttl_minutes();
+                if mins == 0 {
+                    continue;
+                }
+                let _ = reg.reap_idle(Duration::from_secs(mins.saturating_mul(60))).await;
+            }
+        })
+    }
+
     pub async fn stop_all(&self) -> usize {
         self.supervisor.stop_all().await
     }
@@ -986,6 +1120,7 @@ impl RuntimeRegistry {
         if let Some(b) = bridge {
             let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
             let b = gpu_layers.and_then(|g| b.with_gpu_layers(g)).unwrap_or(b);
+            let b: Arc<dyn ChatBackend> = Arc::new(Tracked { inner: b, inflight: self.inflight_counter(id), last_used: None, ctx: None });
             if let Ok(m) = self.manifest(id) {
                 if self.is_external_runtime(id) {
                     let settings = self.settings(id).unwrap_or_default();
@@ -1104,7 +1239,7 @@ impl RuntimeRegistry {
             }
         }
         if let Some(b) = self.bridges.read().unwrap().get(id).cloned() {
-            return Some(b);
+            return Some(Arc::new(Tracked { inner: b, inflight: self.inflight_counter(id), last_used: None, ctx: None }));
         }
         let m = self.manifest(id).ok()?;
         self.check_egress(&m).ok()?;
@@ -1145,31 +1280,43 @@ impl RuntimeRegistry {
         Arc::new(Tracked {
             inner: make_backend(m, endpoint, api_key, timeout, served_name),
             inflight: self.inflight_counter(id),
+            last_used: self.supervisor.last_used_handle(id).await,
             ctx: self.supervisor.served_ctx(id).await,
         })
     }
 }
 
-/// Counts the chat requests of a sidecar that are in flight (until their stream is dropped).
+/// Counts the chat/embedding requests of a sidecar or in-process runtime that are in flight
+/// (until their stream is dropped) and refreshes `last_used` on start and drop.
 struct Tracked {
     inner: Arc<dyn ChatBackend>,
     inflight: Arc<AtomicUsize>,
+    last_used: Option<Arc<StdMutex<Instant>>>,
     /// Context window the sidecar was launched with.
     ctx: Option<u32>,
 }
 
-struct InflightGuard(Arc<AtomicUsize>);
+struct InflightGuard {
+    inflight: Arc<AtomicUsize>,
+    last_used: Option<Arc<StdMutex<Instant>>>,
+}
 
 impl InflightGuard {
-    fn new(c: &Arc<AtomicUsize>) -> Self {
-        c.fetch_add(1, Ordering::SeqCst);
-        Self(c.clone())
+    fn new(inflight: &Arc<AtomicUsize>, last_used: &Option<Arc<StdMutex<Instant>>>) -> Self {
+        inflight.fetch_add(1, Ordering::SeqCst);
+        if let Some(clock) = last_used {
+            *clock.lock().unwrap() = Instant::now();
+        }
+        Self { inflight: inflight.clone(), last_used: last_used.clone() }
     }
 }
 
 impl Drop for InflightGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        if let Some(clock) = &self.last_used {
+            *clock.lock().unwrap() = Instant::now();
+        }
+        self.inflight.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1181,7 +1328,7 @@ impl ChatBackend for Tracked {
 
     async fn chat(&self, req: crate::types::ChatRequest, cancel: tokio_util::sync::CancellationToken) -> Result<crate::types::DeltaStream> {
         use futures::StreamExt;
-        let guard = InflightGuard::new(&self.inflight);
+        let guard = InflightGuard::new(&self.inflight, &self.last_used);
         let stream = self.inner.chat(req, cancel).await?;
         Ok(stream
             .map(move |d| {
@@ -1192,6 +1339,7 @@ impl ChatBackend for Tracked {
     }
 
     async fn embed(&self, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        let _guard = InflightGuard::new(&self.inflight, &self.last_used);
         self.inner.embed(model, texts).await
     }
 
@@ -1200,7 +1348,7 @@ impl ChatBackend for Tracked {
     }
 
     fn served_context(&self) -> Option<u32> {
-        self.ctx
+        self.ctx.or_else(|| self.inner.served_context())
     }
 }
 
@@ -1841,5 +1989,123 @@ mod tests {
         reg.update_settings("ollama", json!({"base_url": "http://127.0.0.1:11434"}).as_object().unwrap().clone()).unwrap();
         let local_bridge = reg.backend_for_with_privacy("ollama", Some("m"), None, &[], None, PrivacyHooks::default()).await.unwrap();
         assert!(local_bridge.chat(img_req, cancelled).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn idle_reaper_unloads_idle_sidecar_and_respects_inflight_and_zero_ttl() {
+        let (reg, _dir) = registry("linux");
+        reg.register_running_sidecar_for_test("llama-server", "http://127.0.0.1:19999/v1", Some("qwen3-4b")).await;
+        assert!(reg.supervisor.is_running("llama-server").await);
+
+        // Fresh sidecar is not reaped when idle duration < TTL.
+        assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty());
+        assert!(reg.supervisor.is_running("llama-server").await);
+
+        // Backdate last_used beyond TTL.
+        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - Duration::from_secs(120)).await;
+
+        // Zero TTL disables automatic unloading.
+        assert!(reg.reap_idle(Duration::ZERO).await.is_empty());
+        assert!(reg.supervisor.is_running("llama-server").await);
+
+        // An active in-flight request blocks both reap_idle and manual unload (HTTP 409 Conflict).
+        let inflight = reg.inflight_counter("llama-server");
+        let last_used = reg.supervisor.last_used_handle("llama-server").await;
+        let guard = InflightGuard::new(&inflight, &last_used);
+        assert_eq!(reg.inflight_count("llama-server"), 1);
+        // Backdate again while busy to confirm inflight check prevents reaping.
+        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - Duration::from_secs(120)).await;
+        assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty());
+        assert!(matches!(reg.unload("llama-server").await, Err(Error::Conflict(_))));
+        assert!(reg.supervisor.is_running("llama-server").await);
+
+        // Dropping the stream refreshes last_used and decrements inflight to 0.
+        drop(guard);
+        assert_eq!(reg.inflight_count("llama-server"), 0);
+        assert!(reg.supervisor.idle_duration("llama-server").await.unwrap() < Duration::from_secs(5));
+        assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty());
+
+        // Once idle duration meets TTL with inflight == 0, reap_idle stops the sidecar.
+        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - Duration::from_secs(120)).await;
+        assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-server".to_string()]);
+        assert!(!reg.supervisor.is_running("llama-server").await);
+    }
+
+    #[tokio::test]
+    async fn manual_unload_works_when_ttl_is_zero_and_unloads_in_process_bridge() {
+        use std::sync::atomic::AtomicBool;
+        use tokio::sync::Notify;
+
+        struct UnloadableBridge {
+            loaded: StdMutex<Option<(String, Instant)>>,
+            unloaded: AtomicBool,
+            gate: Arc<Notify>,
+        }
+
+        #[async_trait::async_trait]
+        impl ChatBackend for UnloadableBridge {
+            async fn list_models(&self) -> Result<Vec<String>> {
+                Ok(self.loaded_models())
+            }
+            async fn chat(&self, req: ChatRequest, _cancel: CancellationToken) -> Result<crate::types::DeltaStream> {
+                use futures::StreamExt;
+                *self.loaded.lock().unwrap() = Some((req.model, Instant::now()));
+                let gate = self.gate.clone();
+                let stream = futures::stream::once(async move {
+                    gate.notified().await;
+                    Ok(crate::types::ChatDelta::Text("done".into()))
+                });
+                Ok(stream.boxed())
+            }
+            fn unload(&self) -> bool {
+                let had = self.loaded.lock().unwrap().take().is_some();
+                if had {
+                    self.unloaded.store(true, Ordering::SeqCst);
+                }
+                had
+            }
+            fn idle_duration(&self) -> Option<Duration> {
+                self.loaded.lock().unwrap().as_ref().map(|(_, t)| t.elapsed())
+            }
+            fn loaded_models(&self) -> Vec<String> {
+                self.loaded.lock().unwrap().as_ref().map(|(m, _)| vec![m.clone()]).unwrap_or_default()
+            }
+        }
+
+        let (reg, _dir) = registry("linux");
+        let gate = Arc::new(Notify::new());
+        let bridge = Arc::new(UnloadableBridge {
+            loaded: StdMutex::new(Some(("qwen3-4b".into(), Instant::now() - Duration::from_secs(90)))),
+            unloaded: AtomicBool::new(false),
+            gate: gate.clone(),
+        });
+        reg.register_bridge("llama-embedded", bridge.clone());
+
+        // Start a streaming request so inflight becomes 1.
+        let backend = reg.backend("llama-embedded", Some("qwen3-4b")).await.unwrap();
+        let stream = backend
+            .chat(ChatRequest { model: "qwen3-4b".into(), messages: vec![], ..Default::default() }, CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(reg.inflight_count("llama-embedded"), 1);
+
+        // While streaming, manual unload fails with 409 Conflict and reaper skips it.
+        assert!(matches!(reg.unload("llama-embedded").await, Err(Error::Conflict(_))));
+        assert!(reg.reap_idle(Duration::from_millis(1)).await.is_empty());
+
+        // Drop the stream so inflight returns to 0.
+        drop(stream);
+        assert_eq!(reg.inflight_count("llama-embedded"), 0);
+
+        // Manual unload succeeds even if TTL is 0, and clears loaded_models.
+        let info = reg.unload("llama-embedded").await.unwrap();
+        assert!(bridge.unloaded.load(Ordering::SeqCst));
+        assert!(info.loaded_models.is_empty());
+
+        // Reload and verify reaper unloads the bridge after TTL.
+        *bridge.loaded.lock().unwrap() = Some(("qwen3-4b".into(), Instant::now() - Duration::from_secs(90)));
+        bridge.unloaded.store(false, Ordering::SeqCst);
+        assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-embedded".to_string()]);
+        assert!(bridge.unloaded.load(Ordering::SeqCst));
     }
 }

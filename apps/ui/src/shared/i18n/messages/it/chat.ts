@@ -334,6 +334,13 @@ export const chatIt = {
   "chat.destinazione_modello": "Destinazione del modello",
   "chat.badge_locale": "Locale",
   "chat.badge_locale_hint": "Questa conversazione gira in locale su questo dispositivo.",
+  "chat.badge_locale_unloaded": "Locale · scaricato",
+  "chat.badge_locale_unloaded_hint":
+    "Il modello locale è stato scaricato dalla memoria; si ricaricherà al prossimo messaggio.",
+  "chat.eject": "Espelli",
+  "chat.eject_hint": "Scarica il modello locale da RAM e VRAM adesso",
+  "chat.eject_disabled_running": "Attendi la fine della risposta prima di scaricare il modello",
+  "chat.auto_unload_label": "Scarica dopo {m}m",
   "chat.badge_cloud": "Cloud",
   "chat.badge_cloud_hint": "Questa conversazione invia i messaggi a un runtime remoto.",
   "chat.rivedi_la_lezione": "Rivedi la lezione",

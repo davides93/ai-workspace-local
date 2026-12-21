@@ -345,7 +345,7 @@ export class HttpTransport implements Transport {
 
   runtimes = () => this.req<RuntimeInfo[]>("GET", "/runtimes");
   refreshRuntimes = () => this.req<RuntimeInfo[]>("POST", "/runtimes/refresh");
-  runtimeAction = (id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) =>
+  runtimeAction = (id: string, action: "start" | "stop" | "refresh" | "unload", opts?: { model?: string }) =>
     this.req<RuntimeInfo>("POST", `/runtimes/${enc(id)}/${action}`, opts ?? {});
   updateRuntimeSettings = (id: string, settings: Record<string, unknown>) =>
     this.req<RuntimeInfo>("PUT", `/runtimes/${enc(id)}/settings`, settings);
