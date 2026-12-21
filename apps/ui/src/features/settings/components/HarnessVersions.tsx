@@ -27,13 +27,16 @@ export function HarnessVersions() {
   const possible = (agents.data ?? []).filter((agent) => !list.data?.some((harness) => harness.agent_id === agent.id));
   const selected = possible.some((agent) => agent.id === agentId) ? agentId : (possible[0]?.id ?? "");
 
+  const isImporting = save.isPending && save.variables != null && "agentId" in save.variables;
+  const activeTarget = save.isPending && save.variables != null && "id" in save.variables ? save.variables : null;
+
   return (
     <div>
       <p className="set-hint">{t("settings.h_archive_hint")}</p>
       {list.data?.length === 0 && <p>{t("settings.h_none")}</p>}
       {save.isError && <p role="alert">{t("settings.h_archive_error")}</p>}
       {list.data?.map((harness) => (
-        <fieldset key={harness.id} disabled={save.isPending}>
+        <fieldset key={harness.id}>
           <legend>
             {agents.data?.find((agent) => agent.id === harness.agent_id)?.name ??
               harness.domain ??
@@ -46,11 +49,21 @@ export function HarnessVersions() {
           <div className="set-bg-actions">
             {harness.versions
               .filter((version) => version !== harness.active)
-              .map((version) => (
-                <Button key={version} onClick={() => save.mutate({ id: harness.id, version, active: harness.active })}>
-                  {t("settings.h_activate", { version })}
-                </Button>
-              ))}
+              .map((version) => {
+                const isActivating = activeTarget?.id === harness.id && activeTarget.version === version;
+                return (
+                  <Button
+                    key={version}
+                    pending={isActivating}
+                    aria-disabled={save.isPending ? true : undefined}
+                    onClick={() => {
+                      if (!save.isPending) save.mutate({ id: harness.id, version, active: harness.active });
+                    }}
+                  >
+                    {t("settings.h_activate", { version })}
+                  </Button>
+                );
+              })}
           </div>
         </fieldset>
       ))}
@@ -58,7 +71,13 @@ export function HarnessVersions() {
         <div className="set-bg-actions">
           <label>
             {t("settings.h_agent")}{" "}
-            <select value={selected} onChange={(event) => setAgentId(event.target.value)} disabled={save.isPending}>
+            <select
+              value={selected}
+              aria-disabled={save.isPending || undefined}
+              onChange={(event) => {
+                if (!save.isPending) setAgentId(event.target.value);
+              }}
+            >
               {possible.map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.name}
@@ -66,7 +85,13 @@ export function HarnessVersions() {
               ))}
             </select>
           </label>
-          <Button disabled={save.isPending} onClick={() => save.mutate({ agentId: selected })}>
+          <Button
+            pending={isImporting}
+            aria-disabled={save.isPending ? true : undefined}
+            onClick={() => {
+              if (!save.isPending) save.mutate({ agentId: selected });
+            }}
+          >
             {t("settings.h_import")}
           </Button>
         </div>

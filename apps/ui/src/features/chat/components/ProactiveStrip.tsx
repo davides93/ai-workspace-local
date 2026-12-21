@@ -63,7 +63,7 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
                 {t("inbox.proactive_review")}
               </Button>
             )}
-            <Button size="sm" variant="primary" disabled={resuming} onClick={() => resume(status.data?.level)}>
+            <Button size="sm" variant="primary" pending={resuming} onClick={() => resume(status.data?.level)}>
               {t("inbox.proactive_resume")}
             </Button>
           </div>

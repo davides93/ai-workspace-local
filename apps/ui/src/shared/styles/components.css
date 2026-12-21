@@ -759,10 +759,11 @@ button.rail-update {
     background var(--dur-fast) var(--ease),
     filter var(--dur-fast) var(--ease);
 }
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--surface-2);
 }
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -802,7 +803,7 @@ button.rail-update {
   color: var(--on-accent);
   font-weight: 600;
 }
-.btn.primary:hover:not(:disabled) {
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent);
   filter: brightness(1.06);
 }
@@ -815,7 +816,7 @@ button.rail-update {
   background: transparent;
   color: var(--fg-muted);
 }
-.btn.ghost:hover:not(:disabled) {
+.btn.ghost:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--surface-2);
   color: var(--fg);
 }

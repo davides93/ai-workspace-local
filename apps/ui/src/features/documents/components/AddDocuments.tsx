@@ -126,6 +126,7 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
           className="kb-path"
           onSubmit={(e) => {
             e.preventDefault();
+            if (addPath.isPending) return;
             if (path.trim()) addPath.mutate({ collectionId, path }, { onSuccess: () => setPath("") });
           }}
         >

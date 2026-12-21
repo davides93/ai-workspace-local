@@ -78,7 +78,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
       title={t("inbox.dal_tuo_assistente")}
       actions={
         !off && !killed ? (
-          <Button size="sm" icon="refresh" disabled={isTicking} onClick={tick}>
+          <Button size="sm" icon="refresh" pending={isTicking} onClick={tick}>
             {t("inbox.controlla_adesso")}
           </Button>
         ) : undefined

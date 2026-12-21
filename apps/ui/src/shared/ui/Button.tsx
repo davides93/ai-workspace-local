@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, ReactNode, Ref } from "react";
+import type { ComponentPropsWithRef, MouseEventHandler, ReactNode, Ref } from "react";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
 
@@ -7,7 +7,7 @@ export interface ButtonProps extends Omit<ComponentPropsWithRef<"button">, "clas
   size?: "sm" | "md";
   /** Leading icon name. */
   icon?: string;
-  /** Disables clicks, marks the control busy for assistive tech, and shows an inline spinner. */
+  /** Soft-disables clicks (preserving focus), marks the control busy for assistive tech, and shows an inline spinner. */
   pending?: boolean;
   /** Optional label displayed instead of `children` while `pending` is true. */
   pendingLabel?: string;
@@ -29,14 +29,28 @@ export function Button({
   type = "button",
   disabled,
   "aria-busy": ariaBusy,
+  "aria-disabled": ariaDisabled,
+  onClick,
   ...rest
 }: ButtonProps) {
+  const softDisabled = pending || ariaDisabled === true || ariaDisabled === "true";
+  const handleClick: MouseEventHandler<HTMLButtonElement> = (event) => {
+    if (softDisabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onClick?.(event);
+  };
+
   return (
     <button
       type={type}
       className={cx("btn", variant !== "default" && variant, size === "sm" && "sm", pending && "is-pending", className)}
-      disabled={disabled || pending}
+      disabled={Boolean(disabled)}
+      aria-disabled={softDisabled ? true : undefined}
       aria-busy={pending ? true : ariaBusy}
+      onClick={handleClick}
       {...rest}
     >
       {pending ? (

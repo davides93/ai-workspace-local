@@ -296,4 +296,41 @@ describe("ProactiveDrawer", () => {
     expect(nextStatus.stopped_by_kill_switch).toBe(false);
     expect(nextStatus.level).toBe("off");
   });
+
+  it("soft-disables Check now with pending, aria-busy, aria-disabled, and retains focus while ticking", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => statusOn;
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflows = async () => [];
+    api.workflowRuns = async () => [];
+    const origTick = api.proactiveTick.bind(api);
+    let release!: () => void;
+    const tickSpy = vi.fn(
+      () =>
+        new Promise<Awaited<ReturnType<typeof origTick>>>((resolve) => {
+          release = () => void origTick().then(resolve);
+        }),
+    );
+    api.proactiveTick = tickSpy;
+
+    const { user } = renderIn(<ProactiveDrawer onClose={vi.fn()} />, api);
+    const drawer = await screen.findByRole("dialog", { name: "From your assistant" });
+    const checkBtn = await within(drawer).findByRole("button", { name: "Check now" });
+    await user.click(checkBtn);
+
+    await waitFor(() => expect(checkBtn).toHaveAttribute("aria-busy", "true"));
+    expect(checkBtn).not.toBeDisabled();
+    expect(checkBtn).toHaveAttribute("aria-disabled", "true");
+    expect(checkBtn).toHaveFocus();
+    expect(checkBtn.querySelector(".btn-spinner")).not.toBeNull();
+
+    await user.click(checkBtn);
+    expect(tickSpy).toHaveBeenCalledTimes(1);
+
+    release();
+    await waitFor(() => expect(checkBtn).not.toHaveAttribute("aria-busy"));
+    expect(checkBtn).not.toHaveAttribute("aria-disabled");
+  });
 });

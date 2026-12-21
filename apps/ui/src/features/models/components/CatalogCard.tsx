@@ -115,7 +115,7 @@ export function CatalogCard({
                 {job.status === "running" && job.speed_bps > 0 && ` · ${formatSpeed(job.speed_bps)}`}
                 {eta !== null && tr("models.mancano", { p: formatEta(eta) })}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => cancel.mutate(job.id)} disabled={cancel.isPending}>
+              <Button size="sm" variant="ghost" onClick={() => cancel.mutate(job.id)} pending={cancel.isPending}>
                 {tr("models.annulla")}
               </Button>
             </div>
@@ -125,19 +125,19 @@ export function CatalogCard({
           <Button
             variant="primary"
             icon="download"
-            disabled={state === "blocked" || pull.isPending}
+            disabled={state === "blocked"}
+            pending={pull.isPending}
+            pendingLabel={tr("models.avvio")}
             title={state === "blocked" ? c.fit_detail : undefined}
             onClick={() =>
               pull.mutate(c.id, { onSuccess: () => toast(tr("models.download_avviato", { name: c.name })) })
             }
           >
-            {pull.isPending
-              ? tr("models.avvio")
-              : state === "blocked"
-                ? tr("models.non_compatibile")
-                : catalogSize(c)
-                  ? tr("models.scarica_2", { p: catalogSize(c)! })
-                  : tr("models.scarica")}
+            {state === "blocked"
+              ? tr("models.non_compatibile")
+              : catalogSize(c)
+                ? tr("models.scarica_2", { p: catalogSize(c)! })
+                : tr("models.scarica")}
           </Button>
         )}
         {c.source.kind === "hf" && (
