@@ -50,5 +50,6 @@ export function useSimpleFirstRun() {
     device: system.data?.device,
     followsAdviser: auto,
     failed,
+    sessionCount: sessions.data?.length ?? 0,
   };
 }
