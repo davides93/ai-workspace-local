@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ApiTokenCreated, ApiTokenInfo } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
-import { Button, CodeBlock, CopyField, Dialog, Field, Input, Panel, Select } from "../../../shared/ui";
+import { Button, CodeBlock, CopyField, Dialog, Field, FieldGroup, Input, Panel, Select } from "../../../shared/ui";
 import { useApiTokens, useCreateToken, useRevokeToken, useRotateToken } from "../api";
 import { describeExpiry, describeLastUse, EXPIRY_CHOICES, exampleFor, tokenState } from "../model/tokens";
 import { SecretsPanel } from "./SecretsPanel";
@@ -215,16 +215,18 @@ function NewTokenDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           ))}
         </Select>
       </Field>
-      <div className="row">
-        <label>
-          <input type="checkbox" checked={extra.includes("mcp")} onChange={() => toggle("mcp")} />{" "}
-          {tr("security.anche_il_server_mcp")}
-        </label>
-        <label>
-          <input type="checkbox" checked={extra.includes("a2a")} onChange={() => toggle("a2a")} />{" "}
-          {tr("security.anche_gli_agenti_a2a")}
-        </label>
-      </div>
+      <FieldGroup legend={tr("security.permessi_aggiuntivi")}>
+        <div className="row">
+          <label>
+            <input type="checkbox" checked={extra.includes("mcp")} onChange={() => toggle("mcp")} />{" "}
+            {tr("security.anche_il_server_mcp")}
+          </label>
+          <label>
+            <input type="checkbox" checked={extra.includes("a2a")} onChange={() => toggle("a2a")} />{" "}
+            {tr("security.anche_gli_agenti_a2a")}
+          </label>
+        </div>
+      </FieldGroup>
       {create.error && (
         <p role="alert" className="danger">
           {(create.error as Error).message}

@@ -50,7 +50,12 @@ export function EndpointCard({
           tabs={e.snippets.map((s) => ({ id: s.lang, label: s.label }))}
         />
         <TabPanel idPrefix={prefix} id={active.lang}>
-          <CodeBlock title={active.label} code={active.code} lang={active.lang} />
+          <CodeBlock
+            title={active.label}
+            label={`${e.title} — ${active.label}`}
+            code={active.code}
+            lang={active.lang}
+          />
         </TabPanel>
       </div>
     </Panel>

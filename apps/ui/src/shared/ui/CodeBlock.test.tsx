@@ -1,12 +1,40 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CodeBlock, CopyButton } from "./CodeBlock";
+import { forceLocale } from "../i18n";
+import { CodeBlock, CopyButton, CopyField } from "./CodeBlock";
 import * as codePreview from "./codePreview";
 import { Markdown } from "./Markdown";
 
+class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = [];
+  readonly callback: ResizeObserverCallback;
+
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    FakeResizeObserver.instances.push(this);
+  }
+
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+
+  trigger() {
+    this.callback([], this as unknown as ResizeObserver);
+  }
+}
+
+const originalResizeObserver = globalThis.ResizeObserver;
+
 afterEach(() => {
   vi.useRealTimers();
+  FakeResizeObserver.instances = [];
+  if (originalResizeObserver === undefined) {
+    delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+  } else {
+    globalThis.ResizeObserver = originalResizeObserver;
+  }
+  forceLocale("it");
 });
 
 const code = (container: HTMLElement) => container.querySelector("pre code") as HTMLElement;
@@ -58,11 +86,75 @@ describe("CodeBlock", () => {
     expect(code(container).textContent).toBe(src);
   });
 
-  it("keeps the block reachable from the keyboard and named for its language when it has a title", async () => {
+  it("omits tabIndex and region role on short code blocks and exposes a named ScrollRegion only when overflowing", async () => {
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
     const { container } = render(<CodeBlock code="x = 1" lang="python" title="python" />);
     await waitFor(() => expect(container.querySelector(".tok-num")).not.toBeNull());
-    expect(container.querySelector("pre")?.getAttribute("tabindex")).toBe("0");
+
+    const pre = container.querySelector("pre") as HTMLElement;
+    const scroll = container.querySelector(".codeblock-scroll.scroll-region") as HTMLElement;
     expect(container.querySelector(".codeblock-title")?.textContent).toBe("python");
+    expect(pre).not.toHaveAttribute("tabindex");
+    expect(scroll).not.toHaveAttribute("tabindex");
+    expect(scroll).not.toHaveAttribute("role");
+    expect(scroll).not.toHaveAttribute("aria-label");
+
+    // Simulate horizontal overflow -> ScrollRegion becomes keyboard-focusable with named region role.
+    Object.defineProperty(scroll, "clientWidth", { value: 300, configurable: true });
+    Object.defineProperty(scroll, "scrollWidth", { value: 700, configurable: true });
+    act(() => {
+      for (const ro of FakeResizeObserver.instances) ro.trigger();
+    });
+
+    expect(scroll).toHaveAttribute("tabindex", "0");
+    expect(scroll).toHaveAttribute("role", "region");
+    expect(scroll).toHaveAttribute("aria-label", "python");
+
+    // Retain focus if overflow disappears while focused, then clear on blur.
+    fireEvent.focus(scroll);
+    Object.defineProperty(scroll, "scrollWidth", { value: 300, configurable: true });
+    act(() => {
+      for (const ro of FakeResizeObserver.instances) ro.trigger();
+    });
+    expect(scroll).toHaveAttribute("tabindex", "0");
+    expect(scroll).toHaveAttribute("role", "region");
+
+    fireEvent.blur(scroll);
+    expect(scroll).not.toHaveAttribute("tabindex");
+    expect(scroll).not.toHaveAttribute("role");
+  });
+
+  it("prefers explicit label over title and falls back to localized ui.blocco_di_codice", () => {
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    const triggerOverflow = (el: HTMLElement) => {
+      Object.defineProperty(el, "clientWidth", { value: 200, configurable: true });
+      Object.defineProperty(el, "scrollWidth", { value: 600, configurable: true });
+      act(() => {
+        for (const ro of FakeResizeObserver.instances) ro.trigger();
+      });
+    };
+
+    const { container: labeled, unmount: unmountLabeled } = render(
+      <CodeBlock code="echo hi" title="shell" label="Gateway example" />,
+    );
+    const labeledScroll = labeled.querySelector(".codeblock-scroll") as HTMLElement;
+    triggerOverflow(labeledScroll);
+    expect(labeledScroll).toHaveAttribute("aria-label", "Gateway example");
+    unmountLabeled();
+
+    forceLocale("it");
+    const { container: itFallback, unmount: unmountIt } = render(<CodeBlock code="echo hi" />);
+    const itScroll = itFallback.querySelector(".codeblock-scroll") as HTMLElement;
+    triggerOverflow(itScroll);
+    expect(itScroll).toHaveAttribute("aria-label", "Blocco di codice");
+    unmountIt();
+
+    forceLocale("en");
+    const { container: enFallback } = render(<CodeBlock code="echo hi" />);
+    const enScroll = enFallback.querySelector(".codeblock-scroll") as HTMLElement;
+    triggerOverflow(enScroll);
+    expect(enScroll).toHaveAttribute("aria-label", "Code block");
   });
 
   it("follows the code while a message streams: the block is re-coloured with each new text", async () => {
@@ -237,5 +329,24 @@ describe("CopyButton", () => {
     act(() => vi.advanceTimersByTime(0));
     expect(status).toHaveTextContent("Copiato");
     expect(document.activeElement).toBe(button);
+  });
+});
+
+describe("CopyField", () => {
+  it("links its hint to the read-only Input via aria-describedby when hint is provided", () => {
+    const { unmount } = render(
+      <CopyField label="Endpoint URL" value="http://127.0.0.1:4141/v1" hint="Use this URL in compatible clients." />,
+    );
+
+    const input = screen.getByLabelText("Endpoint URL");
+    const hint = screen.getByText("Use this URL in compatible clients.");
+    expect(hint.id).toBeTruthy();
+    expect(input).toHaveAttribute("readonly");
+    expect(input).toHaveAttribute("aria-describedby", hint.id);
+    unmount();
+
+    render(<CopyField label="Token" value="tok_123" />);
+    const tokenInput = screen.getByLabelText("Token");
+    expect(tokenInput).not.toHaveAttribute("aria-describedby");
   });
 });

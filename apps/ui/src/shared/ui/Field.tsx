@@ -149,6 +149,7 @@ export function Field({
   invalid,
   required,
   labelHidden,
+  labelClassName,
   children,
   className,
 }: {
@@ -166,6 +167,8 @@ export function Field({
   required?: boolean;
   /** Visually hides the `<label>` using `.sr-only` while keeping it available to assistive technologies. */
   labelHidden?: boolean;
+  /** Optional extra class name(s) applied to the `<label>` element (e.g. `"eyebrow"`). */
+  labelClassName?: string;
   children: ReactNode;
   className?: string;
 }) {
@@ -186,7 +189,7 @@ export function Field({
       value={{ controlId, labelId, hintId, errorId, describedBy, invalid: isInvalid, required: isRequired }}
     >
       <div className={cx("field", className)}>
-        <label id={labelId} htmlFor={controlId} className={cx(labelHidden && "sr-only")}>
+        <label id={labelId} htmlFor={controlId} className={cx(labelClassName, labelHidden && "sr-only")}>
           {label}
           {isRequired && <span aria-hidden="true"> *</span>}
         </label>

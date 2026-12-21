@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { t } from "../../../shared/i18n";
 import { Segmented } from "../../../shared/ui";
 import { useSetConfig } from "../api";
@@ -15,6 +16,8 @@ export function CloudPrivacyControls({
   disabled?: boolean;
 }) {
   const setConfig = useSetConfig();
+  const maskingHintId = useId();
+  const imagesHintId = useId();
   const masking = cloudMaskingMode(effective);
   const imagePolicy = cloudImagePolicy(effective);
   const isDisabled = disabled || setConfig.isPending;
@@ -44,11 +47,14 @@ export function CloudPrivacyControls({
       <div className="set-privacy-control">
         <div className="set-mode-text">
           <b>{t("settings.privacy_cloud_masking")}</b>
-          <span className="faint text-sm">{t("settings.privacy_cloud_masking_hint")}</span>
+          <span id={maskingHintId} className="faint text-sm">
+            {t("settings.privacy_cloud_masking_hint")}
+          </span>
         </div>
         <Segmented
           className="seg-wrap"
           label={t("settings.privacy_cloud_masking")}
+          aria-describedby={maskingHintId}
           value={masking}
           onChange={setMasking}
           options={[
@@ -61,11 +67,14 @@ export function CloudPrivacyControls({
       <div className="set-privacy-control">
         <div className="set-mode-text">
           <b>{t("settings.privacy_cloud_images")}</b>
-          <span className="faint text-sm">{t("settings.privacy_cloud_images_hint")}</span>
+          <span id={imagesHintId} className="faint text-sm">
+            {t("settings.privacy_cloud_images_hint")}
+          </span>
         </div>
         <Segmented
           className="seg-wrap"
           label={t("settings.privacy_cloud_images")}
+          aria-describedby={imagesHintId}
           value={imagePolicy}
           onChange={setImagePolicy}
           options={[
