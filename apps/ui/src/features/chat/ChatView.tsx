@@ -1317,7 +1317,7 @@ export function ChatView() {
               value={input}
               onChange={setInput}
               onSend={send}
-              onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined}
+              onBranchSend={!simple && openId && !isTemporary ? sendInNewBranch : undefined}
               onStop={conv.stop}
               running={conv.running}
               waitingPrompt={conv.hasOpenPrompt}

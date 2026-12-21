@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Composer della chat più prevedibile (Invio durante lo streaming, selettore raccolte multi-selezione, stato voce isolato per sessione).** Durante una risposta in corso, `Invio` semplice non apre più un nuovo branch: in modalità Sviluppatore servono `Ctrl+Invio`/`Cmd+Invio` o il pulsante «Chiedi in un nuovo branch» (annunciato nel suggerimento sotto il campo), mentre in modalità Semplice l'azione branch resta nascosta. Il selettore delle raccolte aperto dal pulsante cartella resta aperto dopo ogni selezione con un pulsante «Fatto» accanto a «Gestisci documenti» (mentre `#` inline continua a chiudersi dopo l'inserimento). La dettatura in `useVoice` scarta le trascrizioni in volo al cambio di sessione, mostra «Trascrivo…» durante la trascrizione e disabilita la conversazione a voce con tooltip quando non c'è una sessione aperta.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

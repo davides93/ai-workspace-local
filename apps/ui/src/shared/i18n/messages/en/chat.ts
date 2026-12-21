@@ -169,7 +169,9 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.worktree_3": "Worktree:",
   "chat.ragionamento_2": "Reasoning:",
   "chat.esc": "Esc",
+  "chat.ctrl": "Ctrl",
   "chat.risposta_in_corso_per_fermarla": "Reply in progress · {kbd} to stop it",
+  "chat.risposta_in_corso_branch": "Reply in progress · {kbd} to stop · {kbd2}+{kbd3} to ask in new branch",
   "chat.invio": "Enter",
   "chat.maiusc": "Shift",
   "chat.per_inviare_per_andare_a": "{kbd} to send · {kbd2}+{kbd3} for a new line",
@@ -413,6 +415,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.scegli_raccolta": "Choose a collection",
   "chat.nessuna_raccolta_trovata": "No saved collections yet.",
   "chat.gestisci_documenti": "Manage documents",
+  "chat.fatto": "Done",
   "chat.contesto_raccolte_prefisso": "[Documents: {names}]",
   "chat.segreto_avviso_cloud_masked":
     "This looks like a secret. Local privacy masking will redact it before sending to the cloud, or use a protected field instead.",

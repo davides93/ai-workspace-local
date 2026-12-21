@@ -1713,14 +1713,18 @@ button.ws-note-link {
 }
 .ws-kb-popover-foot {
   border-top: 1px solid var(--line);
-  padding: 4px;
-}
-.ws-kb-popover-manage {
-  width: 100%;
+  padding: 6px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
-  padding: 7px 10px;
+}
+.ws-kb-popover-manage {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 8px;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -1733,6 +1737,10 @@ button.ws-note-link {
 }
 .ws-kb-popover-manage:hover {
   background: var(--accent-soft);
+}
+.ws-kb-popover-done {
+  margin-left: auto;
+  flex: none;
 }
 /* Attachments: chips above the box while writing, under the bubble once sent. */
 .ws-att-chips {
