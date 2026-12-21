@@ -90,7 +90,12 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
   const nestedIds = new Set<string>();
   for (const s of active) {
     if (s.parent_id && activeIds.has(s.parent_id) && !s.pinned_at && !cycles(s.id, s.parent_id)) {
-      childrenByParent.set(s.parent_id, [...(childrenByParent.get(s.parent_id) ?? []), s]);
+      let children = childrenByParent.get(s.parent_id);
+      if (!children) {
+        children = [];
+        childrenByParent.set(s.parent_id, children);
+      }
+      children.push(s);
       nestedIds.add(s.id);
     }
   }
@@ -121,7 +126,12 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
   for (const s of active) {
     if (s.pinned_at || nestedIds.has(s.id)) continue;
     const g = dayGroup(s.updated_at, now);
-    groups.set(g, [...(groups.get(g) ?? []), s]);
+    let bucket = groups.get(g);
+    if (!bucket) {
+      bucket = [];
+      groups.set(g, bucket);
+    }
+    bucket.push(s);
   }
   for (const id of ["today", "yesterday", "week", "older"] as const) {
     const roots = groups.get(id);

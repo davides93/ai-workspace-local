@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
@@ -110,11 +110,18 @@ export const SessionList = memo(function SessionList({
     if (!agents.some((a) => a.id === agent) && !teams.some((t) => teamAgentId(t.id) === agent)) setAgent(defaultAgent);
   }, [agents, teams, agent, defaultAgent]);
 
-  const nameOf = useMemo(
-    () => (id: string) => agents.find((a) => a.id === id)?.name ?? teams.find((t) => teamAgentId(t.id) === id)?.name,
-    [agents, teams],
-  );
-  const agentName = nameOf;
+  const agentNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of teams) map.set(teamAgentId(t.id), t.name);
+    for (const a of agents) map.set(a.id, a.name);
+    return map;
+  }, [agents, teams]);
+  const reflectMutateRef = useRef(reflect.mutate);
+  reflectMutateRef.current = reflect.mutate;
+  const handleRename = useCallback((id: string) => setRenamingId(id), []);
+  const handleRenamed = useCallback(() => setRenamingId(null), []);
+  const handleReflect = useCallback((id: string) => reflectMutateRef.current(id), []);
+  const handleDelete = useCallback((s: Session) => setDeleting(s), []);
   const list = sessions.data;
   // Server-side FTS already filters `list` when `query` is set; keep all server hits intact.
   const shown = useMemo(() => list ?? [], [list]);
@@ -391,19 +398,19 @@ export const SessionList = memo(function SessionList({
                         <SessionItem
                           key={s.id}
                           session={s}
-                          agentName={agentName(s.agent_id) ?? s.agent_id}
+                          agentName={agentNameMap.get(s.agent_id) ?? s.agent_id}
                           active={s.id === activeId}
                           nested={nested}
                           renaming={renamingId === s.id}
                           reflecting={reflect.isPending && reflect.variables === s.id}
-                          onSelect={() => onSelect(s.id)}
-                          onPin={() => onPin(s)}
-                          onArchive={() => onArchive(s)}
-                          onBranch={() => onBranch(s)}
-                          onRename={() => setRenamingId(s.id)}
-                          onRenamed={() => setRenamingId(null)}
-                          onReflect={() => reflect.mutate(s.id)}
-                          onDelete={() => setDeleting(s)}
+                          onSelect={onSelect}
+                          onPin={onPin}
+                          onArchive={onArchive}
+                          onBranch={onBranch}
+                          onRename={handleRename}
+                          onRenamed={handleRenamed}
+                          onReflect={handleReflect}
+                          onDelete={handleDelete}
                         />
                       ))}
                     </ul>
