@@ -76,6 +76,11 @@ artefatti restano scaricabili dalla pagina dell'esecuzione).
    con tutti i file e solo dopo la pubblica. Non parte se `desktop` o `core-tests` sono falliti o annullati (può partire se
    sono stati saltati, per esempio in un'esecuzione manuale con soli target non predefiniti). Se la generazione delle
    attestazioni fallisce, il lavoro si ferma prima di creare o rendere immutabile la release.
+6. **`images`** (dopo `publish`, chiamando `.github/workflows/docker.yml`): costruisce e pubblica le immagini multi-arch
+   su GHCR (`ghcr.io/davides93/aiw` e `ghcr.io/davides93/aiw-agent-computer`) e, nel lavoro `manifest`, genera le
+   attestazioni di provenienza (`actions/attest-build-provenance` con `push-to-registry: true`) sul digest della manifest
+   list finale. Non blocca la release: se fallisce, la release resta pubblicata e `docker.yml` si può rilanciare a mano con
+   il `tag`.
 
 Il repository ha le **release immutabili**: i file si possono allegare solo mentre la release è una bozza, e pubblicarla
 blocca per sempre release e tag. Per questo la release nasce come bozza con tutti i file.
@@ -212,6 +217,18 @@ build (SLSA) tramite `actions/attest-build-provenance` per ogni file in `release
 
 ```bash
 gh attestation verify <file> --repo davides93/ai-workspace-local
+```
+
+Allo stesso modo, il lavoro `manifest` in `.github/workflows/docker.yml` (invocato da `release.yml` o da *Run workflow* con
+un `tag`) genera un'attestazione di provenienza SLSA per il digest della manifest list multi-arch di entrambe le immagini
+pubblicate su GHCR (`ghcr.io/davides93/aiw` e `ghcr.io/davides93/aiw-agent-computer`), salvandola su GitHub e allegandola al
+registro OCI (`push-to-registry: true`). I permessi OIDC (`id-token: write` e `attestations: write`) restano isolati al solo
+lavoro `manifest`, mentre le build di verifica su pull request restano in sola lettura. Per verificare un'immagine prima del
+deploy:
+
+```bash
+gh attestation verify oci://ghcr.io/davides93/aiw:<versione> --repo davides93/ai-workspace-local
+gh attestation verify oci://ghcr.io/davides93/aiw-agent-computer:<versione> --repo davides93/ai-workspace-local
 ```
 
 ## 5. Dopo la pubblicazione
