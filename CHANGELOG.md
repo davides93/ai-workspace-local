@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Stato di routing live e audit trail persistente per escalation cloud e privacy.** Le chat in modalità ibrida mostrano il badge neutro «Ibrido» prima dell'escalation, passano subito a «Cloud» o «Cloud · Mascherato» (in intestazione e composer) su escalation pre-turno (`vision`, `long_context`) o fallback di `RoutePlan` tramite `STATE_SNAPSHOT` / `aiw.runtime` / `aiw.escalation`, e mostrano avvisi segreti consapevoli del cloud anche in modalità ibrida. Gli avvisi `aiw.cloud_notice` e la telemetria `aiw.privacy` (solo conteggi, mai segreti o PII) vengono salvati come messaggi `system` nella cronologia, ripristinati al ricaricamento o cambio thread ed esclusi dal contesto inviato ai modelli.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

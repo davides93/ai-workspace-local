@@ -182,4 +182,55 @@ describe("useConversation RAF delta batching", () => {
     unmount();
     expect(rafQueue).toHaveLength(0);
   });
+
+  it("merges runtime and model from aiw.runtime and aiw.escalation and preserves resolved runtime against stale auto snapshots", async () => {
+    const { api, emit } = createControllableTransport();
+    let latest!: ConvValue;
+
+    renderIn(
+      <Harness
+        sessionId="ses_1"
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+    );
+    await waitFor(() => expect(latest.running).toBe(true));
+
+    act(() => {
+      emit({ type: "STATE_SNAPSHOT", snapshot: { runtime: "auto", model: "qwen" } });
+      emit({
+        type: "CUSTOM",
+        name: "aiw.runtime",
+        value: { runtime: "remote-openai", name: "OpenAI", model: "gpt-4o", escalated: true, reason: "overflow" },
+      });
+    });
+    expect(latest.runState.runtime).toBe("remote-openai");
+    expect(latest.runState.model).toBe("gpt-4o");
+    expect(latest.items.some((i) => i.kind === "cloud_notice")).toBe(true);
+
+    // A later usage snapshot carrying the initial "auto" runtime must not clobber the resolved cloud runtime.
+    act(() => {
+      emit({
+        type: "STATE_SNAPSHOT",
+        snapshot: { runtime: "auto", usage: { prompt_tokens: 100, completion_tokens: 50 } },
+      });
+    });
+    expect(latest.runState.runtime).toBe("remote-openai");
+    expect(latest.runState.model).toBe("gpt-4o");
+    expect(latest.runState.usage).toEqual({ prompt_tokens: 100, completion_tokens: 50 });
+
+    // Pre-turn aiw.escalation also updates runState and appends a cloud_notice item.
+    act(() => {
+      emit({
+        type: "CUSTOM",
+        name: "aiw.escalation",
+        value: { runtime: "remote-openai", model: "gpt-4o-vision", reason: "vision" },
+      });
+    });
+    expect(latest.runState.runtime).toBe("remote-openai");
+    expect(latest.runState.model).toBe("gpt-4o-vision");
+    expect(latest.items.filter((i) => i.kind === "cloud_notice")).toHaveLength(2);
+  });
 });

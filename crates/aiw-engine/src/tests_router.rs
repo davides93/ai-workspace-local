@@ -1548,13 +1548,132 @@ async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_en
     assert_eq!(last["runtime"], "remote-openai");
     assert_eq!(last["model"], "gpt-4o-mini");
     assert!(last["fallback"]["note"].as_str().unwrap_or("").contains("ha superato il limite di contesto"), "{last}");
-    let answer = e.messages(&s.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
-    assert_eq!(answer, "model:gpt-4o-mini");
+    // Fallback notifier must also emit an updated StateSnapshot with the remote runtime/model.
+    let snaps: Vec<aiw_core::api::RunState> = e
+        .run_events(&run)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::StateSnapshot { snapshot } => Some(snapshot.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        snaps.iter().any(|st| st.runtime.as_deref() == Some("remote-openai") && st.model.as_deref() == Some("gpt-4o-mini")),
+        "expected StateSnapshot with remote fallback runtime/model, got: {snaps:?}"
+    );
+    // Persisted history must contain the cloud escalation audit message before the assistant reply,
+    // and LLM prompt history (to_msgs) must omit it on subsequent turns.
+    let persisted = e.messages(&s.id).unwrap();
+    let notice_idx = persisted
+        .iter()
+        .position(|m| m.role == "system" && m.name.as_deref() == Some(aiw_core::api::CLOUD_NOTICE_MESSAGE))
+        .expect("expected persisted aiw.cloud_notice system message");
+    let assistant_idx = persisted.iter().position(|m| m.role == "assistant").expect("expected assistant message");
+    assert!(notice_idx < assistant_idx, "cloud notice must precede the assistant reply: {persisted:?}");
+    let notice_json: serde_json::Value = serde_json::from_str(&persisted[notice_idx].content).unwrap();
+    assert_eq!(notice_json["runtime"], "remote-openai");
+    assert_eq!(notice_json["model"], "gpt-4o-mini");
+    assert_eq!(persisted[assistant_idx].content, "model:gpt-4o-mini");
+    assert!(
+        aiw_agent::to_msgs(&persisted).iter().all(|m| m.role != "system"),
+        "stored audit system messages must never enter LLM prompt history"
+    );
 
     // When cloud fallback is cleared, zero remote steps appear in the plan.
     e.set_config("global", "routing.cloud_fallback_profile", json!("")).unwrap();
     let (_p, local_only_plan) = e.profile_routed("auto:agent").unwrap();
     assert!(local_only_plan.unwrap().steps.iter().all(|s| !s.remote));
+}
+
+#[tokio::test]
+async fn privacy_and_escalation_audit_messages_are_count_only_and_excluded_from_llm_history() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let s = e.create_session("operator", None).unwrap();
+    let rid = e.insert_test_active_run(&s.id);
+    // Simulate a run that escalated pre-turn and masked secrets/PII before producing an assistant reply.
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: aiw_agent::ESCALATION_EVENT.into(),
+            value: json!({
+                "reason": "long_context",
+                "runtime": "remote-openai",
+                "model": "gpt-4o",
+                "raw_secret_should_not_persist": "sk-live-secret-1234567890",
+            }),
+        },
+    );
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: crate::router::PRIVACY_EVENT.into(),
+            value: json!({
+                "mode": "mask",
+                "image_policy": "ask",
+                "redacted_secrets": 1,
+                "masked_pii": 2,
+                "stripped_images": 0,
+                "sent_images": 1,
+                "runtime": "remote-openai",
+                "model": "gpt-4o",
+                "raw_pii": "alice@example.com",
+            }),
+        },
+    );
+    // Zero-count privacy event must be ignored.
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: crate::router::PRIVACY_EVENT.into(),
+            value: json!({
+                "mode": "mask",
+                "image_policy": "ask",
+                "redacted_secrets": 0,
+                "masked_pii": 0,
+                "stripped_images": 0,
+                "sent_images": 0,
+            }),
+        },
+    );
+    e.emit(&rid, AgEvent::TextMessageStart { message_id: "msg_a1".into(), role: "assistant".into() });
+    e.emit(&rid, AgEvent::RunFinished { thread_id: s.id.clone(), run_id: rid.clone(), result: None });
+
+    let audits = e.run_audit_messages(&rid);
+    assert_eq!(audits.len(), 2, "{audits:?}");
+    assert_eq!(audits[0].0.as_deref(), Some("msg_a1"));
+    assert_eq!(audits[0].1.name.as_deref(), Some(aiw_core::api::CLOUD_NOTICE_MESSAGE));
+    assert!(!audits[0].1.content.contains("sk-live-secret"), "must never persist raw secret fields");
+    assert_eq!(audits[1].0.as_deref(), Some("msg_a1"));
+    assert_eq!(audits[1].1.name.as_deref(), Some(aiw_core::api::PRIVACY_NOTICE_MESSAGE));
+    assert!(!audits[1].1.content.contains("alice@example.com"), "must never persist raw PII fields");
+    let pv: serde_json::Value = serde_json::from_str(&audits[1].1.content).unwrap();
+    assert_eq!(pv["redacted_secrets"], 1);
+    assert_eq!(pv["masked_pii"], 2);
+    assert_eq!(pv["sent_images"], 1);
+
+    let assistant_msg = aiw_core::api::ChatMessage {
+        id: "msg_a1".into(),
+        role: "assistant".into(),
+        content: "Done.".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        error_code: None,
+        error_params: None,
+        created_at: aiw_core::now_rfc3339(),
+    };
+    let spliced = crate::splice_audit_messages(vec![assistant_msg], audits);
+    assert_eq!(spliced.len(), 3);
+    assert_eq!(spliced[0].name.as_deref(), Some(aiw_core::api::CLOUD_NOTICE_MESSAGE));
+    assert_eq!(spliced[1].name.as_deref(), Some(aiw_core::api::PRIVACY_NOTICE_MESSAGE));
+    assert_eq!(spliced[2].id, "msg_a1");
+
+    // Outbound LLM history must contain only the assistant message, never the audit system messages.
+    let llm_msgs = aiw_agent::to_msgs(&spliced);
+    assert_eq!(llm_msgs.len(), 1);
+    assert_eq!(llm_msgs[0].role, "assistant");
 }
 
 #[tokio::test]

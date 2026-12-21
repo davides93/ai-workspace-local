@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "./items";
-import { reduceRuntime } from "./reduce";
+import { reduce, reduceRuntime } from "./reduce";
 
 const first = {
   requested: "auto",
@@ -83,5 +83,26 @@ describe("aiw.runtime", () => {
       model: "gpt-4o-agent",
       reason: "Context length exceeded on local model",
     });
+  });
+
+  it("aiw.escalation appends a cloud_notice row for pre-turn hybrid vision or long_context escalation", () => {
+    const items = reduce([], {
+      type: "CUSTOM",
+      name: "aiw.escalation",
+      value: {
+        reason: "long_context",
+        runtime: "remote-openai",
+        model: "gpt-4o",
+      },
+    });
+    expect(items).toEqual([
+      {
+        kind: "cloud_notice",
+        id: "cn-0",
+        provider: "remote-openai",
+        model: "gpt-4o",
+        reason: "long_context",
+      },
+    ]);
   });
 });

@@ -282,6 +282,23 @@ async fn vision_and_long_context_escalations_switch_only_the_needing_turn() {
     assert_eq!(esc.len(), 1);
     assert_eq!(esc[0]["reason"], "long_context");
     assert!(custom_events(&host, CLOUD_BUDGET_EVENT).is_empty());
+    let snapshots: Vec<aiw_core::api::RunState> = host
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            aiw_core::events::AgEvent::StateSnapshot { snapshot } => Some(snapshot.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        snapshots.iter().any(|s| s.runtime.as_deref() == Some("remote-openai") && s.model.as_deref() == Some("cloud-long")),
+        "expected StateSnapshot with escalated cloud runtime/model, got: {snapshots:?}"
+    );
+    let last_snap = snapshots.last().expect("at least one StateSnapshot");
+    assert_eq!(last_snap.runtime.as_deref(), Some("remote-openai"));
+    assert_eq!(last_snap.model.as_deref(), Some("cloud-long"));
 
     // local_only never escalates even when vision_profile is present.
     let (host, dir) = setup(vec![ScriptedBackend::text_turn("Solo locale.")], true);

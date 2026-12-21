@@ -71,8 +71,8 @@ export const ChatHeader = memo(function ChatHeader({
   profile: InferenceProfile | null;
   /** Simple interface: the role of the model («Intelligente»), shown before the model's own name; absent when unknown. */
   role?: string;
-  /** Whether the active runtime runs locally on this device or sends prompts to a remote cloud runtime. */
-  routing?: "local" | "cloud";
+  /** Whether the active runtime runs locally, can escalate via hybrid routing, or sends prompts to a remote cloud runtime. */
+  routing?: "local" | "hybrid" | "cloud";
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
@@ -285,15 +285,19 @@ export const ChatHeader = memo(function ChatHeader({
             ))}
           {profile && routing && (
             <Meta
-              icon={routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : "device"}
+              icon={
+                routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : routing === "hybrid" ? "cloud" : "device"
+              }
               label={t("chat.destinazione_modello")}
-              tone={routing === "cloud" ? "warn" : "ok"}
+              tone={routing === "cloud" ? "warn" : routing === "hybrid" ? "neutral" : "ok"}
               title={t(
                 routing === "cloud"
                   ? cloudMasked
                     ? "chat.badge_cloud_masked_hint"
                     : "chat.badge_cloud_hint"
-                  : "chat.badge_locale_hint",
+                  : routing === "hybrid"
+                    ? "chat.badge_ibrido_hint"
+                    : "chat.badge_locale_hint",
               )}
             >
               {t(
@@ -301,7 +305,9 @@ export const ChatHeader = memo(function ChatHeader({
                   ? cloudMasked
                     ? "chat.badge_cloud_masked"
                     : "chat.badge_cloud"
-                  : "chat.badge_locale",
+                  : routing === "hybrid"
+                    ? "chat.badge_ibrido"
+                    : "chat.badge_locale",
               )}
             </Meta>
           )}

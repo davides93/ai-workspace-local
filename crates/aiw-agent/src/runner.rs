@@ -899,6 +899,9 @@ impl AgentRunner {
                                                 role: Some(role),
                                             };
                                             escalation_reason = Some(reason);
+                                            state.runtime = Some(cloud_prof.runtime_id.clone());
+                                            state.model = Some(cloud_prof.model.clone());
+                                            ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
                                             ev.emit(AgEvent::Custom {
                                                 name: ESCALATION_EVENT.into(),
                                                 value: json!({
@@ -919,6 +922,14 @@ impl AgentRunner {
                         }
                     }
                 }
+            }
+
+            if state.runtime.as_deref() != Some(picked.profile.runtime_id.as_str())
+                || state.model.as_deref() != Some(picked.profile.model.as_str())
+            {
+                state.runtime = Some(picked.profile.runtime_id.clone());
+                state.model = Some(picked.profile.model.clone());
+                ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
             }
 
             let ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
