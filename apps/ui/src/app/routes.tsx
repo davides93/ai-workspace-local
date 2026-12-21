@@ -120,7 +120,7 @@ export const ROUTES: AppRoute[] = [
       tab: 1,
       simple: true,
       keywords: "nav.chat_keywords",
-      namespaces: ["chat", "browser", "channels", "documents", "home", "inbox", "learning", "settings"],
+      namespaces: ["chat", "browser", "channels", "documents", "home", "inbox", "learning", "models", "settings"],
     },
     () => import("../features/chat/ChatView"),
     "ChatView",

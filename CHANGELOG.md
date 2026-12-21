@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Modalità Semplice: pillola opzioni e selettore modello sempre raggiungibili senza modello locale.** Nell'intestazione della chat la pillola delle opzioni (`Nessun modello`) resta visibile anche quando `auto:agent` non risolve alcun modello locale con routing `local_only`, e «Opzioni della conversazione» mostra la sezione Modello con lo stato irrisolto e il selettore `#ws-opt-model` anche con un solo profilo configurato.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

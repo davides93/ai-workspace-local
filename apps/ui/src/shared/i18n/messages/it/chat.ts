@@ -367,6 +367,10 @@ export const chatIt = {
   "chat.opzioni_conversazione": "Opzioni della conversazione",
   "chat.opz_modello": "Modello",
   "chat.opz_modello_hint": "Il modello che risponde in questa conversazione.",
+  "chat.opz_nessun_modello": "Nessun modello",
+  "chat.opz_nessun_modello_attivo": "Nessun modello attivo",
+  "chat.opz_nessun_modello_nota":
+    "Nessun modello è attualmente attivo per questa conversazione. Scegli un profilo configurato qui sotto oppure scarica un modello in Modelli.",
   "chat.opz_memoria_no": "Questo modello non entra nella memoria libera.",
   "chat.opz_memoria_stretta": "Questo modello ci sta appena.",
   "chat.opz_memoria_consiglio": "Scegline uno più piccolo qui sotto, oppure chiudi altre app.",

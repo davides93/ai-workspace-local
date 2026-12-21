@@ -230,7 +230,7 @@ export const ChatHeader = memo(function ChatHeader({
               {agent.name}
             </Meta>
           )}
-          {profile && simple && onOpenOptions && (
+          {simple && onOpenOptions && (
             <li>
               <button
                 type="button"
@@ -241,7 +241,7 @@ export const ChatHeader = memo(function ChatHeader({
               >
                 <Icon name="cube" size={13} />
                 <span className="sr-only">{t("chat.opzioni_conversazione")}: </span>
-                <span className="ws-meta-text">{role ?? profile.name}</span>
+                <span className="ws-meta-text">{profile ? (role ?? profile.name) : t("chat.opz_nessun_modello")}</span>
                 <Icon name="settings" size={13} />
               </button>
             </li>
