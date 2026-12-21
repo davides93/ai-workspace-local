@@ -355,13 +355,6 @@ export const ROUTES: AppRoute[] = [
   ),
 ];
 
-export const routeById = (id: RouteId): AppRoute => ROUTES.find((r) => r.id === id)!;
-
-/** Phone tab bar entries, in order. */
-export const TAB_ROUTES: AppRoute[] = ROUTES.filter((r) => r.tab !== undefined).sort(
-  (a, b) => (a.tab ?? 0) - (b.tab ?? 0),
-);
-
 /** Where a navigation entry for this route leads: the chat reopens the last active session. */
 export function routeHref(r: Pick<AppRoute, "id" | "path">): string {
   if (r.id === "chat") {
