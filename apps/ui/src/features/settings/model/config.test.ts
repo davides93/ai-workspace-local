@@ -9,6 +9,8 @@ import {
   hasOwn,
   hintOf,
   isSimpleSetting,
+  matchInlineEditors,
+  matchTopLevelPanels,
   optionLabel,
   overriddenBy,
   parseNumber,
@@ -235,5 +237,42 @@ describe("values", () => {
     expect(uiModeLayer(inDevice)).toBe("device");
     expect(writeLayerFor(view, "policy.mode")).toBe("workspace");
     expect(writeLayerFor(view, "server.port")).toBe("global");
+  });
+});
+
+describe("searchable descriptors", () => {
+  it("matches top-level panels by title, aliases, and stripped schema keys", () => {
+    const all = { simple: false, hasFolders: true };
+    expect(matchTopLevelPanels("", all)).toEqual([
+      "theme",
+      "uiMode",
+      "language",
+      "privacy",
+      "updates",
+      "folders",
+      "backup",
+    ]);
+    expect(matchTopLevelPanels("", { simple: false, hasFolders: false })).not.toContain("folders");
+    expect(matchTopLevelPanels("theme", all)).toContain("theme");
+    expect(matchTopLevelPanels("mode", all)).toContain("uiMode");
+    expect(matchTopLevelPanels("language", all)).toContain("language");
+    expect(matchTopLevelPanels("privacy", all)).toContain("privacy");
+    expect(matchTopLevelPanels("offline", all)).toContain("privacy");
+    expect(matchTopLevelPanels("update.channel", all)).toContain("updates");
+    expect(matchTopLevelPanels("folders", all)).toContain("folders");
+    expect(matchTopLevelPanels("backup", all)).toContain("backup");
+    expect(matchTopLevelPanels("zzzz-no-match", all)).toEqual([]);
+  });
+
+  it("matches inline bespoke editors by aliases and stripped schema keys", () => {
+    const devDesktop = { simple: false, isPhone: false };
+    expect(matchInlineEditors("imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
+    expect(matchInlineEditors("connectors.mail.imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
+    expect(matchInlineEditors("voice.tts.voice", devDesktop).map((e) => e.id)).toEqual(["voice"]);
+    expect(matchInlineEditors("tts", devDesktop).map((e) => e.id)).toEqual(["voice"]);
+    expect(matchInlineEditors("harness", devDesktop).map((e) => e.id)).toEqual(["harness"]);
+    expect(matchInlineEditors("harness", { simple: true, isPhone: false })).toEqual([]);
+    expect(matchInlineEditors("background", devDesktop)).toEqual([]);
+    expect(matchInlineEditors("background", { simple: false, isPhone: true }).map((e) => e.id)).toEqual(["background"]);
   });
 });
