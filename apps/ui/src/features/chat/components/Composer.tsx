@@ -20,8 +20,12 @@ import type { PendingFile } from "../model/pending";
 import { detectSlashCommand, type SlashTrigger } from "../model/prompts";
 import type { VoiceController } from "../useVoice";
 import { PendingAttachments } from "./Attachments";
+import { PROMPTS_PANEL_ID } from "./PromptLibraryDrawer";
 import { SlashCommandPopover, type SlashPromptItem } from "./SlashCommandPopover";
 import { VoiceBar } from "./VoiceBar";
+
+/** Id of the Prompts toggle button: ChatView restores focus here when the inline panel closes. */
+export const PROMPTS_BUTTON_ID = "ws-prompts-btn";
 
 const MAX_HEIGHT = 200;
 
@@ -138,6 +142,7 @@ export const Composer = memo(function Composer({
   const hintId = useId();
   const kbPopoverId = useId();
   const kbListboxId = useId();
+  const slashListboxId = useId();
   const wasRunning = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -172,6 +177,8 @@ export const Composer = memo(function Composer({
   }, [slashTrigger, slashPrompts]);
 
   const slashOpen = !!slashTrigger && dismissedAt !== slashTrigger.start && filteredSlash.length > 0;
+  const clampedSlashIndex = filteredSlash.length > 0 ? Math.min(activeSlashIndex, filteredSlash.length - 1) : -1;
+  const activeSlashOptionId = clampedSlashIndex >= 0 ? `${slashListboxId}-opt-${clampedSlashIndex}` : undefined;
 
   useEffect(() => {
     setActiveSlashIndex(0);
@@ -218,6 +225,15 @@ export const Composer = memo(function Composer({
     filteredCollections.length > 0 ? Math.min(kbActiveIndex, filteredCollections.length - 1) : -1;
   const activeOptionId = clampedActiveIndex >= 0 ? `${kbListboxId}-opt-${clampedActiveIndex}` : undefined;
   const isHashCombobox = kbOpen && hashMatch !== null;
+  const isCombobox = slashOpen || isHashCombobox;
+  const comboboxControls = slashOpen
+    ? slashListboxId
+    : isHashCombobox
+      ? filteredCollections.length > 0
+        ? kbListboxId
+        : kbPopoverId
+      : undefined;
+  const comboboxActiveDescendant = slashOpen ? activeSlashOptionId : isHashCombobox ? activeOptionId : undefined;
 
   useEffect(() => {
     setKbActiveIndex(0);
@@ -236,14 +252,17 @@ export const Composer = memo(function Composer({
   }, [kbOpen, filteredCollections.length]);
 
   useEffect(() => {
-    if (!kbOpen) return;
+    if (!kbOpen && !slashOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setKbOpen(false);
+      if (!root.current?.contains(e.target as Node)) {
+        if (kbOpen) setKbOpen(false);
+        if (slashOpen && slashTrigger) setDismissedAt(slashTrigger.start);
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kbOpen]);
+  }, [kbOpen, slashOpen, slashTrigger?.start]);
 
   const chooseCollection = (col: KbCollection) => {
     if (!knowledge) return;
@@ -344,17 +363,19 @@ export const Composer = memo(function Composer({
         ref={anchorRef}
         className="ws-composer-anchor"
         onBlur={(e) => {
-          if (!kbOpen) return;
+          if (!kbOpen && !slashOpen) return;
           const next = e.relatedTarget as Node | null;
           if (!next || !anchorRef.current?.contains(next)) {
-            setKbOpen(false);
+            if (kbOpen) setKbOpen(false);
+            if (slashOpen && slashTrigger) setDismissedAt(slashTrigger.start);
           }
         }}
       >
         {slashOpen && slashTrigger && onSelectSlashPrompt && (
           <SlashCommandPopover
+            listboxId={slashListboxId}
             items={filteredSlash}
-            activeIndex={activeSlashIndex}
+            activeIndex={clampedSlashIndex}
             onHover={setActiveSlashIndex}
             onSelect={(item) => {
               onSelectSlashPrompt(item, slashTrigger);
@@ -437,11 +458,13 @@ export const Composer = memo(function Composer({
           )}
           {onOpenPrompts && (
             <Button
+              id={PROMPTS_BUTTON_ID}
               variant="default"
               size="sm"
               icon="book"
               className={`ws-prompts-btn${promptsOpen ? " is-on" : ""}`}
               aria-expanded={promptsOpen}
+              aria-controls={promptsOpen ? PROMPTS_PANEL_ID : undefined}
               title={t("chat.prompts_button_hint")}
               disabled={disabled}
               onClick={onOpenPrompts}
@@ -485,11 +508,11 @@ export const Composer = memo(function Composer({
           <textarea
             ref={ref}
             id="composer"
-            role={isHashCombobox ? "combobox" : undefined}
-            aria-autocomplete={isHashCombobox ? "list" : undefined}
-            aria-expanded={isHashCombobox ? true : undefined}
-            aria-controls={isHashCombobox ? (filteredCollections.length > 0 ? kbListboxId : kbPopoverId) : undefined}
-            aria-activedescendant={isHashCombobox ? activeOptionId : undefined}
+            role={isCombobox ? "combobox" : undefined}
+            aria-autocomplete={isCombobox ? "list" : undefined}
+            aria-expanded={isCombobox ? true : undefined}
+            aria-controls={comboboxControls}
+            aria-activedescendant={comboboxActiveDescendant}
             aria-label={t("chat.messaggio")}
             aria-describedby={hintId}
             rows={1}

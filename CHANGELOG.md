@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Accessibilità della libreria prompt e dei comandi slash.** Completati gli attributi ARIA combobox e la chiusura su click esterno/blur per i suggerimenti `/` nel composer, spostato `role="listbox"` sulla lista delle opzioni con `id` e `tabIndex={-1}`, collegata la validazione per campo tramite `<Field>` e `<FieldError>` nei modali variabili ed editor (con focus automatico sul primo campo non valido), aggiunti `aria-describedby` e `aria-pressed` sulle azioni delle schede prompt e ripristino del focus alla chiusura del pannello inline.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

@@ -214,6 +214,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
 
 /** Backdrop + positioned surface rendered in a portal; the base of every overlay. */
 export function ModalShell({
+  id,
   variant,
   title,
   onClose,
@@ -221,6 +222,7 @@ export function ModalShell({
   className,
   restoreFocus,
 }: {
+  id?: string;
   variant: "dialog" | "drawer" | "sheet" | "palette";
   /** Accessible name of the dialog. */
   title: string;
@@ -237,6 +239,7 @@ export function ModalShell({
       <div className="overlay-backdrop" onClick={onClose} aria-hidden="true" />
       <div
         ref={ref}
+        id={id}
         className={`overlay-surface ${variant}${className ? ` ${className}` : ""}`}
         role="dialog"
         aria-modal="true"
