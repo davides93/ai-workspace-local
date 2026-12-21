@@ -28,6 +28,7 @@ for (const size of SIZES) {
         await expectNoPlaceholderLeaks(page);
         // The empty state of the list too.
         await page.getByRole("button", { name: "Togli «Download»" }).click();
+        await page.getByRole("dialog").getByRole("button", { name: "Togli" }).click();
         await expect(page.getByTestId("folders-empty")).toBeVisible();
         await expectNoBlockingViolations(page, info);
       });
