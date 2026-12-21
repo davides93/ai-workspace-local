@@ -21,6 +21,7 @@ import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "
 import { forgetSessionRuns } from "../../shared/lib/runIndex";
 import { canReason } from "../../shared/lib/thinking";
 import { toast } from "../../shared/lib/toast";
+import { useDismissFocus } from "../../shared/lib/useDismissFocus";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../shared/lib/useUnsavedGuard";
 import { qk } from "../../shared/query/keys";
@@ -212,6 +213,11 @@ export function ChatView() {
     lastActiveRef.current = null;
   }
   const openId = active?.id ?? null;
+  const hasTopicSuggestion = Boolean(openId && active?.topic_suggestion);
+  const { regionRef: topicBarRef, markDismissed: markTopicDismissed } = useDismissFocus<HTMLDivElement>({
+    active: hasTopicSuggestion,
+    onFallback: () => document.getElementById("composer")?.focus({ preventScroll: true }),
+  });
   const isTemporary = temporaryDraft || !!active?.ephemeral;
   const draftKey = openId ?? (temporaryDraft ? "__temp__" : "__new__");
   const noSessions =
@@ -1279,7 +1285,7 @@ export function ChatView() {
               }
             />
             {openId && active?.topic_suggestion && (
-              <div className="ws-topic-bar" role="status">
+              <div ref={topicBarRef} className="ws-topic-bar" role="status">
                 <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
                 <span className="ws-topic-bar-text">
                   {tr("chat.cambio_argomento_rilevato")}
@@ -1290,14 +1296,15 @@ export function ChatView() {
                   variant="ghost"
                   className="ws-topic-bar-btn"
                   disabled={branchSession.isPending}
-                  onClick={() =>
+                  onClick={() => {
+                    markTopicDismissed();
                     branchFrom(openId, {
                       mode: "suffix_extract",
                       fork_message_id: active.topic_suggestion?.message_id,
                       title: active.topic_suggestion?.topic,
                       topic: active.topic_suggestion?.topic,
-                    })
-                  }
+                    });
+                  }}
                 >
                   {tr("chat.separa_thread")}
                 </Button>
@@ -1306,7 +1313,10 @@ export function ChatView() {
                   size={14}
                   aria-label={tr("chat.ignora_suggerimento")}
                   title={tr("chat.ignora_suggerimento")}
-                  onClick={() => dismissTopicSuggestion.mutate(openId)}
+                  onClick={() => {
+                    markTopicDismissed();
+                    dismissTopicSuggestion.mutate(openId);
+                  }}
                 />
               </div>
             )}

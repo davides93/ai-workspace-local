@@ -1,5 +1,6 @@
-import { Fragment } from "react";
+import { Fragment, type RefObject, useRef } from "react";
 import { t } from "../../../shared/i18n";
+import { useDismissFocus } from "../../../shared/lib/useDismissFocus";
 import { Button, Icon } from "../../../shared/ui";
 import { useProactiveStatus, useProposals, useTasks } from "../../inbox/api";
 import { latestBriefing, waiting } from "../../inbox/model/proposals";
@@ -12,12 +13,19 @@ import { useWorkflowRuns } from "../../workflows/api";
  * an open proposal, an active or paused background task, a paused scheduled routine, an active
  * soft safety gate, or a Kill Switch halt exists. Completely hidden when calm.
  */
-export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
+export function ProactiveStrip({
+  onOpenDrawer,
+  fallbackRef,
+}: {
+  onOpenDrawer: () => void;
+  fallbackRef?: RefObject<HTMLElement | null>;
+}) {
   const proposals = useProposals();
   const status = useProactiveStatus();
   const tasks = useTasks();
   const workflowRuns = useWorkflowRuns();
   const { resume, isPending: resuming } = useSetProactiveLevel();
+  const reviewBtnRef = useRef<HTMLButtonElement>(null);
 
   const list = proposals.data ?? [];
   const briefing = latestBriefing(list);
@@ -47,11 +55,26 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
     pausedRoutineCount > 0 ||
     hasActiveSoftGate;
 
+  const { regionRef: haltedRef, markDismissed: markHaltedDismissed } = useDismissFocus<HTMLElement>({
+    active: killed,
+    onFallback: () => {
+      if (reviewBtnRef.current) {
+        reviewBtnRef.current.focus({ preventScroll: true });
+        return;
+      }
+      if (fallbackRef?.current) {
+        fallbackRef.current.focus({ preventScroll: true });
+        return;
+      }
+      document.getElementById("composer")?.focus({ preventScroll: true });
+    },
+  });
+
   if (!hasItems && !killed) return null;
 
   if (killed) {
     return (
-      <section className="ws-proactive" aria-label={t("inbox.proactive_strip_region")}>
+      <section ref={haltedRef} className="ws-proactive" aria-label={t("inbox.proactive_strip_region")}>
         <div className="ws-proactive-bar is-halted" role="status">
           <div className="ws-proactive-text">
             <Icon name="alert" size={15} />
@@ -63,7 +86,15 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
                 {t("inbox.proactive_review")}
               </Button>
             )}
-            <Button size="sm" variant="primary" disabled={resuming} onClick={() => resume(status.data?.level)}>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={resuming}
+              onClick={() => {
+                markHaltedDismissed();
+                resume(status.data?.level);
+              }}
+            >
               {t("inbox.proactive_resume")}
             </Button>
           </div>
@@ -100,7 +131,7 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
             </Fragment>
           ))}
         </div>
-        <Button size="sm" aria-haspopup="dialog" onClick={onOpenDrawer}>
+        <Button ref={reviewBtnRef} size="sm" aria-haspopup="dialog" onClick={onOpenDrawer}>
           {t("inbox.proactive_review")}
         </Button>
       </div>

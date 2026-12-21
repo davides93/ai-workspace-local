@@ -284,9 +284,10 @@ export function MoreSheet({
                           <button
                             type="button"
                             className="ws-note-link"
-                            onClick={() =>
-                              privacySectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" })
-                            }
+                            onClick={() => {
+                              privacySectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+                              privacyPanelRef.current?.focus({ preventScroll: true });
+                            }}
                           >
                             {t("settings.privacy_e_controllo")}
                           </button>

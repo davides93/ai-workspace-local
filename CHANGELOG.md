@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Accessibilità tastiera: gestione condivisa del focus e barra «Annulla» dei ricordi mettibile in pausa.** Esteso `useListRemovalFocus` e introdotti gli hook condivisi `useInlineFocus` e `useDismissFocus` su 15 viste (`MemoryPanel`, `MemoryItem`, `ChannelsView`, `AddChannel`, `ChannelCard`, `ProposalCard`, `ProposalSections`, `ProactiveHaltedBanner` con `ProactiveControls`/`ProactiveDrawer`/`InboxView`, `LessonsPanel`, `HarnessVersions`, `Composer`/`Attachments`, `ProactiveStrip`, `ChatView`, `ToastHost` e il collegamento privacy di `MoreSheet`), evitando che il focus cada su `document.body` quando un controllo o un pannello sparisce. La barra «Annulla» di `MemoryPanel` ora sospende il timer di 8 secondi al passaggio del puntatore o al focus da tastiera e aggiunge un pulsante di chiusura esplicito (più `Escape`) con ripristino del focus. Provato con test unitari e di integrazione UI; **non provato su dispositivo reale né con un lettore di schermo**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

@@ -57,6 +57,81 @@ function Harness({ initial, swapFallbackOnEmpty = false }: { initial: string[]; 
   );
 }
 
+function CustomHarness() {
+  const [items, setItems] = useState(["v1", "v2", "v3"]);
+  const [active, setActive] = useState("v1");
+  const [fallbackCalls, setFallbackCalls] = useState(0);
+  const inactive = items.filter((v) => v !== active);
+  const { listRef, markRemoved } = useListRemovalFocus<HTMLDivElement>(inactive.length, {
+    selector: "[data-activate]",
+    changeKey: active,
+    onFallback: () => {
+      setFallbackCalls((n) => n + 1);
+      document.getElementById("ext-fallback")?.focus();
+    },
+  });
+  return (
+    <div>
+      <button id="ext-fallback" type="button">
+        Fallback ({fallbackCalls})
+      </button>
+      <div ref={listRef}>
+        {inactive.map((v, idx) => (
+          <button
+            key={v}
+            type="button"
+            data-activate=""
+            onClick={() => {
+              markRemoved(idx);
+              setActive(v);
+            }}
+          >
+            Activate {v}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => {
+          markRemoved(0);
+          setItems([active]);
+        }}
+      >
+        Clear inactive
+      </button>
+    </div>
+  );
+}
+
+function ChipHarness() {
+  const [chips, setChips] = useState(["One"]);
+  const { listRef, markRemoved } = useListRemovalFocus<HTMLUListElement>(chips.length, {
+    selector: "[data-chip-remove]",
+    onFallback: () => document.getElementById("chip-fallback")?.focus(),
+  });
+  return (
+    <div>
+      <ul ref={listRef}>
+        {chips.map((c, idx) => (
+          <li key={c}>
+            <button
+              type="button"
+              data-chip-remove=""
+              onClick={() => {
+                markRemoved(idx);
+                setChips((prev) => prev.filter((_, i) => i !== idx));
+              }}
+            >
+              Remove {c}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <textarea id="chip-fallback" aria-label="Composer" />
+    </div>
+  );
+}
+
 describe("useListRemovalFocus", () => {
   it("moves focus to the next row when removing the first or middle row", async () => {
     const user = userEvent.setup();
@@ -121,5 +196,34 @@ describe("useListRemovalFocus", () => {
     shrink.focus();
     await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(shrink);
+  });
+
+  it("supports custom selector, onFallback callback, and changeKey swaps at equal length", async () => {
+    const user = userEvent.setup();
+    render(<CustomHarness />);
+
+    // Activating v2 swaps v1 into inactive (count stays 2), focus should move to the button at index 0 ("Activate v1")
+    const activateV2 = screen.getByRole("button", { name: "Activate v2" });
+    activateV2.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Activate v1" }));
+
+    // When list empties without fallbackRef, onFallback runs
+    const clearBtn = screen.getByRole("button", { name: "Clear inactive" });
+    // Simulate focus inside list before removal
+    const activateV1 = screen.getByRole("button", { name: "Activate v1" });
+    activateV1.focus();
+    // Clicking clearBtn moves focus outside list -> should NOT steal focus from clearBtn
+    await user.click(clearBtn);
+    expect(document.activeElement).toBe(clearBtn);
+  });
+
+  it("calls onFallback when removing the last item with custom selector", async () => {
+    const user = userEvent.setup();
+    render(<ChipHarness />);
+    const btn = screen.getByRole("button", { name: "Remove One" });
+    btn.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Composer" }));
   });
 });

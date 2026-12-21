@@ -192,4 +192,34 @@ describe("ToastHost", () => {
       rootEl.remove();
     }
   });
+
+  it("restores focus to the previously focused element when a focused toast is dismissed via Escape or close button", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Origine</button>
+        <ToastHost />
+      </>,
+    );
+
+    const origin = screen.getByRole("button", { name: "Origine" });
+
+    // Dismiss via Escape restores focus to Origine
+    act(() => toast("Notifica uno", "crit"));
+    origin.focus();
+    const closeOne = screen.getByRole("button", { name: "Chiudi" });
+    closeOne.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("Notifica uno")).toBeNull();
+    expect(document.activeElement).toBe(origin);
+
+    // Dismiss via close button restores focus to Origine
+    act(() => toast("Notifica due", "crit"));
+    origin.focus();
+    const closeTwo = screen.getByRole("button", { name: "Chiudi" });
+    closeTwo.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText("Notifica due")).toBeNull();
+    expect(document.activeElement).toBe(origin);
+  });
 });

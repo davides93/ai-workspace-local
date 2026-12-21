@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { openMenu } from "../../../app/shell/openMenu";
 import { t } from "../../../shared/i18n";
 import { isNotFound } from "../../../shared/lib/errors";
@@ -29,6 +30,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
   const workflows = useWorkflows();
   const workflowRuns = useWorkflowRuns();
   const { resume, isPending: resuming } = useSetProactiveLevel();
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
 
   const off = level === "off";
   const taskList = tasks.data;
@@ -89,7 +91,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
         <AutomationSafetyBar
           showResume={false}
           action={
-            <button type="button" className="ib-drawer-settings" onClick={openSettings}>
+            <button ref={settingsBtnRef} type="button" className="ib-drawer-settings" onClick={openSettings}>
               {t("inbox.proactive_settings")}
             </button>
           }
@@ -100,6 +102,7 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
             disabled={resuming}
             hasDisabledChannels={hasDisabledChannels}
             onResume={() => resume(level)}
+            fallbackRef={settingsBtnRef}
           />
         )}
 
