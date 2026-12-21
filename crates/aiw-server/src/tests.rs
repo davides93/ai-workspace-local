@@ -1219,3 +1219,294 @@ fn attachment_handlers_do_not_block_single_tokio_worker() {
         .unwrap();
     });
 }
+
+async fn assert_non_blocking_json(app: Router, label: &str, method: &'static str, path: String, body: Option<Value>) -> Value {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    let done = Arc::new(AtomicBool::new(false));
+    let done_bg = done.clone();
+    let app_bg = app.clone();
+    let t0 = Instant::now();
+    let task = tokio::spawn(async move {
+        let res = dispatch(app_bg, method, &path, body).await;
+        done_bg.store(true, Ordering::SeqCst);
+        (res, Instant::now())
+    });
+
+    tokio::task::yield_now().await;
+    let (st_sys, sys_body) = dispatch(app, "GET", "/api/system", None).await;
+    let concurrent_latency = t0.elapsed();
+    let finished_before_lightweight = done.load(Ordering::SeqCst);
+
+    let ((st, out), end) = task.await.unwrap();
+    let op_latency = end.duration_since(t0);
+    eprintln!(
+        "single-worker latency ({label}): lightweight={concurrent_latency:?}, op={op_latency:?}, op_finished_first={finished_before_lightweight}"
+    );
+
+    assert_eq!(st_sys, 200, "{label}: {sys_body}");
+    assert_eq!(st, 200, "{label}: {out}");
+    assert!(
+        !finished_before_lightweight,
+        "{label}: lightweight GET /api/system was blocked until handler finished (lightweight={concurrent_latency:?}, op={op_latency:?})"
+    );
+    out
+}
+
+/// Verifies on a single-worker Tokio runtime that a fast handler yields to `spawn_blocking` on its
+/// first poll rather than executing synchronously on the worker thread, and that `GET /api/system`
+/// completes while the offloaded future is in flight.
+async fn assert_offloaded_json(app: Router, label: &str, method: &'static str, path: String, body: Option<Value>) -> Value {
+    use std::future::Future;
+    use std::task::Poll;
+
+    let mut fut = Box::pin(dispatch(app.clone(), method, &path, body));
+    let yielded = std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
+        Poll::Pending => Poll::Ready(true),
+        Poll::Ready(_) => Poll::Ready(false),
+    })
+    .await;
+    assert!(yielded, "{label}: handler completed synchronously on the single Tokio worker without offloading");
+
+    let (st_sys, sys_body) = dispatch(app, "GET", "/api/system", None).await;
+    assert_eq!(st_sys, 200, "{label}: {sys_body}");
+
+    let (st, out) = fut.await;
+    assert_eq!(st, 200, "{label}: {out}");
+    out
+}
+
+#[test]
+fn branch_session_handler_does_not_block_single_tokio_worker() {
+    use base64::Engine as _;
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        tokio::spawn(async {
+            let (app, e, _d, _ws) = app().await;
+            let (st, ses) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "planner"}))).await;
+            assert_eq!(st, 200, "{ses}");
+            let sid = ses["id"].as_str().unwrap().to_string();
+
+            let mut payload = vec![0xCDu8; 8 << 20];
+            payload[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&payload);
+            let (st, run) = dispatch(
+                app.clone(),
+                "POST",
+                &format!("/api/sessions/{sid}/runs"),
+                Some(json!({
+                    "input": "Messaggio con allegato",
+                    "attachments": [{
+                        "name": "allegato.png",
+                        "mime": "image/png",
+                        "data": encoded,
+                    }]
+                })),
+            )
+            .await;
+            assert_eq!(st, 200, "{run}");
+            let rid = run["run_id"].as_str().unwrap().to_string();
+            for _ in 0..200 {
+                if e.run_done(&rid) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+
+            let branched = assert_non_blocking_json(
+                app,
+                "branch_session",
+                "POST",
+                format!("/api/sessions/{sid}/branch"),
+                Some(json!({"title": "Branch concorrente"})),
+            )
+            .await;
+            assert_eq!(branched["parent_id"].as_str(), Some(sid.as_str()));
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn checkpoint_and_rewind_handlers_do_not_block_single_tokio_worker() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        tokio::spawn(async {
+            let (app, e, data, ws) = app().await;
+            let (st, ses) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "planner"}))).await;
+            assert_eq!(st, 200, "{ses}");
+            let sid = ses["id"].as_str().unwrap().to_string();
+
+            let (st, run) = dispatch(app.clone(), "POST", &format!("/api/sessions/{sid}/runs"), Some(json!({"input": "Ciao"}))).await;
+            assert_eq!(st, 200, "{run}");
+            let rid = run["run_id"].as_str().unwrap().to_string();
+            for _ in 0..200 {
+                if e.run_done(&rid) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+
+            let ckpt_dir = data.path().join("checkpoints").join(&rid);
+            std::fs::create_dir_all(&ckpt_dir).unwrap();
+            let mut created = Vec::new();
+            for i in 0..250 {
+                let restore_name = format!("orig_{i}.txt");
+                let created_name = format!("new_{i}.txt");
+                std::fs::write(ws.path().join(&restore_name), format!("modified {i}\n").repeat(200)).unwrap();
+                std::fs::write(ckpt_dir.join(&restore_name), format!("original {i}\n").repeat(200)).unwrap();
+                std::fs::write(ws.path().join(&created_name), format!("created {i}\n").repeat(200)).unwrap();
+                created.push(created_name);
+            }
+            std::fs::write(
+                ckpt_dir.join(".aiw-run.json"),
+                json!({"root": ws.path().display().to_string(), "created": created}).to_string(),
+            )
+            .unwrap();
+
+            let list =
+                assert_non_blocking_json(app.clone(), "session_checkpoints", "GET", format!("/api/sessions/{sid}/checkpoints"), None).await;
+            assert_eq!(list.as_array().map(|a| a.len()), Some(1), "{list}");
+
+            let info = assert_non_blocking_json(app.clone(), "run_checkpoint", "GET", format!("/api/runs/{rid}/checkpoint"), None).await;
+            assert_eq!(info["restore"].as_array().map(|a| a.len()), Some(250));
+            assert_eq!(info["delete"].as_array().map(|a| a.len()), Some(250));
+
+            let rewound = assert_non_blocking_json(app, "run_rewind", "POST", format!("/api/runs/{rid}/rewind"), None).await;
+            assert_eq!(rewound["restored"].as_array().map(|a| a.len()), Some(250));
+            assert_eq!(rewound["deleted"].as_array().map(|a| a.len()), Some(250));
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn harness_handlers_do_not_block_single_tokio_worker() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        tokio::spawn(async {
+            let (app, _e, _d, _ws) = app().await;
+
+            let imported = assert_non_blocking_json(
+                app.clone(),
+                "harness_import",
+                "POST",
+                "/api/harness/import".into(),
+                Some(json!({"agent_id": "operator"})),
+            )
+            .await;
+            let hid = imported["id"].as_str().unwrap().to_string();
+
+            let list = assert_offloaded_json(app.clone(), "harness_list", "GET", "/api/harness".into(), None).await;
+            assert_eq!(list.as_array().map(|a| a.len()), Some(1));
+
+            let summary = assert_offloaded_json(app.clone(), "harness_summary", "GET", format!("/api/harness/{hid}"), None).await;
+            assert_eq!(summary["id"].as_str(), Some(hid.as_str()));
+
+            let v0 = assert_offloaded_json(app.clone(), "harness_version", "GET", format!("/api/harness/{hid}/versions/0"), None).await;
+            assert!(v0["files"]["prompt.md"].is_string());
+
+            let saved = assert_non_blocking_json(
+                app.clone(),
+                "harness_save",
+                "POST",
+                format!("/api/harness/{hid}/versions"),
+                Some(json!({
+                    "files": {"prompt.md": "Be concise and accurate.\n".repeat(100)},
+                    "origin": "manuale",
+                    "parent": {"harness_id": hid, "version": 0}
+                })),
+            )
+            .await;
+            assert_eq!(saved["version"].as_u64(), Some(1));
+
+            let activated = assert_offloaded_json(
+                app.clone(),
+                "harness_activate",
+                "POST",
+                format!("/api/harness/{hid}/activate"),
+                Some(json!({"version": 1, "expected_active": 0})),
+            )
+            .await;
+            assert_eq!(activated["active"].as_u64(), Some(1));
+
+            let binding =
+                assert_offloaded_json(app.clone(), "harness_agent_binding", "GET", "/api/agents/operator/harness".into(), None).await;
+            assert_eq!(binding["mode"], "none");
+
+            let updated = assert_offloaded_json(
+                app,
+                "harness_set_agent_binding",
+                "PUT",
+                "/api/agents/operator/harness".into(),
+                Some(json!({"mode": "own", "harness_id": hid})),
+            )
+            .await;
+            assert_eq!(updated["mode"], "own");
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn dataset_handlers_do_not_block_single_tokio_worker() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        tokio::spawn(async {
+            let (app, _e, _d, _ws) = app().await;
+
+            let suite = "id: somme\nname: Somme\ntasks:\n  - id: due\n    prompt: quanto fa 1+1?\n    graders: [{ kind: output_matches, pattern: '^2$' }]\n";
+            let (st, saved_suite) = dispatch(app.clone(), "PUT", "/api/evals/somme", Some(json!({"text": suite}))).await;
+            assert_eq!(st, 200, "{saved_suite}");
+
+            let jsonl: String = (0..20)
+                .map(|i| {
+                    serde_json::to_string(&json!({
+                        "messages": [
+                            {"role": "user", "content": format!("Domanda numero {i}")},
+                            {"role": "assistant", "content": format!("Risposta numero {i}")},
+                        ]
+                    }))
+                    .unwrap()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            let imported = assert_non_blocking_json(
+                app.clone(),
+                "import_sft_dataset",
+                "POST",
+                "/api/dataset-import".into(),
+                Some(json!({"name": "SFT Test", "jsonl": jsonl})),
+            )
+            .await;
+            let ds_id = imported["id"].as_str().unwrap().to_string();
+
+            let built = assert_non_blocking_json(
+                app.clone(),
+                "build_dataset",
+                "POST",
+                "/api/datasets".into(),
+                Some(json!({"method": "grpo", "suite": "somme", "repeat": 100})),
+            )
+            .await;
+            assert_eq!(built["method"], "grpo");
+
+            let list = assert_offloaded_json(app.clone(), "datasets", "GET", "/api/datasets".into(), None).await;
+            assert_eq!(list.as_array().map(|a| a.len()), Some(2));
+
+            let single = assert_offloaded_json(app.clone(), "dataset", "GET", format!("/api/datasets/{ds_id}"), None).await;
+            assert_eq!(single["id"].as_str(), Some(ds_id.as_str()));
+
+            let deleted = assert_offloaded_json(app, "delete_dataset", "DELETE", format!("/api/datasets/{ds_id}"), None).await;
+            assert_eq!(deleted, json!({"deleted": true}));
+        })
+        .await
+        .unwrap();
+    });
+}
