@@ -1220,46 +1220,22 @@ fn attachment_handlers_do_not_block_single_tokio_worker() {
     });
 }
 
-async fn assert_non_blocking_json(app: Router, label: &str, method: &'static str, path: String, body: Option<Value>) -> Value {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Instant;
-
-    let done = Arc::new(AtomicBool::new(false));
-    let done_bg = done.clone();
-    let app_bg = app.clone();
-    let t0 = Instant::now();
-    let task = tokio::spawn(async move {
-        let res = dispatch(app_bg, method, &path, body).await;
-        done_bg.store(true, Ordering::SeqCst);
-        (res, Instant::now())
-    });
-
-    tokio::task::yield_now().await;
-    let (st_sys, sys_body) = dispatch(app, "GET", "/api/system", None).await;
-    let concurrent_latency = t0.elapsed();
-    let finished_before_lightweight = done.load(Ordering::SeqCst);
-
-    let ((st, out), end) = task.await.unwrap();
-    let op_latency = end.duration_since(t0);
-    eprintln!(
-        "single-worker latency ({label}): lightweight={concurrent_latency:?}, op={op_latency:?}, op_finished_first={finished_before_lightweight}"
-    );
-
-    assert_eq!(st_sys, 200, "{label}: {sys_body}");
-    assert_eq!(st, 200, "{label}: {out}");
-    assert!(
-        !finished_before_lightweight,
-        "{label}: lightweight GET /api/system was blocked until handler finished (lightweight={concurrent_latency:?}, op={op_latency:?})"
-    );
-    out
-}
-
-/// Verifies on a single-worker Tokio runtime that a fast handler yields to `spawn_blocking` on its
-/// first poll rather than executing synchronously on the worker thread, and that `GET /api/system`
-/// completes while the offloaded future is in flight.
+/// Deterministically verifies on a `worker_threads(1)` + `max_blocking_threads(1)` runtime that
+/// `method path` offloads its work onto Tokio's blocking thread pool rather than running
+/// synchronously on the single worker thread, and that a concurrent lightweight `GET /api/system`
+/// completes while the handler is parked on the blocking pool.
 async fn assert_offloaded_json(app: Router, label: &str, method: &'static str, path: String, body: Option<Value>) -> Value {
     use std::future::Future;
+    use std::sync::mpsc;
     use std::task::Poll;
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let blocker = tokio::task::spawn_blocking(move || {
+        let _ = entered_tx.send(());
+        let _ = release_rx.recv();
+    });
+    entered_rx.await.unwrap();
 
     let mut fut = Box::pin(dispatch(app.clone(), method, &path, body));
     let yielded = std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
@@ -1272,6 +1248,16 @@ async fn assert_offloaded_json(app: Router, label: &str, method: &'static str, p
     let (st_sys, sys_body) = dispatch(app, "GET", "/api/system", None).await;
     assert_eq!(st_sys, 200, "{label}: {sys_body}");
 
+    let still_pending = std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
+        Poll::Pending => Poll::Ready(true),
+        Poll::Ready(_) => Poll::Ready(false),
+    })
+    .await;
+    assert!(still_pending, "{label}: handler finished while the single blocking thread was occupied");
+
+    drop(release_tx);
+    blocker.await.unwrap();
+
     let (st, out) = fut.await;
     assert_eq!(st, 200, "{label}: {out}");
     out
@@ -1281,7 +1267,7 @@ async fn assert_offloaded_json(app: Router, label: &str, method: &'static str, p
 fn branch_session_handler_does_not_block_single_tokio_worker() {
     use base64::Engine as _;
 
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).max_blocking_threads(1).enable_all().build().unwrap();
     rt.block_on(async {
         tokio::spawn(async {
             let (app, e, _d, _ws) = app().await;
@@ -1315,7 +1301,7 @@ fn branch_session_handler_does_not_block_single_tokio_worker() {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
 
-            let branched = assert_non_blocking_json(
+            let branched = assert_offloaded_json(
                 app,
                 "branch_session",
                 "POST",
@@ -1332,7 +1318,7 @@ fn branch_session_handler_does_not_block_single_tokio_worker() {
 
 #[test]
 fn checkpoint_and_rewind_handlers_do_not_block_single_tokio_worker() {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).max_blocking_threads(1).enable_all().build().unwrap();
     rt.block_on(async {
         tokio::spawn(async {
             let (app, e, data, ws) = app().await;
@@ -1368,14 +1354,14 @@ fn checkpoint_and_rewind_handlers_do_not_block_single_tokio_worker() {
             .unwrap();
 
             let list =
-                assert_non_blocking_json(app.clone(), "session_checkpoints", "GET", format!("/api/sessions/{sid}/checkpoints"), None).await;
+                assert_offloaded_json(app.clone(), "session_checkpoints", "GET", format!("/api/sessions/{sid}/checkpoints"), None).await;
             assert_eq!(list.as_array().map(|a| a.len()), Some(1), "{list}");
 
-            let info = assert_non_blocking_json(app.clone(), "run_checkpoint", "GET", format!("/api/runs/{rid}/checkpoint"), None).await;
+            let info = assert_offloaded_json(app.clone(), "run_checkpoint", "GET", format!("/api/runs/{rid}/checkpoint"), None).await;
             assert_eq!(info["restore"].as_array().map(|a| a.len()), Some(250));
             assert_eq!(info["delete"].as_array().map(|a| a.len()), Some(250));
 
-            let rewound = assert_non_blocking_json(app, "run_rewind", "POST", format!("/api/runs/{rid}/rewind"), None).await;
+            let rewound = assert_offloaded_json(app, "run_rewind", "POST", format!("/api/runs/{rid}/rewind"), None).await;
             assert_eq!(rewound["restored"].as_array().map(|a| a.len()), Some(250));
             assert_eq!(rewound["deleted"].as_array().map(|a| a.len()), Some(250));
         })
@@ -1386,12 +1372,12 @@ fn checkpoint_and_rewind_handlers_do_not_block_single_tokio_worker() {
 
 #[test]
 fn harness_handlers_do_not_block_single_tokio_worker() {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).max_blocking_threads(1).enable_all().build().unwrap();
     rt.block_on(async {
         tokio::spawn(async {
             let (app, _e, _d, _ws) = app().await;
 
-            let imported = assert_non_blocking_json(
+            let imported = assert_offloaded_json(
                 app.clone(),
                 "harness_import",
                 "POST",
@@ -1410,7 +1396,7 @@ fn harness_handlers_do_not_block_single_tokio_worker() {
             let v0 = assert_offloaded_json(app.clone(), "harness_version", "GET", format!("/api/harness/{hid}/versions/0"), None).await;
             assert!(v0["files"]["prompt.md"].is_string());
 
-            let saved = assert_non_blocking_json(
+            let saved = assert_offloaded_json(
                 app.clone(),
                 "harness_save",
                 "POST",
@@ -1455,7 +1441,7 @@ fn harness_handlers_do_not_block_single_tokio_worker() {
 
 #[test]
 fn dataset_handlers_do_not_block_single_tokio_worker() {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).max_blocking_threads(1).enable_all().build().unwrap();
     rt.block_on(async {
         tokio::spawn(async {
             let (app, _e, _d, _ws) = app().await;
@@ -1477,7 +1463,7 @@ fn dataset_handlers_do_not_block_single_tokio_worker() {
                 .collect::<Vec<_>>()
                 .join("\n");
 
-            let imported = assert_non_blocking_json(
+            let imported = assert_offloaded_json(
                 app.clone(),
                 "import_sft_dataset",
                 "POST",
@@ -1487,7 +1473,7 @@ fn dataset_handlers_do_not_block_single_tokio_worker() {
             .await;
             let ds_id = imported["id"].as_str().unwrap().to_string();
 
-            let built = assert_non_blocking_json(
+            let built = assert_offloaded_json(
                 app.clone(),
                 "build_dataset",
                 "POST",
