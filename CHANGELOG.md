@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Azioni post-installazione unificate e rotte `/models/installed` corrette.** Le schede installate nel catalogo curato desktop (`CatalogCard`) e le varianti installate nel pannello `VariantsDrawer` (`VariantRow`) mostrano «Usa nel profilo» per aprire direttamente `UseInProfileDialog` (e «Prova» per i modelli di sistema). «Vedi tra gli installati» in `DownloadCard` e il link «Modelli» in `ProfilesPanel` puntano a `/models/installed` anche su iPhone e iPad; in `ProfilesPanel` «Nuovo profilo» e «Modifica» aprono sempre il dialogo con stato di caricamento o errore riprovabile, e il contatore in `InstalledTab` usa le chiavi localizzate in italiano e inglese. Provato con test automatici e demo interattiva; **non provato su dispositivo reale né con un motore attivo**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release
