@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Barra laterale: pulsante «Altro» in modalità Semplice e icone dei gruppi su tablet.** Il pulsante «Altro» con il badge delle proposte torna sempre visibile nella barra laterale desktop in modalità Semplice (Panoramica, Chat, Assistenti, Modelli e Impostazioni), mentre su tablet (701–1100 px) i gruppi collassati in modalità Sviluppatore mostrano icone distinte, conteggio delle sezioni e tooltip al passaggio del puntatore o da tastiera.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release
