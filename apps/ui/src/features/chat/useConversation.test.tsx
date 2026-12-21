@@ -1,7 +1,7 @@
 import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
-import type { AgEvent } from "../../shared/api/types";
+import type { AgEvent, WebSearchMode } from "../../shared/api/types";
 import { renderIn } from "../../test-utils/render";
 import { useConversation } from "./useConversation";
 
@@ -10,13 +10,15 @@ type ConvValue = ReturnType<typeof useConversation>;
 function Harness({
   sessionId,
   onEvent,
+  webSearch,
   onCommit,
 }: {
   sessionId: string | null;
   onEvent?: (e: AgEvent) => void;
+  webSearch?: WebSearchMode;
   onCommit: (value: ConvValue) => void;
 }) {
-  const value = useConversation(sessionId, onEvent ? { onEvent } : undefined);
+  const value = useConversation(sessionId, { onEvent, webSearch });
   onCommit(value);
   return null;
 }
@@ -181,5 +183,89 @@ describe("useConversation RAF delta batching", () => {
 
     unmount();
     expect(rafQueue).toHaveLength(0);
+  });
+});
+
+describe("useConversation webSearch forwarding on re-runs", () => {
+  it("forwards the active webSearch choice to editMessage, regenerateMessage, and retryRun", async () => {
+    const api = new MockTransport();
+    const editSpy = vi.fn(async () => ({ run_id: "r_edit" }));
+    const regenSpy = vi.fn(async () => ({ run_id: "r_regen" }));
+    const retrySpy = vi.fn(async () => ({ run_id: "r_retry" }));
+    api.messages = vi.fn(async () => [
+      { id: "m_u1", role: "user" as const, content: "ciao", created_at: "2026-12-20T10:00:00Z" },
+      { id: "m_a1", role: "assistant" as const, content: "risposta", created_at: "2026-12-20T10:00:01Z" },
+    ]);
+    api.sessionImages = vi.fn(async () => []);
+    api.activeRun = vi.fn(async () => null);
+    api.subscribeRun = vi.fn(() => () => true);
+    api.editMessage = editSpy;
+    api.regenerateMessage = regenSpy;
+    api.retryRun = retrySpy;
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId="ses_pdf"
+        webSearch="off"
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+    );
+    await waitFor(() => expect(latest.readySessionId).toBe("ses_pdf"));
+
+    await act(async () => {
+      await latest.editMessage("m_u1", "ciao modificato");
+    });
+    expect(editSpy).toHaveBeenCalledWith("ses_pdf", "m_u1", "ciao modificato", undefined, "off");
+
+    // Reset active run by switching to a clean harness state for regenerate and retry.
+    const api2 = new MockTransport();
+    api2.messages = api.messages;
+    api2.sessionImages = api.sessionImages;
+    api2.activeRun = api.activeRun;
+    api2.subscribeRun = api.subscribeRun;
+    api2.regenerateMessage = regenSpy;
+    let latest2!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId="ses_pdf"
+        webSearch="off"
+        onCommit={(v) => {
+          latest2 = v;
+        }}
+      />,
+      api2,
+    );
+    await waitFor(() => expect(latest2.readySessionId).toBe("ses_pdf"));
+    await act(async () => {
+      await latest2.regenerateMessage("m_a1");
+    });
+    expect(regenSpy).toHaveBeenCalledWith("ses_pdf", "m_a1", undefined, "off");
+
+    const api3 = new MockTransport();
+    api3.messages = api.messages;
+    api3.sessionImages = api.sessionImages;
+    api3.activeRun = api.activeRun;
+    api3.subscribeRun = api.subscribeRun;
+    api3.retryRun = retrySpy;
+    let latest3!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId="ses_pdf"
+        webSearch="off"
+        onCommit={(v) => {
+          latest3 = v;
+        }}
+      />,
+      api3,
+    );
+    await waitFor(() => expect(latest3.readySessionId).toBe("ses_pdf"));
+    await act(async () => {
+      await latest3.retryRun();
+    });
+    expect(retrySpy).toHaveBeenCalledWith("ses_pdf", undefined, "off");
   });
 });

@@ -2325,7 +2325,13 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "RUN_FINISHED", threadId: sessionId, runId });
   }
 
-  async editMessage(sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) {
+  async editMessage(
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2338,11 +2344,12 @@ export class MockTransport implements Transport {
     msgs.splice(idx + 1);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, content, "edit");
     return { run_id: runId };
   }
 
-  async regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode) {
+  async regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode, webSearch?: WebSearchMode) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2356,11 +2363,12 @@ export class MockTransport implements Transport {
     msgs.splice(anchorIdx + 1);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, anchor.content, "regenerate");
     return { run_id: runId };
   }
 
-  async retryRun(sessionId: string, thinking?: ThinkingMode) {
+  async retryRun(sessionId: string, thinking?: ThinkingMode, webSearch?: WebSearchMode) {
     const s = sessions.find((x) => x.id === sessionId);
     if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
@@ -2378,6 +2386,7 @@ export class MockTransport implements Transport {
     s.last_status = "running";
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, anchor.content, "retry");
     return { run_id: runId };
   }

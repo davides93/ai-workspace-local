@@ -504,8 +504,9 @@ impl RunHost for EngineHost {
         // Same reasoning rule as the parent (`auto` is resolved per call inside the sub-agent's own run);
         // a sub-agent whose model cannot reason still gets nothing.
         input.thinking = parent.thinking.and_then(|m| self.engine.thinking_for(&input.profile, Some(m)));
-        // Same per-run web search choice as the parent (`off` keeps web_search blocked on subagents too).
-        input.web_search = parent.web_search;
+        // Same per-run web search choice as the parent, re-checked fail-closed against session privacy/routing
+        // (`off` keeps web_search blocked on subagents too).
+        input.web_search = self.engine.effective_web_search(self.session_id.as_deref(), parent.web_search);
         if input.in_team && !input.agent.tools.iter().any(|t| t == "*" || t == aiw_agent::internal::TEAM_STATE) {
             input.agent.tools.push(aiw_agent::internal::TEAM_STATE.into());
         }

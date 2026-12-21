@@ -410,8 +410,9 @@ describe("HttpTransport turn edit, regenerate, retry and versions", () => {
       );
     });
     const t = new HttpTransport("http://h", "tok");
-    await t.editMessage("s 1", "m/1", "nuovo testo", "deep");
-    await t.regenerateMessage("s 1", "m/2", "auto");
+    await t.editMessage("s 1", "m/1", "nuovo testo", "deep", "off");
+    await t.regenerateMessage("s 1", "m/2", "auto", "off");
+    await t.retryRun("s 1", undefined, "off");
     await t.retryRun("s 1");
     await t.messageVersions("s 1", "m/2");
     await t.sessionVersions("s 1");
@@ -420,13 +421,15 @@ describe("HttpTransport turn edit, regenerate, retry and versions", () => {
       "POST /sessions/s%201/messages/m%2F1/edit",
       "POST /sessions/s%201/messages/m%2F2/regenerate",
       "POST /sessions/s%201/runs/retry",
+      "POST /sessions/s%201/runs/retry",
       "GET /sessions/s%201/messages/m%2F2/versions",
       "GET /sessions/s%201/versions",
       "POST /sessions/s%201/messages/m%2F2/versions/ver%2F1/activate",
     ]);
-    expect(JSON.parse(calls[0].body!)).toEqual({ content: "nuovo testo", thinking: "deep" });
-    expect(JSON.parse(calls[1].body!)).toEqual({ thinking: "auto" });
-    expect(JSON.parse(calls[2].body!)).toEqual({});
+    expect(JSON.parse(calls[0].body!)).toEqual({ content: "nuovo testo", thinking: "deep", web_search: "off" });
+    expect(JSON.parse(calls[1].body!)).toEqual({ thinking: "auto", web_search: "off" });
+    expect(JSON.parse(calls[2].body!)).toEqual({ web_search: "off" });
+    expect(JSON.parse(calls[3].body!)).toEqual({});
   });
 });
 

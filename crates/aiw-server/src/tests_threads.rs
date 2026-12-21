@@ -850,3 +850,90 @@ async fn a_device_token_cannot_suffix_extract_but_can_branch_and_the_child_keeps
     let child_id = body["id"].as_str().unwrap().to_string();
     assert_eq!(e.session(&child_id).unwrap().routing_mode.as_deref(), Some("local_only"));
 }
+
+#[tokio::test]
+async fn edit_regenerate_and_retry_http_honor_and_preserve_web_search() {
+    let (app, e, _d, _w) = app().await;
+    let backend = aiw_runtimes::ScriptedBackend::new(vec![
+        aiw_runtimes::ScriptedBackend::text_turn("v1 off"),
+        aiw_runtimes::ScriptedBackend::text_turn("v2 edited omitted"),
+        aiw_runtimes::ScriptedBackend::text_turn("v3 regen omitted"),
+        aiw_runtimes::ScriptedBackend::text_turn("v4 retry omitted"),
+        aiw_runtimes::ScriptedBackend::text_turn("v5 regen on"),
+        aiw_runtimes::ScriptedBackend::text_turn("v6 edit explicit off"),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+    e.set_config("global", "search.provider", json!("duckduckgo")).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let ses = e.create_session("operator", Some("Web search HTTP test".into())).unwrap();
+
+    // 1) Initial run with explicit web_search: "off".
+    let (st, started) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", ses.id),
+        Some(json!({"input": "Domanda iniziale", "web_search": "off"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{started}");
+    wait_idle(&e, &ses.id).await;
+
+    let msgs = e.messages(&ses.id).unwrap();
+    let user_id = msgs.iter().find(|m| m.role == "user").unwrap().id.clone();
+
+    // 2) Edit omitting web_search preserves "off".
+    let (st, edited) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/messages/{user_id}/edit", ses.id),
+        Some(json!({"content": "Domanda modificata"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{edited}");
+    wait_idle(&e, &ses.id).await;
+
+    // 3) Regenerate omitting web_search preserves "off".
+    let msgs = e.messages(&ses.id).unwrap();
+    let assistant_id = msgs.iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
+    let (st, regen) =
+        dispatch(app.clone(), "POST", &format!("/api/sessions/{}/messages/{assistant_id}/regenerate", ses.id), Some(json!({}))).await;
+    assert_eq!(st, 200, "{regen}");
+    wait_idle(&e, &ses.id).await;
+
+    // 4) Retry omitting web_search preserves "off".
+    let (st, retried) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/runs/retry", ses.id), Some(json!({}))).await;
+    assert_eq!(st, 200, "{retried}");
+    wait_idle(&e, &ses.id).await;
+
+    // 5) Regenerate with explicit web_search: "on" re-enables web_search.
+    let msgs = e.messages(&ses.id).unwrap();
+    let assistant_id = msgs.iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
+    let (st, regen_on) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/messages/{assistant_id}/regenerate", ses.id),
+        Some(json!({"web_search": "on"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{regen_on}");
+    wait_idle(&e, &ses.id).await;
+
+    // 6) Edit with explicit web_search: "off" hides web_search again.
+    let (st, edited_off) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/messages/{user_id}/edit", ses.id),
+        Some(json!({"content": "Domanda finale", "web_search": "off"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{edited_off}");
+    wait_idle(&e, &ses.id).await;
+
+    let reqs = backend.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 6);
+    for idx in 0..4 {
+        assert!(!reqs[idx].tools.iter().any(|t| t.function.name == "web_search"), "request {idx} must keep web_search hidden");
+    }
+    assert!(reqs[4].tools.iter().any(|t| t.function.name == "web_search"), "request 4 with web_search=on exposes tool");
+    assert!(!reqs[5].tools.iter().any(|t| t.function.name == "web_search"), "request 5 with web_search=off hides tool");
+}

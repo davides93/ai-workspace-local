@@ -388,6 +388,8 @@ pub(crate) struct Inner {
     pub runs: Mutex<HashMap<String, RunHandle>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
     pub turn_thinking: Mutex<HashMap<String, ThinkingMode>>,
+    /// Web search mode chosen for a user message, reused on edit/regenerate/retry when not overridden.
+    pub turn_web_search: Mutex<HashMap<String, WebSearchMode>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
@@ -659,6 +661,7 @@ impl Engine {
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
             turn_thinking: Default::default(),
+            turn_web_search: Default::default(),
             secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
@@ -2747,6 +2750,7 @@ impl Engine {
         message_id: &str,
         content: String,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
         self.0.store.session(session_id)?;
@@ -2777,13 +2781,14 @@ impl Engine {
         }
         self.0.store.invalidate_compaction_checkpoint_from(session_id, user_seq)?;
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(message_id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(message_id).copied());
         self.start_run_body(
             session_id,
             updated.content.clone(),
             updated.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
@@ -2797,12 +2802,13 @@ impl Engine {
 
     /// Snapshots the target assistant turn, truncates from that turn's assistant output onward,
     /// invalidates any stale compaction checkpoint, and re-runs the preceding user prompt with its
-    /// original attachments and thinking mode.
+    /// original attachments, thinking mode, and web search mode.
     pub async fn regenerate_message(
         &self,
         session_id: &str,
         message_id: &str,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
         self.0.store.session(session_id)?;
@@ -2825,13 +2831,14 @@ impl Engine {
             self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
@@ -2845,7 +2852,13 @@ impl Engine {
 
     /// Removes trailing `aiw.run_error` rows and incomplete assistant/tool output after the last user prompt,
     /// invalidates any stale compaction checkpoint, and restarts the last user prompt in place.
-    pub async fn retry_run(&self, session_id: &str, thinking: Option<ThinkingMode>, origin: Option<RunOrigin>) -> Result<String> {
+    pub async fn retry_run(
+        &self,
+        session_id: &str,
+        thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        origin: Option<RunOrigin>,
+    ) -> Result<String> {
         self.0.store.session(session_id)?;
         self.ensure_no_active_run(session_id)?;
         let msgs = self.0.store.messages_with_seq(session_id, 0)?;
@@ -2863,13 +2876,14 @@ impl Engine {
             self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
@@ -3933,6 +3947,9 @@ impl Engine {
         if let Some(t) = thinking {
             self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
         }
+        if let Some(ws) = web_search {
+            self.0.turn_web_search.lock().unwrap().insert(user_msg.id.clone(), ws);
+        }
         if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
             h.user_msg_seq = Some(user_msg_seq);
         }
@@ -3961,7 +3978,7 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
-        run_input.web_search = self.effective_web_search(session_id, web_search);
+        run_input.web_search = self.effective_web_search(Some(session_id), web_search);
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections

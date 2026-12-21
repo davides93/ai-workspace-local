@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Ricerca web fail-closed su backend, ri-esecuzioni, rami e UI.** Con routing «Solo locale», `privacy.allow_cloud_models = false` o privacy `strict`, `effective_web_search` forza `off` anche per i turni `auto` e `None` (sia sull'agente padre sia sui subagenti delegati). Modifica, rigenera, riprova e diramazione (`branchFrom`) mantengono la scelta `web_search` della chat; in modalità Semplice e Sviluppatore i controlli bloccano la ricerca web su `Spenta` con avviso privacy dedicato.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

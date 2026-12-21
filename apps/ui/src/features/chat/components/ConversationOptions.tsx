@@ -73,7 +73,12 @@ export function ConversationOptions({
   /** Fraction of the context window at which the backend compacts the history. */
   compactAt?: number;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
-  webSearch?: { value: WebSearchMode; onChange: (mode: WebSearchMode) => void; privacyLocked?: boolean };
+  webSearch?: {
+    value: WebSearchMode;
+    onChange: (mode: WebSearchMode) => void;
+    privacyLocked?: boolean;
+    lockReason?: "provider_off" | "strict_privacy" | "local_only";
+  };
   voice?: VoiceController;
   /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
   models?: InferenceProfile[];
@@ -413,20 +418,27 @@ export function ConversationOptions({
                 <div className="ws-note ws-note-warn" role="status" data-testid="conv-web-search-privacy-notice">
                   <Icon name="lock" size={15} />
                   <span>
-                    {tNode("chat.opz_ricerca_web_bloccata", {
-                      link: (
-                        <button
-                          type="button"
-                          className="ws-note-link"
-                          onClick={() => {
-                            onClose();
-                            openMenu("privacy");
-                          }}
-                        >
-                          {t("chat.opz_ricerca_web_privacy_link")}
-                        </button>
-                      ),
-                    })}
+                    {tNode(
+                      webSearch.lockReason === "strict_privacy"
+                        ? "chat.opz_ricerca_web_bloccata_strict"
+                        : webSearch.lockReason === "local_only"
+                          ? "chat.opz_ricerca_web_bloccata_local_only"
+                          : "chat.opz_ricerca_web_bloccata",
+                      {
+                        link: (
+                          <button
+                            type="button"
+                            className="ws-note-link"
+                            onClick={() => {
+                              onClose();
+                              openMenu("privacy");
+                            }}
+                          >
+                            {t("chat.opz_ricerca_web_privacy_link")}
+                          </button>
+                        ),
+                      },
+                    )}
                   </span>
                 </div>
               )}

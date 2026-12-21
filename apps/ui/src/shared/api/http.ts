@@ -486,19 +486,28 @@ export class HttpTransport implements Transport {
   worktreeApply = (sessionId: string) => this.req<WorktreeStatus>("POST", `/sessions/${enc(sessionId)}/worktree/apply`);
   worktreeDiscard = (sessionId: string) => this.req<void>("DELETE", `/sessions/${enc(sessionId)}/worktree`);
   messages = (sessionId: string) => this.req<ChatMessage[]>("GET", `/sessions/${enc(sessionId)}/messages`);
-  editMessage = (sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) =>
+  editMessage = (
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+  ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/edit`, {
       content,
       ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
     });
-  regenerateMessage = (sessionId: string, messageId: string, thinking?: ThinkingMode) =>
-    this.req<{ run_id: string }>(
-      "POST",
-      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`,
-      thinking ? { thinking } : {},
-    );
-  retryRun = (sessionId: string, thinking?: ThinkingMode) =>
-    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, thinking ? { thinking } : {});
+  regenerateMessage = (sessionId: string, messageId: string, thinking?: ThinkingMode, webSearch?: WebSearchMode) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`, {
+      ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+    });
+  retryRun = (sessionId: string, thinking?: ThinkingMode, webSearch?: WebSearchMode) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, {
+      ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+    });
   messageVersions = (sessionId: string, messageId: string) =>
     this.req<TurnVersionsResponse>("GET", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions`);
   sessionVersions = (sessionId: string) =>
