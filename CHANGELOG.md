@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Chat semplice: nessun avviso di pausa quando l'automazione è spenta.** `ProactiveStrip` non mostra più i banner di batteria, orari di silenzio o budget giornaliero quando `proactive.level` è `off` e non ci sono lavori in background aperti, routine in pausa o workflow pianificati attivi; gli avvisi reali (`workflow_skipped_reason`, kill switch, riepiloghi, proposte, lavori o routine in pausa) e `AutomationSafetyBar` restano invariati.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release
