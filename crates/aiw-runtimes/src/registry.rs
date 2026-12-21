@@ -320,6 +320,13 @@ impl RuntimeRegistry {
         );
     }
 
+    /// Overrides the reported status of a runtime in tests (e.g. marking a bridged runtime
+    /// `"available"` so an already-`"running"` runtime outranks it on text-only turns).
+    #[cfg(feature = "testing")]
+    pub fn set_status_for_test(&self, id: &str, status: &str) {
+        self.status.write().unwrap().insert(id.to_string(), Status { status: status.into(), ..Default::default() });
+    }
+
     pub fn manifests(&self) -> Vec<RuntimeManifest> {
         self.manifests.read().unwrap().clone()
     }

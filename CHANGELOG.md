@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Routing visione multi-turno e fallback locale.** I turni testuali di follow-up con immagini ancora nella finestra di replay post-compattazione restano su un runtime locale con visione (come `llama-server`) sia in modalità `local_only` sia in `hybrid` senza escalation superflua al cloud, tornando a `llama-embedded` dopo la compattazione; in caso di rifiuto immagini da `llama-embedded`, il fallback prova un runtime locale con visione prima del profilo di fallback o del cloud; i profili solo testo emettono `NO_VISION_WARNING` una sola volta anche quando vengono rimosse immagini dalla cronologia. Provato con test unitari e di integrazione su backend finti; **non provato su dispositivo reale né con un motore attivo**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release
