@@ -35,6 +35,7 @@ export const coreIt: Partial<Record<MessageKey, string>> = {
     "Blocca i modelli cloud, la ricerca sul web, gli aggiornamenti automatici e la lettura del web dell'assistente proattivo.",
   "settings.privacy_cosa_esce": "Cosa può uscire da questo dispositivo",
   "settings.privacy_e_controllo": "Privacy e controllo",
+  "settings.notifiche": "Notifiche",
   "inbox.1_proposta_in_attesa": "1 proposta in attesa",
   "inbox.proposte_in_attesa": "{n} proposte in attesa",
   "browser.ask_title": "Un dispositivo vuole guardare",

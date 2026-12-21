@@ -35,6 +35,7 @@ export const coreEn: Partial<Record<MessageKey, string>> = {
     "Blocks cloud models, web search, automatic updates, and proactive web reading.",
   "settings.privacy_cosa_esce": "What can leave this device",
   "settings.privacy_e_controllo": "Privacy and control",
+  "settings.notifiche": "Notifications",
   "inbox.1_proposta_in_attesa": "1 suggestion waiting",
   "inbox.proposte_in_attesa": "{n} suggestions waiting",
   "browser.ask_title": "A device wants to watch",
