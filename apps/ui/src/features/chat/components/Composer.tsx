@@ -20,7 +20,7 @@ import type { PendingFile } from "../model/pending";
 import { detectSlashCommand, type SlashTrigger } from "../model/prompts";
 import type { VoiceController } from "../useVoice";
 import { PendingAttachments } from "./Attachments";
-import { SlashCommandPopover, type SlashPromptItem } from "./SlashCommandPopover";
+import { SlashCommandPopover, type SlashPromptItem, slashOptionId } from "./SlashCommandPopover";
 import { VoiceBar } from "./VoiceBar";
 
 const MAX_HEIGHT = 200;
@@ -138,6 +138,7 @@ export const Composer = memo(function Composer({
   const hintId = useId();
   const kbPopoverId = useId();
   const kbListboxId = useId();
+  const slashListboxId = useId();
   const wasRunning = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -172,6 +173,10 @@ export const Composer = memo(function Composer({
   }, [slashTrigger, slashPrompts]);
 
   const slashOpen = !!slashTrigger && dismissedAt !== slashTrigger.start && filteredSlash.length > 0;
+  const clampedSlashIndex = filteredSlash.length > 0 ? Math.min(activeSlashIndex, filteredSlash.length - 1) : -1;
+  const isSlashCombobox = slashOpen && !!slashTrigger && !!onSelectSlashPrompt;
+  const activeSlashOptionId =
+    isSlashCombobox && clampedSlashIndex >= 0 ? slashOptionId(slashListboxId, clampedSlashIndex) : undefined;
 
   useEffect(() => {
     setActiveSlashIndex(0);
@@ -218,6 +223,7 @@ export const Composer = memo(function Composer({
     filteredCollections.length > 0 ? Math.min(kbActiveIndex, filteredCollections.length - 1) : -1;
   const activeOptionId = clampedActiveIndex >= 0 ? `${kbListboxId}-opt-${clampedActiveIndex}` : undefined;
   const isHashCombobox = kbOpen && hashMatch !== null;
+  const isCombobox = isSlashCombobox || isHashCombobox;
 
   useEffect(() => {
     setKbActiveIndex(0);
@@ -353,8 +359,9 @@ export const Composer = memo(function Composer({
       >
         {slashOpen && slashTrigger && onSelectSlashPrompt && (
           <SlashCommandPopover
+            listboxId={slashListboxId}
             items={filteredSlash}
-            activeIndex={activeSlashIndex}
+            activeIndex={clampedSlashIndex}
             onHover={setActiveSlashIndex}
             onSelect={(item) => {
               onSelectSlashPrompt(item, slashTrigger);
@@ -485,11 +492,19 @@ export const Composer = memo(function Composer({
           <textarea
             ref={ref}
             id="composer"
-            role={isHashCombobox ? "combobox" : undefined}
-            aria-autocomplete={isHashCombobox ? "list" : undefined}
-            aria-expanded={isHashCombobox ? true : undefined}
-            aria-controls={isHashCombobox ? (filteredCollections.length > 0 ? kbListboxId : kbPopoverId) : undefined}
-            aria-activedescendant={isHashCombobox ? activeOptionId : undefined}
+            role={isCombobox ? "combobox" : undefined}
+            aria-autocomplete={isCombobox ? "list" : undefined}
+            aria-expanded={isCombobox ? true : undefined}
+            aria-controls={
+              isSlashCombobox
+                ? slashListboxId
+                : isHashCombobox
+                  ? filteredCollections.length > 0
+                    ? kbListboxId
+                    : kbPopoverId
+                  : undefined
+            }
+            aria-activedescendant={isSlashCombobox ? activeSlashOptionId : isHashCombobox ? activeOptionId : undefined}
             aria-label={t("chat.messaggio")}
             aria-describedby={hintId}
             rows={1}
@@ -530,9 +545,9 @@ export const Composer = memo(function Composer({
                   setActiveSlashIndex((i) => (i - 1 + filteredSlash.length) % filteredSlash.length);
                   return;
                 }
-                if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
                   e.preventDefault();
-                  const chosen = filteredSlash[activeSlashIndex] ?? filteredSlash[0];
+                  const chosen = filteredSlash[clampedSlashIndex] ?? filteredSlash[0];
                   if (chosen) {
                     onSelectSlashPrompt(chosen, slashTrigger);
                     setDismissedAt(null);

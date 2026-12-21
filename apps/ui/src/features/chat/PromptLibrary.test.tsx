@@ -119,4 +119,195 @@ describe("Prompt library, slash commands, variable modal, and pinned starters", 
     const starterList = await screen.findByRole("list", { name: "Idee per iniziare" });
     expect(within(starterList).getByRole("button", { name: /Riordina i PDF in Downloads/ })).toBeInTheDocument();
   });
+
+  it("shows a loading state while saved prompts are pending and never flashes the empty state", async () => {
+    const api = new MockTransport();
+    let resolvePrompts!: (value: Awaited<ReturnType<MockTransport["prompts"]>>) => void;
+    const pending = new Promise<Awaited<ReturnType<MockTransport["prompts"]>>>((resolve) => {
+      resolvePrompts = resolve;
+    });
+    vi.spyOn(api, "prompts").mockReturnValue(pending);
+
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+    const box = composer();
+    await waitFor(() => expect(box).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Prompt" }));
+    const drawer = await screen.findByLabelText("Libreria prompt");
+    expect(within(drawer).getByRole("status", { name: "Caricamento" })).toBeInTheDocument();
+    expect(within(drawer).queryByText("Nessun prompt salvato.")).toBeNull();
+
+    resolvePrompts([]);
+    expect(await within(drawer).findByText("Nessun prompt salvato.")).toBeInTheDocument();
+  });
+
+  it("shows a localized error alert with a Retry action when saved prompts fail to load", async () => {
+    const api = new MockTransport();
+    const realPrompts = await api.prompts();
+    const promptsSpy = vi.spyOn(api, "prompts").mockRejectedValue(new TypeError("Failed to fetch"));
+
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+    const box = composer();
+    await waitFor(() => expect(box).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Prompt" }));
+    const drawer = await screen.findByLabelText("Libreria prompt");
+    const alert = await within(drawer).findByRole("alert", {}, { timeout: 5000 });
+    expect(alert).toHaveTextContent("Impossibile caricare i prompt salvati");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+    expect(within(drawer).queryByText("Nessun prompt salvato.")).toBeNull();
+
+    const callsBeforeRetry = promptsSpy.mock.calls.length;
+    promptsSpy.mockResolvedValueOnce(realPrompts);
+    await user.click(within(alert).getByRole("button", { name: "Riprova" }));
+    await waitFor(() => expect(promptsSpy.mock.calls.length).toBeGreaterThan(callsBeforeRetry));
+    expect(await within(drawer).findByText("/summarize")).toBeInTheDocument();
+  });
+
+  it("closes the overlay drawer on narrow viewports when inserting a prompt, while keeping the inline panel open on wide viewports", async () => {
+    const narrowApi = new MockTransport();
+    const { user, unmount } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api: narrowApi });
+    const box = composer();
+    await waitFor(() => expect(box).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Prompt" }));
+    const drawer = await screen.findByRole("dialog", { name: "Libreria prompt" });
+    await user.click(within(drawer).getByRole("button", { name: /\/sum-totals/ }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Libreria prompt" })).toBeNull());
+    expect(box.value).toContain("List every invoice");
+    await waitFor(() => expect(document.activeElement).toBe(box));
+
+    // Selecting a prompt with variables also dismisses the overlay drawer and opens the variable modal.
+    await user.click(screen.getByRole("button", { name: "Prompt" }));
+    const drawer2 = await screen.findByRole("dialog", { name: "Libreria prompt" });
+    await user.click(within(drawer2).getByRole("button", { name: /\/summarize/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Libreria prompt" })).toBeNull());
+    expect(await screen.findByRole("dialog", { name: /\/summarize/ })).toBeInTheDocument();
+    unmount();
+
+    // Wide desktop viewport (>= 1320px): inline panel remains open after inserting.
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        matches: query === "(min-width: 1320px)",
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList;
+    try {
+      const wideApi = new MockTransport();
+      const wideRender = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api: wideApi });
+      const wideBox = composer();
+      await waitFor(() => expect(wideBox).toBeEnabled());
+
+      await wideRender.user.click(screen.getByRole("button", { name: "Prompt" }));
+      const panel = await screen.findByRole("complementary", { name: "Libreria prompt" });
+      await wideRender.user.click(within(panel).getByRole("button", { name: /\/sum-totals/ }));
+      expect(screen.getByRole("complementary", { name: "Libreria prompt" })).toBeInTheDocument();
+      expect(wideBox.value).toContain("List every invoice");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("validates required fields client-side in PromptEditorDialog and formats server errors via errorMessage", async () => {
+    const api = new MockTransport();
+    const createSpy = vi.spyOn(api, "createPrompt").mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+    const box = composer();
+    await waitFor(() => expect(box).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Prompt" }));
+    const drawer = await screen.findByLabelText("Libreria prompt");
+    await user.click(within(drawer).getByRole("button", { name: "Nuovo prompt" }));
+    const dialog = await screen.findByRole("dialog", { name: "Nuovo prompt" });
+
+    // Submit with all required fields blank -> blocks API call, shows field errors, focuses title.
+    await user.click(within(dialog).getByRole("button", { name: "Salva prompt" }));
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(within(dialog).getByText("Inserisci un titolo per questo prompt.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Inserisci un comando slash per questo prompt.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Inserisci il testo del prompt.")).toBeInTheDocument();
+    const titleInput = within(dialog).getByLabelText(/Titolo/);
+    expect(titleInput).toHaveAttribute("aria-invalid", "true");
+    expect(document.activeElement).toBe(titleInput);
+
+    // Fill title (which auto-fills slug), leave body blank -> focuses body and still blocks API call.
+    await user.type(titleInput, "Nota veloce");
+    await user.click(within(dialog).getByRole("button", { name: "Salva prompt" }));
+    expect(createSpy).not.toHaveBeenCalled();
+    const bodyInput = within(dialog).getByLabelText(/Testo del prompt/);
+    expect(document.activeElement).toBe(bodyInput);
+
+    // Fill body -> submits, server fails with TypeError -> displays localized network message.
+    await user.type(bodyInput, "Riassumi questo testo.");
+    await user.click(within(dialog).getByRole("button", { name: "Salva prompt" }));
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+  });
+
+  it("wires combobox ARIA attributes, scrolls active slash options into view, and selects with Tab", async () => {
+    const api = new MockTransport();
+    const scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView");
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+    const box = composer();
+    await waitFor(() => expect(box).toBeEnabled());
+    await user.clear(box);
+
+    await user.type(box, "/");
+    const listbox = await screen.findByRole("listbox", { name: "Suggerimenti comandi slash" });
+    expect(listbox.id).toBeTruthy();
+    expect(within(listbox).getByText("Tab o Invio per inserire · Esc per chiudere")).toBeInTheDocument();
+
+    const options = within(listbox).getAllByRole("option");
+    expect(options.length).toBeGreaterThanOrEqual(2);
+    expect(options[0].id).toBeTruthy();
+    expect(options[1].id).toBeTruthy();
+
+    // Composer textarea exposes full combobox semantics pointing to listbox and active option.
+    expect(box).toHaveAttribute("role", "combobox");
+    expect(box).toHaveAttribute("aria-autocomplete", "list");
+    expect(box).toHaveAttribute("aria-expanded", "true");
+    expect(box).toHaveAttribute("aria-controls", listbox.id);
+    expect(box).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    scrollSpy.mockClear();
+    await user.keyboard("{ArrowDown}");
+    expect(box).toHaveAttribute("aria-activedescendant", options[1].id);
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+
+    // Filter to /sum-totals and select with Tab.
+    await user.clear(box);
+    await user.type(box, "/sum-totals");
+    await screen.findByRole("listbox", { name: "Suggerimenti comandi slash" });
+    await user.keyboard("{Tab}");
+
+    await waitFor(() => expect(box.value).toContain("List every invoice"));
+    expect(box).not.toHaveAttribute("role", "combobox");
+  });
+
+  it("surfaces /temporary in the slash popover and opens a temporary chat draft when selected", async () => {
+    const api = new MockTransport();
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+    const box = composer();
+    await waitFor(() => expect(box).toBeEnabled());
+    await user.clear(box);
+
+    await user.type(box, "/temp");
+    const listbox = await screen.findByRole("listbox", { name: "Suggerimenti comandi slash" });
+    const tempOption = within(listbox).getByRole("option", { name: /\/temporary/ });
+    expect(tempOption).toHaveTextContent("Avvia chat temporanea");
+    expect(tempOption).toHaveTextContent("Integrato");
+
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull());
+    await waitFor(() => expect(composer()).toHaveAttribute("placeholder", "Scrivi un messaggio temporaneo…"));
+    expect(composer().value).toBe("");
+  });
 });

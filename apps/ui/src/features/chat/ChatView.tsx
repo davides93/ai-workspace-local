@@ -383,7 +383,27 @@ export function ChatView() {
 
   const pinnedPrompts = useMemo(() => (savedPrompts.data ?? []).filter((p) => p.pinned), [savedPrompts.data]);
 
+  const enterTemporaryDraft = useCallback(() => {
+    setSearchQuery("");
+    setDebouncedQuery("");
+    setShowSessions(false);
+    setTemporaryDraft(true);
+    setFocusTick((n) => n + 1);
+    if (urlId) navigate("/chat?temporary-chat=true");
+  }, [urlId]);
+
   const slashPrompts = useMemo<SlashPromptItem[]>(() => {
+    const builtin: SlashPromptItem[] = [
+      {
+        kind: "builtin",
+        key: "builtin:temporary",
+        slug: "temporary",
+        title: t("chat.prompts_builtin_temporary_title"),
+        description: t("chat.prompts_builtin_temporary_desc"),
+        varCount: 0,
+        command: "temporary",
+      },
+    ];
     const personal: SlashPromptItem[] = (savedPrompts.data ?? []).map((p) => ({
       kind: "saved",
       key: `saved:${p.id}`,
@@ -393,7 +413,7 @@ export function ChatView() {
       varCount: extractPromptVariables(p.body).length,
       prompt: p,
     }));
-    if (!developer || !mcpPrompts.data?.length) return personal;
+    if (!developer || !mcpPrompts.data?.length) return [...builtin, ...personal];
     const mcpItems: SlashPromptItem[] = mcpPrompts.data.map((m) => ({
       kind: "mcp",
       key: `mcp:${m.server_id}:${m.name}`,
@@ -403,7 +423,7 @@ export function ChatView() {
       varCount: m.arguments.length,
       mcp: m,
     }));
-    return [...personal, ...mcpItems];
+    return [...builtin, ...personal, ...mcpItems];
   }, [savedPrompts.data, developer, mcpPrompts.data]);
 
   const insertPromptText = useCallback(
@@ -422,6 +442,9 @@ export function ChatView() {
         const nextValue = input.trim() ? `${input.trimEnd()}\n\n${text}` : text;
         setInput(nextValue);
         setFocusTick((n) => n + 1);
+        requestAnimationFrame(() => {
+          document.getElementById("composer")?.focus({ preventScroll: true });
+        });
       }
     },
     [input, setInput],
@@ -441,6 +464,14 @@ export function ChatView() {
 
   const selectSlashPrompt = useCallback(
     (item: SlashPromptItem, range: SlashTrigger) => {
+      if (item.kind === "builtin") {
+        if (item.command === "temporary") {
+          const { nextValue } = replaceSlashToken(input, range, "");
+          setInput(nextValue.trim() ? nextValue : "");
+          enterTemporaryDraft();
+        }
+        return;
+      }
       if (item.kind === "saved") {
         pickSavedPrompt(item.prompt, range);
         return;
@@ -454,7 +485,7 @@ export function ChatView() {
         .then((res) => insertPromptText(res.text, range))
         .catch((err) => toast(errorMessage(err)));
     },
-    [api, insertPromptText, pickSavedPrompt],
+    [api, enterTemporaryDraft, input, insertPromptText, pickSavedPrompt, setInput],
   );
   const openModelControls = useCallback(() => {
     if (browserShown) setBrowserOpen(false);
@@ -556,15 +587,6 @@ export function ChatView() {
     },
     keep: (from, to) => from === to,
   });
-
-  const enterTemporaryDraft = useCallback(() => {
-    setSearchQuery("");
-    setDebouncedQuery("");
-    setShowSessions(false);
-    setTemporaryDraft(true);
-    setFocusTick((n) => n + 1);
-    if (urlId) navigate("/chat?temporary-chat=true");
-  }, [urlId]);
 
   useEffect(() => onOpenTemporaryChat(enterTemporaryDraft), [enterTemporaryDraft]);
 
@@ -1388,8 +1410,16 @@ export function ChatView() {
             <PromptLibraryDrawer
               mode={mode}
               prompts={savedPrompts.data ?? []}
+              isPending={savedPrompts.isPending}
+              isError={savedPrompts.isError}
+              error={savedPrompts.error}
+              isFetching={savedPrompts.isFetching}
+              refetch={() => void savedPrompts.refetch()}
               draftText={input}
-              onInsert={(p) => pickSavedPrompt(p)}
+              onInsert={(p) => {
+                if (mode !== "inline") setPromptsOpen(false);
+                pickSavedPrompt(p);
+              }}
               onClose={() => setPromptsOpen(false)}
             />
           )}
