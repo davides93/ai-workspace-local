@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Scritture nello strato attivo, batch sequenziale «Modalità offline rigorosa», limiti workspace per privacy cloud e sblocco cloud inline.** I controlli di privacy, routing cloud e assistente proattivo in modalità Semplice e nel pannello Privacy scrivono ora nello strato `device` quando è presente un override locale (altrimenti `global`, mai `workspace`), avvisando se uno strato superiore prevale ancora; l'interruttore «Modalità offline rigorosa» esegue le scritture in sequenza emettendo un solo toast; `CloudPrivacyControls` rispetta i limiti restrittivi del workspace per mascheramento e immagini; in modalità Semplice l'avviso di blocco del routing cloud offre un pulsante diretto «Consenti modelli cloud» quando la modalità offline rigorosa è spenta; rimosso il controllo morto su `privacy.local_only` in `HarnessControls`.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

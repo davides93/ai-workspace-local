@@ -120,6 +120,8 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.diagnostica_scaricata": "Diagnostics downloaded",
   "settings.ripristinato_nello_strato": "“{title}” reset in the {layer} layer",
   "settings.salvato_nello_strato": "“{title}” saved in the {layer} layer",
+  "settings.salvato_ma_sovrascritto":
+    "“{title}” saved in the {layer} layer, but the {overriddenBy} layer takes precedence",
   "settings.non_disponibile": "not available",
   "settings.controllo_avviato": "Check started",
   "settings.ripristina_nello_strato": "Reset {title} in the {layer} layer",
@@ -285,6 +287,7 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.privacy_masking_mask": "Mask",
   "settings.privacy_masking_strict": "Strict",
   "settings.privacy_masking_off": "Off",
+  "settings.privacy_cloud_masking_workspace_restricted": "Workspace policy restricts Cloud masking to {mode}.",
   "settings.privacy_cloud_images": "Cloud images",
   "settings.privacy_cloud_images_hint":
     "Independent policy for image attachments sent to remote or non-loopback runtimes, enforced even with text masking off; Strict masking blocks images unless a runtime overrides it.",
@@ -292,6 +295,7 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.privacy_images_strip": "Strip",
   "settings.privacy_images_allow": "Allow",
   "settings.privacy_images_block": "Block",
+  "settings.privacy_cloud_images_workspace_restricted": "Workspace policy restricts Cloud images to {policy}.",
   "settings.subtitle_simple": "Theme, language, assistant, voice and backup.",
   "settings.cerca_placeholder_simple": "Name or description",
   "settings.salvato_semplice": "“{title}” saved",

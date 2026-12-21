@@ -684,6 +684,17 @@ button.rail-update {
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
 }
+.set-privacy-control > .ws-note {
+  flex: 1 0 100%;
+}
+.more-routing-privacy-body {
+  gap: var(--space-2);
+}
+.more-routing-privacy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .set-privacy-list {
   margin: 0;
   padding-left: 1.1rem;
