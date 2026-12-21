@@ -5170,15 +5170,12 @@ impl Engine {
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
-        adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
-        hooks: aiw_runtimes::PrivacyHooks,
+        opts: aiw_runtimes::BackendOptions<'_>,
     ) -> Result<Arc<dyn ChatBackend>> {
         if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
             return Err(self.cloud_egress_blocked_error(runtime_id));
         }
-        self.0.runtimes.backend_for_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, hooks).await
+        self.0.runtimes.backend_for_with_privacy(runtime_id, model, opts).await
     }
 
     /// Centralized backend-opening guard with default privacy hooks.
@@ -5190,7 +5187,18 @@ impl Engine {
         adapters: &[aiw_core::api::AdapterRef],
         gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, aiw_runtimes::PrivacyHooks::default()).await
+        self.open_backend_with_privacy(
+            runtime_id,
+            model,
+            aiw_runtimes::BackendOptions {
+                ctx,
+                adapters,
+                gpu_layers,
+                hooks: aiw_runtimes::PrivacyHooks::default(),
+                restart_policy: aiw_runtimes::RestartPolicy::Normal,
+            },
+        )
+        .await
     }
 
     /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
