@@ -51,7 +51,7 @@ mod kb;
 mod migration_tests;
 mod proposals;
 mod tokens;
-pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
+pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbFolderDocMeta, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 pub use tokens::TokenRow;
 
 pub struct Store {
@@ -105,13 +105,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 15] = [
+const MIGRATIONS: [(i64, &str, Step); 16] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -130,6 +130,7 @@ const MIGRATIONS: [(i64, &str, Step); 15] = [
     (13, "indice degli eventi immagine per sessione", migrate_v13),
     (14, "indice su run_id e ts per audit", migrate_v14),
     (15, "versioni dei turni per modifica e rigenerazione", migrate_v15),
+    (16, "cartelle collegate e metadati di sincronizzazione incrementale per la base di conoscenza", kb::migrate_watched_folders),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {

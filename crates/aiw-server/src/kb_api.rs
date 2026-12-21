@@ -61,11 +61,62 @@ pub(crate) async fn search(State(s): State<AppState>, Json(b): Json<KbSearchBody
     ok(s.engine.kb_search(&b.query, b.collection.as_deref(), b.max_results.unwrap_or(5)).await?)
 }
 
-pub(crate) async fn status(State(s): State<AppState>) -> ApiResult<KbStatus> {
-    ok(s.engine.kb_status())
+pub(crate) async fn status(State(s): State<AppState>, IsLocal(local): IsLocal) -> ApiResult<KbStatus> {
+    let mut st = s.engine.kb_status();
+    st.local = local;
+    ok(st)
 }
 
 pub(crate) async fn cancel_job(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     s.engine.kb_cancel(&id)?;
     ok(json!({}))
+}
+
+pub(crate) async fn watched_folders(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<KbWatchedFolder>> {
+    ok(s.engine.kb_watched_folders(&id)?)
+}
+
+pub(crate) async fn add_watched_folder(
+    State(s): State<AppState>,
+    IsLocal(local): IsLocal,
+    Path(id): Path<String>,
+    Json(b): Json<KbWatchedFolderCreate>,
+) -> ApiResult<KbWatchedFolderAddResult> {
+    if !local {
+        return Err(ApiError::new(Error::Denied("Una cartella del computer si può collegare solo da questo dispositivo.".into())));
+    }
+    ok(s.engine.kb_add_watched_folder(&id, b, local).await?)
+}
+
+pub(crate) async fn patch_watched_folder(
+    State(s): State<AppState>,
+    IsLocal(local): IsLocal,
+    Path(id): Path<String>,
+    Json(b): Json<KbWatchedFolderPatch>,
+) -> ApiResult<KbWatchedFolder> {
+    if !local {
+        return Err(ApiError::new(Error::Denied("Le cartelle collegate si possono modificare solo da questo dispositivo.".into())));
+    }
+    ok(s.engine.kb_update_watched_folder(&id, b, local)?)
+}
+
+pub(crate) async fn delete_watched_folder(State(s): State<AppState>, IsLocal(local): IsLocal, Path(id): Path<String>) -> ApiResult<Value> {
+    if !local {
+        return Err(ApiError::new(Error::Denied("Le cartelle collegate si possono scollegare solo da questo dispositivo.".into())));
+    }
+    s.engine.kb_delete_watched_folder(&id, local)?;
+    ok(json!({}))
+}
+
+pub(crate) async fn sync_watched_folder(
+    State(s): State<AppState>,
+    IsLocal(local): IsLocal,
+    Path(id): Path<String>,
+) -> ApiResult<KbAddResult> {
+    if !local {
+        return Err(ApiError::new(Error::Denied(
+            "La sincronizzazione di una cartella locale si può avviare solo da questo dispositivo.".into(),
+        )));
+    }
+    ok(s.engine.kb_sync_watched_folder(&id, local)?)
 }

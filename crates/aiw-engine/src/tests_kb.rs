@@ -1106,3 +1106,197 @@ async fn scoped_run_keeps_clean_title_and_topic_and_propagates_allowlist_to_suba
         "{sub_after_scoped}"
     );
 }
+
+#[tokio::test]
+async fn watched_folder_persists_across_restart_and_delta_syncs_add_modify_delete() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("contract.txt"), "Monthly rent is 750 euros.").unwrap();
+    std::fs::write(folder.path().join("obsolete.txt"), "Obsolete draft about dinosaur budgets.").unwrap();
+
+    let opts = || EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        offline: true,
+        no_tasks: true,
+        ..Default::default()
+    };
+
+    let (col_id, folder_id) = {
+        let e = Engine::new(opts()).await.unwrap();
+        let col = e.kb_create_collection(KbCollectionCreate { name: "Living".into(), description: None }).unwrap();
+        // Also upload a regular document (UPLOADED_SOURCE) to prove folder pruning never touches uploads.
+        e.kb_add(&col.id, KbAddBody { files: Some(vec![up("uploaded.txt", b"Uploaded note about solar panels.")]), path: None }, true)
+            .await
+            .unwrap();
+        e.kb_wait_idle().await;
+
+        let res = e
+            .kb_add_watched_folder(
+                &col.id,
+                KbWatchedFolderCreate {
+                    path: folder.path().to_string_lossy().into_owned(),
+                    auto_sync: Some(true),
+                    interval_secs: Some(300),
+                },
+                true,
+            )
+            .await
+            .unwrap();
+        e.kb_wait_idle().await;
+
+        assert!(res.folder.auto_sync);
+        assert_eq!(res.folder.interval_secs, 300);
+        let folders = e.kb_watched_folders(&col.id).unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].file_count, 2);
+        assert_eq!(folders[0].last_status.as_deref(), Some("ok"));
+        (col.id, res.folder.id)
+    };
+
+    // Restart engine on the same data_dir: watched folder survives restart.
+    let e = Engine::new(opts()).await.unwrap();
+    let folders = e.kb_watched_folders(&col_id).unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].id, folder_id);
+    assert_eq!(folders[0].file_count, 2);
+
+    // Modify contract.txt, add memo.md, delete obsolete.txt.
+    std::fs::write(folder.path().join("contract.txt"), "Monthly rent is now 820 euros.").unwrap();
+    std::fs::write(folder.path().join("memo.md"), "# Memo\n\nNew roof inspection scheduled.").unwrap();
+    std::fs::remove_file(folder.path().join("obsolete.txt")).unwrap();
+
+    // Mark folder as due by setting last_synced_at in the past, then run due-folder pass.
+    e.0.store.kb_watched_folder_record_sync(&folder_id, "2020-01-01T00:00:00Z", "ok", None).unwrap();
+    let started = e.kb_sync_due_folders().await.unwrap();
+    assert_eq!(started, 1);
+    e.kb_wait_idle().await;
+
+    // Newly added memo is searchable, updated contract has new text, deleted draft is gone from docs/chunks/FTS,
+    // and uploaded.txt is untouched.
+    let docs = e.kb_documents(&col_id).unwrap();
+    let names: Vec<String> = docs.iter().map(|d| d.name.clone()).collect();
+    assert!(names.contains(&"uploaded.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"contract.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"memo.md".to_string()), "{names:?}");
+    assert!(!names.contains(&"obsolete.txt".to_string()), "{names:?}");
+
+    let deleted_hits = e.kb_search("dinosaur", Some(&col_id), 5).await.unwrap();
+    assert!(deleted_hits.hits.is_empty(), "deleted file must be removed from FTS: {:?}", deleted_hits.hits);
+    let updated_hits = e.kb_search("820 euros", Some(&col_id), 5).await.unwrap();
+    assert_eq!(updated_hits.hits.len(), 1);
+    let memo_hits = e.kb_search("roof inspection", Some(&col_id), 5).await.unwrap();
+    assert_eq!(memo_hits.hits.len(), 1);
+    let upload_hits = e.kb_search("solar panels", Some(&col_id), 5).await.unwrap();
+    assert_eq!(upload_hits.hits.len(), 1);
+
+    // Calling due-folder sync again immediately starts 0 jobs because last_synced_at was just updated.
+    assert_eq!(e.kb_sync_due_folders().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn watched_folder_sync_preserves_embeddings_for_unchanged_documents() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingEmbedder {
+        embedded_texts: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl aiw_runtimes::ChatBackend for CountingEmbedder {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(aiw_core::Error::Unsupported("embed only".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            self.embedded_texts.fetch_add(texts.len(), Ordering::SeqCst);
+            Ok(texts.iter().map(|t| vec![t.len() as f32, 1.0, 0.5]).collect())
+        }
+    }
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let embedded_texts = Arc::new(AtomicUsize::new(0));
+    e.use_embedder(Some(Arc::new(CountingEmbedder { embedded_texts: embedded_texts.clone() })), "test-embed");
+
+    let folder = tempfile::tempdir().unwrap();
+    for i in 0..100 {
+        std::fs::write(folder.path().join(format!("doc_{i:03}.txt")), format!("Unique content for document number {i}.")).unwrap();
+    }
+
+    let col = e.kb_create_collection(KbCollectionCreate { name: "Hundred".into(), description: None }).unwrap();
+    let res = e
+        .kb_add_watched_folder(
+            &col.id,
+            KbWatchedFolderCreate { path: folder.path().to_string_lossy().into_owned(), auto_sync: Some(false), interval_secs: Some(0) },
+            true,
+        )
+        .await
+        .unwrap();
+    e.kb_wait_idle().await;
+    e.kb_embed_now().await.unwrap();
+    assert_eq!(e.kb_collection(&col.id).unwrap().embedded_chunks, 100);
+    embedded_texts.store(0, Ordering::SeqCst);
+
+    // Modify exactly 1 file out of 100.
+    std::fs::write(folder.path().join("doc_042.txt"), "Updated content for document number 42 with extra details.").unwrap();
+
+    let sync_res = e.kb_sync_watched_folder(&res.folder.id, true).unwrap();
+    e.kb_wait_idle().await;
+    let job = e.kb_job(&sync_res.job.id).unwrap();
+    assert_eq!(job.unchanged, 99, "{job:?}");
+    assert_eq!(job.replaced, 1, "{job:?}");
+    assert_eq!(job.added, 0, "{job:?}");
+
+    // Ensure any pending embedding pass finishes, then verify ONLY the 1 replaced document was embedded
+    // (preserving all 99 existing embedding vectors untouched).
+    e.kb_embed_now().await.unwrap();
+    let col_after = e.kb_collection(&col.id).unwrap();
+    assert_eq!(col_after.documents, 100);
+    assert_eq!(col_after.chunks, 100);
+    assert_eq!(col_after.embedded_chunks, 100);
+    assert_eq!(embedded_texts.load(Ordering::SeqCst), 1, "only the 1 modified document should be re-embedded");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn watched_folder_does_not_follow_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("inside.txt"), "Safe inside document.").unwrap();
+    let secret = outside.path().join("secret.txt");
+    std::fs::write(&secret, "Top secret outside file.").unwrap();
+    symlink(&secret, folder.path().join("link.txt")).unwrap();
+    symlink(outside.path(), folder.path().join("link_dir")).unwrap();
+
+    let col = e.kb_create_collection(KbCollectionCreate { name: "Symlinks".into(), description: None }).unwrap();
+    let res = e
+        .kb_add_watched_folder(
+            &col.id,
+            KbWatchedFolderCreate { path: folder.path().to_string_lossy().into_owned(), auto_sync: Some(false), interval_secs: Some(0) },
+            true,
+        )
+        .await
+        .unwrap();
+    e.kb_wait_idle().await;
+
+    let docs = e.kb_documents(&col.id).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].name, "inside.txt");
+
+    // Triggering another sync still ignores symlinks.
+    e.kb_sync_watched_folder(&res.folder.id, true).unwrap();
+    e.kb_wait_idle().await;
+    let docs2 = e.kb_documents(&col.id).unwrap();
+    assert_eq!(docs2.len(), 1);
+    assert_eq!(docs2[0].name, "inside.txt");
+}

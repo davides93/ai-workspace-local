@@ -1821,6 +1821,9 @@ pub struct KbSkipped {
 pub struct KbJob {
     pub id: String,
     pub collection_id: String,
+    /// Watched folder id when this job was triggered by a watched folder sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     /// running | done | cancelled
     pub state: String,
     /// Files to process.
@@ -1847,6 +1850,59 @@ pub struct KbAddResult {
     pub job: KbJob,
 }
 
+/// A persisted local folder linked to a knowledge base collection for incremental sync.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolder {
+    pub id: String,
+    pub collection_id: String,
+    /// Canonical absolute path on this computer.
+    pub path: String,
+    pub auto_sync: bool,
+    /// Sync interval in seconds (`0` when manual only; otherwise e.g. 300, 900, 3600).
+    pub interval_secs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<String>,
+    /// ok | error | cancelled
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    /// Number of indexed documents currently linked to this folder.
+    #[serde(default)]
+    pub file_count: usize,
+    pub created_at: String,
+}
+
+/// Body of `POST /api/kb/collections/{id}/folders`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolderCreate {
+    pub path: String,
+    #[serde(default)]
+    pub auto_sync: Option<bool>,
+    #[serde(default)]
+    pub interval_secs: Option<u64>,
+}
+
+/// Body of `PATCH /api/kb/folders/{id}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolderPatch {
+    #[serde(default)]
+    pub auto_sync: Option<bool>,
+    #[serde(default)]
+    pub interval_secs: Option<u64>,
+}
+
+/// Answer of `POST /api/kb/collections/{id}/folders`: the persisted folder and its initial sync job.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolderAddResult {
+    pub folder: KbWatchedFolder,
+    pub job: KbJob,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Answer of `GET /api/kb/status`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KbStatus {
@@ -1855,6 +1911,9 @@ pub struct KbStatus {
     pub embedding_model: Option<String>,
     /// Running jobs and the most recent finished ones, newest first.
     pub jobs: Vec<KbJob>,
+    /// Whether the caller is on this host computer and allowed to link or manage local folders.
+    #[serde(default = "default_true")]
+    pub local: bool,
 }
 
 /// Body of `POST /api/kb/search`.

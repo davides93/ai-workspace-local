@@ -65,6 +65,8 @@ import type {
   KbCollectionCreate,
   KbCollectionPatch,
   KbSearchBody,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
   KillResult,
   Lesson,
   LessonStatus,
@@ -1572,6 +1574,21 @@ export class MockTransport implements Transport {
   }
   async cancelKbJob(jobId: string) {
     kb.cancelJob(jobId);
+  }
+  async kbWatchedFolders(collectionId: string) {
+    return kb.listWatchedFolders(collectionId);
+  }
+  async addKbWatchedFolder(collectionId: string, body: KbWatchedFolderCreate) {
+    return kb.addWatchedFolder(collectionId, body);
+  }
+  async updateKbWatchedFolder(id: string, patch: KbWatchedFolderPatch) {
+    return kb.updateWatchedFolder(id, patch);
+  }
+  async deleteKbWatchedFolder(id: string) {
+    kb.deleteWatchedFolder(id);
+  }
+  async syncKbWatchedFolder(id: string) {
+    return kb.syncWatchedFolder(id);
   }
 
   async memories(query: MemoryQuery = {}) {

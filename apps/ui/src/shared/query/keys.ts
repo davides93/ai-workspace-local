@@ -102,6 +102,7 @@ export const qk = {
     all: () => ["kb"] as const,
     collections: () => ["kb", "collections"] as const,
     documents: (collectionId: string) => ["kb", "documents", collectionId] as const,
+    folders: (collectionId: string) => ["kb", "folders", collectionId] as const,
     status: () => ["kb", "status"] as const,
   },
 

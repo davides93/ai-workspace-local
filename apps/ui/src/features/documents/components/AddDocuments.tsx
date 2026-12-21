@@ -3,8 +3,8 @@ import type { KbJob } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
-import { Button, Field, Icon, Input, LiveStatus, Meter } from "../../../shared/ui";
-import { useAddFiles, useAddPath, useCancelJob, useReindex } from "../api";
+import { Button, Icon, LiveStatus, Meter } from "../../../shared/ui";
+import { useAddFiles, useCancelJob, useReindex } from "../api";
 import { isRunning, jobPercent, jobProgressText, jobSummary } from "../model/kb";
 
 interface Props {
@@ -13,16 +13,14 @@ interface Props {
   developer: boolean;
 }
 
-/** Adds files (picker or drag and drop) and, in developer mode, a folder by path; shows the jobs of the collection. */
+/** Adds files (picker or drag and drop) and, in developer mode, lets you reindex; shows the jobs of the collection. */
 export function AddDocuments({ collectionId, jobs, developer }: Props) {
   const add = useAddFiles();
-  const addPath = useAddPath();
   const reindex = useReindex();
   const cancel = useCancelJob();
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
-  const [path, setPath] = useState("");
   const live = useLiveAnnouncement();
   const { announce } = live;
 
@@ -122,31 +120,8 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
       )}
 
       {developer && (
-        <form
-          className="kb-path"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (path.trim()) addPath.mutate({ collectionId, path }, { onSuccess: () => setPath("") });
-          }}
-        >
-          <Field
-            label={t("documents.aggiungi_una_cartella_o_un")}
-            htmlFor="kb-path"
-            hint={t("documents.percorso_assoluto_ad_esempio_home")}
-            error={addPath.isError ? errorMessage(addPath.error) : undefined}
-          >
-            <Input
-              id="kb-path"
-              mono
-              value={path}
-              placeholder={t("documents.esempio_cartella")}
-              onChange={(e) => setPath(e.target.value)}
-            />
-          </Field>
+        <div className="kb-path">
           <div className="kb-path-actions">
-            <Button type="submit" icon="file" pending={addPath.isPending} disabled={!path.trim()}>
-              {t("documents.aggiungi_cartella")}
-            </Button>
             <Button
               type="button"
               variant="ghost"
@@ -163,7 +138,7 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
               {errorMessage(reindex.error)}
             </p>
           )}
-        </form>
+        </div>
       )}
 
       {mine.length > 0 && (

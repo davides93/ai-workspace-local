@@ -6,6 +6,7 @@ import { coverageText, pickCollection, runningJobs } from "../model/kb";
 import { AddDocuments } from "./AddDocuments";
 import { CollectionList } from "./CollectionList";
 import { DocumentList } from "./DocumentList";
+import { LinkedFolders } from "./LinkedFolders";
 import { SearchBox } from "./SearchBox";
 import "../documents.css";
 
@@ -53,6 +54,11 @@ export function DocumentsDrawer({ onClose }: { onClose: () => void }) {
                   </div>
                 )}
                 <AddDocuments collectionId={selected.id} jobs={status.data?.jobs ?? []} developer={false} />
+                <LinkedFolders
+                  collectionId={selected.id}
+                  jobs={status.data?.jobs ?? []}
+                  local={status.data?.local ?? true}
+                />
                 <DocumentList collectionId={selected.id} />
                 <SearchBox collectionName={selected.name} />
               </section>

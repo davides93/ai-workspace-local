@@ -6,6 +6,7 @@ import { useKbCollections, useKbStatus, useKbSync } from "./api";
 import { AddDocuments } from "./components/AddDocuments";
 import { CollectionList } from "./components/CollectionList";
 import { DocumentList } from "./components/DocumentList";
+import { LinkedFolders } from "./components/LinkedFolders";
 import { SearchBox } from "./components/SearchBox";
 import { coverageText, keywordsOnlyBanner, pickCollection, runningJobs } from "./model/kb";
 import "./documents.css";
@@ -60,6 +61,11 @@ export function DocumentsView() {
                     collectionId={selected.id}
                     jobs={status.data?.jobs ?? []}
                     developer={uiMode === "developer"}
+                  />
+                  <LinkedFolders
+                    collectionId={selected.id}
+                    jobs={status.data?.jobs ?? []}
+                    local={status.data?.local ?? true}
                   />
                   <DocumentList collectionId={selected.id} />
                   <SearchBox collectionName={selected.name} />

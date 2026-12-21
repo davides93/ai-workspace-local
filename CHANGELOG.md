@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Cartelle collegate con sincronizzazione incrementale programmata (schema database v16).** Le raccolte di Documenti possono collegare cartelle locali in SQLite (`kb_watched_folders`) con aggiornamento automatico periodico (ogni 5 min, 15 min, 1 ora o manuale) e sincronizzazione delta incrementale che salta i file invariati (dimensione e `mtime_ns`), verifica `sha256` sui file modificati, rimuove i file eliminati senza toccare i caricamenti manuali e preserva gli embedding esistenti. Gli endpoint locali (`/api/kb/collections/{id}/folders`, `/api/kb/folders/{id}`, `/api/kb/folders/{id}/sync`) sono riservati al computer locale (`403` da dispositivi remoti, che vedono l'elenco in sola lettura). Il pannello «Cartelle collegate» è disponibile sia in modalità Semplice (`DocumentsDrawer`) sia in modalità Sviluppatore (`DocumentsView`). Provato con test automatici Rust/UI e smoke test su demo; **non provato su dispositivo reale con cartelle locali di produzione**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

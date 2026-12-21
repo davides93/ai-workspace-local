@@ -840,6 +840,14 @@ impl Engine {
                 }
             }
         });
+        // Knowledge Base watched folders polling loop (every 30 seconds).
+        let e = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(crate::kb::WATCH_POLL_INTERVAL).await;
+                let _ = e.kb_sync_due_folders().await;
+            }
+        });
     }
 
     // ------------------------------------------------------------------ system

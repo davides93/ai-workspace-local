@@ -72,6 +72,10 @@ import type {
   KbSearchBody,
   KbSearchResult,
   KbStatus,
+  KbWatchedFolder,
+  KbWatchedFolderAddResult,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
   KillResult,
   Lesson,
   LessonStatus,
@@ -834,6 +838,17 @@ export class HttpTransport implements Transport {
       { path },
       { timeoutMs: LONG_TIMEOUT_MS },
     );
+  kbWatchedFolders = (collectionId: string) =>
+    this.req<KbWatchedFolder[]>("GET", `/kb/collections/${enc(collectionId)}/folders`);
+  addKbWatchedFolder = (collectionId: string, body: KbWatchedFolderCreate) =>
+    this.req<KbWatchedFolderAddResult>("POST", `/kb/collections/${enc(collectionId)}/folders`, body, {
+      timeoutMs: LONG_TIMEOUT_MS,
+    });
+  updateKbWatchedFolder = (id: string, patch: KbWatchedFolderPatch) =>
+    this.req<KbWatchedFolder>("PATCH", `/kb/folders/${enc(id)}`, patch);
+  deleteKbWatchedFolder = (id: string) => this.req<void>("DELETE", `/kb/folders/${enc(id)}`);
+  syncKbWatchedFolder = (id: string) =>
+    this.req<KbAddResult>("POST", `/kb/folders/${enc(id)}/sync`, {}, { timeoutMs: LONG_TIMEOUT_MS });
   reindexKbCollection = (collectionId: string) =>
     this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, {}, { timeoutMs: LONG_TIMEOUT_MS });
   deleteKbDocument = (id: string) => this.req<void>("DELETE", `/kb/documents/${enc(id)}`);
