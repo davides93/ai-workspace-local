@@ -45,7 +45,7 @@ export function DocumentsDrawer({ onClose }: { onClose: () => void }) {
           <div className="kb-drawer-stack">
             <CollectionList collections={list} selected={selectedId} onSelect={setWanted} />
             {selected && (
-              <section className="kb-drawer-main" aria-label={selected.name}>
+              <section key={selected.id} className="kb-drawer-main" aria-label={selected.name}>
                 {(selected.description || coverageText(selected)) && (
                   <div className="kb-title">
                     {selected.description && <p className="muted text-sm">{selected.description}</p>}

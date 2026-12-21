@@ -53,6 +53,7 @@ import { RunsPanel } from "./RunsPanel";
 
 type DetailTab = "editor" | "runs" | "advanced";
 export const NEW_WORKFLOW = "new";
+export type RevealedWebhookSecret = { id: string; secret: string };
 
 /** Moving between the tabs, the run drawer or the same workflow keeps the form; anything else leaves it. */
 const keepsForm = (from: string, to: string): boolean => {
@@ -65,7 +66,17 @@ const keepsForm = (from: string, to: string): boolean => {
 const withoutEnabled = (p: PlainDraft): PlainDraft => ({ ...p, enabled: false });
 
 /** The detail of `#/workflows/:workflowId`: visual editor, runs and the JSON of the definition. */
-export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?: string }) {
+export function WorkflowEditor({
+  workflowId,
+  from,
+  revealedSecret = null,
+  onRevealSecret,
+}: {
+  workflowId: string;
+  from?: string;
+  revealedSecret?: RevealedWebhookSecret | null;
+  onRevealSecret?: (secret: RevealedWebhookSecret | null) => void;
+}) {
   const wfs = useWorkflows();
   const runs = useWorkflowRuns();
   const agents = useAgentChoices();
@@ -81,7 +92,6 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const isNew = workflowId === NEW_WORKFLOW;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
-  const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
   const list = useMemo(() => wfs.data ?? [], [wfs.data]);
   const tab: DetailTab = isNew
     ? query.tab === "advanced"
@@ -169,7 +179,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
         defFromPlain({ ...plain, id, enabled: isNew ? false : saved.enabled }, secret),
       );
       if (out.trigger.kind === "webhook" && out.trigger.secret && out.trigger.secret !== SECRET_MASK) {
-        setRevealedSecret({ id: out.id, secret: out.trigger.secret });
+        onRevealSecret?.({ id: out.id, secret: out.trigger.secret });
       }
       if (isNew) guard.go(`/workflows/${encodeURIComponent(out.id)}`);
       return true;

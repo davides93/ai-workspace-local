@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "../../app/router";
 import { useUiMode } from "../../app/useUiMode";
 import { Icon, QueryState } from "../../shared/ui";
@@ -50,7 +50,7 @@ export function DocumentsView() {
             </aside>
             <section className="kb-main">
               {selected ? (
-                <>
+                <Fragment key={selected.id}>
                   <div className="kb-title">
                     <h2>{selected.name}</h2>
                     {selected.description && <p className="muted text-sm">{selected.description}</p>}
@@ -63,7 +63,7 @@ export function DocumentsView() {
                   />
                   <DocumentList collectionId={selected.id} />
                   <SearchBox collectionName={selected.name} />
-                </>
+                </Fragment>
               ) : (
                 <p className="muted">{t("documents.crea_la_prima_raccolta_qui")}</p>
               )}

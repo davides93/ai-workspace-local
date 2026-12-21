@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   emptySchemaField,
   FLAT_FIELD_TYPES,
@@ -53,6 +53,10 @@ export function OutputSection({
   const [extraRoot, setExtraRoot] = useState<Record<string, unknown>>(initialParsed.extraRoot);
   const [error, setError] = useState<string | null>(null);
   const [advancedNotice, setAdvancedNotice] = useState(!initialFlat);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
+  useEffect(() => () => onErrorRef.current(null), []);
 
   const commitFields = (nextFields: SchemaFieldRow[], root = extraRoot) => {
     setFields(nextFields);

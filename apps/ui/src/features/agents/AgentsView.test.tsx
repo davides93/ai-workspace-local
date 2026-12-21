@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderApp } from "../../test-utils/render";
 
@@ -17,5 +17,41 @@ describe("Agents view", () => {
     await waitFor(() => expect(location.hash).toBe("#/models/profiles"));
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Profili" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("clears schemaError and keeps Save enabled when switching agents after invalid JSON in OutputSection", async () => {
+    const { user } = await renderApp({ route: "/agents/coder", mode: "developer" });
+
+    // Switch OutputSection to JSON mode and type invalid JSON (does not dirty draft).
+    await user.click(screen.getByRole("button", { name: "JSON" }));
+    const textarea = document.getElementById("ag-schema") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "{invalid json" } });
+    expect(textarea).toHaveAttribute("aria-invalid", "true");
+
+    // Switch to another agent via the list.
+    const plannerLink = screen.getByRole("link", { name: /Pianificatore/ });
+    await user.click(plannerLink);
+    await waitFor(() => expect(location.hash).toBe("#/agents/planner"));
+
+    // Modify a field on the newly selected agent to show SaveBar and confirm Save is enabled.
+    const descInput = document.getElementById("ag-desc") as HTMLTextAreaElement;
+    fireEvent.change(descInput, { target: { value: "Descrizione aggiornata" } });
+
+    const saveBtn = await screen.findByRole("button", { name: "Salva" });
+    expect(saveBtn).toBeEnabled();
+  });
+
+  it("still prompts via useUnsavedGuard when leaving a dirty agent", async () => {
+    const { user } = await renderApp({ route: "/agents/coder", mode: "developer" });
+
+    const descInput = document.getElementById("ag-desc") as HTMLTextAreaElement;
+    fireEvent.change(descInput, { target: { value: "Modifica non salvata" } });
+
+    const plannerLink = screen.getByRole("link", { name: /Pianificatore/ });
+    await user.click(plannerLink);
+
+    // Navigation is blocked and the unsaved changes dialog appears.
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(location.hash).toBe("#/agents/coder");
   });
 });
