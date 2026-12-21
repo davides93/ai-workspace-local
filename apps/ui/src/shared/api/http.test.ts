@@ -882,17 +882,22 @@ describe("HttpTransport channels and mail accounts", () => {
     });
     forceLocale("en");
     try {
-      await new HttpTransport("http://h", "tok").config();
-      expect.unreachable("should reject with ApiError");
-    } catch (e) {
-      expect(e).toBeInstanceOf(ApiError);
-      expect((e as ApiError).status).toBe(403);
-      expect((e as ApiError).code).toBe("cloud_egress_blocked");
-      expect((e as ApiError).params).toEqual({ runtime_id: "remote-openai" });
-      expect((e as ApiError).message).toBe("Remote cloud models are blocked");
+      try {
+        await new HttpTransport("http://h", "tok").config();
+        expect.unreachable("should reject with ApiError");
+      } catch (e) {
+        expect(e).toBeInstanceOf(ApiError);
+        expect((e as ApiError).status).toBe(403);
+        expect((e as ApiError).code).toBe("cloud_egress_blocked");
+        expect((e as ApiError).params).toEqual({ runtime_id: "remote-openai" });
+        expect((e as ApiError).message).toBe(
+          "Remote cloud models are blocked (Settings → Privacy → Local only): choose a local model or allow remote models to use remote-openai.",
+        );
+      }
+      expect(seenHeaders[0]["Accept-Language"]).toBe("en");
+    } finally {
+      forceLocale("it");
     }
-    expect(seenHeaders[0]["Accept-Language"]).toBe("en");
-    forceLocale("it");
   });
 });
 

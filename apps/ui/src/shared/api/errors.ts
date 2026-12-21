@@ -3,6 +3,20 @@ import { formatMb } from "../lib/format";
 
 export type ErrorParams = Record<string, unknown>;
 
+export interface ErrorBody {
+  error?: unknown;
+  error_code?: unknown;
+  error_params?: unknown;
+  code?: unknown;
+  params?: unknown;
+}
+
+export interface ParsedApiError {
+  message: string;
+  code?: string;
+  params?: ErrorParams;
+}
+
 const HTTP_ERROR_KEYS: Record<string, MessageKey> = {
   "auth.token_rate_limited": "error.auth.token_rate_limited",
   "auth.token_expired": "error.auth.token_expired",
@@ -24,6 +38,7 @@ const HTTP_ERROR_KEYS: Record<string, MessageKey> = {
   "request.unreadable_body": "error.request.unreadable_body",
   "request.invalid_query": "error.request.invalid_query",
   "request.invalid_path": "error.request.invalid_path",
+  cloud_egress_blocked: "error.cloud_egress_blocked",
 };
 
 const ROUTER_EXCLUSION_KEYS: Record<string, MessageKey> = {
@@ -81,9 +96,27 @@ export function translateApiError(code?: string, params?: ErrorParams, fallback 
     }
     for (const [k, v] of Object.entries(params)) {
       if (typeof v === "string" || typeof v === "number") i18nParams[k] = v;
+      else if (v !== null && v !== undefined) i18nParams[k] = String(v);
     }
   }
   return t(key, i18nParams);
+}
+
+/**
+ * Extracts structured `code`, non-array `params`, and localized `message` from a backend
+ * error payload, falling back to `fallback` when no error message string is present.
+ */
+export function parseApiErrorBody(body: unknown, fallback: string): ParsedApiError {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { message: fallback };
+  }
+  const b = body as ErrorBody;
+  const rawMsg = typeof b.error === "string" ? b.error : fallback;
+  const code = typeof b.error_code === "string" ? b.error_code : typeof b.code === "string" ? b.code : undefined;
+  const rawParams = b.error_params ?? b.params;
+  const params =
+    rawParams && typeof rawParams === "object" && !Array.isArray(rawParams) ? (rawParams as ErrorParams) : undefined;
+  return { message: translateApiError(code, params, rawMsg), code, params };
 }
 
 /**
