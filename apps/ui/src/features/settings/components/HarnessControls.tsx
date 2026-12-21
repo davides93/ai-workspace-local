@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { ConfigView } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
-import { Button, Pill } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { Button, LiveStatus, Pill } from "../../../shared/ui";
 import { useProactiveTick } from "../../inbox/api";
 import type { WritableLayer } from "../model/config";
 import { HarnessVersions } from "./HarnessVersions";
@@ -24,8 +25,18 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
   const restricted = values["privacy.allow_cloud_models"] === false || values["privacy.local_only"] === true;
   const busy = pending || tick.isPending;
   const result = tick.data;
+  const resultText = result
+    ? [
+        result.reason ?? result.model_skipped ?? t("settings.h_count", { count: result.proposals.length }),
+        result.delegated_to,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  const tickAnnouncement = useLiveAnnouncement(tick.isPending ? "" : resultText, { delay: 0 });
   return (
     <div className="panel set-bg" id="harness">
+      <LiveStatus message={tickAnnouncement.message} />
       <h3 className="set-bg-title">Harness 2 · {t("settings.assistente_proattivo")}</h3>
       <p className="set-bg-line">
         <Pill tone={local || restricted ? "ok" : "info"}>
@@ -59,7 +70,7 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
       </div>
       {restricted && <p className="set-hint">{t("settings.h_restricted")}</p>}
       {result && (
-        <p role="status" className="set-bg-line">
+        <p className="set-bg-line">
           {result.reason ?? result.model_skipped ?? t("settings.h_count", { count: result.proposals.length })}
           {result.delegated_to && <Pill>{result.delegated_to}</Pill>}
         </p>

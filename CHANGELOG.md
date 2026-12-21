@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Accessibilità: regioni live persistenti (`LiveStatus` / `LiveAlert`) separate dai controlli interattivi.** Introdotto il componente condiviso `LiveAlert` (`role="alert"`, `aria-live="assertive"`, `aria-atomic="true"`) accanto a `LiveStatus` e uniformati 11 componenti (`ToastHost`, `StreamStatusBanner`, `ModelSearch`, `HarnessVersions`, `HarnessControls`, `ProviderAuthDialog`, `AutomationSafetyBar`, `ProactiveHaltedBanner`, `ProactiveStrip`, `ChatView`, `MoreSheet`) per mantenere le regioni live sempre montate senza mai mutare `role` o annidare pulsanti e link (WCAG 2.2 SC 4.1.3). Verificato con test unitari ed E2E sulla demo; **non ancora verificato a mano con VoiceOver, NVDA o JAWS**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

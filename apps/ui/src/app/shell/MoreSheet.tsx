@@ -12,6 +12,7 @@ import { CloudPrivacyControls } from "../../features/settings/components/CloudPr
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
 import type { RoutingMode } from "../../shared/api/types";
 import { areNamespacesLoaded, ensureNamespaces, type I18nNamespace, t, tNode, useLocale } from "../../shared/i18n";
+import { useLiveAnnouncement } from "../../shared/lib/liveStatus";
 import {
   effectiveRoutingCeiling,
   effectiveRoutingMode,
@@ -25,7 +26,7 @@ import {
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import { useSystem } from "../../shared/query/system";
-import { Icon, Segmented, Sheet, Toggle } from "../../shared/ui";
+import { Icon, LiveStatus, Segmented, Sheet, Toggle } from "../../shared/ui";
 import { LanguageSelect } from "../LanguageSelect";
 import { hasNavigation, navGroups, routeLabel } from "../navigation";
 import { Link } from "../router";
@@ -127,6 +128,16 @@ export function MoreSheet({
     : cloudBlocked
       ? t("shell.routing_privacy_blocked_reason")
       : routingModeHint(routingMode);
+  const routingNoticeText = [
+    cloudBlocked ? t("shell.routing_privacy_locked", { link: "" }).trim() : "",
+    workspaceRestricted && effectiveCeiling
+      ? t("shell.routing_workspace_restricted", { mode: routingModeLabel(effectiveCeiling) })
+      : "",
+    !cloudBlocked && runtimes.data && !remoteConfigured ? t("shell.routing_remote_unconfigured") : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const routingNoticeLive = useLiveAnnouncement(routingNoticeText, { delay: 0 });
   return (
     <>
       <Sheet
@@ -275,8 +286,9 @@ export function MoreSheet({
                 <span className="muted text-sm" data-testid="more-routing-hint">
                   {routingHint}
                 </span>
+                <LiveStatus message={routingNoticeLive.message} />
                 {cloudBlocked && (
-                  <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-privacy-notice">
+                  <div className="ws-note ws-note-warn" data-testid="more-routing-privacy-notice">
                     <Icon name="lock" size={15} />
                     <span>
                       {tNode("shell.routing_privacy_locked", {
@@ -300,7 +312,7 @@ export function MoreSheet({
                   </div>
                 )}
                 {workspaceRestricted && effectiveCeiling && (
-                  <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
+                  <div className="ws-note ws-note-warn" data-testid="more-routing-workspace-notice">
                     <Icon name="lock" size={15} />
                     <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(effectiveCeiling) })}</span>
                   </div>
@@ -308,7 +320,7 @@ export function MoreSheet({
               </div>
             </section>
             {!cloudBlocked && runtimes.data && !remoteConfigured && (
-              <div className="ws-note" role="status" data-testid="more-routing-remote-notice">
+              <div className="ws-note" data-testid="more-routing-remote-notice">
                 <Icon name="cloud" size={15} />
                 <span>{t("shell.routing_remote_unconfigured")}</span>
               </div>

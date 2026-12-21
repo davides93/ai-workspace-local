@@ -256,7 +256,9 @@ describe("useKill", () => {
     await user.click(screen.getByRole("button", { name: "Trigger" }));
 
     await waitFor(() => {
-      expect(screen.getByText(/1 run, 2 conferme, 1 canale spento, browser chiuso/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/1 run, 2 conferme, 1 canale spento, browser chiuso/, { selector: ".toast-text" }),
+      ).toBeInTheDocument();
     });
 
     const invalidatedKeys = invalidateSpy.mock.calls.map((c) => c[0]?.queryKey);

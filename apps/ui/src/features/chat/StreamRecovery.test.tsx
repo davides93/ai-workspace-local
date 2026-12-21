@@ -65,8 +65,15 @@ describe("stream reconnect and active-run recovery", () => {
     act(() => {
       capturedCallbacks?.onStatus?.("reconnecting", { attempt: 1, maxAttempts: 5 });
     });
-    const banner = await screen.findByText("Connessione interrotta. Riconnessione in corso…");
+    const banner = await screen.findByText("Connessione interrotta. Riconnessione in corso…", {
+      selector: ".ws-stream-bar-text",
+    });
     expect(banner).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("status")
+        .some((el) => el.textContent?.includes("Connessione interrotta. Riconnessione in corso…")),
+    ).toBe(true);
     expect(screen.getByRole("button", { name: "Riprova" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ricarica conversazione" })).toBeInTheDocument();
     // Run stays active while activeRun still reports the same live run ID.
@@ -76,7 +83,11 @@ describe("stream reconnect and active-run recovery", () => {
     act(() => {
       capturedCallbacks?.onStatus?.("connected");
     });
-    await waitFor(() => expect(screen.queryByText("Connessione interrotta. Riconnessione in corso…")).toBeNull());
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Connessione interrotta. Riconnessione in corso…", { selector: ".ws-stream-bar-text" }),
+      ).toBeNull(),
+    );
   });
 
   it("reconciles on HTTP 404 from cancelRun, clears runId, and unlocks ChatView", async () => {
@@ -135,11 +146,19 @@ describe("stream reconnect and active-run recovery", () => {
     act(() => {
       capturedCallbacks?.onStatus?.("disconnected", { attempt: 5, maxAttempts: 5 });
     });
-    const bannerText = await screen.findByText("Connessione persa. Impossibile ricevere aggiornamenti.");
-    const banner = bannerText.closest('[role="alert"]') as HTMLElement;
+    const bannerText = await screen.findByText("Connessione persa. Impossibile ricevere aggiornamenti.", {
+      selector: ".ws-stream-bar-text",
+    });
+    const banner = bannerText.closest(".ws-stream-bar") as HTMLElement;
     expect(banner).not.toBeNull();
+    expect(banner).not.toHaveAttribute("role");
     expect(within(banner).getByRole("button", { name: "Riprova" })).toBeInTheDocument();
     expect(within(banner).getByRole("button", { name: "Ricarica conversazione" })).toBeInTheDocument();
+    const alert = screen
+      .getAllByRole("alert")
+      .find((el) => el.textContent?.includes("Connessione persa. Impossibile ricevere aggiornamenti."));
+    expect(alert).toBeDefined();
+    expect(within(alert!).queryByRole("button")).toBeNull();
 
     // Clicking Stop when cancelRun returns 404 reconciles and unlocks TeachChat.
     await user.click(stopBtn);
