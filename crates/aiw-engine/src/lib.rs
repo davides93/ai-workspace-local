@@ -17,6 +17,7 @@ pub use browser_live::{Frame as BrowserFrame, HumanInput as BrowserInput, LiveSt
 pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserViewStatus};
 pub mod channels;
 pub mod chat_io;
+pub mod compare;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
@@ -386,6 +387,10 @@ pub(crate) struct Inner {
     /// The key of the secrets at rest and what it says about them (see [`vault`]).
     pub vault: Arc<vault::Vault>,
     pub runs: Mutex<HashMap<String, RunHandle>>,
+    /// Active multi-model compare groups keyed by `group_id`.
+    pub(crate) active_compares: Mutex<HashMap<String, compare::ActiveCompare>>,
+    /// Per-local-runtime concurrency semaphores used by compare turns to avoid GPU OOM.
+    pub(crate) runtime_gates: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
     pub turn_thinking: Mutex<HashMap<String, ThinkingMode>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
@@ -635,6 +640,8 @@ impl Engine {
             temporary: Default::default(),
             vault,
             runs: Default::default(),
+            active_compares: Default::default(),
+            runtime_gates: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
             session_image_consent: Default::default(),
@@ -2695,7 +2702,7 @@ impl Engine {
     }
 
     fn ensure_no_active_run(&self, session_id: &str) -> Result<()> {
-        if self.active_run(session_id).is_some() {
+        if self.active_run(session_id).is_some() || self.active_compare_for_session(session_id).is_some() {
             return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
         }
         Ok(())
@@ -3823,7 +3830,9 @@ impl Engine {
                 }
             }
             let mut runs = self.0.runs.lock().unwrap();
-            if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id)) {
+            if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+                || self.0.active_compares.lock().unwrap().values().any(|c| c.session_id == session_id)
+            {
                 return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
             }
             runs.insert(

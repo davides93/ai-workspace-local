@@ -105,13 +105,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 15] = [
+const MIGRATIONS: [(i64, &str, Step); 16] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -130,6 +130,7 @@ const MIGRATIONS: [(i64, &str, Step); 15] = [
     (13, "indice degli eventi immagine per sessione", migrate_v13),
     (14, "indice su run_id e ts per audit", migrate_v14),
     (15, "versioni dei turni per modifica e rigenerazione", migrate_v15),
+    (16, "confronto tra modelli per turno (compare_groups e compare_candidates)", migrate_v16),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -358,6 +359,45 @@ fn migrate_v15(conn: &Connection) -> Result<()> {
              messages_json TEXT NOT NULL
          );
          CREATE INDEX IF NOT EXISTS turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);",
+    )
+    .map_err(db)
+}
+
+fn migrate_v16(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS compare_groups (
+             id TEXT PRIMARY KEY,
+             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+             anchor_message_id TEXT NOT NULL,
+             status TEXT NOT NULL,
+             selected_candidate_id TEXT,
+             merged_message_id TEXT,
+             created_at TEXT NOT NULL,
+             resolved_at TEXT
+         );
+         CREATE INDEX IF NOT EXISTS compare_groups_session_anchor
+             ON compare_groups(session_id, anchor_message_id, created_at);
+         CREATE TABLE IF NOT EXISTS compare_candidates (
+             id TEXT PRIMARY KEY,
+             group_id TEXT NOT NULL REFERENCES compare_groups(id) ON DELETE CASCADE,
+             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+             slot_index INTEGER NOT NULL,
+             profile_id TEXT NOT NULL,
+             profile_name TEXT NOT NULL,
+             model TEXT,
+             runtime_id TEXT NOT NULL,
+             routing TEXT NOT NULL,
+             run_id TEXT NOT NULL,
+             status TEXT NOT NULL,
+             content TEXT NOT NULL DEFAULT '',
+             reasoning TEXT,
+             stats_json TEXT,
+             error_text TEXT,
+             created_at TEXT NOT NULL,
+             finished_at TEXT
+         );
+         CREATE INDEX IF NOT EXISTS compare_candidates_group
+             ON compare_candidates(group_id, slot_index);",
     )
     .map_err(db)
 }
@@ -1614,6 +1654,189 @@ impl Store {
         let mut st = c.prepare("SELECT DISTINCT anchor_message_id FROM turn_versions WHERE session_id=?1").map_err(db)?;
         let rows = st.query_map(params![session_id], |r| r.get::<_, String>(0)).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
+
+    // ---------------- compare groups & candidates
+    pub fn insert_compare_group(&self, group: &aiw_core::api::CompareGroup) -> Result<()> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        tx.execute(
+            "INSERT INTO compare_groups(id, session_id, anchor_message_id, status, selected_candidate_id, merged_message_id, created_at, resolved_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                &group.id,
+                &group.session_id,
+                &group.anchor_message_id,
+                &group.status,
+                &group.selected_candidate_id,
+                &group.merged_message_id,
+                &group.created_at,
+                &group.resolved_at
+            ],
+        )
+        .map_err(db)?;
+        for cand in &group.candidates {
+            let stats_json = cand.stats.as_ref().map(serde_json::to_string).transpose()?;
+            tx.execute(
+                "INSERT INTO compare_candidates(id, group_id, session_id, slot_index, profile_id, profile_name, model, runtime_id, routing, run_id, status, content, reasoning, stats_json, error_text, created_at, finished_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                params![
+                    &cand.id,
+                    &cand.group_id,
+                    &group.session_id,
+                    cand.slot_index as i64,
+                    &cand.profile_id,
+                    &cand.profile_name,
+                    &cand.model,
+                    &cand.runtime_id,
+                    &cand.routing,
+                    &cand.run_id,
+                    &cand.status,
+                    &cand.content,
+                    &cand.reasoning,
+                    &stats_json,
+                    &cand.error,
+                    &cand.created_at,
+                    &cand.finished_at
+                ],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
+
+    pub fn update_compare_candidate(&self, cand: &aiw_core::api::CompareCandidate) -> Result<()> {
+        let stats_json = cand.stats.as_ref().map(serde_json::to_string).transpose()?;
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE compare_candidates
+                 SET status=?1, content=?2, reasoning=?3, stats_json=?4, error_text=?5, finished_at=?6
+                 WHERE id=?7",
+                params![&cand.status, &cand.content, &cand.reasoning, &stats_json, &cand.error, &cand.finished_at, &cand.id],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    pub fn update_compare_group_status(
+        &self,
+        group_id: &str,
+        status: &str,
+        selected_candidate_id: Option<&str>,
+        merged_message_id: Option<&str>,
+        resolved_at: Option<&str>,
+    ) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE compare_groups
+                 SET status=?1, selected_candidate_id=COALESCE(?2, selected_candidate_id), merged_message_id=COALESCE(?3, merged_message_id), resolved_at=COALESCE(?4, resolved_at)
+                 WHERE id=?5",
+                params![status, selected_candidate_id, merged_message_id, resolved_at, group_id],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    fn load_compare_candidates(c: &Connection, group_id: &str) -> Result<Vec<aiw_core::api::CompareCandidate>> {
+        let mut st = c
+            .prepare(
+                "SELECT id, group_id, slot_index, profile_id, profile_name, model, runtime_id, routing, run_id, status, content, reasoning, stats_json, error_text, created_at, finished_at
+                 FROM compare_candidates
+                 WHERE group_id=?1
+                 ORDER BY slot_index ASC",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map(params![group_id], |r| {
+                let stats_raw: Option<String> = r.get(12)?;
+                let stats = stats_raw.and_then(|s| serde_json::from_str(&s).ok());
+                Ok(aiw_core::api::CompareCandidate {
+                    id: r.get(0)?,
+                    group_id: r.get(1)?,
+                    slot_index: r.get::<_, i64>(2)?.max(0) as usize,
+                    profile_id: r.get(3)?,
+                    profile_name: r.get(4)?,
+                    model: r.get(5)?,
+                    runtime_id: r.get(6)?,
+                    routing: r.get(7)?,
+                    run_id: r.get(8)?,
+                    status: r.get(9)?,
+                    content: r.get(10)?,
+                    reasoning: r.get(11)?,
+                    stats,
+                    error: r.get(13)?,
+                    created_at: r.get(14)?,
+                    finished_at: r.get(15)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
+
+    pub fn compare_groups(&self, session_id: &str) -> Result<Vec<aiw_core::api::CompareGroup>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, session_id, anchor_message_id, status, selected_candidate_id, merged_message_id, created_at, resolved_at
+                 FROM compare_groups
+                 WHERE session_id=?1
+                 ORDER BY created_at ASC",
+            )
+            .map_err(db)?;
+        let mut groups: Vec<aiw_core::api::CompareGroup> = st
+            .query_map(params![session_id], |r| {
+                Ok(aiw_core::api::CompareGroup {
+                    id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    anchor_message_id: r.get(2)?,
+                    status: r.get(3)?,
+                    selected_candidate_id: r.get(4)?,
+                    merged_message_id: r.get(5)?,
+                    created_at: r.get(6)?,
+                    resolved_at: r.get(7)?,
+                    candidates: Vec::new(),
+                })
+            })
+            .map_err(db)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db)?;
+        for g in &mut groups {
+            g.candidates = Self::load_compare_candidates(&c, &g.id)?;
+        }
+        Ok(groups)
+    }
+
+    pub fn compare_group(&self, session_id: &str, group_id: &str) -> Result<aiw_core::api::CompareGroup> {
+        let c = self.conn.lock().unwrap();
+        let mut group: aiw_core::api::CompareGroup = c
+            .query_row(
+                "SELECT id, session_id, anchor_message_id, status, selected_candidate_id, merged_message_id, created_at, resolved_at
+                 FROM compare_groups
+                 WHERE session_id=?1 AND id=?2",
+                params![session_id, group_id],
+                |r| {
+                    Ok(aiw_core::api::CompareGroup {
+                        id: r.get(0)?,
+                        session_id: r.get(1)?,
+                        anchor_message_id: r.get(2)?,
+                        status: r.get(3)?,
+                        selected_candidate_id: r.get(4)?,
+                        merged_message_id: r.get(5)?,
+                        created_at: r.get(6)?,
+                        resolved_at: r.get(7)?,
+                        candidates: Vec::new(),
+                    })
+                },
+            )
+            .optional()
+            .map_err(db)?
+            .ok_or_else(|| Error::NotFound(format!("confronto {group_id} non trovato")))?;
+        group.candidates = Self::load_compare_candidates(&c, &group.id)?;
+        Ok(group)
     }
 
     // ---------------- feedback

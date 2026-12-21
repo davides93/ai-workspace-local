@@ -1454,6 +1454,82 @@ pub struct TurnVersionsResponse {
     pub versions: Vec<TurnVersionSummary>,
 }
 
+/// Inference telemetry captured for one candidate in a compare turn.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CompareStats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_per_s: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<String>,
+}
+
+/// One model's candidate response within a multi-model compare turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompareCandidate {
+    pub id: String,
+    pub group_id: String,
+    pub slot_index: usize,
+    pub profile_id: String,
+    pub profile_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub runtime_id: String,
+    /// Routing badge for this slot: `"local"` | `"cloud"` | `"cloud_masked"`.
+    pub routing: String,
+    pub run_id: String,
+    /// Slot lifecycle: `"queued"` | `"running"` | `"succeeded"` | `"failed"` | `"cancelled"`.
+    pub status: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<CompareStats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
+
+/// One multi-model compare turn anchored at a persisted user message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompareGroup {
+    pub id: String,
+    pub session_id: String,
+    pub anchor_message_id: String,
+    /// Group lifecycle: `"running"` | `"completed"` | `"selected"` | `"merged"` | `"cancelled"`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_candidate_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_message_id: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<String>,
+    pub candidates: Vec<CompareCandidate>,
+}
+
+/// Request body for `POST /api/sessions/{id}/compare/{group_id}/select`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SelectCompareRequest {
+    pub candidate_id: String,
+}
+
+/// Result of promoting a compare candidate or merging sibling responses into linear history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompareResolveResponse {
+    pub group: CompareGroup,
+    pub message: ChatMessage,
+    pub versions: TurnVersionsResponse,
+}
+
 /// Most attachments one message can carry.
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 8;
 /// Largest single attachment, in bytes.
