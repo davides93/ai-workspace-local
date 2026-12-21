@@ -2861,6 +2861,18 @@ button.ws-note-link {
 .ws-temp-pill {
   flex: none;
 }
+.ws-temp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+.ws-temp-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line-strong);
+  flex: none;
+}
 .ws-temp-save-btn {
   flex: none;
 }
