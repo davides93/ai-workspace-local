@@ -78,4 +78,9 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
     "Search works by keywords. To search by meaning too, ask the assistant to download an embedding model.",
   "documents.file_lasciati_fuori_n": "{n, plural, one {# file left out} other {# files left out}}",
   "documents.indicizzazione_avviata": "Indexing started",
+  "documents.aggiungi_pagina_web": "Add web page",
+  "documents.esempio_url": "https://docs.example.com/guide",
+  "documents.aggiungi_url": "Add URL",
+  "documents.hint_pagina_web":
+    "Fetches public pages through the local engine (one URL per line). Private addresses are blocked.",
 };

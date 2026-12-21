@@ -117,6 +117,23 @@ describe("HttpTransport", () => {
     expect(JSON.parse(calls[1].body!)).toEqual({ mode: "" });
   });
 
+  it("calls addKbUrls and fetchKbUrl with expected paths and JSON payloads", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url, body: init.body as string | undefined });
+      return new Response("{}", { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.addKbUrls("col 1", ["https://docs.example.com/a"]);
+    await t.fetchKbUrl("https://docs.example.com/b");
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
+      "POST /kb/collections/col%201/documents",
+      "POST /kb/fetch-url",
+    ]);
+    expect(JSON.parse(calls[0].body!)).toEqual({ urls: ["https://docs.example.com/a"] });
+    expect(JSON.parse(calls[1].body!)).toEqual({ url: "https://docs.example.com/b" });
+  });
+
   it("sends inference_overrides and system_prompt in patchSession and startRun", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {

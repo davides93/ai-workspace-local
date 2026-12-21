@@ -570,4 +570,8 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.importazione_con_errori": "Imported {imported} chats, {failed} failed ({format})",
   "chat.importazione_nessuna_chat": "No chats imported ({failed} failed)",
   "chat.importazione_solo_json": "Drop a .json file exported from AI Workspace, ChatGPT, or Open WebUI",
+  "chat.allega_pagina_web": "Attach webpage",
+  "chat.recupero_pagina_web": "Fetching webpage…",
+  "chat.pagina_web_allegata": "Attached webpage: {title}",
+  "chat.impossibile_allegare_pagina_web": "Couldn't attach webpage: {error}",
 } as const;

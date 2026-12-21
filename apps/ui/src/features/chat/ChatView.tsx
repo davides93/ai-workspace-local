@@ -309,6 +309,7 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
+  const [attachingUrl, setAttachingUrl] = useState(false);
   const [activeCitation, setActiveCitation] = useState<KbCitation | null>(null);
   const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
@@ -491,7 +492,7 @@ export function ChatView() {
 
   const attachments = useAttachments();
   // Files and selected Knowledge Base collections belong to the conversation they were chosen in.
-  const { clear: clearAttachments } = attachments;
+  const { clear: clearAttachments, addWebpage } = attachments;
   useEffect(() => {
     clearAttachments();
     setSelectedCollectionIds([]);
@@ -983,6 +984,22 @@ export function ChatView() {
   const removeCollection = useCallback((id: string) => {
     setSelectedCollectionIds((prev) => prev.filter((x) => x !== id));
   }, []);
+  const attachWebpage = useCallback(
+    async (url: string) => {
+      setAttachingUrl(true);
+      try {
+        const page = await api.fetchKbUrl(url);
+        if (addWebpage(page)) {
+          toast(tr("chat.pagina_web_allegata", { title: page.title }));
+        }
+      } catch (e) {
+        toast(tr("chat.impossibile_allegare_pagina_web", { error: errorMessage(e) }), "crit");
+      } finally {
+        setAttachingUrl(false);
+      }
+    },
+    [api, addWebpage],
+  );
   const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
@@ -1046,6 +1063,8 @@ export function ChatView() {
       selected: selectedCollections,
       onToggle: toggleCollection,
       onRemove: removeCollection,
+      onAttachUrl: attachWebpage,
+      attachingUrl,
       onManage: simple ? openDocumentsDrawer : openDocumentsPage,
       pickerOpen: knowledgePickerOpen,
       onPickerOpenChange: setKnowledgePickerOpen,
@@ -1056,6 +1075,8 @@ export function ChatView() {
       selectedCollections,
       toggleCollection,
       removeCollection,
+      attachWebpage,
+      attachingUrl,
       openDocumentsDrawer,
       openDocumentsPage,
       knowledgePickerOpen,

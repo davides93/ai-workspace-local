@@ -1134,6 +1134,14 @@ export interface KbAddResult {
   job: KbJob;
 }
 
+export interface KbFetchUrlResult {
+  url: string;
+  title: string;
+  mime: string;
+  text: string;
+  size: number;
+}
+
 export interface KbStatus {
   /** The embedding model that gives search by meaning; absent = keywords only. */
   embedding_model?: string;

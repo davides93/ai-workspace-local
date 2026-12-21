@@ -573,4 +573,8 @@ export const chatIt = {
   "chat.importazione_con_errori": "Importate {imported} chat, {failed} non riuscite ({format})",
   "chat.importazione_nessuna_chat": "Nessuna chat importata ({failed} errori)",
   "chat.importazione_solo_json": "Trascina un file .json esportato da AI Workspace, ChatGPT o Open WebUI",
+  "chat.allega_pagina_web": "Allega pagina web",
+  "chat.recupero_pagina_web": "Recupero pagina web…",
+  "chat.pagina_web_allegata": "Pagina web allegata: {title}",
+  "chat.impossibile_allegare_pagina_web": "Impossibile allegare la pagina web: {error}",
 } as const;

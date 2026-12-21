@@ -1799,14 +1799,38 @@ pub struct KbDocument {
     pub created_at: String,
 }
 
-/// Body of `POST /api/kb/collections/{id}/documents`: files sent from the app, or a path on this
-/// computer (a file or a folder). Exactly one of the two.
+/// Body of `POST /api/kb/collections/{id}/documents`: files sent from the app, a path on this
+/// computer (a file or a folder), or web page URLs. Exactly one of the three.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct KbAddBody {
     #[serde(default)]
     pub files: Option<Vec<AttachmentUpload>>,
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default)]
+    pub urls: Option<Vec<String>>,
+}
+
+/// Body of `POST /api/kb/fetch-url`: fetches a single public web page through the engine's
+/// anti-SSRF fetcher and extracts readable text for inline chat attachment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbFetchUrlBody {
+    pub url: String,
+}
+
+/// Extracted web page returned by `POST /api/kb/fetch-url`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KbFetchUrlResult {
+    /// Canonical final URL after following vetted redirects.
+    pub url: String,
+    /// Extracted page title, or host and path fallback.
+    pub title: String,
+    /// Detected MIME type (`text/html`, `text/plain`, `text/markdown`, `application/pdf`, …).
+    pub mime: String,
+    /// Extracted readable text content.
+    pub text: String,
+    /// Size of the fetched/extracted content in bytes.
+    pub size: u64,
 }
 
 /// A file that was not added, and why (Italian, for the person).

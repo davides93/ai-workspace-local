@@ -78,4 +78,9 @@ export const documentsIt = {
     "La ricerca funziona per parole chiave. Per trovare anche per significato, chiedi all'assistente di scaricare un modello di embedding.",
   "documents.file_lasciati_fuori_n": "{n, plural, one {# file lasciato fuori} other {# file lasciati fuori}}",
   "documents.indicizzazione_avviata": "Indicizzazione avviata",
+  "documents.aggiungi_pagina_web": "Aggiungi pagina web",
+  "documents.esempio_url": "https://docs.example.com/guida",
+  "documents.aggiungi_url": "Aggiungi URL",
+  "documents.hint_pagina_web":
+    "Recupera pagine pubbliche tramite il motore locale (un URL per riga). Gli indirizzi privati sono bloccati.",
 } as const;

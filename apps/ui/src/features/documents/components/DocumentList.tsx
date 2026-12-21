@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { KbDocument } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { humanSize } from "../../../shared/lib/attachments";
-import { Button, DecisionDialog, EmptyState, Pill, QueryState } from "../../../shared/ui";
+import { Button, DecisionDialog, EmptyState, Icon, Pill, QueryState } from "../../../shared/ui";
 import { useDeleteDocument, useKbDocuments } from "../api";
 import { documentStatusLabel } from "../model/kb";
 /** The documents of a collection with their state; a failed one says why. */
@@ -23,31 +23,37 @@ export function DocumentList({ collectionId }: { collectionId: string }) {
             />
           ) : (
             <ul className="kb-doc-list">
-              {list.map((d) => (
-                <li key={d.id} className="kb-doc">
-                  <div className="kb-doc-main">
-                    <b className="kb-doc-name">{d.name}</b>
-                    <span className="faint text-xs">
-                      {t(d.chunks === 1 ? "documents.passaggio" : "documents.passaggi", {
-                        p: humanSize(d.size),
-                        chunks: d.chunks,
-                        p2: d.source !== "caricato" ? ` · ${d.source}` : "",
-                      })}
+              {list.map((d) => {
+                const isWeb = d.source.startsWith("http://") || d.source.startsWith("https://");
+                return (
+                  <li key={d.id} className="kb-doc">
+                    <span className="kb-doc-icon" aria-hidden="true">
+                      <Icon name={isWeb ? "globe" : "file"} size={16} />
                     </span>
-                    {d.status === "failed" && d.error && <span className="kb-doc-error text-sm">{d.error}</span>}
-                  </div>
-                  <Pill tone={d.status === "ready" ? "ok" : d.status === "failed" ? "crit" : "info"}>
-                    {documentStatusLabel(d)}
-                  </Pill>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon="trash"
-                    aria-label={t("documents.elimina_3", { name: d.name })}
-                    onClick={() => setConfirm(d)}
-                  />
-                </li>
-              ))}
+                    <div className="kb-doc-main">
+                      <b className="kb-doc-name">{d.name}</b>
+                      <span className="faint text-xs">
+                        {t(d.chunks === 1 ? "documents.passaggio" : "documents.passaggi", {
+                          p: humanSize(d.size),
+                          chunks: d.chunks,
+                          p2: d.source !== "caricato" ? ` · ${d.source}` : "",
+                        })}
+                      </span>
+                      {d.status === "failed" && d.error && <span className="kb-doc-error text-sm">{d.error}</span>}
+                    </div>
+                    <Pill tone={d.status === "ready" ? "ok" : d.status === "failed" ? "crit" : "info"}>
+                      {documentStatusLabel(d)}
+                    </Pill>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon="trash"
+                      aria-label={t("documents.elimina_3", { name: d.name })}
+                      onClick={() => setConfirm(d)}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           )
         }

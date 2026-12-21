@@ -1,7 +1,18 @@
 import { useCallback, useRef, useState } from "react";
+import type { KbFetchUrlResult } from "../../shared/api/types";
 import { addWithLimits } from "../../shared/lib/attachments";
 import { toast } from "../../shared/lib/toast";
 import { type PendingFile, toPending } from "./model/pending";
+
+function webpageFilename(title: string): string {
+  const cleaned = title
+    .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+  const base = cleaned || "webpage";
+  return /\.(txt|md)$/i.test(base) ? base : `${base}.txt`;
+}
 
 /**
  * Files chosen for the next message. `add` keeps what fits the limits (the same as the server's)
@@ -29,10 +40,21 @@ export function useAttachments() {
     },
     [setFiles],
   );
+  const addWebpage = useCallback(
+    (page: KbFetchUrlResult): boolean => {
+      const content = `Source: ${page.url}\nTitle: ${page.title}\n\n${page.text}`;
+      const file = new File([content], webpageFilename(page.title), { type: "text/plain" });
+      const { files: next, errors } = addWithLimits(latest.current, [toPending(file, false, page.url)]);
+      setFiles(next);
+      for (const e of errors) toast(e, "crit");
+      return errors.length === 0;
+    },
+    [setFiles],
+  );
   const remove = useCallback((key: string) => setFiles(latest.current.filter((f) => f.key !== key)), [setFiles]);
   const clear = useCallback(() => setFiles([]), [setFiles]);
   /** Puts back the files of a message that could not be sent, before anything chosen since. */
   const restore = useCallback((back: PendingFile[]) => setFiles(addWithLimits(back, latest.current).files), [setFiles]);
 
-  return { files, add, remove, clear, restore };
+  return { files, add, addWebpage, remove, clear, restore };
 }

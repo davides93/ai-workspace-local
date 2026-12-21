@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Importazione di pagine web nei Documenti e allegato rapido `#url` in chat.** In Documenti (sia in modalità Semplice sia Sviluppatore) un campo inline «Aggiungi pagina web» permette di indicizzare uno o più URL HTTP(S) nella raccolta selezionata (`POST /api/kb/collections/{id}/documents` con `urls`), con estrazione di HTML, testo, Markdown e PDF, deduplicazione SHA-256, sostituzione dello stesso URL, salto delle sorgenti `http://`/`https://` in reindicizzazione e protezione anti-SSRF su ogni redirect, `network.allow_domains` e guardia privacy «Solo locale» (`privacy.allow_cloud_models = false`). Nel composer della chat digitare `#https://...` propone «Allega pagina web» (`POST /api/kb/fetch-url`), rimuove il token `#` e allega il testo estratto come chip rimovibile sopra il campo di testo. Provato con test automatici Rust e UI e nella demo interattiva; **non provato su dispositivo reale né contro siti esterni reali**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

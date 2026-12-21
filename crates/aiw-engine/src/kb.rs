@@ -29,11 +29,14 @@ use crate::store::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPre
 use crate::Engine;
 use aiw_core::api::{
     AgentProfile, AttachmentKind, AttachmentUpload, KbAddBody, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch,
-    KbDocument, KbHit, KbJob, KbSearchResult, KbSkipped, KbStatus, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENTS_TOTAL_BYTES,
+    KbDocument, KbFetchUrlResult, KbHit, KbJob, KbSearchResult, KbSkipped, KbStatus, MAX_ATTACHMENTS_PER_MESSAGE,
+    MAX_ATTACHMENTS_TOTAL_BYTES,
 };
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
+use aiw_tools::web::{fetch_following_with_timeout, html_to_text, read_capped_bytes, vet_url_with_domains, Vetted, FETCH_TIMEOUT};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -308,7 +311,7 @@ impl Jobs {
     }
 }
 
-/// One file to index.
+/// One file or web page to index.
 enum Item {
     Bytes {
         name: String,
@@ -320,6 +323,63 @@ enum Item {
         path: PathBuf,
         name: String,
     },
+    /// A single public web page fetched through the engine's anti-SSRF fetcher.
+    Url {
+        url: String,
+    },
+}
+
+/// Fetched and decoded web page ready for KB chunking or chat attachment.
+pub(crate) struct FetchedPage {
+    pub(crate) final_url: String,
+    pub(crate) name: String,
+    pub(crate) mime: String,
+    pub(crate) kind: AttachmentKind,
+    pub(crate) bytes: Vec<u8>,
+}
+
+const MAX_PAGE_TITLE_CHARS: usize = 120;
+
+fn strip_mime_params(content_type: &str) -> &str {
+    content_type.split(';').next().unwrap_or("").trim()
+}
+
+fn is_web_source(source: &str) -> bool {
+    source.starts_with("http://") || source.starts_with("https://")
+}
+
+fn sanitize_page_title(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let cleaned: String = collapsed.chars().filter(|c| !c.is_control()).collect();
+    if char_len(&cleaned) <= MAX_PAGE_TITLE_CHARS {
+        cleaned
+    } else {
+        cleaned[..byte_at(&cleaned, MAX_PAGE_TITLE_CHARS)].trim_end().to_string()
+    }
+}
+
+pub(crate) fn url_fallback_name(url: &reqwest::Url) -> String {
+    let host = url.host_str().unwrap_or("web");
+    let path = url.path().trim_end_matches('/');
+    let raw = if path.is_empty() || path == "/" { host.to_string() } else { format!("{host}{path}") };
+    let cleaned = sanitize_page_title(&raw);
+    if cleaned.is_empty() {
+        "web".into()
+    } else {
+        cleaned
+    }
+}
+
+fn looks_like_html(mime: &str, bytes: &[u8]) -> bool {
+    if mime.eq_ignore_ascii_case("text/html") || mime.eq_ignore_ascii_case("application/xhtml+xml") {
+        return true;
+    }
+    if !(mime.eq_ignore_ascii_case("text/plain") || mime.eq_ignore_ascii_case("application/octet-stream")) {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]);
+    let trimmed = head.trim_start().to_ascii_lowercase();
+    trimmed.starts_with("<!doctype html") || trimmed.starts_with("<html")
 }
 
 enum PrepareResult {
@@ -501,21 +561,156 @@ impl Engine {
     }
 
     // ------------------------------------------------------------ ingestion
-    /// Adds files sent from the app, or a path on this computer, to a collection. Returns at once
-    /// with the job that does the work (see [`Engine::kb_status`]). `allow_path` is false for a
-    /// caller that must not make this computer read its own files (a paired remote device).
+    /// Adds files sent from the app, a path on this computer, or web page URLs to a collection.
+    /// Returns at once with the job that does the work (see [`Engine::kb_status`]). `allow_path`
+    /// is false for a caller that must not make this computer read its own files (a paired remote
+    /// device).
     pub async fn kb_add(&self, collection: &str, body: KbAddBody, allow_path: bool) -> Result<KbAddResult> {
         let col = self.kb_collection(collection)?;
-        match (body.files, body.path) {
-            (Some(files), None) => self.kb_add_files(&col, files),
-            (None, Some(path)) => {
+        match (body.files, body.path, body.urls) {
+            (Some(files), None, None) => self.kb_add_files(&col, files),
+            (None, Some(path), None) => {
                 if !allow_path {
                     return Err(Error::Denied("Una cartella del computer si può aggiungere solo da questo dispositivo.".into()));
                 }
                 self.kb_add_path(&col, &path).await
             }
-            _ => Err(Error::Invalid("Indica i file da inviare oppure un percorso del computer, non entrambi.".into())),
+            (None, None, Some(urls)) => self.kb_add_urls(&col, urls).await,
+            _ => Err(Error::Invalid("Indica i file, un percorso del computer oppure gli indirizzi web, una sola scelta per volta.".into())),
         }
+    }
+
+    fn kb_allow_domains(&self) -> Vec<String> {
+        self.0.config.get("network.allow_domains").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
+
+    fn kb_check_outbound_allowed(&self) -> Result<()> {
+        if !self.allow_cloud_models() {
+            let locale = crate::current_request_locale().unwrap_or_else(|| self.resolve_locale(None));
+            let msg = match locale {
+                aiw_core::Locale::En => {
+                    "Web page fetching is blocked (Local only is on). Allow outbound network access in Settings → Privacy and control."
+                }
+                aiw_core::Locale::It => {
+                    "Il recupero di pagine web è bloccato («Solo locale» attivo). Consenti l'accesso alla rete in Impostazioni → Privacy e controllo."
+                }
+            };
+            return Err(Error::Denied(msg.into()));
+        }
+        Ok(())
+    }
+
+    fn kb_clean_urls(raw_urls: Vec<String>) -> Result<Vec<String>> {
+        let mut seen = HashSet::new();
+        let mut urls = Vec::new();
+        for raw in raw_urls {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if seen.insert(trimmed.to_string()) {
+                urls.push(trimmed.to_string());
+            }
+        }
+        if urls.is_empty() {
+            return Err(Error::Invalid("Inserisci almeno un indirizzo web (http:// o https://).".into()));
+        }
+        if urls.len() > MAX_ATTACHMENTS_PER_MESSAGE {
+            return Err(Error::Invalid(format!("Puoi aggiungere al massimo {MAX_ATTACHMENTS_PER_MESSAGE} indirizzi web per volta.")));
+        }
+        Ok(urls)
+    }
+
+    async fn kb_add_urls(&self, col: &KbCollection, raw_urls: Vec<String>) -> Result<KbAddResult> {
+        self.kb_check_outbound_allowed()?;
+        let urls = Self::kb_clean_urls(raw_urls)?;
+        let allow_domains = self.kb_allow_domains();
+        // Pre-vet every submitted URL before spawning the background job so blocked/private/non-HTTP
+        // or disallowed-domain addresses fail immediately with zero outbound requests.
+        for u in &urls {
+            vet_url_with_domains(u, &allow_domains).await?;
+        }
+        let items = urls.into_iter().map(|url| Item::Url { url }).collect();
+        self.audit_user("kb.url.add", &col.name);
+        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, vec![], 0)? })
+    }
+
+    /// Fetches a single public web page through the engine's anti-SSRF fetcher and extracts
+    /// readable text (HTML, plain text, Markdown, or PDF) for inline `#url` chat attachment.
+    pub async fn kb_fetch_url(&self, raw_url: &str) -> Result<KbFetchUrlResult> {
+        self.kb_check_outbound_allowed()?;
+        let url = raw_url.trim();
+        if url.is_empty() {
+            return Err(Error::Invalid("Inserisci un indirizzo web (http:// o https://).".into()));
+        }
+        let allow_domains = self.kb_allow_domains();
+        self.kb_fetch_url_with(url, move |u| {
+            let domains = allow_domains.clone();
+            async move { vet_url_with_domains(&u, &domains).await }
+        })
+        .await
+    }
+
+    pub(crate) async fn kb_fetch_url_with<V, F>(&self, raw_url: &str, vet: V) -> Result<KbFetchUrlResult>
+    where
+        V: Fn(String) -> F,
+        F: Future<Output = Result<Vetted>>,
+    {
+        self.kb_check_outbound_allowed()?;
+        let page = Self::kb_fetch_page_with(raw_url, vet).await?;
+        let size = page.bytes.len() as u64;
+        let text = match page.kind {
+            AttachmentKind::Document => extract_pdf_text(page.bytes).await.ok_or_else(|| {
+                Error::Invalid("il PDF non ha testo leggibile (forse è una scansione: non c'è il riconoscimento del testo)".into())
+            })?,
+            _ => String::from_utf8(page.bytes).map_err(|_| Error::Invalid("la pagina non è testo UTF-8".into()))?,
+        };
+        if text.trim().is_empty() {
+            return Err(Error::Invalid("la pagina non contiene testo leggibile".into()));
+        }
+        Ok(KbFetchUrlResult { url: page.final_url, title: page.name, mime: page.mime, text, size })
+    }
+
+    pub(crate) async fn kb_fetch_page_with<V, F>(raw_url: &str, vet: V) -> Result<FetchedPage>
+    where
+        V: Fn(String) -> F,
+        F: Future<Output = Result<Vetted>>,
+    {
+        let (res, final_url) = fetch_following_with_timeout(raw_url, FETCH_TIMEOUT, vet, |_| Ok(None)).await?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(Error::Runtime(format!("il server ha risposto con stato HTTP {}", status.as_u16())));
+        }
+        let content_type =
+            res.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(strip_mime_params).unwrap_or("").to_string();
+        let (bytes, cut) = read_capped_bytes(res, MAX_FILE_BYTES as usize).await?;
+        if cut {
+            return Err(Error::Invalid(format!("più grande di {} MB", MAX_FILE_BYTES >> 20)));
+        }
+        if bytes.is_empty() {
+            return Err(Error::Invalid("la pagina è vuota".into()));
+        }
+        let fallback_name = url_fallback_name(&final_url);
+        let (kind, mime) = detect(&fallback_name, &content_type, &bytes);
+        if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+            return Err(Error::Invalid(unsupported_reason()));
+        }
+        if kind == AttachmentKind::Text && looks_like_html(&mime, &bytes) {
+            let html = String::from_utf8(bytes).map_err(|_| Error::Invalid("la pagina non è testo UTF-8".into()))?;
+            let (title, text) = html_to_text(&html);
+            if text.trim().is_empty() {
+                return Err(Error::Invalid("la pagina non contiene testo leggibile".into()));
+            }
+            let name = title.as_deref().map(sanitize_page_title).filter(|t| !t.is_empty()).unwrap_or(fallback_name);
+            return Ok(FetchedPage {
+                final_url: final_url.to_string(),
+                name,
+                mime: "text/html".into(),
+                kind: AttachmentKind::Text,
+                bytes: text.into_bytes(),
+            });
+        }
+        Ok(FetchedPage { final_url: final_url.to_string(), name: fallback_name, mime, kind, bytes })
     }
 
     fn kb_add_files(&self, col: &KbCollection, uploads: Vec<AttachmentUpload>) -> Result<KbAddResult> {
@@ -571,7 +766,7 @@ impl Engine {
         let mut items = vec![];
         let mut skipped = vec![];
         for d in self.0.store.kb_documents(&col.id)? {
-            if d.source == UPLOADED_SOURCE {
+            if d.source == UPLOADED_SOURCE || is_web_source(&d.source) {
                 continue;
             }
             let path = PathBuf::from(&d.source);
@@ -634,6 +829,7 @@ impl Engine {
             }
             let label = match &item {
                 Item::Bytes { name, .. } | Item::File { name, .. } => name.clone(),
+                Item::Url { url } => url.clone(),
             };
             self.0.kb_jobs.lock().unwrap().apply(job_id, |j| j.current = Some(label.clone()));
             match self.kb_prepare(item).await {
@@ -738,8 +934,17 @@ impl Engine {
     /// Reads, detects MIME, hashes, extracts text/PDF, and chunks one item completely outside the
     /// SQLite connection lock.
     async fn kb_prepare(&self, item: Item) -> PrepareResult {
-        let (name, mime, bytes, source) = match item {
-            Item::Bytes { name, mime, bytes } => (name, mime, bytes, UPLOADED_SOURCE.to_string()),
+        let (name, kind, mime, bytes, source) = match item {
+            Item::Bytes { name, mime, bytes } => {
+                if bytes.is_empty() {
+                    return PrepareResult::Skipped("il file è vuoto".into());
+                }
+                let (kind, mime) = detect(&name, &mime, &bytes);
+                if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+                    return PrepareResult::Skipped(unsupported_reason());
+                }
+                (name, kind, mime, bytes, UPLOADED_SOURCE.to_string())
+            }
             Item::File { path, name } => {
                 let p = path.clone();
                 let read = tokio::task::spawn_blocking(move || {
@@ -750,21 +955,37 @@ impl Engine {
                     std::fs::read(&p).map(Some)
                 })
                 .await;
-                match read {
-                    Ok(Ok(Some(b))) => (name, String::new(), b, path.to_string_lossy().into_owned()),
+                let bytes = match read {
+                    Ok(Ok(Some(b))) => b,
                     Ok(Ok(None)) => return PrepareResult::Skipped(format!("più grande di {} MB", MAX_FILE_BYTES >> 20)),
                     Ok(Err(e)) => return PrepareResult::Skipped(format!("non leggibile: {e}")),
                     Err(e) => return PrepareResult::Skipped(format!("lettura interrotta: {e}")),
+                };
+                if bytes.is_empty() {
+                    return PrepareResult::Skipped("il file è vuoto".into());
+                }
+                let (kind, mime) = detect(&name, "", &bytes);
+                if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+                    return PrepareResult::Skipped(unsupported_reason());
+                }
+                (name, kind, mime, bytes, path.to_string_lossy().into_owned())
+            }
+            Item::Url { url } => {
+                if let Err(e) = self.kb_check_outbound_allowed() {
+                    return PrepareResult::Skipped(e.to_string());
+                }
+                let allow_domains = self.kb_allow_domains();
+                let fetched = Self::kb_fetch_page_with(&url, move |u| {
+                    let domains = allow_domains.clone();
+                    async move { vet_url_with_domains(&u, &domains).await }
+                })
+                .await;
+                match fetched {
+                    Ok(page) => (page.name, page.kind, page.mime, page.bytes, page.final_url),
+                    Err(e) => return PrepareResult::Skipped(e.to_string()),
                 }
             }
         };
-        if bytes.is_empty() {
-            return PrepareResult::Skipped("il file è vuoto".into());
-        }
-        let (kind, mime) = detect(&name, &mime, &bytes);
-        if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
-            return PrepareResult::Skipped(unsupported_reason());
-        }
         let size = bytes.len() as u64;
         let sha256 = aiw_core::sha256_hex(&bytes);
         let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
@@ -775,6 +996,35 @@ impl Engine {
             doc: KbPreparedDocument { id: new_id("kbd"), name, source, mime, size, sha256, created_at: now_rfc3339(), content },
             text_bytes,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn kb_ingest_url_with<V, F>(&self, collection: &str, raw_url: &str, vet: V) -> Result<KbIngestOutcome>
+    where
+        V: Fn(String) -> F,
+        F: Future<Output = Result<Vetted>>,
+    {
+        self.kb_check_outbound_allowed()?;
+        let col = self.kb_collection(collection)?;
+        let page = Self::kb_fetch_page_with(raw_url, vet).await?;
+        let size = page.bytes.len() as u64;
+        let sha256 = aiw_core::sha256_hex(&page.bytes);
+        let (content, _) = match Self::kb_extract_and_chunk(page.kind, page.bytes).await {
+            Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
+            Err(reason) => (KbPreparedContent::Failed(reason), 0),
+        };
+        let doc = KbPreparedDocument {
+            id: new_id("kbd"),
+            name: page.name,
+            source: page.final_url,
+            mime: page.mime,
+            size,
+            sha256,
+            created_at: now_rfc3339(),
+            content,
+        };
+        let mut outcomes = self.0.store.kb_ingest_batch(&col.id, &[doc], UPLOADED_SOURCE)?;
+        Ok(outcomes.remove(0))
     }
 
     /// Extracts the text of a document and splits it into passages. The error is a message for the
