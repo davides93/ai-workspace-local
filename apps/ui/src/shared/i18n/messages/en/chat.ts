@@ -111,6 +111,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.salva_nota": "Save note",
   "chat.ferma_la_lettura": "Stop reading",
   "chat.leggi_ad_alta_voce": "Read aloud",
+  "chat.leggi_ad_alta_voce_cloud": "Read aloud (remote server · privacy masked)",
   "chat.ferma_la_lettura_esc": "Stop reading (Esc)",
   "chat.nuovo_titolo_della_sessione": "New chat title",
   "chat.salva_il_titolo": "Save the title",

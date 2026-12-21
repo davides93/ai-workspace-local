@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Sintesi vocale remota regolata da routing e privacy.** Un server `voice.tts.server_url` non loopback viene bloccato in `local_only`, con `privacy.allow_cloud_models = false` o in `hybrid_ask` (ripiego locale in modalità `auto`, `Error::Denied` in modalità `openai`), mentre gli endpoint loopback (es. Kokoro su `localhost`) restano consentiti senza mascheramento. Verso server remoti consentiti (`hybrid_auto`), segreti del vault e PII strutturate vengono mascherati sul dispositivo con etichette pronunciabili prima dell'invio, `TtsStatus` espone `remote` e il pulsante «Leggi ad alta voce» mostra un indicatore cloud.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

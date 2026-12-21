@@ -92,5 +92,7 @@ export function useReader() {
     if (mine.current) stop();
   });
 
-  return { read, stop, speaking };
+  const remote = Boolean(status.data?.tts?.neural && status.data?.tts?.remote);
+
+  return { read, stop, speaking, remote };
 }

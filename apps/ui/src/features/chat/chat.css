@@ -556,6 +556,18 @@
   min-width: 28px;
   min-height: 28px;
 }
+.ws-read-aloud-btn.is-remote {
+  position: relative;
+  color: var(--warn);
+}
+.ws-read-aloud-cloud {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  background: var(--surface);
+  border-radius: 999px;
+  pointer-events: none;
+}
 .ws-regen-btn.has-versions {
   background: var(--accent-soft);
   color: var(--accent-ink);
