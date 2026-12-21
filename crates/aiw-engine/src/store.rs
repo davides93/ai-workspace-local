@@ -885,6 +885,7 @@ impl Store {
         runs: &[RunRow],
         run_events: &HashMap<String, Vec<SeqEvent>>,
         feedback: &[Feedback],
+        turn_versions: &[TurnVersionRow],
     ) -> Result<()> {
         let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
         let mut c = self.conn.lock().unwrap();
@@ -961,6 +962,24 @@ impl Store {
             )
             .map_err(db)?;
         }
+        if let Some(ov) = &s.inference_overrides {
+            if !ov.is_empty() {
+                tx.execute(
+                    "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
+                     ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                    params!["session_inference_overrides", s.id, serde_json::to_string(ov)?, now],
+                )
+                .map_err(db)?;
+            }
+        }
+        if let Some(sp) = s.system_prompt.as_deref().filter(|p| !p.trim().is_empty()) {
+            tx.execute(
+                "INSERT INTO documents(kind,id,json,updated_at) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+                params!["session_system_prompt", s.id, serde_json::to_string(sp)?, now],
+            )
+            .map_err(db)?;
+        }
         for r in runs {
             tx.execute(
                 "INSERT OR REPLACE INTO runs(id,session_id,status,started_at,finished_at) VALUES(?1,?2,?3,?4,?5)",
@@ -992,6 +1011,14 @@ impl Store {
                 "INSERT INTO feedback(id,session_id,message_id,run_id,rating,note,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)
                  ON CONFLICT(session_id,message_id) DO UPDATE SET rating=excluded.rating, note=excluded.note, run_id=excluded.run_id, created_at=excluded.created_at",
                 params![f.id, s.id, f.message_id, f.run_id, f.rating, f.note, f.created_at],
+            )
+            .map_err(db)?;
+        }
+        for tv in turn_versions {
+            tx.execute(
+                "INSERT OR REPLACE INTO turn_versions(id, session_id, anchor_message_id, version_index, created_at, messages_json)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![&tv.id, &s.id, &tv.anchor_message_id, tv.version_index, &tv.created_at, &tv.messages_json],
             )
             .map_err(db)?;
         }

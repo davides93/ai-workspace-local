@@ -3,7 +3,7 @@
 //! Temporary sessions live strictly in RAM and never write rows to SQLite, `messages_fts`,
 //! or attachment files on disk until the user explicitly promotes them via Save to history.
 
-use crate::store::{CompactionCheckpoint, RunRow};
+use crate::store::{CompactionCheckpoint, RunRow, TurnVersionRow};
 use aiw_core::api::{Attachment, ChatMessage, Feedback, Session};
 use aiw_core::events::SeqEvent;
 use aiw_core::{now_rfc3339, Error, Result};
@@ -32,6 +32,7 @@ pub(crate) struct TemporarySession {
     pub runs: Vec<RunRow>,
     pub run_events: HashMap<String, Vec<SeqEvent>>,
     pub feedback: Vec<Feedback>,
+    pub turn_versions: Vec<TurnVersionRow>,
     pub last_activity: Instant,
 }
 
@@ -46,6 +47,7 @@ impl TemporarySession {
             runs: Vec::new(),
             run_events: HashMap::new(),
             feedback: Vec::new(),
+            turn_versions: Vec::new(),
             last_activity: Instant::now(),
         }
     }
@@ -78,6 +80,21 @@ impl TemporarySession {
         self.touch();
     }
 
+    /// Removes `message_id` and every later message in the session, invalidating any compaction
+    /// checkpoint that covered the removed tail.
+    pub(crate) fn remove_messages_from(&mut self, message_id: &str) -> Vec<ChatMessage> {
+        let Some(pos) = self.messages.iter().position(|(_, m)| m.id == message_id) else {
+            return Vec::new();
+        };
+        let cut_seq = self.messages[pos].0;
+        let removed: Vec<ChatMessage> = self.messages.drain(pos..).map(|(_, m)| m).collect();
+        if self.compaction.as_ref().is_some_and(|cp| cp.up_to_seq >= cut_seq) {
+            self.compaction = None;
+        }
+        self.touch();
+        removed
+    }
+
     pub(crate) fn upsert_compaction(&mut self, up_to_seq: i64, summary: &str) {
         self.compaction = Some(CompactionCheckpoint {
             session_id: self.session.id.clone(),
@@ -86,6 +103,63 @@ impl TemporarySession {
             created_at: now_rfc3339(),
         });
         self.touch();
+    }
+
+    /// Clears the in-memory compaction checkpoint if its `up_to_seq >= from_seq`.
+    pub(crate) fn invalidate_compaction_checkpoint_from(&mut self, from_seq: i64) {
+        if self.compaction.as_ref().is_some_and(|cp| cp.up_to_seq >= from_seq) {
+            self.compaction = None;
+        }
+        self.touch();
+    }
+
+    /// Saves a turn tail snapshot for `anchor_message_id` if an identical snapshot does not already exist.
+    pub(crate) fn save_turn_version(&mut self, anchor_message_id: &str, messages: &[ChatMessage]) -> Result<TurnVersionRow> {
+        let messages_json = serde_json::to_string(messages)?;
+        if let Some(existing) =
+            self.turn_versions.iter().find(|r| r.anchor_message_id == anchor_message_id && r.messages_json == messages_json).cloned()
+        {
+            self.touch();
+            return Ok(existing);
+        }
+        let next_idx =
+            self.turn_versions.iter().filter(|r| r.anchor_message_id == anchor_message_id).map(|r| r.version_index).max().unwrap_or(0) + 1;
+        let row = TurnVersionRow {
+            id: aiw_core::ids::new_id("ver"),
+            session_id: self.session.id.clone(),
+            anchor_message_id: anchor_message_id.into(),
+            version_index: next_idx,
+            created_at: now_rfc3339(),
+            messages_json,
+        };
+        self.turn_versions.push(row.clone());
+        self.touch();
+        Ok(row)
+    }
+
+    /// Lists in-memory turn versions for `anchor_message_id` ordered by `version_index ASC`.
+    pub(crate) fn turn_versions(&self, anchor_message_id: &str) -> Vec<TurnVersionRow> {
+        let mut out: Vec<TurnVersionRow> =
+            self.turn_versions.iter().filter(|r| r.anchor_message_id == anchor_message_id).cloned().collect();
+        out.sort_by_key(|r| r.version_index);
+        out
+    }
+
+    /// Looks up a specific in-memory turn version by ID.
+    pub(crate) fn turn_version(&self, anchor_message_id: &str, version_id: &str) -> Option<TurnVersionRow> {
+        self.turn_versions.iter().find(|r| r.anchor_message_id == anchor_message_id && r.id == version_id).cloned()
+    }
+
+    /// Distinct anchor message IDs in this temporary session that have at least one saved turn version.
+    pub(crate) fn session_turn_version_anchors(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for r in &self.turn_versions {
+            if seen.insert(r.anchor_message_id.as_str()) {
+                out.push(r.anchor_message_id.clone());
+            }
+        }
+        out
     }
 
     pub(crate) fn start_run(&mut self, run_id: &str) {

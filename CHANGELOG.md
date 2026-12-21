@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Chat temporanee: parità completa in memoria e isolamento della memoria salvata.** Override di inferenza e prompt di sistema, esportazione (`json`/`md`/`txt` con segreti oscurati), riprova/rigenera/modifica e cronologia versioni dei turni funzionano ora in memoria sulle chat temporanee senza errori 404 né scritture SQLite (e sopravvivono a «Salva nella cronologia»); i branch temporanei copiano gli allegati in memoria dal padre; i run effimeri non richiamano né aggiornano la memoria persistente.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release
