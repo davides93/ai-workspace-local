@@ -258,14 +258,15 @@ test.describe("keyboard", () => {
     expect(segStyle.outlineOffset).toBe("-2px");
     expect(segStyle.boxShadow).not.toBe("none");
 
-    // 3. CodeBlock copy button and scrollable <pre tabIndex={0}>: inset two-color focus ring.
-    const copyBtn = page.locator(".codeblock-head .btn").first();
+    // 3. CodeBlock copy button and overflowing ScrollRegion (.codeblock-scroll[tabindex='0']): inset two-color focus ring.
+    const overflowingBlock = page.locator(".codeblock:has(.codeblock-scroll[tabindex='0'])").first();
+    const copyBtn = overflowingBlock.locator(".codeblock-head .btn").first();
     await copyBtn.scrollIntoViewIfNeeded();
     await copyBtn.focus();
     await page.keyboard.press("Tab");
-    const codePre = page.locator(".codeblock pre[tabindex='0']").first();
-    await expect(codePre).toBeFocused();
-    const preStyle = await codePre.evaluate((el) => {
+    const codeRegion = overflowingBlock.locator(".codeblock-scroll[tabindex='0']");
+    await expect(codeRegion).toBeFocused();
+    const regionStyle = await codeRegion.evaluate((el) => {
       const cs = getComputedStyle(el);
       return {
         focusVisible: el.matches(":focus-visible"),
@@ -275,11 +276,11 @@ test.describe("keyboard", () => {
         boxShadow: cs.boxShadow,
       };
     });
-    expect(preStyle.focusVisible).toBe(true);
-    expect(preStyle.outlineStyle).toBe("solid");
-    expect(preStyle.outlineWidth).toBe("2px");
-    expect(preStyle.outlineOffset).toBe("-2px");
-    expect(preStyle.boxShadow).not.toBe("none");
+    expect(regionStyle.focusVisible).toBe(true);
+    expect(regionStyle.outlineStyle).toBe("solid");
+    expect(regionStyle.outlineWidth).toBe("2px");
+    expect(regionStyle.outlineOffset).toBe("-2px");
+    expect(regionStyle.boxShadow).not.toBe("none");
 
     await page.keyboard.press("Shift+Tab");
     await expect(copyBtn).toBeFocused();

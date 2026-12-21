@@ -270,7 +270,8 @@ export function CodeBlock({
         </div>
       ) : (
         <ScrollRegion className="codeblock-scroll" label={regionLabel}>
-          <pre>
+          {/* <code> carries the semantic code role and ScrollRegion carries the overflow landmark; role="none" keeps <pre> consistent under content-visibility: auto. */}
+          <pre role="none">
             <code className={grammar ? `language-${grammar}` : undefined}>
               {tokens
                 ? tokens.map((tk, i) =>
