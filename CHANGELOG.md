@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Telemetria dal vivo di RAM e VRAM GPU.** Nuova rotta `GET /api/system/telemetry` (ambito `device`, cache TTL breve con probe fuori dai thread async) con `memory_used_mb` e `memory_free_mb` facoltativi su `Accelerator` (`nvidia-smi`, `rocm-smi`, sysfs DRM su Linux, memoria unificata Apple Silicon derivata dalla RAM). L'interfaccia esegue polling ogni 3 secondi (in pausa a scheda nascosta o connessione persa) e mostra barre di utilizzo RAM e VRAM dal vivo con soglie `ok` / `warn` (>70%) / `crit` (>85%) nel `DeviceChip` della barra laterale e nella pagina Dispositivi (`HardwarePanel`, badge «Dal vivo» e tabella acceleratori), mantenendo il fallback statico quando i contatori VRAM non sono disponibili. Provato con test automatici Rust/UI e demo interattiva; **non provato su GPU reali NVIDIA/AMD/Apple Silicon**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

@@ -319,6 +319,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
     let st = AppState { engine, agui: Default::default() };
     let api = Router::new()
         .route("/api/system", get(system))
+        .route("/api/system/telemetry", get(system_telemetry))
         .route("/api/events", get(workspace_events_sse))
         .route("/api/containers", get(containers))
         .route("/api/containers/computers/{agent}", get(agent_computer))
@@ -624,6 +625,9 @@ async fn method_not_allowed() -> Response {
 async fn system(State(s): State<AppState>, req: Request) -> ApiResult<SystemInfo> {
     // The pairing code is only shown to the device itself.
     ok(s.engine.system(is_local(&req)))
+}
+async fn system_telemetry(State(s): State<AppState>) -> ApiResult<aiw_core::api::SystemTelemetry> {
+    ok(s.engine.telemetry().await)
 }
 /// Docker/Podman of this computer, read-only. A paired phone reads it too: it only says whether the computer can host the
 /// agents' containers.

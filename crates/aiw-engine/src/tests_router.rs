@@ -9,7 +9,16 @@ use aiw_runtimes::{ChatDelta, ChatRequest, DeltaStream, RuntimeRegistry, Scripte
 use std::sync::Mutex;
 
 fn accel(kind: &str, mem: Option<u64>) -> Accelerator {
-    Accelerator { kind: kind.into(), name: kind.into(), vendor: None, memory_mb: mem, driver: None, details: None }
+    Accelerator {
+        kind: kind.into(),
+        name: kind.into(),
+        vendor: None,
+        memory_mb: mem,
+        memory_used_mb: None,
+        memory_free_mb: None,
+        driver: None,
+        details: None,
+    }
 }
 
 fn device(os: &str, arch: &str, ram_gb: u64, free_gb: u64, accels: Vec<Accelerator>) -> DeviceProfile {

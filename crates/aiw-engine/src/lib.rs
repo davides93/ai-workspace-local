@@ -279,6 +279,11 @@ pub struct HooksDoc {
 /// How long a live `available_memory_mb` probe result is cached on [`Engine::device`].
 const MEMORY_REFRESH_TTL: Duration = Duration::from_secs(2);
 
+/// How long a live host RAM + GPU VRAM telemetry sample is cached on [`Engine::telemetry`].
+const TELEMETRY_REFRESH_TTL: Duration = Duration::from_secs(2);
+
+type VramProbeFn = Arc<dyn Fn(&DeviceProfile, u64) -> Vec<aiw_core::api::AcceleratorMemory> + Send + Sync>;
+
 pub(crate) struct DeviceState {
     profile: DeviceProfile,
     /// `true` when the profile was probed from the host (`EngineOptions::device` was `None` and
@@ -288,6 +293,9 @@ pub(crate) struct DeviceState {
     memory_refreshed_at: Instant,
     memory_ttl: Duration,
     memory_probe: Arc<dyn Fn() -> u64 + Send + Sync>,
+    telemetry_cache: Option<(Instant, aiw_core::api::SystemTelemetry)>,
+    telemetry_ttl: Duration,
+    vram_probe: VramProbeFn,
 }
 
 impl DeviceState {
@@ -298,6 +306,29 @@ impl DeviceState {
             memory_refreshed_at: Instant::now(),
             memory_ttl: MEMORY_REFRESH_TTL,
             memory_probe: Arc::new(aiw_hw::available_memory_mb),
+            telemetry_cache: None,
+            telemetry_ttl: TELEMETRY_REFRESH_TTL,
+            vram_probe: Arc::new(aiw_hw::sample_vram_usage),
+        }
+    }
+
+    fn synthetic_telemetry(&self) -> aiw_core::api::SystemTelemetry {
+        aiw_core::api::SystemTelemetry {
+            memory_mb: self.profile.memory_mb,
+            available_memory_mb: self.profile.available_memory_mb,
+            accelerators: self
+                .profile
+                .accelerators
+                .iter()
+                .filter(|a| a.kind != "cpu")
+                .map(|a| aiw_core::api::AcceleratorMemory {
+                    kind: a.kind.clone(),
+                    name: a.name.clone(),
+                    memory_mb: a.memory_mb,
+                    memory_used_mb: a.memory_used_mb,
+                    memory_free_mb: a.memory_free_mb,
+                })
+                .collect(),
         }
     }
 }
@@ -904,11 +935,50 @@ impl Engine {
         }
         guard.profile.clone()
     }
+    /// Lightweight live host RAM and GPU VRAM telemetry, cached for [`TELEMETRY_REFRESH_TTL`].
+    /// Refreshes off async worker threads so external GPU probes never block the Tokio runtime.
+    pub async fn telemetry(&self) -> aiw_core::api::SystemTelemetry {
+        let (profile, memory_probe, vram_probe) = {
+            let guard = self.0.device.read().unwrap();
+            if !guard.live_memory {
+                return guard.synthetic_telemetry();
+            }
+            if let Some((refreshed_at, cached)) = &guard.telemetry_cache {
+                if refreshed_at.elapsed() < guard.telemetry_ttl {
+                    return cached.clone();
+                }
+            }
+            (guard.profile.clone(), guard.memory_probe.clone(), guard.vram_probe.clone())
+        };
+        let fallback_avail = profile.available_memory_mb;
+        let memory_mb = profile.memory_mb;
+        let sampled = tokio::task::spawn_blocking(move || {
+            let available_memory_mb = (memory_probe)();
+            let accelerators = (vram_probe)(&profile, available_memory_mb);
+            aiw_core::api::SystemTelemetry { memory_mb, available_memory_mb, accelerators }
+        })
+        .await
+        .unwrap_or_else(|_| aiw_core::api::SystemTelemetry {
+            memory_mb,
+            available_memory_mb: fallback_avail,
+            accelerators: vec![],
+        });
+        let mut guard = self.0.device.write().unwrap();
+        if !guard.live_memory {
+            return guard.synthetic_telemetry();
+        }
+        let now = Instant::now();
+        guard.profile.available_memory_mb = sampled.available_memory_mb;
+        guard.memory_refreshed_at = now;
+        guard.telemetry_cache = Some((now, sampled.clone()));
+        sampled
+    }
     /// Lets platform plugins add accelerators (NNAPI/QNN/ANE…) discovered natively.
     pub fn set_device(&self, d: DeviceProfile) {
         let mut guard = self.0.device.write().unwrap();
         guard.profile = d;
         guard.live_memory = false;
+        guard.telemetry_cache = None;
     }
     #[cfg(test)]
     pub(crate) fn set_live_memory_probe(&self, probe: Arc<dyn Fn() -> u64 + Send + Sync>, ttl: Duration) {
@@ -917,6 +987,21 @@ impl Engine {
         guard.memory_ttl = ttl;
         guard.live_memory = true;
         guard.memory_refreshed_at = Instant::now() - ttl;
+        guard.telemetry_cache = None;
+    }
+    #[cfg(test)]
+    pub(crate) fn set_live_telemetry_probes(
+        &self,
+        memory_probe: Arc<dyn Fn() -> u64 + Send + Sync>,
+        vram_probe: VramProbeFn,
+        ttl: Duration,
+    ) {
+        let mut guard = self.0.device.write().unwrap();
+        guard.memory_probe = memory_probe;
+        guard.vram_probe = vram_probe;
+        guard.telemetry_ttl = ttl;
+        guard.live_memory = true;
+        guard.telemetry_cache = None;
     }
     /// Registers an in-process backend (native plugin or embedded engine) for a runtime id.
     pub fn register_native_runtime(&self, id: &str, backend: Arc<dyn ChatBackend>) {
@@ -5613,5 +5698,135 @@ mod slug_tests {
         let on_boundary = format!("{}-tail", "a".repeat(31));
         assert_eq!(slug(&on_boundary, 32), "a".repeat(31));
         assert_eq!(slug("hello---world", 48), "hello-world");
+    }
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn engine_telemetry_caches_within_ttl_refreshes_after_expiry_and_stays_deterministic_after_set_device() {
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let mut dev = DeviceProfile {
+            id: "dev_tel".into(),
+            name: "Studio-PC".into(),
+            os: "linux".into(),
+            os_version: "Ubuntu".into(),
+            arch: "x86_64".into(),
+            form_factor: "desktop".into(),
+            cpu: aiw_core::api::CpuInfo { brand: "CPU".into(), cores: 8, threads: 16, features: vec![] },
+            memory_mb: 65536,
+            available_memory_mb: 40000,
+            accelerators: vec![
+                aiw_core::api::Accelerator {
+                    kind: "cpu".into(),
+                    name: "CPU".into(),
+                    vendor: None,
+                    memory_mb: None,
+                    memory_used_mb: None,
+                    memory_free_mb: None,
+                    driver: None,
+                    details: None,
+                },
+                aiw_core::api::Accelerator {
+                    kind: "cuda".into(),
+                    name: "RTX 4090".into(),
+                    vendor: Some("NVIDIA".into()),
+                    memory_mb: Some(24564),
+                    memory_used_mb: Some(12000),
+                    memory_free_mb: Some(12564),
+                    driver: None,
+                    details: None,
+                },
+            ],
+            tier: "xl".into(),
+        };
+        let e = Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            device: Some(dev.clone()),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        // Synthetic profile stays deterministic and never calls live host probes.
+        let t0 = e.telemetry().await;
+        assert_eq!(t0.memory_mb, 65536);
+        assert_eq!(t0.available_memory_mb, 40000);
+        assert_eq!(t0.accelerators.len(), 1);
+        assert_eq!(t0.accelerators[0].memory_used_mb, Some(12000));
+
+        // Live probes are cached within TTL and refreshed after TTL expires.
+        let ram_calls = Arc::new(AtomicUsize::new(0));
+        let vram_calls = Arc::new(AtomicUsize::new(0));
+        let avail = Arc::new(AtomicU64::new(38912));
+        let vram_used = Arc::new(AtomicU64::new(19866));
+
+        let rc = ram_calls.clone();
+        let av = avail.clone();
+        let vc = vram_calls.clone();
+        let vu = vram_used.clone();
+        e.set_live_telemetry_probes(
+            Arc::new(move || {
+                rc.fetch_add(1, Ordering::SeqCst);
+                av.load(Ordering::SeqCst)
+            }),
+            Arc::new(move |profile, _| {
+                vc.fetch_add(1, Ordering::SeqCst);
+                let used = vu.load(Ordering::SeqCst);
+                profile
+                    .accelerators
+                    .iter()
+                    .filter(|a| a.kind != "cpu")
+                    .map(|a| aiw_core::api::AcceleratorMemory {
+                        kind: a.kind.clone(),
+                        name: a.name.clone(),
+                        memory_mb: a.memory_mb,
+                        memory_used_mb: Some(used),
+                        memory_free_mb: a.memory_mb.map(|t| t.saturating_sub(used)),
+                    })
+                    .collect()
+            }),
+            Duration::from_millis(60),
+        );
+
+        let t1 = e.telemetry().await;
+        assert_eq!(t1.available_memory_mb, 38912);
+        assert_eq!(t1.accelerators[0].memory_used_mb, Some(19866));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 1);
+
+        // Second call within TTL hits the cache.
+        avail.store(30000, Ordering::SeqCst);
+        vram_used.store(22000, Ordering::SeqCst);
+        let t2 = e.telemetry().await;
+        assert_eq!(t2.available_memory_mb, 38912);
+        assert_eq!(t2.accelerators[0].memory_used_mb, Some(19866));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 1);
+
+        // After TTL expires, probes run again and update the cached values.
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        let t3 = e.telemetry().await;
+        assert_eq!(t3.available_memory_mb, 30000);
+        assert_eq!(t3.accelerators[0].memory_used_mb, Some(22000));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 2);
+
+        // Engine::set_device switches back to deterministic synthetic mode.
+        dev.available_memory_mb = 50000;
+        dev.accelerators[1].memory_used_mb = Some(4096);
+        e.set_device(dev);
+        let t4 = e.telemetry().await;
+        assert_eq!(t4.available_memory_mb, 50000);
+        assert_eq!(t4.accelerators[0].memory_used_mb, Some(4096));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 2);
     }
 }
