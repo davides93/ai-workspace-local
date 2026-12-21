@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Link } from "../../app/router";
 import { useUiMode } from "../../app/useUiMode";
-import { Icon, QueryState } from "../../shared/ui";
+import { Button, Icon, QueryState } from "../../shared/ui";
 import { useKbCollections, useKbStatus, useKbSync } from "./api";
 import { AddDocuments } from "./components/AddDocuments";
 import { CollectionList } from "./components/CollectionList";
 import { DocumentList } from "./components/DocumentList";
+import { RagSettingsDrawer } from "./components/RagSettingsDrawer";
 import { SearchBox } from "./components/SearchBox";
-import { coverageText, keywordsOnlyBanner, pickCollection, runningJobs } from "./model/kb";
+import { coverageText, isRunning, keywordsOnlyBanner, pickCollection, runningJobs } from "./model/kb";
 import "./documents.css";
 
 import { t } from "../../shared/i18n";
@@ -20,9 +21,12 @@ export function DocumentsView() {
   const status = useKbStatus();
   const [uiMode] = useUiMode();
   const [wanted, setWanted] = useState<string | null>(null);
+  const [ragOpen, setRagOpen] = useState(false);
   useKbSync(runningJobs(status.data).length);
   const selectedId = pickCollection(collections.data, wanted);
   const selected = collections.data?.find((c) => c.id === selectedId);
+  const selectedRunning =
+    selected !== undefined && (status.data?.jobs ?? []).some((j) => j.collection_id === selected.id && isRunning(j));
   const keywordsOnly = status.data !== undefined && !status.data.embedding_model;
 
   return (
@@ -52,7 +56,12 @@ export function DocumentsView() {
               {selected ? (
                 <>
                   <div className="kb-title">
-                    <h2>{selected.name}</h2>
+                    <div className="kb-title-row">
+                      <h2>{selected.name}</h2>
+                      <Button icon="sliders" size="sm" onClick={() => setRagOpen(true)}>
+                        {t("documents.rag_settings")}
+                      </Button>
+                    </div>
                     {selected.description && <p className="muted text-sm">{selected.description}</p>}
                     {coverageText(selected) && <p className="faint text-xs">{coverageText(selected)}</p>}
                   </div>
@@ -62,7 +71,15 @@ export function DocumentsView() {
                     developer={uiMode === "developer"}
                   />
                   <DocumentList collectionId={selected.id} />
-                  <SearchBox collectionName={selected.name} />
+                  <SearchBox collectionName={selected.name} topK={selected.top_k} />
+                  {ragOpen && (
+                    <RagSettingsDrawer
+                      key={selected.id}
+                      collection={selected}
+                      running={selectedRunning}
+                      onClose={() => setRagOpen(false)}
+                    />
+                  )}
                 </>
               ) : (
                 <p className="muted">{t("documents.crea_la_prima_raccolta_qui")}</p>

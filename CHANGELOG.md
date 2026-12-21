@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Impostazioni RAG per raccolta con pannello laterale e reindicizzazione forzata (schema v16).** Ogni raccolta della knowledge base salva `chunk_size` (200–4000, default 1200), `chunk_overlap` (0..chunk_size, default 150), `top_k` (1–30, default 5) e `min_similarity` (0.0–1.0, default 0.25) in SQLite con migrazione idempotente v16 e validazione lato server. `POST /api/kb/collections/{id}/reindex` accetta `force_rechunk: true` per risuddividere i file locali invariati quando cambiano i parametri di chunking; ricerca e tool dell'agente applicano subito `top_k` e `min_similarity` della raccolta. In `Documenti` (modalità Sviluppatore) il pulsante «Impostazioni RAG» apre un pannello laterale con preset rapidi (`Modello locale 8K`, `Predefinito`, `Modello 32K+`), cursore per la soglia di somiglianza, validazione in linea e pulsanti «Ripristina predefiniti», «Salva» e «Salva e reindicizza». Provato con test automatici Rust/UI e demo interattiva; **non provato con un modello di embedding reale su dispositivo**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

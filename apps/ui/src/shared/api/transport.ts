@@ -71,6 +71,7 @@ import type {
   KbCollectionCreate,
   KbCollectionPatch,
   KbDocument,
+  KbReindexBody,
   KbSearchBody,
   KbSearchResult,
   KbStatus,
@@ -360,7 +361,7 @@ export interface Transport {
   /** A file or folder on this computer (only from this device); the work goes on in the background. */
   addKbPath(collectionId: string, path: string): Promise<KbAddResult>;
   /** Reads the files again and computes the vectors again. */
-  reindexKbCollection(collectionId: string): Promise<KbAddResult>;
+  reindexKbCollection(collectionId: string, body?: KbReindexBody): Promise<KbAddResult>;
   deleteKbDocument(id: string): Promise<void>;
   kbSearch(body: KbSearchBody): Promise<KbSearchResult>;
   /** The embedding model in use (absent: keywords only) and the indexing jobs. */

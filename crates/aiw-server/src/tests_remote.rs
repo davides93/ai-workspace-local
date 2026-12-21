@@ -511,7 +511,7 @@ async fn get_api_system_stays_responsive_during_concurrent_10k_vector_scan() {
     }
 
     let (server, _d, _w) = device("Server10k", vec![]).await;
-    let col = server.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "Corpus".into(), description: None }).unwrap();
+    let col = server.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "Corpus".into(), ..Default::default() }).unwrap();
     let store = aiw_engine::store::Store::open(&_d.path().join("aiw.db")).unwrap();
     let doc = aiw_core::api::KbDocument {
         id: "kbd_srv_10k".into(),

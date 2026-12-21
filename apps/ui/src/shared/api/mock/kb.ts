@@ -3,9 +3,12 @@ import { ApiError } from "../http";
 import type {
   AttachmentUpload,
   KbCollection,
+  KbCollectionCreate,
+  KbCollectionPatch,
   KbDocument,
   KbHit,
   KbJob,
+  KbReindexBody,
   KbSearchBody,
   KbSearchResult,
   KbStatus,
@@ -19,9 +22,15 @@ let counter = 0;
 const id = (p: string) => `${p}_${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 const CHUNK_TARGET = 1200;
+const CHUNK_OVERLAP = 150;
+const DEFAULT_TOP_K = 5;
+const DEFAULT_MIN_SIMILARITY = 0.25;
+const MIN_CHUNK_SIZE = 200;
+const MAX_CHUNK_SIZE = 4000;
+const MIN_TOP_K = 1;
+const MAX_TOP_K = 30;
 const MAX_NAME_CHARS = 80;
 const MAX_DESCRIPTION_CHARS = 300;
-const MAX_RESULTS = 10;
 const TEXT_EXTENSIONS = new Set([
   "txt",
   "md",
@@ -85,12 +94,27 @@ function sha(text: string): string {
   return (part(h1) + part(h2)).repeat(4);
 }
 
-const collections: Array<{ id: string; name: string; description: string; created_at: string }> = [
+interface StoredCollection {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  chunk_size: number;
+  chunk_overlap: number;
+  top_k: number;
+  min_similarity: number;
+}
+
+const collections: StoredCollection[] = [
   {
     id: "kbk_demo_casa",
     name: "Casa",
     description: "Contratti, bollette e manuali degli elettrodomestici.",
     created_at: iso(4000),
+    chunk_size: CHUNK_TARGET,
+    chunk_overlap: CHUNK_OVERLAP,
+    top_k: DEFAULT_TOP_K,
+    min_similarity: DEFAULT_MIN_SIMILARITY,
   },
 ];
 
@@ -151,26 +175,70 @@ function find(key: string) {
   return c;
 }
 
+function validateRag(chunk_size: number, chunk_overlap: number, top_k: number, min_similarity: number) {
+  if (!Number.isInteger(chunk_size) || chunk_size < MIN_CHUNK_SIZE || chunk_size > MAX_CHUNK_SIZE) {
+    throw new ApiError(
+      400,
+      `La dimensione del passaggio deve essere compresa tra ${MIN_CHUNK_SIZE} e ${MAX_CHUNK_SIZE} caratteri.`,
+    );
+  }
+  if (!Number.isInteger(chunk_overlap) || chunk_overlap < 0 || chunk_overlap >= chunk_size) {
+    throw new ApiError(
+      400,
+      `La sovrapposizione (${chunk_overlap}) deve essere minore della dimensione del passaggio (${chunk_size}).`,
+    );
+  }
+  if (!Number.isInteger(top_k) || top_k < MIN_TOP_K || top_k > MAX_TOP_K) {
+    throw new ApiError(400, `Top-K deve essere compreso tra ${MIN_TOP_K} e ${MAX_TOP_K}.`);
+  }
+  if (!Number.isFinite(min_similarity) || min_similarity < 0 || min_similarity > 1) {
+    throw new ApiError(400, "La soglia minima di similarità deve essere compresa tra 0.0 e 1.0.");
+  }
+}
+
 export const listCollections = (): KbCollection[] => clone(collections.map(view));
 
-export function createCollection(body: { name: string; description?: string }): KbCollection {
+export function createCollection(body: KbCollectionCreate): KbCollection {
   const name = cleanName(body.name);
   const description = cleanDescription(body.description ?? "");
+  const chunk_size = body.chunk_size ?? CHUNK_TARGET;
+  const chunk_overlap = body.chunk_overlap ?? CHUNK_OVERLAP;
+  const top_k = body.top_k ?? DEFAULT_TOP_K;
+  const min_similarity = body.min_similarity ?? DEFAULT_MIN_SIMILARITY;
+  validateRag(chunk_size, chunk_overlap, top_k, min_similarity);
   if (collections.some((c) => c.name.toLowerCase() === name.toLowerCase()))
     throw new ApiError(409, `Esiste già una raccolta chiamata «${name}».`);
-  const c = { id: id("kbk"), name, description, created_at: new Date().toISOString() };
+  const c: StoredCollection = {
+    id: id("kbk"),
+    name,
+    description,
+    created_at: new Date().toISOString(),
+    chunk_size,
+    chunk_overlap,
+    top_k,
+    min_similarity,
+  };
   collections.push(c);
   return clone(view(c));
 }
 
-export function updateCollection(key: string, patch: { name?: string; description?: string }): KbCollection {
+export function updateCollection(key: string, patch: KbCollectionPatch): KbCollection {
   const c = find(key);
   const name = patch.name === undefined ? c.name : cleanName(patch.name);
   const description = patch.description === undefined ? c.description : cleanDescription(patch.description);
+  const chunk_size = patch.chunk_size ?? c.chunk_size;
+  const chunk_overlap = patch.chunk_overlap ?? c.chunk_overlap;
+  const top_k = patch.top_k ?? c.top_k;
+  const min_similarity = patch.min_similarity ?? c.min_similarity;
+  validateRag(chunk_size, chunk_overlap, top_k, min_similarity);
   if (collections.some((o) => o.id !== c.id && o.name.toLowerCase() === name.toLowerCase()))
     throw new ApiError(409, `Esiste già una raccolta chiamata «${name}».`);
   c.name = name;
   c.description = description;
+  c.chunk_size = chunk_size;
+  c.chunk_overlap = chunk_overlap;
+  c.top_k = top_k;
+  c.min_similarity = min_similarity;
   return clone(view(c));
 }
 
@@ -352,15 +420,21 @@ export function addPath(key: string, raw: string): { job: KbJob } {
   return { job: clone(job) };
 }
 
-export function reindex(key: string): { job: KbJob } {
+export function reindex(key: string, body?: KbReindexBody): { job: KbJob } {
   const c = find(key);
-  const mine = docs.filter((d) => d.collection_id === c.id);
-  const job = newJob(c.id, mine.length);
+  const forceRechunk = Boolean(body?.force_rechunk);
+  const mine = docs.filter((d) => d.collection_id === c.id && d.source !== "caricato");
+  const total = forceRechunk ? mine.length : docs.filter((d) => d.collection_id === c.id).length;
+  const job = newJob(c.id, total);
   jobs.unshift(job);
   setTimeout(() => {
     if (job.state !== "running") return;
     job.done = job.total;
-    job.unchanged = job.total;
+    if (forceRechunk) {
+      job.replaced = mine.length;
+    } else {
+      job.unchanged = job.total;
+    }
     job.state = "done";
   }, 700);
   return { job: clone(job) };
@@ -378,8 +452,8 @@ export function status(): KbStatus {
 
 export function search(body: KbSearchBody): KbSearchResult {
   if (!body.query.trim()) throw new ApiError(400, "Scrivi cosa cercare.");
-  const k = Math.min(Math.max(body.max_results ?? 5, 1), MAX_RESULTS);
   const col = body.collection?.trim() ? find(body.collection) : null;
+  const k = Math.min(Math.max(body.max_results ?? col?.top_k ?? DEFAULT_TOP_K, MIN_TOP_K), MAX_TOP_K);
   const q = tokenize(body.query);
   const hits: KbHit[] = [];
   for (const d of docs) {

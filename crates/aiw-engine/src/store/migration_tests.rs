@@ -246,9 +246,16 @@ CREATE TABLE turn_versions (
 CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
 ";
 
-const STAGES: [&str; 15] = [
+const STAGE_16: &str = "
+ALTER TABLE kb_collections ADD COLUMN chunk_size INTEGER NOT NULL DEFAULT 1200;
+ALTER TABLE kb_collections ADD COLUMN chunk_overlap INTEGER NOT NULL DEFAULT 150;
+ALTER TABLE kb_collections ADD COLUMN top_k INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE kb_collections ADD COLUMN min_similarity REAL NOT NULL DEFAULT 0.25;
+";
+
+const STAGES: [&str; 16] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15,
+    STAGE_15, STAGE_16,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
@@ -278,7 +285,7 @@ fn data_for(stage: usize) -> &'static str {
              INSERT INTO proposals (id, kind, title, noticed, instruction, source, agent_id, status, created_at, expires_at) VALUES ('prop_1', 'task', 'Rivedi le scadenze', 'Una scadenza è vicina', 'Controlla il calendario', 'calendar', 'operator', 'pending', '2026-11-12T08:05:00Z', '2026-11-13T08:05:00Z');"
         }
         5 => {
-            "INSERT INTO kb_collections VALUES ('col_1', 'Contratti', 'Affitti e forniture', '2026-11-12T09:00:00Z');
+            "INSERT INTO kb_collections (id, name, description, created_at) VALUES ('col_1', 'Contratti', 'Affitti e forniture', '2026-11-12T09:00:00Z');
              INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, chunk_count, created_at) VALUES ('doc_1', 'col_1', 'affitto.txt', 'file', 'text/plain', 120, 'abc', 'ready', 1, '2026-11-12T09:01:00Z');
              INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('chk_1', 'doc_1', 0, 'Il canone mensile è di 800 euro');
              INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, created_at) VALUES ('doc_2', 'col_1', 'in-corso.txt', 'file', 'text/plain', 10, 'def', 'indexing', '2026-11-12T09:02:00Z');"
@@ -428,6 +435,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 );
             }
             if stage >= 5 {
+                let col = s.kb_collection("col_1").unwrap().expect("stage 5 collection kept");
+                assert_eq!(col.chunk_size, 1200, "{ctx}: default chunk_size after v16 migration");
+                assert_eq!(col.chunk_overlap, 150, "{ctx}: default chunk_overlap after v16 migration");
+                assert_eq!(col.top_k, 5, "{ctx}: default top_k after v16 migration");
+                assert!((col.min_similarity - 0.25).abs() < 1e-6, "{ctx}: default min_similarity after v16 migration");
                 assert_eq!(s.kb_fts("\"canone\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["chk_1"], "{ctx}");
                 assert_eq!(
                     s.kb_fts("\"can\"*", &KbFilter::default(), 5).unwrap().unwrap(),
@@ -459,7 +471,7 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "INSERT INTO proposals (id, kind, title, noticed, instruction, source, agent_id, status, created_at, expires_at) VALUES ('zz', 'task', 't', 'n', 'i', 's', 'a', 'pending', 'x', 'y');
-                 INSERT INTO kb_collections VALUES ('zz', 'Nuova', '', 'x');
+                 INSERT INTO kb_collections (id, name, description, created_at) VALUES ('zz', 'Nuova', '', 'x');
                  INSERT INTO api_tokens (id, name, kind, salt, hash, prefix, scopes, created_at) VALUES ('zz', 'n', 'gateway', 's', 'h', 'p', '[]', 'x');
                  INSERT INTO memories (id, text, created_at, updated_at) VALUES ('zz', 'nuova', 'x', 'x');",
             )

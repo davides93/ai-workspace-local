@@ -54,7 +54,7 @@ export function DocumentsDrawer({ onClose }: { onClose: () => void }) {
                 )}
                 <AddDocuments collectionId={selected.id} jobs={status.data?.jobs ?? []} developer={false} />
                 <DocumentList collectionId={selected.id} />
-                <SearchBox collectionName={selected.name} />
+                <SearchBox collectionName={selected.name} topK={selected.top_k} />
               </section>
             )}
           </div>

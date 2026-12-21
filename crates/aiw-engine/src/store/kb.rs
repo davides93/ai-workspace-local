@@ -15,12 +15,23 @@ const DOC_COLUMNS: &str =
     "d.id, d.collection_id, d.name, d.source, d.mime, d.size, d.sha256, d.status, d.error, d.chunk_count, d.created_at,
      (SELECT count(*) FROM kb_chunks c WHERE c.document_id = d.id AND c.vector IS NOT NULL)";
 
-/// Lightweight collection identity (`id`, `name`) used for search scoping and prompts
-/// without running document/chunk count subqueries.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Lightweight collection identity (`id`, `name`) and retrieval settings used for search scoping
+/// and prompts without running document/chunk count subqueries.
+#[derive(Debug, Clone, PartialEq)]
 pub struct KbCollectionRef {
     pub id: String,
     pub name: String,
+    pub top_k: usize,
+    pub min_similarity: f32,
+}
+
+/// Per-collection RAG parameters persisted on `kb_collections`.
+#[derive(Debug, Clone, Copy)]
+pub struct KbRagParams {
+    pub chunk_size: usize,
+    pub chunk_overlap: usize,
+    pub top_k: usize,
+    pub min_similarity: f32,
 }
 
 /// A passage with the names needed to show it.
@@ -221,6 +232,27 @@ pub(super) fn migrate_dedup_indexes(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
+/// Idempotently adds per-collection RAG configuration columns to `kb_collections` (schema version 16).
+pub(super) fn migrate_rag_settings(conn: &Connection) -> Result<()> {
+    let existing_cols: std::collections::HashSet<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(kb_collections)").map_err(db)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)?
+    };
+    let add_cols = [
+        ("chunk_size", "ALTER TABLE kb_collections ADD COLUMN chunk_size INTEGER NOT NULL DEFAULT 1200"),
+        ("chunk_overlap", "ALTER TABLE kb_collections ADD COLUMN chunk_overlap INTEGER NOT NULL DEFAULT 150"),
+        ("top_k", "ALTER TABLE kb_collections ADD COLUMN top_k INTEGER NOT NULL DEFAULT 5"),
+        ("min_similarity", "ALTER TABLE kb_collections ADD COLUMN min_similarity REAL NOT NULL DEFAULT 0.25"),
+    ];
+    for (col, sql) in add_cols {
+        if !existing_cols.contains(col) {
+            conn.execute(sql, []).map_err(db)?;
+        }
+    }
+    Ok(())
+}
+
 fn insert_document(conn: &Connection, d: &KbDocument) -> Result<()> {
     conn.execute(
         "INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, error, chunk_count, created_at)
@@ -259,8 +291,18 @@ impl Store {
     pub fn kb_collection_insert(&self, c: &KbCollection) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO kb_collections (id, name, description, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![c.id, c.name, c.description, c.created_at],
+            "INSERT INTO kb_collections (id, name, description, created_at, chunk_size, chunk_overlap, top_k, min_similarity)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                c.id,
+                c.name,
+                c.description,
+                c.created_at,
+                c.chunk_size as i64,
+                c.chunk_overlap as i64,
+                c.top_k as i64,
+                f64::from(c.min_similarity)
+            ],
         )
         .map_err(db)?;
         Ok(())
@@ -273,7 +315,8 @@ impl Store {
             "SELECT k.id, k.name, k.description, k.created_at,
                     (SELECT count(*) FROM kb_documents d WHERE d.collection_id = k.id),
                     (SELECT count(*) FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.collection_id = k.id AND d.status = 'ready'),
-                    (SELECT count(*) FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.collection_id = k.id AND d.status = 'ready' AND c.vector IS NOT NULL)
+                    (SELECT count(*) FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.collection_id = k.id AND d.status = 'ready' AND c.vector IS NOT NULL),
+                    k.chunk_size, k.chunk_overlap, k.top_k, k.min_similarity
              FROM kb_collections k WHERE {cond} ORDER BY k.created_at, k.id"
         );
         let conn = self.conn.lock().unwrap();
@@ -288,33 +331,58 @@ impl Store {
                     documents: r.get::<_, i64>(4)? as usize,
                     chunks: r.get::<_, i64>(5)? as usize,
                     embedded_chunks: r.get::<_, i64>(6)? as usize,
+                    chunk_size: r.get::<_, i64>(7)? as usize,
+                    chunk_overlap: r.get::<_, i64>(8)? as usize,
+                    top_k: r.get::<_, i64>(9)? as usize,
+                    min_similarity: r.get::<_, f64>(10)? as f32,
                 })
             })
             .map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
-    /// All collections as lightweight `(id, name)` references without running count subqueries.
+    /// All collections as lightweight references without running count subqueries.
     pub fn kb_collection_refs(&self) -> Result<Vec<KbCollectionRef>> {
         #[cfg(test)]
         self.kb_scope_queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare("SELECT id, name FROM kb_collections ORDER BY created_at, id").map_err(db)?;
-        let rows = st.query_map([], |r| Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? })).map_err(db)?;
+        let mut st = conn.prepare("SELECT id, name, top_k, min_similarity FROM kb_collections ORDER BY created_at, id").map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(KbCollectionRef {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    top_k: r.get::<_, i64>(2)? as usize,
+                    min_similarity: r.get::<_, f64>(3)? as f32,
+                })
+            })
+            .map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
-    /// Lightweight `(id, name)` references for the listed collection ids that exist.
+    /// Lightweight references for the listed collection ids that exist.
     pub fn kb_collection_refs_by_ids(&self, ids: &[String]) -> Result<Vec<KbCollectionRef>> {
         #[cfg(test)]
         self.kb_scope_queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if ids.is_empty() {
             return Ok(vec![]);
         }
-        let sql = format!("SELECT id, name FROM kb_collections WHERE id IN ({}) ORDER BY created_at, id", vec!["?"; ids.len()].join(","));
+        let sql = format!(
+            "SELECT id, name, top_k, min_similarity FROM kb_collections WHERE id IN ({}) ORDER BY created_at, id",
+            vec!["?"; ids.len()].join(",")
+        );
         let conn = self.conn.lock().unwrap();
         let mut st = conn.prepare(&sql).map_err(db)?;
-        let rows = st.query_map(params_from_iter(ids.iter()), |r| Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? })).map_err(db)?;
+        let rows = st
+            .query_map(params_from_iter(ids.iter()), |r| {
+                Ok(KbCollectionRef {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    top_k: r.get::<_, i64>(2)? as usize,
+                    min_similarity: r.get::<_, f64>(3)? as f32,
+                })
+            })
+            .map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
@@ -322,8 +390,13 @@ impl Store {
     pub fn kb_collection_ref(&self, id_or_name: &str) -> Result<Option<KbCollectionRef>> {
         let conn = self.conn.lock().unwrap();
         if let Some(c) = conn
-            .query_row("SELECT id, name FROM kb_collections WHERE id = ?1", [id_or_name], |r| {
-                Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? })
+            .query_row("SELECT id, name, top_k, min_similarity FROM kb_collections WHERE id = ?1", [id_or_name], |r| {
+                Ok(KbCollectionRef {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    top_k: r.get::<_, i64>(2)? as usize,
+                    min_similarity: r.get::<_, f64>(3)? as f32,
+                })
             })
             .optional()
             .map_err(db)?
@@ -331,9 +404,16 @@ impl Store {
             return Ok(Some(c));
         }
         conn.query_row(
-            "SELECT id, name FROM kb_collections WHERE lower(name) = lower(?1) ORDER BY created_at, id LIMIT 1",
+            "SELECT id, name, top_k, min_similarity FROM kb_collections WHERE lower(name) = lower(?1) ORDER BY created_at, id LIMIT 1",
             [id_or_name],
-            |r| Ok(KbCollectionRef { id: r.get(0)?, name: r.get(1)? }),
+            |r| {
+                Ok(KbCollectionRef {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    top_k: r.get::<_, i64>(2)? as usize,
+                    min_similarity: r.get::<_, f64>(3)? as f32,
+                })
+            },
         )
         .optional()
         .map_err(db)
@@ -377,10 +457,23 @@ impl Store {
         Ok(self.collections_where("lower(k.name) = lower(?)", &[name])?.into_iter().next())
     }
 
-    pub fn kb_collection_update(&self, id: &str, name: &str, description: &str) -> Result<bool> {
+    pub fn kb_collection_update(&self, id: &str, name: &str, description: &str, rag: KbRagParams) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
-            .execute("UPDATE kb_collections SET name = ?2, description = ?3 WHERE id = ?1", params![id, name, description])
+            .execute(
+                "UPDATE kb_collections
+                 SET name = ?2, description = ?3, chunk_size = ?4, chunk_overlap = ?5, top_k = ?6, min_similarity = ?7
+                 WHERE id = ?1",
+                params![
+                    id,
+                    name,
+                    description,
+                    rag.chunk_size as i64,
+                    rag.chunk_overlap as i64,
+                    rag.top_k as i64,
+                    f64::from(rag.min_similarity)
+                ],
+            )
             .map_err(db)?
             > 0)
     }
@@ -442,6 +535,19 @@ impl Store {
         batch: &[KbPreparedDocument],
         uploaded_source: &str,
     ) -> Result<Vec<KbIngestOutcome>> {
+        self.kb_ingest_batch_with_force(collection_id, batch, uploaded_source, false)
+    }
+
+    /// Like [`Store::kb_ingest_batch`], but when `force_rechunk` is true, local-path documents
+    /// (`item.source != uploaded_source`) bypass SHA-256 deduplication so their passages are
+    /// rebuilt with updated chunking parameters.
+    pub fn kb_ingest_batch_with_force(
+        &self,
+        collection_id: &str,
+        batch: &[KbPreparedDocument],
+        uploaded_source: &str,
+        force_rechunk: bool,
+    ) -> Result<Vec<KbIngestOutcome>> {
         if batch.is_empty() {
             return Ok(Vec::new());
         }
@@ -450,19 +556,22 @@ impl Store {
         let mut outcomes = Vec::with_capacity(batch.len());
 
         for item in batch {
-            // Same content already there: nothing to do (unless that attempt had failed).
-            let by_hash: Option<(String, String)> = {
-                let mut st = tx
-                    .prepare_cached("SELECT id, status FROM kb_documents WHERE collection_id = ?1 AND sha256 = ?2 LIMIT 1")
-                    .map_err(db)?;
-                st.query_row(params![collection_id, item.sha256], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?
-            };
-            if let Some((existing_id, status)) = by_hash {
-                if status != "failed" {
-                    outcomes.push(KbIngestOutcome::Unchanged);
-                    continue;
+            // Same content already there: nothing to do (unless that attempt had failed or
+            // force_rechunk is requested for a local-path file).
+            if !(force_rechunk && item.source != uploaded_source) {
+                let by_hash: Option<(String, String)> = {
+                    let mut st = tx
+                        .prepare_cached("SELECT id, status FROM kb_documents WHERE collection_id = ?1 AND sha256 = ?2 LIMIT 1")
+                        .map_err(db)?;
+                    st.query_row(params![collection_id, item.sha256], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?
+                };
+                if let Some((existing_id, status)) = by_hash {
+                    if status != "failed" {
+                        outcomes.push(KbIngestOutcome::Unchanged);
+                        continue;
+                    }
+                    tx.prepare_cached("DELETE FROM kb_documents WHERE id = ?1").map_err(db)?.execute([&existing_id]).map_err(db)?;
                 }
-                tx.prepare_cached("DELETE FROM kb_documents WHERE id = ?1").map_err(db)?.execute([&existing_id]).map_err(db)?;
             }
 
             // A changed file at the same path takes the place of the old document.
@@ -609,10 +718,15 @@ impl Store {
     /// order, reading keyset-paginated batches so the connection lock is released between batches
     /// and decoding/scoring runs outside the mutex.
     pub fn kb_scan_vectors(&self, f: &KbFilter, model: &str, mut each: impl FnMut(&str, &[f32])) -> Result<()> {
+        self.kb_scan_vectors_with_collection(f, model, |id, _collection_id, vec| each(id, vec))
+    }
+
+    /// Like [`Store::kb_scan_vectors`], also passing the owning `collection_id` to `each`.
+    pub fn kb_scan_vectors_with_collection(&self, f: &KbFilter, model: &str, mut each: impl FnMut(&str, &str, &[f32])) -> Result<()> {
         const BATCH_SIZE: usize = 256;
         let (cond, filter_args) = where_of(f);
         let sql = format!(
-            "SELECT c.rid, c.id, c.vector FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+            "SELECT c.rid, c.id, d.collection_id, c.vector FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
              WHERE {cond} AND c.vector IS NOT NULL AND c.embedding_model = ? AND c.rid > ?
              ORDER BY c.rid LIMIT ?"
         );
@@ -623,10 +737,10 @@ impl Store {
             args.push(rusqlite::types::Value::Integer(last_rid));
             args.push(rusqlite::types::Value::Integer(BATCH_SIZE as i64));
 
-            let batch: Vec<(i64, String, Vec<u8>)> = {
+            let batch: Vec<(i64, String, String, Vec<u8>)> = {
                 let conn = self.conn.lock().unwrap();
                 let mut st = conn.prepare(&sql).map_err(db)?;
-                let rows = st.query_map(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db)?;
+                let rows = st.query_map(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(db)?;
                 rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?
             };
             let batch_len = batch.len();
@@ -634,8 +748,8 @@ impl Store {
                 break;
             }
             last_rid = batch.last().unwrap().0;
-            for (_, id, blob) in batch {
-                each(&id, &blob_to_f32(&blob));
+            for (_, id, col_id, blob) in batch {
+                each(&id, &col_id, &blob_to_f32(&blob));
             }
             if batch_len < BATCH_SIZE {
                 break;
@@ -723,6 +837,10 @@ mod tests {
             documents: 0,
             chunks: 0,
             embedded_chunks: 0,
+            chunk_size: aiw_core::api::DEFAULT_KB_CHUNK_SIZE,
+            chunk_overlap: aiw_core::api::DEFAULT_KB_CHUNK_OVERLAP,
+            top_k: aiw_core::api::DEFAULT_KB_TOP_K,
+            min_similarity: aiw_core::api::DEFAULT_KB_MIN_SIMILARITY,
         }
     }
 
@@ -869,10 +987,31 @@ mod tests {
         let all = s.kb_collection_refs().unwrap();
         assert_eq!(
             all,
-            vec![KbCollectionRef { id: "c1".into(), name: "Alfa".into() }, KbCollectionRef { id: "c2".into(), name: "Beta".into() }]
+            vec![
+                KbCollectionRef {
+                    id: "c1".into(),
+                    name: "Alfa".into(),
+                    top_k: aiw_core::api::DEFAULT_KB_TOP_K,
+                    min_similarity: aiw_core::api::DEFAULT_KB_MIN_SIMILARITY,
+                },
+                KbCollectionRef {
+                    id: "c2".into(),
+                    name: "Beta".into(),
+                    top_k: aiw_core::api::DEFAULT_KB_TOP_K,
+                    min_similarity: aiw_core::api::DEFAULT_KB_MIN_SIMILARITY,
+                },
+            ]
         );
         let subset = s.kb_collection_refs_by_ids(&["c2".into(), "missing".into()]).unwrap();
-        assert_eq!(subset, vec![KbCollectionRef { id: "c2".into(), name: "Beta".into() }]);
+        assert_eq!(
+            subset,
+            vec![KbCollectionRef {
+                id: "c2".into(),
+                name: "Beta".into(),
+                top_k: aiw_core::api::DEFAULT_KB_TOP_K,
+                min_similarity: aiw_core::api::DEFAULT_KB_MIN_SIMILARITY,
+            }]
+        );
         assert!(s.kb_collection_refs_by_ids(&[]).unwrap().is_empty());
         assert_eq!(s.kb_collection_ref("c1").unwrap().unwrap().name, "Alfa");
         assert_eq!(s.kb_collection_ref("BETA").unwrap().unwrap().id, "c2");

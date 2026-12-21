@@ -69,6 +69,7 @@ import type {
   KbCollectionCreate,
   KbCollectionPatch,
   KbDocument,
+  KbReindexBody,
   KbSearchBody,
   KbSearchResult,
   KbStatus,
@@ -834,8 +835,10 @@ export class HttpTransport implements Transport {
       { path },
       { timeoutMs: LONG_TIMEOUT_MS },
     );
-  reindexKbCollection = (collectionId: string) =>
-    this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, {}, { timeoutMs: LONG_TIMEOUT_MS });
+  reindexKbCollection = (collectionId: string, body?: KbReindexBody) =>
+    this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, body ?? {}, {
+      timeoutMs: LONG_TIMEOUT_MS,
+    });
   deleteKbDocument = (id: string) => this.req<void>("DELETE", `/kb/documents/${enc(id)}`);
   kbSearch = (body: KbSearchBody) => this.req<KbSearchResult>("POST", "/kb/search", body);
   kbStatus = () => this.req<KbStatus>("GET", "/kb/status");

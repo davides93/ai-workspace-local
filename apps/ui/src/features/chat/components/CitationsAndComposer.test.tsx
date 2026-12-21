@@ -168,6 +168,10 @@ describe("Composer # collection scoping", () => {
       documents: 4,
       chunks: 24,
       embedded_chunks: 24,
+      chunk_size: 1200,
+      chunk_overlap: 150,
+      top_k: 5,
+      min_similarity: 0.25,
       created_at: "2026-12-16T10:00:00Z",
     },
     {
@@ -177,6 +181,10 @@ describe("Composer # collection scoping", () => {
       documents: 2,
       chunks: 11,
       embedded_chunks: 11,
+      chunk_size: 1200,
+      chunk_overlap: 150,
+      top_k: 5,
+      min_similarity: 0.25,
       created_at: "2026-12-16T10:00:00Z",
     },
   ];

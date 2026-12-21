@@ -48,7 +48,7 @@ fn themes() -> Embedder {
 }
 
 fn col(e: &Engine, name: &str) -> aiw_core::api::KbCollection {
-    e.kb_create_collection(KbCollectionCreate { name: name.into(), description: None }).unwrap()
+    e.kb_create_collection(KbCollectionCreate { name: name.into(), ..Default::default() }).unwrap()
 }
 
 async fn add_files(e: &Engine, c: &str, files: Vec<AttachmentUpload>) -> aiw_core::api::KbJob {
@@ -207,7 +207,7 @@ fn the_tool_text_numbers_the_passages_with_their_document_and_part() {
 async fn text_and_pdf_are_indexed_and_the_same_content_is_not_added_twice() {
     let (e, _d, _w) = engine(vec![]).await;
     let c = col(&e, "Casa");
-    assert!(matches!(e.kb_create_collection(KbCollectionCreate { name: "casa".into(), description: None }), Err(Error::Conflict(_))));
+    assert!(matches!(e.kb_create_collection(KbCollectionCreate { name: "casa".into(), ..Default::default() }), Err(Error::Conflict(_))));
     let job = add_files(
         &e,
         &c.id,
@@ -584,14 +584,17 @@ async fn deleting_a_document_or_a_collection_removes_its_passages_from_search() 
     assert_eq!(e.kb_search("pasta", None, 5).await.unwrap().hits.len(), 1);
     // Renaming keeps the documents, a taken name is a conflict.
     let r = e
-        .kb_update_collection(&b.id, aiw_core::api::KbCollectionPatch { name: Some("Ricette".into()), description: Some("di casa".into()) })
+        .kb_update_collection(
+            &b.id,
+            aiw_core::api::KbCollectionPatch { name: Some("Ricette".into()), description: Some("di casa".into()), ..Default::default() },
+        )
         .unwrap();
     assert_eq!((r.name.as_str(), r.description.as_str(), r.documents), ("Ricette", "di casa", 1));
     let other = col(&e, "Altra");
-    let taken = e.kb_update_collection(&other.id, aiw_core::api::KbCollectionPatch { name: Some("ricette".into()), description: None });
+    let taken = e.kb_update_collection(&other.id, aiw_core::api::KbCollectionPatch { name: Some("ricette".into()), ..Default::default() });
     assert!(matches!(taken, Err(Error::Conflict(_))));
-    assert!(matches!(e.kb_create_collection(KbCollectionCreate { name: "  ".into(), description: None }), Err(Error::Invalid(_))));
-    assert!(matches!(e.kb_create_collection(KbCollectionCreate { name: "x".repeat(81), description: None }), Err(Error::Invalid(_))));
+    assert!(matches!(e.kb_create_collection(KbCollectionCreate { name: "  ".into(), ..Default::default() }), Err(Error::Invalid(_))));
+    assert!(matches!(e.kb_create_collection(KbCollectionCreate { name: "x".repeat(81), ..Default::default() }), Err(Error::Invalid(_))));
 }
 
 // ------------------------------------------------------------------ the agent tool
@@ -1105,4 +1108,130 @@ async fn scoped_run_keeps_clean_title_and_topic_and_propagates_allowlist_to_suba
         sub_after_scoped.contains("alfa.txt") && sub_after_scoped.contains("beta.txt") && !sub_after_scoped.contains("gamma.txt"),
         "{sub_after_scoped}"
     );
+}
+
+#[tokio::test]
+async fn rag_settings_validation_rejects_out_of_range_values() {
+    let (e, _d, _w) = engine(vec![]).await;
+    // Valid custom settings on create.
+    let c = e
+        .kb_create_collection(KbCollectionCreate {
+            name: "Custom".into(),
+            description: None,
+            chunk_size: Some(800),
+            chunk_overlap: Some(80),
+            top_k: Some(12),
+            min_similarity: Some(0.4),
+        })
+        .unwrap();
+    assert_eq!((c.chunk_size, c.chunk_overlap, c.top_k), (800, 80, 12));
+    assert!((c.min_similarity - 0.4).abs() < 1e-6);
+
+    // Invalid bounds on create.
+    for bad in [
+        KbCollectionCreate { name: "Bad1".into(), chunk_size: Some(199), ..Default::default() },
+        KbCollectionCreate { name: "Bad2".into(), chunk_size: Some(4001), ..Default::default() },
+        KbCollectionCreate { name: "Bad3".into(), chunk_size: Some(400), chunk_overlap: Some(400), ..Default::default() },
+        KbCollectionCreate { name: "Bad4".into(), chunk_size: Some(400), chunk_overlap: Some(500), ..Default::default() },
+        KbCollectionCreate { name: "Bad5".into(), top_k: Some(0), ..Default::default() },
+        KbCollectionCreate { name: "Bad6".into(), top_k: Some(31), ..Default::default() },
+        KbCollectionCreate { name: "Bad7".into(), min_similarity: Some(-0.01), ..Default::default() },
+        KbCollectionCreate { name: "Bad8".into(), min_similarity: Some(1.01), ..Default::default() },
+        KbCollectionCreate { name: "Bad9".into(), min_similarity: Some(f32::NAN), ..Default::default() },
+    ] {
+        assert!(matches!(e.kb_create_collection(bad), Err(Error::Invalid(_))));
+    }
+
+    // Invalid patch combining new chunk_size with existing chunk_overlap.
+    let updated = e
+        .kb_update_collection(
+            &c.id,
+            aiw_core::api::KbCollectionPatch { chunk_size: Some(500), chunk_overlap: Some(400), ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!((updated.chunk_size, updated.chunk_overlap), (500, 400));
+    assert!(matches!(
+        e.kb_update_collection(&c.id, aiw_core::api::KbCollectionPatch { chunk_size: Some(300), ..Default::default() }),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn rag_settings_apply_to_chunking_search_and_force_rechunk_reindex() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "Manuali");
+    let dir = tempfile::tempdir().unwrap();
+    let long_para = |tag: &str| format!("{tag} {}", "parola ".repeat(70));
+    let body = (0..6).map(|i| long_para(&format!("sezione{i} alfa"))).collect::<Vec<_>>().join("\n\n");
+    let file_path = dir.path().join("manuale.txt");
+    std::fs::write(&file_path, &body).unwrap();
+
+    // Ingest with default chunk_size=1200.
+    let j1 = add_path(&e, &c.id, &file_path).await;
+    assert_eq!(j1.added, 1);
+    let docs_before = e.kb_documents(&c.id).unwrap();
+    let chunks_before = docs_before[0].chunks;
+    assert!(chunks_before >= 2, "expected multiple passages at default chunk_size: {chunks_before}");
+
+    // Update chunk_size=300, chunk_overlap=30, top_k=2.
+    let patched = e
+        .kb_update_collection(
+            &c.id,
+            aiw_core::api::KbCollectionPatch {
+                chunk_size: Some(300),
+                chunk_overlap: Some(30),
+                top_k: Some(2),
+                min_similarity: Some(0.25),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!((patched.chunk_size, patched.chunk_overlap, patched.top_k), (300, 30, 2));
+
+    // Normal reindex skips unchanged SHA-256 local files.
+    let r_normal = e.kb_reindex(&c.id).unwrap();
+    e.kb_wait_idle().await;
+    let j_normal = e.kb_job(&r_normal.job.id).unwrap();
+    assert_eq!((j_normal.unchanged, j_normal.replaced), (1, 0));
+    assert_eq!(e.kb_documents(&c.id).unwrap()[0].chunks, chunks_before);
+
+    // Force-rechunk reindex re-chunks unchanged local files with the new chunk_size=300.
+    let r_force = e.kb_reindex_with(&c.id, true).unwrap();
+    e.kb_wait_idle().await;
+    let j_force = e.kb_job(&r_force.job.id).unwrap();
+    assert_eq!((j_force.unchanged, j_force.replaced), (0, 1));
+    let chunks_after = e.kb_documents(&c.id).unwrap()[0].chunks;
+    assert!(chunks_after > chunks_before, "expected more passages with chunk_size=300: {chunks_after} vs {chunks_before}");
+
+    // Search without explicit limit respects collection top_k=2 immediately.
+    let res2 = e.kb_search_opt("alfa", Some(&c.id), None).await.unwrap();
+    assert_eq!(res2.hits.len(), 2);
+
+    // Agent kb_search without max_results also respects collection top_k=2.
+    let tool_res = e.kb_tool_with(std::slice::from_ref(&c.id), &json!({"query": "alfa"}), Embedder::Off).await.unwrap();
+    assert_eq!(tool_res.hits.len(), 2);
+
+    // Raising top_k to 4 takes effect immediately without reindex.
+    e.kb_update_collection(&c.id, aiw_core::api::KbCollectionPatch { top_k: Some(4), ..Default::default() }).unwrap();
+    let res4 = e.kb_search_opt("alfa", Some(&c.id), None).await.unwrap();
+    assert_eq!(res4.hits.len(), 4);
+}
+
+#[tokio::test]
+async fn collection_min_similarity_filters_semantic_matches_immediately() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "Temi");
+    // Mixed-topic passage has vector [1.0, 1.0, 0.0, 0.05]; query "micio" has [1.0, 0.0, 0.0, 0.05] -> cosine ~0.71.
+    add_files(&e, &c.id, vec![up("felino.txt", b"Il felino beve espresso sul tappeto.")]).await;
+    e.embed_pending(themes()).await.unwrap();
+
+    // At default 0.25, "micio" semantically matches felino.txt.
+    let low = e.kb_search_scoped_opt("micio", Some(&c.id), None, &[], themes()).await.unwrap();
+    assert_eq!(low.hits.len(), 1);
+    assert_eq!(low.hits[0].document_name, "felino.txt");
+
+    // Raising min_similarity to 0.9 filters out the ~0.71 match immediately without reindex.
+    e.kb_update_collection(&c.id, aiw_core::api::KbCollectionPatch { min_similarity: Some(0.9), ..Default::default() }).unwrap();
+    let high = e.kb_search_scoped_opt("micio", Some(&c.id), None, &[], themes()).await.unwrap();
+    assert!(high.hits.is_empty(), "min_similarity=0.9 should filter out ~0.71 vectors: {:?}", high.hits);
 }

@@ -1739,6 +1739,31 @@ pub struct MemoryHit {
 
 // ---------------------------------------------------------------- knowledge base
 
+/// Default target passage size (characters) for a knowledge-base collection.
+pub const DEFAULT_KB_CHUNK_SIZE: usize = 1_200;
+/// Default overlap (characters) repeated between consecutive passages.
+pub const DEFAULT_KB_CHUNK_OVERLAP: usize = 150;
+/// Default number of passages returned by a collection search.
+pub const DEFAULT_KB_TOP_K: usize = 5;
+/// Default minimum cosine similarity threshold for semantic matches.
+pub const DEFAULT_KB_MIN_SIMILARITY: f32 = 0.25;
+
+fn default_kb_chunk_size() -> usize {
+    DEFAULT_KB_CHUNK_SIZE
+}
+
+fn default_kb_chunk_overlap() -> usize {
+    DEFAULT_KB_CHUNK_OVERLAP
+}
+
+fn default_kb_top_k() -> usize {
+    DEFAULT_KB_TOP_K
+}
+
+fn default_kb_min_similarity() -> f32 {
+    DEFAULT_KB_MIN_SIMILARITY
+}
+
 /// A set of documents the assistant can search (the local knowledge base).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KbCollection {
@@ -1756,6 +1781,18 @@ pub struct KbCollection {
     /// Passages that also have a vector for the current embedding model.
     #[serde(default)]
     pub embedded_chunks: usize,
+    /// Target passage size in characters (`200..=4000`).
+    #[serde(default = "default_kb_chunk_size")]
+    pub chunk_size: usize,
+    /// Overlap in characters repeated between consecutive passages (`0..chunk_size`).
+    #[serde(default = "default_kb_chunk_overlap")]
+    pub chunk_overlap: usize,
+    /// Default maximum number of passages returned per search (`1..=30`).
+    #[serde(default = "default_kb_top_k")]
+    pub top_k: usize,
+    /// Minimum cosine similarity threshold for semantic retrieval (`0.0..=1.0`).
+    #[serde(default = "default_kb_min_similarity")]
+    pub min_similarity: f32,
 }
 
 /// Body of `POST /api/kb/collections`.
@@ -1764,6 +1801,14 @@ pub struct KbCollectionCreate {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub chunk_size: Option<usize>,
+    #[serde(default)]
+    pub chunk_overlap: Option<usize>,
+    #[serde(default)]
+    pub top_k: Option<usize>,
+    #[serde(default)]
+    pub min_similarity: Option<f32>,
 }
 
 /// Body of `PATCH /api/kb/collections/{id}`.
@@ -1773,6 +1818,22 @@ pub struct KbCollectionPatch {
     pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub chunk_size: Option<usize>,
+    #[serde(default)]
+    pub chunk_overlap: Option<usize>,
+    #[serde(default)]
+    pub top_k: Option<usize>,
+    #[serde(default)]
+    pub min_similarity: Option<f32>,
+}
+
+/// Body of `POST /api/kb/collections/{id}/reindex`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbReindexBody {
+    /// When true, re-chunks local-path files even if their SHA-256 content has not changed.
+    #[serde(default)]
+    pub force_rechunk: bool,
 }
 
 /// One document of a collection.
