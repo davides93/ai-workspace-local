@@ -60,4 +60,21 @@ describe("ErrorBoundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(screen.getByText("Route recovered")).toBeInTheDocument();
   });
+
+  it("silently isolates overlay failures in overlay scope without rendering a full-page error", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(
+      <div>
+        <main>Main content stays intact</main>
+        <ErrorBoundary scope="overlay">
+          <Boom />
+        </ErrorBoundary>
+      </div>,
+    );
+
+    expect(screen.getByRole("main")).toHaveTextContent("Main content stays intact");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(errorSpy).toHaveBeenCalled();
+  });
 });

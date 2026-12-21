@@ -50,9 +50,31 @@ function measure(dir) {
     .reduce((n, [, gz]) => n + gz, 0);
   const maxLocaleCoreGzip = localeCoreChunks[0]?.gzip ?? 0;
   const bootGzip = entryJsGzip + entryCssGzip + maxLocaleCoreGzip;
+  const entryCssContent = relFiles
+    .filter((rel) => /^index-.+\.css$/.test(path.basename(rel)))
+    .map((rel) => readFileSync(path.join(abs, rel), "utf8"))
+    .join("\n");
 
-  return { total, gzip, files: files.length, relFiles, biggest, localeCoreChunks, maxLocaleCoreGzip, bootGzip };
+  return {
+    total,
+    gzip,
+    files: files.length,
+    relFiles,
+    biggest,
+    localeCoreChunks,
+    maxLocaleCoreGzip,
+    entryJsGzip,
+    entryCssGzip,
+    bootGzip,
+    entryCssContent,
+  };
 }
+
+const LAZY_OVERLAY_CSS_SELECTORS = [".apv-banner", ".ask-banner", ".view-bar", ".ib-card"];
+const hasCssSelectorRule = (css, selector) => {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}(?=[\\s,{:.\\[#])`).test(css);
+};
 
 const problems = [];
 let measured = 0;
@@ -65,7 +87,7 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
   measured++;
   const bootNote =
     budget.bootGzip !== undefined
-      ? `, boot ${kb(m.bootGzip)} gzip (budget ${kb(budget.bootGzip)}), locale core ${kb(m.maxLocaleCoreGzip)} gzip (budget ${kb(budget.localeCoreGzip)})`
+      ? `, boot ${kb(m.bootGzip)} gzip (budget ${kb(budget.bootGzip)}; entry JS ${kb(m.entryJsGzip)}, entry CSS ${kb(m.entryCssGzip)}), locale core ${kb(m.maxLocaleCoreGzip)} gzip (budget ${kb(budget.localeCoreGzip)})`
       : "";
   console.log(
     `${dir}: ${m.files} files, ${kb(m.total)} on disk (budget ${kb(budget.total)}), ${kb(m.gzip)} gzip (budget ${kb(budget.gzip)})${bootNote}; biggest ${m.biggest.f} ${kb(m.biggest.size)}`,
@@ -87,6 +109,16 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
       }
     }
   }
+  if (budget.entryJsGzip !== undefined && m.entryJsGzip > budget.entryJsGzip) {
+    problems.push(
+      `${dir}: entry JS gzip is ${m.entryJsGzip} bytes, over the budget of ${budget.entryJsGzip} (+${m.entryJsGzip - budget.entryJsGzip})`,
+    );
+  }
+  if (budget.entryCssGzip !== undefined && m.entryCssGzip > budget.entryCssGzip) {
+    problems.push(
+      `${dir}: entry CSS gzip is ${m.entryCssGzip} bytes, over the budget of ${budget.entryCssGzip} (+${m.entryCssGzip - budget.entryCssGzip})`,
+    );
+  }
   if (budget.bootGzip !== undefined && m.bootGzip > budget.bootGzip) {
     problems.push(
       `${dir}: boot-critical gzip is ${m.bootGzip} bytes, over the budget of ${budget.bootGzip} (+${m.bootGzip - budget.bootGzip})`,
@@ -96,6 +128,12 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
     const leaked = m.relFiles.filter((f) => /^(mock|scenario)([-_.].*)?\.js$/i.test(path.basename(f)));
     if (leaked.length > 0) {
       problems.push(`${dir}: unexpected mock/scenario chunk(s) emitted in production build: ${leaked.join(", ")}`);
+    }
+    const leakedSelectors = LAZY_OVERLAY_CSS_SELECTORS.filter((sel) => hasCssSelectorRule(m.entryCssContent, sel));
+    if (leakedSelectors.length > 0) {
+      problems.push(
+        `${dir}: lazy overlay CSS selector(s) leaked into entry index-*.css: ${leakedSelectors.join(", ")}`,
+      );
     }
   }
 }

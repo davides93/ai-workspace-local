@@ -1,13 +1,11 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ApprovalsCenter } from "../features/approvals/ApprovalsCenter";
 import { AskCenter } from "../features/ask/AskCenter";
 import { ViewRequestPrompt } from "../features/browser/ViewRequestPrompt";
 import { hasTemporaryChatParam, isMarkedEphemeral, openTemporaryChat } from "../features/chat/openTemporaryChat";
-import { CollaboratorsSheet } from "../features/collaborators/CollaboratorsSheet";
 import { onOpenCollaboratorsSheet } from "../features/collaborators/openCollaboratorsSheet";
 import { McpElicitationCenter } from "../features/mcp/McpElicitationCenter";
 import { useDownloadsWatcher } from "../features/models/api";
-import { PairingScreen } from "../features/pairing/PairingScreen";
 import { t, useLocale } from "../shared/i18n";
 import { rememberChatSession } from "../shared/lib/navMemory";
 import { useHotkey } from "../shared/lib/useHotkey";
@@ -15,7 +13,6 @@ import { useConnection } from "../shared/query/system";
 import { useWorkspaceEvents } from "../shared/query/workspaceEvents";
 import { Button, EmptyState, PageSkeleton, ToastHost } from "../shared/ui";
 import { hasNavigation, routeLabel } from "./navigation";
-import { CommandPalette } from "./palette/CommandPalette";
 import { onOpenPalette } from "./palette/openPalette";
 import { useCommands } from "./palette/useCommands";
 import { routeGate, SIMPLE_HOME } from "./routeGate";
@@ -23,13 +20,21 @@ import { Link, navigate, RouteProvider, useRoute } from "./router";
 import { ROUTES } from "./routes";
 import { ConnectionBanner, DemoBanner } from "./shell/Banners";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
-import { KillSwitchDialog } from "./shell/KillSwitchDialog";
-import { MoreSheet } from "./shell/MoreSheet";
 import { type MenuSection, onOpenMenu } from "./shell/openMenu";
 import { Rail } from "./shell/Rail";
 import { TabBar } from "./shell/TabBar";
 import { useLanguage } from "./useLanguage";
 import { useUiMode } from "./useUiMode";
+
+const PairingScreen = lazy(() =>
+  import("../features/pairing/PairingScreen").then((m) => ({ default: m.PairingScreen })),
+);
+const MoreSheet = lazy(() => import("./shell/MoreSheet").then((m) => ({ default: m.MoreSheet })));
+const CollaboratorsSheet = lazy(() =>
+  import("../features/collaborators/CollaboratorsSheet").then((m) => ({ default: m.CollaboratorsSheet })),
+);
+const CommandPalette = lazy(() => import("./palette/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const KillSwitchDialog = lazy(() => import("./shell/KillSwitchDialog").then((m) => ({ default: m.KillSwitchDialog })));
 export function App() {
   const resolved = useRoute(ROUTES);
   const { needsPairing } = useConnection();
@@ -254,20 +259,42 @@ export function App() {
         }}
       />
       {moreOpen && (
-        <MoreSheet
-          current={current}
-          focusSection={moreSection}
-          onClose={() => {
-            setMoreOpen(false);
-            setMoreSection(undefined);
-          }}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onKill={openKillDialog}
-        />
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <MoreSheet
+              current={current}
+              focusSection={moreSection}
+              onClose={() => {
+                setMoreOpen(false);
+                setMoreSection(undefined);
+              }}
+              onOpenPalette={() => setPaletteOpen(true)}
+              onKill={openKillDialog}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
-      {collabOpen && <CollaboratorsSheet onClose={() => setCollabOpen(false)} />}
-      {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
-      {killDialogOpen && <KillSwitchDialog onClose={() => setKillDialogOpen(false)} />}
+      {collabOpen && (
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <CollaboratorsSheet onClose={() => setCollabOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {paletteOpen && (
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {killDialogOpen && (
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <KillSwitchDialog onClose={() => setKillDialogOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
       <ViewRequestPrompt />
       <ToastHost />
     </div>

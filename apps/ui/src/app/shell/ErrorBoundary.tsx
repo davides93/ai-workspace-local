@@ -5,11 +5,11 @@ import { Button, ErrorState, Icon } from "../../shared/ui";
 
 type ErrorBoundaryProps = {
   children: ReactNode;
-  scope?: "route" | "app";
+  scope?: "route" | "app" | "overlay";
   onReload?: () => void;
 };
 
-/** Catches render errors (and failed lazy chunks) of one view or the full shell. */
+/** Catches render errors (and failed lazy chunks) of one view, an overlay, or the full shell. */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknown }> {
   state = { error: null as unknown };
 
@@ -18,15 +18,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknow
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.error(
-      this.props.scope === "app" ? "Errore nel workspace" : "Errore nella vista",
-      error,
-      info.componentStack,
-    );
+    const label =
+      this.props.scope === "app"
+        ? "Errore nel workspace"
+        : this.props.scope === "overlay"
+          ? "Errore nell'overlay"
+          : "Errore nella vista";
+    console.error(label, error, info.componentStack);
   }
 
   render() {
     if (this.state.error === null) return this.props.children;
+    if (this.props.scope === "overlay") return null;
     if (this.props.scope === "app") {
       return (
         <div className="boot" role="alert">

@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { openCollaboratorsSheet } from "../../features/collaborators/openCollaboratorsSheet";
-import { ContainerSetup } from "../../features/containers/ContainerSetup";
 import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
@@ -32,8 +30,16 @@ import { Link } from "../router";
 import { GROUPS, ROUTES, type RouteId, routeHref } from "../routes";
 import { useUiMode } from "../useUiMode";
 import { DeviceChip } from "./DeviceChip";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { KillSwitch } from "./KillSwitch";
 import type { MenuSection } from "./openMenu";
+
+const PhoneBrowserView = lazy(() =>
+  import("../../features/browser/PhoneBrowserView").then((m) => ({ default: m.PhoneBrowserView })),
+);
+const ContainerSetup = lazy(() =>
+  import("../../features/containers/ContainerSetup").then((m) => ({ default: m.ContainerSetup })),
+);
 
 export const MORE_SHEET_NAMESPACES: readonly I18nNamespace[] = [
   "browser",
@@ -364,8 +370,20 @@ export function MoreSheet({
           )}
         </div>
       </Sheet>
-      {watch && namespacesReady && <PhoneBrowserView onClose={() => setWatch(false)} />}
-      {containers && namespacesReady && <ContainerSetup onClose={() => setContainers(false)} />}
+      {watch && namespacesReady && (
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <PhoneBrowserView onClose={() => setWatch(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {containers && namespacesReady && (
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <ContainerSetup onClose={() => setContainers(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
     </>
   );
 }
