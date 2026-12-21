@@ -10,9 +10,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-#[cfg(test)]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// One row of the `runs` table.
@@ -71,7 +69,6 @@ pub struct Store {
     kb_scope_queries: AtomicUsize,
     #[cfg(test)]
     kb_batch_commits: AtomicUsize,
-    #[cfg(test)]
     query_count: AtomicUsize,
     /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
     a2a_get_count: AtomicU64,
@@ -105,13 +102,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 15] = [
+const MIGRATIONS: [(i64, &str, Step); 16] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -130,6 +127,7 @@ const MIGRATIONS: [(i64, &str, Step); 15] = [
     (13, "indice degli eventi immagine per sessione", migrate_v13),
     (14, "indice su run_id e ts per audit", migrate_v14),
     (15, "versioni dei turni per modifica e rigenerazione", migrate_v15),
+    (16, "indici su documents(id, kind) e session_id dei canali", migrate_v16),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -362,6 +360,16 @@ fn migrate_v15(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
+fn migrate_v16(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS documents_id_kind ON documents(id, kind);
+         CREATE INDEX IF NOT EXISTS documents_channel_session_id
+             ON documents(json_extract(json, '$.session_id'), kind)
+             WHERE kind IN ('channel_conv', 'channel_context');",
+    )
+    .map_err(db)
+}
+
 fn user_version(conn: &Connection) -> Result<i64> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db)
 }
@@ -455,7 +463,6 @@ impl Store {
             kb_scope_queries: AtomicUsize::new(0),
             #[cfg(test)]
             kb_batch_commits: AtomicUsize::new(0),
-            #[cfg(test)]
             query_count: AtomicUsize::new(0),
             a2a_get_count: AtomicU64::new(0),
             doc_revision: AtomicU64::new(0),
@@ -473,18 +480,17 @@ impl Store {
         (self.kb_count_queries.load(Ordering::Relaxed), self.kb_scope_queries.load(Ordering::Relaxed))
     }
 
-    #[cfg(test)]
     fn count_query(&self) {
         self.query_count.fetch_add(1, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
-    pub(crate) fn reset_query_count(&self) {
+    #[doc(hidden)]
+    pub fn reset_query_count(&self) {
         self.query_count.store(0, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
-    pub(crate) fn query_count(&self) -> usize {
+    #[doc(hidden)]
+    pub fn query_count(&self) -> usize {
         self.query_count.load(Ordering::Relaxed)
     }
 
@@ -670,7 +676,6 @@ impl Store {
         Ok(())
     }
     pub fn get_doc<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
-        #[cfg(test)]
         self.count_query();
         let s: Option<String> = self
             .conn
@@ -682,7 +687,6 @@ impl Store {
         s.map(|s| self.parse_doc(kind, &s)).transpose()
     }
     pub fn list_docs<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
-        #[cfg(test)]
         self.count_query();
         let texts: Vec<String> = {
             let c = self.conn.lock().unwrap();
@@ -700,7 +704,6 @@ impl Store {
         Ok(out)
     }
     pub fn list_docs_map<T: DeserializeOwned>(&self, kind: &str) -> Result<HashMap<String, T>> {
-        #[cfg(test)]
         self.count_query();
         let rows: Vec<(String, String)> = {
             let c = self.conn.lock().unwrap();
@@ -724,7 +727,6 @@ impl Store {
         if kinds.is_empty() {
             return Ok(Vec::new());
         }
-        #[cfg(test)]
         self.count_query();
         let placeholders = (1..=kinds.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
         let sql = format!("SELECT kind, json FROM documents WHERE kind IN ({placeholders}) ORDER BY rowid");
@@ -741,6 +743,91 @@ impl Store {
             match self.parse_doc::<serde_json::Value>(&kind, &text) {
                 Ok(v) => out.push((kind, v)),
                 Err(e) => tracing::warn!(kind, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Fetches documents matching any of `ids` and any of `kinds` in a single SQLite query (chunked
+    /// to stay well below SQLite's bind-variable limit) under one lock.
+    pub fn list_docs_by_ids_and_kinds(&self, ids: &[&str], kinds: &[&str]) -> Result<Vec<(String, String, serde_json::Value)>> {
+        const ID_CHUNK_SIZE: usize = 500;
+        if ids.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows: Vec<(String, String, String)> = Vec::new();
+        {
+            let c = self.conn.lock().unwrap();
+            for chunk in ids.chunks(ID_CHUNK_SIZE) {
+                self.count_query();
+                let id_pred = if chunk.len() == 1 {
+                    "id = ?1".to_string()
+                } else {
+                    let ph = (1..=chunk.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+                    format!("id IN ({ph})")
+                };
+                let kind_offset = chunk.len();
+                let kind_ph = (1..=kinds.len()).map(|i| format!("?{}", kind_offset + i)).collect::<Vec<_>>().join(", ");
+                let sql = format!("SELECT id, kind, json FROM documents WHERE {id_pred} AND kind IN ({kind_ph})");
+                let mut st = c.prepare(&sql).map_err(db)?;
+                let params = rusqlite::params_from_iter(chunk.iter().copied().chain(kinds.iter().copied()));
+                let mapped =
+                    st.query_map(params, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(db)?;
+                for row in mapped {
+                    rows.push(row.map_err(db)?);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, kind, text) in rows {
+            match self.parse_doc::<serde_json::Value>(&kind, &text) {
+                Ok(v) => out.push((id, kind, v)),
+                Err(e) => tracing::warn!(kind, id, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Resolves `session_id -> channel kind` only for the requested `session_ids`, using the
+    /// partial `documents_channel_session_id` index. `channel_context` rows map to `"shared"` and
+    /// always take precedence over `channel_conv` rows for the same session.
+    pub fn channel_kinds_for_sessions(&self, session_ids: &[&str]) -> Result<HashMap<String, String>> {
+        const ID_CHUNK_SIZE: usize = 500;
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut out = HashMap::new();
+        let c = self.conn.lock().unwrap();
+        for chunk in session_ids.chunks(ID_CHUNK_SIZE) {
+            self.count_query();
+            let pred = if chunk.len() == 1 {
+                "json_extract(json, '$.session_id') = ?1".to_string()
+            } else {
+                let ph = (1..=chunk.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+                format!("json_extract(json, '$.session_id') IN ({ph})")
+            };
+            let sql = format!(
+                "SELECT json_extract(json, '$.session_id'), kind,
+                        CASE WHEN kind = 'channel_context' THEN 'shared' ELSE json_extract(json, '$.kind') END
+                 FROM documents
+                 WHERE kind IN ('channel_conv', 'channel_context')
+                   AND {pred}"
+            );
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let mapped = st
+                .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |r| {
+                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+                })
+                .map_err(db)?;
+            for row in mapped {
+                let (Some(sid), doc_kind, Some(ch_kind)) = row.map_err(db)? else {
+                    continue;
+                };
+                if doc_kind == "channel_context" {
+                    out.insert(sid, "shared".to_string());
+                } else if out.get(&sid).map(String::as_str) != Some("shared") {
+                    out.insert(sid, ch_kind);
+                }
             }
         }
         Ok(out)
@@ -1107,8 +1194,18 @@ impl Store {
             .map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
+    /// Checks whether a persisted session with `id` exists using a single primary-key lookup.
+    pub fn session_exists(&self, id: &str) -> Result<bool> {
+        self.count_query();
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT 1 FROM sessions WHERE id=?1", params![id], |_| Ok(true))
+            .optional()
+            .map_err(db)
+            .map(|row| row.unwrap_or(false))
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
-        #[cfg(test)]
         self.count_query();
         self.conn
             .lock()
@@ -1125,7 +1222,6 @@ impl Store {
     /// Query sessions with optional full-text search (titles, topics, and FTS5 message contents),
     /// archived visibility, and internal visibility.
     pub fn sessions_query(&self, query: Option<&str>, include_archived: bool, include_internal: bool) -> Result<Vec<Session>> {
-        #[cfg(test)]
         self.count_query();
         let c = self.conn.lock().unwrap();
         let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
@@ -2114,5 +2210,91 @@ mod tests {
             "unexpected full scan of audit: {audit_for_session_runs_plan}"
         );
         assert!(!audit_for_session_runs_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_for_session_runs_plan}");
+    }
+
+    #[test]
+    fn session_hydration_and_channel_lookup_use_v16_indexes() {
+        let s = Store::in_memory().unwrap();
+        let explain = |sql: &str| -> String {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+
+        let single_doc_plan = explain(
+            "SELECT id, kind, json FROM documents WHERE id = 'ses_1' AND kind IN ('worktree', 'session_profile', 'session_mode', 'session_routing_mode', 'session_inference_overrides', 'session_system_prompt', 'session_topic_suggestion')",
+        );
+        assert!(single_doc_plan.contains("documents_id_kind"), "expected documents_id_kind index: {single_doc_plan}");
+        assert!(!single_doc_plan.contains("SCAN documents"), "unexpected full scan of documents: {single_doc_plan}");
+
+        let single_ch_plan = explain(
+            "SELECT json_extract(json, '$.session_id'), kind, CASE WHEN kind = 'channel_context' THEN 'shared' ELSE json_extract(json, '$.kind') END FROM documents WHERE kind IN ('channel_conv', 'channel_context') AND json_extract(json, '$.session_id') = 'ses_1'",
+        );
+        assert!(single_ch_plan.contains("documents_channel_session_id"), "expected documents_channel_session_id index: {single_ch_plan}");
+        assert!(!single_ch_plan.contains("SCAN documents"), "unexpected full scan of documents: {single_ch_plan}");
+
+        let multi_ch_plan = explain(
+            "SELECT json_extract(json, '$.session_id'), kind, CASE WHEN kind = 'channel_context' THEN 'shared' ELSE json_extract(json, '$.kind') END FROM documents WHERE kind IN ('channel_conv', 'channel_context') AND json_extract(json, '$.session_id') IN ('ses_1', 'ses_2')",
+        );
+        assert!(
+            multi_ch_plan.contains("documents_channel_session_id"),
+            "expected documents_channel_session_id index for IN query: {multi_ch_plan}"
+        );
+        assert!(!multi_ch_plan.contains("SCAN documents"), "unexpected full scan of documents: {multi_ch_plan}");
+    }
+
+    #[test]
+    fn list_docs_by_ids_and_kinds_chunks_and_skips_malformed_json() {
+        let s = Store::in_memory().unwrap();
+        s.reset_query_count();
+        assert!(s.list_docs_by_ids_and_kinds(&[], &["session_mode"]).unwrap().is_empty());
+        assert!(s.list_docs_by_ids_and_kinds(&["ses_1"], &[]).unwrap().is_empty());
+        assert_eq!(s.query_count(), 0, "empty inputs must execute zero SQLite queries");
+
+        let ids: Vec<String> = (0..505).map(|i| format!("ses_{i}")).collect();
+        s.put_doc("session_mode", "ses_0", &"plan".to_string()).unwrap();
+        s.put_doc("session_mode", "ses_504", &"ask".to_string()).unwrap();
+        s.put_doc("session_profile", "ses_504", &"default".to_string()).unwrap();
+        s.put_doc("session_mode", "ses_other", &"yolo".to_string()).unwrap();
+        s.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO documents(kind, id, json, updated_at) VALUES('session_mode', 'ses_1', '{bad-json', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        s.reset_query_count();
+        let docs = s.list_docs_by_ids_and_kinds(&id_refs, &["session_mode", "session_profile"]).unwrap();
+        assert_eq!(s.query_count(), 2, "505 IDs should chunk into 2 queries");
+        assert_eq!(docs.len(), 3);
+        assert!(docs.iter().any(|(id, kind, v)| id == "ses_0" && kind == "session_mode" && v == "plan"));
+        assert!(docs.iter().any(|(id, kind, v)| id == "ses_504" && kind == "session_mode" && v == "ask"));
+        assert!(docs.iter().any(|(id, kind, v)| id == "ses_504" && kind == "session_profile" && v == "default"));
+    }
+
+    #[test]
+    fn channel_kinds_for_sessions_preserves_shared_precedence_and_scopes_to_ids() {
+        let s = Store::in_memory().unwrap();
+        s.reset_query_count();
+        assert!(s.channel_kinds_for_sessions(&[]).unwrap().is_empty());
+        assert_eq!(s.query_count(), 0);
+
+        // Insert channel_context BEFORE channel_conv for ses_both to prove precedence is order-independent.
+        s.put_doc("channel_context", "ctx_1", &serde_json::json!({"id": "ctx_1", "session_id": "ses_both"})).unwrap();
+        s.put_doc("channel_conv", "ch1|1", &serde_json::json!({"session_id": "ses_both", "kind": "telegram"})).unwrap();
+        s.put_doc("channel_conv", "ch1|2", &serde_json::json!({"session_id": "ses_tg", "kind": "telegram"})).unwrap();
+        s.put_doc("channel_conv", "ch2|3", &serde_json::json!({"session_id": "ses_ignored", "kind": "slack"})).unwrap();
+
+        s.reset_query_count();
+        let got = s.channel_kinds_for_sessions(&["ses_both", "ses_tg", "ses_none"]).unwrap();
+        assert_eq!(s.query_count(), 1);
+        assert_eq!(got.get("ses_both").map(String::as_str), Some("shared"));
+        assert_eq!(got.get("ses_tg").map(String::as_str), Some("telegram"));
+        assert!(!got.contains_key("ses_none"));
+        assert!(!got.contains_key("ses_ignored"));
     }
 }

@@ -246,9 +246,14 @@ CREATE TABLE turn_versions (
 CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
 ";
 
-const STAGES: [&str; 15] = [
+const STAGE_16: &str = "
+CREATE INDEX documents_id_kind ON documents(id, kind);
+CREATE INDEX documents_channel_session_id ON documents(json_extract(json, '$.session_id'), kind) WHERE kind IN ('channel_conv', 'channel_context');
+";
+
+const STAGES: [&str; 16] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15,
+    STAGE_15, STAGE_16,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
@@ -469,8 +474,10 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             assert!(
                 schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_sha256".into()))
                     && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into()))
-                    && schema_objects(&conn).contains(&("index".into(), "audit_run_ts".into())),
-                "{ctx}: composite kb_documents dedup indexes and audit_run_ts index exist after migration"
+                    && schema_objects(&conn).contains(&("index".into(), "audit_run_ts".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "documents_id_kind".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "documents_channel_session_id".into())),
+                "{ctx}: composite kb_documents dedup indexes, audit_run_ts, and documents session indexes exist after migration"
             );
             let before: Vec<i64> = ["documents", "sessions", "messages", "audit", "runs"].iter().map(|t| count(&conn, t)).collect();
             drop(conn);

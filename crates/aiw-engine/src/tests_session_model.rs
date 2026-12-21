@@ -356,3 +356,116 @@ async fn read_only_and_workspace_restricted_runs_clamp_stored_yolo_session_mode(
         assert!(sys.contains("- Modalità di approvazione: plan."), "request #{idx} was not clamped to plan mode: {sys}");
     }
 }
+
+#[tokio::test]
+async fn session_and_sessions_filtered_execute_at_most_3_queries_regardless_of_history() {
+    let (e, _d, _w) = engine(vec![]).await;
+
+    // Seed many historical/archived sessions with all 7 metadata docs and channel bindings.
+    for i in 0..40 {
+        let s = e.create_session("operator", Some(format!("Archived {i}"))).unwrap();
+        e.0.store.put_doc("session_profile", &s.id, &"default".to_string()).unwrap();
+        e.0.store.put_doc("session_mode", &s.id, &"plan".to_string()).unwrap();
+        e.0.store.put_doc("session_routing_mode", &s.id, &"local_only".to_string()).unwrap();
+        e.0.store
+            .put_doc(
+                "session_inference_overrides",
+                &s.id,
+                &aiw_core::api::InferenceOverrides { temperature: Some(0.2), ..Default::default() },
+            )
+            .unwrap();
+        e.0.store.put_doc("session_system_prompt", &s.id, &"prompt storico".to_string()).unwrap();
+        e.0.store.put_doc("channel_conv", &format!("ch|{i}"), &serde_json::json!({"session_id": s.id, "kind": "telegram"})).unwrap();
+        e.set_session_archived(&s.id, true).unwrap();
+    }
+
+    let target = e.create_session("operator", Some("UniqueNeedleSession".into())).unwrap();
+    let wt = WorktreeInfo {
+        path: "/tmp/wt/target".into(),
+        root: "/tmp/wt/target".into(),
+        branch: "aiw/target".into(),
+        base: "abc".into(),
+        repo: "/tmp/repo".into(),
+    };
+    let ov = aiw_core::api::InferenceOverrides { temperature: Some(0.4), ..Default::default() };
+    let suggestion = TopicSuggestion { topic: "Nuovo topic".into(), message_id: "m1".into(), reason: None };
+    e.0.store.put_doc("worktree", &target.id, &wt).unwrap();
+    e.0.store.put_doc("session_profile", &target.id, &"default".to_string()).unwrap();
+    e.0.store.put_doc("session_mode", &target.id, &"plan".to_string()).unwrap();
+    e.0.store.put_doc("session_routing_mode", &target.id, &"local_only".to_string()).unwrap();
+    e.0.store.put_doc("session_inference_overrides", &target.id, &ov).unwrap();
+    e.0.store.put_doc("session_system_prompt", &target.id, &"custom prompt".to_string()).unwrap();
+    e.0.store.put_doc("session_topic_suggestion", &target.id, &suggestion).unwrap();
+    e.0.store.put_doc("channel_conv", "ch|target", &serde_json::json!({"session_id": target.id, "kind": "slack"})).unwrap();
+    e.0.store.put_doc("channel_context", "ctx_target", &serde_json::json!({"id": "ctx_target", "session_id": target.id})).unwrap();
+
+    e.0.store.reset_query_count();
+    let got = e.session(&target.id).unwrap();
+    let single_queries = e.0.store.query_count();
+    assert!(single_queries <= 3, "Engine::session must execute at most 3 queries, ran {single_queries}");
+    assert_eq!(got.worktree.as_ref(), Some(&wt));
+    assert_eq!(got.channel.as_deref(), Some("shared"));
+    assert_eq!(got.profile.as_deref(), Some("default"));
+    assert_eq!(got.mode.as_deref(), Some("plan"));
+    assert_eq!(got.routing_mode.as_deref(), Some("local_only"));
+    assert_eq!(got.inference_overrides.as_ref(), Some(&ov));
+    assert_eq!(got.system_prompt.as_deref(), Some("custom prompt"));
+    assert_eq!(got.topic_suggestion.as_ref(), Some(&suggestion));
+
+    e.0.store.reset_query_count();
+    let filtered = e.sessions_filtered(Some("UniqueNeedleSession"), false).unwrap();
+    let filtered_queries = e.0.store.query_count();
+    assert!(filtered_queries <= 3, "Engine::sessions_filtered must execute at most 3 queries, ran {filtered_queries}");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0], got);
+
+    e.0.store.reset_query_count();
+    let empty = e.sessions_filtered(Some("NoSuchSessionEver"), false).unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(e.0.store.query_count(), 1, "empty sessions_filtered result must skip hydration queries");
+}
+
+#[tokio::test]
+async fn start_run_body_reuses_hydrated_session_fields_without_redundant_get_doc_queries() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let backend = Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("fatto")]));
+    e.register_native_runtime("llama-embedded", backend.clone());
+
+    let s = e.create_session("operator", Some("Run reuse".into())).unwrap();
+    e.set_session_mode(&s.id, Some("plan"), true).unwrap();
+    e.set_session_system_prompt(&s.id, Some("Rispondi con una sola parola.")).unwrap();
+    e.set_session_profile(&s.id, Some("default")).unwrap();
+    e.set_session_inference_overrides(&s.id, Some(aiw_core::api::InferenceOverrides { temperature: Some(0.15), ..Default::default() }))
+        .unwrap();
+
+    let sql_log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    e.0.store.trace_sql(Some(sql_log.clone()));
+    let run_id = e.start_run(&s.id, "ciao".into()).await.unwrap();
+    e.0.store.trace_sql(None);
+    wait_finished(&e, &run_id).await;
+
+    let statements = sql_log.lock().unwrap();
+    for forbidden in ["session_mode", "session_system_prompt", "session_profile", "session_inference_overrides"] {
+        let redundant = statements.iter().any(|sql| sql.contains("SELECT json FROM documents WHERE kind=") && sql.contains(forbidden));
+        assert!(
+            !redundant,
+            "start_run_body must not re-query `{forbidden}` via get_doc after hydrating Session; traced SQL: {statements:?}"
+        );
+    }
+
+    // Confirm the hydrated overrides were still applied to the model request.
+    let reqs = backend.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].temperature, Some(0.15));
+    let sys = reqs[0]
+        .messages
+        .iter()
+        .find(|m| m.role == "system")
+        .and_then(|m| match m.content.as_ref() {
+            Some(aiw_runtimes::MsgContent::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .unwrap_or("");
+    assert!(sys.contains("Rispondi con una sola parola."), "session system_prompt was not applied: {sys}");
+    assert!(sys.contains("- Modalità di approvazione: plan."), "session mode was not applied: {sys}");
+}

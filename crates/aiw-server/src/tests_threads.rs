@@ -850,3 +850,65 @@ async fn a_device_token_cannot_suffix_extract_but_can_branch_and_the_child_keeps
     let child_id = body["id"].as_str().unwrap().to_string();
     assert_eq!(e.session(&child_id).unwrap().routing_mode.as_deref(), Some("local_only"));
 }
+
+#[tokio::test]
+async fn patch_session_multi_field_inspector_save_hydrates_once() {
+    let (app, e, _d, _w) = app().await;
+    let ses = e.create_session("operator", Some("Prima".into())).unwrap();
+
+    e.reset_store_query_count();
+    let (st, updated) = dispatch(
+        app.clone(),
+        "PATCH",
+        &format!("/api/sessions/{}", ses.id),
+        Some(json!({
+            "title": "Dopo Inspector",
+            "profile": "default",
+            "mode": "plan",
+            "routing_mode": "local_only",
+            "inference_overrides": {"temperature": 0.3, "max_tokens": 512},
+            "system_prompt": "Sii conciso.",
+            "pinned": true,
+            "topic": "Rifattorizzazione"
+        })),
+    )
+    .await;
+    let queries = e.store_query_count();
+    assert_eq!(st, 200, "{updated}");
+    assert_eq!(updated["title"], "Dopo Inspector");
+    assert_eq!(updated["profile"], "default");
+    assert_eq!(updated["mode"], "plan");
+    assert_eq!(updated["routing_mode"], "local_only");
+    assert_eq!(updated["inference_overrides"]["temperature"], 0.3);
+    assert_eq!(updated["inference_overrides"]["max_tokens"], 512);
+    assert_eq!(updated["system_prompt"], "Sii conciso.");
+    assert!(updated["pinned_at"].is_string());
+    assert_eq!(updated["topic"], "Rifattorizzazione");
+    // 1 pre-write session lookup + 1 profile validation doc lookup + 1 final 3-query hydration = 5 queries total
+    // (vs 50-70+ when each field hydrated the session separately).
+    assert!(queries <= 6, "multi-field PATCH must hydrate once at the end, executed {queries} read queries");
+}
+
+#[tokio::test]
+async fn active_run_executes_single_sqlite_query_and_handles_missing_and_temporary_sessions() {
+    let (app, e, _d, _w) = app().await;
+    let ses = e.create_session("operator", Some("Active run probe".into())).unwrap();
+
+    e.reset_store_query_count();
+    let (st, body) = dispatch(app.clone(), "GET", &format!("/api/sessions/{}/active-run", ses.id), None).await;
+    assert_eq!(st, 200, "{body}");
+    assert!(body["run_id"].is_null());
+    assert_eq!(e.store_query_count(), 1, "active-run for a persisted session must execute exactly 1 SQLite query");
+
+    e.reset_store_query_count();
+    let (st, body) = dispatch(app.clone(), "GET", "/api/sessions/ses_unknown_active_run/active-run", None).await;
+    assert_eq!(st, 404, "{body}");
+    assert_eq!(e.store_query_count(), 1, "active-run for an unknown session must execute exactly 1 SQLite query");
+
+    let temp = e.create_temporary_session("operator", Some("Temp probe".into())).unwrap();
+    e.reset_store_query_count();
+    let (st, body) = dispatch(app.clone(), "GET", &format!("/api/sessions/{}/active-run", temp.id), None).await;
+    assert_eq!(st, 200, "{body}");
+    assert!(body["run_id"].is_null());
+    assert_eq!(e.store_query_count(), 0, "active-run for an in-memory temporary session must execute 0 SQLite queries");
+}

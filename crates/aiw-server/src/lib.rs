@@ -1066,56 +1066,20 @@ async fn patch_session(
     IsOwner(owner): IsOwner,
     Json(b): Json<SessionPatch>,
 ) -> ApiResult<Session> {
-    if b.title.is_none()
-        && b.profile.is_none()
-        && b.mode.is_none()
-        && b.routing_mode.is_none()
-        && b.inference_overrides.is_none()
-        && b.system_prompt.is_none()
-        && b.pinned.is_none()
-        && b.archived.is_none()
-        && b.topic.is_none()
-        && b.dismiss_topic_suggestion.is_none()
-    {
-        return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
-    }
-    // The system prompt replaces the agent's own prompt, which only the owner can edit (agents are `FULL`): a paired
-    // device could otherwise rewrite what the agent is told to do.
-    if b.system_prompt.is_some() && !owner {
-        return Err(Error::Denied("il prompt di sistema di una conversazione lo cambia solo il proprietario".into()).into());
-    }
-    let mut out = None;
-    if let Some(t) = &b.title {
-        out = Some(s.engine.rename_session(&id, t)?);
-    }
-    if let Some(p) = &b.profile {
-        out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
-    }
-    if let Some(m) = &b.mode {
-        out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()), owner)?);
-    }
-    if let Some(m) = &b.routing_mode {
-        out = Some(s.engine.set_session_routing_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
-    }
-    if let Some(ov) = b.inference_overrides {
-        out = Some(s.engine.set_session_inference_overrides(&id, ov)?);
-    }
-    if let Some(sp) = b.system_prompt {
-        out = Some(s.engine.set_session_system_prompt(&id, sp.as_deref())?);
-    }
-    if let Some(pinned) = b.pinned {
-        out = Some(s.engine.set_session_pinned(&id, pinned)?);
-    }
-    if let Some(archived) = b.archived {
-        out = Some(s.engine.set_session_archived(&id, archived)?);
-    }
-    if let Some(topic) = &b.topic {
-        out = Some(s.engine.set_session_topic(&id, (!topic.trim().is_empty()).then_some(topic.trim()))?);
-    }
-    if b.dismiss_topic_suggestion == Some(true) {
-        out = Some(s.engine.dismiss_topic_suggestion(&id)?);
-    }
-    ok(out.unwrap_or(s.engine.session(&id)?))
+    let trim_opt = |v: Option<String>| v.map(|s| (!s.trim().is_empty()).then(|| s.trim().to_string()));
+    let patch = aiw_engine::SessionPatch {
+        title: b.title,
+        profile: trim_opt(b.profile),
+        mode: trim_opt(b.mode),
+        routing_mode: trim_opt(b.routing_mode),
+        inference_overrides: b.inference_overrides,
+        system_prompt: b.system_prompt,
+        pinned: b.pinned,
+        archived: b.archived,
+        topic: trim_opt(b.topic),
+        dismiss_topic_suggestion: b.dismiss_topic_suggestion,
+    };
+    ok(s.engine.patch_session(&id, patch, owner)?)
 }
 #[derive(Deserialize, Default)]
 struct BranchSession {
@@ -1561,7 +1525,9 @@ async fn reflect_session(State(s): State<AppState>, Path(id): Path<String>, body
     ok(s.engine.reflect(&id, b.run_id.as_deref().filter(|r| !r.is_empty())).await?)
 }
 async fn active_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.session(&id)?; // an unknown session is a 404, not "no run"
+    if !s.engine.session_exists(&id)? {
+        return Err(Error::NotFound(format!("sessione {id} non trovata")).into());
+    }
     ok(json!({"run_id": s.engine.active_run(&id)}))
 }
 /// Screenshots tools took in the session's runs, so the chat can show them again after a reload.
