@@ -15,15 +15,22 @@ export function useStickToBottom(
   contentRef: RefObject<HTMLElement | null>,
   resetKey: unknown,
   tail: string,
+  pauseInitialStick = false,
 ) {
-  const stick = useRef(true);
+  const stick = useRef(!pauseInitialStick);
+  const pauseInitialRef = useRef(pauseInitialStick);
+  pauseInitialRef.current = pauseInitialStick;
   const [unseen, setUnseen] = useState(false);
 
-  // A different conversation starts at its end.
+  // A different conversation starts at its end, unless opened via a message deep-link.
   useEffect(() => {
-    stick.current = true;
+    stick.current = !pauseInitialRef.current;
     setUnseen(false);
   }, [resetKey]);
+
+  const pauseStick = useCallback(() => {
+    stick.current = false;
+  }, []);
 
   // Something new at the end while the reader is elsewhere.
   const lastTail = useRef(tail);
@@ -67,5 +74,5 @@ export function useStickToBottom(
     el.scrollTop = el.scrollHeight;
   }, [scrollRef]);
 
-  return { unseen, scrollToBottom };
+  return { unseen, scrollToBottom, pauseStick };
 }

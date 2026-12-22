@@ -850,3 +850,64 @@ async fn a_device_token_cannot_suffix_extract_but_can_branch_and_the_child_keeps
     let child_id = body["id"].as_str().unwrap().to_string();
     assert_eq!(e.session(&child_id).unwrap().routing_mode.as_deref(), Some("local_only"));
 }
+
+#[tokio::test]
+async fn dedicated_sessions_search_endpoint_returns_snippets_and_message_ids() {
+    let (app, e, _d, _w) = app().await;
+    let s1 = e.create_session("operator", Some("Riordino PDF".into())).unwrap();
+    let s_arch = e.create_session("operator", Some("Vecchio archivio".into())).unwrap();
+    let s_int = e.create_session("proactive:operator", Some("Controllo proattivo".into())).unwrap();
+    let msg = |id: &str, role: &str, content: &str| ChatMessage {
+        id: id.into(),
+        role: role.into(),
+        content: content.into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: aiw_core::now_rfc3339(),
+        error_code: None,
+        error_params: None,
+    };
+    e.append_test_messages(
+        &s1.id,
+        &[
+            msg("msg_u1", "user", "Trova il file progetto-casa-2026.pdf"),
+            msg("msg_a1", "assistant", "Il file più grande è progetto-casa-2026.pdf (12,8 MB)"),
+        ],
+    );
+    e.append_test_messages(&s_arch.id, &[msg("msg_arch1", "user", "Archivio progetto-casa")]);
+    e.append_test_messages(&s_int.id, &[msg("msg_int1", "assistant", "progetto-casa interno")]);
+
+    let (st, _) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{}", s_arch.id), Some(json!({"archived": true}))).await;
+    assert_eq!(st, 200);
+
+    // Default search returns s1 with message_id, highlighted snippet markers, and match_count = 2.
+    let (st, hits) = dispatch(app.clone(), "GET", "/api/sessions/search?q=progetto-casa&limit=10", None).await;
+    assert_eq!(st, 200, "{hits}");
+    let arr = hits.as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["session_id"].as_str(), Some(s1.id.as_str()));
+    assert_eq!(arr[0]["session_title"].as_str(), Some("Riordino PDF"));
+    assert_eq!(arr[0]["agent_id"].as_str(), Some("operator"));
+    assert_eq!(arr[0]["match_count"].as_u64(), Some(2));
+    let mid = arr[0]["message_id"].as_str().unwrap();
+    assert!(mid == "msg_u1" || mid == "msg_a1");
+    let snippet = arr[0]["snippet"].as_str().unwrap();
+    assert!(snippet.contains('\u{0002}') && snippet.contains('\u{0003}'), "unexpected snippet: {snippet:?}");
+
+    // include_archived=true includes archived session, never internal.
+    let (st, all_hits) = dispatch(app.clone(), "GET", "/api/sessions/search?q=progetto-casa&include_archived=true", None).await;
+    assert_eq!(st, 200, "{all_hits}");
+    let ids: Vec<&str> = all_hits.as_array().unwrap().iter().map(|h| h["session_id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&s1.id.as_str()));
+    assert!(ids.contains(&s_arch.id.as_str()));
+    assert!(!ids.contains(&s_int.id.as_str()));
+
+    // Existing GET /api/sessions shape remains Vec<Session>.
+    let (st, legacy) = dispatch(app, "GET", "/api/sessions?q=progetto-casa", None).await;
+    assert_eq!(st, 200, "{legacy}");
+    assert_eq!(legacy[0]["id"].as_str(), Some(s1.id.as_str()));
+    assert!(legacy[0].get("snippet").is_none());
+}

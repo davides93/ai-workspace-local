@@ -1249,6 +1249,18 @@ pub struct Session {
     pub system_prompt: Option<String>,
 }
 
+/// One ranked match returned by `GET /api/sessions/search`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionSearchHit {
+    pub session_id: String,
+    pub session_title: String,
+    pub agent_id: String,
+    pub message_id: String,
+    pub snippet: String,
+    pub updated_at: String,
+    pub match_count: usize,
+}
+
 /// Request to route a user message from the single-stream inbox (`POST /api/sessions/route`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RouteMessageRequest {

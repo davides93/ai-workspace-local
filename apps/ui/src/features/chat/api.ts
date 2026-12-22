@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApi } from "../../shared/api/context";
+import { useEffect, useRef, useState } from "react";
+import { useApi, useOptionalApi } from "../../shared/api/context";
 import type {
   AttachmentUpload,
   BranchSessionInput,
@@ -12,6 +13,7 @@ import type {
   SavedPromptPatch,
   Session,
   SessionPatchInput,
+  SessionSearchHit,
   SessionsQuery,
   ThinkingMode,
   WebSearchMode,
@@ -28,6 +30,76 @@ export function useSessions(query?: SessionsQuery) {
     queryFn: () => api.sessions(query),
     placeholderData: (prev) => prev,
   });
+}
+
+export interface UseSessionSearchOptions {
+  limit?: number;
+  includeArchived?: boolean;
+  debounceMs?: number;
+  enabled?: boolean;
+}
+
+export interface SessionSearchState {
+  hits: SessionSearchHit[];
+  isLoading: boolean;
+  debouncedQuery: string;
+}
+
+/**
+ * Debounced full-text message search hook backed by `GET /api/sessions/search`.
+ * Uses `useOptionalApi()` and an `AbortController` + monotonic request ID so stale responses are
+ * dropped and isolated unit tests without `ApiProvider` remain safe.
+ */
+export function useSessionSearch(query: string, opts: UseSessionSearchOptions = {}): SessionSearchState {
+  const api = useOptionalApi();
+  const { limit = 20, includeArchived = false, debounceMs = 180, enabled = true } = opts;
+  const trimmed = query.trim();
+  const [debouncedQuery, setDebouncedQuery] = useState(trimmed);
+  const [hits, setHits] = useState<SessionSearchHit[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    if (!enabled || !api || !trimmed) {
+      setDebouncedQuery("");
+      setHits([]);
+      setIsLoading(false);
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedQuery(trimmed), debounceMs);
+    return () => clearTimeout(timer);
+  }, [trimmed, debounceMs, enabled, api]);
+
+  useEffect(() => {
+    if (!enabled || !api || !debouncedQuery) {
+      setHits([]);
+      setIsLoading(false);
+      return;
+    }
+    const seq = ++seqRef.current;
+    const controller = new AbortController();
+    setIsLoading(true);
+    api
+      .searchSessions(
+        { q: debouncedQuery, limit, ...(includeArchived ? { include_archived: true } : {}) },
+        { signal: controller.signal },
+      )
+      .then((res) => {
+        if (seq !== seqRef.current || controller.signal.aborted) return;
+        setHits(res);
+        setIsLoading(false);
+      })
+      .catch(() => {
+        if (seq !== seqRef.current || controller.signal.aborted) return;
+        setHits([]);
+        setIsLoading(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [api, debouncedQuery, limit, includeArchived, enabled]);
+
+  return { hits, isLoading, debouncedQuery };
 }
 
 export function useSession(id: string | null) {

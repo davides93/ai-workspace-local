@@ -127,4 +127,11 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.backend_non_raggiungibile": "Backend unreachable",
   "shell.errore_inatteso_workspace": "Something went wrong in the workspace",
   "shell.ricarica": "Reload",
+  "shell.palette_chats": "Chats",
+  "shell.palette_matches_count": "{n} matches",
+  "shell.palette_hint_navigate": "Navigate",
+  "shell.palette_hint_open": "Open",
+  "shell.palette_hint_open_message": "Open at message",
+  "shell.palette_hint_close": "Close",
+  "shell.cerca_chat_sezioni_comandi": "Search chats, sections, or commands…",
 } as const;

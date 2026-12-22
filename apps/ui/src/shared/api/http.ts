@@ -120,6 +120,8 @@ import type {
   Session,
   SessionImage,
   SessionPatchInput,
+  SessionSearchHit,
+  SessionSearchQuery,
   SpeakRequest,
   Speech,
   SystemInfo,
@@ -410,6 +412,17 @@ export class HttpTransport implements Transport {
     this.req<Session[]>(
       "GET",
       `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`,
+    );
+  searchSessions = (query: SessionSearchQuery, options?: { signal?: AbortSignal }) =>
+    this.req<SessionSearchHit[]>(
+      "GET",
+      `/sessions/search${queryString({
+        q: query.q.trim() || undefined,
+        limit: query.limit !== undefined ? String(query.limit) : undefined,
+        include_archived: query.include_archived ? "true" : undefined,
+      })}`,
+      undefined,
+      options,
     );
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
   createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) =>

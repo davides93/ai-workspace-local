@@ -1036,6 +1036,80 @@ export class MockTransport implements Transport {
     });
     return structuredClone(filtered);
   }
+  async searchSessions(query: import("../types").SessionSearchQuery): Promise<import("../types").SessionSearchHit[]> {
+    const raw = query.q.trim();
+    const limit = Math.min(100, Math.max(1, query.limit ?? 20));
+    if (!raw) return [];
+    const lower = raw.toLowerCase();
+    const tokens = lower.split(/\s+/).filter(Boolean);
+    const MARK_START = "\u0002";
+    const MARK_END = "\u0003";
+    const makeSnippet = (content: string): string => {
+      const clean = content.replace(/\s+/g, " ").trim();
+      if (!clean) return "";
+      const hay = clean.toLowerCase();
+      let idx = hay.indexOf(lower);
+      let len = lower.length;
+      if (idx < 0) {
+        for (const tok of tokens) {
+          const ti = hay.indexOf(tok);
+          if (ti >= 0) {
+            idx = ti;
+            len = tok.length;
+            break;
+          }
+        }
+      }
+      if (idx < 0) return clean.length > 120 ? `${clean.slice(0, 120)}…` : clean;
+      const start = Math.max(0, idx - 48);
+      const end = Math.min(clean.length, idx + len + 72);
+      const prefix = start > 0 ? "…" : "";
+      const suffix = end < clean.length ? "…" : "";
+      return `${prefix}${clean.slice(start, idx)}${MARK_START}${clean.slice(idx, idx + len)}${MARK_END}${clean.slice(idx + len, end)}${suffix}`;
+    };
+
+    const hits: import("../types").SessionSearchHit[] = [];
+    const titleOnly: import("../types").SessionSearchHit[] = [];
+    const ordered = [...sessions]
+      .filter((s) => s.kind !== "internal" && (query.include_archived || !s.archived_at))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+
+    for (const s of ordered) {
+      const msgs = sessionMessages[s.id] ?? [];
+      const matched = msgs.filter((m) => {
+        const hay = (m.content ?? "").toLowerCase();
+        return hay.includes(lower) || (tokens.length > 1 && tokens.every((tok) => hay.includes(tok)));
+      });
+      if (matched.length > 0) {
+        const best = matched[matched.length - 1];
+        hits.push({
+          session_id: s.id,
+          session_title: s.title,
+          agent_id: s.agent_id,
+          message_id: best.id,
+          snippet: makeSnippet(best.content),
+          updated_at: s.updated_at,
+          match_count: matched.length,
+        });
+      } else {
+        const agentName = agents.find((a) => a.id === s.agent_id)?.name ?? s.agent_id;
+        const metaHay = `${s.title} ${s.topic ?? ""} ${agentName}`.toLowerCase();
+        if (metaHay.includes(lower) || (tokens.length > 1 && tokens.every((tok) => metaHay.includes(tok)))) {
+          const source = s.topic && s.topic.toLowerCase().includes(lower) ? s.topic : s.title;
+          titleOnly.push({
+            session_id: s.id,
+            session_title: s.title,
+            agent_id: s.agent_id,
+            message_id: "",
+            snippet: makeSnippet(source),
+            updated_at: s.updated_at,
+            match_count: 1,
+          });
+        }
+      }
+    }
+    return [...hits, ...titleOnly].slice(0, limit);
+  }
   private temporarySessions = new Map<string, Session>();
   private findSession(id: string): Session | undefined {
     return this.temporarySessions.get(id) ?? sessions.find((x) => x.id === id);

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, navigate, useParams } from "../../app/router";
+import { chatSessionPath, Link, navigate, useParams, useQueryParams } from "../../app/router";
 import { openMenu } from "../../app/shell/openMenu";
 import { useUiMode } from "../../app/useUiMode";
 import { useApi } from "../../shared/api/context";
@@ -62,6 +62,7 @@ import {
   useSavedPrompts,
   useSaveSession,
   useSession,
+  useSessionSearch,
   useSessions,
   useSetSessionMode,
   useSetSessionProfile,
@@ -114,7 +115,7 @@ import "./chat.css";
 
 import { t, t as tr } from "../../shared/i18n";
 
-const chatPath = (id: string) => `/chat/${encodeURIComponent(id)}`;
+const chatPath = (id: string, messageId?: string | null) => chatSessionPath(id, messageId);
 const EMPTY_AGENTS: AgentProfile[] = [];
 const EMPTY_TEAMS: TeamDef[] = [];
 // The lessons panel is only opened from the note about a proposed lesson, in the simple interface.
@@ -161,6 +162,18 @@ export function ChatView() {
     [debouncedQuery, showArchived],
   );
   const sessions = useSessions(sessionsQuery);
+  const sidebarSearch = useSessionSearch(searchQuery, {
+    limit: 50,
+    includeArchived: showArchived,
+    debounceMs: 180,
+    enabled: searchQuery.trim().length > 0,
+  });
+  const searchHitsMap = useMemo(() => {
+    if (!searchQuery.trim() || sidebarSearch.hits.length === 0) return undefined;
+    const map = new Map<string, (typeof sidebarSearch.hits)[number]>();
+    for (const hit of sidebarSearch.hits) map.set(hit.session_id, hit);
+    return map;
+  }, [searchQuery, sidebarSearch.hits]);
   const agents = useAgents();
   const profiles = useProfiles();
   const runtimes = useRuntimes();
@@ -192,6 +205,7 @@ export function ChatView() {
 
   // The open session lives in the URL (#/chat/:sessionId): back/forward, links and view switches keep it.
   const urlId = useParams().sessionId ?? null;
+  const targetMessageId = useQueryParams().message || null;
   const qc = useQueryClient();
   const list = sessions.data;
   const inSessionList = !!(
@@ -894,9 +908,9 @@ export function ChatView() {
     );
   }, []);
   const onBranchSession = useCallback((s: Session) => branchFrom(s.id), [branchFrom]);
-  const onSelectSession = useCallback((id: string) => {
+  const onSelectSession = useCallback((id: string, messageId?: string) => {
     setTemporaryDraft(false);
-    navigate(chatPath(id));
+    navigate(chatPath(id, messageId));
     setShowSessions(false);
   }, []);
   const openSessionsDrawer = useCallback(() => setShowSessions(true), []);
@@ -929,6 +943,7 @@ export function ChatView() {
       creating={createSession.isPending}
       query={searchQuery}
       onQueryChange={setSearchQuery}
+      searchHits={searchHitsMap}
       showArchived={showArchived}
       onToggleArchived={onToggleArchived}
       onCreate={create}
@@ -1177,6 +1192,7 @@ export function ChatView() {
                 onAction={conv.sendAction}
                 notice={notice}
                 sessionKey={openId ?? (temporaryDraft ? "__temp__" : null)}
+                targetMessageId={targetMessageId}
                 feedback={feedback}
                 onBranch={
                   openId && !isTemporary ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined

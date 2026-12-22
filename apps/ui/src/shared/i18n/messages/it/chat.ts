@@ -573,4 +573,5 @@ export const chatIt = {
   "chat.importazione_con_errori": "Importate {imported} chat, {failed} non riuscite ({format})",
   "chat.importazione_nessuna_chat": "Nessuna chat importata ({failed} errori)",
   "chat.importazione_solo_json": "Trascina un file .json esportato da AI Workspace, ChatGPT o Open WebUI",
+  "chat.corrispondenze_ricerca": "{n} corrispondenze",
 } as const;
