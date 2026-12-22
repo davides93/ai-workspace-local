@@ -573,4 +573,15 @@ export const chatIt = {
   "chat.importazione_con_errori": "Importate {imported} chat, {failed} non riuscite ({format})",
   "chat.importazione_nessuna_chat": "Nessuna chat importata ({failed} errori)",
   "chat.importazione_solo_json": "Trascina un file .json esportato da AI Workspace, ChatGPT o Open WebUI",
+  "chat.assistente_della_nuova_sessione": "Assistente della nuova chat",
+  "chat.salva_come_assistente": "Salva come assistente",
+  "chat.salva_come_assistente_titolo": "Salva come assistente",
+  "chat.salva_come_assistente_desc":
+    "Crea un nuovo assistente riutilizzabile a partire da «{base}» con i parametri attivi di questa chat.",
+  "chat.salva_come_assistente_nome": "Nome dell'assistente",
+  "chat.salva_come_assistente_placeholder": "es. Revisore di codice",
+  "chat.salva_come_assistente_nome_obbligatorio": "Inserisci un nome per l'assistente.",
+  "chat.salva_come_assistente_conferma": "Salva assistente",
+  "chat.salva_come_assistente_solo_proprietario":
+    "Solo il proprietario di questo dispositivo può salvare nuovi assistenti.",
 } as const;

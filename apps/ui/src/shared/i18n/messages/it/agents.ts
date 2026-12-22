@@ -342,4 +342,6 @@ export const agentsIt = {
   "agents.schema_fix_json_first": "Correggi prima gli errori nel JSON per passare alla vista visuale.",
   "agents.il_profilo": "il profilo «{name}»",
   "agents.il_nuovo_profilo": "il nuovo profilo",
+  "agents.avvia_chat": "Avvia chat",
+  "agents.avvia_chat_con": "Avvia chat con {name}",
 } as const;

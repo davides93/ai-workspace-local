@@ -734,6 +734,8 @@ export interface AgentProfile {
    * (the Assistente delegates work without offering its own `aiw_*` tools). Absent: the intersection.
    */
   delegate_tools?: string[];
+  /** Optional sampling & context overrides applied over `InferenceProfile.params` (precedence: RunBody > Session > AgentProfile > InferenceProfile). */
+  inference_overrides?: InferenceOverrides;
 }
 
 /** The four jobs a model can have inside one run (plan, act, check, summarize). */

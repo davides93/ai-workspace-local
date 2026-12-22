@@ -18,4 +18,22 @@ describe("Agents view", () => {
     expect(screen.getByRole("heading", { name: "Modelli", level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Profili" })).toHaveAttribute("aria-selected", "true");
   });
+
+  it("starts a chat with an assistant from the agent list and from the agent editor", async () => {
+    const { user, api } = await renderApp({ route: "/agents/coder", mode: "simple" });
+    const startBtn = await screen.findByRole("button", { name: "Avvia chat" });
+    await user.click(startBtn);
+    await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
+    const sessions = await api.sessions();
+    expect(sessions[0]?.agent_id).toBe("coder");
+  });
+
+  it("starts a chat from the compact launch button in the agent list", async () => {
+    const { user, api } = await renderApp({ route: "/agents", mode: "simple" });
+    const quickLaunch = await screen.findByRole("button", { name: "Avvia chat con Coder" });
+    await user.click(quickLaunch);
+    await waitFor(() => expect(location.hash).toMatch(/^#\/chat\/ses_/));
+    const sessions = await api.sessions();
+    expect(sessions[0]?.agent_id).toBe("coder");
+  });
 });

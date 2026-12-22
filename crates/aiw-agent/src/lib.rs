@@ -177,6 +177,7 @@ mod tests {
                 delegate_tools: vec![],
                 isolation: None,
                 harness: None,
+                inference_overrides: None,
             },
             profile: InferenceProfile {
                 id: "p".into(),

@@ -159,15 +159,19 @@ export function SessionOverridesFields({
     timerRef.current = setTimeout(() => commitOverrides(next), 300);
   };
 
+  const defaultTemp = agent?.inference_overrides?.temperature ?? profile?.params.temperature;
+  const defaultTopP = agent?.inference_overrides?.top_p ?? profile?.params.top_p;
+  const defaultMaxTokens = agent?.inference_overrides?.max_tokens ?? profile?.params.max_tokens;
+  const defaultContext = agent?.inference_overrides?.context ?? profile?.params.context;
+
   const parsedTemp = validateTemperature(tempText);
-  const sliderTemp =
-    parsedTemp.ok && parsedTemp.value !== undefined ? parsedTemp.value : (profile?.params.temperature ?? 0.7);
+  const sliderTemp = parsedTemp.ok && parsedTemp.value !== undefined ? parsedTemp.value : (defaultTemp ?? 0.7);
   const sliderPct = Math.max(0, Math.min(100, (sliderTemp / TEMP_MAX) * 100));
 
-  const tempPlaceholder = profile?.params.temperature !== undefined ? String(profile.params.temperature) : "0.7";
-  const topPPlaceholder = profile?.params.top_p !== undefined ? String(profile.params.top_p) : "0.95";
-  const maxTokensPlaceholder = profile?.params.max_tokens !== undefined ? String(profile.params.max_tokens) : "4096";
-  const contextPlaceholder = profile?.params.context !== undefined ? String(profile.params.context) : "32768";
+  const tempPlaceholder = defaultTemp !== undefined ? String(defaultTemp) : "0.7";
+  const topPPlaceholder = defaultTopP !== undefined ? String(defaultTopP) : "0.95";
+  const maxTokensPlaceholder = defaultMaxTokens !== undefined ? String(defaultMaxTokens) : "4096";
+  const contextPlaceholder = defaultContext !== undefined ? String(defaultContext) : "32768";
   const promptPlaceholder = agent?.system_prompt?.trim()
     ? agent.system_prompt.trim().slice(0, 120)
     : t("chat.prompt_di_sistema_placeholder");

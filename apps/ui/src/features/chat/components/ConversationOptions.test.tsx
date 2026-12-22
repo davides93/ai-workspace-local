@@ -230,4 +230,69 @@ describe("ConversationOptions", () => {
     await user.click(link);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("saves customized session parameters as a new custom assistant", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const customizedSession: Session = {
+      ...SESSION,
+      system_prompt: "Always respond with bullet points.",
+      inference_overrides: { temperature: 0.25 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={{ ...AGENT, inference_profile: "balanced" }}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    const saveBtn = await screen.findByRole("button", { name: t("chat.salva_come_assistente") });
+    await user.click(saveBtn);
+
+    const nameInput = await screen.findByLabelText(t("chat.salva_come_assistente_nome"));
+    await user.type(nameInput, "Bullet Writer");
+    await user.click(screen.getByRole("button", { name: t("chat.salva_come_assistente_conferma") }));
+
+    await waitFor(async () => {
+      const all = await api.agents();
+      const created = all.find((a) => a.id === "bullet-writer");
+      expect(created).toBeDefined();
+      expect(created?.name).toBe("Bullet Writer");
+      expect(created?.system_prompt).toBe("Always respond with bullet points.");
+      expect(created?.inference_overrides).toEqual({ temperature: 0.25 });
+    });
+  });
+
+  it("hides Save as assistant for paired DEVICE-only daemon clients", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const baseSystem = await api.system();
+    api.system = vi.fn(async () => ({ ...baseSystem, mode: "daemon" as const, pairing_code: undefined }));
+    const customizedSession: Session = {
+      ...SESSION,
+      inference_overrides: { temperature: 0.3 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={AGENT}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    await waitFor(() => expect(api.system).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("chat.salva_come_assistente") })).toBeNull());
+    expect(screen.getByRole("button", { name: t("chat.ripristina_predefiniti") })).toBeInTheDocument();
+  });
 });

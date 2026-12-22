@@ -66,6 +66,7 @@ const paths = {
   book: "M4 16.5v-12A2 2 0 0 1 6 2.5h10v15H6a2 2 0 0 0-2 2zM6 14.5h10",
   archive: "M3 4h14v3H3zM4 7v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7M8 11h4",
   subbranch: "M5 3v9h10M12 9l3 3-3 3",
+  bookmarkPlus: "M5 4a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 15 4v13l-5-2.6L5 17V4zM10 6.5v4M8 8.5h4",
 } as const;
 
 export type IconName = keyof typeof paths;

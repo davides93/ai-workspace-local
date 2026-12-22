@@ -439,3 +439,77 @@ async fn team_state_is_not_offered_outside_teams() {
     wait_finished(&e, &run).await;
     assert!(!backend.requests.lock().unwrap()[0].tools.iter().any(|t| t.function.name == "team_state"));
 }
+
+#[tokio::test]
+async fn start_run_applies_agent_inference_overrides_with_expected_precedence() {
+    use aiw_core::api::{InferenceOverrides, RunOverrides};
+    let backend =
+        ScriptedBackend::new(vec![ScriptedBackend::text_turn("uno"), ScriptedBackend::text_turn("due"), ScriptedBackend::text_turn("tre")]);
+    let (e, _d, _w) = engine(vec![]).await;
+    e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
+
+    // Base profile sets temperature=0.9, top_p=0.95, max_tokens=1000.
+    let mut prof = e.profile("default").unwrap();
+    prof.params.temperature = Some(0.9);
+    prof.params.top_p = Some(0.95);
+    prof.params.max_tokens = Some(1000);
+    e.save_profile(prof).unwrap();
+
+    // Agent overrides temperature=0.3 and max_tokens=2048; top_p inherits from profile (0.95).
+    let mut custom = e.agent("planner").unwrap();
+    custom.id = "custom-preset".into();
+    custom.name = "Custom Preset".into();
+    custom.inference_profile = "default".into();
+    custom.inference_overrides = Some(InferenceOverrides { temperature: Some(0.3), top_p: None, max_tokens: Some(2048), context: None });
+    e.save_agent(custom).unwrap();
+
+    let s = e.create_session("custom-preset", None).unwrap();
+
+    // 1) AgentProfile > InferenceProfile
+    let run1 = e.start_run(&s.id, "primo".into()).await.unwrap();
+    wait_finished(&e, &run1).await;
+
+    // 2) Session > AgentProfile > InferenceProfile
+    e.set_session_inference_overrides(
+        &s.id,
+        Some(InferenceOverrides { temperature: Some(0.5), top_p: None, max_tokens: None, context: None }),
+    )
+    .unwrap();
+    let run2 = e.start_run(&s.id, "secondo".into()).await.unwrap();
+    wait_finished(&e, &run2).await;
+
+    // 3) RunBody > Session > AgentProfile > InferenceProfile
+    let run3 = e
+        .start_run_with_overrides(
+            &s.id,
+            "terzo".into(),
+            None,
+            None,
+            None,
+            vec![],
+            None,
+            None,
+            vec![],
+            Some(RunOverrides {
+                inference_overrides: Some(InferenceOverrides { temperature: Some(0.1), top_p: Some(0.5), max_tokens: None, context: None }),
+                system_prompt: None,
+            }),
+        )
+        .await
+        .unwrap();
+    wait_finished(&e, &run3).await;
+
+    let reqs = backend.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[0].temperature, Some(0.3));
+    assert_eq!(reqs[0].top_p, Some(0.95));
+    assert_eq!(reqs[0].max_tokens, Some(2048));
+
+    assert_eq!(reqs[1].temperature, Some(0.5));
+    assert_eq!(reqs[1].top_p, Some(0.95));
+    assert_eq!(reqs[1].max_tokens, Some(2048));
+
+    assert_eq!(reqs[2].temperature, Some(0.1));
+    assert_eq!(reqs[2].top_p, Some(0.5));
+    assert_eq!(reqs[2].max_tokens, Some(2048));
+}

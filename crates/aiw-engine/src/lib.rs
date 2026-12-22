@@ -1518,6 +1518,9 @@ impl Engine {
         if let Some(schema) = &a.output_schema {
             aiw_agent::schema::check_schema(schema).map_err(|e| Error::Invalid(format!("output_schema non valido: {e}")))?;
         }
+        if let Some(ov) = &a.inference_overrides {
+            ov.validate().map_err(Error::Invalid)?;
+        }
         // `auto:<task>` is resolved when a run starts: nothing to look up (or to be installed) yet.
         if adviser::parse_auto_profile(&a.inference_profile).is_none()
             && self.0.store.get_doc::<InferenceProfile>("profile", &a.inference_profile)?.is_none()
@@ -1546,6 +1549,9 @@ impl Engine {
             return Err(Error::Invalid(format!("documenti: la raccolta «{missing}» non esiste")));
         }
         let mut a = a;
+        if a.inference_overrides.as_ref().is_some_and(InferenceOverrides::is_empty) {
+            a.inference_overrides = None;
+        }
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
         let explicit_harness = a.harness.is_some();
@@ -1679,6 +1685,7 @@ impl Engine {
                     delegate_tools: vec![],
                     isolation: None,
                     harness: None,
+                    inference_overrides: None,
                 }
             }
         };
@@ -3780,7 +3787,10 @@ impl Engine {
                 .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
                 .map_err(|e| gone("il profilo", e))?,
         };
-        // Apply inference parameter override precedence: RunBody > Session > InferenceProfile.
+        // Apply inference parameter override precedence: RunBody > Session > AgentProfile > InferenceProfile.
+        if let Some(agent_ov) = &agent.inference_overrides {
+            agent_ov.apply_to(&mut profile.params);
+        }
         if let Some(sess_ov) = self.session_inference_overrides(session_id) {
             sess_ov.apply_to(&mut profile.params);
         }

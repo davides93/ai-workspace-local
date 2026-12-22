@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Assistenti personalizzati unificati tra chat Semplice e Sviluppatore.** `AgentProfile` ora supporta `inference_overrides` opzionali (senza migrazione dello schema SQLite), validati al salvataggio e applicati in `start_run` con precedenza `RunBody > Session > AgentProfile > InferenceProfile`. La barra laterale della chat mostra il selettore dell'assistente anche in modalità Semplice (nascondendo squadre e git worktree), e le chat nuove, temporanee, vuote e dalla palette comandi rispettano l'assistente selezionato. Da `/agents` è possibile avviare subito una chat con qualsiasi assistente (sia dall'elenco sia dall'editor), e in «Opzioni della conversazione» e nell'Inspector compare «Salva come assistente» per salvare modello, prompt di sistema e parametri della sessione come assistente riutilizzabile (nascosto sui dispositivi accoppiati con solo ambito `DEVICE`).
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

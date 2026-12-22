@@ -3,6 +3,7 @@ import { Link } from "../../../app/router";
 import { useUiMode } from "../../../app/useUiMode";
 import type { AgentProfile } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
+import { setSelectedAgent } from "../../../shared/lib/selectedAgent";
 import { useDraft } from "../../../shared/lib/useDraft";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
@@ -21,6 +22,7 @@ import {
   Skeleton,
   UnsavedChangesDialog,
 } from "../../../shared/ui";
+import { useCreateSession } from "../../chat/api";
 import { useAgents, useAgentTools, useDeleteAgent, useProfiles, useRuntimeList, useSaveAgent } from "../api";
 import {
   blankAgent,
@@ -49,6 +51,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
   const tools = useAgentTools();
   const runtimes = useRuntimeList();
   const save = useSaveAgent();
+  const createSession = useCreateSession();
   const [uiMode] = useUiMode();
   const del = useDeleteAgent();
   const isPhone = useMediaQuery("(max-width: 700px)");
@@ -117,6 +120,18 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
       },
     });
 
+  const startChat = () => {
+    createSession.mutate(
+      { agent_id: agentId, isolation: "none" },
+      {
+        onSuccess: (s) => {
+          setSelectedAgent(agentId);
+          guard.go(`/chat/${encodeURIComponent(s.id)}`);
+        },
+      },
+    );
+  };
+
   if (agents.isPending)
     return (
       <Panel>
@@ -164,6 +179,9 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
         actions={
           !isNew && (
             <div className="detail-actions">
+              <Button variant="primary" icon="chat" pending={createSession.isPending} onClick={startChat}>
+                {tr("agents.avvia_chat")}
+              </Button>
               <Link to={`/agents/${NEW_AGENT}?from=${encodeURIComponent(agentId)}`} className="btn">
                 <Icon name="copy" size={15} /> {tr("agents.duplica")}
               </Link>

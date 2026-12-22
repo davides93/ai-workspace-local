@@ -149,6 +149,43 @@ async fn an_agent_needs_an_existing_profile_turns_and_known_tools() {
     }
 }
 
+#[tokio::test]
+async fn agent_inference_overrides_validate_and_roundtrip_backward_compatibly() {
+    use aiw_core::api::{InferenceOverrides, MAX_OVERRIDE_CONTEXT, MAX_OVERRIDE_MAX_TOKENS};
+    let (e, _d, _w) = engine().await;
+    let ok = agent(&e);
+
+    // Out-of-range overrides are rejected with Error::Invalid (HTTP 400).
+    for bad in [
+        InferenceOverrides { temperature: Some(-0.1), ..Default::default() },
+        InferenceOverrides { temperature: Some(2.1), ..Default::default() },
+        InferenceOverrides { temperature: Some(f64::NAN), ..Default::default() },
+        InferenceOverrides { top_p: Some(-0.01), ..Default::default() },
+        InferenceOverrides { top_p: Some(1.5), ..Default::default() },
+        InferenceOverrides { max_tokens: Some(0), ..Default::default() },
+        InferenceOverrides { max_tokens: Some(MAX_OVERRIDE_MAX_TOKENS + 1), ..Default::default() },
+        InferenceOverrides { context: Some(0), ..Default::default() },
+        InferenceOverrides { context: Some(MAX_OVERRIDE_CONTEXT + 1), ..Default::default() },
+    ] {
+        invalid(e.save_agent(AgentProfile { inference_overrides: Some(bad), ..ok.clone() }));
+    }
+
+    // Valid overrides persist cleanly; empty overrides normalize to None and stay out of serialized JSON.
+    let valid = InferenceOverrides { temperature: Some(0.3), top_p: Some(0.85), max_tokens: Some(2048), context: Some(16_384) };
+    let saved = e.save_agent(AgentProfile { inference_overrides: Some(valid.clone()), ..ok.clone() }).unwrap();
+    assert_eq!(saved.inference_overrides, Some(valid.clone()));
+    assert_eq!(e.agent("mio").unwrap().inference_overrides, Some(valid));
+
+    let empty = e.save_agent(AgentProfile { inference_overrides: Some(InferenceOverrides::default()), ..ok.clone() }).unwrap();
+    assert_eq!(empty.inference_overrides, None);
+    let json = serde_json::to_value(&empty).unwrap();
+    assert!(json.get("inference_overrides").is_none(), "None must be omitted from JSON: {json}");
+
+    // Existing stored agents without `inference_overrides` deserialize cleanly.
+    let roundtrip: AgentProfile = serde_json::from_value(json).unwrap();
+    assert_eq!(roundtrip.inference_overrides, None);
+}
+
 // ------------------------------------------------------------------ MCP servers
 
 fn http_server(url: &str) -> McpServerConfig {

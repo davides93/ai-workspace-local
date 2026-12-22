@@ -342,4 +342,6 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.schema_fix_json_first": "Fix the JSON errors first before switching to visual mode.",
   "agents.il_profilo": 'profile "{name}"',
   "agents.il_nuovo_profilo": "the new profile",
+  "agents.avvia_chat": "Start chat",
+  "agents.avvia_chat_con": "Start chat with {name}",
 };
