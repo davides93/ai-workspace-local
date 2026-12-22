@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Ripresa indicizzata per sequenza su SSE, AG-UI, Tauri e retry manuale.** Riconnessioni SSE (`?after=` / `Last-Event-ID`), recupero AG-UI (`follow_run` / `RecvError::Lagged`), comando Tauri `aiw_run_events` e il pulsante «Riprova» nella chat leggono ora solo gli eventi non ancora consegnati (`Store::events_from` su `PRIMARY KEY(run_id, seq)`, `TemporarySessions::run_events_from`, `Engine::run_events_from`) invece di riclonare o decodificare l'intera cronologia del run.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

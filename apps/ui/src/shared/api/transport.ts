@@ -151,6 +151,10 @@ import type {
 export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
 
 export interface RunSubscriptionCallbacks {
+  /** Resume after this already-delivered sequence number (`?after=` / `Last-Event-ID` semantics). */
+  afterSeq?: number;
+  /** Called whenever a sequenced run event is delivered to `onEvent`. */
+  onSeq?: (seq: number) => void;
   onStatus?: (status: RunStreamStatus, detail?: { attempt?: number; maxAttempts?: number; error?: unknown }) => void;
   onError?: (error: unknown) => void;
 }

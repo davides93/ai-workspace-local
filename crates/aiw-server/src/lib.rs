@@ -1640,22 +1640,22 @@ async fn run_events_sse(
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let after = q.after.or_else(|| headers.get("last-event-id").and_then(|h| h.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()));
     let rx = s.engine.subscribe();
-    let full = s.engine.run_events(&id);
-    let last_seq = full.last().map(|e| e.seq as i64).unwrap_or(-1);
-    // An unknown run has nothing to wait for: close the stream instead of keeping it open forever.
-    let finished = full.iter().any(|e| e.event.event.is_terminal()) || (full.is_empty() && s.engine.run_done(&id));
+    let from_seq = after.map_or(0, |a| a.saturating_add(1));
+    let (replay, done) = s.engine.run_events_from(&id, from_seq);
+    let next_seq = replay.last().map_or(from_seq, |e| e.seq.saturating_add(1));
+    // An unknown or already-finished run has nothing to wait for: close the stream instead of keeping it open forever.
+    let finished = done || replay.iter().any(|e| e.event.event.is_terminal());
     let to_event = |ev: &aiw_core::events::TimedEvent, seq: u64| {
         Event::default().id(seq.to_string()).data(serde_json::to_string(ev).unwrap_or_default())
     };
-    let replay_stream =
-        stream::iter(full.iter().filter(|e| after.is_none_or(|a| e.seq > a)).map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
+    let replay_stream = stream::iter(replay.iter().map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
     let run_id = id.clone();
     let live = tokio_stream::wrappers::BroadcastStream::new(rx)
         .filter_map(move |m| {
             let run_id = run_id.clone();
             async move {
                 match m {
-                    Ok(m) if m.run_id == run_id && (m.seq as i64) > last_seq => Some(m),
+                    Ok(m) if m.run_id == run_id && m.seq >= next_seq => Some(m),
                     _ => None,
                 }
             }
