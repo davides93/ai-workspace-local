@@ -9,7 +9,7 @@ import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../sha
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
-import { hasSessionOverrides } from "../model/sessionOverrides";
+import { effectiveStructuredOutputMode, hasSessionOverrides } from "../model/sessionOverrides";
 /** Id of the «Browser» button: the chat gives the focus back to it when the panel closes. */
 export const BROWSER_BUTTON_ID = "ws-browser-btn";
 /** One fact about the session: icon, text, a tooltip and a spoken label so the icon is not the only cue. */
@@ -110,6 +110,13 @@ export const ChatHeader = memo(function ChatHeader({
 }) {
   const mode = modeInfo(session?.mode ?? agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
+  const structuredMode = effectiveStructuredOutputMode(session, agent);
+  const structuredLabel =
+    structuredMode === "json_schema"
+      ? t("chat.output_strutturato_json_schema")
+      : structuredMode === "json_object"
+        ? t("chat.output_strutturato_json_object")
+        : null;
   const openProposals = useOpenProposalCount();
   const ctxMax = usage?.context_max ?? profile?.params.context;
   const ctxUsed = usage?.context_used;
@@ -366,6 +373,19 @@ export const ChatHeader = memo(function ChatHeader({
               <span className="pill ws-topic-pill" title={`${t("chat.argomento")}: ${session.topic}`}>
                 <span className="sr-only">{t("chat.argomento")}: </span>
                 {session.topic}
+              </span>
+            </li>
+          )}
+          {structuredLabel && (
+            <li>
+              <span
+                className="pill ws-schema-pill"
+                data-testid="chat-schema-pill"
+                title={t("chat.output_strutturato_pill_hint", { mode: structuredLabel })}
+              >
+                <Icon name="braces" size={13} />
+                <span className="sr-only">{t("chat.output_strutturato")}: </span>
+                {structuredLabel}
               </span>
             </li>
           )}

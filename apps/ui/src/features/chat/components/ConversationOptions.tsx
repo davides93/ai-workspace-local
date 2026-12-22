@@ -6,6 +6,7 @@ import type {
   PolicyMode,
   RoutingMode,
   RunState,
+  RuntimeInfo,
   Session,
   SessionPatchInput,
   ThinkingMode,
@@ -42,6 +43,7 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
 export function ConversationOptions({
   session,
   profile,
+  runtime = null,
   role,
   memoryFit,
   agent,
@@ -63,6 +65,7 @@ export function ConversationOptions({
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
+  runtime?: RuntimeInfo | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
   /** Set when the model will not run comfortably on this device (not enough free memory). */
@@ -476,6 +479,7 @@ export function ConversationOptions({
                   session={session}
                   profile={profile}
                   agent={agent}
+                  runtime={runtime}
                   running={running}
                   idPrefix="ws-opt"
                   onPatch={onPatchSession}

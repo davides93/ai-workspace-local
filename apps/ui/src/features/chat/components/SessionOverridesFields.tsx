@@ -3,27 +3,51 @@ import type {
   AgentProfile,
   InferenceOverrides,
   InferenceProfile,
+  ResponseFormat,
+  RuntimeInfo,
   Session,
   SessionPatchInput,
 } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
+import { Icon, Segmented } from "../../../shared/ui";
 import {
+  DEFAULT_JSON_SCHEMA_TEMPLATE,
   MAX_SYSTEM_PROMPT_CHARS,
+  responseFormatMode,
+  type StructuredOutputMode,
   TEMP_MAX,
   TEMP_MIN,
   TOP_P_MAX,
   TOP_P_MIN,
   validatePositiveInt,
+  validateResponseFormatSchema,
   validateSystemPrompt,
   validateTemperature,
   validateTopP,
 } from "../model/sessionOverrides";
 
-type FieldKey = "temperature" | "top_p" | "max_tokens" | "context" | "system_prompt";
+type FieldKey = "temperature" | "top_p" | "max_tokens" | "context" | "system_prompt" | "response_format";
 
 function numStr(v?: number): string {
   return v === undefined ? "" : String(v);
+}
+
+function schemaTextFrom(rf?: ResponseFormat | null): string {
+  if (rf?.type === "json_schema") {
+    try {
+      return JSON.stringify(rf.json_schema.schema, null, 2);
+    } catch {
+      return DEFAULT_JSON_SCHEMA_TEMPLATE;
+    }
+  }
+  return "";
+}
+
+function sameResponseFormat(a?: ResponseFormat, b?: ResponseFormat): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function sameOverrides(a?: InferenceOverrides, b?: InferenceOverrides): boolean {
@@ -31,7 +55,8 @@ function sameOverrides(a?: InferenceOverrides, b?: InferenceOverrides): boolean 
     a?.temperature === b?.temperature &&
     a?.top_p === b?.top_p &&
     a?.max_tokens === b?.max_tokens &&
-    a?.context === b?.context
+    a?.context === b?.context &&
+    sameResponseFormat(a?.response_format, b?.response_format)
   );
 }
 
@@ -43,6 +68,7 @@ export function SessionOverridesFields({
   session,
   profile,
   agent,
+  runtime,
   running,
   idPrefix,
   onPatch,
@@ -50,6 +76,7 @@ export function SessionOverridesFields({
   session: Session;
   profile: InferenceProfile | null;
   agent: AgentProfile | null;
+  runtime?: RuntimeInfo | null;
   running: boolean;
   idPrefix: string;
   onPatch: (patch: SessionPatchInput) => Promise<unknown> | void;
@@ -59,6 +86,10 @@ export function SessionOverridesFields({
   const [maxTokensText, setMaxTokensText] = useState(() => numStr(session.inference_overrides?.max_tokens));
   const [contextText, setContextText] = useState(() => numStr(session.inference_overrides?.context));
   const [systemPromptText, setSystemPromptText] = useState(() => session.system_prompt ?? "");
+  const [outputMode, setOutputMode] = useState<StructuredOutputMode>(() =>
+    responseFormatMode(session.inference_overrides?.response_format),
+  );
+  const [schemaText, setSchemaText] = useState(() => schemaTextFrom(session.inference_overrides?.response_format));
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -68,6 +99,7 @@ export function SessionOverridesFields({
   const serverMaxTokens = numStr(session.inference_overrides?.max_tokens);
   const serverContext = numStr(session.inference_overrides?.context);
   const serverSystemPrompt = session.system_prompt ?? "";
+  const serverResponseFormatJson = JSON.stringify(session.inference_overrides?.response_format ?? null);
 
   // Re-sync local draft state whenever the active session or persisted server overrides change.
   useEffect(() => {
@@ -76,9 +108,21 @@ export function SessionOverridesFields({
     setMaxTokensText(serverMaxTokens);
     setContextText(serverContext);
     setSystemPromptText(serverSystemPrompt);
+    const rf = session.inference_overrides?.response_format;
+    setOutputMode(responseFormatMode(rf));
+    setSchemaText(schemaTextFrom(rf));
     setErrors({});
     setServerError(null);
-  }, [session.id, serverTemp, serverTopP, serverMaxTokens, serverContext, serverSystemPrompt]);
+  }, [
+    session.id,
+    serverTemp,
+    serverTopP,
+    serverMaxTokens,
+    serverContext,
+    serverSystemPrompt,
+    serverResponseFormatJson,
+    session.inference_overrides?.response_format,
+  ]);
 
   useEffect(
     () => () => {
@@ -92,18 +136,24 @@ export function SessionOverridesFields({
     topPText: string;
     maxTokensText: string;
     contextText: string;
+    outputMode?: StructuredOutputMode;
+    schemaText?: string;
   }) => {
     if (running) return;
+    const mode = next.outputMode ?? outputMode;
+    const rawSchema = next.schemaText ?? schemaText;
     const vTemp = validateTemperature(next.tempText);
     const vTopP = validateTopP(next.topPText);
     const vMax = validatePositiveInt(next.maxTokensText);
     const vCtx = validatePositiveInt(next.contextText);
+    const vSchema = mode === "json_schema" ? validateResponseFormatSchema(rawSchema) : null;
 
     const nextErrors: Partial<Record<FieldKey, string>> = {};
     if (!vTemp.ok) nextErrors.temperature = vTemp.error;
     if (!vTopP.ok) nextErrors.top_p = vTopP.error;
     if (!vMax.ok) nextErrors.max_tokens = vMax.error;
     if (!vCtx.ok) nextErrors.context = vCtx.error;
+    if (vSchema && !vSchema.ok) nextErrors.response_format = vSchema.error;
 
     setErrors((prev) => ({
       ...nextErrors,
@@ -116,6 +166,21 @@ export function SessionOverridesFields({
     if (vTopP.ok && vTopP.value !== undefined) payload.top_p = vTopP.value;
     if (vMax.ok && vMax.value !== undefined) payload.max_tokens = vMax.value;
     if (vCtx.ok && vCtx.value !== undefined) payload.context = vCtx.value;
+    if (mode === "json_object") {
+      payload.response_format = { type: "json_object" };
+    } else if (mode === "json_schema" && vSchema?.ok && vSchema.value) {
+      payload.response_format = {
+        type: "json_schema",
+        json_schema: {
+          name: "answer",
+          schema: vSchema.value,
+          strict: true,
+        },
+      };
+    } else if (mode === "off" && agent?.output_schema) {
+      // Explicitly override an agent's default output_schema to unconstrained text.
+      payload.response_format = { type: "text" };
+    }
 
     const normalized = Object.keys(payload).length > 0 ? payload : undefined;
     if (sameOverrides(normalized, session.inference_overrides)) return;
@@ -154,10 +219,47 @@ export function SessionOverridesFields({
     topPText: string;
     maxTokensText: string;
     contextText: string;
+    outputMode?: StructuredOutputMode;
+    schemaText?: string;
   }) => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => commitOverrides(next), 300);
   };
+
+  const handleOutputModeChange = (nextMode: StructuredOutputMode) => {
+    if (running || nextMode === outputMode) return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setOutputMode(nextMode);
+    if (nextMode === "json_schema") {
+      const nextSchema = schemaText.trim() ? schemaText : DEFAULT_JSON_SCHEMA_TEMPLATE;
+      setSchemaText(nextSchema);
+      const res = validateResponseFormatSchema(nextSchema);
+      setErrors((prev) => ({ ...prev, response_format: res.ok ? undefined : res.error }));
+      if (res.ok) {
+        commitOverrides({
+          tempText,
+          topPText,
+          maxTokensText,
+          contextText,
+          outputMode: nextMode,
+          schemaText: nextSchema,
+        });
+      }
+      return;
+    }
+    setErrors((prev) => {
+      if (!prev.response_format) return prev;
+      const copy = { ...prev };
+      delete copy.response_format;
+      return copy;
+    });
+    commitOverrides({ tempText, topPText, maxTokensText, contextText, outputMode: nextMode, schemaText });
+  };
+
+  const supportsGrammar = runtime?.capabilities.includes("grammar") ?? false;
+  const runtimeLabel = runtime?.id ?? profile?.runtime_id;
+  const schemaValid =
+    outputMode === "json_schema" && !errors.response_format && validateResponseFormatSchema(schemaText).ok;
 
   const parsedTemp = validateTemperature(tempText);
   const sliderTemp =
@@ -383,6 +485,86 @@ export function SessionOverridesFields({
           <span className="field-error" role="alert">
             {errors.system_prompt}
           </span>
+        )}
+      </div>
+
+      <hr className="ws-ctrl-divider" />
+
+      <div className="ws-ctrl-field ws-ctrl-structured" data-testid={`${idPrefix}-structured-output`}>
+        <span className="eyebrow">{t("chat.output_strutturato")}</span>
+        <Segmented
+          label={t("chat.output_strutturato")}
+          className="ws-ctrl-seg"
+          value={outputMode}
+          onChange={handleOutputModeChange}
+          options={[
+            { id: "off", label: t("chat.output_strutturato_off"), disabled: running },
+            { id: "json_object", label: t("chat.output_strutturato_json_object"), disabled: running },
+            { id: "json_schema", label: t("chat.output_strutturato_json_schema"), disabled: running },
+          ]}
+        />
+        {outputMode !== "off" && (
+          <p className="faint text-xs ws-ctrl-hint" data-testid={`${idPrefix}-grammar-note`}>
+            {supportsGrammar && runtimeLabel
+              ? t("chat.output_strutturato_grammar_note", { runtime: runtimeLabel })
+              : t("chat.output_strutturato_fallback_note")}
+          </p>
+        )}
+        {outputMode === "json_schema" && (
+          <div className="ws-ctrl-field">
+            <label className="ws-ctrl-label" htmlFor={`${idPrefix}-response-schema`}>
+              {t("chat.output_strutturato_schema_label")}
+            </label>
+            <textarea
+              id={`${idPrefix}-response-schema`}
+              aria-invalid={errors.response_format ? true : undefined}
+              className="input ws-ctrl-textarea ws-ctrl-schema mono"
+              rows={8}
+              spellCheck={false}
+              value={schemaText}
+              disabled={running}
+              placeholder={DEFAULT_JSON_SCHEMA_TEMPLATE}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSchemaText(v);
+                const res = validateResponseFormatSchema(v);
+                setErrors((prev) => ({ ...prev, response_format: res.ok ? undefined : res.error }));
+                if (res.ok) {
+                  scheduleOverrides({
+                    tempText,
+                    topPText,
+                    maxTokensText,
+                    contextText,
+                    outputMode: "json_schema",
+                    schemaText: v,
+                  });
+                }
+              }}
+              onBlur={() => {
+                if (timerRef.current) clearTimeout(timerRef.current);
+                commitOverrides({
+                  tempText,
+                  topPText,
+                  maxTokensText,
+                  contextText,
+                  outputMode: "json_schema",
+                  schemaText,
+                });
+              }}
+            />
+            {errors.response_format ? (
+              <span className="field-error" role="alert">
+                {errors.response_format}
+              </span>
+            ) : (
+              schemaValid && (
+                <span className="ws-schema-valid" data-testid={`${idPrefix}-schema-valid`}>
+                  <Icon name="check" size={13} />
+                  {t("chat.output_strutturato_schema_valido")}
+                </span>
+              )
+            )}
+          </div>
         )}
       </div>
 

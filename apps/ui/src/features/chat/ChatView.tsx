@@ -1081,6 +1081,7 @@ export function ChatView() {
       agent={agent}
       profile={profile}
       profiles={profiles.data}
+      runtime={activeRuntime}
       session={active}
       pending={conv.pending}
       running={conv.running}
@@ -1422,6 +1423,7 @@ export function ChatView() {
             <ConversationOptions
               session={active}
               profile={profile}
+              runtime={activeRuntime}
               role={profileRoleLabel(profile, models.data ?? [])}
               agent={agent}
               usage={conv.runState.usage}

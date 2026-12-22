@@ -737,7 +737,98 @@ pub enum WebSearchMode {
 /// Maximum length (in Unicode scalar values) accepted for a per-session or per-run system prompt override.
 pub const MAX_SESSION_SYSTEM_PROMPT_CHARS: usize = 32_000;
 
-/// Per-session or per-run overrides for sampling parameters and context window size.
+/// Supported JSON Schema primitive types validated by [`check_json_schema`].
+const JSON_SCHEMA_TYPES: [&str; 7] = ["object", "array", "string", "number", "integer", "boolean", "null"];
+
+/// Checks that `schema` is a usable JSON Schema object whose `type`, `required`, `properties`,
+/// `items`, `enum`, `minItems`, and `maxItems` keywords are structurally valid.
+pub fn check_json_schema(schema: &serde_json::Value) -> Result<(), String> {
+    check_json_schema_at(schema, "$")
+}
+
+fn check_json_schema_at(schema: &serde_json::Value, path: &str) -> Result<(), String> {
+    let Some(obj) = schema.as_object() else {
+        return Err(format!("{path}: lo schema deve essere un oggetto JSON"));
+    };
+    if let Some(t) = obj.get("type") {
+        let names: Vec<&serde_json::Value> = match t {
+            serde_json::Value::Array(a) => a.iter().collect(),
+            other => vec![other],
+        };
+        if names.is_empty() {
+            return Err(format!("{path}: tipo `[]` non valido (usa {})", JSON_SCHEMA_TYPES.join(", ")));
+        }
+        for n in names {
+            if !n.as_str().is_some_and(|n| JSON_SCHEMA_TYPES.contains(&n)) {
+                return Err(format!("{path}: tipo `{n}` non valido (usa {})", JSON_SCHEMA_TYPES.join(", ")));
+            }
+        }
+    }
+    if let Some(r) = obj.get("required") {
+        if !r.as_array().is_some_and(|a| a.iter().all(serde_json::Value::is_string)) {
+            return Err(format!("{path}: `required` deve essere un elenco di nomi"));
+        }
+    }
+    if let Some(p) = obj.get("properties") {
+        let Some(p) = p.as_object() else {
+            return Err(format!("{path}: `properties` deve essere un oggetto"));
+        };
+        for (k, v) in p {
+            check_json_schema_at(v, &format!("{path}.{k}"))?;
+        }
+    }
+    if let Some(i) = obj.get("items") {
+        check_json_schema_at(i, &format!("{path}[]"))?;
+    }
+    if let Some(e) = obj.get("enum") {
+        if !e.is_array() {
+            return Err(format!("{path}: `enum` deve essere un elenco"));
+        }
+    }
+    for k in ["minItems", "maxItems"] {
+        if obj.get(k).is_some_and(|v| v.as_u64().is_none()) {
+            return Err(format!("{path}: `{k}` deve essere un intero non negativo"));
+        }
+    }
+    Ok(())
+}
+
+/// OpenAI-compatible `json_schema` payload inside [`ResponseFormat::JsonSchema`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct JsonSchemaFormat {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub schema: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict: Option<bool>,
+}
+
+/// OpenAI-compatible `response_format` constraint for chat completions and session overrides.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResponseFormat {
+    Text,
+    JsonObject,
+    JsonSchema { json_schema: JsonSchemaFormat },
+}
+
+impl ResponseFormat {
+    /// Validates `self`, ensuring `json_schema` has a non-empty name and a valid JSON Schema object.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Text | Self::JsonObject => Ok(()),
+            Self::JsonSchema { json_schema } => {
+                if json_schema.name.trim().is_empty() {
+                    return Err("json_schema.name non può essere vuoto".into());
+                }
+                check_json_schema(&json_schema.schema)
+            }
+        }
+    }
+}
+
+/// Per-session or per-run overrides for sampling parameters, context window size, and structured output.
 /// Absent fields inherit from the lower-priority layer (`RunBody` > `Session` > `InferenceProfile`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct InferenceOverrides {
@@ -749,12 +840,18 @@ pub struct InferenceOverrides {
     pub max_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<ResponseFormat>,
 }
 
 impl InferenceOverrides {
     /// Returns `true` when no override field is set.
     pub fn is_empty(&self) -> bool {
-        self.temperature.is_none() && self.top_p.is_none() && self.max_tokens.is_none() && self.context.is_none()
+        self.temperature.is_none()
+            && self.top_p.is_none()
+            && self.max_tokens.is_none()
+            && self.context.is_none()
+            && self.response_format.is_none()
     }
 
     /// Validates parameter bounds:
@@ -762,6 +859,7 @@ impl InferenceOverrides {
     /// - `top_p`: finite number in `0.0..=1.0`
     /// - `max_tokens`: integer in `1..=`[`MAX_OVERRIDE_MAX_TOKENS`]
     /// - `context`: integer in `1..=`[`MAX_OVERRIDE_CONTEXT`]
+    /// - `response_format`: valid `ResponseFormat` (non-empty name and valid JSON Schema when `json_schema`)
     pub fn validate(&self) -> Result<(), String> {
         if let Some(t) = self.temperature {
             if !t.is_finite() || !(0.0..=2.0).contains(&t) {
@@ -782,6 +880,9 @@ impl InferenceOverrides {
             if c == 0 || c > MAX_OVERRIDE_CONTEXT {
                 return Err(format!("context deve essere un intero tra 1 e {MAX_OVERRIDE_CONTEXT}"));
             }
+        }
+        if let Some(rf) = &self.response_format {
+            rf.validate()?;
         }
         Ok(())
     }

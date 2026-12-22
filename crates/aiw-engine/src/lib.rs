@@ -3459,6 +3459,7 @@ impl Engine {
             roles,
             hybrid,
             knowledge_collections: None,
+            response_format: None,
         }
     }
 
@@ -3781,11 +3782,18 @@ impl Engine {
                 .map_err(|e| gone("il profilo", e))?,
         };
         // Apply inference parameter override precedence: RunBody > Session > InferenceProfile.
+        let mut effective_response_format = None;
         if let Some(sess_ov) = self.session_inference_overrides(session_id) {
             sess_ov.apply_to(&mut profile.params);
+            if sess_ov.response_format.is_some() {
+                effective_response_format = sess_ov.response_format;
+            }
         }
         if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
             run_ov.apply_to(&mut profile.params);
+            if run_ov.response_format.is_some() {
+                effective_response_format = run_ov.response_format.clone();
+            }
         }
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -3962,6 +3970,7 @@ impl Engine {
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
         run_input.web_search = self.effective_web_search(session_id, web_search);
+        run_input.response_format = effective_response_format;
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections

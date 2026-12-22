@@ -6,6 +6,7 @@ import {
   type InferenceProfile,
   type PolicyMode,
   type RunState,
+  type RuntimeInfo,
   type Session,
   type SessionPatchInput,
   TEAM_PREFIX,
@@ -58,6 +59,7 @@ export const InspectorBody = memo(function InspectorBody({
   agent,
   profile,
   profiles = [],
+  runtime = null,
   session,
   pending,
   running,
@@ -71,6 +73,7 @@ export const InspectorBody = memo(function InspectorBody({
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
   profiles?: InferenceProfile[];
+  runtime?: RuntimeInfo | null;
   session: Session | null;
   pending: ApprovalItem[];
   running: boolean;
@@ -220,6 +223,7 @@ export const InspectorBody = memo(function InspectorBody({
             session={session}
             profile={profile}
             agent={agent}
+            runtime={runtime}
             running={running}
             idPrefix="ws-insp"
             onPatch={onPatchSession}

@@ -269,17 +269,38 @@ fn generate(
             return Err(Error::Cancelled);
         }
     }
-    let temp = req.temperature.unwrap_or(0.7) as f32;
-    let mut sampler = if temp <= 0.0 {
-        LlamaSampler::greedy()
+    let grammar_sampler = if req.tools.is_empty() {
+        req.response_format.as_ref().and_then(|rf| match crate::grammar::response_format_to_gbnf(rf) {
+            Ok(Some(gbnf)) => match LlamaSampler::grammar(&model, &gbnf, "root") {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    tracing::warn!("embedded llama grammar sampler failed, falling back to unconstrained decoding: {e}");
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!("embedded llama grammar compilation failed, falling back to unconstrained decoding: {e}");
+                None
+            }
+        })
     } else {
-        LlamaSampler::chain_simple([
-            LlamaSampler::top_k(40),
-            LlamaSampler::top_p(req.top_p.unwrap_or(0.95) as f32, 1),
-            LlamaSampler::temp(temp),
-            LlamaSampler::dist(rand_seed()),
-        ])
+        None
     };
+    let temp = req.temperature.unwrap_or(0.7) as f32;
+    let mut samplers: Vec<LlamaSampler> = Vec::new();
+    if let Some(g) = grammar_sampler {
+        samplers.push(g);
+    }
+    if temp <= 0.0 {
+        samplers.push(LlamaSampler::greedy());
+    } else {
+        samplers.push(LlamaSampler::top_k(40));
+        samplers.push(LlamaSampler::top_p(req.top_p.unwrap_or(0.95) as f32, 1));
+        samplers.push(LlamaSampler::temp(temp));
+        samplers.push(LlamaSampler::dist(rand_seed()));
+    }
+    let mut sampler = LlamaSampler::chain_simple(samplers);
     let max_new = req.max_tokens.unwrap_or(2048).min(n_ctx.saturating_sub(n_prompt as u32 + 1));
     let started = Instant::now();
     let mut n_cur = n_prompt;

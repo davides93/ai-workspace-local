@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Output strutturato (`response_format`) e vincoli JSON Schema in chat e nel gateway.** `ChatRequest`, `InferenceOverrides`, `PATCH /api/sessions/{id}`, `POST /api/sessions/{id}/runs` e `POST /v1/chat/completions` accettano `response_format` (`text`, `json_object`, `json_schema`) con validazione lato server (HTTP 400 su schemi non validi). `OpenAiBackend` (inclusi `llama-server` e Ollama) inoltra `response_format`, `EmbeddedLlama` compila lo schema in grammatica GBNF con `LlamaSampler::grammar` nei turni senza tool, e `aiw-agent` attiva la grammatica sui runtime con capacità `"grammar"` mantenendo il fallback con iniezione nel prompt e singolo tentativo di correzione quando il runtime non supporta grammatiche o rifiuta lo schema. Nell'Inspector della chat (e in «Parametri avanzati» in modalità Semplice) è disponibile il selettore «Output strutturato» (`Spento` / `Oggetto JSON` / `JSON Schema`) con editor monospace, validazione immediata e pillola attiva nell'intestazione della conversazione. Provato con test automatici Rust/UI e demo interattiva; **non provato con un modello locale reale su dispositivo**.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

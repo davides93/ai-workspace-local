@@ -344,6 +344,10 @@ impl RunHost for EngineHost {
         self.engine.is_remote_runtime(runtime_id)
     }
 
+    fn supports_grammar(&self, runtime_id: &str) -> bool {
+        self.engine.0.runtimes.manifest(runtime_id).is_ok_and(|m| m.capabilities.iter().any(|c| c == "grammar"))
+    }
+
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
         let is_remote = self.engine.is_remote_runtime(&profile.runtime_id);
         let policy = self.engine.session_routing_policy(self.session_id.as_deref());
