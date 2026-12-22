@@ -396,6 +396,9 @@ pub(crate) struct Inner {
     pub reflecting: Mutex<HashSet<String>>,
     /// A background pass that computes memory embeddings is running (see `memory`).
     pub embedding_busy: std::sync::atomic::AtomicBool,
+    /// Set when new or edited rows arrive while an embedding pass is already running, so the active
+    /// pass restarts from cursor 0 before exiting (see `memory`).
+    pub embedding_dirty: std::sync::atomic::AtomicBool,
     /// An embedding provider that replaces the adviser's choice (see `Engine::use_embedder`).
     pub embedder_override: RwLock<Option<memory::EmbedTarget>>,
     /// Indexing jobs of the knowledge base (see `kb`).
@@ -640,6 +643,7 @@ impl Engine {
             session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
+            embedding_dirty: Default::default(),
             embedder_override: Default::default(),
             kb_jobs: Default::default(),
             bus,
