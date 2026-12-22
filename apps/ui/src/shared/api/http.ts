@@ -88,6 +88,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   OptimizeRequest,
@@ -390,6 +391,9 @@ export class HttpTransport implements Transport {
   cancelDownload = (id: string) => this.req<DownloadProgress>("POST", `/models/downloads/${enc(id)}/cancel`);
   clearDownload = (id: string) => this.req<void>("DELETE", `/models/downloads/${enc(id)}`);
   deleteModel = (id: string) => this.req<void>("DELETE", `/models/${enc(id)}`);
+  setModelLoadConfig = (id: string, config: ModelLoadConfig) =>
+    this.req<ModelLoadConfig | null>("PUT", `/models/${enc(id)}/load-config`, config);
+  deleteModelLoadConfig = (id: string) => this.req<void>("DELETE", `/models/${enc(id)}/load-config`);
 
   profiles = () => this.req<InferenceProfile[]>("GET", "/profiles");
   saveProfile = (p: InferenceProfile) => this.req<InferenceProfile>("PUT", `/profiles/${enc(p.id)}`, p);

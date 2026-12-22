@@ -444,6 +444,15 @@ export interface RuntimeCompat {
 
 export type ModelOrigin = "aiw" | "ollama" | "lmstudio" | "hf-cache" | "manual" | "system";
 
+/** Per-model hardware load defaults that override global runtime settings. */
+export interface ModelLoadConfig {
+  ctx_size?: number;
+  gpu_layers?: number;
+  flash_attn?: boolean;
+  cache_type?: string;
+  threads?: number;
+}
+
 export interface LocalModel {
   id: string;
   name: string;
@@ -465,6 +474,8 @@ export interface LocalModel {
   runtime_compat: RuntimeCompat[];
   fit: Fit | "";
   fit_detail: string;
+  /** Saved per-model hardware load overrides (overrides global runtime defaults). */
+  load_config?: ModelLoadConfig;
 }
 
 export interface CatalogModel {
@@ -697,6 +708,14 @@ export interface InferenceParams {
   adapters?: AdapterRef[];
   /** With the runtime `auto`: the router may also pick a paired device or a remote server. */
   allow_remote?: boolean;
+  /** Per-profile GPU offload layers override (`0` = CPU only, `-1` = all). */
+  gpu_layers?: number;
+  /** Per-profile Flash Attention override. */
+  flash_attn?: boolean;
+  /** Per-profile KV cache quantization override (`f16`, `q8_0`, `q4_0`). */
+  cache_type?: string;
+  /** Per-profile CPU thread count override. */
+  threads?: number;
 }
 
 /** A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT. */

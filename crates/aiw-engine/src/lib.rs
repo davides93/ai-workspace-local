@@ -5165,20 +5165,25 @@ impl Engine {
     }
 
     /// Centralized backend-opening guard: enforces `privacy.allow_cloud_models` before opening any
-    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows.
+    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows, and merges
+    /// saved per-model load defaults underneath incoming profile/router `load` overrides
+    /// (`profile/router > model default > global runtime setting > manifest default`).
     pub(crate) async fn open_backend_with_privacy(
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
+        load: aiw_runtimes::LoadOverrides,
         adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
         hooks: aiw_runtimes::PrivacyHooks,
     ) -> Result<Arc<dyn ChatBackend>> {
         if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
             return Err(self.cloud_egress_blocked_error(runtime_id));
         }
-        self.0.runtimes.backend_for_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, hooks).await
+        let effective = match model.and_then(|m| self.model_load_config(m).ok().flatten()) {
+            Some(cfg) => aiw_runtimes::LoadOverrides::from_model_config(&cfg).overlay(&load),
+            None => load,
+        };
+        self.0.runtimes.backend_for_with_privacy(runtime_id, model, effective, adapters, hooks).await
     }
 
     /// Centralized backend-opening guard with default privacy hooks.
@@ -5186,16 +5191,15 @@ impl Engine {
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
+        load: aiw_runtimes::LoadOverrides,
         adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, aiw_runtimes::PrivacyHooks::default()).await
+        self.open_backend_with_privacy(runtime_id, model, load, adapters, aiw_runtimes::PrivacyHooks::default()).await
     }
 
-    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
+    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default overrides/adapters.
     pub(crate) async fn open_backend_simple(&self, runtime_id: &str, model: Option<&str>) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend(runtime_id, model, None, &[], None).await
+        self.open_backend(runtime_id, model, aiw_runtimes::LoadOverrides::default(), &[]).await
     }
 
     /// Resolves a gateway model name to a backend and the model to send to it.
@@ -5203,7 +5207,8 @@ impl Engine {
         match self.profile(model) {
             Ok(p) => {
                 self.ensure_runtime_allowed(&p.runtime_id, false)?;
-                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model));
+                let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model));
             }
             Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
@@ -5228,7 +5233,8 @@ impl Engine {
         }
         let p = self.fallback_profile()?;
         self.ensure_runtime_allowed(&p.runtime_id, false)?;
-        Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
+        let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+        Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the

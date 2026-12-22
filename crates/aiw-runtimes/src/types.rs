@@ -199,4 +199,10 @@ pub trait ChatBackend: Send + Sync {
     fn with_gpu_layers(&self, _gpu_layers: i32) -> Option<std::sync::Arc<dyn ChatBackend>> {
         None
     }
+    /// A view of this backend that runs generations with an explicit CPU thread count. Meant for
+    /// in-process engines; sidecars receive the thread count at launch instead, so the default is
+    /// `None` (no change).
+    fn with_threads(&self, _threads: u32) -> Option<std::sync::Arc<dyn ChatBackend>> {
+        None
+    }
 }

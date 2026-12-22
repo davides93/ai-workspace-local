@@ -79,6 +79,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   ModelVariant,
@@ -866,6 +867,42 @@ export class MockTransport implements Transport {
     const key = this.variantByModel.get(id);
     if (key) this.installedVariants.delete(key);
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "model.delete", detail: m.name });
+  }
+
+  async setModelLoadConfig(id: string, config: ModelLoadConfig): Promise<ModelLoadConfig | null> {
+    const m = models.find((x) => x.id === id);
+    if (!m) throw new Error("Modello non trovato");
+    if (m.origin === "system" || m.format === "system") {
+      throw new Error("I modelli di sistema non supportano impostazioni di caricamento locali");
+    }
+    const clean: ModelLoadConfig = {};
+    if (typeof config.ctx_size === "number" && Number.isFinite(config.ctx_size)) {
+      clean.ctx_size = Math.min(262_144, Math.max(512, Math.round(config.ctx_size)));
+    }
+    if (typeof config.gpu_layers === "number" && Number.isFinite(config.gpu_layers)) {
+      clean.gpu_layers = Math.min(999, Math.max(-1, Math.round(config.gpu_layers)));
+    }
+    if (typeof config.flash_attn === "boolean") {
+      clean.flash_attn = config.flash_attn;
+    }
+    if (typeof config.cache_type === "string" && config.cache_type.trim() !== "") {
+      clean.cache_type = config.cache_type.trim();
+    }
+    if (typeof config.threads === "number" && Number.isFinite(config.threads)) {
+      clean.threads = Math.min(256, Math.max(1, Math.round(config.threads)));
+    }
+    const hasAny = Object.keys(clean).length > 0;
+    if (hasAny) {
+      m.load_config = clean;
+      return structuredClone(clean);
+    }
+    delete m.load_config;
+    return null;
+  }
+
+  async deleteModelLoadConfig(id: string): Promise<void> {
+    const m = models.find((x) => x.id === id);
+    if (m) delete m.load_config;
   }
 
   async profiles() {

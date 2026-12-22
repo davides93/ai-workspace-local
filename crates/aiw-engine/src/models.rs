@@ -193,6 +193,62 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ local models
+    /// Returns the saved per-model hardware load defaults for `model_id`, if any.
+    /// Also checks matching `LocalModel.id` when `model_id` is passed as a model display name.
+    pub fn model_load_config(&self, model_id: &str) -> Result<Option<ModelLoadConfig>> {
+        let lookup = |key: &str| -> Result<Option<ModelLoadConfig>> {
+            let Some(v) = self.0.store.get_doc::<Value>("model_load_config", key)? else {
+                return Ok(None);
+            };
+            let cfg: ModelLoadConfig = match v.get("config") {
+                Some(inner) => serde_json::from_value(inner.clone()).unwrap_or_default(),
+                None => serde_json::from_value(v).unwrap_or_default(),
+            };
+            Ok((!cfg.is_empty()).then_some(cfg))
+        };
+        if let Some(cfg) = lookup(model_id)? {
+            return Ok(Some(cfg));
+        }
+        let resolved_id = {
+            let list = self.0.models.read().unwrap();
+            list.iter().find(|m| m.name == model_id && m.id != model_id).map(|m| m.id.clone())
+        };
+        if let Some(id) = resolved_id {
+            return lookup(&id);
+        }
+        Ok(None)
+    }
+
+    /// Saves per-model hardware load defaults in the engine document store without mutating
+    /// global `runtime_settings`, external model directories, or restarting running sidecars.
+    pub fn set_model_load_config(&self, model_id: &str, mut config: ModelLoadConfig) -> Result<ModelLoadConfig> {
+        let model_id = model_id.trim();
+        if model_id.is_empty() {
+            return Err(Error::Invalid("id modello mancante".into()));
+        }
+        let is_system = self.0.models.read().unwrap().iter().any(|m| m.id == model_id && (m.origin == "system" || m.format == "system"));
+        if is_system {
+            return Err(Error::Invalid("i modelli di sistema non supportano impostazioni di caricamento locali".into()));
+        }
+        config.normalize_and_validate().map_err(Error::Invalid)?;
+        if config.is_empty() {
+            self.0.store.delete_doc("model_load_config", model_id)?;
+        } else {
+            self.0.store.put_doc("model_load_config", model_id, &json!({"id": model_id, "config": config}))?;
+        }
+        Ok(config)
+    }
+
+    /// Deletes saved per-model hardware load defaults so the model falls back to runtime defaults.
+    pub fn delete_model_load_config(&self, model_id: &str) -> Result<()> {
+        let model_id = model_id.trim();
+        if model_id.is_empty() {
+            return Err(Error::Invalid("id modello mancante".into()));
+        }
+        self.0.store.delete_doc("model_load_config", model_id)?;
+        Ok(())
+    }
+
     pub(crate) fn local_enrichment(&self, models: Vec<LocalModel>) -> Vec<LocalModel> {
         let device = self.device();
         let infos = self.0.runtimes.list();
@@ -209,12 +265,26 @@ impl Engine {
         const MIN_FIT_CONTEXT: u32 = 2048;
 
         let profiles: Vec<InferenceProfile> = self.0.store.list_docs("profile").unwrap_or_default();
+        let load_configs: HashMap<String, ModelLoadConfig> = self
+            .0
+            .store
+            .list_docs::<Value>("model_load_config")
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| {
+                let id = v.get("id").and_then(|x| x.as_str())?.to_string();
+                let cfg: ModelLoadConfig = serde_json::from_value(v.get("config")?.clone()).ok()?;
+                (!cfg.is_empty()).then_some((id, cfg))
+            })
+            .collect();
         let mlx_lm = runtime_compat(infos, &device.os, "mlx").into_iter().find(|runtime| runtime.id == "mlx-lm");
         let mut by_format: HashMap<String, Vec<RuntimeCompat>> = HashMap::new();
         for m in models.iter_mut() {
-            if m.format == "system" {
+            if m.format == "system" || m.origin == "system" {
+                m.load_config = None;
                 continue;
             }
+            m.load_config = load_configs.get(&m.id).cloned();
             let mut compat = by_format.entry(m.format.clone()).or_insert_with(|| runtime_compat(infos, &device.os, &m.format)).clone();
             // Verified with the original Google safetensors: mlx-lm uses the text branch of Gemma 3.
             let is_medgemma = m
@@ -1345,5 +1415,47 @@ mod tests {
         e.0.store.put_doc("profile", &p.id, &p).unwrap();
         free_mb.store(8 * 1024, Ordering::SeqCst);
         assert_eq!(e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap().fit, "no");
+    }
+
+    #[tokio::test]
+    async fn model_load_config_persists_enriches_and_resets_without_mutating_runtime_settings() {
+        let d = tempfile::tempdir().unwrap();
+        let e = engine_in(d.path()).await;
+        put_sparse_gguf(&e.0.models_dir.join("qwen-4g-Q4_K_M.gguf"), 4 * 1024 * 1024 * 1024);
+
+        let rt_before = e.0.runtimes.settings("llama-server").unwrap();
+        let cfg = ModelLoadConfig {
+            ctx_size: Some(16_384),
+            gpu_layers: Some(42),
+            flash_attn: Some(true),
+            cache_type: Some("q8_0".into()),
+            threads: Some(8),
+        };
+        let saved = e.set_model_load_config("qwen-4g-q4_k_m", cfg.clone()).unwrap();
+        assert_eq!(saved, cfg);
+        assert_eq!(e.model_load_config("qwen-4g-q4_k_m").unwrap(), Some(cfg.clone()));
+
+        // LocalModel enrichment attaches load_config.
+        let model = e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap();
+        assert_eq!(model.load_config, Some(cfg.clone()));
+
+        // Global runtime settings remain untouched.
+        assert_eq!(e.0.runtimes.settings("llama-server").unwrap(), rt_before);
+
+        // Precedence: profile overrides win over model defaults, omitted profile fields inherit model defaults.
+        let profile_params = InferenceParams { context: Some(32_768), ..Default::default() };
+        let merged = aiw_runtimes::LoadOverrides::from_model_config(&cfg)
+            .overlay(&aiw_runtimes::LoadOverrides::from_inference_params(&profile_params));
+        assert_eq!(merged.ctx_size, Some(32_768));
+        assert_eq!(merged.gpu_layers, Some(42));
+        assert_eq!(merged.flash_attn, Some(true));
+        assert_eq!(merged.cache_type.as_deref(), Some("q8_0"));
+        assert_eq!(merged.threads, Some(8));
+
+        // Reset deletes the stored doc and clears load_config on LocalModel.
+        e.delete_model_load_config("qwen-4g-q4_k_m").unwrap();
+        assert_eq!(e.model_load_config("qwen-4g-q4_k_m").unwrap(), None);
+        let model_after = e.models().into_iter().find(|m| m.id == "qwen-4g-q4_k_m").unwrap();
+        assert_eq!(model_after.load_config, None);
     }
 }

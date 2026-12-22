@@ -392,9 +392,8 @@ impl RunHost for EngineHost {
             .open_backend_with_privacy(
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
-                profile.params.context,
+                aiw_runtimes::LoadOverrides::from_inference_params(&profile.params),
                 &profile.params.adapters,
-                None,
                 hooks,
             )
             .await
@@ -625,7 +624,12 @@ impl aiw_workflow::WorkflowHost for EngineHost {
         self.engine.ensure_runtime_allowed(&p.runtime_id, false)?;
         let backend = self
             .engine
-            .open_backend(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
+            .open_backend(
+                &p.runtime_id,
+                (!p.model.is_empty()).then_some(p.model.as_str()),
+                aiw_runtimes::LoadOverrides::from_inference_params(&p.params),
+                &p.params.adapters,
+            )
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),

@@ -1856,19 +1856,21 @@ impl crate::Engine {
         approval_timeout: Option<Duration>,
     ) -> Result<Arc<dyn ChatBackend>> {
         let adapters = params.adapters.clone();
+        let profile_load = aiw_runtimes::LoadOverrides::from_inference_params(params);
         let engine = self.clone();
         let hooks = self.privacy_hooks(run_id, session_id.clone(), deny_approvals, approval_timeout);
         let starter = {
             let engine = engine.clone();
             let session_for_starter = session_id.clone();
             let hooks = hooks.clone();
+            let profile_load = profile_load.clone();
             Box::new(
                 move |step: &RouteStep,
                       ctx: u32,
                       gpu_layers: Option<i32>|
                       -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
-                    let (engine, step, adapters, session_for_starter, hooks) =
-                        (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone());
+                    let (engine, step, adapters, session_for_starter, hooks, profile_load) =
+                        (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone(), profile_load.clone());
                     Box::pin(async move {
                         if step.remote || engine.is_remote_runtime(&step.runtime_id) {
                             let mode = engine.routing_mode_for_session(session_for_starter.as_deref());
@@ -1876,7 +1878,27 @@ impl crate::Engine {
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine.open_backend_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks).await
+                        let mut load =
+                            if step.remote || step.fallback_profile { aiw_runtimes::LoadOverrides::default() } else { profile_load };
+                        load.ctx_size = Some(ctx);
+                        if let Some(routed_gpu) = gpu_layers {
+                            // Preserve OOM backoff step-down while honoring any lower explicit profile/model cap.
+                            let explicit = load
+                                .gpu_layers
+                                .or_else(|| model.and_then(|m| engine.model_load_config(m).ok().flatten()).and_then(|c| c.gpu_layers));
+                            load.gpu_layers = Some(match explicit {
+                                Some(cap) if cap >= 0 => {
+                                    if routed_gpu < 0 {
+                                        cap
+                                    } else {
+                                        routed_gpu.min(cap)
+                                    }
+                                }
+                                _ => routed_gpu,
+                            });
+                            load.cap_gpu_layers = explicit.is_none();
+                        }
+                        engine.open_backend_with_privacy(&step.runtime_id, model, load, step_adapters, hooks).await
                     })
                 },
             )
