@@ -152,6 +152,30 @@ jobs:
             cargo test -p aiw-engine --lib vault::tests::real_keychain::the_ -- --ignored --nocapture --test-threads=1
           '
 
+  # The real-Chromium browser tool tests (`#[ignore]`): run serially against local loopback servers in headless mode.
+  # Fails fast if Chrome/Chromium is absent rather than letting the tests' find_chrome() guards return early.
+  browser-tools:
+    name: Browser tools (real Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Verify Chrome binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [[ -z "$CHROME_BIN" ]]; then
+            echo "Error: Google Chrome or Chromium is required for browser-tools tests but was not found in PATH." >&2
+            exit 1
+          fi
+          "$CHROME_BIN" --version
+          echo "AIW_CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+      - name: Run ignored browser tool tests
+        run: cargo test -p aiw-tools browser -- --ignored --test-threads=1
+
   ui:
     name: UI (lint, typecheck, test, build, mockup)
     runs-on: ubuntu-latest

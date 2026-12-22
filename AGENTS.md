@@ -46,6 +46,14 @@ cargo test -p aiw-agent -p aiw-engine -p aiw-server --bench shellparse --bench h
 - Do not add `#[allow(...)]` attributes or disable Clippy rules to silence warnings; fix the underlying code instead.
 - On Linux, shell sandbox tests require `bubblewrap`.
 
+### Browser tools (`browser-tools` job)
+
+Requires Chrome or Chromium installed on `PATH` (or configured via `AIW_CHROME=/path/to/chrome`). On Linux, tests run headless automatically when `DISPLAY` and `WAYLAND_DISPLAY` are unset:
+
+```sh
+cargo test -p aiw-tools browser -- --ignored --test-threads=1
+```
+
 ### UI (`ui` job — in `apps/ui`, or via `npm --prefix apps/ui ...`)
 
 ```sh
