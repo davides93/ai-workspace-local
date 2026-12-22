@@ -38,7 +38,9 @@ export function CommandPalette({ commands, onClose }: { commands: Command[]; onC
         })),
       });
     }
-    for (const g of ["go", "actions"] as const) {
+    const commandGroupOrder: readonly ("go" | "actions")[] =
+      trimmed.length > 0 && commandResults[0]?.group === "actions" ? ["actions", "go"] : ["go", "actions"];
+    for (const g of commandGroupOrder) {
       const items = commandResults
         .filter((c) => c.group === g)
         .map((command) => ({ kind: "command" as const, id: command.id, command }));

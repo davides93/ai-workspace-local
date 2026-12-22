@@ -78,4 +78,31 @@ describe("CommandPalette live chat message search", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(location.hash).toBe("#/chat/ses_pdf?message=msg_42");
   });
+
+  it("ranks a label-matching action ahead of a keyword-only section match on Enter", async () => {
+    const user = userEvent.setup();
+    const runModels = vi.fn();
+    const runDownload = vi.fn();
+    const onClose = vi.fn();
+    const commands: Command[] = [
+      { id: "go-models", label: "Modelli", group: "go", icon: "cube", keywords: ["scarica", "gguf"], run: runModels },
+      {
+        id: "act-download",
+        label: "Scarica un modello",
+        group: "actions",
+        icon: "download",
+        keywords: ["modello"],
+        run: runDownload,
+      },
+    ];
+
+    render(<CommandPalette commands={commands} onClose={onClose} />);
+    const input = screen.getByRole("combobox");
+    await user.type(input, "scarica");
+    await user.keyboard("{Enter}");
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(runDownload).toHaveBeenCalledTimes(1);
+    expect(runModels).not.toHaveBeenCalled();
+  });
 });
