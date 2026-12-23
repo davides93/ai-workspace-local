@@ -330,6 +330,7 @@ export function ChatView() {
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [focusModelTick, setFocusModelTick] = useState(0);
+  const [compareProfileIds, setCompareProfileIds] = useState<string[]>([]);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -497,7 +498,45 @@ export function ChatView() {
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     setActiveCitation(null);
+    setCompareProfileIds([]);
   }, [openId, clearAttachments]);
+
+  const primaryProfileId = profile?.id ?? profileId;
+  useEffect(() => {
+    if (!primaryProfileId) return;
+    setCompareProfileIds((prev) =>
+      prev.includes(primaryProfileId) ? prev.filter((id) => id !== primaryProfileId) : prev,
+    );
+  }, [primaryProfileId]);
+
+  const toggleCompareProfile = useCallback(
+    (id: string) => {
+      if (id === primaryProfileId) return;
+      setCompareProfileIds((prev) => {
+        if (prev.includes(id)) return prev.filter((x) => x !== id);
+        if (prev.length >= 2) return prev;
+        return [...prev, id];
+      });
+    },
+    [primaryProfileId],
+  );
+  const clearCompare = useCallback(() => setCompareProfileIds([]), []);
+  const handleSelectCompareCandidate = useCallback(
+    (groupId: string, candidateId: string) => {
+      void conv.selectCompareCandidate(groupId, candidateId).then((ok) => {
+        if (ok) setCompareProfileIds([]);
+      });
+    },
+    [conv.selectCompareCandidate],
+  );
+  const handleMergeCompare = useCallback(
+    (groupId: string) => {
+      void conv.mergeCompareResponses(groupId).then((ok) => {
+        if (ok) setCompareProfileIds([]);
+      });
+    },
+    [conv.mergeCompareResponses],
+  );
 
   useEffect(() => {
     setSelectedCollectionIds((prev) => {
@@ -625,8 +664,12 @@ export function ChatView() {
     defaultAgent,
     lazySending,
     running: conv.running,
+    compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    sendCompare: conv.sendCompare,
+    compareProfileIds,
+    primaryProfileId,
     reasons,
     thinking,
     webSearch,
@@ -646,8 +689,12 @@ export function ChatView() {
     defaultAgent,
     lazySending,
     running: conv.running,
+    compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    sendCompare: conv.sendCompare,
+    compareProfileIds,
+    primaryProfileId,
     reasons,
     thinking,
     webSearch,
@@ -669,8 +716,12 @@ export function ChatView() {
       defaultAgent: curDefaultAgent,
       lazySending: curLazySending,
       running: curRunning,
+      compareRunning: curCompareRunning,
       hasOpenPrompt: curHasOpenPrompt,
       sendConv,
+      sendCompare,
+      compareProfileIds: curCompareIds,
+      primaryProfileId: curPrimaryProfileId,
       webSearch: curWebSearch,
       activeWebSearch: curActiveWebSearch,
       api: curApi,
@@ -745,23 +796,23 @@ export function ChatView() {
       })();
       return;
     }
-    if (curLazySending || (curRunning && !curHasOpenPrompt)) return;
+    if (curLazySending || curCompareRunning || (curRunning && !curHasOpenPrompt)) return;
     curSetInput("");
     curAttachments.clear();
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
+    const restore = () => {
+      curSetInput(rawText);
+      curAttachments.restore(files);
+      setSelectedCollectionIds(pickedIds);
+    };
+    if (curCompareIds.length > 0 && curPrimaryProfileId) {
+      void sendCompare(rawText, [curPrimaryProfileId, ...curCompareIds], restore, files, pickedIds);
+      return;
+    }
     // A message that could not start gives its text, files, and selected collections back.
-    void sendConv(
-      rawText,
-      () => {
-        curSetInput(rawText);
-        curAttachments.restore(files);
-        setSelectedCollectionIds(pickedIds);
-      },
-      files,
-      pickedIds,
-    );
+    void sendConv(rawText, restore, files, pickedIds);
   }, []);
 
   const sendInNewBranch = useCallback(() => {
@@ -1075,6 +1126,31 @@ export function ChatView() {
     }),
     [webSearch, setWebSearch, searchProviderOff, webSearchDisabledReason],
   );
+  const anyRunning = conv.running || conv.compareRunning;
+  const headerCompare = useMemo(
+    () =>
+      openId && !isTemporary && !sessionTeamId && (profiles.data?.length ?? 0) > 0
+        ? {
+            activeIds: compareProfileIds,
+            profiles: profiles.data ?? [],
+            primaryProfileId,
+            disabled: anyRunning,
+            onToggleProfile: toggleCompareProfile,
+            onClear: clearCompare,
+          }
+        : undefined,
+    [
+      openId,
+      isTemporary,
+      sessionTeamId,
+      profiles.data,
+      compareProfileIds,
+      primaryProfileId,
+      anyRunning,
+      toggleCompareProfile,
+      clearCompare,
+    ],
+  );
   const inspector = !simple ? (
     <InspectorBody
       runState={conv.runState}
@@ -1083,10 +1159,12 @@ export function ChatView() {
       profiles={profiles.data}
       session={active}
       pending={conv.pending}
-      running={conv.running}
+      running={anyRunning}
       respondingId={conv.respondingId}
       compactAt={compactAt}
       focusModelTick={focusModelTick}
+      compareIds={compareProfileIds}
+      onToggleCompareProfile={openId && !isTemporary && !sessionTeamId ? toggleCompareProfile : undefined}
       onPatchSession={openId ? handlePatchSession : undefined}
       onRespond={conv.respond}
     />
@@ -1113,9 +1191,10 @@ export function ChatView() {
               cloudMasked={cloudMasked}
               routingMode={headerRoutingMode}
               usage={conv.runState.usage}
-              running={conv.running}
+              running={anyRunning}
               simple={simple}
               temporary={headerTemporary}
+              compare={headerCompare}
               onOpenMenu={simple ? openMenu : undefined}
               onOpenOptions={simple ? openOptionsDialog : undefined}
               onOpenModelControls={!simple ? openModelControls : undefined}
@@ -1171,7 +1250,7 @@ export function ChatView() {
                 items={conv.items}
                 state={logState}
                 onRetry={listFailed ? () => void sessions.refetch() : conv.reload}
-                busy={conv.running}
+                busy={anyRunning}
                 respondingId={conv.respondingId}
                 onRespond={conv.respond}
                 onAction={conv.sendAction}
@@ -1204,6 +1283,11 @@ export function ChatView() {
                     ? (messageId, versionId) => void conv.switchVersion(messageId, versionId)
                     : undefined
                 }
+                compares={conv.compares}
+                compareResolving={conv.compareResolving}
+                onStopCompareCandidate={conv.stopCompareCandidate}
+                onSelectCompareCandidate={handleSelectCompareCandidate}
+                onMergeCompare={handleMergeCompare}
                 footer={
                   memoryToConfirm && !conv.running ? (
                     <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} />
@@ -1318,8 +1402,8 @@ export function ChatView() {
               onChange={setInput}
               onSend={send}
               onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined}
-              onStop={conv.stop}
-              running={conv.running}
+              onStop={conv.compareRunning ? conv.stopAllCompares : conv.stop}
+              running={anyRunning}
               waitingPrompt={conv.hasOpenPrompt}
               disabled={
                 openId

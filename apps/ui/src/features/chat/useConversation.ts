@@ -5,6 +5,8 @@ import type {
   AgEvent,
   ApprovalRequest,
   AttachmentUpload,
+  CompareGroup,
+  CompareStats,
   RunState,
   ThinkingMode,
   TurnVersionsResponse,
@@ -55,6 +57,12 @@ export function useConversation(
 
   const [items, setItems] = useState<Item[]>([]);
   const [versions, setVersions] = useState<Record<string, TurnVersionsResponse>>({});
+  const [compares, setCompares] = useState<CompareGroup[]>([]);
+  const [compareResolving, setCompareResolving] = useState<{
+    groupId: string;
+    candidateId?: string;
+    merging?: boolean;
+  } | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("idle");
   const [runState, setRunState] = useState<RunState>({});
@@ -62,6 +70,7 @@ export function useConversation(
   const [readySessionId, setReadySessionId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const unsub = useRef<(() => void) | null>(null);
+  const compareUnsubs = useRef<Map<string, () => void>>(new Map());
   const mounted = useRef(true);
   const activeRunRef = useRef<string | null>(null);
   const inFlightReconcile = useRef<{ id: number; key: string; promise: Promise<ReconcileOutcome> } | null>(null);
@@ -348,18 +357,99 @@ export function useConversation(
   );
   follow.current = followHandoff;
 
+  const clearCompareUnsubs = useCallback(() => {
+    for (const stopSub of compareUnsubs.current.values()) stopSub();
+    compareUnsubs.current.clear();
+  }, []);
+
+  const handleCompareEvent = useCallback((forSession: string, groupId: string, candidateId: string, e: AgEvent) => {
+    if (current.current !== forSession) return;
+    if (e.type === "RUN_FINISHED" || e.type === "RUN_ERROR") {
+      compareUnsubs.current.get(candidateId)?.();
+      compareUnsubs.current.delete(candidateId);
+    }
+    setCompares((prev) =>
+      prev.map((g) => {
+        if (g.id !== groupId) return g;
+        let changed = false;
+        const candidates = g.candidates.map((c) => {
+          if (c.id !== candidateId) return c;
+          if (e.type === "TEXT_MESSAGE_CONTENT") {
+            changed = true;
+            return { ...c, status: "running", content: c.content + e.delta };
+          }
+          if (e.type === "CUSTOM" && e.name === "aiw.compare_status") {
+            const st =
+              typeof e.value === "object" && e.value !== null ? (e.value as { status?: unknown }).status : null;
+            if (typeof st === "string" && st !== c.status) {
+              changed = true;
+              return { ...c, status: st };
+            }
+          }
+          if (
+            e.type === "CUSTOM" &&
+            e.name === "aiw.message_stats" &&
+            typeof e.value === "object" &&
+            e.value !== null
+          ) {
+            const v = e.value as Record<string, unknown>;
+            const stats: CompareStats = {
+              ...(typeof v.prompt_tokens === "number" ? { prompt_tokens: v.prompt_tokens } : {}),
+              ...(typeof v.completion_tokens === "number" ? { completion_tokens: v.completion_tokens } : {}),
+              ...(typeof v.tokens_per_s === "number" ? { tokens_per_s: v.tokens_per_s } : {}),
+              ...(typeof v.ttft_ms === "number" ? { ttft_ms: v.ttft_ms } : {}),
+              ...(typeof v.finish_reason === "string" ? { finish_reason: v.finish_reason } : {}),
+            };
+            changed = true;
+            return { ...c, stats: { ...c.stats, ...stats } };
+          }
+          if (e.type === "RUN_FINISHED") {
+            changed = true;
+            return { ...c, status: c.status === "cancelled" || c.status === "failed" ? c.status : "succeeded" };
+          }
+          if (e.type === "RUN_ERROR") {
+            changed = true;
+            const cancelled = e.code === "cancelled";
+            return { ...c, status: cancelled ? "cancelled" : "failed", error: cancelled ? undefined : e.message };
+          }
+          return c;
+        });
+        if (!changed) return g;
+        const anyActive = candidates.some((c) => c.status === "queued" || c.status === "running");
+        const nextStatus = anyActive ? "running" : g.status === "running" ? "completed" : g.status;
+        return { ...g, status: nextStatus, candidates };
+      }),
+    );
+  }, []);
+
+  const attachCompareGroup = useCallback(
+    (group: CompareGroup, forSession: string) => {
+      for (const cand of group.candidates) {
+        if (cand.status !== "queued" && cand.status !== "running") continue;
+        if (compareUnsubs.current.has(cand.id)) continue;
+        rememberRun(cand.run_id, forSession);
+        const stopSub = api.subscribeRun(cand.run_id, (e) => handleCompareEvent(forSession, group.id, cand.id, e));
+        compareUnsubs.current.set(cand.id, stopSub);
+      }
+    },
+    [api, handleCompareEvent],
+  );
+
   useEffect(() => {
     handoffSeen.current = false;
     inFlightReconcile.current = null;
     cancelPendingFlush();
     unsub.current?.();
     unsub.current = null;
+    clearCompareUnsubs();
     activeRunRef.current = null;
     setRunId(null);
     setStreamStatus("idle");
     setRunState({});
     setItems([]);
     setVersions({});
+    setCompares([]);
+    setCompareResolving(null);
     setReadySessionId(null);
     if (!sessionId) {
       setHistory({ status: "ready" });
@@ -377,7 +467,7 @@ export function useConversation(
         // A run may still be going on (started elsewhere, or before switching session): re-attach.
         // The screenshots of earlier runs come from the stored run events. An old server, a 404 or a network
         // error only means the cards show no image: it must not stop the conversation from opening.
-        const [running, stored, storedVersions] = await Promise.all([
+        const [running, stored, storedVersions, storedCompares] = await Promise.all([
           api.activeRun(sessionId).catch(() => null),
           Promise.resolve()
             .then(() => api.sessionImages(sessionId))
@@ -385,15 +475,27 @@ export function useConversation(
           Promise.resolve()
             .then(() => api.sessionVersions(sessionId))
             .catch(() => ({})),
+          Promise.resolve()
+            .then(() => api.sessionCompares(sessionId))
+            .catch(() => []),
         ]);
         if (!alive) return;
         rememberSessionImages(sessionId, stored);
         // The history already holds the prompt of the running turn; the events rebuild the rest.
         setItems(historyToItems(msgs, { images: imagesFor(sessionId) }));
         setVersions(storedVersions);
+        setCompares(storedCompares);
         setReadySessionId(sessionId);
         setHistory({ status: "ready" });
         if (running) attach(running, sessionId);
+        for (const group of storedCompares) {
+          if (
+            group.status === "running" ||
+            group.candidates.some((c) => c.status === "queued" || c.status === "running")
+          ) {
+            attachCompareGroup(group, sessionId);
+          }
+        }
       } catch (e) {
         if (!alive) return;
         // Deleted from another client: nothing to retry, the view moves away (and says why).
@@ -404,16 +506,17 @@ export function useConversation(
     return () => {
       alive = false;
     };
-  }, [sessionId, api, qc, attach, reloadTick, cancelPendingFlush]);
+  }, [sessionId, api, qc, attach, attachCompareGroup, clearCompareUnsubs, reloadTick, cancelPendingFlush]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       unsub.current?.();
+      clearCompareUnsubs();
       cancelPendingFlush();
     };
-  }, [cancelPendingFlush]);
+  }, [cancelPendingFlush, clearCompareUnsubs]);
 
   const openQuestion = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -734,12 +837,164 @@ export function useConversation(
     [api, qc],
   );
 
+  const compareRunning = useMemo(
+    () =>
+      compares.some(
+        (g) => g.status === "running" || g.candidates.some((c) => c.status === "queued" || c.status === "running"),
+      ),
+    [compares],
+  );
+  const comparesRef = useRef(compares);
+  comparesRef.current = compares;
+
+  /** Starts a multi-model compare turn across 2 or 3 selected inference profiles. */
+  const sendCompare = useCallback(
+    async (
+      text: string,
+      profileIds: string[],
+      onRejected?: () => void,
+      files: PendingFile[] = [],
+      knowledgeCollections: string[] = [],
+    ) => {
+      const { sessionId: sid, runId: rid } = latest.current;
+      if (!sid || rid) return;
+      let uploads: AttachmentUpload[] = [];
+      if (files.length > 0) {
+        try {
+          uploads = await toUploads(files);
+        } catch (e) {
+          onRejected?.();
+          return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
+        }
+        if (current.current !== sid) return void onRejected?.();
+      }
+      const tempId = `u-${Date.now()}`;
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: "user",
+          id: tempId,
+          text,
+          ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}),
+        },
+      ]);
+      try {
+        const group = await api.startCompare(
+          sid,
+          text,
+          profileIds,
+          thinking.current,
+          uploads.length > 0 ? uploads : undefined,
+          knowledgeCollections.length > 0 ? knowledgeCollections : undefined,
+          webSearch.current,
+        );
+        if (current.current !== sid) return;
+        setItems((prev) =>
+          prev.map((it) => (it.kind === "user" && it.id === tempId ? { ...it, id: group.anchor_message_id } : it)),
+        );
+        setCompares((prev) => [...prev, group]);
+        attachCompareGroup(group, sid);
+      } catch (e) {
+        setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+        onRejected?.();
+        if (isNotFound(e) && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+      }
+    },
+    [api, attachCompareGroup],
+  );
+
+  const stopCompareCandidate = useCallback(
+    (candidateRunId: string) => {
+      void api.cancelRun(candidateRunId).catch(() => {});
+      setCompares((prev) =>
+        prev.map((g) => {
+          const hit = g.candidates.some((c) => c.run_id === candidateRunId);
+          if (!hit) return g;
+          const candidates = g.candidates.map((c) =>
+            c.run_id === candidateRunId && (c.status === "queued" || c.status === "running")
+              ? { ...c, status: "cancelled" }
+              : c,
+          );
+          const anyActive = candidates.some((c) => c.status === "queued" || c.status === "running");
+          return { ...g, status: anyActive ? "running" : "completed", candidates };
+        }),
+      );
+    },
+    [api],
+  );
+
+  const stopAllCompares = useCallback(() => {
+    for (const g of comparesRef.current) {
+      for (const c of g.candidates) {
+        if (c.status === "queued" || c.status === "running") stopCompareCandidate(c.run_id);
+      }
+    }
+  }, [stopCompareCandidate]);
+
+  const selectCompareCandidate = useCallback(
+    async (groupId: string, candidateId: string): Promise<boolean> => {
+      const sid = latest.current.sessionId;
+      if (!sid) return false;
+      setCompareResolving({ groupId, candidateId });
+      try {
+        const res = await api.selectCompareCandidate(sid, groupId, candidateId);
+        if (current.current !== sid) return false;
+        setCompares((prev) => prev.map((g) => (g.id === groupId ? res.group : g)));
+        setItems((prev) => [
+          ...prev,
+          { kind: "text", id: res.message.id, text: res.message.content, streaming: false },
+        ]);
+        setVersions((prev) => ({ ...prev, [res.message.id]: res.versions }));
+        void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        toast(t("chat.confronta_promossa"));
+        return true;
+      } catch (e) {
+        toast(errorMessage(e), "crit");
+        return false;
+      } finally {
+        setCompareResolving((cur) => (cur?.groupId === groupId ? null : cur));
+      }
+    },
+    [api, qc],
+  );
+
+  const mergeCompareResponses = useCallback(
+    async (groupId: string): Promise<boolean> => {
+      const sid = latest.current.sessionId;
+      if (!sid) return false;
+      setCompareResolving({ groupId, merging: true });
+      try {
+        const res = await api.mergeCompareResponses(sid, groupId);
+        if (current.current !== sid) return false;
+        setCompares((prev) => prev.map((g) => (g.id === groupId ? res.group : g)));
+        setItems((prev) => [
+          ...prev,
+          { kind: "text", id: res.message.id, text: res.message.content, streaming: false },
+        ]);
+        setVersions((prev) => ({ ...prev, [res.message.id]: res.versions }));
+        void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        toast(t("chat.confronta_unita"));
+        return true;
+      } catch (e) {
+        toast(errorMessage(e), "crit");
+        return false;
+      } finally {
+        setCompareResolving((cur) => (cur?.groupId === groupId ? null : cur));
+      }
+    },
+    [api, qc],
+  );
+
   const effectiveHistory: HistoryState =
     sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
 
   return {
     items,
     versions,
+    compares,
+    compareRunning,
+    compareResolving,
     runId,
     running: runId !== null,
     streamStatus,
@@ -755,9 +1010,14 @@ export function useConversation(
     reload,
     retryStream,
     send,
+    sendCompare,
     attachRouted,
     sendAction,
     stop,
+    stopCompareCandidate,
+    stopAllCompares,
+    selectCompareCandidate,
+    mergeCompareResponses,
     respond,
     editMessage,
     regenerateMessage,

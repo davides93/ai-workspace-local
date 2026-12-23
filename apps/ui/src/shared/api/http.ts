@@ -40,6 +40,8 @@ import type {
   ChatMessage,
   CheckpointInfo,
   CommandAnalysis,
+  CompareGroup,
+  CompareResolveResponse,
   ConfigView,
   ContainerStatus,
   ContextCreate,
@@ -503,6 +505,30 @@ export class HttpTransport implements Transport {
     this.req<TurnVersionsResponse>("GET", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions`);
   sessionVersions = (sessionId: string) =>
     this.req<Record<string, TurnVersionsResponse>>("GET", `/sessions/${enc(sessionId)}/versions`);
+  sessionCompares = (sessionId: string) => this.req<CompareGroup[]>("GET", `/sessions/${enc(sessionId)}/compare`);
+  startCompare = (
+    sessionId: string,
+    input: string,
+    profileIds: string[],
+    thinking?: ThinkingMode,
+    attachments?: AttachmentUpload[],
+    knowledgeCollections?: string[],
+    webSearch?: WebSearchMode,
+  ) =>
+    this.req<CompareGroup>("POST", `/sessions/${enc(sessionId)}/compare`, {
+      input,
+      profile_ids: profileIds,
+      ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+      ...(attachments?.length ? { attachments } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
+    });
+  selectCompareCandidate = (sessionId: string, groupId: string, candidateId: string) =>
+    this.req<CompareResolveResponse>("POST", `/sessions/${enc(sessionId)}/compare/${enc(groupId)}/select`, {
+      candidate_id: candidateId,
+    });
+  mergeCompareResponses = (sessionId: string, groupId: string) =>
+    this.req<CompareResolveResponse>("POST", `/sessions/${enc(sessionId)}/compare/${enc(groupId)}/merge`, {});
   activateMessageVersion = (sessionId: string, messageId: string, versionId: string) =>
     this.req<TurnVersionsResponse>(
       "POST",

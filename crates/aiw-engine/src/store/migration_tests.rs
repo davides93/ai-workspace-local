@@ -247,13 +247,49 @@ CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_me
 ";
 
 const STAGE_16: &str = "
-CREATE INDEX documents_id_kind ON documents(id, kind);
-CREATE INDEX documents_channel_session_id ON documents(json_extract(json, '$.session_id'), kind) WHERE kind IN ('channel_conv', 'channel_context');
+CREATE TABLE compare_groups (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    selected_candidate_id TEXT,
+    merged_message_id TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX compare_groups_session_anchor ON compare_groups(session_id, anchor_message_id, created_at);
+CREATE TABLE compare_candidates (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES compare_groups(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    slot_index INTEGER NOT NULL,
+    profile_id TEXT NOT NULL,
+    profile_name TEXT NOT NULL,
+    model TEXT,
+    runtime_id TEXT NOT NULL,
+    routing TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning TEXT,
+    stats_json TEXT,
+    error_text TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX compare_candidates_group ON compare_candidates(group_id, slot_index);
 ";
 
-const STAGES: [&str; 16] = [
+const STAGE_17: &str = "
+CREATE INDEX documents_id_kind ON documents(id, kind);
+CREATE INDEX documents_channel_session_id
+    ON documents(CASE WHEN json_valid(json) THEN json_extract(json, '$.session_id') END, kind)
+    WHERE kind IN ('channel_conv', 'channel_context') AND json_valid(json);
+";
+
+const STAGES: [&str; 17] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15, STAGE_16,
+    STAGE_15, STAGE_16, STAGE_17,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
@@ -300,6 +336,13 @@ fn data_for(stage: usize) -> &'static str {
         }
         15 => {
             "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
+        }
+        16 => {
+            "INSERT INTO compare_groups (id, session_id, anchor_message_id, status, created_at) VALUES ('cmp_1', 'ses_1', 'msg_1', 'completed', '2026-11-12T10:40:00Z');
+             INSERT INTO compare_candidates (id, group_id, session_id, slot_index, profile_id, profile_name, model, runtime_id, routing, run_id, status, content, created_at) VALUES ('cand_1', 'cmp_1', 'ses_1', 0, 'fast', 'Fast', 'qwen2.5:14b', 'ollama', 'local', 'run_c1', 'succeeded', 'Risposta A', '2026-11-12T10:40:00Z');"
+        }
+        17 => {
+            "INSERT INTO documents VALUES ('channel_conv', 'ch_stage17|1', '{\"session_id\":\"ses_1\",\"kind\":\"telegram\"}', '2026-11-12T10:45:00Z');"
         }
         _ => "",
     }
@@ -455,6 +498,16 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 let cp = s.compaction_checkpoint("ses_1").unwrap().expect("stage 9 checkpoint kept");
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
+            }
+            if stage >= 16 {
+                let groups = s.compare_groups("ses_1").unwrap();
+                assert_eq!(groups.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates[0].content, "Risposta A", "{ctx}");
+            }
+            if stage >= 17 {
+                let kinds = s.channel_kinds_for_sessions(&["ses_1"]).unwrap();
+                assert_eq!(kinds.get("ses_1").map(String::as_str), Some("telegram"), "{ctx}");
             }
 
             // The tables the stage did not have exist now and work.
@@ -647,4 +700,165 @@ fn deleting_a_session_cascades_to_session_image_events_and_migration_skips_orpha
 
     s.delete_session("ses_1").unwrap();
     assert!(s.session_image_events("ses_1").unwrap().is_empty());
+}
+
+fn index_ddl(conn: &Connection, name: &str) -> Option<String> {
+    conn.query_row("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?1", params![name], |r| r.get(0)).optional().unwrap()
+}
+
+fn fresh_channel_index_ddl() -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fresh_idx.db");
+    drop(Store::open(&path).unwrap());
+    index_ddl(&Connection::open(&path).unwrap(), "documents_channel_session_id").expect("fresh DB must have channel index")
+}
+
+#[test]
+fn v15_with_malformed_legacy_channel_json_migrates_to_v17_and_keeps_valid_badges() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v15_malformed.db");
+    build(&path, 15, 15);
+    {
+        let conn = Connection::open(&path).unwrap();
+        for (kind, id, raw) in [
+            ("channel_conv", "bad_json", "{not valid json"),
+            ("channel_context", "empty_json", ""),
+            ("channel_conv", "array_json", "[1,2,3]"),
+            ("channel_conv", "non_string_kind", r#"{"session_id":"ses_bad_kind","kind":123}"#),
+            ("channel_conv", "ok_tg", r#"{"session_id":"ses_1","kind":"telegram"}"#),
+            ("channel_context", "ok_shared", r#"{"id":"ctx_1","session_id":"ses_shared"}"#),
+            ("channel_conv", "ok_shared_conv", r#"{"session_id":"ses_shared","kind":"slack"}"#),
+        ] {
+            conn.execute(
+                "INSERT INTO documents(kind, id, json, updated_at) VALUES(?1, ?2, ?3, '2026-11-12T10:36:00Z')",
+                params![kind, id, raw],
+            )
+            .unwrap();
+        }
+    }
+
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+    let kinds = s.channel_kinds_for_sessions(&["ses_1", "ses_shared", "ses_bad_kind"]).unwrap();
+    assert_eq!(kinds.get("ses_1").map(String::as_str), Some("telegram"));
+    assert_eq!(kinds.get("ses_shared").map(String::as_str), Some("shared"));
+    assert!(!kinds.contains_key("ses_bad_kind"));
+
+    // Verify compare tables also exist and work after migrating from v15.
+    assert!(s.compare_groups("ses_1").unwrap().is_empty());
+    drop(s);
+
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(schema_objects(&conn), fresh_objects());
+    assert_eq!(index_ddl(&conn, "documents_channel_session_id").as_deref(), Some(fresh_channel_index_ddl().as_str()));
+}
+
+#[test]
+fn v16_variants_converge_to_identical_v17_schema_and_preserve_data() {
+    let fresh = fresh_objects();
+    let expected_idx_ddl = fresh_channel_index_ddl();
+
+    // Variant A: database already at v16 from PR #433 (legacy documents indexes without json_valid, no compare tables).
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v16_from_433.db");
+        build(&path, 15, 15);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE INDEX documents_id_kind ON documents(id, kind);
+                 CREATE INDEX documents_channel_session_id
+                     ON documents(json_extract(json, '$.session_id'), kind)
+                     WHERE kind IN ('channel_conv', 'channel_context');
+                 INSERT INTO documents(kind, id, json, updated_at)
+                     VALUES ('channel_conv', 'c433|1', '{\"session_id\":\"ses_1\",\"kind\":\"telegram\"}', '2026-11-12T10:40:00Z');
+                 PRAGMA user_version = 16;",
+            )
+            .unwrap();
+        }
+
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(s.channel_kinds_for_sessions(&["ses_1"]).unwrap().get("ses_1").map(String::as_str), Some("telegram"));
+        // Compare tables were created by convergent v17 and work end-to-end.
+        s.insert_compare_group(&aiw_core::api::CompareGroup {
+            id: "cmp_from_433".into(),
+            session_id: "ses_1".into(),
+            anchor_message_id: "msg_1".into(),
+            status: "completed".into(),
+            selected_candidate_id: None,
+            merged_message_id: None,
+            created_at: "2026-11-12T10:41:00Z".into(),
+            resolved_at: None,
+            candidates: vec![],
+        })
+        .unwrap();
+        assert_eq!(s.compare_groups("ses_1").unwrap().len(), 1);
+        drop(s);
+
+        // Old v16-#433 index was replaced with the json_valid-guarded one: inserting malformed JSON no longer fails.
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(schema_objects(&conn), fresh);
+        assert_eq!(index_ddl(&conn, "documents_channel_session_id").as_deref(), Some(expected_idx_ddl.as_str()));
+        conn.execute(
+            "INSERT INTO documents(kind, id, json, updated_at) VALUES ('channel_conv', 'malformed_post_upgrade', '{broken', '2026-11-12T10:42:00Z')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        // Reopening is idempotent and valid channel badges remain intact alongside the malformed row.
+        let s2 = Store::open(&path).unwrap();
+        assert_eq!(s2.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(s2.channel_kinds_for_sessions(&["ses_1"]).unwrap().get("ses_1").map(String::as_str), Some("telegram"));
+    }
+
+    // Variant B: database already at v16 from PR #442 (compare tables populated, no documents indexes, plus malformed legacy JSON).
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v16_from_442.db");
+        build(&path, 16, 16);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO documents(kind, id, json, updated_at)
+                     VALUES ('channel_conv', 'c442_bad', '{malformed', '2026-11-12T10:40:00Z');
+                 INSERT INTO documents(kind, id, json, updated_at)
+                     VALUES ('channel_context', 'c442_empty', '', '2026-11-12T10:40:01Z');
+                 INSERT INTO documents(kind, id, json, updated_at)
+                     VALUES ('channel_conv', 'c442_ok', '{\"session_id\":\"ses_1\",\"kind\":\"slack\"}', '2026-11-12T10:40:02Z');",
+            )
+            .unwrap();
+        }
+
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+        let groups = s.compare_groups("ses_1").unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].candidates.len(), 1);
+        assert_eq!(groups[0].candidates[0].content, "Risposta A");
+        assert_eq!(s.channel_kinds_for_sessions(&["ses_1"]).unwrap().get("ses_1").map(String::as_str), Some("slack"));
+        drop(s);
+
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(schema_objects(&conn), fresh);
+        assert_eq!(index_ddl(&conn, "documents_channel_session_id").as_deref(), Some(expected_idx_ddl.as_str()));
+        drop(conn);
+
+        // Reopening is idempotent.
+        let s2 = Store::open(&path).unwrap();
+        assert_eq!(s2.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(s2.compare_groups("ses_1").unwrap().len(), 1);
+    }
+
+    // Future version v18 is still refused untouched.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v18_future.db");
+        build(&path, STAGES.len(), SCHEMA_VERSION + 1);
+        let before_sha = sha(&path);
+        let err = Store::open(&path).err().expect("v18 must be refused");
+        assert!(matches!(err, Error::Unsupported(_)));
+        assert_eq!(sha(&path), before_sha);
+    }
 }

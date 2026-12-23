@@ -380,76 +380,90 @@ async fn a_job_can_be_cancelled_and_nothing_is_left_half_done() {
     assert_eq!(e.kb_status().jobs[0].id, r.job.id);
 }
 
-#[tokio::test]
-async fn multi_document_batch_ingestion_preserves_counters_and_flushes_on_cancel() {
-    let (e, _d, _w) = engine(vec![]).await;
-    let c = col(&e, "Lotto");
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+#[test]
+fn multi_document_batch_ingestion_preserves_counters_and_flushes_on_cancel() {
+    // One blocking thread, so that the test decides when the job may read a file.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
+    runtime.block_on(async {
+        let (e, _d, _w) = engine(vec![]).await;
+        let c = col(&e, "Lotto");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
 
-    // 50 files span multiple 32-doc batches (32 + 18 = 2 transactions).
-    for i in 0..50 {
-        std::fs::write(root.join(format!("doc_{i:02}.md")), format!("# Doc {i}\n\nContenuto univoco scheda{i:02}x.")).unwrap();
-    }
-    let commits_before = e.0.store.kb_batch_commits();
-    let first = add_path(&e, &c.id, root).await;
-    let commits_used = e.0.store.kb_batch_commits() - commits_before;
-    assert_eq!(commits_used, 2, "50 documents should commit in 2 SQLite transactions (32 + 18)");
-    assert_eq!(
-        (first.state.as_str(), first.total, first.done, first.added, first.replaced, first.unchanged, first.failed),
-        ("done", 50, 50, 50, 0, 0, 0),
-        "{first:?}"
-    );
-    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 50);
-    // Spot-check searchability across both batches (first batch and second batch).
-    assert_eq!(e.kb_search("scheda00x", None, 5).await.unwrap().hits[0].document_name, "doc_00.md");
-    assert_eq!(e.kb_search("scheda49x", None, 5).await.unwrap().hits[0].document_name, "doc_49.md");
-
-    // Re-ingest with a mix of unchanged, replaced, added, failed, and skipped files.
-    std::fs::write(root.join("doc_05.md"), "# Doc 5\n\nTesto aggiornato novitacinque.").unwrap();
-    std::fs::write(root.join("doc_40.md"), "# Doc 40\n\nTesto aggiornato novitaquaranta.").unwrap();
-    std::fs::write(root.join("doc_50.md"), "# Doc 50\n\nNuovo documento schedacinquanta.").unwrap();
-    std::fs::write(root.join("rotto.pdf"), b"%PDF-1.4 non valido").unwrap();
-    std::fs::write(root.join("vuoto.txt"), b"").unwrap();
-    std::fs::write(root.join("foto.png"), [0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
-
-    let mixed = add_path(&e, &c.id, root).await;
-    assert_eq!(mixed.state, "done", "{mixed:?}");
-    assert_eq!(mixed.added, 1, "doc_50.md added: {mixed:?}");
-    assert_eq!(mixed.replaced, 2, "doc_05 and doc_40 replaced: {mixed:?}");
-    assert_eq!(mixed.unchanged, 48, "48 unchanged docs: {mixed:?}");
-    assert_eq!(mixed.failed, 1, "rotto.pdf failed: {mixed:?}");
-    assert_eq!(mixed.skipped_total, 2, "vuoto.txt and foto.png skipped: {mixed:?}");
-    assert_eq!(mixed.done, mixed.total, "{mixed:?}");
-    assert_eq!(e.kb_search("novitaquaranta", None, 5).await.unwrap().hits[0].document_name, "doc_40.md");
-    assert!(e.kb_search("scheda40x", None, 5).await.unwrap().hits.is_empty());
-
-    // Cancellation mid-job flushes already-prepared documents so they remain ready and searchable.
-    let c2 = col(&e, "AnnullaLotto");
-    let dir2 = tempfile::tempdir().unwrap();
-    for i in 0..40 {
-        std::fs::write(dir2.path().join(format!("f_{i:02}.txt")), format!("documento annullabile foglio{i:02}z")).unwrap();
-    }
-    let r = e.kb_add(&c2.id, KbAddBody { files: None, path: Some(dir2.path().to_string_lossy().into_owned()) }, true).await.unwrap();
-    // Wait until at least one file has started preparing, then cancel.
-    for _ in 0..100 {
-        if e.kb_job(&r.job.id).is_some_and(|j| j.current.is_some()) {
-            break;
+        // 50 files span multiple 32-doc batches (32 + 18 = 2 transactions).
+        for i in 0..50 {
+            std::fs::write(root.join(format!("doc_{i:02}.md")), format!("# Doc {i}\n\nContenuto univoco scheda{i:02}x.")).unwrap();
         }
-        tokio::task::yield_now().await;
-    }
-    e.kb_cancel(&r.job.id).unwrap();
-    e.kb_wait_idle().await;
-    let job = e.kb_job(&r.job.id).unwrap();
-    assert_eq!(job.state, "cancelled", "{job:?}");
-    let docs = e.kb_documents(&c2.id).unwrap();
-    assert_eq!(docs.len(), job.added, "every committed doc matches job.added");
-    assert!(docs.iter().all(|d| d.status == "ready"), "no half-done docs left indexing");
-    if let Some(first_doc) = docs.first() {
-        let token = first_doc.name.trim_start_matches("f_").trim_end_matches(".txt");
+        let commits_before = e.0.store.kb_batch_commits();
+        let first = add_path(&e, &c.id, root).await;
+        let commits_used = e.0.store.kb_batch_commits() - commits_before;
+        assert_eq!(commits_used, 2, "50 documents should commit in 2 SQLite transactions (32 + 18)");
+        assert_eq!(
+            (first.state.as_str(), first.total, first.done, first.added, first.replaced, first.unchanged, first.failed),
+            ("done", 50, 50, 50, 0, 0, 0),
+            "{first:?}"
+        );
+        assert_eq!(e.kb_documents(&c.id).unwrap().len(), 50);
+        // Spot-check searchability across both batches (first batch and second batch).
+        assert_eq!(e.kb_search("scheda00x", None, 5).await.unwrap().hits[0].document_name, "doc_00.md");
+        assert_eq!(e.kb_search("scheda49x", None, 5).await.unwrap().hits[0].document_name, "doc_49.md");
+
+        // Re-ingest with a mix of unchanged, replaced, added, failed, and skipped files.
+        std::fs::write(root.join("doc_05.md"), "# Doc 5\n\nTesto aggiornato novitacinque.").unwrap();
+        std::fs::write(root.join("doc_40.md"), "# Doc 40\n\nTesto aggiornato novitaquaranta.").unwrap();
+        std::fs::write(root.join("doc_50.md"), "# Doc 50\n\nNuovo documento schedacinquanta.").unwrap();
+        std::fs::write(root.join("rotto.pdf"), b"%PDF-1.4 non valido").unwrap();
+        std::fs::write(root.join("vuoto.txt"), b"").unwrap();
+        std::fs::write(root.join("foto.png"), [0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
+
+        let mixed = add_path(&e, &c.id, root).await;
+        assert_eq!(mixed.state, "done", "{mixed:?}");
+        assert_eq!(mixed.added, 1, "doc_50.md added: {mixed:?}");
+        assert_eq!(mixed.replaced, 2, "doc_05 and doc_40 replaced: {mixed:?}");
+        assert_eq!(mixed.unchanged, 48, "48 unchanged docs: {mixed:?}");
+        assert_eq!(mixed.failed, 1, "rotto.pdf failed: {mixed:?}");
+        assert_eq!(mixed.skipped_total, 2, "vuoto.txt and foto.png skipped: {mixed:?}");
+        assert_eq!(mixed.done, mixed.total, "{mixed:?}");
+        assert_eq!(e.kb_search("novitaquaranta", None, 5).await.unwrap().hits[0].document_name, "doc_40.md");
+        assert!(e.kb_search("scheda40x", None, 5).await.unwrap().hits.is_empty());
+
+        // Cancellation mid-job flushes already-prepared documents so they remain ready and searchable.
+        let c2 = col(&e, "AnnullaLotto");
+        let dir2 = tempfile::tempdir().unwrap();
+        for i in 0..40 {
+            std::fs::write(dir2.path().join(format!("f_{i:02}.txt")), format!("documento annullabile foglio{i:02}z")).unwrap();
+        }
+        let r = e.kb_add(&c2.id, KbAddBody { files: None, path: Some(dir2.path().to_string_lossy().into_owned()) }, true).await.unwrap();
+        // Hold the only blocking thread: the job has not run yet, so its first file read queues behind
+        // this task and the job stays on that file until the cancellation is in.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let blocker = tokio::task::spawn_blocking(move || held.recv());
+        // Bounded: a job that never names its file must fail the test, not hang it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let first_name = loop {
+            let job = e.kb_job(&r.job.id).unwrap();
+            if let Some(name) = job.current {
+                break name;
+            }
+            assert!(std::time::Instant::now() < deadline, "the job never started on a file: {job:?}");
+            tokio::task::yield_now().await;
+        };
+        e.kb_cancel(&r.job.id).unwrap();
+        release.send(()).unwrap();
+        blocker.await.unwrap().unwrap();
+        e.kb_wait_idle().await;
+        let job = e.kb_job(&r.job.id).unwrap();
+        assert_eq!(job.state, "cancelled", "{job:?}");
+        // The file being read is finished and flushed, no other one is started.
+        assert_eq!((job.done, job.added), (1, 1), "{job:?}");
+        let docs = e.kb_documents(&c2.id).unwrap();
+        assert_eq!(docs.len(), job.added, "every committed doc matches job.added");
+        assert!(docs.iter().all(|d| d.status == "ready"), "no half-done docs left indexing");
+        assert_eq!(docs[0].name, first_name);
+        let token = first_name.trim_start_matches("f_").trim_end_matches(".txt");
         let hits = e.kb_search(&format!("foglio{token}z"), Some(&c2.id), 5).await.unwrap().hits;
         assert!(!hits.is_empty(), "flushed document must be searchable after cancellation");
-    }
+    });
 }
 
 // ------------------------------------------------------------------ search

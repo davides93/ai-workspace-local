@@ -1379,6 +1379,55 @@ export interface TurnVersionsResponse {
   versions: TurnVersionSummary[];
 }
 
+/** Inference telemetry captured for one candidate in a compare turn. */
+export interface CompareStats {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  tokens_per_s?: number;
+  ttft_ms?: number;
+  finish_reason?: string;
+}
+
+/** One model's candidate response within a multi-model compare turn. */
+export interface CompareCandidate {
+  id: string;
+  group_id: string;
+  slot_index: number;
+  profile_id: string;
+  profile_name: string;
+  model?: string;
+  runtime_id: string;
+  routing: "local" | "cloud" | "cloud_masked" | string;
+  run_id: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | string;
+  content: string;
+  reasoning?: string;
+  stats?: CompareStats;
+  error?: string;
+  created_at: string;
+  finished_at?: string;
+}
+
+/** One multi-model compare turn anchored at a persisted user message. */
+export interface CompareGroup {
+  id: string;
+  session_id: string;
+  anchor_message_id: string;
+  status: "running" | "completed" | "selected" | "merged" | "cancelled" | string;
+  selected_candidate_id?: string;
+  merged_message_id?: string;
+  created_at: string;
+  resolved_at?: string;
+  candidates: CompareCandidate[];
+}
+
+/** Result of promoting a compare candidate or merging sibling responses into linear history. */
+export interface CompareResolveResponse {
+  group: CompareGroup;
+  message: ChatMessage;
+  versions: TurnVersionsResponse;
+}
+
 /** What an attachment is, decided by the server (crates/aiw-core `AttachmentKind`). */
 export type AttachmentKind = "image" | "text" | "document" | "file";
 
