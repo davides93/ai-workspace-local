@@ -1059,6 +1059,15 @@ impl RuntimeRegistry {
             // A different set of adapters is a different model: restart whatever is in flight.
             let adapters_changed = m.adapters.is_some() && self.supervisor.served_adapters(id).await != adapters;
             restart |= adapters_changed;
+            // OOM recovery asks for less memory: a sidecar that already runs with what was asked,
+            // or less (a GPU limit set by hand, or a concurrent recovery), is the answer.
+            let other_model = single_model && matches!((model, served.as_deref()), (Some(w), Some(h)) if w != h);
+            let already_lowered = policy == RestartPolicy::OomRecovery
+                && !other_model
+                && !adapters_changed
+                && ctx.is_none_or(|w| served_ctx.is_some_and(|h| h <= w))
+                && (gpu_layers.is_none() || matches!((want_gpu_layers, served_gpu_layers), (Some(w), Some(h)) if h <= w));
+            restart &= !already_lowered;
             if restart
                 && !adapters_changed
                 && !needs_restart(
@@ -1097,7 +1106,7 @@ impl RuntimeRegistry {
                 }
             }
             if !restart {
-                if policy == RestartPolicy::OomRecovery {
+                if policy == RestartPolicy::OomRecovery && !already_lowered {
                     return Err(Error::Unsupported(format!("{} non può ridurre il contesto o i layer GPU in esecuzione", m.name)));
                 }
                 return Ok(self.sidecar_backend(id, &m, ep, api_key, timeout).await);
@@ -2121,5 +2130,71 @@ mod tests {
         assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
 
         handle.abort();
+    }
+
+    /// The GPU limit set by hand is already below the next recovery step: the sidecar serves what
+    /// was asked (or less), so it is the answer and the recovery goes on from there.
+    #[tokio::test]
+    async fn oom_recovery_reuses_sidecar_held_below_the_step_by_the_manual_gpu_limit() {
+        let (reg, _dir) = registry("linux");
+        let (ep, handle) = spawn_dummy_openai_server().await;
+        reg.update_settings("llama-server", json!({"gpu_layers": 20}).as_object().unwrap().clone()).unwrap();
+        reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(20)).await;
+
+        let served = reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(8192), gpu_layers: Some(32), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+            )
+            .await
+            .unwrap();
+        assert_eq!(served.served_context(), Some(8192));
+        assert_eq!(reg.serving_model("llama-server").await.as_deref(), Some("m"));
+
+        handle.abort();
+    }
+
+    /// Two requests hit the same memory error: the second finds the sidecar that the first one
+    /// restarted and reuses it, also while the first one is already using it.
+    #[tokio::test]
+    async fn oom_recovery_second_request_reuses_the_sidecar_the_first_restarted() {
+        let (reg, dir) = registry("linux");
+        let fake_bin = dir.path().join("llama-server");
+        std::fs::write(&fake_bin, b"").unwrap();
+        let fake_model = dir.path().join("m.gguf");
+        std::fs::write(&fake_model, b"").unwrap();
+        reg.update_settings("llama-server", json!({"binary": fake_bin.display().to_string()}).as_object().unwrap().clone()).unwrap();
+        reg.set_model_resolver(Arc::new(move |_| Some(fake_model.clone())));
+        let (ep, h1) = spawn_dummy_openai_server().await;
+        let (ep_restarted, h2) = spawn_dummy_openai_server().await;
+        let restarts = Arc::new(AtomicUsize::new(0));
+        let count = restarts.clone();
+        reg.set_start_hook_for_test(Arc::new(move |_id, _model, _ctx, _gpu| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(ep_restarted.clone())
+        }));
+        reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
+        let recovery =
+            || BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() };
+
+        reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
+        let second = reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
+        assert_eq!(second.served_context(), Some(4096));
+
+        let inflight = reg.inflight_counter_for_test("llama-server");
+        inflight.fetch_add(1, Ordering::SeqCst);
+        let third = reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
+        assert_eq!(third.served_context(), Some(4096));
+        // A sidecar already lowered further than this step is not restarted to raise it again.
+        let larger =
+            BackendOptions { ctx: Some(6144), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() };
+        let lower = reg.backend_for_with_privacy("llama-server", Some("m"), larger).await.unwrap();
+        assert_eq!(lower.served_context(), Some(4096));
+        inflight.fetch_sub(1, Ordering::SeqCst);
+        assert_eq!(restarts.load(Ordering::SeqCst), 1);
+
+        h1.abort();
+        h2.abort();
     }
 }
